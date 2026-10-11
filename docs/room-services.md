@@ -8,11 +8,11 @@ S²I uses one room map and a local context engine. A service subscribes to the o
 
 A light is useful before the next step. After a bed exit, movement toward the bathroom turns on the next path section at low brightness. Sections respond to position and direction rather than playing a fixed animation. Bathroom presence confirms arrival and holds the entrance light briefly. When the person returns, the same map supports the reverse route.
 
-The first full-room rule uses Bed Occupied changing to Bed Empty. In a room with two guests, one person may leave while the other remains in bed. A later version can use a repeatable partial pressure drop plus radar movement, without calling the whole bed Empty. This is a reason to test two bed channels and keep a separate bed-exit event.
+The full-room rule uses a sustained pressure decrease and fresh radar movement out of the bed zone. One person leaving can trigger a Bed Exit event while another stays in bed. The dashboard can keep Bed Occupied true and light the route at the same time. The two ADC channels help distinguish a load decrease from pressure moving between strips. A movement toward the bathroom completes the trigger. We tune the thresholds for the mattress and mount.
 
 Test pauses, turnarounds and two people crossing the route. Measure when the light ahead turns on. Begin with a 10% digital brightness cap and a 30-second hold after the last qualifying event, then adjust using actual visibility and guest feedback.
 
-The classroom version uses radar movement without a bed sensor. It can prove path response and direction changes, but not the full bed-exit rule.
+The classroom version uses radar movement and the editable route. The hotel version adds the bed pressure event and bathroom arrival signal.
 
 ## Deliberate curtain control
 
@@ -34,7 +34,7 @@ To evaluate the idea, compare setup time for the first room with setup time for 
 
 A room control can let guests choose automatic path lighting, brightness and curtain gestures. Disabling a service must stop its automatic commands immediately. A physical stop or manual light control always takes priority.
 
-Keep live engineering tracks separate from the hotel view. The hotel can receive device health and the approved service status without receiving a continuous route or detailed bed-use history. Local processing reduces data exposure, but room-state information still deserves access control.
+Keep live engineering tracks separate from the hotel view. The hotel can receive device health and the approved service status without receiving a continuous route or detailed bed-use history. Memfault handles device reliability. Room decisions stay on the gateway, and guests can switch automatic services off.
 
 Test each setting and inspect outbound messages. A visible privacy setting should describe what it changes rather than claiming that anonymous sensing carries no privacy risk.
 

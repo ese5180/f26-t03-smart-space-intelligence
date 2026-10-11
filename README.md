@@ -12,7 +12,7 @@ Premium room experiences need more context than a motion sensor can provide. Pri
 
 S²I combines mmWave sensing with small wireless nodes and a local context engine. Our first market is large U.S. luxury hotels, especially new properties and hotels planning a renovation.
 
-[Sensor selection and wiring](docs/sensing-nodes.md) · [Room services and pilot tests](docs/room-services.md)
+[Sensor selection and wiring](docs/sensing-nodes.md) · [Hardware BOM](docs/bom.md) · [Room services](docs/room-services.md) · [Device health](docs/device-management.md)
 
 | Customer question | Our answer |
 | --- | --- |
@@ -40,13 +40,13 @@ S²I gives indoor spaces camera-free awareness of occupancy, approximate zones a
 | --- | --- | --- |
 | Sensing | Main mmWave, bed, bathroom and entry nodes | One TI IWRL6432BOOST in the visible demo area |
 | Gateway | nRF7002 DK with local context engine | The same Nordic gateway |
-| Wireless links | BLE sensing and actuation, Wi-Fi dashboard | Short radar-to-gateway UART, BLE actuators, Wi-Fi dashboard |
+| Connections | Short radar-to-gateway UART, BLE for the other sensors and actuators, Wi-Fi dashboard | The same connections, with the additional sensing nodes left out of the portable setup |
 | Services | Night guidance using several sensors | Four light sections and a miniature curtain |
 | Visualization | Engineering room states | Approximate XY position in an editable 3D room model |
 
 The demo is a portable way to show the sensing and control chain. Bed occupancy and presence in an enclosed bathroom need their own sensors. Naming a classroom corner Bathroom Zone does not make it a measurement behind a wall.
 
-The nRF7002 DK and two XIAO nRF52840 Sense actuator boards are available. The TI radar has been ordered. The additional sensing parts below are selected for the hotel prototype, with mounting and detection tests still to run. Ten hotel emails are awaiting replies.
+The nRF7002 DK is available and the TI radar has been ordered. XIAO nRF52840 boards are available from the course lab for the sensing and actuator nodes. The prototype uses 5V NeoPixel RGB strips, an FS90R curtain servo and two roller limit switches. The bed, bathroom and entry sensors below extend the same BOM. Ten hotel emails are awaiting replies.
 
 ### Target Market & Demographics
 
@@ -67,7 +67,7 @@ JW Marriott and The Ritz-Carlton are examples of luxury hotel brands. Both logos
 | :---: | :---: |
 | <img src="docs/assets/jw-marriott.jpg" alt="JW Marriott logo" width="150"> | <img src="docs/assets/ritz-carlton.jpg" alt="The Ritz-Carlton logo" width="150"> |
 
-These brands illustrate our customer profile. They are not project partners.
+Our first installation would be one sample room in this type of property.
 
 #### Market size and expected capture
 
@@ -119,7 +119,7 @@ Smart hotel controls and camera-free sensing already exist in the U.S. Our propo
 
 We will focus our outreach on large luxury hotels that already use digital guest services or in-room controls. At those hotels, we hope to speak with a hotel manager, facilities manager, housekeeping manager, or maintenance staff member. We want to ask what information would actually help, whether night guidance lighting would be useful, and whether several sensors in each room would be practical to install and maintain. We also want to hear how guests feel about camera-free sensing.
 
-These ten hotels are possible contacts. Their email addresses are public hotel inboxes, not direct addresses for the people we want to interview. We will ask the team receiving each email to forward our questions to Rooms Operations or Engineering.
+Our outreach targets are below. We ask each hotel team to forward the questions to Rooms Operations or Engineering.
 
 | Hotel | Why we chose it | Public email and team |
 | --- | --- | --- |
@@ -136,20 +136,20 @@ These ten hotels are possible contacts. Their email addresses are public hotel i
 
 We emailed all ten hotel contacts on **September 24, 2026**. We are waiting for replies.
 
-Hotel owners, developers and room-controls integrators are additional interview targets because they influence renovation budgets and installation choices. They are not confirmed contacts or sponsors.
+Hotel owners, developers and room-controls integrators influence renovation budgets and installation choices. We want to understand their room specifications, preferred interfaces and sample-room process.
 
 ### Sensor selection
 
 | Node | Selected prototype part | Signal and power | Observation |
 | --- | --- | --- | --- |
-| Main spatial node | TI IWRL6432BOOST | 5V USB. Short UART to a BLE bridge for a separate wireless node | Approximate XY, zone and movement |
-| Bed | Two Interlink FSR 408 strips, 609.6mm version | 3.3V divider into two XIAO ADC inputs. XIAO receives 5V USB | Bed Occupied or Empty after mattress calibration |
+| Main spatial node | TI IWRL6432BOOST | 5V USB. Short voltage-matched UART directly to the nRF7002 DK | Approximate XY, zone and movement |
+| Bed | Two Interlink FSR 408 strips, 609.6mm version | 3.3V dividers into two XIAO ADC inputs. XIAO receives 5V USB | Bed Occupied or Empty, plus pressure changes for a Bed Exit event |
 | Bathroom | DFRobot SEN0557, LD2410 | 5V sensor power, 3.3V presence GPIO to XIAO. UART for configuration | Bathroom Occupied or Empty |
 | Entry | Adafruit magnetic contact switch, product 375 | Reed contact to XIAO GPIO with 3.3V pull-up. XIAO receives 5V USB | Door Open or Closed |
 
-Each added node uses its own **XIAO nRF52840** running Zephyr through the nRF Connect SDK. The three nodes need three additional boards. Our two existing Sense boards remain assigned to the lights and curtain. A separate wireless TI spatial node also needs a BLE bridge because the TI board has no BLE radio. The classroom demo connects TI directly to the gateway instead. [3–6]
+Each added sensor uses its own **XIAO nRF52840** running Zephyr through the nRF Connect SDK. Three lab boards serve the bed, bathroom and entry sensors. Two more serve the NeoPixel lights and curtain. The main TI radar connects directly to the gateway over UART in both the hotel prototype and classroom setup. It needs no separate BLE bridge. The radar and gateway sit together, while the other devices communicate over BLE. [3–6]
 
-The bed, bathroom and entry sensors plus their three controllers total **$57.53** at the checked single-unit prices. This excludes passives, USB supplies, cables, mounts, shipping and tax. It also excludes the main radar, its optional BLE bridge and the gateway. The detailed [node document](docs/sensing-nodes.md) includes quantities, connections and manufacturer references.
+The bed, bathroom and entry sensors cost **$27.83** at the checked single-unit prices. Their three XIAO controllers come from the lab and add $0 to the project purchase cost. Passives and installation supplies are listed separately in the [BOM](docs/bom.md). The [node document](docs/sensing-nodes.md) gives their connections and manufacturer references.
 
 ### System-Level Diagrams
 
@@ -174,10 +174,10 @@ flowchart TB
         EP["5V USB"] --> EX["XIAO nRF52840"]
         REED["Reed switch and 10k pull-up"] -->|"GPIO"| EX
     end
-    subgraph SPATIAL["Separate wireless spatial node"]
+    subgraph SPATIAL["Main spatial node and room gateway"]
         RP["5V USB"] --> TI["TI IWRL6432BOOST"]
-        RP --> BR["Nordic BLE bridge"]
-        TI -->|"Voltage-matched UART"| BR
+        GP["5V USB"] --> GW["nRF7002 DK<br/>nRF5340 context engine<br/>nRF7002 Wi-Fi"]
+        TI <-->|"Short voltage-matched UART"| GW
     end
 ```
 
@@ -189,37 +189,36 @@ The bathroom module uses the 5V supply, not the XIAO 3.3V rail. The three added 
 
 ```mermaid
 flowchart TB
-    MM["Main spatial node"] -->|"BLE"| GW["nRF7002 DK gateway
-Local context engine"]
+    MM["TI IWRL6432BOOST"] <-->|"Short UART"| GW["nRF7002 DK gateway<br/>Local context engine"]
     BED["Bed node"] -->|"BLE"| GW
     BATH["Bathroom node"] -->|"BLE"| GW
     ENTRY["Entry node"] -->|"BLE"| GW
-    GW -->|"BLE command and acknowledgement"| LED["XIAO light controller
-Four LED sections"]
-    GW -->|"BLE command and acknowledgement"| CURTAIN["XIAO curtain controller
-Motor and end switches"]
-    GW <-->|"Wi-Fi on local network"| UI["Engineering dashboard
-Editable room map"]
-    GW -->|"TLS, approved fields only"| CLOUD["Optional backend
-Device health and service status"]
+    GW -->|"BLE command and acknowledgement"| LED["XIAO light controller<br/>Four NeoPixel sections"]
+    GW -->|"BLE command and acknowledgement"| CURTAIN["XIAO curtain controller<br/>Motor and end switches"]
+    GW <-->|"Wi-Fi and MQTT over TLS"| UI["PC local broker and dashboard<br/>Editable room map"]
+    GW -->|"HTTPS, device health only"| CLOUD["Memfault<br/>Firmware and reliability"]
 ```
 
 The gateway makes real-time decisions and sends actuator commands. Internet loss must not stop local lighting. The dashboard needs the local network to display live data, even when the Internet is unavailable.
 
-For the classroom demo, the TI board replaces the separate spatial node and connects to the gateway over a short UART. Wi-Fi and BLE still carry the dashboard and actuator traffic.
+The physical UART link is local to the radar and gateway. It does not send data to the PC through USB serial. Wi-Fi carries dashboard updates and BLE carries the remote sensing and actuator traffic. The PC hosts the local MQTT broker. Its browser dashboard receives updates through WebSockets. Room rules remain on the gateway if the PC or Internet disconnects.
 
-**Privacy:** no video and no facial recognition. Continuous radar tracks and detailed bed or bathroom histories stay local by default. The engineering dashboard can show live states for testing. A hotel view would expose only fields needed for an agreed service. Optional Memfault reports cover device health, not guest sensing. [7]
+**Privacy:** no video and no facial recognition. The local engineering dashboard shows approximate tracks for testing. A hotel view exposes the room information needed for an agreed service. Memfault receives device health, such as firmware version and reboot reason. Guest tracks, pressure readings and bathroom histories stay out of those reports. [7]
+
+#### Device health
+
+We use **Memfault** as the device reliability platform for the Nordic firmware. The first integration covers the gateway's firmware version, uptime and reboot reason. Node connection errors and actuator timeouts help staff find faults without viewing a guest's movement. BLE nodes can later forward their own diagnostic packets through the gateway. The [device-health document](docs/device-management.md) describes the data and integration steps.
 
 #### First service: Night Guidance Lighting
 
-1. A stable bed reading changes from Occupied to Empty.
-2. Fresh radar movement toward the bathroom starts a dim light ahead of the guest.
+1. The bed node detects a stable pressure decrease from its recent occupied reading.
+2. Fresh radar movement out of the bed zone and toward the bathroom confirms a Bed Exit event and starts a dim light ahead of the guest.
 3. The path sections follow position. Bathroom presence confirms arrival and holds the entrance light briefly.
 4. The service fades after the return path or an inactivity timeout.
 
-**The path must light before the guest reaches the bathroom.** Bathroom confirmation finishes the sequence rather than delaying the first light. For two guests, a partial pressure change may be useful even when the bed remains occupied, but that extension needs separate testing.
+**Bed Exit and Bed Empty are different observations.** One guest can leave while the other stays in bed. The pressure change and radar movement can trigger the path light while the dashboard still shows Bed Occupied. The rule does not need a person count or a name. Bathroom presence confirms arrival after the path has already lit.
 
-In the classroom, movement and the editable path drive the lights. It is a demonstration of the local control chain, rather than a bed-exit measurement. WS2812B brightness uses digital pixel values. A starting brightness cap of 10% is a tuning value, not a measured illuminance or a separate PWM input.
+In the classroom, movement and the editable path drive the lights. The bed signal belongs to the hotel prototype. NeoPixel brightness uses digital pixel values, with a starting cap of 10% that we adjust for the chosen strip and room.
 
 #### Room services to develop
 
@@ -237,7 +236,7 @@ These ideas reuse the same observations and context engine. The [service documen
 | ID | Requirement |
 | --- | --- |
 | SEC-01 | Only approved nodes can report or receive control commands. BLE links use encryption. Backend links use TLS with certificate checks. |
-| SEC-02 | Raw tracks and detailed sensing histories stay local by default. Cloud fields use an explicit allowlist. Health logs exclude guest sensing and credentials. |
+| SEC-02 | Raw tracks and detailed sensing histories stay local by default. Health uploads use an explicit field list and exclude guest sensing and credentials. Full RAM crash dumps remain disabled in guest-data builds. |
 | SEC-03 | Dashboard users have the right permissions. Only an authorized user can change room maps or services. |
 | SEC-04 | Devices supporting remote updates verify signed firmware and reject altered images. |
 
@@ -258,15 +257,14 @@ These timing values are prototype targets, with measurements to follow.
 | ID | Requirement |
 | --- | --- |
 | SRS-01 | Nordic application firmware uses Zephyr through the nRF Connect SDK. The TI radar uses compatible TI firmware. |
-| SRS-02 | A qualifying hotel bed exit followed by fresh bathroom-direction movement starts lighting within 1 second. The starting bed-exit window is 10 seconds, with movement at most 1 second old. |
+| SRS-02 | A pressure decrease combined with fresh movement out of the bed zone toward the bathroom starts lighting within 1 second. A Bed Exit event can occur while Bed Occupied remains true. The starting event window is 10 seconds, with movement at most 1 second old. |
 | SRS-03 | Nodes send state changes and a heartbeat at least every 2 seconds. After 5 seconds without a report, the gateway marks that node Stale. Unknown and Stale never become Empty automatically. |
-| SRS-04 | The engineering dashboard displays a received state within 2 seconds and flags lost gateway updates. Editing a layout saves one version shared by gateway and dashboard. |
-| SRS-05 | Actuator commands have sequence numbers and acknowledgements. Curtain firmware stops on an end switch, a travel timeout or lost command authority. Manual stop overrides automation. |
-| SRS-06 | Optional Memfault reporting includes gateway firmware version, uptime and reboot reason without room sensing. |
+| SRS-04 | The local MQTT dashboard displays a received state within 2 seconds and flags lost gateway updates. Editing a layout saves one version shared by gateway and dashboard. Memfault records firmware version and device health separately from room data. |
+| SRS-05 | Actuator commands have sequence numbers and acknowledgements. Curtain firmware stops on an end switch, a travel timeout or lost command authority. Manual stop overrides automation. Nordic updates use signed MCUboot images and reject altered firmware. |
 
 **Occupancy rule:** any fresh positive presence reading makes the room Occupied. Empty requires current negative readings from the main, bed and bathroom sensors after a settling interval. Missing or conflicting evidence gives Unknown. Door state alone does not establish occupancy or identity.
 
-**Validation:** measure detection and response timing with ground-truth observations. Include a still guest, an empty bed with luggage, a closed bathroom door, moving curtains, wrong-way motion and BLE interruption. Test local control without Internet, the curtain end switches, unauthorized nodes and altered firmware. Tracking and gesture recognition on the same TI firmware still need a combined test. No measured detection rates or hotel pilot results are available yet.
+**Validation:** measure detection and response timing with ground-truth observations. Include a still guest, bed pressure redistribution, luggage, a closed bathroom door, moving curtains, wrong-way motion and BLE interruption. Test local control without Internet or the PC, the curtain end switches, unauthorized nodes and altered firmware. The radar tracking and gesture functions need a combined firmware test before the live demo.
 
 ### References
 

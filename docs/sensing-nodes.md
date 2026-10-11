@@ -2,7 +2,7 @@
 
 [Back to the project](../README.md)
 
-The hotel design keeps four sensing nodes. This document specifies the three added nodes. They are prototype selections, with the mounting and detection checks below still to run.
+The hotel design uses the main TI radar plus bed, bathroom and entry nodes. The radar connects directly to the room gateway. The other three nodes use XIAO controllers and BLE. Their parts also appear in the [project BOM](bom.md).
 
 ## Parts and cost
 
@@ -11,19 +11,19 @@ The hotel design keeps four sensing nodes. This document specifies the three add
 | Interlink FSR 408, 609.6mm version | 2 | $6.99 | $13.98 | Two pressure channels for the bed. [Manufacturer store](https://buyinterlinkelectronics.com/products/fsr-model-408-609-6mm-length) |
 | DFRobot SEN0557, LD2410 | 1 | $9.90 | $9.90 | Presence inside the bathroom. [Product](https://www.dfrobot.com/product-2648.html) |
 | Adafruit magnetic contact, product 375 | 1 | $3.95 | $3.95 | Door contact and magnet. [Product specifications](https://www.adafruit.com/product/375) |
-| XIAO nRF52840, SKU 102010448 | 3 | $9.90 | $29.70 | One Nordic BLE controller per added node. [Product](https://www.seeedstudio.com/Seeed-XIAO-BLE-nRF52840-p-5201.html) |
-| **Sensors and controllers** | | | **$57.53** | Excludes the items in the next table |
+| XIAO nRF52840, standard or Sense lab board | 3 | $0 project cost | $0 | One Nordic BLE controller per added node. [Board documentation](https://wiki.seeedstudio.com/XIAO_BLE/) |
+| **Sensor purchase subtotal** | | | **$27.83** | Controllers come from the lab. Passives and installation supplies are below |
 
 Prices checked October 11, 2026, before shipping and tax. The FSR store shows $6.99 for the listed version. Its connection options may change the price. Choose housed contacts or solder tabs and check the cart rather than soldering directly to the bare film.
 
 | Additional item | Quantity | Specification | Where it goes |
 | --- | ---: | --- | --- |
-| R-B1 and R-B2 | 2 | 10kΩ, 1%, at least 0.125W | Bed divider resistors to ground |
-| R-B3 and R-B4 | 2 | 1kΩ, 1%, at least 0.125W | Bed ADC series resistors |
+| R-B1 and R-B2 | 2 | 10kΩ, 5% or better, at least 0.125W | Bed divider resistors to ground |
+| R-B3 and R-B4 | 2 | 1kΩ, 5% or better, at least 0.125W | Bed ADC series resistors |
 | C-B1 and C-B2 | 2 | 100nF ceramic, at least 10V | Bed ADC inputs to ground |
 | C-H1 | 1 | 100nF ceramic, at least 10V | Bathroom module supply bypass |
 | C-H2 | 1 | 100µF electrolytic, at least 10V | Bathroom 5V input, with correct polarity |
-| R-E1 | 1 | 10kΩ, 1%, at least 0.125W | Entry GPIO pull-up to 3.3V |
+| R-E1 | 1 | 10kΩ, 5% or better, at least 0.125W | Entry GPIO pull-up to 3.3V |
 | R-E2 | 1 | 1kΩ, at least 0.125W | Entry input series protection |
 | C-E1 | 1 | 100nF ceramic, at least 10V | Entry GPIO to ground |
 | USB power supply | 3 ports or 3 adapters | Regulated 5V, at least 1A available per node | Node power, not a measured current requirement |
@@ -33,11 +33,21 @@ Prices checked October 11, 2026, before shipping and tax. The FSR store shows $6
 
 Look for resistors and capacitors in the lab first. Record the actual part and quantity before counting them as available. The price subtotal excludes these items because stock and purchase choices are not confirmed.
 
-The three new controllers are separate from our two existing XIAO Sense actuator boards. A fully separate TI radar node also needs one more BLE bridge. Another XIAO would add $9.90 before its wiring and power accessories. The demo uses a short UART to the existing gateway instead.
+The three sensor controllers are separate from the two XIAO boards controlling the lights and curtain. The course lab can supply these boards. The TI radar uses a short UART to the existing nRF7002 DK, so the design has no additional radar BLE bridge.
+
+## Main radar and gateway
+
+Mount the IWRL6432BOOST and nRF7002 DK together. The radar runs TI firmware and sends processed position or movement data to the gateway over a short UART connection. The gateway runs Zephyr through nRF Connect SDK 3.4.x and combines radar observations with BLE reports from the other sensors.
+
+Both boards receive 5V USB input power. Their GPIO voltage is a separate matter: the USB-powered Nordic board uses 1.8V logic. Keep the BOM's Adafruit 395 TXB0108 module for voltage matching when the radar UART rail differs. Connect its A rail to the gateway VDD and B rail to the radar's verified VIO, with A no higher than B. Cross TX and RX and connect common ground. Keep the lines short and account for any onboard debug UART driver on the same pins.
+
+Confirm the board revision, header routing and TI firmware's data UART before fixing pin numbers or baud rate. The TI guide describes a UART for configuration and processed output, plus expansion connectors. Do not assume that the Nordic and TI headers can plug into each other. USB remains available for power and initial programming. Live PC data goes over Wi-Fi.
+
+References: [TI board guide](https://www.ti.com/lit/pdf/SWRU596), [Nordic board power](https://docs.nordicsemi.com/r/bundle/ug_nrf7002_dk/page/ug/nrf7002_dk/vdd_power_sources.html), [Adafruit TXB0108](https://www.adafruit.com/product/395).
 
 ## Common controller and power
 
-Use the standard XIAO nRF52840. It does not need the Sense version's microphone or IMU. [Seeed's pin map](https://wiki.seeedstudio.com/XIAO_BLE/) identifies D0 and D1 as analog-capable pins, D6 as TX and D7 as RX. GPIO signals stay at 3.3V. [Zephyr lists ADC, GPIO and UART support](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html) for this board. Verify that support in the selected nRF Connect SDK version before fixing the project configuration.
+Use the XIAO nRF52840 boards provided by the course lab. The standard and Sense versions can serve these GPIO and ADC roles. The Sense microphone and IMU stay unused. [Seeed's pin map](https://wiki.seeedstudio.com/XIAO_BLE/) identifies D0 and D1 as analog-capable pins, D6 as TX and D7 as RX. GPIO signals stay at 3.3V. [Zephyr lists ADC, GPIO and UART support](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html) for this board. Match the firmware board target to the lab board and the selected nRF Connect SDK version.
 
 Use regulated 5V USB for the first build. Each node has common ground between its sensor and controller. The bathroom sensor takes its power from the 5V supply, never from the XIAO 3.3V pin. Use a fused or current-limited 5V distribution connection when splitting power. Do not connect independent 5V supplies together or power a board through two sources at once.
 
@@ -51,14 +61,16 @@ For each channel, wire 3.3V through the FSR to a divider junction. Connect 10kΩ
 
 Start with a flat support and a thin compliant load spreader beneath the mattress contact area. The mounting must transfer a small, repeatable part of the load onto each strip. A guest's entire load must not concentrate on the sensing film. Protect the tail from bending and leave the sensor vent clear.
 
-Save an empty-mattress baseline. Use separate occupied and empty thresholds with a settling interval so small movements do not chatter between states. The sensor can respond to luggage too, so pressure alone does not identify a person. The gateway combines the pressure change with radar movement.
+Save an empty-mattress baseline. Use separate occupied and empty thresholds with a settling interval so small movements do not chatter between states. During occupancy, keep a recent stable pressure reading for each channel. A sustained drop is a candidate Bed Exit event. The gateway pairs it with fresh radar movement out of the bed zone toward the bathroom before lighting the path.
+
+The whole bed can remain Occupied when one guest leaves. Keep the occupancy state and exit event separate. A rise on one strip and fall on the other can be a change of position, so evaluate both channels together and check radar movement. ADC readings show load changes, not a reliable person count. Radar helps locate movement and supports bed-zone presence when coverage allows it. This first rule does not need to identify which guest left.
 
 | Check | What we record |
 | --- | --- |
 | Empty mattress, then repeated entry and exit | Baseline, saturation, drift and switching delay |
 | Sitting at the edge and lying in different positions | Whether either strip still detects useful pressure change |
 | Luggage on the bed | False occupancy and whether radar helps resolve it |
-| Two guests, with one leaving | Whether a partial load change is repeatable enough for a separate bed-exit event |
+| One guest leaving while another stays | Pressure-drop event, outward radar movement and path lighting while Bed Occupied stays true |
 
 A bed that saturates both channels even when empty needs a different mounting or a different sensing method. A tabletop pressure test cannot establish performance in a hotel mattress.
 
