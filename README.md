@@ -61,11 +61,11 @@ The nRF7002 DK and two XIAO nRF52840 Sense actuator boards are available. The TI
 
 #### Examples of hotel brands
 
-JW Marriott and The Ritz-Carlton are examples of luxury hotel brands. Both logos come from [Marriott's luxury brands page](https://www.marriott.com/luxury/about-us).
+JW Marriott and The Ritz-Carlton are examples of luxury hotel brands. Both logos come from [Marriott's brands page](https://www.marriott.com/brands.mi).
 
 | JW Marriott | The Ritz-Carlton |
 | :---: | :---: |
-| <img src="https://cache.marriott.com/content/dam/marriott-digital/luxury-group/global/en_us/logo/unlimited/assets/pdt-Logo-Square-JW-Marriott-532341475912162.png" alt="JW Marriott logo" width="110"> | <img src="https://cache.marriott.com/content/dam/marriott-digital/luxury-group/global/en_us/logo/unlimited/assets/pdt-Logo-Square-Ritz-Carlton-397027555716071.png" alt="The Ritz-Carlton logo" width="110"> |
+| <img src="docs/assets/jw-marriott.jpg" alt="JW Marriott logo" width="150"> | <img src="docs/assets/ritz-carlton.jpg" alt="The Ritz-Carlton logo" width="150"> |
 
 These brands illustrate our customer profile. They are not project partners.
 
