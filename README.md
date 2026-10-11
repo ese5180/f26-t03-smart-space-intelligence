@@ -1,10 +1,26 @@
 # S²I — Smart Space Intelligence
 
-**Understand Spaces Without Cameras**
+## Understand Spaces Without Cameras
 
-PRIVATE · INTELLIGENT · ADAPTIVE
+**PRIVATE · INTELLIGENT · ADAPTIVE**
 
-**ESE 5180 | Team T03 | Velo**
+Premium room experiences need more context than a motion sensor can provide. Private spaces need a better option than video.
+
+![S²I hotel room concept](docs/assets/hotel-concept.png)
+
+*Concept illustration from our pitch deck. The room model is a design, not a radar scan.*
+
+S²I combines mmWave sensing with small wireless nodes and a local context engine. Our first market is large U.S. luxury hotels, especially new properties and hotels planning a renovation.
+
+[Sensor selection and wiring](docs/sensing-nodes.md) · [Room services and pilot tests](docs/room-services.md)
+
+| Customer question | Our answer |
+| --- | --- |
+| Why would a hotel care? | Offer gentle night lighting and useful room controls without video in bedrooms or bathrooms. |
+| What makes S²I different? | Combine approximate location with bed, bathroom and door observations, then run service rules inside the room. |
+| Why is it a platform? | The room map and context engine stay the same. Each service uses the observations it needs. |
+
+**ESE 5180, Team T03, Velo**
 
 | Team member | Email |
 | --- | --- |
@@ -16,17 +32,32 @@ PRIVATE · INTELLIGENT · ADAPTIVE
 
 ### Product Function
 
-S²I helps a room understand where people are without using cameras. Four wireless nodes, including the main radar node, send information to a gateway that makes decisions inside the room. We want to start with large U.S. luxury hotels that invest in guest-room technology, where this room awareness could support services such as gentle lighting on the way to the bathroom at night.
+S²I gives indoor spaces camera-free awareness of occupancy, approximate zones and movement. Four sensing nodes report to a local gateway that combines their observations and controls wireless room devices. We focus on hotels, where this context can support night guidance lighting while detailed sensing stays inside the room.
+
+### Product and classroom demonstration
+
+| | Full hotel design | Portable classroom demo |
+| --- | --- | --- |
+| Sensing | Main mmWave, bed, bathroom and entry nodes | One TI IWRL6432BOOST in the visible demo area |
+| Gateway | nRF7002 DK with local context engine | The same Nordic gateway |
+| Wireless links | BLE sensing and actuation, Wi-Fi dashboard | Short radar-to-gateway UART, BLE actuators, Wi-Fi dashboard |
+| Services | Night guidance using several sensors | Four light sections and a miniature curtain |
+| Visualization | Engineering room states | Approximate XY position in an editable 3D room model |
+
+The demo is a portable way to show the sensing and control chain. Bed occupancy and presence in an enclosed bathroom need their own sensors. Naming a classroom corner Bathroom Zone does not make it a measurement behind a wall.
+
+The nRF7002 DK and two XIAO nRF52840 Sense actuator boards are available. The TI radar has been ordered. The additional sensing parts below are selected for the hotel prototype, with mounting and detection tests still to run. Ten hotel emails are awaiting replies.
 
 ### Target Market & Demographics
 
-**Why hotels?** A basic motion sensor or door switch can tell a hotel very little about where a guest is in the room. A camera could provide more detail, but it is a poor fit for bedrooms and bathrooms. We want to give hotels enough information to offer useful services while keeping detailed sensing inside the room.
+**Primary market: large U.S. luxury hotels.** We would approach owners and operators before a new build or renovation, when room controls, mounting positions and low-voltage power can still be planned. The first step would be one sample room, followed by an agreed installation and maintenance plan.
 
 | Question | Our answer |
 | --- | --- |
-| Who uses it? | Guests benefit from room services. Facilities, housekeeping, and maintenance staff may use approved service and device information. |
-| Who buys it? | Hotel operators and hotel ownership or management groups. |
-| Where would it be used? | Guest rooms in large U.S. luxury hotels first. Our first prototype will use a simulated hotel room. |
+| Who uses it? | Guests use room services. Facilities, housekeeping and maintenance staff see approved service and device information. |
+| Who buys it? | Hotel operators, owners and management groups. A room-controls integrator may help specify and install it. |
+| Who benefits first? | Guests who want a gentle path light at night and room controls that do not require a camera. We have not chosen an age group. |
+| Where does it start? | A sample guest room in a large luxury property, with a path to repeating the setup across similar rooms. |
 
 #### Examples of hotel brands
 
@@ -36,60 +67,53 @@ JW Marriott and The Ritz-Carlton are examples of luxury hotel brands. Both logos
 | :---: | :---: |
 | <img src="https://cache.marriott.com/content/dam/marriott-digital/luxury-group/global/en_us/logo/unlimited/assets/pdt-Logo-Square-JW-Marriott-532341475912162.png" alt="JW Marriott logo" width="110"> | <img src="https://cache.marriott.com/content/dam/marriott-digital/luxury-group/global/en_us/logo/unlimited/assets/pdt-Logo-Square-Ritz-Carlton-397027555716071.png" alt="The Ritz-Carlton logo" width="110"> |
 
+These brands illustrate our customer profile. They are not project partners.
+
 #### Market size and expected capture
 
-Our first customer profile is a large luxury hotel that already invests in guest-room technology. For a wider U.S. market estimate, we use three STR and CoStar categories: **Luxury, Upper Upscale, and Upscale**. We leave out Midscale and Upper Midscale hotels.
+CoStar's March 2026 report lists rooms under construction and their share of existing rooms. Dividing the count by that share gives an approximate room base. The percentages are rounded, so the estimates are rounded too. [1]
 
-CoStar reported how many rooms were under construction in each category in March 2026. It also gave that number as a share of existing rooms. We divided the construction count by the share to estimate the existing room count. [6]
-
-| Hotel category | Rooms under construction | Share of existing rooms | Our estimate of existing rooms |
+| Category | Rooms under construction | Share of existing rooms | Estimated existing rooms |
 | --- | ---: | ---: | ---: |
-| Luxury | 8,039 | 4.5% | About 179,000 |
-| Upper Upscale | 13,932 | 2.0% | About 697,000 |
-| Upscale | 31,204 | 3.3% | About 946,000 |
-| **Total** | | | **About 1.82 million** |
+| Luxury | 8,039 | 4.5% | 179,000 |
+| Upper Upscale | 13,932 | 2.0% | 697,000 |
+| Upscale | 31,204 | 3.3% | 946,000 |
+| **Broader expansion pool** | | | **About 1.82 million** |
 
 ```mermaid
 pie showData
-    title Estimated rooms in our target hotel categories, thousands
+    title Estimated U.S. rooms, thousands
     "Luxury" : 179
     "Upper Upscale" : 697
     "Upscale" : 946
 ```
 
-The chart uses our estimates from [CoStar's March 2026 report](https://www.costar.com/products/str-benchmark/resources/press-releases/us-hotel-construction-down-15-consecutive-months). It is a visual summary of the table, not a separate market estimate.
+Luxury is our starting category. The large properties ready to install new room technology form a smaller subset that we have not counted. Upper Upscale and Upscale are expansion categories, rather than equally strong initial customers. AHLA's 5.7 million rooms cover all U.S. lodging and are not our initial market. [2]
 
-These room counts are approximate because CoStar rounded the percentages. For context, AHLA reports 5.7 million guest rooms across all U.S. lodging properties. The **1.82 million rooms** are a wider expansion market, not a count of large tech-ready luxury hotel rooms. [1]
+We keep $250 per room as an **illustrative selling-price assumption**, not a finished package quote or a proven installed cost. The production radar, integration work, enclosure and installation could change it substantially. Development-board costs cannot establish a commercial margin.
 
-We use **$250 per equipped room** as a starting price assumption. This would cover the four sensing nodes, a share of the gateway cost, power supplies, housing, a lighting control connection, and basic installation. It does not include a recurring software fee. We still need to check this price against actual parts, installation work, and what hotels would pay.
-
-| Price scenario | Assumed revenue per room | One-time opportunity across about 1.82 million rooms |
+| Scenario at $250 per room | Rooms | One-time revenue |
 | --- | ---: | ---: |
-| Low | $150 | About $273 million |
-| **Base** | **$250** | **About $455 million** |
-| High | $400 | About $728 million |
+| All rooms in the Luxury category | About 179,000 | About $45 million |
+| Broader category pool | About 1.82 million | About $455 million |
+| Early adoption example: 10 hotels with 200 rooms each | 2,000 | $500,000 |
 
-At our base price, the roughly **179,000 U.S. Luxury rooms** alone represent about **$45 million**. The number of rooms in large, tech-ready luxury hotels would be smaller, but we do not have a reliable count for that subset yet.
+The early adoption example would cover about 1.1% of the estimated Luxury room base within three years of a commercial launch. It is a planning scenario. Installation cost, hotel willingness to pay and any software fee need separate evidence.
 
-For an early sales example, suppose we equip **200 rooms in each of 10 hotels** within three years of a commercial launch. That is **2,000 rooms**, or about **1.1%** of the estimated Luxury room count. At $250 per room, it would bring in **$500,000 once**. This is a sizing scenario for early adoption.
+#### Competitors and positioning
 
-#### Competitors and our idea
+| Competitor | Existing strengths | What we would compare in a pilot |
+| --- | --- | --- |
+| [Honeywell INNCOM](https://buildings.honeywell.com/us/en/brands/our-brands/hospitality/what-we-do/inncom-system/inncom-premium) | Hotel energy management and connected guest room controls | Whether spatial and bed context improves a chosen service beyond occupancy control |
+| [Schneider Electric Connected Room](https://www.se.com/ca/en/work/solutions/hotels/guest-room-management/) | Connected room comfort, lighting and building integration | Installation effort and the value of adding room zones |
+| [Lutron myRoom](https://www.lutron.com/us/en/controls/systems/hospitality-systems) | Hospitality lighting, shades and room controls | Local service behavior and compatibility with existing equipment |
+| [Aqara Presence Sensor FP2](https://aqara.com/en/product/presence-sensor-fp2/) | Camera-free mmWave presence and configured zones | Whether separate bed and bathroom observations help in occluded areas |
 
-| Existing product | What it already does |
-| --- | --- |
-| Honeywell INNCOM | Uses occupancy information to manage energy and connect guest room controls. [2] |
-| Schneider Electric EcoStruxure Connected Room | Connects occupancy sensing with lighting, comfort controls, and hotel systems. [3] |
+Smart hotel controls and camera-free sensing already exist in the U.S. Our proposed difference is the combination of distributed observations, a configurable room map and local service rules. A successful pilot must show why that combination is worth the extra installation and maintenance.
 
-Product examples from the competitors' sites and product coverage:
+<img src="https://honeywell.scene7.com/is/image/Honeywell65/ba-bms-D1-528-6V-Front" alt="Honeywell INNCOM D1 thermostat" width="150">
 
-| Honeywell INNCOM D1 thermostat | Schneider Electric SpaceLogic room controller |
-| :---: | :---: |
-| <img src="https://honeywell.scene7.com/is/image/Honeywell65/ba-bms-D1-528-6V-Front" alt="Honeywell INNCOM D1 thermostat" width="150"> | <img src="https://img.interempresas.net/fotos/P4689585.jpg" alt="Schneider Electric SpaceLogic touchscreen room controller" width="180"> |
-| [Honeywell product page](https://buildings.honeywell.com/us/en/products/by-category/control-panels/building-controls/thermostats/honeywell-inncom-d1-thermostat) | [Schneider product page](https://www.se.com/us/en/product-range/246074143-spacelogic-touchscreen-room-controller/) · [Photo source](https://www.interempresas.net/Electricidad/563150-Schneider-Electric-lanza-su-nuevo-dispositivo-control-salas-Touchscreen-Room-Controller.html) |
-
-These companies already offer smart hotel rooms. Our idea is to combine **approximate room zones, several small sensors, and decisions made inside the room**. We need to learn whether that extra room awareness solves a problem that current systems do not solve well enough.
-
-The same sensing and decision system could support more than lighting. Homes, offices, senior living, and smart buildings are possible future uses. **Hotels are the focus of this project.**
+*An existing hotel-room product: [Honeywell INNCOM D1 thermostat](https://buildings.honeywell.com/us/en/products/by-category/control-panels/building-controls/thermostats/honeywell-inncom-d1-thermostat). Image from Honeywell.*
 
 ### Stakeholders
 
@@ -112,120 +136,146 @@ These ten hotels are possible contacts. Their email addresses are public hotel i
 
 We emailed all ten hotel contacts on **September 24, 2026**. We are waiting for replies.
 
+Hotel owners, developers and room-controls integrators are additional interview targets because they influence renovation budgets and installation choices. They are not confirmed contacts or sponsors.
+
+### Sensor selection
+
+| Node | Selected prototype part | Signal and power | Observation |
+| --- | --- | --- | --- |
+| Main spatial node | TI IWRL6432BOOST | 5V USB. Short UART to a BLE bridge for a separate wireless node | Approximate XY, zone and movement |
+| Bed | Two Interlink FSR 408 strips, 609.6mm version | 3.3V divider into two XIAO ADC inputs. XIAO receives 5V USB | Bed Occupied or Empty after mattress calibration |
+| Bathroom | DFRobot SEN0557, LD2410 | 5V sensor power, 3.3V presence GPIO to XIAO. UART for configuration | Bathroom Occupied or Empty |
+| Entry | Adafruit magnetic contact switch, product 375 | Reed contact to XIAO GPIO with 3.3V pull-up. XIAO receives 5V USB | Door Open or Closed |
+
+Each added node uses its own **XIAO nRF52840** running Zephyr through the nRF Connect SDK. The three nodes need three additional boards. Our two existing Sense boards remain assigned to the lights and curtain. A separate wireless TI spatial node also needs a BLE bridge because the TI board has no BLE radio. The classroom demo connects TI directly to the gateway instead. [3–6]
+
+The bed, bathroom and entry sensors plus their three controllers total **$57.53** at the checked single-unit prices. This excludes passives, USB supplies, cables, mounts, shipping and tax. It also excludes the main radar, its optional BLE bridge and the gateway. The detailed [node document](docs/sensing-nodes.md) includes quantities, connections and manufacturer references.
+
 ### System-Level Diagrams
-
-Our first prototype has **four separate wireless sensing nodes and one room gateway**. The gateway also controls four small lights and sends limited information to a dashboard.
-
-| Node | Proposed sensor | What it tells us |
-| --- | --- | --- |
-| Main room node | Radar that reports position data | Presence, approximate zone, and movement. |
-| Bed node | Pressure pad | Bed Occupied or Empty. |
-| Bathroom node | Local presence sensor | Bathroom Occupied or Empty. |
-| Entry node | Door contact switch | Door Open or Closed. |
-
-Each sensing node uses a Nordic microcontroller and Bluetooth Low Energy. Firmware will run on Zephyr through the nRF Connect SDK. We plan to use an **nRF7002 DK** for the gateway. It has an nRF5340 host chip and an nRF7002 Wi-Fi chip. [4] We have not chosen the final radar module. LD2450 class and TI IWR6843 class modules are possible options. We also need to choose the bed and bathroom sensors.
-
-**Parts needed for the prototype:** Four Nordic Bluetooth development boards, one gateway board, four sensors, four low-voltage light segments, a light driver, and suitable USB and light power supplies. We will check the available boards and the selected parts' electrical needs before building. The first prototype will not use batteries.
 
 #### Device block diagram
 
-The sensing-node block below represents **one node**. We will build four of them, with a different sensor on each. Power and signal connections will depend on the parts we choose.
+This diagram shows sensor signals and local power. BLE carries node data. USB cables supply power rather than sending readings to the PC.
 
 ```mermaid
 flowchart TB
-    subgraph NODE["One sensing node, repeated four times"]
-        USB["USB power"] --> REG["Board regulation and sensor power"]
-        REG --> MCU["Nordic MCU, Bluetooth, Zephyr"]
-        REG --> SENSOR["Radar, bed, bathroom, or door sensor"]
-        SENSOR -->|"Sensor data"| MCU
+    subgraph BED["Bed node"]
+        BP["5V USB"] --> BX["XIAO nRF52840"]
+        BX -->|"3.3V"| FSR["Two FSR 408 dividers"]
+        FSR -->|"Two ADC channels"| BX
     end
-    subgraph GATEWAY["Room gateway and lighting"]
-        PWR["USB power"] --> RAIL["Board regulation"]
-        RAIL --> HOST["nRF5340 and local context engine"]
-        RAIL --> WIFI["nRF7002 Wi-Fi chip"]
-        HOST <-->|"Board connection"| WIFI
-        HOST -->|"Control signal"| DRIVER["Light driver"]
-        LIGHTPOWER["Light power supply"] --> DRIVER
-        DRIVER --> LIGHTS["Four separate low-voltage lights"]
+    subgraph BATH["Bathroom node"]
+        HP["Regulated 5V"] --> HX["XIAO nRF52840"]
+        HP --> LD["SEN0557 LD2410"]
+        LD -->|"3.3V OUT"| HX
+        HX <-->|"Configuration UART"| LD
     end
-    MCU -.->|"Bluetooth link"| HOST
+    subgraph ENTRY["Entry node"]
+        EP["5V USB"] --> EX["XIAO nRF52840"]
+        REED["Reed switch and 10k pull-up"] -->|"GPIO"| EX
+    end
+    subgraph SPATIAL["Separate wireless spatial node"]
+        RP["5V USB"] --> TI["TI IWRL6432BOOST"]
+        RP --> BR["Nordic BLE bridge"]
+        TI -->|"Voltage-matched UART"| BR
+    end
 ```
+
+The bathroom module uses the 5V supply, not the XIAO 3.3V rail. The three added nodes start with regulated USB power. Battery operation needs measured current and a suitable power design.
 
 ---
 
 #### Communication diagram
 
-The device diagram above shows what is inside each unit. This second diagram shows how the units share information and where it goes.
-
 ```mermaid
-flowchart LR
-    MM["Main room node"] -->|"Bluetooth"| GW["Room gateway and context engine"]
-    BED["Bed node"] -->|"Bluetooth"| GW
-    BATH["Bathroom node"] -->|"Bluetooth"| GW
-    ENTRY["Entry node"] -->|"Bluetooth"| GW
-    GW -->|"Local control"| LIGHT["Four-stage lighting"]
-    GW -->|"Wi-Fi"| WEB["Backend and dashboard"]
-    GW -->|"Wi-Fi"| MF["Memfault device monitoring"]
+flowchart TB
+    MM["Main spatial node"] -->|"BLE"| GW["nRF7002 DK gateway
+Local context engine"]
+    BED["Bed node"] -->|"BLE"| GW
+    BATH["Bathroom node"] -->|"BLE"| GW
+    ENTRY["Entry node"] -->|"BLE"| GW
+    GW -->|"BLE command and acknowledgement"| LED["XIAO light controller
+Four LED sections"]
+    GW -->|"BLE command and acknowledgement"| CURTAIN["XIAO curtain controller
+Motor and end switches"]
+    GW <-->|"Wi-Fi on local network"| UI["Engineering dashboard
+Editable room map"]
+    GW -->|"TLS, approved fields only"| CLOUD["Optional backend
+Device health and service status"]
 ```
 
-The gateway combines the sensor readings and controls the lights **inside the room**. The lighting can keep working if the Internet goes down, as long as the room has power and the Bluetooth links still work.
+The gateway makes real-time decisions and sends actuator commands. Internet loss must not stop local lighting. The dashboard needs the local network to display live data, even when the Internet is unavailable.
 
-**Privacy plan:** Raw radar reports, continuous tracks, and detailed histories of room zones, bed use, bathroom use, and sensor decisions stay inside the room by default. The backend mainly needs device health, firmware version, connection status, and whether a service is running. We would send an extra room state only if a specific service or approved hotel task needs it. This reduces exposure, though room information can still be sensitive.
+For the classroom demo, the TI board replaces the separate spatial node and connects to the gateway over a short UART. Wi-Fi and BLE still carry the dashboard and actuator traffic.
 
-**Detailed sensing → local decisions → only the needed information → backend.**
+**Privacy:** no video and no facial recognition. Continuous radar tracks and detailed bed or bathroom histories stay local by default. The engineering dashboard can show live states for testing. A hotel view would expose only fields needed for an agreed service. Optional Memfault reports cover device health, not guest sensing. [7]
 
-For testing, our engineering dashboard may show current bed, bathroom, door, zone, and occupancy states. Hotel staff would see only the information needed for an approved service or task. Memfault will track gateway health, such as firmware version, reboot reason, and uptime. It will not receive guest room sensing data. [5]
+#### First service: Night Guidance Lighting
 
-**Initial test settings:** The numbers below are starting points for our prototype. We will adjust them after testing the hardware and talking with stakeholders.
+1. A stable bed reading changes from Occupied to Empty.
+2. Fresh radar movement toward the bathroom starts a dim light ahead of the guest.
+3. The path sections follow position. Bathroom presence confirms arrival and holds the entrance light briefly.
+4. The service fades after the return path or an inactivity timeout.
 
-Nodes will report changes and send a check-in message at least every **2 seconds**. While online, the gateway will send only approved data at least every **2 seconds**. If a node has not reported for **5 seconds**, its state becomes Stale. The gateway uses new movement reports rather than old ones to start lighting. It clears any unfinished lighting trigger when a node reconnects. The room is Occupied if a current sensor sees someone. It is Empty only if all three presence sensors give current negative readings. Otherwise, it is Unknown. A door opening by itself does not prove that the room is occupied.
+**The path must light before the guest reaches the bathroom.** Bathroom confirmation finishes the sequence rather than delaying the first light. For two guests, a partial pressure change may be useful even when the bed remains occupied, but that extension needs separate testing.
 
-#### MVP service: Night Guidance Lighting
+In the classroom, movement and the editable path drive the lights. It is a demonstration of the local control chain, rather than a bed-exit measurement. WS2812B brightness uses digital pixel values. A starting brightness cap of 10% is a tuning value, not a measured illuminance or a separate PWM input.
 
-**Bed Occupied → Bed Empty → movement toward bathroom → four lights turn on in order → bathroom sensor confirms arrival.**
+#### Room services to develop
 
-The bed must change from Occupied to Empty, and the radar must then show movement from the bed area toward the bathroom. The bed change alone will not turn on the lights. The bathroom sensor confirms arrival; it does not start the lighting.
+| Idea | Guest or hotel benefit | Practical next test |
+| --- | --- | --- |
+| Lights ahead of the guest | The route is visible before the next step, with a return path too | Test direction changes, pauses and two people crossing |
+| Deliberate curtain interaction | A gesture in one chosen zone controls the curtain | Compare intentional waves with ordinary walking and require an actuator acknowledgement |
+| Repeatable room setup | Similar hotel rooms reuse a map and rule configuration | Clone a room profile, then check every node and boundary in the new room |
+| Guest-selected service settings | Guests choose automatic lighting, brightness and enabled gestures | Test a physical override and confirm disabled services issue no automatic commands |
 
-The four lights follow this path: **Bed edge → Path → Wall or hallway edge → Bathroom entrance**. Our first test will turn on each light **0.5 seconds** after the previous one. We will start with a **10% PWM duty cycle**, a dimming control setting, and adjust it to suit the actual lights. The lights turn off **30 seconds** after the last qualifying movement or bathroom presence update. The demo will use one participant and room zones we have marked out.
+These ideas reuse the same observations and context engine. The [service document](docs/room-services.md) defines behavior and tests. Locks, assistance alerts and a permanent room panel would require additional interfaces and stakeholder input. We do not claim fall detection or a medical safety service.
 
 ### Security Requirements Specification
 
-These are the main security goals for the prototype.
-
 | ID | Requirement |
 | --- | --- |
-| SEC-01 | The gateway shall accept reports only from approved sensing nodes over encrypted Bluetooth links. Internet connections shall use TLS, check the server certificate, and identify the gateway to the service. |
-| SEC-02 | Raw radar reports and continuous tracks shall stay in the room. Detailed sensing history shall stay local by default. The system shall send only approved data needed for device health, a chosen service, an authorized hotel task, or an engineering test. Diagnostic logs shall not include guest room sensing data or passwords. |
-| SEC-03 | A user shall sign in and have the right permission to view dashboard data or change settings. |
-| SEC-04 | A device that supports remote firmware updates shall reject an unsigned or changed firmware image. |
+| SEC-01 | Only approved nodes can report or receive control commands. BLE links use encryption. Backend links use TLS with certificate checks. |
+| SEC-02 | Raw tracks and detailed sensing histories stay local by default. Cloud fields use an explicit allowlist. Health logs exclude guest sensing and credentials. |
+| SEC-03 | Dashboard users have the right permissions. Only an authorized user can change room maps or services. |
+| SEC-04 | Devices supporting remote updates verify signed firmware and reject altered images. |
 
 ### Hardware Requirements Specification
 
 | ID | Requirement |
 | --- | --- |
-| HRS-01 | The prototype shall have four separate Nordic sensing nodes that use Bluetooth and a separate Nordic gateway that connects to Wi-Fi. |
-| HRS-02 | The main radar node shall report presence, movement, and approximate bed, path, and bathroom approach zones. |
-| HRS-03 | The other three nodes shall report bed occupancy, bathroom presence, and door open or closed state. |
-| HRS-04 | The lighting hardware shall control four low-voltage lights separately, using power and signal levels that are safe for the chosen parts. |
+| HRS-01 | The hotel prototype uses four sensing nodes and a Nordic room gateway. The portable classroom setup uses the radar, gateway and two actuator boards. |
+| HRS-02 | The main radar supplies approximate planar movement and zones inside its tested field of view. A 3D software model displays that position. |
+| HRS-03 | The bed, bathroom and entry nodes use the selected sensors and power connections described above. Each includes its own BLE controller. |
+| HRS-04 | Four LED sections respond separately. The miniature curtain has two end switches and a motor supply independent of the MCU regulator. |
+| HRS-05 | UART and GPIO levels match the receiving board. LED and motor currents do not pass through MCU power pins. |
 
 ### Software Requirements Specification
 
-The timing numbers are starting points for testing. We may change them after measuring the prototype.
+These timing values are prototype targets, with measurements to follow.
 
 | ID | Requirement |
 | --- | --- |
-| SRS-01 | All Nordic application firmware shall run on Zephyr using the nRF Connect SDK. |
-| SRS-02 | The gateway shall start the lights within **1 second** when new movement toward the bathroom follows a bed exit within **10 seconds**. The movement report shall be at most **1 second** old, and the bed state shall still be Empty. This shall work without Internet access. |
-| SRS-03 | The gateway shall mark a node Stale after **5 seconds** without an update. The engineering dashboard shall show a new state within **2 seconds** of receiving it and mark the room data Stale after **5 seconds** without a gateway update. Unknown and Stale shall not be shown as Empty. |
-| SRS-04 | The gateway shall use Memfault to report its firmware version, reboot reason, and uptime without sharing guest room sensing data. |
+| SRS-01 | Nordic application firmware uses Zephyr through the nRF Connect SDK. The TI radar uses compatible TI firmware. |
+| SRS-02 | A qualifying hotel bed exit followed by fresh bathroom-direction movement starts lighting within 1 second. The starting bed-exit window is 10 seconds, with movement at most 1 second old. |
+| SRS-03 | Nodes send state changes and a heartbeat at least every 2 seconds. After 5 seconds without a report, the gateway marks that node Stale. Unknown and Stale never become Empty automatically. |
+| SRS-04 | The engineering dashboard displays a received state within 2 seconds and flags lost gateway updates. Editing a layout saves one version shared by gateway and dashboard. |
+| SRS-05 | Actuator commands have sequence numbers and acknowledgements. Curtain firmware stops on an end switch, a travel timeout or lost command authority. Manual stop overrides automation. |
+| SRS-06 | Optional Memfault reporting includes gateway firmware version, uptime and reboot reason without room sensing. |
 
-**How we will check it:** We will connect all four nodes, watch their states on the engineering dashboard, and try the lighting sequence with and without Internet access. We will also try a bed exit without bathroom movement, a late movement report, and a disconnected node. We will check all four lights, the timing values, the data sent online, and the Memfault health report. We will test that an unapproved node, an unauthorized dashboard user, and a changed firmware image are rejected where those features are supported.
+**Occupancy rule:** any fresh positive presence reading makes the room Occupied. Empty requires current negative readings from the main, bed and bathroom sensors after a settling interval. Missing or conflicting evidence gives Unknown. Door state alone does not establish occupancy or identity.
+
+**Validation:** measure detection and response timing with ground-truth observations. Include a still guest, an empty bed with luggage, a closed bathroom door, moving curtains, wrong-way motion and BLE interruption. Test local control without Internet, the curtain end switches, unauthorized nodes and altered firmware. Tracking and gesture recognition on the same TI firmware still need a combined test. No measured detection rates or hotel pilot results are available yet.
 
 ### References
 
-1. American Hotel & Lodging Association, [Our Industry](https://www.ahla.com/about/our-industry). U.S. hotel property and room counts.
-2. Honeywell, [INNCOM](https://buildings.honeywell.com/us/en/brands/our-brands/hospitality/what-we-do/inncom-system). Hotel room energy management and automation.
-3. Schneider Electric, [Connected Room Solutions for Hotels](https://www.se.com/us/en/work/solutions/hotels/guest-room-management/). Hotel room controls and building systems.
-4. Nordic Semiconductor, [nRF7002 DK](https://www.nordicsemi.com/Products/Development-hardware/nrf7002-dk). Gateway board and chips.
-5. Memfault, [nRF Connect SDK Integration Guide](https://docs.memfault.com/docs/mcu/nordic-nrf-connect-sdk-guide). Device health monitoring.
-6. CoStar, [U.S. hotel construction down for 15 consecutive months](https://www.costar.com/products/str-benchmark/resources/press-releases/us-hotel-construction-down-15-consecutive-months). March 2026 hotel construction data.
+1. [CoStar, March 2026 U.S. hotel construction report](https://www.costar.com/products/str-benchmark/resources/press-releases/us-hotel-construction-down-15-consecutive-months). Inputs for room-count estimates.
+2. [AHLA, Our Industry](https://www.ahla.com/about/our-industry). National room-count context.
+3. [Texas Instruments, IWRL6432BOOST](https://www.ti.com/tool/IWRL6432BOOST) and [user guide](https://www.ti.com/lit/pdf/SWRU596). Main radar development board.
+4. [Interlink FSR 408](https://buyinterlinkelectronics.com/products/fsr-model-408-609-6mm-length), [DFRobot SEN0557](https://www.dfrobot.com/product-2648.html), [Adafruit 375](https://www.adafruit.com/product/375). Selected sensor specifications and prices.
+5. [Seeed XIAO nRF52840](https://www.seeedstudio.com/Seeed-XIAO-BLE-nRF52840-p-5201.html), [pin map](https://wiki.seeedstudio.com/XIAO_BLE/), [Zephyr board documentation](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html). Controllers and software support.
+6. [Nordic nRF7002 DK](https://www.nordicsemi.com/Products/Development-hardware/nrf7002-dk). nRF5340 host and nRF7002 Wi-Fi gateway.
+7. [Memfault nRF Connect SDK integration](https://docs.memfault.com/docs/mcu/nordic-nrf-connect-sdk-guide). Device health integration.
+
+Competitor and stakeholder references appear beside the relevant entries. Hardware prices checked October 11, 2026. Wiring details and protocol references are in [Sensor selection and wiring](docs/sensing-nodes.md).
