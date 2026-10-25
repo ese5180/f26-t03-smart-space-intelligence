@@ -26,15 +26,17 @@ int light_strip_init(struct light_strip *ls, const struct device *dev, struct le
 enum s2i_light_result light_strip_apply(struct light_strip *ls,
 					const struct s2i_light_command *cmd)
 {
-	size_t segment_len = ls->num_pixels / S2I_LIGHT_SEGMENTS;
+	/* Segment k covers [k * n / 4, (k + 1) * n / 4), so every pixel is in one segment. */
+	for (size_t k = 0; k < S2I_LIGHT_SEGMENTS; k++) {
+		size_t start = k * ls->num_pixels / S2I_LIGHT_SEGMENTS;
+		size_t end = (k + 1) * ls->num_pixels / S2I_LIGHT_SEGMENTS;
+		bool on = cmd->segment_mask & BIT(k);
 
-	for (size_t i = 0; i < ls->num_pixels; i++) {
-		size_t segment = i / segment_len;
-		bool on = segment < S2I_LIGHT_SEGMENTS && (cmd->segment_mask & BIT(segment));
-
-		ls->pixels[i].r = on ? scale(cmd->r, cmd->brightness, ls->max_level) : 0;
-		ls->pixels[i].g = on ? scale(cmd->g, cmd->brightness, ls->max_level) : 0;
-		ls->pixels[i].b = on ? scale(cmd->b, cmd->brightness, ls->max_level) : 0;
+		for (size_t i = start; i < end; i++) {
+			ls->pixels[i].r = on ? scale(cmd->r, cmd->brightness, ls->max_level) : 0;
+			ls->pixels[i].g = on ? scale(cmd->g, cmd->brightness, ls->max_level) : 0;
+			ls->pixels[i].b = on ? scale(cmd->b, cmd->brightness, ls->max_level) : 0;
+		}
 	}
 	led_strip_update_rgb(ls->dev, ls->pixels, ls->num_pixels);
 	return S2I_LIGHT_OK;
