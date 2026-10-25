@@ -73,12 +73,17 @@ class ResultTests(unittest.TestCase):
                 suite = {"status": status, "runnable": runnable, "testcases": [{"status": status}]}
                 (build / "twister.json").write_text(json.dumps({"testsuites": [suite]}))
                 (build / "handler.log").write_text("runner log")
+                (build / ".config-trace.json").write_text('{"internal": true}')
+                (build / ".cache").mkdir()
+                (build / ".cache/internal.json").write_text('{"internal": true}')
                 if status == "passed" and runnable:
                     results.tests(build, out)
                 else:
                     with self.assertRaises(ValueError):
                         results.tests(build, out)
                 self.assertTrue((out / "handler.log").is_file())
+                self.assertFalse((out / ".config-trace.json").exists())
+                self.assertFalse((out / ".cache/internal.json").exists())
 
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash"), "Linux Bash required")

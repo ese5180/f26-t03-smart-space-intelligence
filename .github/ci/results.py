@@ -19,7 +19,9 @@ def collect(build, output):
 def tests(build, output):
     output.mkdir(parents=True, exist_ok=True)
     for path in build.rglob("*"):
-        if path.is_file() and path.suffix in (".log", ".xml", ".json"):
+        relative = path.relative_to(build)
+        if (path.is_file() and path.suffix in (".log", ".xml", ".json")
+                and not any(part.startswith(".") for part in relative.parts)):
             target = output / path.relative_to(build)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
