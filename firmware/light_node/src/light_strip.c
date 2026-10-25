@@ -43,6 +43,8 @@ enum s2i_light_result light_strip_apply(struct light_strip *ls,
 			ls->pixels[i].b = on ? scale(cmd->b, cmd->brightness, ls->max_level) : 0;
 		}
 	}
-	led_strip_update_rgb(ls->dev, ls->pixels, ls->num_pixels);
+	if (led_strip_update_rgb(ls->dev, ls->pixels, ls->num_pixels) != 0) {
+		return S2I_LIGHT_BUSY;
+	}
 	return S2I_LIGHT_OK;
 }
