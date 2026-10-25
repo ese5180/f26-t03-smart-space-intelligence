@@ -150,3 +150,14 @@ ZTEST(light_strip, test_uneven_strip_splits_into_contiguous_segments)
 			     "pixel %zu", i);
 	}
 }
+
+ZTEST(light_strip, test_invalid_commands_leave_the_strip_untouched)
+{
+	struct s2i_light_command too_bright = command(0x0f, 101, 10, 20, 30);
+	struct s2i_light_command bad_mask = command(0x10, 100, 10, 20, 30);
+
+	init_strip(255);
+	zassert_equal(light_strip_apply(&ls, &too_bright), S2I_LIGHT_BAD_VALUE);
+	zassert_equal(light_strip_apply(&ls, &bad_mask), S2I_LIGHT_BAD_VALUE);
+	zassert_equal(updates, 0);
+}
