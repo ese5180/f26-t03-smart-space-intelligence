@@ -1,0 +1,240 @@
+/*
+ * S2I BLE interface shared by the gateway and the XIAO nodes (interface v1).
+ *
+ * Agreed in 01-Project-Plan section 6. All multi-byte fields are little
+ * endian and are encoded/decoded field by field with the helpers below; do
+ * not memcpy C structs onto the wire. Positions are TI sensor coordinates
+ * (no room transform) in mm.
+ */
+
+#ifndef S2I_BLE_H_
+#define S2I_BLE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <zephyr/bluetooth/uuid.h>
+#include <zephyr/sys/byteorder.h>
+
+#define S2I_BLE_FORMAT_VERSION 1
+
+#define S2I_UUID(id) BT_UUID_128_ENCODE((id), 0x760d, 0x4b95, 0xa9c4, 0x790ade7bd708ULL)
+
+/* Radar node (peripheral). */
+#define S2I_UUID_RADAR_SVC_VAL     S2I_UUID(0x68d50001)
+#define S2I_UUID_RADAR_TARGETS_VAL S2I_UUID(0x68d50002) /* notify */
+#define S2I_UUID_RADAR_STATUS_VAL  S2I_UUID(0x68d50003) /* read + notify */
+
+/* Light node (peripheral). */
+#define S2I_UUID_LIGHT_SVC_VAL     S2I_UUID(0x68d51001)
+#define S2I_UUID_LIGHT_COMMAND_VAL S2I_UUID(0x68d51002) /* write with response */
+#define S2I_UUID_LIGHT_ACK_VAL     S2I_UUID(0x68d51003) /* notify */
+
+#define S2I_RADAR_DEVICE_NAME "S2I-Radar"
+#define S2I_LIGHT_DEVICE_NAME "S2I-Light"
+
+/* Gateway requests this ATT MTU; targets need at least S2I_TARGETS_MIN_MTU. */
+#define S2I_ATT_MTU_TARGET 247
+
+enum s2i_source {
+	S2I_SOURCE_LIVE_RADAR = 0,
+	S2I_SOURCE_REPLAY = 1,
+	S2I_SOURCE_SYNTHETIC = 2,
+};
+
+/* ---- targets: 9-byte header + 13 bytes per target, at most 12 targets ---- */
+
+#define S2I_MAX_TARGETS     12
+#define S2I_TARGETS_HDR_LEN 9
+#define S2I_TARGET_LEN      13
+#define S2I_TARGETS_LEN(n)  (S2I_TARGETS_HDR_LEN + (n) * S2I_TARGET_LEN)
+#define S2I_TARGETS_MAX_LEN S2I_TARGETS_LEN(S2I_MAX_TARGETS) /* 165 */
+#define S2I_TARGETS_MIN_MTU (S2I_TARGETS_MAX_LEN + 3)        /* 168 */
+
+struct s2i_target {
+	uint8_t id;      /* TI track id */
+	int16_t x_mm;
+	int16_t y_mm;
+	int16_t z_mm;
+	int16_t vx_mm_s;
+	int16_t vy_mm_s;
+	int16_t vz_mm_s;
+};
+
+struct s2i_targets {
+	uint8_t source;  /* enum s2i_source */
+	uint16_t seq;    /* node send counter, wraps at 2^16 */
+	uint32_t frame;  /* TI frame number */
+	uint8_t n;       /* 0 is a valid "no targets" frame */
+	struct s2i_target t[S2I_MAX_TARGETS];
+};
+
+/* Returns the encoded length, or 0 if n is out of range or buf is too small. */
+static inline size_t s2i_targets_encode(const struct s2i_targets *m, uint8_t *buf, size_t size)
+{
+	size_t len = S2I_TARGETS_LEN(m->n);
+
+	if (m->n > S2I_MAX_TARGETS || size < len) {
+		return 0;
+	}
+	buf[0] = S2I_BLE_FORMAT_VERSION;
+	buf[1] = m->source;
+	sys_put_le16(m->seq, &buf[2]);
+	sys_put_le32(m->frame, &buf[4]);
+	buf[8] = m->n;
+	for (uint8_t i = 0; i < m->n; i++) {
+		uint8_t *p = &buf[S2I_TARGETS_HDR_LEN + i * S2I_TARGET_LEN];
+		const struct s2i_target *t = &m->t[i];
+
+		p[0] = t->id;
+		sys_put_le16((uint16_t)t->x_mm, &p[1]);
+		sys_put_le16((uint16_t)t->y_mm, &p[3]);
+		sys_put_le16((uint16_t)t->z_mm, &p[5]);
+		sys_put_le16((uint16_t)t->vx_mm_s, &p[7]);
+		sys_put_le16((uint16_t)t->vy_mm_s, &p[9]);
+		sys_put_le16((uint16_t)t->vz_mm_s, &p[11]);
+	}
+	return len;
+}
+
+/* Returns false unless version, source, n <= 12 and len == 9 + 13 * n all hold. */
+static inline bool s2i_targets_decode(const uint8_t *buf, size_t len, struct s2i_targets *m)
+{
+	if (len < S2I_TARGETS_HDR_LEN || buf[0] != S2I_BLE_FORMAT_VERSION ||
+	    buf[1] > S2I_SOURCE_SYNTHETIC || buf[8] > S2I_MAX_TARGETS ||
+	    len != S2I_TARGETS_LEN(buf[8])) {
+		return false;
+	}
+	m->source = buf[1];
+	m->seq = sys_get_le16(&buf[2]);
+	m->frame = sys_get_le32(&buf[4]);
+	m->n = buf[8];
+	for (uint8_t i = 0; i < m->n; i++) {
+		const uint8_t *p = &buf[S2I_TARGETS_HDR_LEN + i * S2I_TARGET_LEN];
+		struct s2i_target *t = &m->t[i];
+
+		t->id = p[0];
+		t->x_mm = (int16_t)sys_get_le16(&p[1]);
+		t->y_mm = (int16_t)sys_get_le16(&p[3]);
+		t->z_mm = (int16_t)sys_get_le16(&p[5]);
+		t->vx_mm_s = (int16_t)sys_get_le16(&p[7]);
+		t->vy_mm_s = (int16_t)sys_get_le16(&p[9]);
+		t->vz_mm_s = (int16_t)sys_get_le16(&p[11]);
+	}
+	return true;
+}
+
+/* ---- status: 38 bytes, sent once per second and readable ---- */
+
+#define S2I_STATUS_LEN 38
+
+struct s2i_radar_status {
+	uint8_t source;
+	uint32_t boot_id;       /* changes every node boot; rebuild seq baseline */
+	uint32_t uptime_ms;
+	uint32_t rx_frames;     /* complete TI frames received over UART */
+	uint32_t parse_errors;  /* frames rejected by the TLV parser */
+	uint32_t uart_errors;
+	uint32_t ble_drops;     /* frames not sent: link busy, MTU too small, not subscribed */
+	uint32_t baud;
+	uint32_t range_errors;  /* id > 255, value outside i16, or more than 12 targets */
+	uint32_t resync_bytes;  /* bytes skipped while searching for a frame header */
+};
+
+static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t *buf,
+				       size_t size)
+{
+	if (size < S2I_STATUS_LEN) {
+		return 0;
+	}
+	buf[0] = S2I_BLE_FORMAT_VERSION;
+	buf[1] = s->source;
+	sys_put_le32(s->boot_id, &buf[2]);
+	sys_put_le32(s->uptime_ms, &buf[6]);
+	sys_put_le32(s->rx_frames, &buf[10]);
+	sys_put_le32(s->parse_errors, &buf[14]);
+	sys_put_le32(s->uart_errors, &buf[18]);
+	sys_put_le32(s->ble_drops, &buf[22]);
+	sys_put_le32(s->baud, &buf[26]);
+	sys_put_le32(s->range_errors, &buf[30]);
+	sys_put_le32(s->resync_bytes, &buf[34]);
+	return S2I_STATUS_LEN;
+}
+
+static inline bool s2i_status_decode(const uint8_t *buf, size_t len, struct s2i_radar_status *s)
+{
+	if (len != S2I_STATUS_LEN || buf[0] != S2I_BLE_FORMAT_VERSION ||
+	    buf[1] > S2I_SOURCE_SYNTHETIC) {
+		return false;
+	}
+	s->source = buf[1];
+	s->boot_id = sys_get_le32(&buf[2]);
+	s->uptime_ms = sys_get_le32(&buf[6]);
+	s->rx_frames = sys_get_le32(&buf[10]);
+	s->parse_errors = sys_get_le32(&buf[14]);
+	s->uart_errors = sys_get_le32(&buf[18]);
+	s->ble_drops = sys_get_le32(&buf[22]);
+	s->baud = sys_get_le32(&buf[26]);
+	s->range_errors = sys_get_le32(&buf[30]);
+	s->resync_bytes = sys_get_le32(&buf[34]);
+	return true;
+}
+
+/* ---- light: command 7 bytes (write with response), ack 3 bytes (notify) ---- */
+
+#define S2I_LIGHT_COMMAND_LEN 7
+#define S2I_LIGHT_ACK_LEN     3
+#define S2I_LIGHT_SEGMENTS    4
+#define S2I_LIGHT_MAX_BRIGHTNESS 100
+
+enum s2i_light_result {
+	S2I_LIGHT_OK = 0,
+	S2I_LIGHT_BAD_LENGTH = 1,
+	S2I_LIGHT_BAD_VALUE = 2,
+	S2I_LIGHT_BUSY = 3,
+};
+
+struct s2i_light_command {
+	uint16_t seq;
+	uint8_t segment_mask;   /* low 4 bits; 0 turns all segments off */
+	uint8_t brightness;     /* 0..100 */
+	uint8_t r;
+	uint8_t g;
+	uint8_t b;
+};
+
+static inline size_t s2i_light_command_encode(const struct s2i_light_command *c, uint8_t *buf,
+					      size_t size)
+{
+	if (size < S2I_LIGHT_COMMAND_LEN) {
+		return 0;
+	}
+	sys_put_le16(c->seq, &buf[0]);
+	buf[2] = c->segment_mask;
+	buf[3] = c->brightness;
+	buf[4] = c->r;
+	buf[5] = c->g;
+	buf[6] = c->b;
+	return S2I_LIGHT_COMMAND_LEN;
+}
+
+/* Returns S2I_LIGHT_OK or the result code the node should send back. */
+static inline enum s2i_light_result s2i_light_command_decode(const uint8_t *buf, size_t len,
+							     struct s2i_light_command *c)
+{
+	if (len != S2I_LIGHT_COMMAND_LEN) {
+		return S2I_LIGHT_BAD_LENGTH;
+	}
+	c->seq = sys_get_le16(&buf[0]);
+	c->segment_mask = buf[2];
+	c->brightness = buf[3];
+	c->r = buf[4];
+	c->g = buf[5];
+	c->b = buf[6];
+	if ((c->segment_mask & 0xF0) || c->brightness > S2I_LIGHT_MAX_BRIGHTNESS) {
+		return S2I_LIGHT_BAD_VALUE;
+	}
+	return S2I_LIGHT_OK;
+}
+
+#endif /* S2I_BLE_H_ */

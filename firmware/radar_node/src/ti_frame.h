@@ -1,0 +1,57 @@
+/*
+ * Framer and parser for the TI xWRL6432 SDK 5.5.3 UART output.
+ *
+ * Frame layout: 40-byte header (8-byte magic, then version, total length,
+ * platform, frame number, CPU cycles, detected objects, TLV count, subframe,
+ * all u32), followed by TLVs (u32 type, u32 payload length, payload).
+ */
+
+#ifndef TI_FRAME_H_
+#define TI_FRAME_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "s2i_ble.h"
+
+#define TI_FRAME_HEADER_LEN 40
+#define TI_FRAME_MAX_LEN    4096
+#define TI_FRAME_MAX_TLVS   128
+
+#define TI_TLV_TRACKS     308
+#define TI_TLV_TRACKS_ALT 1010
+#define TI_TRACK_LEN      112 /* u32 id + 27 floats */
+
+struct ti_framer {
+	uint8_t buf[TI_FRAME_MAX_LEN];
+	size_t len;
+	uint32_t frames;
+	uint32_t resync_bytes;
+	uint32_t invalid_headers;
+};
+
+/* Called for every complete frame; data is only valid during the call. */
+typedef void (*ti_frame_cb)(const uint8_t *frame, size_t len, void *user);
+
+void ti_framer_init(struct ti_framer *f);
+
+/* Feed raw UART bytes; calls cb once per complete frame found. */
+void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_frame_cb cb,
+		    void *user);
+
+struct ti_targets {
+	uint32_t frame;
+	uint8_t n;          /* targets stored in t[] */
+	uint32_t n_total;   /* targets in the frame, may exceed S2I_MAX_TARGETS */
+	uint32_t range_errors; /* targets dropped, ids above 255, values clamped to i16 */
+	struct s2i_target t[S2I_MAX_TARGETS];
+};
+
+/*
+ * Extract the track list from one complete frame.
+ * Returns 0 on success (a frame without a track TLV has n = 0), or a
+ * negative errno if the frame is malformed.
+ */
+int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *out);
+
+#endif /* TI_FRAME_H_ */

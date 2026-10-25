@@ -1,0 +1,48 @@
+/*
+ * Radar control over the XIAO UART (D6 = TX to J8-7, D7 = RX from J8-5).
+ *
+ * A dedicated thread owns the UART: it brings the radar CLI to a known rate,
+ * sends the configuration, then frames and parses the streamed output.
+ */
+
+#ifndef RADAR_CTRL_H_
+#define RADAR_CTRL_H_
+
+#include <stdint.h>
+
+#include "s2i_ble.h"
+#include "ti_frame.h"
+
+enum radar_state {
+	RADAR_IDLE = 0,
+	RADAR_CONFIGURING = 1,
+	RADAR_STREAMING = 2,
+	RADAR_ERROR = 3,
+};
+
+struct radar_stats {
+	uint8_t state;          /* enum radar_state */
+	uint32_t rx_frames;
+	uint32_t parse_errors;
+	uint32_t uart_errors;
+	uint32_t range_errors;
+	uint32_t resync_bytes;
+	uint32_t baud;
+	uint32_t rx_bytes;      /* raw UART bytes received, for wiring checks */
+	uint32_t ring_overflows; /* radar thread fell behind the UART */
+	uint32_t rx_stopped;    /* UART framing/overrun/break errors */
+	uint32_t baud_reg;      /* UARTE BAUDRATE register as programmed */
+};
+
+/* Called from the radar thread for every parsed frame. */
+typedef void (*radar_targets_cb)(const struct ti_targets *targets);
+
+int radar_ctrl_init(radar_targets_cb cb);
+
+/* Requests are handled asynchronously by the radar thread. */
+void radar_ctrl_start(void);
+void radar_ctrl_stop(void);
+
+void radar_ctrl_get_stats(struct radar_stats *stats);
+
+#endif /* RADAR_CTRL_H_ */

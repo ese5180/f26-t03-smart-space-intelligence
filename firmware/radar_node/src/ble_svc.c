@@ -1,0 +1,268 @@
+#include "ble_svc.h"
+
+#include <string.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
+
+#include "radar_ctrl.h"
+#include "s2i_ble.h"
+
+LOG_MODULE_REGISTER(ble_svc, LOG_LEVEL_INF);
+
+#define TARGETS_ATTR_IDX 2
+#define STATUS_ATTR_IDX  5
+
+static struct k_spinlock conn_lock;
+static struct bt_conn *current_conn;
+static bool targets_on;
+static bool status_on;
+static uint16_t seq;
+static uint32_t boot_id;
+static atomic_t drops;
+
+static void advertise_work_handler(struct k_work *work);
+static void status_work_handler(struct k_work *work);
+static K_WORK_DEFINE(advertise_work, advertise_work_handler);
+static K_WORK_DELAYABLE_DEFINE(status_work, status_work_handler);
+
+static void fill_status(uint8_t *buf)
+{
+	struct radar_stats rs;
+	struct s2i_radar_status st;
+
+	radar_ctrl_get_stats(&rs);
+	st.source = S2I_SOURCE_LIVE_RADAR;
+	st.boot_id = boot_id;
+	st.uptime_ms = k_uptime_get_32();
+	st.rx_frames = rs.rx_frames;
+	st.parse_errors = rs.parse_errors;
+	st.uart_errors = rs.uart_errors;
+	st.ble_drops = (uint32_t)atomic_get(&drops);
+	st.baud = rs.baud;
+	st.range_errors = rs.range_errors;
+	st.resync_bytes = rs.resync_bytes;
+	s2i_status_encode(&st, buf, S2I_STATUS_LEN);
+}
+
+static void targets_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(attr);
+	targets_on = (value == BT_GATT_CCC_NOTIFY);
+	LOG_INF("targets notifications %s", targets_on ? "on" : "off");
+	if (targets_on) {
+		radar_ctrl_start();
+	} else {
+		radar_ctrl_stop();
+	}
+}
+
+static void status_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(attr);
+	status_on = (value == BT_GATT_CCC_NOTIFY);
+}
+
+static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+			   uint16_t len, uint16_t offset)
+{
+	uint8_t data[S2I_STATUS_LEN];
+
+	fill_status(data);
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, data, sizeof(data));
+}
+
+BT_GATT_SERVICE_DEFINE(radar_svc,
+	BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_128(S2I_UUID_RADAR_SVC_VAL)),
+	BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(S2I_UUID_RADAR_TARGETS_VAL),
+			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL, NULL),
+	BT_GATT_CCC(targets_ccc_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(S2I_UUID_RADAR_STATUS_VAL),
+			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_READ,
+			       read_status, NULL, NULL),
+	BT_GATT_CCC(status_ccc_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+);
+
+static struct bt_conn *conn_get(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	struct bt_conn *conn = current_conn ? bt_conn_ref(current_conn) : NULL;
+
+	k_spin_unlock(&conn_lock, key);
+	return conn;
+}
+
+/*
+ * bt_gatt_notify() can block while the link is slow to free TX buffers. It
+ * runs in its own thread so the radar thread keeps draining the UART; the
+ * radar thread only queues frames and drops the oldest one when the queue is
+ * full (counted as a BLE drop).
+ */
+#define SENDER_STACK 2048
+#define SENDER_PRIO  6
+K_MSGQ_DEFINE(targets_q, sizeof(struct ti_targets), 4, 4);
+
+static void notify_targets(const struct ti_targets *targets)
+{
+	struct bt_conn *conn = conn_get();
+	struct s2i_targets msg = {
+		.source = S2I_SOURCE_LIVE_RADAR,
+		.seq = seq,
+		.frame = targets->frame,
+		.n = targets->n,
+	};
+	uint8_t buf[S2I_TARGETS_MAX_LEN];
+	size_t len;
+
+	if (conn == NULL || !targets_on) {
+		atomic_inc(&drops);
+		goto out;
+	}
+
+	memcpy(msg.t, targets->t, targets->n * sizeof(targets->t[0]));
+	len = s2i_targets_encode(&msg, buf, sizeof(buf));
+
+	/* No partial packets: if the ATT MTU cannot hold this frame, drop it. */
+	if (len == 0 || bt_gatt_get_mtu(conn) < len + 3) {
+		atomic_inc(&drops);
+		goto out;
+	}
+	if (bt_gatt_notify(conn, &radar_svc.attrs[TARGETS_ATTR_IDX], buf, len) == 0) {
+		seq++;
+	} else {
+		atomic_inc(&drops);
+	}
+out:
+	if (conn) {
+		bt_conn_unref(conn);
+	}
+}
+
+static void sender_thread(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	struct ti_targets targets;
+
+	while (true) {
+		k_msgq_get(&targets_q, &targets, K_FOREVER);
+		notify_targets(&targets);
+	}
+}
+
+K_THREAD_DEFINE(ble_sender, SENDER_STACK, sender_thread, NULL, NULL, NULL, SENDER_PRIO, 0, 0);
+
+void ble_svc_send_targets(const struct ti_targets *targets)
+{
+	if (!targets_on) {
+		atomic_inc(&drops);
+		return;
+	}
+	while (k_msgq_put(&targets_q, targets, K_NO_WAIT) != 0) {
+		struct ti_targets oldest;
+
+		if (k_msgq_get(&targets_q, &oldest, K_NO_WAIT) == 0) {
+			atomic_inc(&drops);
+		}
+	}
+}
+
+uint32_t ble_svc_drops(void)
+{
+	return (uint32_t)atomic_get(&drops);
+}
+
+static void status_work_handler(struct k_work *work)
+{
+	struct bt_conn *conn = conn_get();
+
+	if (conn != NULL && status_on) {
+		uint8_t data[S2I_STATUS_LEN];
+
+		fill_status(data);
+		bt_gatt_notify(conn, &radar_svc.attrs[STATUS_ATTR_IDX], data, sizeof(data));
+	}
+	if (conn) {
+		bt_conn_unref(conn);
+	}
+	k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(1));
+}
+
+static const struct bt_data ad[] = {
+	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
+	BT_DATA_BYTES(BT_DATA_UUID128_ALL, S2I_UUID_RADAR_SVC_VAL),
+};
+
+static const struct bt_data sd[] = {
+	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+};
+
+static void advertise_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	int err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+
+	if (err && err != -EALREADY) {
+		LOG_ERR("advertising failed: %d", err);
+	}
+}
+
+static void connected(struct bt_conn *conn, uint8_t err)
+{
+	if (err) {
+		return;
+	}
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+
+	if (current_conn == NULL) {
+		current_conn = bt_conn_ref(conn);
+	}
+	k_spin_unlock(&conn_lock, key);
+	LOG_INF("gateway connected");
+}
+
+static void disconnected(struct bt_conn *conn, uint8_t reason)
+{
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+
+	if (current_conn == conn) {
+		bt_conn_unref(current_conn);
+		current_conn = NULL;
+	}
+	k_spin_unlock(&conn_lock, key);
+
+	targets_on = false;
+	status_on = false;
+	radar_ctrl_stop();
+	LOG_INF("disconnected (reason 0x%02x)", reason);
+}
+
+static void recycled(void)
+{
+	k_work_submit(&advertise_work);
+}
+
+BT_CONN_CB_DEFINE(conn_callbacks) = {
+	.connected = connected,
+	.disconnected = disconnected,
+	.recycled = recycled,
+};
+
+int ble_svc_init(void)
+{
+	int err = bt_enable(NULL);
+
+	if (err) {
+		return err;
+	}
+	boot_id = sys_rand32_get();
+	k_work_submit(&advertise_work);
+	k_work_schedule(&status_work, K_SECONDS(1));
+	LOG_INF("advertising as %s, boot_id 0x%08x", CONFIG_BT_DEVICE_NAME, boot_id);
+	return 0;
+}
