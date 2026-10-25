@@ -1,0 +1,91 @@
+name: Firmware CI
+
+on:
+  push:
+    paths:
+      - firmware/**
+      - software/**
+      - tests/**
+      - .github/**
+  pull_request:
+    paths:
+      - firmware/**
+      - software/**
+      - tests/**
+      - .github/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # Official Zephyr CI image; SDK 1.0.1, pinned to the inspected image index.
+      ZEPHYR_CI_IMAGE: ghcr.io/zephyrproject-rtos/ci@sha256:0ec712148f29c9246c0b09a00a6f30a1ebd58c03e0976547ea14486a4e5e316b
+    defaults:
+      run:
+        shell: bash --noprofile --norc -e -o pipefail {0}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Prepare runner space
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/s2i-ci/artifacts/logs"
+          # The official image contains all Zephyr toolchains. Remove unused,
+          # preinstalled SDKs only on this disposable GitHub-hosted runner.
+          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          fi
+          df -h | tee "$RUNNER_TEMP/s2i-ci/artifacts/logs/runner-disk.log"
+
+      - name: Check CI failure handling
+        run: |
+          python3 -B -m unittest discover -s .github/ci/tests -v 2>&1 |
+            tee "$RUNNER_TEMP/s2i-ci/artifacts/logs/ci-checks.log"
+
+      - name: Pull official Zephyr container
+        run: |
+          docker pull "$ZEPHYR_CI_IMAGE" 2>&1 |
+            tee "$RUNNER_TEMP/s2i-ci/artifacts/logs/container-pull.log"
+
+      - name: Build both applications and run unit tests
+        run: |
+          docker run --rm --entrypoint /bin/bash \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/s2i-ci,target=/ci" \
+            --workdir /ci \
+            --env CI_SOURCE=/source --env CI_WORK=/ci \
+            --env CI_COMMIT="$GITHUB_SHA" \
+            "$ZEPHYR_CI_IMAGE" /source/.github/ci/run.sh 2>&1 |
+            tee "$RUNNER_TEMP/s2i-ci/artifacts/logs/container.log"
+
+      - name: Upload HEX files and build logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firmware-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/s2i-ci/artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Show CI summary
+        if: always()
+        run: |
+          summary="$RUNNER_TEMP/s2i-ci/artifacts/summary.md"
+          if [[ -f "$summary" ]]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'CI stopped before builds started. See the uploaded logs.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi

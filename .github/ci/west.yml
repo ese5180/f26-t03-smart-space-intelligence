@@ -1,0 +1,34 @@
+manifest:
+  version: "0.13"
+  projects:
+    - name: nrf
+      url: https://github.com/nrfconnect/sdk-nrf
+      revision: 99553055607b2e9885fbc80ccd11fa9da81c2df0 # v3.4.0
+      path: nrf
+      import:
+        # Keep the Nordic/Zephyr modules used by these two boards. Do not pull
+        # unrelated Matter, Bluetooth simulation or cellular workspaces.
+        name-allowlist:
+          - zephyr
+          - nrfxlib
+          - mcuboot
+          - mbedtls
+          - oberon-psa-crypto
+          - nrf_wifi
+          - hostap
+          - memfault-firmware-sdk
+          - cmsis
+          - cmsis_6
+          - hal_nordic
+          - zcbor
+          - tf-psa-crypto
+          - trusted-firmware-m
+          - qcbor
+          - t_cose
+          - psa-arch-tests
+          - libmetal
+          - open-amp
+          - picolibc
+          - segger
+  self:
+    path: manifest
