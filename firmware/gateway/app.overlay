@@ -1,0 +1,52 @@
+/delete-node/ &boot_partition;
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+/ {
+	chosen {
+		nordic,memfault-coredump-partition = &memfault_coredump_partition;
+	};
+};
+
+&flash0 {
+	partitions {
+		boot_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x00000 0x20000>;
+		};
+		slot0_partition: partition@20000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x20000 0xd0000>;
+		};
+		storage_partition: partition@f0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0xf0000 0x4000>;
+		};
+		memfault_coredump_partition: partition@f4000 {
+			compatible = "zephyr,mapped-partition";
+			label = "memfault_coredump";
+			reg = <0xf4000 0xc000>;
+		};
+	};
+};
+
+&mx25r64 {
+	status = "okay";
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		slot1_partition: partition@0 {
+			label = "image-1";
+			reg = <0x0 0xd0000>;
+		};
+		scratch_partition: partition@d0000 {
+			label = "image-scratch";
+			reg = <0xd0000 0x1000>;
+		};
+	};
+};

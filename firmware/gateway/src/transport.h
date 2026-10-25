@@ -1,0 +1,14 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+/* Callbacks may only copy into the bounded queue. Parsing and I/O run elsewhere. */
+int s2i_transport_start(void);
+void s2i_transport_network_state(int ready);
+int s2i_transport_targets(const uint8_t *data, size_t len);
+int s2i_transport_status(const uint8_t *data, size_t len);
+/* role 0=radar, 1=light. link 0=disconnected, 1=connecting, 2=subscribed. */
+int s2i_transport_ble_link(uint8_t role, uint8_t link, uint16_t mtu);
+int s2i_transport_ble_targets(const uint8_t *data, size_t len);
+int s2i_transport_ble_status(const uint8_t *data, size_t len);
+int s2i_transport_ble_ack(const uint8_t *data, size_t len);

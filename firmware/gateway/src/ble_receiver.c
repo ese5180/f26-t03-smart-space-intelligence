@@ -1,0 +1,433 @@
+#include <errno.h>
+#include <string.h>
+#include <bluetooth/gatt_dm.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
+#include "s2i_ble.h"
+#include "ble_receiver.h"
+#include "transport.h"
+
+LOG_MODULE_REGISTER(s2i_ble_rx, LOG_LEVEL_INF);
+
+/* These service UUIDs are gateway test fixtures, not changes to the shared ABI.
+ * Test mode cannot match either real S2I node service. Characteristic ABI is v1. */
+static struct bt_uuid_128 live_svc[2] = {
+	BT_UUID_INIT_128(S2I_UUID_RADAR_SVC_VAL), BT_UUID_INIT_128(S2I_UUID_LIGHT_SVC_VAL)};
+static struct bt_uuid_128 test_svc[2] = {
+	BT_UUID_INIT_128(S2I_UUID(0x68d5f001)), BT_UUID_INIT_128(S2I_UUID(0x68d5f101))};
+static struct bt_uuid_128 target_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_TARGETS_VAL);
+static struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_STATUS_VAL);
+static struct bt_uuid_128 ack_uuid = BT_UUID_INIT_128(S2I_UUID_LIGHT_ACK_VAL);
+
+enum event_type { EV_START, EV_STOP, EV_ADV, EV_CONNECT, EV_DISCONNECT,
+	EV_MTU, EV_DISCOVERY, EV_READ, EV_SUB_STATUS, EV_SUB_DATA, EV_ERROR,
+	EV_PAUSE, EV_RESUME, EV_RECONNECT, EV_DATA_OFF };
+enum phase { IDLE, CONNECTING, MTU, DISCOVERING, READING, SUB_STATUS, SUB_DATA, READY, CLOSING,
+	PAUSED, PAUSING };
+struct event {
+	enum event_type type;
+	struct bt_conn *conn;
+	bt_addr_le_t addr;
+	uint16_t handles[4];
+	int err;
+	uint8_t role;
+};
+struct subscription {
+	struct bt_gatt_subscribe_params params;
+	uint8_t role;
+	bool status;
+	atomic_t expected_off;
+};
+struct peer {
+	struct bt_conn *conn; /* Only the control thread owns this reference. */
+	enum phase phase;
+	uint8_t role;
+	int64_t deadline, retry_at;
+	bt_addr_le_t addr;
+	struct bt_gatt_exchange_params exchange;
+	struct bt_gatt_read_params read;
+	struct subscription status_sub, data_sub;
+	uint8_t status_data[S2I_STATUS_LEN];
+	size_t status_len;
+	uint16_t data_handle, data_ccc, status_handle, status_ccc;
+};
+static struct peer peers[2];
+static atomic_t mode, scanning, adv_pending, event_overflow;
+static atomic_t phase_view[2];
+static atomic_t radar_targets;
+static atomic_t wanted[2];
+static bool scan_active;
+K_MSGQ_DEFINE(events, sizeof(struct event), 16, 4);
+K_THREAD_STACK_DEFINE(control_stack, 4096);
+static struct k_thread control_thread;
+
+static void post(struct event *e)
+{
+	if (e->conn) { bt_conn_ref(e->conn); }
+	if (k_msgq_put(&events, e, K_NO_WAIT)) {
+		if (e->conn) { bt_conn_unref(e->conn); }
+		atomic_inc(&event_overflow); /* Control thread fails closed on lost events. */
+	}
+}
+
+static void conn_event(enum event_type type, struct bt_conn *conn, int err)
+{
+	struct event e = {.type = type, .conn = conn, .err = err};
+	post(&e);
+}
+
+static void connected(struct bt_conn *conn, uint8_t err)
+{ conn_event(EV_CONNECT, conn, err); }
+static void disconnected(struct bt_conn *conn, uint8_t reason)
+{ conn_event(EV_DISCONNECT, conn, reason); }
+BT_CONN_CB_DEFINE(s2i_node_connections) = {.connected = connected, .disconnected = disconnected};
+
+static void mtu_done(struct bt_conn *conn, uint8_t err, struct bt_gatt_exchange_params *params)
+{ ARG_UNUSED(params); conn_event(EV_MTU, conn, err); }
+
+static uint8_t notified(struct bt_conn *conn, struct bt_gatt_subscribe_params *params,
+		       const void *data, uint16_t len)
+{
+	struct subscription *s = CONTAINER_OF(params, struct subscription, params);
+	if (!data) {
+		if (!s->status && s->role == 0 && atomic_get(&s->expected_off)) {
+			conn_event(EV_DATA_OFF, conn, 0);
+		} else {
+			conn_event(EV_ERROR, conn, -ENOTCONN);
+		}
+		return BT_GATT_ITER_STOP;
+	}
+	/* Bounded copies only. Decode, sequence accounting, UDP and logging are
+	 * performed by the transport worker, outside the Bluetooth RX thread. */
+	if (s->status) { s2i_transport_ble_status(data, len); }
+	else if (s->role == 0) { s2i_transport_ble_targets(data, len); }
+	else { s2i_transport_ble_ack(data, len); }
+	return BT_GATT_ITER_CONTINUE;
+}
+
+static void subscribed(struct bt_conn *conn, uint8_t err, struct bt_gatt_subscribe_params *params)
+{
+	struct subscription *s = CONTAINER_OF(params, struct subscription, params);
+	/* Zephyr also calls this completion callback for the CCC=0 write. */
+	if (atomic_get(&s->expected_off)) {
+		if (err) { conn_event(EV_ERROR, conn, err); }
+		return;
+	}
+	conn_event(s->status ? EV_SUB_STATUS : EV_SUB_DATA, conn, err);
+}
+
+static uint8_t read_status(struct bt_conn *conn, uint8_t err, struct bt_gatt_read_params *params,
+			 const void *data, uint16_t len)
+{
+	struct peer *p = CONTAINER_OF(params, struct peer, read);
+	if (err || (data && p->status_len + len > sizeof(p->status_data))) {
+		conn_event(EV_READ, conn, err ? err : -EMSGSIZE);
+		return BT_GATT_ITER_STOP;
+	}
+	if (data) {
+		memcpy(p->status_data + p->status_len, data, len);
+		p->status_len += len;
+		return BT_GATT_ITER_CONTINUE;
+	}
+	/* Enqueue status before targets can be subscribed: boot_id precedes seq. */
+	int result = p->status_len == S2I_STATUS_LEN ?
+		s2i_transport_ble_status(p->status_data, p->status_len) : -EMSGSIZE;
+	conn_event(EV_READ, conn, result);
+	return BT_GATT_ITER_STOP;
+}
+
+static bool handles(struct bt_gatt_dm *dm, const struct bt_uuid *uuid, uint16_t *value, uint16_t *ccc)
+{
+	const struct bt_gatt_dm_attr *ch = bt_gatt_dm_char_by_uuid(dm, uuid);
+	if (!ch) { return false; }
+	const struct bt_gatt_dm_attr *v = bt_gatt_dm_desc_by_uuid(dm, ch, uuid);
+	const struct bt_gatt_dm_attr *c = bt_gatt_dm_desc_by_uuid(dm, ch, BT_UUID_GATT_CCC);
+	if (!v || !c) { return false; }
+	*value = v->handle;
+	*ccc = c->handle;
+	return true;
+}
+
+static void discovered(struct bt_gatt_dm *dm, void *context)
+{
+	struct peer *p = context;
+	struct event e = {.type = EV_DISCOVERY, .conn = bt_gatt_dm_conn_get(dm)};
+	bool ok = handles(dm, p->role ? &ack_uuid.uuid : &target_uuid.uuid, &e.handles[0], &e.handles[1]);
+	if (!p->role) { ok = ok && handles(dm, &status_uuid.uuid, &e.handles[2], &e.handles[3]); }
+	e.err = ok ? 0 : -ENOENT;
+	/* Release the singleton discovery context before another role can start. */
+	bt_conn_ref(e.conn);
+	bt_gatt_dm_data_release(dm);
+	post(&e);
+	bt_conn_unref(e.conn);
+}
+static void no_service(struct bt_conn *conn, void *context)
+{ ARG_UNUSED(context); conn_event(EV_ERROR, conn, -ENOENT); }
+static void discovery_error(struct bt_conn *conn, int err, void *context)
+{ ARG_UNUSED(context); conn_event(EV_ERROR, conn, err); }
+static const struct bt_gatt_dm_cb dm_cb = {
+	.completed = discovered, .service_not_found = no_service, .error_found = discovery_error};
+
+struct ad_match { int role; int mode; };
+static bool parse_ad(struct bt_data *data, void *context)
+{
+	struct ad_match *m = context;
+	if (data->type != BT_DATA_UUID128_ALL && data->type != BT_DATA_UUID128_SOME) { return true; }
+	for (size_t offset = 0; offset + 16 <= data->data_len; offset += 16) {
+		for (int role = 0; role < 2; ++role) {
+			const struct bt_uuid_128 *uuid = m->mode == 2 ? &test_svc[role] : &live_svc[role];
+			if (atomic_get(&wanted[role]) && !memcmp(data->data + offset, uuid->val, 16)) {
+				m->role = role;
+				return false;
+			}
+		}
+	}
+	return true;
+}
+static void scan_received(const struct bt_le_scan_recv_info *info, struct net_buf_simple *ad)
+{
+	int current_mode = atomic_get(&mode);
+	if (!current_mode || !(info->adv_props & BT_GAP_ADV_PROP_CONNECTABLE)) { return; }
+	struct ad_match match = {.role = -1, .mode = current_mode};
+	bt_data_parse(ad, parse_ad, &match);
+	if (match.role >= 0 && atomic_cas(&adv_pending, 0, 1)) {
+		struct event e = {.type = EV_ADV, .addr = *info->addr, .role = match.role};
+		post(&e);
+	}
+}
+static struct bt_le_scan_cb scan_cb = {.recv = scan_received};
+
+static void phase_set(struct peer *p, enum phase phase)
+{
+	p->phase = phase;
+	atomic_set(&phase_view[p->role], phase);
+	p->deadline = k_uptime_get() + 15000;
+}
+static void close_peer(struct peer *p, int reason)
+{
+	LOG_WRN("role=%u closing, reason=%d", p->role, reason);
+	phase_set(p, CLOSING);
+	if (p->conn) { bt_conn_disconnect(p->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN); }
+}
+static struct peer *find_peer(struct bt_conn *conn)
+{
+	if (!conn) { return NULL; }
+	for (int i = 0; i < 2; ++i) { if (peers[i].conn == conn) { return &peers[i]; } }
+	return NULL;
+}
+static int subscribe(struct peer *p, bool status)
+{
+	struct subscription *sub = status ? &p->status_sub : &p->data_sub;
+	memset(&sub->params, 0, sizeof(sub->params));
+	sub->role = p->role;
+	sub->status = status;
+	atomic_clear(&sub->expected_off);
+	sub->params.notify = notified;
+	sub->params.subscribe = subscribed;
+	sub->params.value = BT_GATT_CCC_NOTIFY;
+	sub->params.value_handle = status ? p->status_handle : p->data_handle;
+	sub->params.ccc_handle = status ? p->status_ccc : p->data_ccc;
+	atomic_set_bit(sub->params.flags, BT_GATT_SUBSCRIBE_FLAG_VOLATILE);
+	phase_set(p, status ? SUB_STATUS : SUB_DATA);
+	return bt_gatt_subscribe(p->conn, &sub->params);
+}
+static void discover_peer(struct peer *p)
+{
+	uint16_t mtu = bt_gatt_get_mtu(p->conn);
+	if (p->role == 0 && mtu < S2I_TARGETS_MIN_MTU) { close_peer(p, -EMSGSIZE); return; }
+	struct bt_uuid_128 *svc = atomic_get(&mode) == 2 ? &test_svc[p->role] : &live_svc[p->role];
+	phase_set(p, DISCOVERING);
+	int err = bt_gatt_dm_start(p->conn, &svc->uuid, &dm_cb, p);
+	if (err) { close_peer(p, err); }
+}
+static void scan_update(void)
+{
+	bool should_scan = atomic_get(&mode) != 0;
+	bool missing = false;
+	int64_t now = k_uptime_get();
+	for (int i = 0; i < 2; ++i) {
+		bool want = peers[i].phase == IDLE && now >= peers[i].retry_at &&
+			(atomic_get(&mode) != 3 || i == 0);
+		atomic_set(&wanted[i], want);
+		missing |= want;
+		/* Serialize connection setup and the singleton GATT discovery manager. */
+		if (peers[i].phase != IDLE && peers[i].phase != READY && peers[i].phase != PAUSED) { should_scan = false; }
+	}
+	should_scan &= missing;
+	if (scan_active == should_scan) { return; }
+	int err = should_scan ? bt_le_scan_start(BT_LE_SCAN_ACTIVE, NULL) : bt_le_scan_stop();
+	if (!err || err == -EALREADY) {
+		scan_active = should_scan;
+		atomic_set(&scanning, should_scan);
+	} else { LOG_WRN("scan transition failed=%d", err); }
+}
+static void handle_event(struct event *e)
+{
+	if (e->type == EV_START || e->type == EV_STOP) {
+		atomic_set(&mode, e->type == EV_START ? e->err : 0);
+		for (int i = 0; i < 2; ++i) {
+			if (peers[i].conn) { close_peer(&peers[i], 0); }
+		}
+		LOG_INF("BLE receiver mode=%ld (0=off,1=live,2=test,3=radar-only)", atomic_get(&mode));
+		return;
+	}
+	if (e->type == EV_PAUSE || e->type == EV_RESUME || e->type == EV_RECONNECT) {
+		struct peer *p = &peers[0];
+		if (!p->conn) { LOG_WRN("radar control: no connection"); return; }
+		int err = 0;
+		if (e->type == EV_PAUSE && p->phase == READY) {
+			atomic_set(&p->data_sub.expected_off, 1);
+			phase_set(p, PAUSING);
+			err = bt_gatt_unsubscribe(p->conn, &p->data_sub.params);
+		} else if (e->type == EV_RESUME && p->phase == PAUSED) {
+			err = subscribe(p, false);
+		} else if (e->type == EV_RECONNECT) {
+			close_peer(p, 0); /* Preserve scan mode: reconnection is automatic. */
+		} else { LOG_WRN("radar control rejected phase=%u", p->phase); }
+		if (err) { close_peer(p, err); }
+		return;
+	}
+	if (e->type == EV_ADV) {
+		atomic_clear(&adv_pending);
+		struct peer *p = &peers[e->role];
+		if (!atomic_get(&mode) || p->phase != IDLE || !scan_active) { return; }
+		bt_le_scan_stop();
+		scan_active = false;
+		atomic_clear(&scanning);
+		p->addr = e->addr;
+		phase_set(p, CONNECTING);
+		int err = bt_conn_le_create(&p->addr, BT_CONN_LE_CREATE_CONN, BT_LE_CONN_PARAM_DEFAULT, &p->conn);
+		if (err) {
+			p->conn = NULL;
+			phase_set(p, IDLE);
+			p->retry_at = k_uptime_get() + 2000;
+			LOG_WRN("role=%u create failed=%d", p->role, err);
+		}
+		return;
+	}
+	struct peer *p = find_peer(e->conn);
+	if (!p) { return; } /* SMP peripheral connections belong to the other service. */
+	int err = 0;
+	if (e->type == EV_DISCONNECT || (e->type == EV_CONNECT && e->err)) {
+		if (p->role == 0) { atomic_clear(&radar_targets); }
+		s2i_transport_ble_link(p->role, 0, 0);
+		bt_conn_unref(p->conn);
+		p->conn = NULL;
+		phase_set(p, IDLE);
+		p->retry_at = k_uptime_get() + 2000;
+		LOG_INF("role=%u disconnected; retry >=2s", p->role);
+		return;
+	}
+	if (p->phase == CLOSING) { return; }
+	if (e->err || e->type == EV_ERROR) { close_peer(p, e->err); return; }
+	switch (e->type) {
+	case EV_CONNECT:
+		s2i_transport_ble_link(p->role, 1, bt_gatt_get_mtu(p->conn));
+		p->exchange.func = mtu_done;
+		phase_set(p, MTU);
+		err = bt_gatt_exchange_mtu(p->conn, &p->exchange);
+		if (err == -EALREADY) { discover_peer(p); err = 0; }
+		break;
+	case EV_MTU: discover_peer(p); break;
+	case EV_DISCOVERY:
+		p->data_handle = e->handles[0]; p->data_ccc = e->handles[1];
+		p->status_handle = e->handles[2]; p->status_ccc = e->handles[3];
+		if (p->role) { err = subscribe(p, false); break; }
+		p->status_len = 0;
+		memset(&p->read, 0, sizeof(p->read));
+		p->read.func = read_status;
+		p->read.handle_count = 1;
+		p->read.single.handle = p->status_handle;
+		phase_set(p, READING);
+		err = bt_gatt_read(p->conn, &p->read);
+		break;
+	case EV_READ: {
+		struct s2i_radar_status status;
+		if (!s2i_status_decode(p->status_data, p->status_len, &status)) {
+			err = -EBADMSG;
+			break;
+		}
+		err = subscribe(p, true);
+		break;
+	}
+	case EV_SUB_STATUS: err = subscribe(p, false); break;
+	case EV_SUB_DATA:
+		phase_set(p, READY);
+		if (p->role == 0) { atomic_set(&radar_targets, 1); }
+		s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
+		LOG_INF("role=%u ready MTU=%u", p->role, bt_gatt_get_mtu(p->conn));
+		break;
+	case EV_DATA_OFF:
+		atomic_clear(&radar_targets);
+		phase_set(p, PAUSED);
+		LOG_INF("radar targets unsubscribed; status remains subscribed");
+		break;
+	default: break;
+	}
+	if (err) { close_peer(p, err); }
+}
+static void control(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+	while (true) {
+		struct event e;
+		if (k_msgq_get(&events, &e, K_MSEC(100)) == 0) {
+			handle_event(&e);
+			if (e.conn) { bt_conn_unref(e.conn); }
+		}
+		if (atomic_get(&event_overflow)) {
+			atomic_clear(&mode);
+			for (int i = 0; i < 2; ++i) {
+				if (peers[i].conn && peers[i].phase != CLOSING) { close_peer(&peers[i], -ENOBUFS); }
+			}
+		}
+		for (int i = 0; i < 2; ++i) {
+			struct peer *p = &peers[i];
+			if (p->phase != IDLE && p->phase != READY && p->phase != PAUSED && p->phase != CLOSING && k_uptime_get() > p->deadline) {
+				close_peer(p, -ETIMEDOUT);
+			}
+		}
+		scan_update();
+	}
+}
+static int command(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	if (!strcmp(argv[1], "status")) {
+		shell_print(sh, "mode=%ld scan=%ld radar_phase=%ld light_phase=%ld event_overflow=%ld radar_targets=%ld",
+			atomic_get(&mode), atomic_get(&scanning), atomic_get(&phase_view[0]),
+			atomic_get(&phase_view[1]), atomic_get(&event_overflow), atomic_get(&radar_targets));
+		return 0;
+	}
+	struct event e = {.type = EV_START};
+	if (!strcmp(argv[1], "live")) { e.err = 1; }
+	else if (!strcmp(argv[1], "live_radar")) { e.err = 3; }
+	else if (!strcmp(argv[1], "test")) { e.err = 2; }
+	else if (!strcmp(argv[1], "stop")) { e.type = EV_STOP; }
+	else if (!strcmp(argv[1], "targets_off")) { e.type = EV_PAUSE; }
+	else if (!strcmp(argv[1], "targets_on")) { e.type = EV_RESUME; }
+	else if (!strcmp(argv[1], "reconnect")) { e.type = EV_RECONNECT; }
+	else { return -EINVAL; }
+	if (atomic_get(&event_overflow)) { return -EIO; }
+	if (k_msgq_put(&events, &e, K_NO_WAIT)) { return -ENOBUFS; }
+	shell_print(sh, "Requested %s", argv[1]);
+	if (e.err == 1 || e.err == 3 || e.type == EV_RESUME) { shell_print(sh, "Live target subscription can start radar sensing"); }
+	return 0;
+}
+SHELL_CMD_ARG_REGISTER(s2i_ble, NULL, "status|test|live|live_radar|targets_off|targets_on|reconnect|stop", command, 2, 0);
+
+int s2i_ble_receiver_start(void)
+{
+	for (int i = 0; i < 2; ++i) { peers[i].role = i; }
+	bt_le_scan_cb_register(&scan_cb);
+	k_thread_create(&control_thread, control_stack, K_THREAD_STACK_SIZEOF(control_stack),
+			control, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
+	k_thread_name_set(&control_thread, "s2i_ble_control");
+	LOG_INF("BLE receiver initialized; scanning OFF; nodes untouched until explicit start");
+	return 0;
+}

@@ -1,0 +1,21 @@
+mainmenu "S2I room gateway"
+
+config S2I_CONFIRM_IMAGE
+	bool "Confirm a healthy test image after startup"
+	default y
+
+config S2I_SERVICES
+	bool "Enable the room gateway network services"
+	default n
+
+config S2I_TRANSPORT
+	bool "Wi-Fi room-state transport"
+	depends on S2I_SERVICES
+	default n
+
+config S2I_BLE_RECEIVER
+	bool "Two-role BLE node receiver (manual start)"
+	depends on S2I_TRANSPORT && BT_CENTRAL && BT_GATT_CLIENT && BT_GATT_DM
+	default n
+
+source "Kconfig.zephyr"

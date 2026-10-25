@@ -1,0 +1,4 @@
+MEMFAULT_METRICS_KEY_DEFINE(gateway_frames_rx, kMemfaultMetricType_Unsigned)
+MEMFAULT_METRICS_KEY_DEFINE(gateway_frames_rejected, kMemfaultMetricType_Unsigned)
+MEMFAULT_METRICS_KEY_DEFINE(gateway_wifi_sends, kMemfaultMetricType_Unsigned)
+MEMFAULT_METRICS_KEY_DEFINE(gateway_wifi_errors, kMemfaultMetricType_Unsigned)

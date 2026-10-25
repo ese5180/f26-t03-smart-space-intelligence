@@ -1,0 +1,8 @@
+/build*/
+*.pem
+*.key
+*local*.conf
+*.elf
+*.hex
+*.bin
+*.uf2

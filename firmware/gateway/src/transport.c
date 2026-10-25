@@ -1,0 +1,425 @@
+#include <errno.h>
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/net/socket.h>
+#include <zephyr/random/random.h>
+#include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/util.h>
+#include <memfault/metrics/metrics.h>
+#include "s2i_ble.h"
+#include "transport.h"
+#include "rx_stream.h"
+
+LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
+
+#define LAN_HEADER 20
+#define LAN_PORT 7401
+#define TCP_PORT 7402
+#define HELLO 0
+#define TARGETS 1
+#define NODE_STATUS 2
+#define HEALTH 3
+#define BLE_DIAGNOSTICS 4
+#define LIGHT_ACK 5
+#define LINK_EVENT 240
+#define TEST_INPUT 129
+
+struct message {
+	uint8_t kind;
+	uint8_t origin;
+	uint16_t len;
+	uint8_t data[S2I_TARGETS_MAX_LEN];
+};
+K_MSGQ_DEFINE(frames, sizeof(struct message), 16, 4);
+K_THREAD_STACK_DEFINE(transport_stack, 4096);
+static struct k_thread transport_thread;
+static atomic_t allow_test;
+static atomic_t queue_drops;
+static atomic_t queue_peak, audit_enabled;
+static uint32_t received, rejected, wifi_sends, wifi_errors;
+static uint32_t tcp_sends, tcp_errors;
+static uint32_t gateway_boot, tx_seq;
+static int fd = -1;
+static int listener = -1, client = -1;
+static bool tcp_registered;
+static uint8_t tcp_input[2 * (LAN_HEADER + S2I_TARGETS_MAX_LEN)];
+static size_t tcp_used;
+static atomic_t network_ready, network_epoch;
+static struct sockaddr_in peer;
+static int64_t peer_seen;
+static struct s2i_rx_stream streams[2] = {{.source = 255}, {.source = 255}};
+static atomic_t ble_queue_drops[2];
+static atomic_t ble_oversized[2];
+
+void s2i_transport_network_state(int ready)
+{
+	if (atomic_set(&network_ready, !!ready) != !!ready) { atomic_inc(&network_epoch); }
+}
+
+static int enqueue_from(uint8_t kind, uint8_t origin, const uint8_t *data, size_t len)
+{
+	if (data == NULL || len > S2I_TARGETS_MAX_LEN) {
+		if (origin > 0 && origin <= 2) { atomic_inc(&ble_oversized[origin - 1]); }
+		return -EMSGSIZE;
+	}
+	struct message message = {.kind = kind, .origin = origin, .len = len};
+	memcpy(message.data, data, len);
+	if (k_msgq_put(&frames, &message, K_NO_WAIT) != 0) {
+		atomic_inc(&queue_drops);
+		if (origin > 0 && origin <= 2) {
+			atomic_inc(&ble_queue_drops[origin - 1]);
+		}
+		return -ENOSPC;
+	}
+	atomic_val_t used = k_msgq_num_used_get(&frames);
+	atomic_val_t peak = atomic_get(&queue_peak);
+	while (used > peak && !atomic_cas(&queue_peak, peak, used)) { peak = atomic_get(&queue_peak); }
+	return 0;
+}
+
+int s2i_transport_targets(const uint8_t *data, size_t len)
+{
+	return enqueue_from(TARGETS, 0, data, len);
+}
+
+int s2i_transport_status(const uint8_t *data, size_t len)
+{
+	return enqueue_from(NODE_STATUS, 0, data, len);
+}
+
+int s2i_transport_ble_link(uint8_t role, uint8_t link, uint16_t mtu)
+{
+	if (role > 1 || link > 2) { return -EINVAL; }
+	uint8_t data[4] = {role, link};
+	sys_put_le16(mtu, data + 2);
+	return enqueue_from(LINK_EVENT, role + 1, data, sizeof(data));
+}
+
+int s2i_transport_ble_targets(const uint8_t *data, size_t len)
+{ return enqueue_from(TARGETS, 1, data, len); }
+int s2i_transport_ble_status(const uint8_t *data, size_t len)
+{ return enqueue_from(NODE_STATUS, 1, data, len); }
+int s2i_transport_ble_ack(const uint8_t *data, size_t len)
+{ return enqueue_from(LIGHT_ACK, 2, data, len); }
+
+static bool valid_targets(const uint8_t *data, size_t len)
+{
+	struct s2i_targets decoded;
+	if (!s2i_targets_decode(data, len, &decoded)) {
+		return false;
+	}
+	for (uint8_t i = 0; i < decoded.n; ++i) {
+		for (uint8_t j = i + 1; j < decoded.n; ++j) {
+			if (decoded.t[i].id == decoded.t[j].id) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
+{
+	if (!(client >= 0 && tcp_registered) && (!peer_seen || k_uptime_get() - peer_seen > 30000)) {
+		return;
+	}
+	uint8_t packet[LAN_HEADER + S2I_TARGETS_MAX_LEN];
+	memcpy(packet, "S2IG", 4);
+	packet[4] = 1;
+	packet[5] = kind;
+	sys_put_be32(gateway_boot, &packet[6]);
+	sys_put_be32(tx_seq++, &packet[10]);
+	sys_put_be32((uint32_t)k_uptime_get(), &packet[14]);
+	sys_put_be16(len, &packet[18]);
+	if (len) {
+		memcpy(&packet[LAN_HEADER], data, len);
+	}
+	int result;
+	bool via_tcp = client >= 0 && tcp_registered;
+	if (via_tcp) {
+		size_t sent = 0;
+		while (sent < LAN_HEADER + len) {
+			int n = zsock_send(client, packet + sent, LAN_HEADER + len - sent, 0);
+			if (n <= 0) { break; }
+			sent += n;
+		}
+		result = sent;
+		if (sent != LAN_HEADER + len) {
+			zsock_close(client);
+			client = -1;
+			tcp_registered = false;
+			tcp_used = 0;
+		}
+	} else {
+		result = zsock_sendto(fd, packet, LAN_HEADER + len, 0,
+				     (struct sockaddr *)&peer, sizeof(peer));
+	}
+	if (result == LAN_HEADER + len) {
+		if (via_tcp) { tcp_sends++; }
+		wifi_sends++;
+		MEMFAULT_METRIC_ADD(gateway_wifi_sends, 1);
+	} else {
+		if (via_tcp) { tcp_errors++; }
+		wifi_errors++;
+		MEMFAULT_METRIC_ADD(gateway_wifi_errors, 1);
+	}
+}
+
+static void process_input(const uint8_t *packet, int len, const struct sockaddr_in *sender)
+{
+	if (len < LAN_HEADER || memcmp(packet, "S2IG", 4) || packet[4] != 1 ||
+	    sys_get_be16(&packet[18]) != len - LAN_HEADER) {
+		rejected++;
+		return;
+	}
+	if (packet[5] == HELLO && len == LAN_HEADER) {
+		if (sender) { peer = *sender; peer_seen = k_uptime_get(); }
+		else { tcp_registered = true; }
+		send_packet(HELLO, NULL, 0);
+	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) &&
+		   ((!sender && tcp_registered) || (sender && sender->sin_addr.s_addr == peer.sin_addr.s_addr && sender->sin_port == peer.sin_port)) &&
+		   len >= LAN_HEADER + S2I_TARGETS_HDR_LEN &&
+		   packet[LAN_HEADER + 1] != S2I_SOURCE_LIVE_RADAR &&
+		   valid_targets(&packet[LAN_HEADER], len - LAN_HEADER)) {
+		s2i_transport_targets(&packet[LAN_HEADER], len - LAN_HEADER);
+	} else {
+		rejected++;
+	}
+}
+
+static void udp_incoming(void)
+{
+	uint8_t packet[LAN_HEADER + S2I_TARGETS_MAX_LEN + 1];
+	struct sockaddr_in sender;
+	socklen_t size = sizeof(sender);
+	int len = zsock_recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&sender, &size);
+	process_input(packet, len, &sender);
+}
+
+static void close_client(void)
+{
+	if (client >= 0) { zsock_close(client); }
+	client = -1;
+	tcp_registered = false;
+	tcp_used = 0;
+}
+
+static int open_listener(void)
+{
+	struct sockaddr_in local = {.sin_family = AF_INET, .sin_port = htons(TCP_PORT),
+		.sin_addr.s_addr = INADDR_ANY};
+	int sock = zsock_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (sock < 0 || zsock_bind(sock, (struct sockaddr *)&local, sizeof(local)) < 0 || zsock_listen(sock, 1) < 0) {
+		int err = errno;
+		if (sock >= 0) { zsock_close(sock); }
+		LOG_WRN("TCP listener setup errno=%d; retry after network ready", err);
+		return -1;
+	}
+	LOG_INF("TCP listening port=%u after IPv4 ready", TCP_PORT);
+	return sock;
+}
+
+static void accept_client(void)
+{
+	int accepted = zsock_accept(listener, NULL, NULL);
+	if (accepted < 0) { return; }
+	/* One active receiver. A second connection does not evict its session. */
+	if (client >= 0) { zsock_close(accepted); return; }
+	struct timeval timeout = {.tv_sec = 0, .tv_usec = 50000};
+	int nodelay = 1;
+	if (zsock_setsockopt(accepted, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0 ||
+	    zsock_setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) < 0) {
+		LOG_ERR("TCP socket options failed errno=%d", errno);
+		zsock_close(accepted);
+		return;
+	}
+	client = accepted;
+	tcp_used = 0;
+	tcp_registered = false;
+	LOG_INF("TCP receiver connected port=%u", TCP_PORT);
+}
+
+static void tcp_incoming(void)
+{
+	int n = zsock_recv(client, tcp_input + tcp_used, sizeof(tcp_input) - tcp_used, 0);
+	if (n <= 0) { close_client(); return; }
+	tcp_used += n;
+	while (tcp_used >= LAN_HEADER) {
+		size_t payload = sys_get_be16(tcp_input + 18);
+		if (memcmp(tcp_input, "S2IG", 4) || tcp_input[4] != 1 || payload > S2I_TARGETS_MAX_LEN) {
+			rejected++;
+			close_client();
+			return;
+		}
+		size_t size = LAN_HEADER + payload;
+		if (tcp_used < size) { return; }
+		process_input(tcp_input, size, NULL);
+		if (client < 0) { return; }
+		tcp_used -= size;
+		memmove(tcp_input, tcp_input + size, tcp_used);
+	}
+}
+
+static void worker(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+	LOG_INF("TCP ready port=%d; UDP compatibility port=%d; replay input disabled", TCP_PORT, LAN_PORT);
+	int64_t next_health = 0;
+	int64_t next_listen = 0;
+	atomic_val_t seen_epoch = 0;
+	while (true) {
+		atomic_val_t current_epoch = atomic_get(&network_epoch);
+		if (current_epoch != seen_epoch) {
+			close_client();
+			if (listener >= 0) { zsock_close(listener); listener = -1; }
+			seen_epoch = current_epoch;
+			next_listen = 0;
+		}
+		if (atomic_get(&network_ready) && listener < 0 && k_uptime_get() >= next_listen) {
+			listener = open_listener();
+			next_listen = k_uptime_get() + 1000;
+		}
+		struct zsock_pollfd pollfd[3] = {
+			{.fd = fd, .events = ZSOCK_POLLIN},
+			{.fd = listener, .events = ZSOCK_POLLIN},
+			{.fd = client, .events = ZSOCK_POLLIN}};
+		if (zsock_poll(pollfd, 3, 20) > 0) {
+			if (client >= 0 && pollfd[2].fd == client) {
+				if (pollfd[2].revents & ZSOCK_POLLIN) { tcp_incoming(); }
+				else if (pollfd[2].revents & (ZSOCK_POLLERR | ZSOCK_POLLHUP | ZSOCK_POLLNVAL)) { close_client(); }
+			}
+			if (pollfd[0].revents & ZSOCK_POLLIN) { udp_incoming(); }
+			if (pollfd[1].revents & ZSOCK_POLLIN) { accept_client(); }
+			else if (pollfd[1].revents & (ZSOCK_POLLERR | ZSOCK_POLLHUP | ZSOCK_POLLNVAL)) {
+				zsock_close(listener); listener = -1;
+			}
+		}
+		struct message message;
+		for (int i = 0; i < 16 && k_msgq_get(&frames, &message, K_NO_WAIT) == 0; ++i) {
+			struct s2i_rx_stream *stream = message.origin ? &streams[message.origin - 1] : NULL;
+			if (message.kind == LINK_EVENT) {
+				s2i_rx_link(stream, message.data[1], sys_get_le16(message.data + 2));
+				continue;
+			}
+			if (message.origin && atomic_get(&audit_enabled)) {
+				char hex[2 * S2I_TARGETS_MAX_LEN + 1];
+				bin2hex(message.data, message.len, hex, sizeof(hex));
+				LOG_INF("AUDIT origin=%u kind=%u len=%u raw=%s", message.origin, message.kind, message.len, hex);
+			}
+			bool valid;
+			if (message.kind == TARGETS) {
+				valid = valid_targets(message.data, message.len);
+				if (valid && stream) {
+					struct s2i_targets decoded;
+					s2i_targets_decode(message.data, message.len, &decoded);
+					if (!s2i_rx_sequence(stream, decoded.source, decoded.seq)) { continue; }
+				}
+			} else if (message.kind == NODE_STATUS) {
+				struct s2i_radar_status status;
+				valid = s2i_status_decode(message.data, message.len, &status);
+				if (valid && stream) { s2i_rx_boot(stream, status.boot_id, status.source); }
+			} else {
+				valid = message.kind == LIGHT_ACK && message.len == 3 && message.data[2] <= 3;
+				if (valid && stream) { stream->packets++; }
+			}
+			if (valid) {
+				if (message.kind == TARGETS) {
+					received++;
+					MEMFAULT_METRIC_ADD(gateway_frames_rx, 1);
+				}
+				send_packet(message.kind, message.data, message.len);
+			} else {
+				if (stream) { stream->malformed++; }
+				rejected++;
+				MEMFAULT_METRIC_ADD(gateway_frames_rejected, 1);
+			}
+		}
+		if (k_uptime_get() >= next_health) {
+			uint8_t health[20];
+			sys_put_be32(received, health);
+			sys_put_be32(rejected, health + 4);
+			sys_put_be32(atomic_get(&queue_drops), health + 8);
+			sys_put_be32(wifi_sends, health + 12);
+			sys_put_be32(wifi_errors, health + 16);
+			send_packet(HEALTH, health, sizeof(health));
+			for (uint8_t role = 0; role < 2; ++role) {
+				const struct s2i_rx_stream *s = &streams[role];
+				uint8_t diag[40] = {1, role, s->link, s->source};
+				sys_put_be16(s->mtu, diag + 4);
+				sys_put_be32(s->boot_id, diag + 8);
+				sys_put_be32(s->epoch, diag + 12);
+				sys_put_be32(s->packets, diag + 16);
+				sys_put_be32(s->gaps, diag + 20);
+				sys_put_be32(s->duplicates, diag + 24);
+				sys_put_be32(s->old_packets, diag + 28);
+				sys_put_be32(s->malformed + atomic_get(&ble_oversized[role]), diag + 32);
+				sys_put_be32(atomic_get(&ble_queue_drops[role]), diag + 36);
+				send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
+			}
+			next_health = k_uptime_get() + 1000;
+		}
+	}
+}
+
+static int test_input(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	if (!strcmp(argv[1], "on")) {
+		atomic_set(&allow_test, 1);
+	} else if (!strcmp(argv[1], "off")) {
+		atomic_set(&allow_test, 0);
+	} else {
+		return -EINVAL;
+	}
+	shell_print(sh, "Replay/synthetic input %s; source=live_radar cannot enter through UDP", argv[1]);
+	return 0;
+}
+
+SHELL_CMD_ARG_REGISTER(s2i_test_input, NULL, "on|off: enable explicitly tagged test frames", test_input, 2, 0);
+
+static int audit_command(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	if (!strcmp(argv[1], "on")) { atomic_set(&audit_enabled, 1); }
+	else if (!strcmp(argv[1], "off")) { atomic_clear(&audit_enabled); }
+	else { return -EINVAL; }
+	shell_print(sh, "Ingress UART audit %s", argv[1]);
+	return 0;
+}
+SHELL_CMD_ARG_REGISTER(s2i_audit, NULL, "on|off: raw BLE ingress audit (default off)", audit_command, 2, 0);
+
+static int stats_command(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc); ARG_UNUSED(argv);
+	k_thread_runtime_stats_t cpu = {0};
+	int err = k_thread_runtime_stats_all_get(&cpu);
+	shell_print(sh, "S2I_STATS uptime=%lld rx=%u rejected=%u queue_used=%u queue_cap=16 queue_peak=%ld queue_drops=%ld tcp_sends=%u tcp_errors=%u cpu_rc=%d cpu_exec=%llu cpu_active=%llu cpu_idle=%llu",
+		k_uptime_get(), received, rejected, k_msgq_num_used_get(&frames), atomic_get(&queue_peak), atomic_get(&queue_drops),
+		tcp_sends, tcp_errors, err, (unsigned long long)cpu.execution_cycles,
+		(unsigned long long)cpu.total_cycles, (unsigned long long)cpu.idle_cycles);
+	return 0;
+}
+SHELL_CMD_REGISTER(s2i_stats, NULL, "Queue, TCP and scheduler CPU runtime counters", stats_command);
+
+int s2i_transport_start(void)
+{
+	struct sockaddr_in local = {.sin_family = AF_INET, .sin_port = htons(LAN_PORT),
+		.sin_addr.s_addr = INADDR_ANY};
+	fd = zsock_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (fd < 0 || zsock_bind(fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
+		int err = errno;
+		LOG_ERR("UDP setup failed errno=%d", err);
+		if (fd >= 0) {
+			zsock_close(fd);
+		}
+		return -err;
+	}
+	gateway_boot = sys_rand32_get();
+	k_thread_create(&transport_thread, transport_stack, K_THREAD_STACK_SIZEOF(transport_stack),
+			worker, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
+	k_thread_name_set(&transport_thread, "s2i_transport");
+	return 0;
+}
