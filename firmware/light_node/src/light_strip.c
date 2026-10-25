@@ -3,9 +3,12 @@
 
 #include "light_strip.h"
 
-static uint8_t scale(uint8_t channel, uint8_t brightness)
+/* channel * brightness% * max_level / 255, rounded half up. */
+static uint8_t scale(uint8_t channel, uint8_t brightness, uint8_t max_level)
 {
-	return (channel * brightness + S2I_LIGHT_MAX_BRIGHTNESS / 2) / S2I_LIGHT_MAX_BRIGHTNESS;
+	const uint32_t full = S2I_LIGHT_MAX_BRIGHTNESS * UINT8_MAX;
+
+	return ((uint32_t)channel * brightness * max_level + full / 2) / full;
 }
 
 int light_strip_init(struct light_strip *ls, const struct device *dev, struct led_rgb *pixels,
@@ -29,9 +32,9 @@ enum s2i_light_result light_strip_apply(struct light_strip *ls,
 		size_t segment = i / segment_len;
 		bool on = segment < S2I_LIGHT_SEGMENTS && (cmd->segment_mask & BIT(segment));
 
-		ls->pixels[i].r = on ? scale(cmd->r, cmd->brightness) : 0;
-		ls->pixels[i].g = on ? scale(cmd->g, cmd->brightness) : 0;
-		ls->pixels[i].b = on ? scale(cmd->b, cmd->brightness) : 0;
+		ls->pixels[i].r = on ? scale(cmd->r, cmd->brightness, ls->max_level) : 0;
+		ls->pixels[i].g = on ? scale(cmd->g, cmd->brightness, ls->max_level) : 0;
+		ls->pixels[i].b = on ? scale(cmd->b, cmd->brightness, ls->max_level) : 0;
 	}
 	led_strip_update_rgb(ls->dev, ls->pixels, ls->num_pixels);
 	return S2I_LIGHT_OK;
