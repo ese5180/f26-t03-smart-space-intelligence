@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S²I · Room monitor</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#091322;color:#ecf4ff}body{margin:0;padding:30px}header{display:flex;align-items:center;justify-content:space-between;gap:20px}h1{margin:0;font-size:30px}p{color:#9db0c7}#badge{font-size:18px;font-weight:700;padding:12px 20px;border-radius:30px;background:#334155}main{display:grid;grid-template-columns:minmax(480px,1fr) 330px;gap:24px;margin-top:22px}canvas{width:100%;height:580px;background:#0e1d31;border:1px solid #263a54;border-radius:16px}.card{padding:20px;border:1px solid #263a54;border-radius:14px;margin-bottom:16px;background:#101f33}h2{font-size:16px;margin:0 0 15px}dl{display:grid;grid-template-columns:1fr auto;gap:10px;font-size:14px}dt{color:#9db0c7}dd{margin:0;font-variant-numeric:tabular-nums}pre{font-size:12px;white-space:pre-wrap;max-height:230px;overflow:auto;color:#b6c8df}#connection{color:#ffce85}footer{font-size:13px;color:#9db0c7} @media(max-width:900px){main{grid-template-columns:1fr}body{padding:16px}}
+
+header{flex-wrap:wrap}h1{font-size:clamp(22px,3vw,30px)}#badge{font-size:14px;padding:9px 14px}
+canvas{height:clamp(300px,55vw,580px)}#targets{line-height:1.7;margin-bottom:0}
+</style>
+<header><div><h1>S²I <span style="font-weight:400;color:#9db0c7">Room monitor</span></h1><p>Understand Spaces Without Cameras</p></div><span id="badge">WAITING</span></header>
+<main><section><canvas id="room" width="1100" height="700" aria-label="All received TI candidate tracks in sensor coordinates"></canvas><p id="connection">Waiting for gateway data</p><footer>All received candidates are shown. Coordinates are relative to the radar; room calibration is pending. A track is not a confirmed person or activity.</footer></section><aside>
+<div class="card"><h2>Transport</h2><dl id="transport"></dl></div>
+<div class="card"><h2>Latest frame</h2><dl id="frame"></dl><pre id="targets"></pre></div>
+<div class="card"><h2>Node diagnostics</h2><pre id="node">No node status received</pre></div>
+<div class="card"><h2>BLE links</h2><dl id="ble"></dl></div>
+</aside></main>
+<script>
+
+const c = document.getElementById('room'), ctx = c.getContext('2d');
+const badge = document.getElementById('badge');
+const colors = ['#52e7c7','#7ab8ff','#e9a2ff','#ffce85','#ff8c99'];
+let width = 0, height = 0, scale = 1;
+function rows(id, pairs) {
+  const dl = document.getElementById(id); dl.replaceChildren();
+  for (const [k,v] of pairs) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = k; dd.textContent = v; dl.append(dt,dd);
+  }
+}
+function project(x,y,z=0) {
+  return [width/2-.84*scale+x*scale+y*.28*scale, height-40-y*.75*scale-z*scale];
+}
+function line(a,b,color) {
+  ctx.strokeStyle=color; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
+}
+function draw(frame, stale) {
+  width = Math.round(c.clientWidth); height = Math.round(c.clientHeight);
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(width*dpr) || c.height !== Math.round(height*dpr)) {
+    c.width=Math.round(width*dpr); c.height=Math.round(height*dpr);
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,width,height);
+  scale = Math.min((width-36)/8.5,(height-70)/7.2);
+  ctx.font='12px system-ui'; ctx.lineWidth=1;
+  for(let y=0;y<=6;y++) {
+    line(project(-3,y),project(3,y),'#2c4562');
+    if(y%2===0) {const p=project(-3.6,y); ctx.fillStyle='#9db0c7'; ctx.fillText(y+' m',Math.max(5,p[0]),p[1]);}
+  }
+  for(let x=-3;x<=3;x++) line(project(x,0),project(x,6),'#243953');
+  for(const x of [-3,3]) {
+    line(project(x,0),project(x,0,2.4),'#46678e');
+    line(project(x,6),project(x,6,2.4),'#46678e');
+    line(project(x,6,2.4),project(x,0,2.4),'#243953');
+  }
+  line(project(-3,6,2.4),project(3,6,2.4),'#46678e');
+  const r=project(0,0); ctx.fillStyle='#fff'; ctx.fillRect(r[0]-5,r[1]-4,10,8);
+  ctx.fillStyle='#9db0c7'; ctx.textAlign='center';
+  ctx.fillText('RADAR · +X right · +Y away',width/2,height-13); ctx.textAlign='left';
+  if(stale || !frame) {
+    ctx.fillStyle='#9db0c7'; ctx.font='14px system-ui'; ctx.textAlign='center';
+    ctx.fillText(stale?'NO CURRENT TARGET DATA':'WAITING FOR FRAMES',width/2,27);
+    ctx.textAlign='left'; return;
+  }
+  for(const t of frame.targets) {
+    const x=t.x_mm/1000,y=t.y_mm/1000,p=project(x,y),col=colors[t.id%colors.length];
+    const inView=x>=-3 && x<=3 && y>=0 && y<=6;
+    const q=[Math.max(12,Math.min(width-12,p[0])),Math.max(48,Math.min(height-42,p[1]))];
+    ctx.strokeStyle=col; ctx.lineWidth=2; ctx.strokeRect(q[0]-9,q[1]-28,18,28);
+    ctx.fillStyle=col; ctx.beginPath(); ctx.arc(...q,4,0,Math.PI*2); ctx.fill();
+    ctx.font='12px system-ui';
+    const label='ID '+t.id+(inView?'':' · outside view');
+    const labelWidth=ctx.measureText(label).width;
+    ctx.fillText(label,Math.max(8,Math.min(width-labelWidth-8,q[0]+14)),q[1]-33);
+  }
+  ctx.lineWidth=1;
+}
+async function update() {
+  try {
+    const s=await(await fetch('/api/state')).json(), f=s.frame;
+    const age=Date.now()-s.last_frame_ms, stale=age>2000;
+    badge.textContent=stale?'NO CURRENT DATA':f.source.toUpperCase();
+    badge.style.background=stale?'#334155':f.source==='live_radar'?'#126a59':f.source==='replay'?'#2454a0':'#805019';
+    rows('transport',[['Gateway',s.gateway],['Connection',(s.transport||'udp').toUpperCase()],['Packets',s.packets],['Invalid',s.invalid],['Sequence gaps',s.gateway_gaps],['Restarts',s.gateway_restarts]]);
+    rows('frame',f?[['Source',f.source],['TI frame',f.frame],['Node sequence',f.seq],['Candidates',f.targets.length],['Age',Math.round(age)+' ms']]:[['Source','None']]);
+    document.getElementById('targets').textContent=f ? f.targets.map(t=>`ID ${t.id}   x ${(t.x_mm/1000).toFixed(2)}   y ${(t.y_mm/1000).toFixed(2)}   z ${(t.z_mm/1000).toFixed(2)} m`).join('\n') : '';
+    document.getElementById('node').textContent=s.node?JSON.stringify(s.node,null,2):'No node status received';
+    rows('ble',Object.entries(s.ble||{}).flatMap(([role,b])=>[
+      [role,b.link+' · MTU '+b.mtu],['Sequence gaps / duplicates',b.node_seq_gaps+' / '+b.node_duplicates],
+      ['Late / malformed / queue drops',b.node_out_of_order+' / '+b.malformed+' / '+b.queue_drops]]));
+    document.getElementById('connection').textContent=s.error||(Date.now()-s.last_packet_ms>15000?'Gateway offline or unreachable':stale?'Gateway connected · waiting for target frames':'Gateway connected · '+f.source+' · candidates shown without filtering');
+    draw(f,stale);
+  } catch(e) {
+    badge.textContent='OFFLINE'; badge.style.background='#334155';
+    document.getElementById('connection').textContent='Monitor connection lost'; draw(null,true);
+  }
+  setTimeout(update,150);
+}
+update();
+</script></html>
