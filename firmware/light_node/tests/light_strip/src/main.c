@@ -11,10 +11,14 @@
 static struct led_rgb sent[32];
 static size_t sent_len;
 static int updates;
+static int fail_with;
 
 static int fake_update_rgb(const struct device *dev, struct led_rgb *pixels, size_t num_pixels)
 {
 	ARG_UNUSED(dev);
+	if (fail_with) {
+		return fail_with;
+	}
 	memcpy(sent, pixels, num_pixels * sizeof(pixels[0]));
 	sent_len = num_pixels;
 	updates++;
@@ -62,6 +66,7 @@ static void reset(void *fixture)
 	memset(sent, 0xff, sizeof(sent));
 	sent_len = 0;
 	updates = 0;
+	fail_with = 0;
 }
 
 ZTEST_SUITE(light_strip, NULL, NULL, reset, NULL, NULL);
@@ -160,4 +165,13 @@ ZTEST(light_strip, test_invalid_commands_leave_the_strip_untouched)
 	zassert_equal(light_strip_apply(&ls, &too_bright), S2I_LIGHT_BAD_VALUE);
 	zassert_equal(light_strip_apply(&ls, &bad_mask), S2I_LIGHT_BAD_VALUE);
 	zassert_equal(updates, 0);
+}
+
+ZTEST(light_strip, test_failed_strip_update_reports_busy)
+{
+	struct s2i_light_command c = command(0x0f, 100, 10, 20, 30);
+
+	init_strip(255);
+	fail_with = -EIO;
+	zassert_equal(light_strip_apply(&ls, &c), S2I_LIGHT_BUSY);
 }
