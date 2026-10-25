@@ -175,3 +175,11 @@ ZTEST(light_strip, test_failed_strip_update_reports_busy)
 	fail_with = -EIO;
 	zassert_equal(light_strip_apply(&ls, &c), S2I_LIGHT_BUSY);
 }
+
+ZTEST(light_strip, test_init_rejects_a_strip_shorter_than_the_segment_count)
+{
+	zassert_equal(light_strip_init(&ls, DEVICE_GET(fake_strip), pixels, S2I_LIGHT_SEGMENTS - 1,
+				       255),
+		      -EINVAL);
+	zassert_equal(updates, 0);
+}
