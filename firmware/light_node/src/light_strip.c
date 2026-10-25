@@ -14,6 +14,10 @@ static uint8_t scale(uint8_t channel, uint8_t brightness, uint8_t max_level)
 int light_strip_init(struct light_strip *ls, const struct device *dev, struct led_rgb *pixels,
 		     size_t num_pixels, uint8_t max_level)
 {
+	if (num_pixels < S2I_LIGHT_SEGMENTS) {
+		return -EINVAL;
+	}
+
 	ls->dev = dev;
 	ls->pixels = pixels;
 	ls->num_pixels = num_pixels;
