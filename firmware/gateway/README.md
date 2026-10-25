@@ -49,7 +49,22 @@ Start the computer monitor as described in [`software/monitor`](../../software/m
 
 Replay input is disabled at boot. `s2i_test_input on` enables explicitly tagged replay or synthetic frames from the registered receiver; `s2i_test_input off` disables it. A `live_radar` tag is rejected on this test-input path. This test exercises Wi-Fi transport; it does not establish a live radar-to-gateway BLE link. TCP handles fragmentation and retransmission within an online session. It does not provide persistent storage of target frames while the computer is disconnected. Send failures close the stream and increment the error count; queues remain bounded.
 
-Memfault metrics contain transport counts, not target coordinates. HTTPS support is compiled in, but cloud upload is disabled until a real project key is supplied locally. `UNCONFIGURED` is a capacity-test placeholder.
+## Device diagnostics
+
+Version **0.2.0** supports Memfault uploads over Wi-Fi HTTPS. Keep `CONFIG_MEMFAULT_NCS_PROJECT_KEY="UNCONFIGURED"` in the repository. Supply the real value through an additional configuration file outside the source tree, after `g2.conf`. Keep that file and builds containing it private. The CI build uses the placeholder and cannot upload.
+
+| Command | Purpose |
+|---|---|
+| `s2i diagnostics` | Show the device serial, firmware version, Build ID, uptime and coredump state |
+| `s2i upload` | Collect a heartbeat and upload queued diagnostics through Wi-Fi |
+| `s2i network` | Check IPv4 routing, DNS and TCP reachability to the cloud |
+| `s2i crypto` | Check temporary P-256 key operations; reports status codes only |
+
+Uploads run on a separate thread. They require an IPv4 connection and are started manually. The heartbeat includes real gateway uptime, Wi-Fi reconnects and transport counts. Transport counts cover the active source, including tagged replay; they are not a count of guests. Target coordinates, bed readings and bathroom histories are not metric fields.
+
+The TLS configuration retains certificate and hostname verification. It enables ECDHE-RSA with P-256 key generation, public-key export and agreement. The tested nRF7002 DK build uploaded heartbeats and one deliberate assertion coredump over HTTPS. Its upload thread retained more than 3 KiB of unused stack. This test did not exercise simultaneous live radar traffic and cloud upload.
+
+For a fault demonstration, upload the **application's** `zephyr.elf` from the exact flashed build to Memfault Symbol Files. Match its GNU Build ID with `s2i diagnostics`; a version label alone is not enough. Then `mflt test assert` deliberately reboots the gateway and saves a coredump. After Wi-Fi returns, run `s2i upload` and check the decoded issue and device report in Memfault. The dump captures the faulting stack; full data, BSS, other task regions and full thread stacks are disabled. This is a diagnostic test build, not a production privacy assessment.
 
 ## Firmware updates over BLE
 

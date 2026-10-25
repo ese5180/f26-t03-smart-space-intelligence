@@ -11,11 +11,16 @@
 #include <zephyr/net/net_mgmt.h>
 #include <zephyr/net/wifi_mgmt.h>
 #include <zephyr/net/dhcpv4.h>
+#include <zephyr/net/socket.h>
 #include <coex.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
 #include <memfault/metrics/metrics.h>
 #include <memfault/ports/zephyr/http.h>
+#include <memfault/core/build_info.h>
+#include <memfault/core/platform/device_info.h>
+#include <memfault/panics/coredump.h>
+#include <psa/crypto.h>
 #ifdef CONFIG_S2I_TRANSPORT
 #include "transport.h"
 #endif
@@ -35,6 +40,13 @@ static struct k_thread wifi_thread;
 static atomic_t peripheral_connected;
 static atomic_t coex_requested;
 static atomic_t wifi_paused;
+static atomic_t network_ready;
+static atomic_t wifi_connected_once;
+static atomic_t wifi_reconnects;
+static atomic_t upload_busy;
+K_SEM_DEFINE(upload_requested, 0, 1);
+K_THREAD_STACK_DEFINE(upload_stack, 8192);
+static struct k_thread upload_thread;
 static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
 	BT_DATA_BYTES(BT_DATA_UUID128_ALL, SMP_BT_SVC_UUID_VAL),
@@ -113,6 +125,9 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 	if (event == NET_EVENT_WIFI_CONNECT_RESULT) {
 		const struct wifi_status *status = cb->info;
 		if (status != NULL && status->status == 0) {
+			if (!atomic_cas(&wifi_connected_once, 0, 1)) {
+				atomic_inc(&wifi_reconnects);
+			}
 			LOG_INF("Wi-Fi associated; starting DHCP");
 			net_dhcpv4_start(iface);
 			atomic_set(&coex_requested, 1);
@@ -122,6 +137,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			k_work_reschedule(&wifi_work, K_SECONDS(20));
 		}
 	} else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT) {
+		atomic_clear(&network_ready);
 #ifdef CONFIG_S2I_TRANSPORT
 		s2i_transport_network_state(0);
 #endif
@@ -131,6 +147,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 		const struct in_addr *addr = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
 		char text[NET_IPV4_ADDR_LEN];
 		if (addr != NULL) {
+			atomic_set(&network_ready, 1);
 #ifdef CONFIG_S2I_TRANSPORT
 			s2i_transport_network_state(1);
 #endif
@@ -176,21 +193,133 @@ static void wifi_worker(void *a, void *b, void *c)
 	}
 }
 
+static void upload_worker(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+	while (true) {
+		k_sem_take(&upload_requested, K_FOREVER);
+		uint32_t uptime_s = (uint32_t)(k_uptime_get() / 1000);
+		uint32_t reconnects = (uint32_t)atomic_get(&wifi_reconnects);
+		MEMFAULT_METRIC_SET_UNSIGNED(gateway_uptime_s, uptime_s);
+		MEMFAULT_METRIC_SET_UNSIGNED(gateway_wifi_reconnects, reconnects);
+		memfault_metrics_heartbeat_debug_trigger();
+		LOG_INF("Diagnostics sample uptime_s=%u wifi_reconnects=%u", uptime_s, reconnects);
+		ssize_t bytes = memfault_zephyr_port_post_data_return_size();
+		size_t unused = 0;
+		int stack_err = k_thread_stack_space_get(&upload_thread, &unused);
+		LOG_INF("Diagnostics upload bytes=%d stack_unused=%u stack_result=%d",
+			(int)bytes, (unsigned int)unused, stack_err);
+		atomic_clear(&upload_busy);
+	}
+}
+
+static int diagnostics(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc); ARG_UNUSED(argv);
+	sMemfaultDeviceInfo info;
+	char build_id[41] = {0};
+	size_t dump_size = 0;
+	memfault_platform_get_device_info(&info);
+	bool has_id = memfault_build_id_get_string(build_id, sizeof(build_id));
+	bool has_dump = memfault_coredump_has_valid_coredump(&dump_size);
+	shell_print(sh, "Device=%s type=%s version=%s hardware=%s build_id=%s",
+		info.device_serial, info.software_type, info.software_version,
+		info.hardware_version, has_id ? build_id : "unavailable");
+	shell_print(sh, "uptime_s=%u wifi_reconnects=%u network_ready=%u upload_busy=%u coredump=%u bytes=%u",
+		(unsigned int)(k_uptime_get() / 1000), (unsigned int)atomic_get(&wifi_reconnects),
+		(unsigned int)atomic_get(&network_ready), (unsigned int)atomic_get(&upload_busy),
+		has_dump, (unsigned int)dump_size);
+	return 0;
+}
+
+static int network_diagnostics(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc); ARG_UNUSED(argv);
+	struct net_if *iface = net_if_get_wifi_sta();
+	if (iface == NULL) { return -ENODEV; }
+	const struct in_addr *ip = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
+	struct in_addr gateway = net_if_ipv4_get_gw(iface);
+	struct in_addr mask = ip ? net_if_ipv4_get_netmask_by_addr(iface, ip) : (struct in_addr){0};
+	char address[NET_IPV4_ADDR_LEN], gateway_text[NET_IPV4_ADDR_LEN], mask_text[NET_IPV4_ADDR_LEN];
+	shell_print(sh, "IPv4=%s mask=%s gateway=%s default_wifi=%u iface_up=%u",
+		ip ? net_addr_ntop(AF_INET, ip, address, sizeof(address)) : "none",
+		net_addr_ntop(AF_INET, &mask, mask_text, sizeof(mask_text)),
+		net_addr_ntop(AF_INET, &gateway, gateway_text, sizeof(gateway_text)),
+		net_if_get_default() == iface, net_if_is_up(iface));
+	struct zsock_addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
+	struct zsock_addrinfo *result = NULL;
+	int err = zsock_getaddrinfo("chunks.memfault.com", "443", &hints, &result);
+	if (err || result == NULL) {
+		shell_print(sh, "Cloud DNS result=%d", err);
+		return err ? err : -ENOENT;
+	}
+	struct sockaddr_in *destination = (struct sockaddr_in *)result->ai_addr;
+	shell_print(sh, "Cloud endpoint=%s:443",
+		net_addr_ntop(AF_INET, &destination->sin_addr, address, sizeof(address)));
+	int socket = zsock_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (socket >= 0) {
+		struct timeval timeout = {.tv_sec = 5};
+		zsock_setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+		err = zsock_connect(socket, result->ai_addr, result->ai_addrlen);
+		int connect_errno = err < 0 ? errno : 0;
+		zsock_close(socket);
+		shell_print(sh, "Cloud TCP connect=%d errno=%d", err, connect_errno);
+	} else {
+		shell_print(sh, "Cloud TCP socket errno=%d", errno);
+	}
+	zsock_freeaddrinfo(result);
+	return 0;
+}
+
+static int crypto_diagnostics(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc); ARG_UNUSED(argv);
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	mbedtls_svc_key_id_t key = MBEDTLS_SVC_KEY_ID_INIT;
+	uint8_t public_key[65], shared[32];
+	size_t public_size = 0, shared_size = 0;
+	psa_status_t init = psa_crypto_init();
+	psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+	psa_set_key_bits(&attributes, 256);
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
+	psa_set_key_algorithm(&attributes, PSA_ALG_ECDH);
+	psa_status_t generated = psa_generate_key(&attributes, &key);
+	psa_status_t exported = generated == PSA_SUCCESS ?
+		psa_export_public_key(key, public_key, sizeof(public_key), &public_size) : PSA_ERROR_BAD_STATE;
+	psa_status_t agreement = exported == PSA_SUCCESS ?
+		psa_raw_key_agreement(PSA_ALG_ECDH, key, public_key, public_size,
+				      shared, sizeof(shared), &shared_size) : PSA_ERROR_BAD_STATE;
+	psa_status_t destroyed = generated == PSA_SUCCESS ? psa_destroy_key(key) : PSA_ERROR_BAD_STATE;
+	psa_reset_key_attributes(&attributes);
+	memset(shared, 0, sizeof(shared));
+	shell_print(sh, "PSA P256 init=%d generate=%d public_export=%d agreement=%d destroy=%d",
+		(int)init, (int)generated, (int)exported, (int)agreement, (int)destroyed);
+	return 0;
+}
+
 static int cloud_upload(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	if (!strcmp(CONFIG_MEMFAULT_NCS_PROJECT_KEY, "UNCONFIGURED")) {
+	if (CONFIG_MEMFAULT_NCS_PROJECT_KEY[0] == '\0' ||
+	    !strcmp(CONFIG_MEMFAULT_NCS_PROJECT_KEY, "UNCONFIGURED")) {
 		shell_error(sh, "Memfault project key is not configured; no upload attempted");
 		return -EACCES;
 	}
-	memfault_metrics_heartbeat_debug_trigger();
-	int err = memfault_zephyr_port_post_data();
-	shell_print(sh, "Memfault upload result: %d", err);
-	return err;
+	if (!atomic_get(&network_ready)) {
+		shell_error(sh, "Wi-Fi IPv4 is not ready; no upload attempted");
+		return -ENETDOWN;
+	}
+	if (!atomic_cas(&upload_busy, 0, 1)) { return -EBUSY; }
+	k_sem_give(&upload_requested);
+	shell_print(sh, "Diagnostics upload queued");
+	return 0;
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(s2i_commands,
+	SHELL_CMD(diagnostics, NULL, "Show device identity and diagnostic state", diagnostics),
+	SHELL_CMD(network, NULL, "Check Wi-Fi routing and cloud TCP reachability", network_diagnostics),
+	SHELL_CMD(crypto, NULL, "Check temporary P-256 key operations without exposing keys", crypto_diagnostics),
 	SHELL_CMD(upload, NULL, "Upload diagnostics to the configured Memfault project", cloud_upload),
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(s2i, &s2i_commands, "S2I gateway", NULL);
@@ -237,6 +366,9 @@ int s2i_services_start(void)
 	k_thread_create(&wifi_thread, wifi_stack, K_THREAD_STACK_SIZEOF(wifi_stack),
 			wifi_worker, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
 	k_thread_name_set(&wifi_thread, "s2i_wifi");
+	k_thread_create(&upload_thread, upload_stack, K_THREAD_STACK_SIZEOF(upload_stack),
+			upload_worker, NULL, NULL, NULL, 8, 0, K_NO_WAIT);
+	k_thread_name_set(&upload_thread, "s2i_upload");
 	k_work_schedule(&wifi_work, K_SECONDS(5));
 	LOG_INF("Memfault enabled; automatic upload disabled; no room coordinates in metrics");
 #ifdef CONFIG_S2I_TRANSPORT
