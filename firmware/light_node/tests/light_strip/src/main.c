@@ -106,3 +106,16 @@ ZTEST(light_strip, test_only_masked_segments_light_up)
 		}
 	}
 }
+
+ZTEST(light_strip, test_brightness_scales_each_channel_rounding_half_up)
+{
+	/* 255 * 50% = 127.5 -> 128, 100 * 50% = 50, 0 stays 0. */
+	struct s2i_light_command c = command(0x0f, 50, 255, 100, 0);
+
+	init_strip(255);
+	zassert_equal(light_strip_apply(&ls, &c), S2I_LIGHT_OK);
+	for (size_t i = 0; i < N; i++) {
+		zassert_true(is_rgb(sent[i], 128, 50, 0), "pixel %zu = %u,%u,%u", i, sent[i].r,
+			     sent[i].g, sent[i].b);
+	}
+}
