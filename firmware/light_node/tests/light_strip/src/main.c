@@ -119,3 +119,15 @@ ZTEST(light_strip, test_brightness_scales_each_channel_rounding_half_up)
 			     sent[i].g, sent[i].b);
 	}
 }
+
+ZTEST(light_strip, test_max_level_caps_every_channel)
+{
+	/* USB power cannot drive a full-white strip: max_level 64 maps 255 to 64. */
+	struct s2i_light_command c = command(0x0f, 100, 255, 128, 0);
+
+	init_strip(64);
+	zassert_equal(light_strip_apply(&ls, &c), S2I_LIGHT_OK);
+	for (size_t i = 0; i < N; i++) {
+		zassert_true(is_rgb(sent[i], 64, 32, 0), "pixel %zu", i);
+	}
+}
