@@ -39,6 +39,16 @@ static const struct led_strip_driver_api fake_api = {
 
 DEVICE_DEFINE(fake_strip, "fake_strip", NULL, NULL, NULL, NULL, POST_KERNEL, 0, &fake_api);
 
+/* A strip whose hardware failed to initialise is never ready. */
+static int broken_init(const struct device *dev)
+{
+	ARG_UNUSED(dev);
+	return -EIO;
+}
+
+DEVICE_DEFINE(broken_strip, "broken_strip", broken_init, NULL, NULL, NULL, POST_KERNEL, 0,
+	      &fake_api);
+
 static struct led_rgb pixels[N];
 static struct light_strip ls;
 
@@ -181,5 +191,11 @@ ZTEST(light_strip, test_init_rejects_a_strip_shorter_than_the_segment_count)
 	zassert_equal(light_strip_init(&ls, DEVICE_GET(fake_strip), pixels, S2I_LIGHT_SEGMENTS - 1,
 				       255),
 		      -EINVAL);
+	zassert_equal(updates, 0);
+}
+
+ZTEST(light_strip, test_init_rejects_a_strip_that_is_not_ready)
+{
+	zassert_equal(light_strip_init(&ls, DEVICE_GET(broken_strip), pixels, N, 255), -ENODEV);
 	zassert_equal(updates, 0);
 }
