@@ -17,6 +17,9 @@ int light_strip_init(struct light_strip *ls, const struct device *dev, struct le
 	if (num_pixels < S2I_LIGHT_SEGMENTS) {
 		return -EINVAL;
 	}
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
 
 	ls->dev = dev;
 	ls->pixels = pixels;
