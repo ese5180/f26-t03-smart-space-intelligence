@@ -43,6 +43,19 @@ static bool is_rgb(struct led_rgb p, uint8_t r, uint8_t g, uint8_t b)
 	return p.r == r && p.g == g && p.b == b;
 }
 
+static void init_strip(uint8_t max_level)
+{
+	zassert_ok(light_strip_init(&ls, DEVICE_GET(fake_strip), pixels, N, max_level));
+	updates = 0;
+}
+
+static struct s2i_light_command command(uint8_t mask, uint8_t brightness, uint8_t r, uint8_t g,
+					uint8_t b)
+{
+	return (struct s2i_light_command){
+		.seq = 1, .segment_mask = mask, .brightness = brightness, .r = r, .g = g, .b = b};
+}
+
 static void reset(void *fixture)
 {
 	ARG_UNUSED(fixture);
@@ -61,5 +74,18 @@ ZTEST(light_strip, test_init_turns_every_pixel_off)
 	zassert_equal(sent_len, N);
 	for (size_t i = 0; i < N; i++) {
 		zassert_true(is_rgb(sent[i], 0, 0, 0), "pixel %zu", i);
+	}
+}
+
+ZTEST(light_strip, test_all_segments_at_full_brightness_show_the_colour)
+{
+	struct s2i_light_command c = command(0x0f, 100, 10, 20, 30);
+
+	init_strip(255);
+	zassert_equal(light_strip_apply(&ls, &c), S2I_LIGHT_OK);
+	zassert_equal(updates, 1);
+	zassert_equal(sent_len, N);
+	for (size_t i = 0; i < N; i++) {
+		zassert_true(is_rgb(sent[i], 10, 20, 30), "pixel %zu", i);
 	}
 }
