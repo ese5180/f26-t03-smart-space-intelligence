@@ -1,0 +1,65 @@
+#include <string.h>
+#include <zephyr/ztest.h>
+
+#include "light_strip.h"
+
+#define N 8
+
+/* Fake strip: records the last update and, like real WS2812 drivers, may
+ * overwrite the buffer it was given.
+ */
+static struct led_rgb sent[32];
+static size_t sent_len;
+static int updates;
+
+static int fake_update_rgb(const struct device *dev, struct led_rgb *pixels, size_t num_pixels)
+{
+	ARG_UNUSED(dev);
+	memcpy(sent, pixels, num_pixels * sizeof(pixels[0]));
+	sent_len = num_pixels;
+	updates++;
+	memset(pixels, 0x5a, num_pixels * sizeof(pixels[0]));
+	return 0;
+}
+
+static size_t fake_length(const struct device *dev)
+{
+	ARG_UNUSED(dev);
+	return ARRAY_SIZE(sent);
+}
+
+static const struct led_strip_driver_api fake_api = {
+	.update_rgb = fake_update_rgb,
+	.length = fake_length,
+};
+
+DEVICE_DEFINE(fake_strip, "fake_strip", NULL, NULL, NULL, NULL, POST_KERNEL, 0, &fake_api);
+
+static struct led_rgb pixels[N];
+static struct light_strip ls;
+
+static bool is_rgb(struct led_rgb p, uint8_t r, uint8_t g, uint8_t b)
+{
+	return p.r == r && p.g == g && p.b == b;
+}
+
+static void reset(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	memset(sent, 0xff, sizeof(sent));
+	sent_len = 0;
+	updates = 0;
+}
+
+ZTEST_SUITE(light_strip, NULL, NULL, reset, NULL, NULL);
+
+ZTEST(light_strip, test_init_turns_every_pixel_off)
+{
+	memset(pixels, 0xff, sizeof(pixels));
+	zassert_ok(light_strip_init(&ls, DEVICE_GET(fake_strip), pixels, N, 255));
+	zassert_equal(updates, 1);
+	zassert_equal(sent_len, N);
+	for (size_t i = 0; i < N; i++) {
+		zassert_true(is_rgb(sent[i], 0, 0, 0), "pixel %zu", i);
+	}
+}
