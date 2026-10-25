@@ -89,3 +89,20 @@ ZTEST(light_strip, test_all_segments_at_full_brightness_show_the_colour)
 		zassert_true(is_rgb(sent[i], 10, 20, 30), "pixel %zu", i);
 	}
 }
+
+ZTEST(light_strip, test_only_masked_segments_light_up)
+{
+	/* N = 8: segment k covers pixels 2k and 2k + 1; mask 0b0101 = segments 0 and 2. */
+	static const bool lit[N] = {true, true, false, false, true, true, false, false};
+	struct s2i_light_command c = command(0x05, 100, 10, 20, 30);
+
+	init_strip(255);
+	zassert_equal(light_strip_apply(&ls, &c), S2I_LIGHT_OK);
+	for (size_t i = 0; i < N; i++) {
+		if (lit[i]) {
+			zassert_true(is_rgb(sent[i], 10, 20, 30), "pixel %zu should be on", i);
+		} else {
+			zassert_true(is_rgb(sent[i], 0, 0, 0), "pixel %zu should be off", i);
+		}
+	}
+}
