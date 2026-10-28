@@ -304,11 +304,13 @@ flowchart TB
     BOOT -->|"Valid"| SWAP["Swap slots using the scratch area<br/>new image runs as a test"]
     SWAP -->|"Flash and network ready after 10 s"| CONFIRM["Image confirmed"]
     SWAP -->|"Crash or reset before confirming"| REVERT["MCUboot restores<br/>the previous image"]
+    BOOT -->|"Button 1 held, or no valid image"| SERIAL["Serial recovery over UART<br/>signed image written to the primary slot"]
+    SERIAL -->|"Reset"| BOOT
 ```
 
 On every boot, MCUboot also checks the signature of the image in the primary slot before starting it.
 
-1. **Bootloader size.** MCUboot is 45,168 bytes (44.1 KiB) in a 128 KiB partition of internal Flash.
+1. **Bootloader size.** MCUboot, including serial recovery, is 52,780 bytes (51.5 KiB) in a 128 KiB partition of internal Flash.
 2. **Application size.** The gateway application is 809,776 bytes (790.8 KiB), or 809,927 bytes after signing. It uses 95% of the 832 KiB primary slot. The network core's Bluetooth controller (133,920 bytes) is flashed over USB and is not updated wirelessly. Sizes are from version 0.2.0, the image running on our gateway.
 3. **Who downloads the image.** The application. Its MCUmgr SMP server receives the image and writes it to the secondary slot while the gateway keeps running. MCUboot only checks and installs the image after a reset.
 4. **Wireless link.** Bluetooth LE, using SMP over GATT from the nRF Device Manager phone app.
@@ -319,6 +321,7 @@ On every boot, MCUboot also checks the signature of the image in the primary slo
    - MCUboot checks the image's SHA-256 hash, so a corrupted download is not installed.
    - A new image first runs as a test. It confirms itself 10 seconds after startup only if the external Flash and network services are ready. If it crashes or is reset before confirming, MCUboot restores the previous image. A hardware watchdog is not enabled yet, so a hung image needs a manual reset.
    - An interrupted upload leaves the running image unchanged and resumes from the last received offset.
+   - If no valid image remains, MCUboot stays in serial recovery so a signed image can be restored over UART.
 
 ### Update tests (October 24, 2026)
 
@@ -335,6 +338,23 @@ On every boot, MCUboot also checks the signature of the image in the primary slo
 
 *nRF Device Manager after the update: 0.1.1 is active and confirmed in slot 0, and the previous 0.1.0 remains in slot 1.*
 
+### Serial recovery over UART (extra credit)
+
+MCUboot accepts signed images over the DK's UART as a failsafe. Hold Button 1 while pressing RESET; LED 1 stays on while MCUboot waits. MCUboot also enters this mode when the primary slot has no valid image. The upload writes the primary slot directly, so it works without a running application:
+
+```sh
+nrfutil mcu-manager serial image-upload --serial-port COMx --image-number 0 --firmware zephyr.signed.bin
+nrfutil mcu-manager serial reset --serial-port COMx
+```
+
+Serial recovery uses the UART, so MCUboot writes its log to RTT. Tests on October 28, 2026, with gateway 0.2.0:
+
+| Test | Result |
+| --- | --- |
+| Button 1 held during reset | LED 1 on; MCUboot listed the 0.2.0 image over UART |
+| Image signed with a different key, uploaded over UART | 793,063 bytes in 2 min 47 s. After reset, MCUboot logged `Image in the primary slot is not valid!` and `Unable to find bootable image`, then stayed in serial recovery |
+| Team-signed 0.2.0, uploaded over UART | 809,927 bytes in 2 min 50 s. After reset, 0.2.0 started, Wi-Fi reconnected and the image confirmed itself |
+
 ### FOTA implementation
 
 | Requirement | Implementation |
@@ -343,5 +363,6 @@ On every boot, MCUboot also checks the signature of the image in the primary slo
 | External Flash storage | [`app.overlay`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/app.overlay) places the secondary slot and scratch area in the mx25r64 SPI NOR Flash. |
 | Images signed with our own key | We generated the key with MCUboot imgtool. The build signs `zephyr.signed.bin` with it. The key file is passed in at build time from outside the repository. |
 | FOTA over a wireless protocol | [`g2.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/g2.conf) enables the MCUmgr image and OS groups over BLE. [`main.c`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/src/main.c) confirms a healthy image. |
+| Serial recovery (extra credit) | [`sysbuild/mcuboot.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/sysbuild/mcuboot.conf) enables MCUboot serial recovery on the UART, entered with Button 1 or when no valid image exists. |
 
 Commit [c76c145](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/c76c1454bf22d024b6afff8c76b9ff4bb505e54c) added the gateway with signed BLE updates. The [gateway README](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/README.md) gives the build commands, memory layout and update steps. On every push, [GitHub Actions](https://github.com/ese5180/ese5180f26-iot-venture-t03/actions) builds the radar node and gateway from a clean checkout with a temporary signing key.

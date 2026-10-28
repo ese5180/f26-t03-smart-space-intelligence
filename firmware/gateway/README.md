@@ -81,6 +81,12 @@ Tested failure handling:
 
 Only the application core is updated over BLE; the network core image stays fixed.
 
+## Serial recovery
+
+MCUboot also accepts signed images over the UART. Hold Button 1 while pressing RESET; LED 1 stays on while MCUboot waits. It enters the same mode when the primary slot has no valid image. Upload with `nrfutil mcu-manager serial image-upload --image-number 0 --firmware zephyr.signed.bin`, then `nrfutil mcu-manager serial reset`. The image goes straight into the primary slot and is checked against the team key at the next boot. A full image takes about three minutes at 115200 baud.
+
+Because recovery uses the UART, MCUboot logs over RTT. MCUboot changes need a wired programmer; BLE updates replace only the application.
+
 ## BLE receiver
 
 `s2i_ble status` shows mode, scanning and setup phases. `s2i_ble stop` stops scanning and disconnects only connections owned by this client. SMP peripheral connections remain independent.
