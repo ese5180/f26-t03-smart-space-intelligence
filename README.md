@@ -277,3 +277,71 @@ These timing values are prototype targets, with measurements to follow.
 7. [Memfault nRF Connect SDK integration](https://docs.memfault.com/docs/mcu/nordic-nrf-connect-sdk-guide). Device health integration.
 
 Competitor and stakeholder references appear beside the relevant entries. Hardware prices checked October 11, 2026. Wiring details and protocol references are in [Sensor selection and wiring](docs/sensing-nodes.md).
+
+## Wireless Demo & Secure Firmware Updates
+
+All Nordic firmware uses Zephyr through nRF Connect SDK **v3.4.0**. Source: [radar node](https://github.com/ese5180/ese5180f26-iot-venture-t03/tree/main/firmware/radar_node) · [gateway](https://github.com/ese5180/ese5180f26-iot-venture-t03/tree/main/firmware/gateway) · [shared BLE interface](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/common/s2i_ble.h) · [computer monitor](https://github.com/ese5180/ese5180f26-iot-venture-t03/tree/main/software/monitor)
+
+### Wireless demo
+
+| Wireless feature | Devices | Result |
+| --- | --- | --- |
+| Radar targets over BLE | XIAO nRF52840 radar node → nRF7002 DK gateway | Oct 24 live test: 602 radar frames in 60 s |
+| Room data over Wi-Fi | Gateway → computer monitor (TCP) | Same test: gateway and computer fields matched |
+| Firmware update over BLE | Phone → gateway | See the tests below |
+| Device health over Wi-Fi HTTPS | Gateway → Memfault | Oct 25: heartbeats and a deliberate test coredump uploaded |
+
+The concept design connects the radar to the gateway by UART. The nRF7002 DK UART uses 1.8 V logic and the radar uses 3.3 V, so this build adds a XIAO that reads the radar UART and forwards targets over BLE. BLE commands to the light and curtain nodes come with the next milestone.
+
+### Bootloading process
+
+```mermaid
+flowchart TB
+    PHONE["Phone: nRF Device Manager"] -->|"BLE SMP: signed image"| APP["Running gateway application<br/>MCUmgr image manager"]
+    APP -->|"Writes the image"| SLOT1["Secondary slot<br/>external SPI NOR Flash"]
+    APP -->|"Marks it for test, resets"| BOOT["MCUboot in internal Flash<br/>checks team signature and SHA-256 hash"]
+    BOOT -->|"Invalid"| KEEP["Reject the update<br/>boot the current image"]
+    BOOT -->|"Valid"| SWAP["Swap slots using the scratch area<br/>new image runs as a test"]
+    SWAP -->|"Flash and network ready after 10 s"| CONFIRM["Image confirmed"]
+    SWAP -->|"Crash or reset before confirming"| REVERT["MCUboot restores<br/>the previous image"]
+```
+
+On every boot, MCUboot also checks the signature of the image in the primary slot before starting it.
+
+1. **Bootloader size.** MCUboot is 45,168 bytes (44.1 KiB) in a 128 KiB partition of internal Flash.
+2. **Application size.** The gateway application is 809,776 bytes (790.8 KiB), or 809,927 bytes after signing. It uses 95% of the 832 KiB primary slot. The network core's Bluetooth controller (133,920 bytes) is flashed over USB and is not updated wirelessly. Sizes are from version 0.2.0, the image running on our gateway.
+3. **Who downloads the image.** The application. Its MCUmgr SMP server receives the image and writes it to the secondary slot while the gateway keeps running. MCUboot only checks and installs the image after a reset.
+4. **Wireless link.** Bluetooth LE, using SMP over GATT from the nRF Device Manager phone app.
+5. **Why BLE.** The gateway has both Wi-Fi and BLE. A BLE update works next to the device without a router, Internet access or a cloud account, which suits installation in a hotel room and the classroom. NCS 3.4.0 includes an SMP server sample for the nRF5340 with external Flash, which we adapted. The NCS 3.4.0 Wi-Fi update sample for this board uses AWS IoT with device certificates and hosted images. We will revisit Wi-Fi updates for remote fleet updates.
+6. **Image storage.** The secondary slot (832 KiB) is at offset 0 of the DK's external 8 MB mx25r64 SPI NOR Flash, followed by a 4 KiB swap scratch area. The running image stays in the internal primary slot.
+7. **Failure handling.**
+   - Every image is signed with our team's ECDSA P-256 key. MCUboot holds the public key and rejects images signed with another key. The private key stays outside the repository.
+   - MCUboot checks the image's SHA-256 hash, so a corrupted download is not installed.
+   - A new image first runs as a test. It confirms itself 10 seconds after startup only if the external Flash and network services are ready. If it crashes or is reset before confirming, MCUboot restores the previous image. A hardware watchdog is not enabled yet, so a hung image needs a manual reset.
+   - An interrupted upload leaves the running image unchanged and resumes from the last received offset.
+
+### Update tests (October 24, 2026)
+
+| Test | Result |
+| --- | --- |
+| Signed update 0.1.0 → 0.1.1 from a phone | 793,062 bytes uploaded in 57 s; the MCUboot swap took 91 s; 0.1.1 confirmed itself and Wi-Fi reconnected |
+| Image signed with a different key | MCUboot: `Image in the secondary slot is not valid!`; 0.1.1 kept running |
+| Team-signed image with 16 corrupted bytes | Rejected by MCUboot; 0.1.1 kept running |
+| Upload cancelled part-way | The gateway kept running 0.1.1; the restarted upload resumed and finished in about 40 s |
+| Valid image built without self-confirmation | Ran once as a test; the next reset restored 0.1.1 |
+| Radar data after the update | 602 frames in 60 s through BLE and Wi-Fi |
+
+![Phone image list after the update](docs/assets/fota-slots-after-update.png)
+
+*nRF Device Manager after the update: 0.1.1 is active and confirmed in slot 0, and the previous 0.1.0 remains in slot 1.*
+
+### FOTA implementation
+
+| Requirement | Implementation |
+| --- | --- |
+| MCUboot bootloader | [`sysbuild.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/sysbuild.conf) enables MCUboot with ECDSA P-256 signatures and swap using scratch. [`sysbuild/mcuboot.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/sysbuild/mcuboot.conf) adds the SPI NOR driver and primary-slot validation. |
+| External Flash storage | [`app.overlay`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/app.overlay) places the secondary slot and scratch area in the mx25r64 SPI NOR Flash. |
+| Images signed with our own key | We generated the key with MCUboot imgtool. The build signs `zephyr.signed.bin` with it. The key file is passed in at build time from outside the repository. |
+| FOTA over a wireless protocol | [`g2.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/g2.conf) enables the MCUmgr image and OS groups over BLE. [`main.c`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/src/main.c) confirms a healthy image. |
+
+Commit [c76c145](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/c76c1454bf22d024b6afff8c76b9ff4bb505e54c) added the gateway with signed BLE updates. The [gateway README](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/README.md) gives the build commands, memory layout and update steps. On every push, [GitHub Actions](https://github.com/ese5180/ese5180f26-iot-venture-t03/actions) builds the radar node and gateway from a clean checkout with a temporary signing key.
