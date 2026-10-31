@@ -61,6 +61,35 @@ struct s2i_target {
 	int16_t vz_mm_s;
 };
 
+/*
+ * A frame may end with one reserved entry instead of a track: the radar node's
+ * summary of the points near the nearest track. The gateway checks and forwards
+ * the list without looking inside, so adding the summary needs no gateway
+ * change. It is left out when twelve real tracks fill the list.
+ */
+#define S2I_MOTION_TARGET_ID 254
+
+struct s2i_motion {
+	uint8_t track;      /* TI track id the points belong to */
+	uint8_t near;       /* points close to that track */
+	uint8_t toward;     /* of those, moving fast toward the radar */
+	uint8_t away;       /* of those, moving fast away from it */
+	int16_t mean_mm_s;  /* mean radial speed of the fast points */
+	int16_t height_mm;  /* mean height of the near points, 0 if not measured */
+	int16_t top_mm;     /* highest near point, 0 if not measured */
+};
+
+static inline void s2i_motion_to_target(const struct s2i_motion *m, struct s2i_target *t)
+{
+	t->id = S2I_MOTION_TARGET_ID;
+	t->x_mm = (int16_t)(m->track | ((uint16_t)m->near << 8));
+	t->y_mm = (int16_t)(m->toward | ((uint16_t)m->away << 8));
+	t->z_mm = m->mean_mm_s;
+	t->vx_mm_s = m->height_mm;
+	t->vy_mm_s = m->top_mm;
+	t->vz_mm_s = 0;
+}
+
 struct s2i_targets {
 	uint8_t source;  /* enum s2i_source */
 	uint16_t seq;    /* node send counter, wraps at 2^16 */

@@ -18,6 +18,9 @@
 #define TI_FRAME_MAX_LEN    4096
 #define TI_FRAME_MAX_TLVS   128
 
+#define TI_TLV_POINTS     301
+#define TI_POINTS_HEADER_LEN 20 /* four float units, two u16 counts */
+#define TI_POINT_LEN      10 /* i16 x, y, z, doppler, u8 snr, noise */
 #define TI_TLV_TRACKS     308
 #define TI_TLV_TRACKS_ALT 1010
 #define TI_TRACK_LEN      112 /* u32 id + 27 floats */
@@ -45,6 +48,8 @@ struct ti_targets {
 	uint32_t n_total;   /* targets in the frame, may exceed S2I_MAX_TARGETS */
 	uint32_t range_errors; /* targets dropped, ids above 255, values clamped to i16 */
 	struct s2i_target t[S2I_MAX_TARGETS];
+	bool has_motion;
+	struct s2i_motion motion; /* points near the nearest track, valid if has_motion */
 };
 
 /*

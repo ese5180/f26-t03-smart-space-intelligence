@@ -1,0 +1,162 @@
+#include <string.h>
+#include <zephyr/ztest.h>
+#include "ti_frame.h"
+
+#define FRAME_SIZE 1024
+#define UNIT_M     0.01f
+#define UNIT_M_S   0.01f
+
+static uint8_t frame[FRAME_SIZE];
+static size_t used;
+static uint32_t tlvs;
+
+static void put_u32(size_t at, uint32_t value)
+{
+	memcpy(&frame[at], &value, sizeof(value));
+}
+
+static void put_f32(size_t at, float value)
+{
+	memcpy(&frame[at], &value, sizeof(value));
+}
+
+static void start_frame(void)
+{
+	static const uint8_t magic[8] = {0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0x08, 0x07};
+
+	memset(frame, 0, sizeof(frame));
+	memcpy(frame, magic, sizeof(magic));
+	used = TI_FRAME_HEADER_LEN;
+	tlvs = 0;
+}
+
+static void finish_frame(void)
+{
+	put_u32(12, used);
+	put_u32(32, tlvs);
+}
+
+static void add_tracks(const float tracks[][2], uint32_t count)
+{
+	put_u32(used, TI_TLV_TRACKS);
+	put_u32(used + 4, count * TI_TRACK_LEN);
+	used += 8;
+	for (uint32_t i = 0; i < count; i++) {
+		put_u32(used, i + 5);
+		put_f32(used + 4, tracks[i][0]);
+		put_f32(used + 8, tracks[i][1]);
+		used += TI_TRACK_LEN;
+	}
+	tlvs++;
+}
+
+struct point {
+	float x, y, z, v;
+};
+
+static void add_points(const struct point *points, uint32_t count)
+{
+	put_u32(used, TI_TLV_POINTS);
+	put_u32(used + 4, TI_POINTS_HEADER_LEN + count * TI_POINT_LEN);
+	used += 8;
+	put_f32(used, UNIT_M);
+	put_f32(used + 4, UNIT_M_S);
+	put_f32(used + 8, 1.0f);
+	put_f32(used + 12, 1.0f);
+	frame[used + 16] = (uint8_t)count;
+	used += TI_POINTS_HEADER_LEN;
+	for (uint32_t i = 0; i < count; i++) {
+		int16_t row[4] = {(int16_t)(points[i].x / UNIT_M), (int16_t)(points[i].y / UNIT_M),
+				  (int16_t)(points[i].z / UNIT_M), (int16_t)(points[i].v / UNIT_M_S)};
+
+		memcpy(&frame[used], row, sizeof(row));
+		used += TI_POINT_LEN;
+	}
+	tlvs++;
+}
+
+ZTEST(ti_frame, test_no_tracks_means_no_summary)
+{
+	static const struct point points[] = {{0.0f, 1.0f, 0.0f, 1.0f}};
+	struct ti_targets out;
+
+	start_frame();
+	add_points(points, 1);
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_false(out.has_motion);
+}
+
+ZTEST(ti_frame, test_summary_covers_the_points_near_the_nearest_track)
+{
+	static const float tracks[][2] = {{0.0f, 3.0f}, {0.5f, 1.5f}};
+	static const struct point points[] = {
+		{0.5f, 1.6f, 0.2f, -1.0f}, /* near and fast toward the radar */
+		{0.4f, 1.4f, 0.4f, -2.0f}, /* near and fast toward the radar */
+		{0.6f, 1.5f, 0.6f, 1.5f},  /* near and fast away */
+		{0.5f, 1.5f, 0.0f, 0.1f},  /* near but slow */
+		{0.0f, 3.0f, 0.0f, 3.0f},  /* near the other track */
+	};
+	struct ti_targets out;
+
+	start_frame();
+	add_points(points, ARRAY_SIZE(points));
+	add_tracks(tracks, ARRAY_SIZE(tracks));
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_true(out.has_motion);
+	zassert_equal(out.motion.track, 6);
+	zassert_equal(out.motion.near, 4);
+	zassert_equal(out.motion.toward, 2);
+	zassert_equal(out.motion.away, 1);
+	zassert_within(out.motion.mean_mm_s, -500, 1);
+	zassert_within(out.motion.height_mm, 300, 2);
+	zassert_within(out.motion.top_mm, 600, 1);
+}
+
+ZTEST(ti_frame, test_a_frame_without_points_still_names_the_track)
+{
+	static const float tracks[][2] = {{0.0f, 2.0f}};
+	struct ti_targets out;
+
+	start_frame();
+	add_tracks(tracks, 1);
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_true(out.has_motion);
+	zassert_equal(out.motion.track, 5);
+	zassert_equal(out.motion.near, 0);
+}
+
+ZTEST(ti_frame, test_a_bad_point_length_is_refused)
+{
+	static const float tracks[][2] = {{0.0f, 2.0f}};
+	struct ti_targets out;
+
+	start_frame();
+	put_u32(used, TI_TLV_POINTS);
+	put_u32(used + 4, TI_POINTS_HEADER_LEN + 3);
+	used += 8 + TI_POINTS_HEADER_LEN + 3;
+	tlvs++;
+	add_tracks(tracks, 1);
+	finish_frame();
+	zassert_equal(ti_frame_parse_targets(frame, used, &out), -EBADMSG);
+}
+
+ZTEST(ti_frame, test_the_summary_packs_into_a_reserved_target)
+{
+	struct s2i_motion motion = {.track = 3, .near = 40, .toward = 7, .away = 2,
+				    .mean_mm_s = -1250, .height_mm = 500, .top_mm = 1100};
+	struct s2i_target target;
+
+	s2i_motion_to_target(&motion, &target);
+	zassert_equal(target.id, S2I_MOTION_TARGET_ID);
+	zassert_equal((uint16_t)target.x_mm, 3 | (40 << 8));
+	zassert_equal((uint16_t)target.y_mm, 7 | (2 << 8));
+	zassert_equal(target.z_mm, -1250);
+	zassert_equal(target.vx_mm_s, 500);
+	zassert_equal(target.vy_mm_s, 1100);
+	zassert_equal(target.vz_mm_s, 0);
+}
+
+ZTEST_SUITE(ti_frame, NULL, NULL, NULL, NULL, NULL);
