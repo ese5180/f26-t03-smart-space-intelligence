@@ -92,7 +92,8 @@ const TIMELINE_TEXT = {
   'gesture.wave': (d) => `Wave seen${d.name ? ` in ${d.name}` : ''}`,
   'care.check': () => 'Someone has not moved for a while. Asking if they are OK',
   'care.alert': () => 'Someone may need help. Staff told',
-  'care.cleared': (d) => ({moving: 'They are moving again', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off'}[d.reason] ?? 'No longer a concern'),
+  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off'}[d.reason] ?? 'No longer a concern'),
+  'posture.changed': (d) => ({stand: 'Someone stood up', sit: 'Someone sat down', floor: 'Someone is on the floor'}[d.posture]),
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
   'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
   'service.curtain': (d) => ({open: 'Curtains opening', close: 'Curtains closing', stop: 'Curtains stopped', arrived: 'Curtains stopped moving'}[d.action]),
@@ -533,7 +534,7 @@ function renderSoon(g) {
 
 function careWords(care) {
   const minutes = care.still_s >= 90 ? `${Math.round(care.still_s / 60)} min` : `${care.still_s} s`;
-  const where = care.lost ? 'The radar lost sight of someone who stopped moving' : care.abrupt ? 'Someone stopped suddenly and has not moved' : 'Someone has not moved';
+  const where = care.floor ? 'Someone looks to be on the floor and has not moved' : care.lost ? 'The radar lost sight of someone who stopped moving' : care.abrupt ? 'Someone stopped suddenly and has not moved' : 'Someone has not moved';
   return care.stage === 'alert' ? {title: 'Someone may need help', note: `${where} for ${minutes}. Staff have been told. Please go and look.`}
     : {title: 'Is everyone OK?', note: `${where} for ${minutes}. If you are fine, wave or move around.`};
 }

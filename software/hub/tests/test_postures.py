@@ -1,0 +1,103 @@
+"""The heights below are the ones read from the 10/31 labelled recording, with the radar 1.46 m up."""
+import sys
+from pathlib import Path
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub.postures import AFTER_WALK_MS, FLOOR, SIT, STAND, WINDOW_MS, Postures
+
+FRAME_MS = 100
+RADAR_M = 1.46
+
+
+def target(height_m, x=0.0, y=1.0, track=1):
+    return {"id": track, "x_mm": int(x * 1000), "y_mm": int(y * 1000), "z_mm": round((height_m - RADAR_M) * 1000)}
+
+
+def hold(postures, height_m, seconds=4, start_ms=0, x=0.0, y=1.0):
+    notes = []
+    for i in range(int(seconds * 1000 / FRAME_MS)):
+        notes += postures.frame([target(height_m, x, y)], RADAR_M, start_ms + i * FRAME_MS)
+    return notes
+
+
+class PostureTests(unittest.TestCase):
+    def test_each_height_reads_as_its_posture(self):
+        for height, posture in ((1.03, SIT), (1.3, STAND), (1.18, STAND), (.42, FLOOR)):
+            postures = Postures()
+            hold(postures, height)
+            self.assertEqual(postures.of(1), posture, height)
+
+    def test_software_without_elevation_gives_no_posture_at_all(self):
+        postures = Postures()
+        for i in range(50):
+            postures.frame([{"id": 1, "x_mm": 0, "y_mm": 1000, "z_mm": 0}], RADAR_M, i * FRAME_MS)
+        self.assertIsNone(postures.of(1))
+
+    def test_a_track_from_a_source_with_no_height_gives_no_posture(self):
+        postures = Postures()
+        postures.frame([{"id": 1, "x_mm": 0, "y_mm": 1000}], RADAR_M, 0)
+        self.assertIsNone(postures.of(1))
+
+    def test_a_track_nobody_has_measured_is_unknown(self):
+        self.assertIsNone(Postures().of(7))
+
+    def test_the_height_is_from_the_floor_not_from_the_radar(self):
+        for radar_m, posture in ((1.2, SIT), (1.46, STAND)):
+            postures = Postures()
+            for i in range(30):
+                postures.frame([{"id": 1, "x_mm": 0, "y_mm": 1000, "z_mm": -300}], radar_m, i * FRAME_MS)
+            self.assertEqual(postures.of(1), posture)
+
+    def test_one_jump_of_a_whole_elevation_step_changes_nothing(self):
+        postures = Postures()
+        hold(postures, 1.03)
+        postures.frame([target(1.46)], RADAR_M, 4000)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_a_change_is_noted_once(self):
+        postures = Postures()
+        hold(postures, 1.03)
+        notes = hold(postures, 1.3, start_ms=4000)
+        self.assertEqual(notes, [("posture.changed", {"track": 1, "posture": STAND, "was": SIT})])
+
+    def test_the_first_posture_of_a_track_is_not_a_change(self):
+        self.assertEqual(hold(Postures(), 1.3), [])
+
+    def test_height_lags_after_a_walk_so_the_walker_counts_as_standing(self):
+        postures = Postures()
+        hold(postures, 1.3)
+        for i in range(30):
+            postures.frame([target(1.0, 0, 1 + i * .05)], RADAR_M, 4000 + i * FRAME_MS)
+        hold(postures, .95, seconds=10, start_ms=7000, y=2.5)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_sitting_is_believed_once_the_walk_is_over(self):
+        postures = Postures()
+        for i in range(30):
+            postures.frame([target(1.0, 0, 1 + i * .05)], RADAR_M, i * FRAME_MS)
+        hold(postures, 1.0, seconds=(AFTER_WALK_MS + WINDOW_MS) / 1000 + 1, start_ms=3000, y=2.5)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_a_walker_who_drops_to_the_floor_is_on_the_floor_at_once(self):
+        postures = Postures()
+        for i in range(30):
+            postures.frame([target(1.2, 0, 1 + i * .05)], RADAR_M, i * FRAME_MS)
+        hold(postures, .42, start_ms=3000, y=2.5)
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_a_track_that_has_gone_is_forgotten(self):
+        postures = Postures()
+        hold(postures, 1.03)
+        postures.frame([], RADAR_M, 4000)
+        self.assertIsNone(postures.of(1))
+
+    def test_two_people_are_kept_apart(self):
+        postures = Postures()
+        for i in range(30):
+            postures.frame([target(1.03, track=1), target(1.3, 1, 2, track=2)], RADAR_M, i * FRAME_MS)
+        self.assertEqual((postures.of(1), postures.of(2)), (SIT, STAND))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -113,7 +113,8 @@ class Hub:
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else ''}Please check on {room}"
-        message = f"Someone may need help in {room}. They have not moved for about {minutes} min."
+        where = "They look to be on the floor and have" if detail.get("floor") else "They have"
+        message = f"Someone may need help in {room}. {where} not moved for about {minutes} min."
         self._deliver(state, title, message, urgent=not practice)
 
     def _deliver(self, state, title, message, urgent):

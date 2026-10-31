@@ -11,6 +11,7 @@ from .care import CareWatch
 from .gestures import WaveDetector
 from .health import LinkHealth
 from .people import People
+from .postures import Postures
 from .rooms import DEFAULT_RADAR
 from .services import RoomServices
 from .settings import DEFAULTS
@@ -91,6 +92,7 @@ class GatewayState:
         self.zones = ZoneEngine(zones)
         self.waves = WaveDetector()
         self.people = People()
+        self.postures = Postures()
         self.motion_ms = None
         self.someone_ms = None
         self.watching_since_ms = None
@@ -214,6 +216,7 @@ class GatewayState:
         self.light.reset()
         self.link_health.reset()
         self.people = People()
+        self.postures = Postures()
         self._reset_info()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
@@ -229,16 +232,18 @@ class GatewayState:
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
-        targets = [placed(target, self.radar_pose) for target in self.people.among(p["targets"], now_ms)]
+        people = self.people.among(p["targets"], now_ms)
+        notes = self.postures.frame(people, self.radar_pose["height"], now_ms)
+        targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
         self.watching_since_ms = self.watching_since_ms or now_ms
         if targets:
             self.someone_ms = now_ms
-        notes = self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
+        notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
         if self.settings["care"]["enabled"]:
             if any(kind == "gesture.wave" for kind, _ in notes):
                 notes += self.care.acknowledge("waved")
-            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door)
+            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of)
         return notes
 
     def _targets(self, p, now_ms):
@@ -270,7 +275,7 @@ class GatewayState:
             self.waves.frame(None, 0, now_ms)
             return []
         speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
-        if not self.waves.frame(motion, speed, now_ms):
+        if not self.waves.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000):
             return []
         zone = self.zones.holding(motion["track"])
         return [("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],

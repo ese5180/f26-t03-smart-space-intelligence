@@ -8,7 +8,13 @@ looks for 13 ms in every 100 and often catches the hand going the same way twice
 The numbers come from 16 labelled waves of our own and from 25 other people's gestures and daily movement in mHomeGes.
 At these settings 8 of 16 two-second waves were recognised, at 0.07 false events a minute during other deliberate
 gestures and 1.4 an hour in daily activity. A lower speed limit recognised 11 of 16 but gave 17 false events an hour,
-and a curtain that moves by itself is worse than having to wave for longer."""
+and a curtain that moves by itself is worse than having to wave for longer.
+
+Those bursts need a hand moving toward or away from the radar, close enough to make points. Beyond about 2 m a wave
+leaves almost none, but with elevation on it shows up another way: while the hand moves over the head, points appear
+well above the track. They stop when the hand stops, so a raised hand held still does not count. On the 10/31 recording
+the camera saw moving hands in the same seconds the radar saw these points, at 2.4 m and with a sideways wave too."""
+from collections import deque
 
 WALK_M_S = .7            # a track faster than this is walking, and walking swings the arms
 SETTLE_MS = 1000         # stay quiet this long after walking
@@ -19,6 +25,9 @@ WINDOW_MS = 2500
 BURSTS = 3
 COOLDOWN_MS = 3000
 REARM_MS = 800           # one long wave is one wave: the hand must rest before another can begin
+OVERHEAD_M = .4          # a point this far above the track is a hand over the head
+OVERHEAD_FRAMES = 8      # this many such frames...
+OVERHEAD_MS = 3000       # ...within this long are a wave
 
 
 class Burst:
@@ -35,9 +44,11 @@ class WaveDetector:
         self.last_wave_ms = None
         self.waiting = False
         self.moved_ms = None
+        self.overhead = deque()
 
     def reset(self):
         self.bursts = []
+        self.overhead.clear()
         self.track = None
 
     def _note(self, speed, t_ms):
@@ -54,10 +65,17 @@ class WaveDetector:
         return sum(burst.peak >= PEAK_M_S for burst in self.bursts)
 
     def _waving(self):
-        return self.strong >= BURSTS
+        return self.strong >= BURSTS or len(self.overhead) >= OVERHEAD_FRAMES
 
-    def frame(self, motion, track_speed, t_ms):
-        """motion comes from the radar node, or None without a track. Returns True on the frame a wave is recognised."""
+    def _overhead(self, motion, track_z_m, t_ms):
+        if motion["near"] and motion["top_m"] - track_z_m >= OVERHEAD_M and not self.waiting:
+            self.overhead.append(t_ms)
+        while self.overhead and t_ms - self.overhead[0] > OVERHEAD_MS:
+            self.overhead.popleft()
+
+    def frame(self, motion, track_speed, t_ms, track_z_m=0):
+        """motion comes from the radar node, or None without a track, and track_z_m is the track's height from the
+        radar. Returns True on the frame a wave is recognised."""
         if motion is None:
             self.reset()
             return False
@@ -67,10 +85,13 @@ class WaveDetector:
         if track_speed > WALK_M_S:
             self.quiet_until_ms = t_ms + SETTLE_MS
             self.bursts = []
+            self.overhead.clear()
             return False
-        if motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S:
+        self._overhead(motion, track_z_m, t_ms)
+        high = motion["near"] and motion["top_m"] - track_z_m >= OVERHEAD_M
+        if high or (motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S):
             self.moved_ms = t_ms
-            if not self.waiting:
+            if not self.waiting and not high:
                 self._note(motion["mean_m_s"], t_ms)
         elif self.waiting and t_ms - self.moved_ms >= REARM_MS:
             self.waiting = False
@@ -82,4 +103,5 @@ class WaveDetector:
         self.moved_ms = t_ms
         self.waiting = True
         self.bursts = []
+        self.overhead.clear()
         return True

@@ -23,6 +23,7 @@ const SAMPLE_OUTLINE = [[ROOM.x0, ROOM.y0], [ROOM.x1, ROOM.y0], [ROOM.x1, ROOM.y
 const SAMPLE_RADAR = {x: 0, y: 0, heading: 0, range: 6.2, fov: 140, height: 1.2};
 const WAVE_MS = 2600;
 const DOWN_EASE_S = .35;
+const SEATED_SHRINK = .28;  // the figure has no knees to bend, so sitting shows as being shorter
 const WALK_SWING = 1.1;
 const CARE_RING_S = 1.6;
 const TRAIL_DOTS = 18;
@@ -105,7 +106,7 @@ function makeFigure(scene, index) {
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = FLOOR_Y + .004;
   scene.add(ring);
-  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, wantDown: false, care: false};
+  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, seated: 0, posture: null, practiceDown: false, care: false};
 }
 
 export class RoomStage {
@@ -316,7 +317,7 @@ export class RoomStage {
   setCare(care, lying) {
     for (const [id, figure] of this.figures) {
       figure.care = care?.track === id;
-      figure.wantDown = figure.care && lying;
+      figure.practiceDown = figure.care && lying;
     }
   }
 
@@ -341,6 +342,10 @@ export class RoomStage {
   setFrame(frame) {
     this.frame = frame;
     this.arrived = performance.now();
+    for (const t of frame.targets) {
+      const figure = this.figures.get(t.id);
+      if (figure) figure.posture = t.posture;
+    }
     this.display.update(this.arrived / 1000, frame.targets.map((t) => ({id: t.id, x: t.x_mm / 1000, y: t.y_mm / 1000,
       vx: (t.vx_mm_s ?? 0) / 1000, vy: (t.vy_mm_s ?? 0) / 1000})));
   }
@@ -434,7 +439,9 @@ export class RoomStage {
       if (!this.figures.has(view.id)) this.figures.set(view.id, makeFigure(this.scene, this.figures.size));
       const figure = this.figures.get(view.id);
       const swing = Math.sin(view.phase);
-      figure.down += ((figure.wantDown ? 1 : 0) - figure.down) * (1 - Math.exp(-dt / DOWN_EASE_S));
+      figure.down += ((figure.practiceDown || figure.posture === 'floor' ? 1 : 0) - figure.down) * (1 - Math.exp(-dt / DOWN_EASE_S));
+      figure.seated += ((figure.posture === 'sit' ? 1 : 0) - figure.seated) * (1 - Math.exp(-dt / DOWN_EASE_S));
+      figure.group.scale.y = FIGURE_SCALE * (1 - figure.seated * SEATED_SHRINK);
       figure.group.visible = view.opacity > .01;
       figure.group.position.set(view.x, Math.abs(swing) * view.amp * .1 + figure.down * .3, -view.y);
       figure.group.rotation.set(-figure.down * Math.PI / 2, view.yaw, swing * view.amp * .22 * (1 - figure.down), 'YXZ');
