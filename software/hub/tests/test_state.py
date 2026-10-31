@@ -4,6 +4,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
+from s2i_hub.rooms import DEFAULT_RADAR
 from s2i_hub.state import FRAME_EXPIRY_MS, INFO_WAIT_MS, STALE_MS, GatewayState
 
 
@@ -27,6 +28,46 @@ def info(version, confirmed=True, boot=1, seq=0):
 
 def kinds(notes):
     return [kind for kind, _ in notes]
+
+
+class PostureTests(unittest.TestCase):
+    """Heights as a radar 1.46 m up reports them: from the radar, not from the floor."""
+    SEATED, ON_FLOOR = -420, -1040
+
+    def setUp(self):
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", radar={**DEFAULT_RADAR, "height": 1.46})
+        self.s.connection(True, 0)
+        self.seq = 0
+
+    def hold(self, z_mm, seconds=4, step_ms=100, start_ms=0):
+        notes = []
+        for i in range(int(seconds * 1000 / step_ms)):
+            self.seq += 1
+            frame = targets(seq=self.seq, frame=self.seq)
+            frame["targets"][0]["z_mm"] = z_mm
+            notes += self.s.packet(frame, start_ms + i * step_ms)
+        return notes
+
+    def test_the_posture_goes_out_with_the_track(self):
+        self.hold(self.ON_FLOOR)
+        self.assertEqual(self.s.frame["targets"][0]["posture"], "floor")
+
+    def test_sitting_down_reaches_the_timeline(self):
+        self.hold(-170)
+        self.assertIn("posture.changed", kinds(self.hold(self.SEATED, start_ms=4000)))
+
+    def test_someone_sitting_still_for_an_hour_is_no_concern(self):
+        notes = self.hold(self.SEATED, seconds=3600, step_ms=1000)
+        self.assertEqual([kind for kind in kinds(notes) if kind.startswith("care.")], [])
+
+    def test_someone_still_on_the_floor_is_asked_after_seconds(self):
+        notes = self.hold(self.ON_FLOOR, seconds=30)
+        self.assertIn("care.check", kinds(notes))
+
+    def test_without_elevation_the_old_long_wait_still_protects_them(self):
+        notes = self.hold(0, seconds=1000, step_ms=1000)
+        self.assertIsNone(self.s.frame["targets"][0]["posture"])
+        self.assertIn("care.check", kinds(notes))
 
 
 class StateTests(unittest.TestCase):
