@@ -193,7 +193,9 @@
       <header class="page-head">
         <h2>Devices</h2>
         <p class="page-sum" id="devices-sum"></p>
+        <button type="button" class="button head-button" id="check-run">Check everything</button>
       </header>
+      <ul class="checks" id="checks" hidden></ul>
       <ul class="notices" id="alerts" aria-label="Things to check" aria-live="polite" hidden></ul>
       <ol class="beads" id="beads"></ol>
       <div class="device-grid">
@@ -225,6 +227,7 @@
         <h2>History</h2>
         <div class="tabs" role="tablist" aria-label="History">
           <button type="button" role="tab" id="tab-events" aria-selected="true" aria-controls="panel-events">What happened</button>
+          <button type="button" role="tab" id="tab-activity" aria-selected="false" aria-controls="panel-activity">Room use</button>
           <button type="button" role="tab" id="tab-recordings" aria-selected="false" aria-controls="panel-recordings">Recordings</button>
         </div>
       </header>
@@ -245,6 +248,26 @@
             <tbody id="event-rows"></tbody>
           </table>
           <p class="empty" id="events-empty" hidden>Nothing here yet. Walk through the room and it will show up.</p>
+        </div>
+      </section>
+      <section id="panel-activity" role="tabpanel" aria-labelledby="tab-activity" hidden>
+        <div class="tools">
+          <p class="hint">Daily totals only. No path or moment can be read back from them. <b id="activity-used"></b></p>
+          <label class="field inline">Day <select id="activity-day"></select></label>
+        </div>
+        <div class="activity">
+          <figure class="card heat-card">
+            <h3>Where people spent time</h3>
+            <canvas id="heat" role="img" aria-label="Floor plan shaded by time spent"></canvas>
+          </figure>
+          <section class="card">
+            <h3>When the room was in use</h3>
+            <figure class="rate hours" id="hours"></figure>
+            <h3>Time in each area</h3>
+            <ul class="area-times" id="area-times"></ul>
+            <h3>How the link held</h3>
+            <p class="hint" id="link-health"></p>
+          </section>
         </div>
       </section>
       <section id="panel-recordings" role="tabpanel" aria-labelledby="tab-recordings" hidden>

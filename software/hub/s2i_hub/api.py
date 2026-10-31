@@ -262,6 +262,14 @@ def create_app(hub):
         known_room(room)
         return hub.save_layout(TEMPLATE)
 
+    @app.get("/api/check")
+    async def self_check():
+        return hub.self_check()
+
+    @app.get("/api/insights")
+    async def insights(day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
+        return {**hub.insights.report(day), "days": hub.insights.days()}
+
     @app.get("/api/settings")
     async def get_settings():
         return hub.settings.values

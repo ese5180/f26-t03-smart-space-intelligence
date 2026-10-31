@@ -1,3 +1,4 @@
+import {Activity} from './activity.js';
 import {DeviceString, icon} from './devices.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
@@ -107,6 +108,7 @@ const stage = new RoomStage($('stage'), $('zone-overlay'));
 const editor = new ZoneEditor(stage, $('zone-overlay'), renderZoneForm);
 const beads = new DeviceString($('beads'), selectDevice);
 const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? []);
+const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 let hub = null;
 let selected = null;
@@ -834,11 +836,25 @@ function setPage(next) {
 }
 
 function showHistoryTab(name) {
-  const recordings = name === 'recordings';
-  $('tab-events').setAttribute('aria-selected', String(!recordings));
-  $('tab-recordings').setAttribute('aria-selected', String(recordings));
-  $('panel-events').hidden = recordings;
-  $('panel-recordings').hidden = !recordings;
+  for (const tab of ['events', 'activity', 'recordings']) {
+    $(`tab-${tab}`).setAttribute('aria-selected', String(tab === name));
+    $(`panel-${tab}`).hidden = tab !== name;
+  }
+  if (name === 'activity') activity.load();
+}
+
+async function runChecks() {
+  const list = $('checks');
+  list.hidden = false;
+  list.replaceChildren(Object.assign(document.createElement('li'), {textContent: 'Checking...'}));
+  const checks = await (await fetch('/api/check')).json();
+  list.replaceChildren(...checks.map((check) => {
+    const item = document.createElement('li');
+    item.dataset.good = check.good;
+    item.append(icon(check.good ? 'check' : 'alert'), Object.assign(document.createElement('span'), {textContent: check.name}));
+    if (check.fix) item.append(Object.assign(document.createElement('small'), {textContent: check.fix}));
+    return item;
+  }));
 }
 
 // What the Hub said last is no longer known, so no area may keep showing it (SRS-03).
@@ -922,6 +938,8 @@ $('update-start').addEventListener('click', startUpdate);
 $('care-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected})}));
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));
 $('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));
+$('tab-activity').addEventListener('click', () => showHistoryTab('activity'));
+$('check-run').addEventListener('click', runChecks);
 $('event-filter').addEventListener('change', renderEvents);
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());

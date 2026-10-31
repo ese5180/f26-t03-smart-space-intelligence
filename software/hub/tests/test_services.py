@@ -1,11 +1,14 @@
 """Care, room services, settings and messages out of the room."""
 import asyncio
+from datetime import datetime
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
 from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 from fastapi.testclient import TestClient
@@ -15,6 +18,7 @@ from s2i_hub import notify
 from s2i_hub.api import create_app
 from s2i_hub.care import ALERT, CHECK, CareWatch
 from s2i_hub.hub import Config, Hub
+from s2i_hub.insights import Insights
 from s2i_hub.services import RoomServices, in_hours
 from s2i_hub.settings import DEFAULTS, Settings
 
@@ -235,6 +239,61 @@ class SettingsTests(unittest.TestCase):
             self.assertNotIn("nope", settings.update({"nope": 1}))
 
 
+class InsightsTests(unittest.TestCase):
+    NOON = 1_793_448_000_000   # some moment; the hour comes from local time
+
+    def test_totals_add_up_and_survive_a_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            person = [{"x_mm": 1100, "y_mm": 2100}]
+            for i in range(50):
+                insights.frame(person, self.NOON + i * 100)
+            insights.frame([], self.NOON + 5000)
+            insights.area("Bedside", 3, self.NOON)
+            insights.event("gateway.rebooted", self.NOON)
+            insights.flush()
+            day = datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d")
+            report = Insights(Path(folder)).report(day)
+            self.assertEqual(report["frames"], 51)
+            self.assertEqual(report["cells"], {"4,8": 5.0})
+            self.assertEqual(report["occupied_s"], 5)
+            self.assertEqual(report["areas"], {"Bedside": 3})
+            self.assertEqual(report["restarts"], 1)
+
+    def test_a_day_with_nothing_is_empty_not_an_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(Insights(Path(folder)).report("2020-01-01")["frames"], 0)
+
+    def test_a_damaged_day_is_treated_as_empty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "2020-01-01.json").write_text("{ cut", encoding="utf-8")
+            self.assertEqual(Insights(Path(folder)).report("2020-01-01")["frames"], 0)
+
+
+class RecordKeeping(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.hub = Hub(Config(Path(self.folder.name)))
+        self.records = self.hub.recorder.directory
+        self.records.mkdir(parents=True)
+        self.old = self.records / "old.jsonl"
+        self.old.write_text("{}", encoding="utf-8")
+        self.new = self.records / "new.jsonl"
+        self.new.write_text("{}", encoding="utf-8")
+        os.utime(self.old, (time.time() - 10 * 86400, time.time() - 10 * 86400))
+
+    def test_recordings_past_the_limit_are_deleted(self):
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.assertEqual(self.hub.tidy_records(), ["old.jsonl"])
+        self.assertFalse(self.old.exists())
+        self.assertTrue(self.new.exists())
+
+    def test_zero_keeps_everything(self):
+        self.assertEqual(self.hub.tidy_records(), [])
+        self.assertTrue(self.old.exists())
+
+
 class Receiver(BaseHTTPRequestHandler):
     seen = []
 
@@ -322,6 +381,16 @@ class HubServices(unittest.TestCase):
     def test_an_update_needs_a_connected_gateway(self):
         response = self.client.post("/api/updates/start", json={"gateway": "sim", "image": "practice"})
         self.assertIn(response.status_code, (202, 409))
+
+    def test_the_self_check_names_what_to_fix(self):
+        checks = self.client.get("/api/check").json()
+        gateway = next(c for c in checks if c["name"] == "A gateway is set up")
+        self.assertFalse(gateway["good"])
+        self.assertTrue(gateway["fix"])
+
+    def test_insights_are_served_and_a_bad_day_is_refused(self):
+        self.assertIn("hours", self.client.get("/api/insights").json())
+        self.assertEqual(self.client.get("/api/insights?day=nonsense").status_code, 422)
 
     def test_pausing_sensing_says_so_and_stops_records(self):
         self.client.put("/api/settings", json={"privacy": {"paused": True}})

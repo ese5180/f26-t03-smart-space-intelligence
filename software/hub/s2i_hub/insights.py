@@ -1,0 +1,82 @@
+"""How the room was used, kept per day as totals only: seconds in each floor cell, each hour and each area, and how well
+the link held. No track or moment can be read back from these, which is why they may be kept when recordings are not."""
+from datetime import datetime
+import json
+from pathlib import Path
+
+CELL_M = .25
+FRAME_S = .1
+EXPECTED_FPS = 10
+SAVE_EVERY_S = 60
+
+
+def blank_day(day):
+    return {"day": day, "cells": {}, "hours": [0.0] * 24, "areas": {}, "watched_s": 0.0, "frames": 0, "restarts": 0, "reconnects": 0}
+
+
+class Insights:
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.today = None
+        self.dirty_s = 0
+
+    def _path(self, day):
+        return self.folder / f"{day}.json"
+
+    def _load(self, day):
+        path = self._path(day)
+        if path.is_file():
+            try:
+                return {**blank_day(day), **json.loads(path.read_text(encoding="utf-8"))}
+            except ValueError:
+                pass  # A file cut short by a power loss costs that day's totals, not the Hub.
+        return blank_day(day)
+
+    def _day(self, t_ms):
+        day = datetime.fromtimestamp(t_ms / 1000).strftime("%Y-%m-%d")
+        if self.today is None or self.today["day"] != day:
+            self.flush()
+            self.today = self._load(day)
+        return self.today
+
+    def frame(self, targets, t_ms):
+        today = self._day(t_ms)
+        today["frames"] += 1
+        today["watched_s"] += FRAME_S
+        if targets:
+            today["hours"][datetime.fromtimestamp(t_ms / 1000).hour] += FRAME_S
+        for target in targets:
+            cell = f"{int(target.get('x_mm', 0) // (CELL_M * 1000))},{int(target.get('y_mm', 0) // (CELL_M * 1000))}"
+            today["cells"][cell] = round(today["cells"].get(cell, 0) + FRAME_S, 1)
+        self.dirty_s += FRAME_S
+        if self.dirty_s >= SAVE_EVERY_S:
+            self.flush()
+
+    def area(self, name, seconds, t_ms):
+        areas = self._day(t_ms)["areas"]
+        areas[name] = round(areas.get(name, 0) + seconds, 1)
+
+    def event(self, kind, t_ms):
+        today = self._day(t_ms)
+        if kind == "gateway.rebooted":
+            today["restarts"] += 1
+        elif kind == "link.lost":
+            today["reconnects"] += 1
+
+    def flush(self):
+        if self.today is None:
+            return
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._path(self.today["day"]).write_text(json.dumps(self.today), encoding="utf-8")
+        self.dirty_s = 0
+
+    def days(self):
+        return sorted(path.stem for path in self.folder.glob("*.json"))
+
+    def report(self, day=None):
+        """One day's totals, with how much of what the radar should have sent arrived."""
+        if day is None:
+            day = datetime.now().strftime("%Y-%m-%d")
+        data = self.today if self.today and self.today["day"] == day else self._load(day)
+        rounded = {**data, "hours": [round(h) for h in data["hours"]], "areas": {k: round(v) for k, v in data["areas"].items()}}
+        return {**rounded, "occupied_s": round(sum(data["hours"])), "cell_m": CELL_M, "expected_fps": EXPECTED_FPS}

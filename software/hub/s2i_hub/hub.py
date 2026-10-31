@@ -2,9 +2,11 @@
 import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
+import shutil
 import time
 
 from . import notify, ota, protocol
+from .insights import Insights
 from .rooms import Rooms
 from .settings import Settings
 from .sources.fake_gateway import FakeGateway
@@ -16,6 +18,10 @@ from .store import Recorder, Timeline
 TICK_S = 1
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
+TIDY_EVERY_S = 3600
+DAY_S = 86_400
+MIN_FREE_BYTES = 2 * 1024 ** 3
+GOOD_FPS = 9
 AUTO = "auto"
 HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gateway.restart_done")
 
@@ -48,6 +54,7 @@ class Hub:
         self.rooms = Rooms(config.data_dir / "rooms")
         self.settings = Settings(config.data_dir / "settings.json")
         self.updater = ota.Updater()
+        self.insights = Insights(config.data_dir / "insights")
         self.sending = set()
 
     # Sources call these. t_ms is the recorded time during replay.
@@ -64,6 +71,8 @@ class Hub:
             self.recorder.write(gateway_id, {**packet, "received_unix_ms": now})
         accepted = state.packets
         self._notes(state, state.packet(packet, now), now)
+        if state.kind == "gateway" and packet.get("kind") == protocol.TARGETS and state.frame:
+            self.insights.frame(state.frame["targets"], now)
         if packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
                            **state.frame, "motion": packet.get("motion")})
@@ -82,6 +91,8 @@ class Hub:
         for kind, detail in notes:
             entry = self.timeline.add(state.id, kind, detail, now, persist=state.kind == "gateway")
             self._publish({"type": "timeline", "entry": entry})
+            if state.kind == "gateway":
+                self.insights.event(kind, now)
             if kind == "care.alert":
                 self._send_alert(state, detail)
 
@@ -238,13 +249,57 @@ class Hub:
     def _clock(state, now):
         return state.last_packet_ms if state.kind == "replay" else now
 
+    def tidy_records(self):
+        """Delete recordings past the guest's limit. Zero keeps them. The one being written is never touched."""
+        keep_days = self.settings["privacy"]["keep_days"]
+        if not keep_days or not self.recorder.directory.is_dir():
+            return []
+        oldest = time.time() - keep_days * DAY_S
+        writing = {Path(stream.name) for stream in self.recorder.files.values()}
+        old = [path for path in self.recorder.directory.glob("*.jsonl") if path not in writing and path.stat().st_mtime < oldest]
+        for path in old:
+            path.unlink()
+        return [path.name for path in old]
+
+    def self_check(self):
+        """Everything a demonstration depends on, in words someone can act on."""
+        now = wall_ms()
+        checks = []
+
+        def check(name, good, fix=""):
+            checks.append({"name": name, "good": bool(good), "fix": "" if good else fix})
+
+        real = [s for s in self.states.values() if s.kind == "gateway"]
+        check("A gateway is set up", real, "Start the Hub without --simulate only")
+        for state in real:
+            snapshot = state.snapshot(now)
+            check("Gateway connected", state.connected, "Check its power and that it is on the same Wi-Fi as this computer")
+            check("Gateway software reported", state.version, "It may be restarting. Wait a minute")
+            check("Software confirmed", state.confirmed, "It is on trial and goes back at the next restart unless it confirms itself")
+            check("Radar online", snapshot["radar"]["state"] == "online", "Check the radar and its radio board have power")
+            check(f"At least {GOOD_FPS} radar updates a second", state.link_health.rate() >= GOOD_FPS, "Move the gateway closer to the radar")
+            check("No warnings", not state.link_health.active(), "See Devices for what they say")
+        check("Space for recordings", shutil.disk_usage(self.config.data_dir.parent if not self.config.data_dir.exists() else self.config.data_dir).free >= MIN_FREE_BYTES,
+              "Free up some disk space")
+        check("Sensing is not paused", not self.settings["privacy"]["paused"], "Turn it back on in Settings")
+        check("Keeping recordings", self.settings["privacy"]["record"], "Turn it on in Settings if you want a fallback recording")
+        return checks
+
     async def _ticker(self):
+        ticks = 0
         while True:
             await asyncio.sleep(TICK_S)
             now = wall_ms()
+            ticks += 1
             for state in list(self.states.values()):
                 if state.kind != "replay":
                     self._notes(state, state.tick(now), now)
+                if state.kind == "gateway":
+                    for zone in state.zones.snapshot():
+                        if zone["state"] == "occupied":
+                            self.insights.area(zone["name"], TICK_S, now)
+            if ticks % TIDY_EVERY_S == 0:
+                self.tidy_records()
             self._publish({"type": "state", **self.snapshot()})
 
     def recordings(self):
@@ -285,6 +340,7 @@ class Hub:
             self.fake = FakeGateway()
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
+        self.tidy_records()
         self.tasks.append(asyncio.create_task(self._ticker()))
 
     def _add_gateway(self, gateway_id, kind, host, port):
@@ -300,4 +356,5 @@ class Hub:
         if self.fake:
             await self.fake.stop()
         self.recorder.close()
+        self.insights.flush()
         self.timeline.close()
