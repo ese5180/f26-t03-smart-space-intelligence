@@ -68,7 +68,9 @@ static struct k_thread control_thread;
 
 static void post(struct event *e)
 {
-	if (e->conn) { bt_conn_ref(e->conn); }
+	/* bt_gatt_dm can report a failure after the connection was released. An
+	 * unref without a reference would underflow and block that address for good. */
+	if (e->conn && !bt_conn_ref(e->conn)) { return; }
 	if (k_msgq_put(&events, e, K_NO_WAIT)) {
 		if (e->conn) { bt_conn_unref(e->conn); }
 		atomic_inc(&event_overflow); /* Control thread fails closed on lost events. */
@@ -161,10 +163,12 @@ static void discovered(struct bt_gatt_dm *dm, void *context)
 	if (!p->role) { ok = ok && handles(dm, &status_uuid.uuid, &e.handles[2], &e.handles[3]); }
 	e.err = ok ? 0 : -ENOENT;
 	/* Release the singleton discovery context before another role can start. */
-	bt_conn_ref(e.conn);
+	bool held = bt_conn_ref(e.conn) != NULL;
 	bt_gatt_dm_data_release(dm);
-	post(&e);
-	bt_conn_unref(e.conn);
+	if (held) {
+		post(&e);
+		bt_conn_unref(e.conn);
+	}
 }
 static void no_service(struct bt_conn *conn, void *context)
 { ARG_UNUSED(context); conn_event(EV_ERROR, conn, -ENOENT); }
@@ -428,6 +432,17 @@ int s2i_ble_receiver_start(void)
 	k_thread_create(&control_thread, control_stack, K_THREAD_STACK_SIZEOF(control_stack),
 			control, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
 	k_thread_name_set(&control_thread, "s2i_ble_control");
-	LOG_INF("BLE receiver initialized; scanning OFF; nodes untouched until explicit start");
+	LOG_INF("BLE receiver initialized; scanning OFF until IPv4 is ready or a shell command");
 	return 0;
+}
+
+void s2i_ble_receiver_follow_radar(void)
+{
+	static atomic_t requested;
+	struct event e = {.type = EV_START, .err = 3};
+
+	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`. */
+	if (atomic_cas(&requested, 0, 1) && k_msgq_put(&events, &e, K_NO_WAIT)) {
+		LOG_WRN("radar start request dropped");
+	}
 }

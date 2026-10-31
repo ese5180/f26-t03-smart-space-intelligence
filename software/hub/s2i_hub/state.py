@@ -1,0 +1,272 @@
+"""What the Hub knows about one gateway and its nodes, derived only from received packets.
+
+Every change worth showing comes back as a note (kind, detail) for the timeline.
+Unknown and Stale are separate from offline: losing the gateway says nothing about a node."""
+from collections import deque
+
+from . import protocol
+from .health import LinkHealth
+from .zones import ZoneEngine
+
+STALE_MS = 5000          # SRS-03: no report for 5 s
+FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
+INFO_WAIT_MS = 3000
+FPS_WINDOW_MS = 3000
+HALF_SEQ = 0x80000000
+
+
+class Node:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.link = None
+        self.diag = None
+        self.status = None
+        self.boot_id = None
+        self.last_report_ms = 0
+        self.stale = False
+
+    def snapshot(self, connected):
+        if not connected or self.link is None:
+            state = "unknown"
+        elif self.link == "disconnected":
+            state = "offline"
+        elif self.link == "connecting":
+            state = "connecting"
+        else:
+            state = "stale" if self.stale else "online"
+        return {"state": state, "link": self.link, "diag": self.diag, "status": self.status}
+
+
+class GatewayState:
+    def __init__(self, gateway_id, kind, address="", zones=()):
+        self.id = gateway_id
+        self.kind = kind          # gateway, simulator or replay
+        self.address = address
+        self.connected = False
+        self.connected_ms = 0
+        self.error = "Waiting for gateway"
+        self.boot_id = None
+        self.seq = None
+        self.uptime_ms = 0
+        self.restarts = 0
+        self.packets = self.gaps = self.duplicates = self.out_of_order = 0
+        self.invalid = self.unknown = 0
+        self.last_packet_ms = 0
+        self.health = None
+        self.light_ack = None
+        self.frame = None
+        self.source = None
+        self.frame_times = deque()
+        self.awaiting_frame = False
+        self.restart = None
+        self.radar = Node()
+        self.light = Node()
+        self.link_health = LinkHealth()
+        self.zones = ZoneEngine(zones)
+        self._reset_info()
+
+    def _reset_info(self):
+        self.version = None
+        self.confirmed = None
+        self.build_id = None
+        self.info_silent = False
+
+    def wants_info(self):
+        """Ask once per connection; ask again only while an image that answers is unconfirmed."""
+        return self.version is not None and self.confirmed is False
+
+    def connection(self, connected, now_ms, detail=""):
+        notes = []
+        if connected and not self.connected:
+            self.connected_ms = now_ms
+            self.error = ""
+            notes.append(("link.connected", {"address": self.address}))
+        elif not connected:
+            if self.connected:
+                notes.append(("link.lost", {"reason": detail}))
+            self.error = detail
+            notes += self.zones.no_data(now_ms)
+        self.connected = connected
+        return notes
+
+    def packet(self, p, now_ms):
+        return self._packet(p, now_ms) + self._review(now_ms)
+
+    def _review(self, now_ms):
+        notes = []
+        if self.zones.watching and not self._frame_is_fresh(now_ms):
+            notes += self.zones.no_data(now_ms)
+        return notes + self.link_health.review(now_ms, connected=self.connected, link=self.radar.link,
+                                               stale=self.radar.stale, last_packet_ms=self.last_packet_ms)
+
+    def _packet(self, p, now_ms):
+        if "invalid" in p:
+            self.invalid += 1
+            self.error = p["invalid"]
+            return []
+        notes = []
+        boot, seq = p["gateway_boot_id"], p["gateway_seq"]
+        if self.boot_id is not None and boot != self.boot_id:
+            notes += self._rebooted(p, now_ms)
+        elif self.boot_id is not None:
+            delta = (seq - self.seq) & 0xFFFFFFFF
+            if delta == 0:
+                self.duplicates += 1
+                return notes
+            if delta >= HALF_SEQ:
+                self.out_of_order += 1
+                return notes
+            self.gaps += delta - 1
+        self.boot_id, self.seq = boot, seq
+        self.uptime_ms = p["gateway_uptime_ms"]
+        self.last_packet_ms = now_ms
+        self.packets += 1
+        if p.get("unknown"):
+            self.unknown += 1
+            return notes
+        kind = p["kind"]
+        if kind == protocol.TARGETS:
+            notes += self._targets(p, now_ms)
+        elif kind == protocol.NODE_STATUS:
+            notes += self._node_status(p, now_ms)
+        elif kind == protocol.GATEWAY_STATUS:
+            self.health = {k: p[k] for k in protocol.HEALTH_FIELDS}
+        elif kind == protocol.BLE_DIAGNOSTICS:
+            notes += self._diagnostics(p, now_ms)
+        elif kind == protocol.GATEWAY_INFO:
+            notes += self._info(p, now_ms)
+        elif kind == protocol.LIGHT_ACK:
+            self.light_ack = {"seq": p["command_seq"], "result": p["result"], "t_ms": now_ms}
+        return notes
+
+    def _rebooted(self, p, now_ms):
+        self.restarts += 1
+        self.seq = None
+        self.restart = {"lost_ms": self.last_packet_ms, "booted_ms": now_ms - p["gateway_uptime_ms"],
+                        "back_ms": now_ms, "version_before": self.version, "version_after": None,
+                        "version_ms": None, "frame_ms": None, "updated": None}
+        self.frame = None
+        self.frame_times.clear()
+        self.health = None
+        self.radar.reset()
+        self.light.reset()
+        self.link_health.reset()
+        self._reset_info()
+        self.awaiting_frame = True
+        return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
+
+    def _frame_is_fresh(self, now_ms):
+        return self.frame is not None and now_ms - self.frame["t_ms"] <= FRAME_EXPIRY_MS
+
+    def _targets(self, p, now_ms):
+        notes = []
+        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": p["targets"]}
+        self.source = p["source"]
+        self.radar.last_report_ms = now_ms
+        self.frame_times.append(now_ms)
+        self.link_health.frame(now_ms)
+        notes += self.zones.frame(p["targets"], now_ms)
+        if self.radar.stale:
+            self.radar.stale = False
+            notes.append(("radar.resumed", {}))
+        if self.awaiting_frame:
+            self.awaiting_frame = False
+            notes.append(("radar.first_frame", {"frame": p["frame"]}))
+            notes += self._finish_restart(now_ms)
+        return notes
+
+    def _finish_restart(self, now_ms):
+        record = self.restart
+        if record is None or record["frame_ms"] is not None:
+            return []
+        record["frame_ms"] = now_ms
+        record["version_after"] = self.version
+        record["updated"] = record["version_before"] != self.version
+        return [("gateway.updated" if record["updated"] else "gateway.restart_done", dict(record))]
+
+    def _node_status(self, p, now_ms):
+        notes = []
+        boot = p["node_boot_id"]
+        if self.radar.boot_id is not None and boot != self.radar.boot_id:
+            notes.append(("radar.rebooted", {"boot_id": boot}))
+        self.radar.boot_id = boot
+        self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS}
+        self.link_health.drops(p["ble_drops"], boot, now_ms)
+        self.radar.last_report_ms = now_ms
+        self.source = self.source or p["source"]
+        return notes
+
+    def _diagnostics(self, p, now_ms):
+        role = p["role"]
+        node = self.radar if role == "radar" else self.light
+        notes = []
+        if role == "radar":
+            self.link_health.attempts(p["link_epoch"], now_ms)
+        if p["link"] != node.link:
+            if node.link is not None or p["link"] != "disconnected":
+                notes.append((f"{role}.link", {"link": p["link"], "mtu": p["mtu"]}))
+            if p["link"] == "subscribed":
+                node.last_report_ms = now_ms
+                # Diagnostics come once a second, so the first frame can arrive before this does.
+                if role == "radar" and not self._frame_is_fresh(now_ms):
+                    self.awaiting_frame = True
+            else:
+                node.stale = False
+        node.link = p["link"]
+        node.diag = {k: p[k] for k in ("mtu", *protocol.DIAG_FIELDS)}
+        return notes
+
+    def _info(self, p, now_ms):
+        notes = []
+        if p["version"] != self.version:
+            notes.append(("gateway.version", {"version": p["version"], "confirmed": p["confirmed"],
+                                              "build_id": p["build_id"]}))
+            if self.restart is not None and self.restart["frame_ms"] is None:
+                self.restart["version_after"] = p["version"]
+                self.restart["version_ms"] = now_ms
+        elif p["confirmed"] and self.confirmed is False:
+            notes.append(("gateway.confirmed", {"version": p["version"]}))
+        self.version, self.confirmed, self.build_id = p["version"], p["confirmed"], p["build_id"]
+        self.info_silent = False
+        return notes
+
+    def tick(self, now_ms):
+        notes = []
+        if (self.connected and self.version is None and not self.info_silent
+                and now_ms - self.connected_ms >= INFO_WAIT_MS):
+            self.info_silent = True
+            notes.append(("gateway.version_unreported", {}))
+        # Only the radar has a heartbeat so far; the light node reports nothing between ACKs.
+        if (self.connected and self.radar.link == "subscribed" and not self.radar.stale
+                and now_ms - self.radar.last_report_ms > STALE_MS):
+            self.radar.stale = True
+            notes.append(("radar.stale", {}))
+        return notes + self._review(now_ms)
+
+    def fps(self, now_ms):
+        while self.frame_times and now_ms - self.frame_times[0] > FPS_WINDOW_MS:
+            self.frame_times.popleft()
+        return round(len(self.frame_times) * 1000 / FPS_WINDOW_MS, 1)
+
+    def snapshot(self, now_ms):
+        version_state = ("reported" if self.version else
+                         "unreported" if self.info_silent or self.kind == "replay" else "waiting")
+        frame_age = now_ms - self.frame["t_ms"] if self.frame else None
+        return {
+            "id": self.id, "kind": self.kind, "address": self.address, "connected": self.connected,
+            "error": self.error, "source": self.source,
+            "gateway": {
+                "boot_id": self.boot_id, "uptime_ms": self.uptime_ms, "version": self.version,
+                "version_state": version_state, "confirmed": self.confirmed, "build_id": self.build_id,
+                "restarts": self.restarts, "packets": self.packets, "gaps": self.gaps,
+                "duplicates": self.duplicates, "out_of_order": self.out_of_order, "invalid": self.invalid,
+                "unknown": self.unknown, "health": self.health, "last_packet_ms": self.last_packet_ms},
+            "radar": {**self.radar.snapshot(self.connected), "fps": self.fps(now_ms), "frame_age_ms": frame_age},
+            "light": {**self.light.snapshot(self.connected), "last_ack": self.light_ack},
+            "link": self.link_health.summary(now_ms),
+            "alerts": self.link_health.active() if self.connected or self.kind != "replay" else [],
+            "zones": self.zones.snapshot(),
+            "restart": self.restart,
+        }

@@ -1,0 +1,191 @@
+"""End to end over real TCP: fake gateway -> gateway source -> Hub -> REST and WebSocket."""
+import asyncio
+import json
+import sys
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import protocol as p
+from s2i_hub.api import create_app
+from s2i_hub.hub import Config, Hub
+from s2i_hub.sources.fake_gateway import FakeGateway
+
+
+async def wait_for(condition, timeout=8):
+    for _ in range(int(timeout / .05)):
+        if condition():
+            return
+        await asyncio.sleep(.05)
+    raise AssertionError("Condition not reached in time")
+
+
+class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.fake = FakeGateway(version=(0, 2, 0), hz=20)
+        await self.fake.start()
+
+    async def asyncTearDown(self):
+        await self.hub.stop()
+        await self.fake.stop()
+        self.folder.cleanup()
+
+    async def start_hub(self):
+        self.hub = Hub(Config(Path(self.folder.name), [f"127.0.0.1:{self.fake.port}"]))
+        await self.hub.start()
+        self.state = self.hub.states["gw-1"]
+
+    def kinds(self):
+        return [e["kind"] for e in self.hub.timeline.list("gw-1")]
+
+    async def test_frames_version_and_records_arrive(self):
+        await self.start_hub()
+        await wait_for(lambda: self.state.frame and self.state.version)
+        self.assertEqual(self.state.version, "0.2.0")
+        self.assertEqual(self.state.source, "synthetic")
+        self.assertIn("link.connected", self.kinds())
+        await wait_for(lambda: self.state.radar.link == "subscribed")
+        line = next(Path(self.folder.name, "records").glob("gw-1-*.jsonl")).read_text(encoding="utf-8").splitlines()[0]
+        self.assertIn("received_unix_ms", json.loads(line))
+
+    async def test_update_is_followed_from_loss_to_first_frame(self):
+        await self.start_hub()
+        await wait_for(lambda: self.state.frame and self.state.version)
+        await self.fake.restart(swap_s=.2, wifi_s=.2, version=(0, 2, 1), confirm_after_s=1.5)
+        await wait_for(lambda: self.state.restart and self.state.restart["frame_ms"])
+        await wait_for(lambda: self.state.confirmed)
+        record = self.state.restart
+        self.assertTrue(record["updated"])
+        self.assertEqual((record["version_before"], record["version_after"]), ("0.2.0", "0.2.1"))
+        self.assertGreater(record["booted_ms"], record["lost_ms"])
+        for kind in ("gateway.rebooted", "gateway.version", "radar.first_frame", "gateway.updated", "gateway.confirmed"):
+            self.assertIn(kind, self.kinds())
+
+    async def test_gateway_that_does_not_know_the_request_keeps_streaming(self):
+        self.fake.answers_info = False
+        await self.start_hub()
+        await wait_for(lambda: self.state.frame)
+        await wait_for(lambda: self.state.info_silent)
+        self.assertEqual(self.fake.rejected, 1)
+        self.assertEqual(self.state.snapshot(0)["gateway"]["version_state"], "unreported")
+
+    async def test_dropped_session_reconnects(self):
+        await self.start_hub()
+        await wait_for(lambda: self.state.frame)
+        self.fake.drop_client()
+        await wait_for(lambda: "link.lost" in self.kinds())
+        await wait_for(lambda: self.kinds().count("link.connected") == 2)
+        self.assertEqual(self.state.restarts, 0)
+
+    async def test_second_receiver_is_told_the_gateway_is_busy(self):
+        await self.start_hub()
+        await wait_for(lambda: self.state.frame)
+        other = Hub(Config(Path(self.folder.name, "other"), [f"127.0.0.1:{self.fake.port}"]))
+        await other.start()
+        await wait_for(lambda: "another receiver" in other.states["gw-1"].error)
+        self.assertFalse(other.states["gw-1"].connected)
+        await other.stop()
+
+    async def test_timeline_survives_a_restart_of_the_hub(self):
+        await self.start_hub()
+        await wait_for(lambda: self.kinds())
+        before = self.kinds()
+        await self.hub.stop()
+        await self.start_hub()
+        self.assertEqual(self.kinds()[:len(before)], before)
+
+
+class ReplayTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.records = Path(self.folder.name, "rec")
+        self.records.mkdir()
+        self.hub = Hub(Config(Path(self.folder.name, "data"), recordings=[self.records]))
+        await self.hub.start()
+
+    async def asyncTearDown(self):
+        await self.hub.stop()
+        self.folder.cleanup()
+
+    def write(self, name, lines):
+        (self.records / name).write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+
+    async def test_live_recording_is_relabelled_and_keeps_its_time(self):
+        base = {"gateway_boot_id": 5, "gateway_uptime_ms": 900}
+        target = {**base, "kind": p.TARGETS, "source": "live_radar", "seq": 0, "frame": 1, "targets": [{"id": 1}]}
+        self.write("a.jsonl", [{**target, "gateway_seq": 0, "received_unix_ms": 1000},
+                               {**target, "gateway_seq": 1, "frame": 2, "received_unix_ms": 1100}])
+        self.hub.start_replay("a.jsonl", 20)
+        await self.hub.replay_task
+        state = self.hub.states["replay"]
+        self.assertEqual(state.source, "replay")
+        self.assertEqual(state.frame["frame"], 2)
+        self.assertEqual(state.frame["t_ms"], 1100)
+        self.assertFalse(state.connected)
+
+    async def test_frame_only_lines_work(self):
+        self.write("b.jsonl", [{"frame": i, "targets": []} for i in range(3)])
+        self.hub.start_replay("b.jsonl", 20)
+        await self.hub.replay_task
+        self.assertEqual(self.hub.states["replay"].frame["frame"], 2)
+
+    async def test_recorded_silence_shows_as_a_lost_link(self):
+        base = {"kind": p.HELLO, "gateway_boot_id": 5, "gateway_uptime_ms": 1}
+        self.write("c.jsonl", [{**base, "gateway_seq": 0, "received_unix_ms": 1000},
+                               {**base, "gateway_seq": 1, "received_unix_ms": 7000}])
+        self.hub.start_replay("c.jsonl", 20)
+        await self.hub.replay_task
+        kinds = [e["kind"] for e in self.hub.timeline.list("replay")]
+        self.assertEqual(kinds, ["link.connected", "link.lost", "link.connected", "link.lost"])
+
+    async def test_replay_does_not_touch_the_persistent_timeline(self):
+        self.write("d.jsonl", [{"frame": 1, "targets": []}])
+        self.hub.start_replay("d.jsonl", 20)
+        await self.hub.replay_task
+        self.assertEqual(self.hub.timeline.db.execute("SELECT COUNT(*) FROM timeline").fetchone()[0], 0)
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.hub = Hub(Config(Path(self.folder.name), simulate=True))
+        self.client = TestClient(create_app(self.hub), base_url="http://127.0.0.1")
+        self.client.__enter__()
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        self.folder.cleanup()
+
+    def test_state_lists_the_simulated_gateway(self):
+        body = self.client.get("/api/state").json()
+        self.assertTrue(body["simulate"])
+        self.assertEqual(body["gateways"][0]["kind"], "simulator")
+
+    def test_page_is_served(self):
+        self.assertIn("S²I Hub", self.client.get("/").text)
+
+    def test_websocket_starts_with_a_snapshot(self):
+        with self.client.websocket_connect("/ws/live") as socket:
+            self.assertEqual(socket.receive_json()["type"], "state")
+
+    def test_unknown_recording_is_refused(self):
+        response = self.client.post("/api/replay", json={"recording": "../secret.jsonl"})
+        self.assertEqual(response.status_code, 404)
+
+    def test_foreign_origin_cannot_drive_or_read(self):
+        response = self.client.post("/api/sim/update", headers={"Origin": "https://example.com"})
+        self.assertEqual(response.status_code, 403)
+        with self.assertRaises(Exception):
+            with self.client.websocket_connect("/ws/live", headers={"Origin": "https://example.com"}) as socket:
+                socket.receive_json()
+
+    def test_foreign_host_is_refused(self):
+        self.assertEqual(self.client.get("/api/state", headers={"Host": "evil.example"}).status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

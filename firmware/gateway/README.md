@@ -39,13 +39,13 @@ The local signing configuration contains `SB_CONFIG_BOOT_SIGNATURE_KEY_FILE="/pr
 
 The external `mx25r64` is SPI Flash, not the QSPI peripheral used by the Wi-Fi chip. MCUboot and the application share the partition definitions. MCUboot links into `boot_partition`; the application links into `slot0_partition`.
 
-The nRF7002 DK uses separate antennas for Wi-Fi and short-range radio here. The application configures the SR RF switch before Bluetooth startup, and configures nRF70 non-PTA/PTA registers for the connected Wi-Fi band. MPSL coexistence is enabled on both cores, following NCS 3.4.0 `samples/wifi/ble_coex`. The controller reserves eight ACL TX buffers to match the host's TX contexts. Disabling the general network shell saves Flash while retaining Wi-Fi provisioning, S2I commands and stack diagnostics.
+On the nRF7002 DK the short-range radio shares the Wi-Fi antenna. The separate-antenna path measured 36 dB weaker on our board and failed connections at 10 cm. The application configures the SR RF switch before Bluetooth startup, and configures nRF70 non-PTA/PTA registers when Wi-Fi starts and again for the connected band. MPSL coexistence is enabled on both cores, following NCS 3.4.0 `samples/wifi/ble_coex`. The controller reserves eight ACL TX buffers to match the host's TX contexts. Disabling the general network shell saves Flash while retaining Wi-Fi provisioning, S2I commands and stack diagnostics.
 
 ## Provision and run
 
 Add Wi-Fi credentials using the local UART shell, then run `wifi cred auto_connect`. Credentials are stored in NVS. Do not put passwords in source or build configuration committed to Git. The console reports the assigned IPv4 address after DHCP.
 
-Start the computer monitor as described in [`software/monitor`](../../software/monitor/README.md). The main connection is **TCP 7402**, started after the gateway receives an IPv4 address. The receiver reconnects automatically and registers with a HELLO; only one TCP receiver is active at a time. UDP **7401** remains a compatibility option with a 30-second HELLO lease. A registered TCP client takes priority over UDP. The HTTP display binds to the computer's loopback interface.
+Start the [Hub](../../software/hub/README.md) or the older [computer monitor](../../software/monitor/README.md). The main connection is **TCP 7402**, started after the gateway receives an IPv4 address. The receiver reconnects automatically and registers with a HELLO; only one TCP receiver is active at a time. UDP **7401** remains a compatibility option with a 30-second HELLO lease. A registered TCP client takes priority over UDP. The HTTP display binds to the computer's loopback interface.
 
 Replay input is disabled at boot. `s2i_test_input on` enables explicitly tagged replay or synthetic frames from the registered receiver; `s2i_test_input off` disables it. A `live_radar` tag is rejected on this test-input path. This test exercises Wi-Fi transport; it does not establish a live radar-to-gateway BLE link. TCP handles fragmentation and retransmission within an online session. It does not provide persistent storage of target frames while the computer is disconnected. Send failures close the stream and increment the error count; queues remain bounded.
 
@@ -91,6 +91,8 @@ Because recovery uses the UART, MCUboot logs over RTT. MCUboot changes need a wi
 
 `s2i_ble status` shows mode, scanning and setup phases. `s2i_ble stop` stops scanning and disconnects only connections owned by this client. SMP peripheral connections remain independent.
 
+From version 0.2.1 the gateway starts radar-only matching (`s2i_ble live_radar`) by itself the first time it receives an IPv4 address after boot. `s2i_ble stop` turns this off until the next reboot.
+
 `s2i_ble live` explicitly enables matching the agreed radar and light service UUIDs. Subscribing to radar targets starts sensing in the current XIAO firmware, so coordinate this command with the node developer. Nodes are identified by service UUID, not name or a hard-coded MAC address. One node per role is selected; deployments with multiple same-role nodes will need explicit enrollment.
 
 Connection setup is serialized: connect, MTU exchange, service discovery, initial 38-byte radar status read, status subscription, then targets subscription. The radar link requires MTU ≥168 so a 12-target frame fits without truncation. The light link subscribes to ACKs only; this revision sends no actuator commands. Disconnects retry after at least two seconds. Control-event overflow disables the receiver until reboot.
@@ -98,5 +100,7 @@ Connection setup is serialized: connect, MTU exchange, service discovery, initia
 Callbacks copy into bounded queues. The transport worker validates exact length, source, count and unique IDs. Empty frames are valid; all targets in a valid frame are retained. Sequence accounting handles 16-bit wrap, gaps, duplicates and late packets. A reconnect, changed node boot ID or changed source starts a new sequence baseline. These resets do not count as missing packets. Duplicate/late packets are counted and do not overwrite current data.
 
 The LAN v1 envelope preserves the BLE payload unchanged. Kind 4 adds a gateway-owned 40-byte diagnostics payload (`!4BHH8I`): version, role, link state, source, MTU, reserved, node boot ID, link epoch, valid packets, missing sequence values, duplicates, late packets, malformed packets and queue drops. Role 0 is radar and 1 is light; link states are 0 disconnected, 1 connecting and 2 subscribed. Source 255 means unknown. Kind 5 carries the unchanged three-byte light ACK. Diagnostics do not change the shared BLE interface.
+
+From version 0.2.1 a registered receiver can send kind 130 with no payload. The gateway answers with kind 6, 16 bytes: format 1, major, minor, patch, flags (bit 0 set once the image is confirmed), three reserved bytes and the first eight bytes of the Memfault build ID. Kind 6 is never sent unprompted, so receivers that reject unknown kinds are unaffected.
 
 `s2i_ble test` selects private fixture services `68d5f001-760d-4b95-a9c4-790ade7bd708` and `68d5f101-760d-4b95-a9c4-790ade7bd708`. This mode cannot match the real radar or light service UUID. It is for PC peripheral fixtures with synthetic/replay tags, not proof of a live radar connection. Firmware tests under `tests/rx_stream` cover sequence boundaries and reset accounting; run with Zephyr Twister on `qemu_cortex_m3` where QEMU is installed.

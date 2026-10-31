@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S²I Hub</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{"imports": {"three": "./vendor/three-0.160.0/three.module.min.js", "three/addons/": "./vendor/three-0.160.0/addons/"}}
+</script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<nav class="rail" aria-label="Sections">
+  <a class="mark" href="#room" aria-label="S²I Hub"><img src="icon.svg" alt="" width="40" height="40"></a>
+  <a href="#room" data-page="room">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5 12 4l9 5.5-9 5.5-9-5.5Z"/><path d="M3 9.5V15l9 5.5 9-5.5V9.5"/><path d="M12 15v5.5"/></svg>
+    Room
+  </a>
+  <a href="#network" data-page="network">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="3"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7.2 12H9M14.2 9.8l3.2-3.2M14.2 14.2l3.2 3.2"/></svg>
+    Network
+  </a>
+  <a href="#zones" data-page="zones">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.6"/></svg>
+    Zones
+  </a>
+  <a href="#events" data-page="events">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18"/><circle cx="6" cy="7" r="2"/><circle cx="6" cy="17" r="2"/><path d="M11 7h9M11 12h9M11 17h9"/></svg>
+    Events
+  </a>
+  <a href="#replay" data-page="replay">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4V8Z"/></svg>
+    Replay
+  </a>
+</nav>
+
+<div class="app">
+  <header class="head">
+    <h1>Demo room</h1>
+    <nav class="sources" id="sources" aria-label="Data source"></nav>
+    <time class="clock" id="clock"></time>
+    <p class="source-plate" id="source-label" data-source="none">No data</p>
+  </header>
+  <p class="banner" id="hub-lost" role="alert" hidden>Lost the connection to the Hub. Reconnecting.</p>
+  <ul class="notices" id="alerts" aria-label="Service notices" aria-live="polite" hidden></ul>
+
+  <main id="main" data-page="room">
+    <section class="stage" id="stage" aria-label="Room in 3D">
+      <canvas class="zone-overlay" id="zone-overlay"></canvas>
+      <div class="views" id="views" role="group" aria-label="Camera">
+        <button type="button" data-view="model" aria-pressed="true">Model</button>
+        <button type="button" data-view="plan" aria-pressed="false">Plan</button>
+        <button type="button" data-view="radar" aria-pressed="false">Radar</button>
+      </div>
+      <p class="stage-message" id="room-message" hidden></p>
+      <p class="stage-note">Furniture is a design model. Tracks and zones are measured. A track is not a confirmed person.</p>
+    </section>
+
+    <aside class="side" id="side-status" aria-label="Status">
+      <section>
+        <h2>Service status</h2>
+        <ul class="services" id="services"></ul>
+      </section>
+      <section>
+        <h2>Zones</h2>
+        <ul class="stations" id="zones"></ul>
+      </section>
+    </aside>
+
+    <aside class="side" id="side-zones" aria-label="Zone editor" hidden>
+      <section>
+        <h2>Zones</h2>
+        <p class="hint">Drag on the plan to draw a zone. Drag a zone to move it, or a corner to resize it.</p>
+        <button type="button" class="button" id="zone-add">Add zone</button>
+        <button type="button" class="button" id="zone-template">Use demo room zones</button>
+      </section>
+      <form id="zone-tools">
+        <fieldset id="zone-fields" disabled>
+          <legend>Selected zone</legend>
+          <label class="field">Name <input id="zone-name" maxlength="40" required></label>
+          <label class="field">Kind
+            <select id="zone-kind">
+              <option value="bed">Bed</option>
+              <option value="bathroom">Bathroom</option>
+              <option value="door">Door</option>
+              <option value="path">Path</option>
+              <option value="curtain">Curtain</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <div class="edges">
+            <label class="field">Left, m <input id="zone-x0" type="number" step="0.05"></label>
+            <label class="field">Right, m <input id="zone-x1" type="number" step="0.05"></label>
+            <label class="field">Near, m <input id="zone-y0" type="number" step="0.05"></label>
+            <label class="field">Far, m <input id="zone-y1" type="number" step="0.05"></label>
+          </div>
+          <button type="button" class="button" id="zone-remove">Delete zone</button>
+        </fieldset>
+        <p class="hint" id="zone-status" role="status"></p>
+        <button type="submit" class="button primary" id="zone-save">Save layout</button>
+        <section class="versions">
+          <label class="field">Saved versions <select id="zone-versions"></select></label>
+          <button type="button" class="button" id="zone-restore">Restore</button>
+        </section>
+      </form>
+    </aside>
+
+    <section class="strip" id="strip" aria-label="Event line" aria-live="polite"></section>
+
+    <section class="page" id="page-network" aria-label="Network" hidden>
+      <div class="map" id="network-map"></div>
+      <aside class="side">
+        <section id="network-detail"></section>
+      </aside>
+    </section>
+
+    <section class="page" id="page-events" aria-label="Events" hidden>
+      <header class="page-head">
+        <h2>Events</h2>
+        <label class="field inline">Show
+          <select id="event-filter">
+            <option value="all">Everything</option>
+            <option value="alert">Service notices</option>
+            <option value="zone">Zones</option>
+            <option value="device">Devices and firmware</option>
+          </select>
+        </label>
+      </header>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Time</th><th scope="col">Event</th></tr></thead>
+          <tbody id="event-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="page" id="page-replay" aria-label="Replay" hidden>
+      <header class="page-head">
+        <h2>Replay</h2>
+        <label class="field inline">Speed
+          <select id="speed">
+            <option value="1">1×</option>
+            <option value="2">2×</option>
+            <option value="5">5×</option>
+            <option value="10">10×</option>
+          </select>
+        </label>
+        <button type="button" class="button" id="replay-stop" disabled>Stop replay</button>
+      </header>
+      <p class="hint page-hint">A recording runs through the same zones and notices as a live gateway, and stays labelled Replay.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Recording</th><th scope="col" class="number">Size</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
+          <tbody id="recording-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

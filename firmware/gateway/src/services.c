@@ -60,6 +60,11 @@ static const struct bt_data sd[] = {
  */
 #define MIN_SUPERVISION_TIMEOUT 400 /* 10 ms units */
 
+/* nRF7002 DK: the short-range radio shares the Wi-Fi antenna. The separate
+ * antenna path measured 36 dB weaker and failed connections at 10 cm.
+ */
+#define SEPARATE_ANTENNAS false
+
 static void advertise(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -151,6 +156,9 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 #ifdef CONFIG_S2I_TRANSPORT
 			s2i_transport_network_state(1);
 #endif
+#ifdef CONFIG_S2I_BLE_RECEIVER
+			s2i_ble_receiver_follow_radar();
+#endif
 			LOG_INF("Wi-Fi IPv4 ready: %s", net_addr_ntop(AF_INET, addr, text, sizeof(text)));
 		}
 	}
@@ -160,6 +168,17 @@ static void wifi_connect(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	k_sem_give(&wifi_connect_requested);
+}
+
+static void coex_apply(struct net_if *iface)
+{
+	struct wifi_iface_status status = {0};
+	int err = net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
+	enum nrf_wifi_pta_wlan_op_band band = status.band == WIFI_FREQ_BAND_5_GHZ ?
+		NRF_WIFI_PTA_WLAN_OP_BAND_5_GHZ : NRF_WIFI_PTA_WLAN_OP_BAND_2_4_GHZ;
+	if (!err) { err = nrf_wifi_coex_config_non_pta(SEPARATE_ANTENNAS, true); }
+	if (!err) { err = nrf_wifi_coex_config_pta(band, SEPARATE_ANTENNAS, true); }
+	LOG_INF("Wi-Fi/BLE coexistence shared antenna band=%u result=%d", status.band, err);
 }
 
 static void wifi_worker(void *a, void *b, void *c)
@@ -174,16 +193,12 @@ static void wifi_worker(void *a, void *b, void *c)
 			continue;
 		}
 		if (atomic_cas(&coex_requested, 1, 0)) {
-			struct wifi_iface_status status = {0};
-			int err = net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
-			enum nrf_wifi_pta_wlan_op_band band = status.band == WIFI_FREQ_BAND_5_GHZ ?
-				NRF_WIFI_PTA_WLAN_OP_BAND_5_GHZ : NRF_WIFI_PTA_WLAN_OP_BAND_2_4_GHZ;
-			if (!err) { err = nrf_wifi_coex_config_non_pta(true, true); }
-			if (!err) { err = nrf_wifi_coex_config_pta(band, true, true); }
-			LOG_INF("Wi-Fi/BLE coexistence separate antennas band=%u result=%d", status.band, err);
+			coex_apply(iface);
 			continue;
 		}
 		net_if_up(iface);
+		/* BLE needs the antenna even when no access point is in range. */
+		coex_apply(iface);
 		/* The supplicant path can exceed a 4 KiB system-workqueue stack. */
 		int err = net_mgmt(NET_REQUEST_WIFI_CONNECT_STORED, iface, NULL, 0);
 		if (err != 0 && err != -EALREADY) {
@@ -341,8 +356,7 @@ SHELL_CMD_ARG_REGISTER(s2i_wifi, NULL, "pause|resume: automatic stored-network r
 
 int s2i_services_start(void)
 {
-	/* nRF7002 DK: use the separate short-range antenna, as in ble_coex. */
-	int err = nrf_wifi_config_sr_switch(true);
+	int err = nrf_wifi_config_sr_switch(SEPARATE_ANTENNAS);
 	if (err) { return err; }
 	k_work_init_delayable(&wifi_work, wifi_connect);
 	/* IPv4 and Wi-Fi have different management-event layer codes. */

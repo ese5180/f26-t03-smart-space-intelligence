@@ -1,0 +1,67 @@
+import sys
+from pathlib import Path
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import protocol as p
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_split_and_combined_reads(self):
+        raw = p.encode_targets({"frame": 7, "targets": [{"id": i} for i in range(12)]}, seq=65535)
+        wire = p.envelope(p.HELLO) + p.envelope(p.TARGETS, raw, boot_id=123, seq=4)
+        for step in (1, 7, 20, 64, len(wire)):
+            decoder = p.StreamDecoder()
+            got = []
+            for i in range(0, len(wire), step):
+                got.extend(decoder.feed(wire[i:i + step]))
+            self.assertEqual(len(got), 2)
+            self.assertEqual(got[1]["frame"], 7)
+            self.assertEqual(len(got[1]["targets"]), 12)
+            self.assertFalse(decoder.buffer)
+
+    def test_bad_header_raises_and_bad_payload_keeps_the_stream(self):
+        with self.assertRaises(ValueError):
+            p.StreamDecoder().feed(b"BAD!" + p.envelope(p.HELLO)[4:])
+        decoder = p.StreamDecoder()
+        got = decoder.feed(p.envelope(p.GATEWAY_STATUS, bytes(3)) + p.envelope(p.HELLO))
+        self.assertIn("invalid", got[0])
+        self.assertEqual(got[1]["kind"], p.HELLO)
+
+    def test_unknown_kind_does_not_break_the_session(self):
+        got = p.StreamDecoder().feed(p.envelope(77, b"new") + p.envelope(p.HELLO))
+        self.assertTrue(got[0]["unknown"])
+        self.assertEqual(got[1]["kind"], p.HELLO)
+
+    def test_gateway_info_round_trip(self):
+        payload = p.encode_gateway_info((0, 2, 1), confirmed=False, build_id=bytes(range(8)))
+        self.assertEqual(len(payload), 16)
+        got = p.decode(p.envelope(p.GATEWAY_INFO, payload))
+        self.assertEqual((got["version"], got["confirmed"]), ("0.2.1", False))
+        self.assertEqual(got["build_id"], "0001020304050607")
+        self.assertTrue(p.decode(p.envelope(p.GATEWAY_INFO, p.encode_gateway_info((1, 0, 0), confirmed=True)))["confirmed"])
+        for bad in (payload[:-1], bytes([2]) + payload[1:]):
+            with self.assertRaises(ValueError):
+                p.decode(p.envelope(p.GATEWAY_INFO, bad))
+
+    def test_targets_keep_signs_and_reject_duplicates(self):
+        frame = {"frame": 9, "targets": [{"id": 3, "x_mm": -1200, "y_mm": 2400}, {"id": 7, "vx_mm_s": -5}]}
+        got = p.decode(p.envelope(p.TARGETS, p.encode_targets(frame, seq=1, source=0)))
+        self.assertEqual(got["source"], "live_radar")
+        self.assertEqual(got["targets"][0]["x_mm"], -1200)
+        with self.assertRaises(ValueError):
+            p.encode_targets({"frame": 1, "targets": [{"id": 2}, {"id": 2}]}, seq=0)
+
+    def test_status_diagnostics_and_ack(self):
+        status = p.STATUS.pack(1, 0, 17, 1000, 294, 0, 0, 2, 500000, 0, 16)
+        self.assertEqual(p.decode(p.envelope(p.NODE_STATUS, status))["baud"], 500000)
+        diag = p.BLE_DIAG.pack(1, 0, 2, 2, 247, 0, 123, 4, 100, 2, 1, 1, 3, 0)
+        got = p.decode(p.envelope(p.BLE_DIAGNOSTICS, diag))
+        self.assertEqual((got["role"], got["link"], got["source"], got["mtu"]), ("radar", "subscribed", "synthetic", 247))
+        self.assertEqual(p.decode(p.envelope(p.LIGHT_ACK, b"\xff\xff\x00"))["command_seq"], 65535)
+        with self.assertRaises(ValueError):
+            p.decode(p.envelope(p.LIGHT_ACK, b"\x00\x00\x04"))
+
+
+if __name__ == "__main__":
+    unittest.main()

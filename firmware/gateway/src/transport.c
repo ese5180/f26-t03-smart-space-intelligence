@@ -1,5 +1,7 @@
 #include <errno.h>
 #include <string.h>
+#include <zephyr/app_version.h>
+#include <zephyr/dfu/mcuboot.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/socket.h>
@@ -8,6 +10,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
+#include <memfault/core/build_info.h>
 #include <memfault/metrics/metrics.h>
 #include "s2i_ble.h"
 #include "transport.h"
@@ -24,8 +27,13 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define HEALTH 3
 #define BLE_DIAGNOSTICS 4
 #define LIGHT_ACK 5
+#define GATEWAY_INFO 6
 #define LINK_EVENT 240
 #define TEST_INPUT 129
+#define INFO_REQUEST 130
+#define GATEWAY_INFO_LEN 16
+#define GATEWAY_INFO_BUILD_ID 8
+#define GATEWAY_INFO_BUILD_ID_LEN 8
 
 struct message {
 	uint8_t kind;
@@ -168,6 +176,25 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	}
 }
 
+/* Sent only on request: a receiver that never asks sees the original LAN stream. */
+static void send_gateway_info(void)
+{
+	uint8_t info[GATEWAY_INFO_LEN] = {1, APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL,
+					  boot_is_img_confirmed() ? BIT(0) : 0};
+	sMemfaultBuildInfo build;
+
+	if (memfault_build_info_read(&build)) {
+		memcpy(&info[GATEWAY_INFO_BUILD_ID], build.build_id, GATEWAY_INFO_BUILD_ID_LEN);
+	}
+	send_packet(GATEWAY_INFO, info, sizeof(info));
+}
+
+static bool registered(const struct sockaddr_in *sender)
+{
+	return sender ? sender->sin_addr.s_addr == peer.sin_addr.s_addr &&
+			sender->sin_port == peer.sin_port : tcp_registered;
+}
+
 static void process_input(const uint8_t *packet, int len, const struct sockaddr_in *sender)
 {
 	if (len < LAN_HEADER || memcmp(packet, "S2IG", 4) || packet[4] != 1 ||
@@ -179,8 +206,9 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		if (sender) { peer = *sender; peer_seen = k_uptime_get(); }
 		else { tcp_registered = true; }
 		send_packet(HELLO, NULL, 0);
-	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) &&
-		   ((!sender && tcp_registered) || (sender && sender->sin_addr.s_addr == peer.sin_addr.s_addr && sender->sin_port == peer.sin_port)) &&
+	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
+		send_gateway_info();
+	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) && registered(sender) &&
 		   len >= LAN_HEADER + S2I_TARGETS_HDR_LEN &&
 		   packet[LAN_HEADER + 1] != S2I_SOURCE_LIVE_RADAR &&
 		   valid_targets(&packet[LAN_HEADER], len - LAN_HEADER)) {

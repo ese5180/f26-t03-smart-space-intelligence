@@ -1,0 +1,105 @@
+"""TCP client for one gateway: the Hub is the gateway's single LAN receiver."""
+import asyncio
+import socket
+import time
+
+from .. import discover, protocol
+
+PORT = 7402
+CONNECT_TIMEOUT_S = 3
+IDLE_TIMEOUT_S = 4       # the gateway reports health every second; a reset sends no FIN
+RETRY_S = 1
+HELLO_PERIOD_S = 10
+INFO_PERIOD_S = 2
+SEARCH_PAUSE_S = 3
+FORGET_AFTER = 3         # failed connections before a found address is searched for again
+BUSY = "Gateway closed the connection; another receiver may be connected"
+
+
+class GatewaySource:
+    """With no host it searches the local networks, and searches again if the gateway moves."""
+
+    def __init__(self, gateway_id, host, port, sink):
+        self.gateway_id = gateway_id
+        self.host = host
+        self.searching = host is None
+        self.port = port
+        self.sink = sink
+
+    async def _search(self):
+        while self.host is None:
+            networks = discover.local_networks()
+            where = ", ".join(map(str, networks)) or "no local network"
+            self.sink.on_connection(self.gateway_id, False, f"Searching for a gateway on {where}")
+            found = await discover.find_gateways(discover.hosts_of(networks), self.port)
+            if found:
+                self.host = found[0]
+                self.sink.on_address(self.gateway_id, f"{self.host}:{self.port}")
+            else:
+                await asyncio.sleep(SEARCH_PAUSE_S)
+
+    async def run(self):
+        failures = 0
+        while True:
+            await self._search()
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(self.host, self.port), CONNECT_TIMEOUT_S)
+            except (OSError, asyncio.TimeoutError) as exc:
+                self.sink.on_connection(self.gateway_id, False, str(exc) or "Connection timed out")
+                failures += 1
+                if self.searching and failures >= FORGET_AFTER:
+                    self.host = None
+                    failures = 0
+                await asyncio.sleep(RETRY_S)
+                continue
+            failures = 0
+            try:
+                writer.get_extra_info("socket").setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                reason = await self._session(reader, writer)
+            except (OSError, ValueError) as exc:
+                reason = str(exc)
+            finally:
+                writer.close()
+            self.sink.on_connection(self.gateway_id, False, reason)
+            await asyncio.sleep(RETRY_S)
+
+    async def _session(self, reader, writer):
+        requests = asyncio.create_task(self._requests(writer))
+        decoder = protocol.StreamDecoder()
+        announced = False
+        try:
+            while True:
+                try:
+                    data = await asyncio.wait_for(reader.read(4096), IDLE_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    return f"No data for {IDLE_TIMEOUT_S} s"
+                if not data:
+                    return "Gateway closed the TCP stream" if announced else BUSY
+                for packet in decoder.feed(data):
+                    if not announced:
+                        announced = True
+                        self.sink.on_connection(self.gateway_id, True)
+                    self.sink.on_packet(self.gateway_id, packet)
+        finally:
+            requests.cancel()
+
+    async def _requests(self, writer):
+        """HELLO registers this receiver. A first INFO_REQUEST per connection is all an image that
+        does not know it ever sees, so it costs one rejected packet on the gateway's counter."""
+        next_hello = next_info = 0.0
+        asked = False
+        try:
+            while True:
+                now = time.monotonic()
+                if now >= next_hello:
+                    writer.write(protocol.envelope(protocol.HELLO))
+                    next_hello = now + HELLO_PERIOD_S
+                if now >= next_info and (not asked or self.sink.wants_info(self.gateway_id)):
+                    writer.write(protocol.envelope(protocol.INFO_REQUEST))
+                    asked = True
+                    next_info = now + INFO_PERIOD_S
+                await writer.drain()
+                await asyncio.sleep(.5)
+        except OSError:
+            pass  # The read loop reports the lost session.

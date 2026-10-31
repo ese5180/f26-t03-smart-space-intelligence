@@ -1,0 +1,29 @@
+"""Run the S2I Hub: python -m s2i_hub --gateway GATEWAY_IP"""
+import argparse
+from pathlib import Path
+
+import uvicorn
+
+from .api import create_app
+from .hub import AUTO, Config, Hub
+
+
+def main():
+    parser = argparse.ArgumentParser(description="S2I Hub, the local room backend")
+    parser.add_argument("--gateway", action="append", default=[],
+                        help="Gateway host or host:port, or 'auto' to search the local networks. Repeat for more")
+    parser.add_argument("--simulate", action="store_true", help="Also run a built-in gateway tagged synthetic")
+    parser.add_argument("--recordings", action="append", type=Path, default=[], help="Extra folder of JSONL recordings")
+    parser.add_argument("--data-dir", type=Path, default=Path.home() / ".s2i" / "hub",
+                        help="Timeline and records; keep it outside Git")
+    parser.add_argument("--port", type=int, default=8785)
+    args = parser.parse_args()
+    if not args.gateway and not args.simulate:
+        args.gateway = [AUTO]
+    config = Config(args.data_dir, args.gateway, args.recordings, args.simulate)
+    print(f"S2I Hub: http://127.0.0.1:{args.port}/  data: {args.data_dir}", flush=True)
+    uvicorn.run(create_app(Hub(config)), host="127.0.0.1", port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

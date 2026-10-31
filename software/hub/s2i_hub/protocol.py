@@ -1,0 +1,153 @@
+"""S2I LAN envelope v1: gateway packets, the BLE v1 payloads and the Hub requests."""
+import struct
+
+MAGIC = b"S2IG"
+VERSION = 1
+MAX_PAYLOAD = 512
+HEADER = struct.Struct("!4sBBIIIH")
+TARGET_HEADER = struct.Struct("<BBHIB")
+TARGET = struct.Struct("<Bhhhhhh")
+STATUS = struct.Struct("<BB9I")
+BLE_DIAG = struct.Struct("!4BHH8I")
+HEALTH = struct.Struct("!5I")
+GATEWAY_INFO_PAYLOAD = struct.Struct("!5B3x8s")
+
+HELLO, TARGETS, NODE_STATUS, GATEWAY_STATUS = 0, 1, 2, 3
+BLE_DIAGNOSTICS, LIGHT_ACK, GATEWAY_INFO = 4, 5, 6
+TEST_INPUT, INFO_REQUEST = 129, 130
+
+SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
+ROLES = ("radar", "light")
+LINKS = ("disconnected", "connecting", "subscribed")
+MAX_TARGETS = 12
+INFO_FORMAT = 1
+INFO_CONFIRMED = 0x01
+
+TARGET_FIELDS = ("id", "x_mm", "y_mm", "z_mm", "vx_mm_s", "vy_mm_s", "vz_mm_s")
+STATUS_FIELDS = ("node_boot_id", "node_uptime_ms", "rx_frames", "parse_errors", "uart_errors",
+                 "ble_drops", "baud", "range_errors", "resync_bytes")
+HEALTH_FIELDS = ("frames_rx", "frames_rejected", "queue_drops", "wifi_sends", "wifi_errors")
+DIAG_FIELDS = ("node_boot_id", "link_epoch", "packets_rx", "node_seq_gaps", "node_duplicates",
+               "node_out_of_order", "malformed", "queue_drops")
+
+
+class StreamDecoder:
+    """Frame LAN envelopes across split or combined TCP reads.
+
+    A bad header loses the framing, so it raises and the caller reconnects. A bad payload
+    keeps the framing, so it comes back marked "invalid" and the session continues."""
+
+    def __init__(self):
+        self.buffer = bytearray()
+
+    def feed(self, data):
+        self.buffer.extend(data)
+        messages = []
+        while len(self.buffer) >= HEADER.size:
+            magic, version, _, _, _, _, size = HEADER.unpack_from(self.buffer)
+            if magic != MAGIC or version != VERSION or size > MAX_PAYLOAD:
+                raise ValueError("Invalid TCP envelope header")
+            length = HEADER.size + size
+            if len(self.buffer) < length:
+                break
+            raw = bytes(self.buffer[:length])
+            del self.buffer[:length]
+            try:
+                messages.append(decode(raw))
+            except ValueError as exc:
+                messages.append({**_header(raw), "invalid": str(exc)})
+        return messages
+
+
+def envelope(kind, payload=b"", boot_id=0, seq=0, uptime_ms=0):
+    if len(payload) > MAX_PAYLOAD:
+        raise ValueError("Payload exceeds the LAN v1 bound")
+    return HEADER.pack(MAGIC, VERSION, kind, boot_id, seq, uptime_ms, len(payload)) + payload
+
+
+def decode_targets(data):
+    if len(data) < TARGET_HEADER.size:
+        raise ValueError("Short targets header")
+    version, source, seq, frame, count = TARGET_HEADER.unpack_from(data)
+    if version != 1 or source not in SOURCES or count > MAX_TARGETS:
+        raise ValueError("Invalid targets version, source, or count")
+    if len(data) != TARGET_HEADER.size + count * TARGET.size:
+        raise ValueError("Targets length does not match count")
+    targets = [dict(zip(TARGET_FIELDS, TARGET.unpack_from(data, TARGET_HEADER.size + i * TARGET.size)))
+               for i in range(count)]
+    if len({t["id"] for t in targets}) != count:
+        raise ValueError("Duplicate track ID in one frame")
+    return {"source": SOURCES[source], "seq": seq, "frame": frame, "targets": targets}
+
+
+def encode_targets(frame, *, seq, source=2):
+    targets = frame["targets"]
+    if source not in SOURCES or len(targets) > MAX_TARGETS:
+        raise ValueError("Invalid source or target count")
+    data = bytearray(TARGET_HEADER.pack(1, source, seq, frame["frame"], len(targets)))
+    for target in targets:
+        data += TARGET.pack(*(target.get(k, 0) for k in TARGET_FIELDS))
+    decode_targets(data)
+    return bytes(data)
+
+
+def encode_gateway_info(version, *, confirmed, build_id=bytes(8)):
+    major, minor, patch = version
+    flags = INFO_CONFIRMED if confirmed else 0
+    return GATEWAY_INFO_PAYLOAD.pack(INFO_FORMAT, major, minor, patch, flags, build_id)
+
+
+def _header(data):
+    _, _, kind, boot, seq, uptime, _ = HEADER.unpack_from(data)
+    return {"kind": kind, "gateway_boot_id": boot, "gateway_seq": seq, "gateway_uptime_ms": uptime}
+
+
+def decode(data):
+    if len(data) < HEADER.size:
+        raise ValueError("Short LAN header")
+    magic, version, _, _, _, _, size = HEADER.unpack_from(data)
+    payload = data[HEADER.size:]
+    if magic != MAGIC or version != VERSION or size != len(payload) or size > MAX_PAYLOAD:
+        raise ValueError("Invalid LAN envelope")
+    result = _header(data)
+    kind = result["kind"]
+    if kind in (TARGETS, TEST_INPUT):
+        result.update(decode_targets(payload))
+    elif kind == NODE_STATUS:
+        if len(payload) != STATUS.size:
+            raise ValueError("Invalid 38-byte node status")
+        values = STATUS.unpack(payload)
+        if values[0] != 1 or values[1] not in SOURCES:
+            raise ValueError("Invalid node status version/source")
+        result.update(source=SOURCES[values[1]], **dict(zip(STATUS_FIELDS, values[2:])))
+    elif kind == GATEWAY_STATUS:
+        if len(payload) != HEALTH.size:
+            raise ValueError("Invalid gateway status")
+        result.update(zip(HEALTH_FIELDS, HEALTH.unpack(payload)))
+    elif kind == BLE_DIAGNOSTICS:
+        if len(payload) != BLE_DIAG.size:
+            raise ValueError("Invalid BLE diagnostics size")
+        fmt, role, link, source, mtu, reserved, *values = BLE_DIAG.unpack(payload)
+        if fmt != 1 or role > 1 or link > 2 or source not in (*SOURCES, 255) or reserved:
+            raise ValueError("Invalid BLE diagnostics fields")
+        result.update(role=ROLES[role], link=LINKS[link], source=SOURCES.get(source, "unknown"),
+                      mtu=mtu, **dict(zip(DIAG_FIELDS, values)))
+    elif kind == LIGHT_ACK:
+        if len(payload) != 3 or payload[2] > 3:
+            raise ValueError("Invalid light ACK")
+        command_seq, code = struct.unpack("<HB", payload)
+        result.update(command_seq=command_seq, result=code)
+    elif kind == GATEWAY_INFO:
+        if len(payload) != GATEWAY_INFO_PAYLOAD.size:
+            raise ValueError("Invalid gateway info size")
+        fmt, major, minor, patch, flags, build_id = GATEWAY_INFO_PAYLOAD.unpack(payload)
+        if fmt != INFO_FORMAT:
+            raise ValueError("Invalid gateway info format")
+        result.update(version=f"{major}.{minor}.{patch}", confirmed=bool(flags & INFO_CONFIRMED),
+                      build_id=build_id.hex())
+    elif kind == HELLO:
+        if payload:
+            raise ValueError("HELLO must have no payload")
+    else:
+        result["unknown"] = True  # A newer gateway must not break this session.
+    return result
