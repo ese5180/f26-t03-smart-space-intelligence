@@ -141,7 +141,7 @@ class CareWatch:
         for track in [t for t, watch in self.watches.items() if t not in seen]:
             watch = self.watches[track]
             self.recent.pop(track, None)
-            if not watch.lost and (leaving(watch.x, watch.y) or watch.waved_off or (watch.stage == OK and t_ms - watch.still_ms < self.check_ms / 4)):
+            if not watch.lost and (leaving(watch.x, watch.y) or watch.waved_off or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
                 # Walked out, or a passing track that was never of concern.
                 del self.watches[track]
                 if watch.stage != OK:
