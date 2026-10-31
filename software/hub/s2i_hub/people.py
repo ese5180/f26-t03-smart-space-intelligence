@@ -7,13 +7,19 @@ by walking, so a track that begins beside someone has to walk too before it coun
 that leaves 1.7% with two or more, and 1.6% with nobody, some of them the false track on its own.
 
 The first track in an empty room counts at once, because calling an occupied room empty is the worse
-mistake. Records keep every track, so this can be measured again."""
+mistake. Tracks are in the radar's own coordinates, and of several found together the nearest counts:
+the Hub can start with the false track already running, under any id. Records keep every track, so
+this can be measured again."""
 import math
 
 MOVED_MM = 800        # how far a doubtful track must get from where it began
 RETURN_MM = 1000      # the tracker loses people who keep still, and finds them again about here
 RETURN_MS = 30_000
 FORGET_MS = 1500      # after this the tracker may give the id to something else
+
+
+def spot(target):
+    return target.get("x_mm", 0), target.get("y_mm", 0)
 
 
 class Track:
@@ -34,19 +40,17 @@ class People:
         return alone or any(math.hypot(x_mm - x, y_mm - y) <= RETURN_MM for x, y, _ in self.last_seen.values())
 
     def among(self, targets, t_ms):
-        """The targets of this frame that are people, in the same form."""
+        """The targets of this frame that are people, in the same form and order."""
         self.tracks = {key: track for key, track in self.tracks.items() if t_ms - track.last_ms <= FORGET_MS}
         self.last_seen = {key: spot for key, spot in self.last_seen.items() if t_ms - spot[2] <= RETURN_MS}
         here = {target["id"] for target in targets}
-        people = []
-        for target in targets:
-            x_mm, y_mm = target["x_mm"], target["y_mm"]
+        for target in sorted(targets, key=lambda t: math.hypot(*spot(t))):
+            x_mm, y_mm = spot(target)
             track = self.tracks.get(target["id"])
             if track is None:
                 track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here))
             track.last_ms = t_ms
             track.person = track.person or math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM
             if track.person:
-                people.append(target)
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
-        return people
+        return [target for target in targets if self.tracks[target["id"]].person]

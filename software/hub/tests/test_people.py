@@ -27,6 +27,10 @@ class SecondTrack(unittest.TestCase):
     def test_the_first_track_in_an_empty_room_counts_at_once(self):
         self.assertEqual(ids(People(), track(1, 500, 2000)), [1])
 
+    def test_of_two_tracks_found_together_the_nearer_counts_whatever_the_order(self):
+        self.assertEqual(ids(People(), track(0, *GHOST), track(1, 0, 700)), [1])
+        self.assertEqual(ids(People(), track(1, 0, 700), track(0, *GHOST)), [1])
+
     def test_a_track_that_stays_put_beside_a_person_does_not_count(self):
         for step in range(1, 100):
             jitter = step % 5 * 40
@@ -59,9 +63,10 @@ class SameTrackAgain(unittest.TestCase):
 
     def test_that_memory_runs_out(self):
         people = People()
-        ids(people, track(1, 0, 700), t_ms=0)
-        ids(people, track(2, 3000, 3000), t_ms=FORGET_MS + 100)
-        self.assertEqual(ids(people, track(2, 3000, 3000), track(3, 0, 700), t_ms=FORGET_MS + RETURN_MS + 200), [2])
+        ids(people, track(1, 0, 3000), t_ms=0)
+        for t_ms in range(FORGET_MS + 100, RETURN_MS + 2 * FORGET_MS, FORGET_MS):
+            ids(people, track(2, 0, 700), t_ms=t_ms)
+        self.assertEqual(ids(people, track(2, 0, 700), track(3, 0, 3000), t_ms=t_ms + 100), [2])
 
     def test_a_freed_id_starts_again(self):
         people = People()

@@ -229,7 +229,7 @@ class GatewayState:
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
-        targets = self.people.among([placed(target, self.radar_pose) for target in p["targets"]], now_ms)
+        targets = [placed(target, self.radar_pose) for target in self.people.among(p["targets"], now_ms)]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
         self.watching_since_ms = self.watching_since_ms or now_ms
         if targets:
