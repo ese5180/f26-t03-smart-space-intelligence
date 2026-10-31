@@ -321,17 +321,20 @@ def create_app(hub):
             raise HTTPException(409, reason)
         return {"accepted": True}
 
-    async def wifi_step(gateway, work, kind=None, ssid=""):
+    async def ask_gateway(gateway, work):
         """The serial port blocks, so it runs off the event loop. Radar frames must not wait for it."""
         if gateway not in hub.states or hub.states[gateway].kind == "replay":
             raise HTTPException(404, "No such gateway")
         wifi = hub.wifi_for(gateway)
         try:
-            networks = await asyncio.to_thread(work, wifi)
+            return await asyncio.to_thread(work, wifi)
         except gateway_wifi.WifiError as error:
             raise HTTPException(409, str(error))
         except OSError as error:
             raise HTTPException(409, "Lost the gateway's USB connection. Check the cable and try again") from error
+
+    async def wifi_step(gateway, work, kind=None, ssid=""):
+        networks = await ask_gateway(gateway, work)
         if networks is None:
             return {"plugged_in": False, "networks": []}
         if kind:
@@ -345,6 +348,15 @@ def create_app(hub):
     @app.post("/api/wifi/{gateway}")
     async def wifi_add(gateway: str, choice: WifiChoice):
         return await wifi_step(gateway, lambda wifi: wifi.add(choice.ssid, choice.password), "wifi.chosen", choice.ssid)
+
+    @app.post("/api/wifi/{gateway}/scan")
+    async def wifi_scan(gateway: str):
+        return await wifi_step(gateway, lambda wifi: wifi.scan())
+
+    @app.post("/api/bluetooth/{gateway}/scan")
+    async def bluetooth_scan(gateway: str):
+        found = await ask_gateway(gateway, lambda wifi: wifi.bluetooth())
+        return {"plugged_in": found is not None, **(found or {"supported": True, "links": [], "heard": []})}
 
     @app.post("/api/wifi/{gateway}/use")
     async def wifi_use(gateway: str, choice: WifiChoice):

@@ -10,10 +10,11 @@ SETTLE_MS = 15_000       # subscribing to the first frame takes about 5.5 s, the
 REVIEW_MS = 1000
 RECONNECT_LIMIT = 3      # connection attempts in a minute
 DROP_LIMIT = 5           # frames the node could not send in a minute
+LOSS_LIMIT = 3           # lost connections to the gateway in a minute; a restart is one
 RADAR_DOWN_MS = 30_000
 GATEWAY_LOST_MS = 120_000  # longer than a firmware swap, which takes about 100 s
 
-LEVELS = {"gateway_lost": "bad", "radar_stale": "bad", "radar_down": "warn", "radar_unstable": "warn",
+LEVELS = {"gateway_lost": "bad", "gateway_flapping": "bad", "radar_stale": "bad", "radar_down": "warn", "radar_unstable": "warn",
           "frames_low": "warn", "frames_dropped": "warn"}
 
 
@@ -27,6 +28,7 @@ class LinkHealth:
         self.frames = deque()
         self.drop_events = deque()
         self.attempt_events = deque()
+        self.loss_events = deque()
         self.drop_total = self.drop_boot = self.epoch = None
         self.subscribed_ms = self.down_ms = None
 
@@ -44,10 +46,13 @@ class LinkHealth:
             self.attempt_events.append((t_ms, epoch - self.epoch))
         self.epoch = epoch
 
+    def lost(self, t_ms):
+        self.loss_events.append((t_ms, 1))
+
     def _trim(self, now_ms):
         while self.frames and now_ms - self.frames[0] > FRAME_WINDOW_MS:
             self.frames.popleft()
-        for events in (self.drop_events, self.attempt_events):
+        for events in (self.drop_events, self.attempt_events, self.loss_events):
             while events and now_ms - events[0][0] > EVENT_WINDOW_MS:
                 events.popleft()
 
@@ -62,6 +67,9 @@ class LinkHealth:
 
     def _wanted(self, now_ms, connected, link, stale, last_packet_ms):
         wanted = {}
+        self._trim(now_ms)
+        if len(self.loss_events) >= LOSS_LIMIT:
+            wanted["gateway_flapping"] = {"losses": len(self.loss_events)}
         if not connected:
             self.subscribed_ms = self.down_ms = None
             if last_packet_ms and now_ms - last_packet_ms >= GATEWAY_LOST_MS:

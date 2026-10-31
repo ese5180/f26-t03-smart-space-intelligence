@@ -135,6 +135,7 @@ class GatewayState:
         elif not connected:
             if self.connected:
                 notes.append(("link.lost", {"reason": detail}))
+                self.link_health.lost(now_ms)
             self.error = detail
             notes += self._unobserved(now_ms)
         self.connected = connected

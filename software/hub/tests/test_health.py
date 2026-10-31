@@ -106,6 +106,25 @@ class Outages(unittest.TestCase):
         health = LinkHealth()
         self.assertEqual(keys(review(health, 130_000, connected=False, last_packet_ms=1000)), ["gateway_lost"])
 
+    def test_a_gateway_that_keeps_dropping_says_so(self):
+        health = LinkHealth()
+        for now in (1000, 6000, 11_000):
+            health.lost(now)
+        self.assertEqual(keys(review(health, 12_000, connected=False)), ["gateway_flapping"])
+        self.assertEqual(health.active()[0]["level"], "bad")
+
+    def test_one_restart_is_not_dropping(self):
+        health = LinkHealth()
+        health.lost(1000)
+        self.assertEqual(review(health, 2000, connected=False), [])
+
+    def test_a_steady_minute_clears_it(self):
+        health = LinkHealth()
+        for now in (1000, 6000, 11_000):
+            health.lost(now)
+        review(health, 12_000)
+        self.assertEqual(keys(review(health, 72_000), "alert.cleared"), ["gateway_flapping"])
+
     def test_stale_radar_is_bad(self):
         health = LinkHealth()
         review(health, 1000, stale=True)

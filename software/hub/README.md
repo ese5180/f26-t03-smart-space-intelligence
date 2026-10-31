@@ -86,6 +86,14 @@ The gateway keeps its Wi-Fi networks in flash and joins only the first it holds:
 
 From 0.2.4 the gateway moves to its next stored network when one fails, about a minute for each that is out of reach, so both can stay stored. The first is still the one it prefers.
 
+**Look around** on Devices asks the gateway what it can hear over the same cable, so it works when the gateway is on no network at all. Choosing a Wi-Fi network from that list stores it the way it asks to be joined: a WPA3 network turns a WPA2 request away. A name typed by hand is looked up first. Listing Bluetooth needs gateway software 0.2.5, and listening cost no radar frames when measured on 2026-10-31.
+
+After **Add and use** the Hub keeps asking the gateway until it has joined, because a wrong password otherwise looks like nothing at all. The shell lists WPA3 networks without their passwords, so one cannot be moved: forget it and add it again.
+
+Without the cable, the gateway can join only what it already holds. Its Bluetooth takes software updates, which are signed, but not Wi-Fi details, which anyone in range could change.
+
+Gateway software before 0.2.5 can knock itself off Wi-Fi for good after one ordinary drop: the supplicant rejoins in about 4 s, the reconnect timer set by the drop then fires anyway, and that connect ends the link and sets the timer again. **Press RESET** to stop it. The Hub warns when the connection is lost three times in a minute.
+
 The shell shows passwords when it lists networks, and moving one means deleting and adding it again, so the Hub reads them for that one step. They are never returned to the page, logged or written to disk. It holds two networks at most, and only ASCII names and passwords: the shell drops anything else, including the curly apostrophe in a default iPhone name.
 
 ## Trying it with a person

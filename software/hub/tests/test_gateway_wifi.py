@@ -4,10 +4,21 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell, WifiError, add_command, parse, quoted
+from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell, WifiError, add_command, joined, parse, parse_nearby, parse_scan, quoted
 
 HOME = Network("Home-Base", "WPA2-PSK", "12345678", 5, 44, "MFP_DISABLED")
 REAL_LINE = '\r\n\x1b[1;32muart:~$ \x1b[m\r\n  network ssid: "Home-Base", ssid_len: 9, type: WPA2-PSK, password: "12345678", password_len: 8, band: 5GHz, channel: 44, MFP_DISABLED\r\n\x1b[1;32muart:~$ \x1b[m'
+REAL_SCAN = '''Scan requested
+Num  | SSID                             (len) | Chan (Band)   | RSSI | Security             | BSSID             | MFP
+1    | Alpha                            5     | 36   (5GHz  ) | -38  | WPA3-SAE-AUTO        | 02:00:00:00:00:01 | Required
+2    | Home-Base                        9     | 44   (5GHz  ) | -53  | WPA2-PSK             | 02:00:00:00:00:02 | Disable
+3    | Corporate Guest                  15    | 44   (5GHz  ) | -54  | WPA2 Enterprise      | 02:00:00:00:00:03 | Disable
+4    |                                  0     | 100  (5GHz  ) | -69  | WPA2-PSK             | 02:00:00:00:00:04 | Disable
+10   | Open Cafe Guests                 16    | 100  (5GHz  ) | -70  | OPEN                 | 02:00:00:00:00:10 | Disable
+12   | Alpha                            5     | 8    (2.4GHz) | -72  | WPA3-SAE-AUTO        | 02:00:00:00:00:12 | Required
+26   |                                  17    | 44   (5GHz  ) | -83  | WPA2-PSK             | 02:00:00:00:00:26 | Optional
+Scan request done
+'''
 
 
 def wifi(*networks):
@@ -40,10 +51,76 @@ class Parsing(unittest.TestCase):
         self.assertEqual(quoted('a"b\\c'), '"a\\"b\\\\c"')
 
 
+class Joined(unittest.TestCase):
+    REAL = 'Status: successful\r\n==================\r\nState: COMPLETED\r\nInterface Mode: STATION\r\nSSID: Home-Base\r\nBSSID: 02:00:00:00:00:02\r\nBand: 5GHz\r\n'
+
+    def test_reads_the_network_it_is_on(self):
+        self.assertEqual(joined(self.REAL), "Home-Base")
+
+    def test_a_name_with_a_space_survives(self):
+        self.assertEqual(joined("State: COMPLETED\r\nSSID: Open Cafe Guests\r\n"), "Open Cafe Guests")
+
+    def test_still_looking_is_not_joined(self):
+        self.assertIsNone(joined("Status: successful\r\n==================\r\nState: SCANNING\r\n"))
+
+    def test_the_list_marks_it(self):
+        class Elsewhere(PracticeShell):
+            def run(self, command, answer_s=None, until=None):
+                return "State: COMPLETED\r\nSSID: Phone\r\nuart:~$ " if command == "wifi status" else PracticeShell.run(self, command)
+
+        shell = Elsewhere([HOME, Network("Phone", "WPA2-PSK", "hotspot-pass")])
+        self.assertEqual([n["connected"] for n in GatewayWifi(lambda: shell).list()], [False, True])
+
+
+class Hearing(unittest.TestCase):
+    def test_reads_a_real_scan(self):
+        heard = parse_scan(REAL_SCAN)
+        self.assertEqual([n["ssid"] for n in heard], ["Alpha", "Home-Base", "Corporate Guest", "Open Cafe Guests"])
+        self.assertEqual(heard[0], {"ssid": "Alpha", "kind": "WPA3-SAE-AUTO", "protection": "Required", "signal": -38, "bands": ["5", "2.4"]})
+
+    def test_a_name_with_a_number_in_it_stays_whole(self):
+        self.assertEqual(parse_scan(PracticeShell.scan_row(1, "Net 5", 6, "2.4GHz", -40, "OPEN"))[0]["ssid"], "Net 5")
+
+    def test_the_strongest_row_of_a_name_wins_whatever_the_order(self):
+        rows = PracticeShell.scan_row(1, "Same", 6, "2.4GHz", -80, "OPEN") + PracticeShell.scan_row(2, "Same", 44, "5GHz", -50, "WPA2-PSK")
+        self.assertEqual(parse_scan(rows)[0]["kind"], "WPA2-PSK")
+
+    def test_reads_what_bluetooth_heard(self):
+        found = parse_nearby('LINK radar AA:BB:CC:DD:EE:01\r\nHEARD AA:BB:CC:DD:EE:02 -71 \r\nHEARD AA:BB:CC:DD:EE:03 -80 S2I-Light\r\nNearby done\r\n')
+        self.assertEqual(found["links"], [{"role": "radar", "address": "AA:BB:CC:DD:EE:01"}])
+        self.assertEqual([d["name"] for d in found["heard"]], ["S2I-Light", ""])
+
+    def test_a_scan_it_could_not_finish_is_an_error_not_an_empty_room(self):
+        class Busy(PracticeShell):
+            def run(self, command, answer_s=None, until=None):
+                return "Scan request failed\r\nuart:~$ "
+
+        with self.assertRaises(WifiError):
+            GatewayWifi(lambda: Busy()).scan()
+
+    def test_older_gateway_software_cannot_list_bluetooth(self):
+        class Older(PracticeShell):
+            def run(self, command, answer_s=None, until=None):
+                return "s2i_ble - status|test|live|stop\r\nuart:~$ "
+
+        self.assertEqual(GatewayWifi(lambda: Older()).bluetooth(), {"supported": False, "links": [], "heard": []})
+
+    def test_shows_what_cannot_be_joined_and_why(self):
+        hub, _ = wifi(HOME)
+        shown = {n["ssid"]: n for n in hub.scan()}
+        self.assertIsNone(shown["Home Wi-Fi"]["blocked"])
+        self.assertIn("sign-in", shown["Office"]["blocked"])
+        self.assertTrue(shown["Cafe Guest"]["open"])
+
+    def test_nothing_is_heard_without_the_cable(self):
+        self.assertIsNone(GatewayWifi(lambda: None).scan())
+        self.assertIsNone(GatewayWifi(lambda: None).bluetooth())
+
+
 class Choosing(unittest.TestCase):
     def test_lists_without_any_password(self):
         hub, _ = wifi(HOME)
-        self.assertEqual(hub.list(), [{"ssid": "Home-Base", "open": False, "first": True}])
+        self.assertEqual(hub.list(), [{"ssid": "Home-Base", "open": False, "first": True, "connected": True}])
         self.assertNotIn("12345678", str(hub.list()))
 
     def test_not_plugged_in(self):
@@ -91,6 +168,73 @@ class Choosing(unittest.TestCase):
         hub.forget("Phone")
         self.assertEqual(shell.networks, [HOME])
 
+    def test_a_network_it_heard_is_stored_the_way_it_asks_to_be_joined(self):
+        hub, shell = wifi(HOME)
+        hub.scan()
+        hub.add("Phone hotspot", "hotspot-pass")
+        self.assertEqual((shell.networks[0].kind, shell.networks[0].protection), ("WPA3-SAE-AUTO", "MFP_REQUIRED"))
+        self.assertEqual(shell.networks[1], HOME)
+
+    def test_a_typed_name_is_looked_up_first(self):
+        hub, shell = wifi(HOME)
+        hub.add("Phone hotspot", "hotspot-pass")
+        self.assertEqual(shell.networks[0].kind, "WPA3-SAE-AUTO")
+
+    def test_a_typed_name_it_cannot_hear_goes_in_as_wpa2(self):
+        hub, shell = wifi(HOME)
+        hub.add("Not here", "12345678")
+        self.assertEqual(shell.networks[0].kind, "WPA2-PSK")
+
+    def test_a_failed_look_does_not_stop_a_typed_name(self):
+        class Deaf(PracticeShell):
+            def run(self, command, answer_s=None, until=None):
+                return "Scan request failed\r\nuart:~$ " if command == "wifi scan" else PracticeShell.run(self, command)
+
+        shell = Deaf([HOME])
+        GatewayWifi(lambda: shell).add("Phone", "hotspot-pass")
+        self.assertEqual(shell.networks[0].ssid, "Phone")
+
+    def test_a_heard_open_network_needs_no_password(self):
+        hub, shell = wifi(HOME)
+        hub.scan()
+        hub.add("Cafe Guest", "")
+        self.assertEqual(shell.networks[0].kind, "OPEN")
+
+    def test_a_heard_secured_network_asks_for_its_password(self):
+        hub, shell = wifi(HOME)
+        hub.scan()
+        with self.assertRaises(WifiError):
+            hub.add("Home Wi-Fi", "")
+        self.assertEqual(shell.networks, [HOME])
+
+    def test_a_company_network_is_refused_in_words(self):
+        hub, shell = wifi(HOME)
+        hub.scan()
+        with self.assertRaises(WifiError):
+            hub.add("Office", "12345678")
+        self.assertEqual(shell.networks, [HOME])
+
+    def test_a_password_the_shell_never_shows_is_not_lost_by_moving(self):
+        hotspot = Network("Phone", "WPA3-SAE-AUTO", "hotspot-pass", protection="MFP_REQUIRED")
+        hub, shell = wifi(hotspot, HOME)
+        with self.assertRaises(WifiError) as refused:
+            hub.use("Home-Base")
+        self.assertIn("Forget", str(refused.exception))
+        self.assertEqual(shell.networks, [hotspot, HOME])
+        self.assertFalse([c for c in shell.commands if "delete" in c])
+
+    def test_such_a_network_can_still_be_forgotten_to_go_home(self):
+        hub, shell = wifi(Network("Phone", "WPA3-SAE-AUTO", "hotspot-pass", protection="MFP_REQUIRED"), HOME)
+        hub.forget("Phone")
+        hub.use("Home-Base")
+        self.assertEqual(shell.networks, [HOME])
+
+    def test_adding_it_in_front_is_not_reported_as_a_failure(self):
+        hub, shell = wifi(HOME)
+        hub.scan()
+        self.assertTrue(hub.add("Phone hotspot", "hotspot-pass")[0]["first"])
+        self.assertEqual(shell.commands.count("wifi disconnect"), 1)
+
     def test_refuses_what_the_shell_would_mangle(self):
         hub, shell = wifi(HOME)
         for ssid, password in (("咖啡", "12345678"), ("Phone", "short"), ("", "12345678"), ("x" * 33, "12345678"), ("Tab\tName", "12345678")):
@@ -121,7 +265,7 @@ class Choosing(unittest.TestCase):
 
     def test_a_network_it_never_read_is_never_deleted(self):
         class Forgets(PracticeShell):
-            def run(self, command):
+            def run(self, command, answer_s=None, until=None):
                 answer = PracticeShell.run(self, command)
                 return "uart:~$" if command == "wifi cred list" and self.commands.count(command) == 1 else answer
 

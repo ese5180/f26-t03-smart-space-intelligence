@@ -3,8 +3,10 @@
 The gateway only ever tries the first network it holds: its stored-network connect stops at the first
 request that is accepted, not the first that works. Choosing a network therefore means moving it to the
 front, and the shell can only do that by deleting and adding again. The gateway's listing shows passwords,
-so they are read here for that one step and are never returned, logged or written anywhere."""
-from dataclasses import dataclass
+so they are read here for that one step and are never returned, logged or written anywhere.
+
+The same cable asks what the gateway can hear, which works whether or not it is on a network."""
+from dataclasses import dataclass, replace
 import re
 import threading
 import time
@@ -20,10 +22,18 @@ MIN_PASSWORD, MAX_PASSWORD = 8, 64
 MAX_SSID = 32
 MAX_NETWORKS = 2          # CONFIG_WIFI_CREDENTIALS_MAX_ENTRIES
 WRITE_TRIES = 2
+SCAN_S, SCAN_DONE = 15, "Scan request done"
+NEARBY_S, NEARBY_DONE = 8, "Nearby done"
 SECURITY = {"OPEN": 0, "WPA2-PSK": 1, "WPA2-PSK-SHA256": 2, "WPA3-SAE-HNP": 3, "WPA3-SAE-H2E": 4, "WPA3-SAE-AUTO": 5, "WPA-PSK": 9}
+HIDDEN = {"WPA3-SAE-H2E", "WPA3-SAE-AUTO"}   # the shell lists these without their passwords
 PROTECTION = {"MFP_DISABLED": 0, "MFP_REQUIRED": 2}
 ENTRY = re.compile(r'network ssid: "(?P<ssid>.*)", ssid_len: (?P<ssid_len>\d+), type: (?P<kind>[^,\r\n]+)'
                    r'(?:, password: "(?P<password>.*)", password_len: (?P<password_len>\d+))?(?P<rest>.*)')
+SCAN_ROW = re.compile(r"\d+\s+\| (?P<ssid>.*?)\s+\d+\s+\| \d+\s+\((?P<band>[\d.]+)GHz\s*\) \| (?P<rssi>-?\d+)\s*\| "
+                      r"(?P<kind>.+?)\s*\| [0-9A-Fa-f:]{17} \| (?P<protection>\w+)")
+HEARD_ROW = re.compile(r"HEARD (?P<address>[0-9A-F:]{17}) (?P<signal>-?\d+) ?(?P<name>.*)")
+LINK_ROW = re.compile(r"LINK (?P<role>\w+) (?P<address>[0-9A-F:]{17})")
+ON_NETWORK = re.compile(r"(?<!B)SSID: (.*?)\s*$", re.MULTILINE)
 
 
 class WifiError(Exception):
@@ -50,6 +60,8 @@ def quoted(text):
 def add_command(network):
     if network.kind not in SECURITY:
         raise WifiError(f"{network.ssid} uses {network.kind}, which this cannot move")
+    if network.kind != "OPEN" and not network.password:
+        raise WifiError(f"The gateway will not show the password for {network.ssid}, so it cannot be moved. Forget it, then add it again")
     parts = ["wifi cred add -s", quoted(network.ssid), "-k", str(SECURITY[network.kind])]
     if network.password:
         parts += ["-p", quoted(network.password)]
@@ -80,6 +92,33 @@ def parse(text):
     return networks
 
 
+def parse_scan(text):
+    """Each named network once, strongest first. A hidden network has no name to join it by."""
+    rows = [row for row in map(SCAN_ROW.search, text.splitlines()) if row and row["ssid"]]
+    heard = {}
+    for row in sorted(rows, key=lambda row: int(row["rssi"]), reverse=True):
+        network = heard.setdefault(row["ssid"], {"ssid": row["ssid"], "kind": row["kind"], "protection": row["protection"],
+                                                 "signal": int(row["rssi"]), "bands": []})
+        if row["band"] not in network["bands"]:
+            network["bands"].append(row["band"])
+    return list(heard.values())
+
+
+def parse_nearby(text):
+    """What is connected to the gateway, and what it heard: named devices first, then the closest."""
+    lines = text.splitlines()
+    heard = [{"address": row["address"], "signal": int(row["signal"]), "name": row["name"].strip()}
+             for row in map(HEARD_ROW.search, lines) if row]
+    return {"links": [{"role": row["role"], "address": row["address"]} for row in map(LINK_ROW.search, lines) if row],
+            "heard": sorted(heard, key=lambda device: (not device["name"], -device["signal"]))}
+
+
+def joined(text):
+    """The network `wifi status` says the gateway is on, or None while it is still looking."""
+    found = ON_NETWORK.search(text) if "State: COMPLETED" in text else None
+    return found[1] if found else None
+
+
 def check_new(ssid, password):
     for text in (ssid, password):
         if not (text.isascii() and text.isprintable()):
@@ -96,7 +135,8 @@ class Shell:
     def __init__(self, link):
         self.link = link
 
-    def run(self, command, answer_s=ANSWER_S):
+    def run(self, command, answer_s=ANSWER_S, until=None):
+        """Waits for `until` when the prompt comes back long before the answer does."""
         self.link.reset_input_buffer()
         line = (command + "\r\n").encode("ascii")
         for start in range(0, len(line), CHUNK):
@@ -107,7 +147,9 @@ class Shell:
             piece = self.link.read(4096)
             if piece:
                 data, last = data + piece, time.monotonic()
-            elif PROMPT.encode() in data and time.monotonic() - last >= QUIET_S:
+                if until and until.encode() in data:
+                    break
+            elif not until and PROMPT.encode() in data and time.monotonic() - last >= QUIET_S:
                 break
         return data.decode("utf-8", "replace")
 
@@ -142,6 +184,12 @@ def usb_shell(port=None):
     return None
 
 
+HEARD = (("Phone hotspot", 11, "2.4GHz", -44, "WPA3-SAE-AUTO", "Required"), ("Home Wi-Fi", 44, "5GHz", -52, "WPA2-PSK"),
+         ("Home Wi-Fi", 6, "2.4GHz", -58, "WPA2-PSK"), ("Cafe Guest", 1, "2.4GHz", -71, "OPEN"), ("Office", 36, "5GHz", -77, "WPA2 Enterprise"))
+NEARBY = ("LINK radar AA:BB:CC:00:00:01", "HEARD AA:BB:CC:00:00:02 -48 S2I-Light", "HEARD AA:BB:CC:00:00:03 -66 Pat's headphones",
+          "HEARD AA:BB:CC:00:00:04 -74 ", "HEARD AA:BB:CC:00:00:05 -83 ")
+
+
 class PracticeShell:
     """Answers like the gateway, so practice mode and the tests use the same code as the real thing."""
 
@@ -149,10 +197,18 @@ class PracticeShell:
         self.networks = list(networks)
         self.commands = []
 
-    def run(self, command):
+    def run(self, command, answer_s=None, until=None):
         self.commands.append(command)
         if command == "wifi cred list":
             return "".join(self._line(network) for network in self.networks) + PROMPT
+        if command == "wifi status":
+            return f"State: COMPLETED\r\nSSID: {self.networks[0].ssid}\r\n{PROMPT}"
+        if command == "wifi scan":
+            return "Scan requested\r\n" + "".join(self.scan_row(number, *row) for number, row in enumerate(HEARD, 1)) + SCAN_DONE + "\r\n"
+        if command == "s2i_ble":
+            return "s2i_ble - status|test|live|live_radar|targets_off|targets_on|reconnect|stop|nearby\r\n" + PROMPT
+        if command == "s2i_ble nearby":
+            return "\r\n".join(NEARBY) + "\r\n" + NEARBY_DONE + "\r\n"
         if command.startswith("wifi cred add"):
             self._add(command)
         elif command.startswith("wifi cred delete"):
@@ -169,8 +225,13 @@ class PracticeShell:
             self.networks.append(Network(text("s"), kind, text("p"), int(fields.get("b", 0)), int(fields.get("c", 0)), protection))
 
     @staticmethod
+    def scan_row(number, ssid, channel, band, rssi, security, protection="Disable"):
+        return (f"{number:<4} | {ssid:<32} {len(ssid):<5} | {channel:<4} ({band:<6}) | {rssi:<4} | {security:<20} | "
+                f"00:11:22:33:44:{number:02X} | {protection:<8}\r\n")
+
+    @staticmethod
     def _line(n):
-        secret = f', password: "{n.password}", password_len: {len(n.password)}' if n.kind != "OPEN" else ""
+        secret = f', password: "{n.password}", password_len: {len(n.password)}' if n.kind != "OPEN" and n.kind not in HIDDEN else ""
         band = {2: ", band: 2.4GHz", 5: ", band: 5GHz"}.get(n.band, "")
         channel = f", channel: {n.channel}" if n.channel else ""
         return f'  network ssid: "{n.ssid}", ssid_len: {len(n.ssid)}, type: {n.kind}{secret}{band}{channel}, {n.protection}\r\n'
@@ -185,6 +246,7 @@ class GatewayWifi:
     def __init__(self, open_shell=usb_shell):
         self.open_shell = open_shell
         self.lock = threading.Lock()
+        self.heard = {}
 
     def _with_shell(self, work):
         with self.lock:
@@ -214,17 +276,66 @@ class GatewayWifi:
                     shell.run(f"wifi cred delete {quoted(network.ssid)}")
             for network in networks:
                 shell.run(add_command(network))
-            if self._read(shell) == networks:
+            if self._read(shell) == [replace(n, password="") if n.kind in HIDDEN else n for n in networks]:
                 return
         raise WifiError("The gateway did not keep its networks. Add them again here")
 
     @staticmethod
-    def _shown(networks):
-        return [{"ssid": n.ssid, "open": n.kind == "OPEN", "first": index == 0} for index, n in enumerate(networks)]
+    def _shown(networks, on=None):
+        return [{"ssid": n.ssid, "open": n.kind == "OPEN", "first": index == 0, "connected": n.ssid == on} for index, n in enumerate(networks)]
+
+    @staticmethod
+    def _heard(network):
+        ssid = network["ssid"]
+        blocked = None
+        if network["kind"] not in SECURITY:
+            blocked = "Needs a sign-in the gateway cannot do"
+        elif not (ssid.isascii() and ssid.isprintable()):
+            blocked = "Its name has characters the gateway cannot take"
+        return {"ssid": ssid, "signal": network["signal"], "bands": network["bands"], "open": network["kind"] == "OPEN", "blocked": blocked}
+
+    def _new(self, ssid, password):
+        """Stored the way it was heard, because a WPA3 network turns a WPA2 request away."""
+        heard = self.heard.get(ssid)
+        if heard is None:
+            return Network(ssid, "WPA2-PSK" if password else "OPEN", password)
+        if heard["kind"] not in SECURITY:
+            raise WifiError(f"{ssid} needs a sign-in the gateway cannot do")
+        if heard["kind"] == "OPEN":
+            return Network(ssid, "OPEN")
+        if not password:
+            raise WifiError(f"{ssid} needs its password")
+        return Network(ssid, heard["kind"], password, protection="MFP_REQUIRED" if heard["protection"] == "Required" else "MFP_OPTIONAL")
+
+    def _listen(self, shell):
+        answer = shell.run("wifi scan", SCAN_S, SCAN_DONE)
+        if SCAN_DONE not in answer:
+            raise WifiError("The gateway could not listen just now. It may be joining a network. Try again in a moment")
+        self.heard = {network["ssid"]: network for network in parse_scan(answer)}
+
+    def scan(self):
+        """The Wi-Fi networks the gateway can hear. None when it is not plugged in."""
+        def work(shell):
+            self._listen(shell)
+            return [self._heard(network) for network in self.heard.values()]
+
+        return self._with_shell(work)
+
+    def bluetooth(self):
+        """What is connected to the gateway and what it can hear. None when it is not plugged in."""
+        def work(shell):
+            if "nearby" not in shell.run("s2i_ble"):
+                return {"supported": False, "links": [], "heard": []}
+            answer = shell.run("s2i_ble nearby", NEARBY_S, NEARBY_DONE)
+            if NEARBY_DONE not in answer:
+                raise WifiError("The gateway did not finish listening. Try again")
+            return {"supported": True, **parse_nearby(answer)}
+
+        return self._with_shell(work)
 
     def list(self):
         """None when the gateway is not plugged in."""
-        return self._with_shell(lambda shell: self._shown(self._read(shell)))
+        return self._with_shell(lambda shell: self._shown(self._read(shell), joined(shell.run("wifi status"))))
 
     def add(self, ssid, password):
         """Add a network and make it the one the gateway joins. Saying it again replaces the password."""
@@ -235,7 +346,12 @@ class GatewayWifi:
             others = [n for n in networks if n.ssid != ssid]
             if len(others) >= MAX_NETWORKS:
                 raise WifiError(f"The gateway holds {MAX_NETWORKS} networks. Forget one first")
-            self._write(shell, [Network(ssid, "WPA2-PSK" if password else "OPEN", password), *others])
+            if ssid not in self.heard:
+                try:
+                    self._listen(shell)
+                except WifiError:
+                    pass  # Typed by hand, it can still go in as the common kind.
+            self._write(shell, [self._new(ssid, password), *others])
             shell.run("wifi disconnect")
             return self._shown(self._read(shell))
 

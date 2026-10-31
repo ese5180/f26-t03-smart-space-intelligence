@@ -237,9 +237,19 @@
         <p class="hint" id="update-note"></p>
         <div class="bar" id="update-bar" hidden><i id="update-fill"></i></div>
       </section>
+      <section class="card update-card" id="nearby-panel">
+        <h3>What the gateway can hear</h3>
+        <p class="hint">Asks the gateway over USB, so this works even when it is not on a network. It takes about 10 seconds.</p>
+        <div class="line"><button type="button" class="button" id="nearby-look">Look around</button></div>
+        <div class="nearby" id="nearby-lists" hidden>
+          <div><h4>Wi-Fi</h4><ul class="wifi-list" id="nearby-wifi"></ul></div>
+          <div><h4>Bluetooth</h4><ul class="wifi-list" id="nearby-bluetooth"></ul></div>
+        </div>
+        <p class="hint" id="nearby-note" role="status"></p>
+      </section>
       <section class="card update-card" id="wifi-panel">
         <h3>Gateway Wi-Fi</h3>
-        <p class="hint">Somewhere new? Plug the gateway into this computer by USB and add the network here. The gateway joins only the first network on this list, so choose the one that is here.</p>
+        <p class="hint">Somewhere new? Plug the gateway into this computer by USB and add the network here. The gateway goes for the first network on this list, so choose the one that is here.</p>
         <ul class="wifi-list" id="wifi-list"></ul>
         <form class="wifi-form" id="wifi-form" autocomplete="off">
           <label class="field">Network name <input id="wifi-ssid" maxlength="32" required autocomplete="off"></label>

@@ -172,6 +172,16 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("hotspot-pass", added.text + self.client.get("/api/wifi/sim").text + self.client.get("/api/state").text)
         self.assertIn("wifi.chosen", [e["kind"] for e in self.hub.timeline.list("sim")])
 
+    def test_practice_scans_answer_like_the_gateway(self):
+        wifi = self.client.post("/api/wifi/sim/scan").json()
+        self.assertIn("Home Wi-Fi", [n["ssid"] for n in wifi["networks"]])
+        bluetooth = self.client.post("/api/bluetooth/sim/scan").json()
+        self.assertTrue(bluetooth["plugged_in"] and bluetooth["supported"])
+        self.assertEqual(bluetooth["links"][0]["role"], "radar")
+
+    def test_scanning_a_gateway_that_is_not_there(self):
+        self.assertEqual(self.client.post("/api/bluetooth/nobody/scan").status_code, 404)
+
     def test_wifi_says_why_it_was_refused(self):
         refused = self.client.post("/api/wifi/sim", json={"ssid": "Phone", "password": "short"})
         self.assertEqual(refused.status_code, 409)

@@ -58,6 +58,7 @@ const areaCount = (count) => `${count} ${count === 1 ? 'area' : 'areas'}`;
 
 const ALERT_TEXT = {
   gateway_lost: (a) => `The gateway has been quiet for ${duration(a.silent_ms)}. Check its power and Wi-Fi.`,
+  gateway_flapping: (a) => `The gateway lost its connection ${a.losses} times in a minute. Press RESET on the gateway.`,
   radar_stale: () => 'The radar has gone quiet. Areas say Not sure until it is back.',
   radar_down: () => 'The radar is not connected. Check that its radio board has power.',
   radar_unstable: () => 'The radar keeps reconnecting. Try moving it closer to the gateway.',
@@ -65,7 +66,7 @@ const ALERT_TEXT = {
   frames_dropped: (a) => `${a.drops} radar updates were lost in the last minute.`,
 };
 const ALERT_NAMES = {
-  gateway_lost: 'gateway quiet', radar_stale: 'radar quiet', radar_down: 'radar not connected',
+  gateway_lost: 'gateway quiet', gateway_flapping: 'gateway dropping', radar_stale: 'radar quiet', radar_down: 'radar not connected',
   radar_unstable: 'radar reconnecting', frames_low: 'weak radar signal', frames_dropped: 'lost radar updates',
 };
 const TIMELINE_TEXT = {
