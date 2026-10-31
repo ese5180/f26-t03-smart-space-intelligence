@@ -25,6 +25,7 @@ const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'devices', 'history', 'settings'];
 const TOAST_MS = 3500;
 const PARTLY_SEEN = .95;
+const PASSING_WAVES = .8;
 const SOURCE_NAMES = {live_radar: 'Live', replay: 'Recording', synthetic: 'Practice'};
 const ZONE_WORDS = {occupied: 'Someone here', empty: 'Empty', unknown: 'Not sure'};
 const ZONE_ICONS = {bed: 'bed', seat: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
@@ -95,6 +96,8 @@ const TIMELINE_TEXT = {
   'service.curtain': (d) => ({open: 'Curtains opening', close: 'Curtains closing', stop: 'Curtains stopped', arrived: 'Curtains stopped moving'}[d.action]),
   'notify.sent': (d) => `Message sent by ${d.channel}`,
   'notify.failed': (d) => `Could not send a message by ${d.channel}`,
+  'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
+  'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
   'room.saved': (d) => `Room layout saved with ${areaCount(d.zones)}`,
   'room.restored': (d) => `Went back to an earlier layout with ${areaCount(d.zones)}`,
@@ -129,6 +132,7 @@ let zoneNote = '';
 let hubLostMs = null;
 let toastTimer = null;
 let shownCare = null;
+let heardCue = '';
 
 function current() {
   return hub?.gateways.find((g) => g.id === selected) ?? null;
@@ -273,6 +277,7 @@ function allGood(g) {
 function sentence(g) {
   const healthy = allGood(g);
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
+  if (myDrill()) return drillWords(myDrill());
   if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
   if (g?.care) return {line: g.care.stage === 'alert' ? 'Someone may need help' : 'Is everyone OK?', note: 'See the card below.', tone: g.care.stage === 'alert' ? 'bad' : 'warn'};
   if (!g) {
@@ -307,6 +312,67 @@ function sentence(g) {
   return {line: `${count} people sensed`, ...health};
 }
 
+function myDrill() {
+  return hub?.drill?.gateway === selected ? hub.drill : null;
+}
+
+const times = (count) => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`);
+
+function walkWords(drill) {
+  const seen = drill.areas.filter((area) => area.seen);
+  const next = drill.areas.find((area) => !area.seen);
+  if (drill.running) return {line: `Walk to ${next.name}`, note: `${seen.length} of ${areaCount(drill.areas.length)} seen. Stay there a moment.`, tone: 'wait'};
+  const held = drill.breaks ? `The radar lost track of you ${times(drill.breaks)}.` : 'The radar kept hold of you all the way.';
+  if (!next) return {line: 'Every area was seen', note: held, tone: 'good'};
+  const missed = drill.areas.filter((area) => !area.seen).map((area) => area.name).join(', ');
+  return {line: `${seen.length} of ${areaCount(drill.areas.length)} seen`, note: `Not seen: ${missed}. Room shows what the radar can reach.`, tone: 'warn'};
+}
+
+function waveWords(drill) {
+  const progress = `Try ${drill.try} of ${drill.tries}. ${drill.seen} seen so far.`;
+  if (drill.running) {
+    if (drill.phase === 'wave') return {line: 'Wave now', note: `${progress} Big, fast waves.`, tone: 'wait'};
+    return {line: 'Stand still', note: drill.phase === 'ready' ? 'Face the radar, about 2 metres away. It will chime when it is time to wave.' : progress, tone: 'wait'};
+  }
+  if (!drill.hands) return {line: 'No hand movement arrived', note: 'The radar\'s radio board may need newer software, or nobody was in view.', tone: 'bad'};
+  const asked = drill.seen === drill.tries ? `All ${drill.tries} waves seen` : `${drill.seen} of ${drill.tries} waves seen`;
+  const stray = drill.unasked ? `It also saw ${drill.unasked} when you had not been asked.` : 'It saw none when you had not been asked.';
+  const away = drill.away ? ` Nobody was in view for ${drill.away} of the tries.` : '';
+  return {line: asked, note: `${stray}${away}`, tone: drill.seen / drill.tries >= PASSING_WAVES && !drill.unasked ? 'good' : 'warn'};
+}
+
+function drillWords(drill) {
+  if (drill.stopped === 'lost') return {line: 'The radar went quiet', note: 'Check it is working, then try again.', tone: 'bad'};
+  if (drill.stopped === 'time') return {...walkWords(drill), line: 'Out of time'};
+  return drill.kind === 'walk' ? walkWords(drill) : waveWords(drill);
+}
+
+async function startDrill(kind) {
+  const problem = $('drill-problem');
+  const response = await fetch('/api/drills', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected, kind})});
+  problem.hidden = response.ok;
+  if (!response.ok) {
+    problem.textContent = (await response.json().catch(() => null))?.detail ?? 'That could not start.';
+    return;
+  }
+  location.hash = 'home';
+}
+
+const endDrill = () => fetch('/api/drills', {method: 'DELETE'});
+
+function drillActions(drill) {
+  if (drill.running) return [{label: 'Stop', run: endDrill}];
+  return [{label: 'Done', primary: true, run: endDrill}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}];
+}
+
+function renderDrill(drill) {
+  stage.setLongTrail(drill?.kind === 'walk');
+  $('headline').dataset.go = String(Boolean(drill?.running && drill.phase === 'wave'));
+  const cue = drill?.running ? `${drill.phase}${drill.try}` : '';
+  if (cue !== heardCue && drill?.running && drill.phase === 'wave') chime();
+  heardCue = cue;
+}
+
 const act = (action) => () => fetch('/api/sim/act', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action})});
 
 // The area under the person, since one who has just left another still counts there for a moment.
@@ -327,6 +393,7 @@ function fallbackActions() {
 }
 
 function sayActions(g) {
+  if (myDrill()) return drillActions(myDrill());
   if (selected === REPLAY_TAB && !hub?.replay.running) return [{label: 'Choose a recording', run: openRecordings}];
   if (!g && selected !== REPLAY_TAB) return fallbackActions();
   if (g?.kind === 'gateway' && !g.connected) return fallbackActions();
@@ -337,7 +404,7 @@ function renderSay(g) {
   const say = sentence(g);
   const key = `${say.line}|${say.note ?? ''}|${say.tone}`;
   const now = performance.now();
-  if (key !== said.key && now - said.at >= SAY_HOLD_MS) {
+  if (key !== said.key && (now - said.at >= SAY_HOLD_MS || myDrill())) {
     said = {key, at: now};
     $('headline').textContent = say.line;
     const note = $('note');
@@ -389,10 +456,12 @@ function renderZones(g) {
   }
   zones.forEach((zone, index) => {
     const item = list.children[index];
+    const visit = myDrill()?.areas?.find((area) => area.id === zone.id);
     item.dataset.state = zone.state;
+    item.dataset.visit = visit ? String(visit.seen) : '';
     const [, name, word] = item.firstChild.children;
     name.textContent = zone.name;
-    word.textContent = ZONE_WORDS[zone.state];
+    word.textContent = visit ? (visit.seen ? 'Seen' : 'Not yet') : ZONE_WORDS[zone.state];
   });
 }
 
@@ -784,6 +853,7 @@ function render() {
   renderRecent();
   renderCare(g);
   renderRoomStatus(g);
+  renderDrill(myDrill());
   stage.setDevices(g?.services);
   if (hub) $('room-name').textContent = hub.room_name;
   if (page === 'devices') renderDevices(g);
@@ -980,6 +1050,8 @@ $('tab-events').addEventListener('click', () => showHistoryTab('events'));
 $('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));
 $('tab-activity').addEventListener('click', () => showHistoryTab('activity'));
 $('check-run').addEventListener('click', runChecks);
+$('drill-walk').addEventListener('click', () => startDrill('walk'));
+$('drill-wave').addEventListener('click', () => startDrill('wave'));
 $('event-filter').addEventListener('change', renderEvents);
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());

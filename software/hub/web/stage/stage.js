@@ -26,6 +26,7 @@ const DOWN_EASE_S = .35;
 const WALK_SWING = 1.1;
 const CARE_RING_S = 1.6;
 const TRAIL_DOTS = 18;
+const LONG_TRAIL_DOTS = 240;
 const TRAIL_STEP_M = .26;
 const PULSE_S = 3.2;
 const GLOW_EASE_S = .35;
@@ -96,7 +97,7 @@ function makeFigure(scene, index) {
     opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
   pool.rotation.x = -Math.PI / 2;
   pool.position.y = FLOOR_Y + .002;
-  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(.055, 18), new THREE.MeshBasicMaterial({color: CLOTHES[index % CLOTHES.length], transparent: true, opacity: .55, toneMapped: false}), TRAIL_DOTS);
+  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(.055, 18), new THREE.MeshBasicMaterial({color: CLOTHES[index % CLOTHES.length], transparent: true, opacity: .55, toneMapped: false}), LONG_TRAIL_DOTS);
   dots.frustumCulled = false;
   dots.count = 0;
   scene.add(group, pool, dots);
@@ -118,6 +119,7 @@ export class RoomStage {
     this.zoneKey = '';
     this.zoneViews = new Map();
     this.figures = new Map();
+    this.trailDots = TRAIL_DOTS;
     this.display = new DisplayTracks();
     this.frame = null;
     this.arrived = -Infinity;
@@ -475,17 +477,22 @@ export class RoomStage {
     }
   }
 
+  // While someone walks the room, their whole path stays on the floor.
+  setLongTrail(long) {
+    this.trailDots = long ? LONG_TRAIL_DOTS : TRAIL_DOTS;
+  }
+
   layTrail(figure, view) {
     if (!figure.last || Math.hypot(view.x - figure.last[0], view.y - figure.last[1]) >= TRAIL_STEP_M) {
       figure.last = [view.x, view.y];
       figure.trail.push(figure.last);
-      if (figure.trail.length > TRAIL_DOTS) figure.trail.shift();
+      while (figure.trail.length > this.trailDots) figure.trail.shift();
     }
     const position = new THREE.Vector3();
     const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
     const scale = new THREE.Vector3();
     figure.trail.forEach(([x, y], index) => {
-      const size = .35 + .65 * index / TRAIL_DOTS;
+      const size = .35 + .65 * index / this.trailDots;
       position.set(x, FLOOR_Y + .006, -y);
       scale.setScalar(size);
       figure.dots.setMatrixAt(index, this.matrix.compose(position, rotation, scale));

@@ -24,6 +24,11 @@ MIN_FLOOR_M2 = 1
 MIN_WALL_M = .3
 
 
+class DrillRequest(BaseModel):
+    gateway: str
+    kind: Literal["walk", "wave"]
+
+
 class ReplayRequest(BaseModel):
     recording: str
     speed: float = Field(default=1, gt=0, le=20)
@@ -304,6 +309,20 @@ def create_app(hub):
         reason = hub.start_update(request.gateway, request.image, request.allow_older)
         if reason:
             raise HTTPException(409, reason)
+        return {"accepted": True}
+
+    @app.post("/api/drills", status_code=202)
+    async def start_drill(request: DrillRequest):
+        if request.gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        problem = hub.start_drill(request.gateway, request.kind)
+        if problem:
+            raise HTTPException(409, problem)
+        return {"accepted": True}
+
+    @app.delete("/api/drills", status_code=202)
+    async def end_drill():
+        hub.end_drill()
         return {"accepted": True}
 
     @app.post("/api/care/ack", status_code=202)

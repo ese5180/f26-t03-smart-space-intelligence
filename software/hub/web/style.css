@@ -107,6 +107,7 @@ main[data-page="devices"], main[data-page="history"], main[data-page="settings"]
 .listening .icon { width: 28px; height: 28px; color: var(--clay); }
 .listening i { width: 14px; height: 14px; border-radius: 50%; background: var(--cream); box-shadow: inset 0 0 0 2px var(--clay); }
 .listening i[data-on="true"] { background: var(--clay); }
+#headline[data-go="true"] { color: var(--clay-deep); }
 .say-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); pointer-events: auto; }
 .say-actions:empty { display: none; }
 
@@ -160,6 +161,8 @@ main[data-page="areas"] .care, main[data-page="room"] .care { display: none; }
 .areas span { color: var(--walnut-soft); font-size: 16px; white-space: nowrap; }
 .areas li[data-state="occupied"] .token { background: var(--clay); color: var(--cream); box-shadow: none; }
 .areas li[data-state="occupied"] span { color: var(--clay-deep); font-weight: 700; }
+.areas li[data-visit="true"] .token { background: var(--sage-deep); color: var(--cream); box-shadow: none; }
+.areas li[data-visit="true"] span { color: var(--sage-deep); font-weight: 700; }
 .areas li[data-state="unknown"] .token { background: none; color: var(--walnut-soft); box-shadow: none; outline: 2px dashed var(--honey-deep); outline-offset: -2px; }
 .status-line { font-weight: 700; margin-bottom: var(--space-2); }
 .status-line span { display: block; font-weight: 400; font-size: 16px; color: var(--walnut-soft); }
@@ -273,6 +276,9 @@ input:hover, select:hover { border-color: var(--honey-deep); }
 .later-list .token { background: none; box-shadow: none; outline: 2px dashed var(--honey-deep); outline-offset: -2px; color: var(--walnut-soft); }
 
 .head-button { margin-left: auto; }
+.card.rehearse { margin: 0 var(--space-6) var(--space-3); flex-flow: row wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); }
+.rehearse > div:first-child { flex: 1 1 340px; }
+.rehearse .warn { flex-basis: 100%; }
 .checks { margin: 0 var(--space-6) var(--space-3); display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-1) var(--space-5); padding: var(--space-3) var(--space-5); border-radius: 20px; background: var(--cream); }
 .checks li { display: grid; grid-template-columns: 24px 1fr; column-gap: var(--space-2); align-items: start; }
 .checks .icon { width: 22px; height: 22px; stroke-width: 3; color: var(--sage-deep); }

@@ -1,0 +1,129 @@
+"""Two short exercises with a real person, because a green status light cannot prove the sensing works.
+
+Walk: someone visits every area, and each is ticked once the radar has put them there.
+Wave: the Hub asks for waves at set times, so the answer is a score and not an impression.
+Results keep every time, so a wave run doubles as labelled data for tuning the detector."""
+from .zones import contains
+
+VISIT_MS = 1000           # this long inside an area is a visit, not a track drifting through
+WALK_LIMIT_MS = 300_000
+READY_MS = 5000
+WAVE_MS, STILL_MS = 5000, 5000
+PERIOD_MS = WAVE_MS + STILL_MS
+LATE_MS = 1500            # the detector answers after the wave has started to end
+TRIES = 6
+ASKED, LOST, TIME_UP = "asked", "lost", "time"
+
+
+class Walk:
+    kind = "walk"
+
+    def __init__(self, zones, t_ms):
+        self.zones = list(zones)
+        self.started_ms = t_ms
+        self.inside = {}
+        self.seen = {}
+        self.tracks = set()
+        self.stopped = None
+        self.running = True
+        self.last_ms = t_ms
+
+    def frame(self, targets, motion, t_ms):
+        self.last_ms = t_ms
+        self.tracks.update(t["id"] for t in targets)
+        for zone in self.zones:
+            if not any(contains(zone, t["x_mm"] / 1000, t["y_mm"] / 1000) for t in targets):
+                self.inside.pop(zone["id"], None)
+            elif t_ms - self.inside.setdefault(zone["id"], t_ms) >= VISIT_MS:
+                self.seen.setdefault(zone["id"], t_ms)
+        if len(self.seen) == len(self.zones):
+            self.running = False
+
+    def tick(self, t_ms):
+        if t_ms - self.started_ms >= WALK_LIMIT_MS:
+            self.stop(t_ms, TIME_UP)
+
+    def wave(self, t_ms):
+        pass
+
+    def stop(self, t_ms, reason):
+        self.last_ms = t_ms
+        self.stopped = reason
+        self.running = False
+
+    def snapshot(self):
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "breaks": max(0, len(self.tracks) - 1),
+                "areas": [{"id": z["id"], "name": z["name"], "seen": z["id"] in self.seen} for z in self.zones]}
+
+    def result(self):
+        missed = [z["name"] for z in self.zones if z["id"] not in self.seen]
+        return {"seen": len(self.seen), "areas": len(self.zones), "missed": missed, "breaks": max(0, len(self.tracks) - 1),
+                "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped}
+
+
+class WaveTrial:
+    kind = "wave"
+
+    def __init__(self, t_ms):
+        self.started_ms = t_ms
+        self.scored = set()
+        self.seen_ms = []
+        self.unasked_ms = []
+        self.someone = set()
+        self.hands = False
+        self.stopped = None
+        self.running = True
+        self.reached = ("ready", 0)
+
+    def phase(self, t_ms):
+        since = t_ms - self.started_ms - READY_MS
+        if since < 0:
+            return "ready", 0
+        number = since // PERIOD_MS
+        return ("wave" if since % PERIOD_MS < WAVE_MS else "still"), number
+
+    def _advance(self, t_ms):
+        self.reached = self.phase(t_ms)
+        if self.reached[1] >= TRIES:
+            self.reached = "still", TRIES - 1
+            self.running = False
+
+    def frame(self, targets, motion, t_ms):
+        self._advance(t_ms)
+        kind, number = self.reached
+        if kind == "wave" and targets:
+            self.someone.add(number)
+        self.hands = self.hands or motion is not None
+
+    def tick(self, t_ms):
+        self._advance(t_ms)
+
+    def wave(self, t_ms):
+        kind, number = self.phase(t_ms)
+        since = (t_ms - self.started_ms - READY_MS) % PERIOD_MS
+        if kind == "wave" or (kind == "still" and since < WAVE_MS + LATE_MS):
+            if number not in self.scored:
+                self.scored.add(number)
+                self.seen_ms.append(t_ms)
+        else:
+            self.unasked_ms.append(t_ms)
+
+    def stop(self, t_ms, reason):
+        self.reached = self.phase(t_ms)
+        self.stopped = reason
+        self.running = False
+
+    def _asked(self):
+        kind, number = self.reached
+        return 0 if kind == "ready" else min(number + 1, TRIES)
+
+    def snapshot(self):
+        kind, number = self.reached
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": kind, "try": min(number + 1, TRIES), "tries": TRIES,
+                "seen": len(self.scored), "unasked": len(self.unasked_ms), "away": self._asked() - len(self.someone), "hands": self.hands}
+
+    def result(self):
+        asked = self._asked()
+        return {"seen": len(self.scored), "tries": asked, "unasked": len(self.unasked_ms), "away": asked - len(self.someone), "hands": self.hands,
+                "asks_ms": [self.started_ms + READY_MS + n * PERIOD_MS for n in range(asked)], "seen_ms": self.seen_ms, "unasked_ms": self.unasked_ms,
+                "wave_ms": WAVE_MS, "stopped": self.stopped}

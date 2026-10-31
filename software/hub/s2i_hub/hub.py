@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import time
 
-from . import notify, ota, protocol
+from . import drills, notify, ota, protocol
 from .insights import Insights
 from .rooms import Rooms
 from .settings import Settings
@@ -56,6 +56,8 @@ class Hub:
         self.updater = ota.Updater()
         self.insights = Insights(config.data_dir / "insights")
         self.sending = set()
+        self.drill = None
+        self.drill_gateway = None
 
     # Sources call these. t_ms is the recorded time during replay.
 
@@ -73,6 +75,8 @@ class Hub:
         self._notes(state, state.packet(packet, now), now)
         if state.kind == "gateway" and packet.get("kind") == protocol.TARGETS and state.frame:
             self.insights.frame(state.frame["targets"], now)
+        if packet.get("kind") == protocol.TARGETS and state.frame and gateway_id == self.drill_gateway:
+            self._drill_frame(state, packet, now)
         if packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
                            **state.frame, "bursts": state.waves.strong})
@@ -95,6 +99,8 @@ class Hub:
                 self.insights.event(kind, now)
             if kind == "care.alert":
                 self._send_alert(state, detail)
+            if kind == "gesture.wave" and self.drill and self.drill.running and state.id == self.drill_gateway:
+                self.drill.wave(now)
 
     def _send_alert(self, state, detail):
         """Replays never call anyone. Practice says so in the message, so nobody runs to an empty room."""
@@ -143,6 +149,7 @@ class Hub:
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
                 "update": self.updater.state, "guest": self.settings["guest"],
+                "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "simulate": self.fake is not None}
 
     def devices(self):
@@ -234,6 +241,71 @@ class Hub:
         else:
             person.get_up()
 
+    def start_drill(self, gateway_id, kind):
+        """Returns why it cannot start, or None once it has."""
+        state = self.states[gateway_id]
+        now = wall_ms()
+        if self.drill and self.drill.running:
+            return "A rehearsal is already running"
+        if state.kind == "replay":
+            return "A rehearsal needs the live room"
+        if self.settings["privacy"]["paused"]:
+            return "Sensing is paused. Turn it back on in Settings"
+        if not state.connected or not state.fps(now):
+            return "The radar is not reporting yet"
+        zones = self.rooms.current()["zones"]
+        if kind == "walk" and not zones:
+            return "Add an area first"
+        self.drill = drills.Walk(zones, now) if kind == "walk" else drills.WaveTrial(now)
+        self.drill_gateway = gateway_id
+        if state.kind == "simulator" and kind == "walk":
+            self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
+        self._publish({"type": "state", **self.snapshot()})
+        return None
+
+    def end_drill(self):
+        """The first press stops it and leaves the result up. The next one clears it."""
+        if self.drill and self.drill.running:
+            self.drill.stop(wall_ms(), drills.ASKED)
+            self._drill_finished()
+        else:
+            self.drill = self.drill_gateway = None
+        self._publish({"type": "state", **self.snapshot()})
+
+    def _drill_frame(self, state, packet, now):
+        drill = self.drill
+        if not drill or not drill.running:
+            return
+        before = drill.snapshot()
+        drill.frame(state.frame["targets"], packet.get("motion"), now)
+        self._drill_moved(state, before)
+
+    def review_drill(self, now):
+        drill = self.drill
+        if not drill or not drill.running:
+            return
+        state = self.states[self.drill_gateway]
+        before = drill.snapshot()
+        if not state.connected or not state.fps(now):
+            drill.stop(now, drills.LOST)
+        else:
+            drill.tick(now)
+        self._drill_moved(state, before)
+
+    def _drill_moved(self, state, before):
+        """Someone is following along from across the room, so a change cannot wait for the next tick."""
+        if not self.drill.running:
+            self._drill_finished()
+        after = self.drill.snapshot()
+        if state.kind == "simulator" and self.drill.running and after.get("phase") == "wave" != before.get("phase"):
+            self.fake.person.wave()
+        if after != before:
+            self._publish({"type": "state", **self.snapshot()})
+
+    def _drill_finished(self):
+        state = self.states[self.drill_gateway]
+        self._notes(state, [(f"drill.{self.drill.kind}", self.drill.result())], wall_ms())
+
     def _apply_layout(self, before, layout, kind):
         """The same layout again changes nothing, so the areas keep what they have observed."""
         zones = layout["zones"]
@@ -291,6 +363,7 @@ class Hub:
             await asyncio.sleep(TICK_S)
             now = wall_ms()
             ticks += 1
+            self.review_drill(now)
             for state in list(self.states.values()):
                 if state.kind != "replay":
                     self._notes(state, state.tick(now), now)

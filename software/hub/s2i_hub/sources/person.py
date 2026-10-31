@@ -6,6 +6,7 @@ import math
 PATH_PERIOD_S = 28
 WALK_M_S = 1.1
 SETTLE_S = 1.5           # stand still before and after a wave
+VISIT_S = 1.5
 FRAME_S = .1
 FALL_S = 1
 TRACK_ID = 1
@@ -51,6 +52,18 @@ class Person:
         if at:
             self._go(*at)
         self.steps += [("still", self.clock_s + 0, SETTLE_S), ("wave", 0), ("still", 0, SETTLE_S), ("return",)]
+
+    def visit(self, places):
+        """Go round these in the order that means the least walking."""
+        self.down = False
+        self.steps.clear()
+        here, left = (self.x, self.y), list(places)
+        while left:
+            here = min(left, key=lambda place: math.dist(here, place))
+            left.remove(here)
+            self._go(*here)
+            self.steps.append(("still", 0, VISIT_S))
+        self.steps.append(("return",))
 
     def fall(self, at=None):
         self.steps.clear()

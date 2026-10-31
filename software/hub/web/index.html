@@ -206,6 +206,17 @@
       </header>
       <ul class="checks" id="checks" hidden></ul>
       <ul class="notices" id="alerts" aria-label="Things to check" aria-live="polite" hidden></ul>
+      <section class="card rehearse">
+        <div>
+          <h3>Try it with a person</h3>
+          <p class="hint">Green lights show the devices are talking. These show the radar really sees someone in this room. Each takes about a minute.</p>
+        </div>
+        <div class="line">
+          <button type="button" class="button" id="drill-walk">Walk the room</button>
+          <button type="button" class="button" id="drill-wave">Try waving</button>
+        </div>
+        <p class="hint warn" id="drill-problem" role="status" hidden></p>
+      </section>
       <ol class="beads" id="beads"></ol>
       <div class="device-grid">
         <section class="detail" id="device-detail"></section>
