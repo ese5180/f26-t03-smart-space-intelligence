@@ -45,10 +45,14 @@ class WaveTests(unittest.TestCase):
 
     def test_a_second_wave_waits_for_the_cooldown(self):
         detector = WaveDetector()
-        first = run(detector, "..++..--..++..--....")
+        first = run(detector, "..++..--..++..--.....")
         self.assertEqual(len(first), 1)
-        self.assertEqual(run(detector, "++..--..++..--", start_ms=first[0] + 200), [])
-        self.assertEqual(len(run(detector, "++..--..++..--", start_ms=first[0] + COOLDOWN_MS + 100)), 1)
+        run(detector, "." * 12, start_ms=first[0] + 100)
+        self.assertEqual(run(detector, "++..--..++..--", start_ms=first[0] + 1400), [])
+        self.assertEqual(len(run(detector, "." * 10 + "++..--..++..--", start_ms=first[0] + COOLDOWN_MS + 100)), 1)
+
+    def test_one_long_wave_is_one_event(self):
+        self.assertEqual(len(run(WaveDetector(), "..++..--..++..--" * 6)), 1)
 
     def test_changing_track_starts_over(self):
         detector = WaveDetector()

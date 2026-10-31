@@ -1,5 +1,6 @@
 // Plan geometry shared by the designer and the 3D room. Points are [x, y] in metres on the floor.
 const RAY_STEP_DEG = 1;
+const TRACKED_HALF_WIDTH_M = 3.5;   // boundaryBox in the radar configuration: no track exists further to the side
 
 export function signedArea(outline) {
   let area = 0;
@@ -54,7 +55,8 @@ export function radarView(outline, radar) {
     const angle = start + i / steps * radar.fov * Math.PI / 180;
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
-    let reach = radar.range;
+    const off = (i / steps - .5) * radar.fov * Math.PI / 180;
+    let reach = Math.min(radar.range, TRACKED_HALF_WIDTH_M / Math.max(Math.abs(Math.sin(off)), 1e-3));
     outline.forEach((corner, index) => {
       reach = Math.min(reach, rayHit(ox, oy, dx, dy, corner, outline[(index + 1) % outline.length]));
     });

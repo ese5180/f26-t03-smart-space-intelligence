@@ -112,7 +112,7 @@ class Person:
             if done >= FALL_S:
                 self.steps.pop(0)
                 self.down = True
-            return target_at(self.x, self.y, 0, 1.4 * (1 - done)), quiet_motion(-2.4 if done < .6 else 0)
+            return target_at(self.x, self.y, 0, 1.8 * (1 - done)), quiet_motion(-2.4 if done < .6 else 0)
         # Back to where the loop has reached by the time this person gets there.
         self.loop_s += FRAME_S
         arrived, vx, vy = self._walk_to(*loop_point(self.loop_s))

@@ -1,6 +1,6 @@
 // Draw the room's shape on the floor plan: walls, doors, windows, furniture and where the radar stands.
 import {ITEMS} from './catalog.js';
-import {nearestOnWall, signedArea, wallsCross} from './geometry.js';
+import {inside, nearestOnWall, signedArea, wallsCross} from './geometry.js';
 
 const SNAP_M = .05;
 const ALIGN_M = .12;       // a dragged corner lines up with its neighbours within this
@@ -56,10 +56,9 @@ export class RoomEditor {
     return this.shape.outline.map((a, index) => [a, this.shape.outline[(index + 1) % this.shape.outline.length]]);
   }
 
-  // saved is what the Hub holds; draft is what to edit, which differs when starting from the sample room.
-  load(saved, draft = saved) {
-    this.saved = JSON.stringify(saved);
-    this.shape = copy(draft);
+  load(shape) {
+    this.saved = JSON.stringify(shape);
+    this.shape = copy(shape);
     this.selected = null;
     this.past = [];
     this.future = [];
@@ -110,6 +109,7 @@ export class RoomEditor {
     this.remember();
     this.shape.outline = copy(outline);
     this.shape.openings = [];
+    this.shape.items = this.shape.items.filter((item) => inside([item.x, item.y], outline));
     Object.assign(this.shape.radar, radarAt);
     this.selected = null;
     this.settled();
@@ -492,5 +492,9 @@ export class RoomEditor {
     ctx.fillStyle = CLAY;
     ctx.fill();
     this.label(ctx, 'Radar', cx, cy + 28, CLAY, CREAM);
+    const {x, y, heading, range} = this.shape.radar;
+    const look = (heading + 90) * Math.PI / 180;
+    const [sx, sy] = room.project(x + Math.cos(look) * range * .45, y + Math.sin(look) * range * .45);
+    this.label(ctx, 'The radar sees this', sx, sy, 'rgba(255, 246, 228, .9)', INK);
   }
 }

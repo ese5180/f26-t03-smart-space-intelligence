@@ -16,6 +16,9 @@
 <svg class="icons" aria-hidden="true">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5V19a2 2 0 0 1-2 2h-3.5v-6h-5v6H6a2 2 0 0 1-2-2v-7.5Z"/></symbol>
   <symbol id="i-areas" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 13.5H11v7M14.5 3.5V10h6"/></symbol>
+  <symbol id="i-room" viewBox="0 0 24 24"><path d="M3.500 20.500V9.500h7v-6h10v17H3.500Z"/><path d="M14 20.500v-5h3.500v5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.500" cy="7" r="2.500"/><circle cx="8.500" cy="17" r="2.500"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12V6.500a1.500 1.500 0 0 1 3 0V11m0-.5V5a1.500 1.500 0 0 1 3 0v6m0-4.500a1.500 1.500 0 0 1 3 0V13c0 4.500-2.500 7.500-6 7.500-2.800 0-4.300-1.200-5.500-3.500L4 13.500c-.8-1.500 1.300-2.800 2.300-1.500L8 14"/></symbol>
   <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 16a5.7 5.7 0 0 1 0-8M16 8a5.7 5.7 0 0 1 0 8M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3L3.5 8.2"/><path d="M3.5 4v4.2h4.2M12 7.5V12l3 2"/></symbol>
   <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 19V6M3 15h18v4M21 15v-2.5a3 3 0 0 0-3-3h-7V15"/><circle cx="7" cy="11" r="1.7"/></symbol>
@@ -40,14 +43,16 @@
   <a class="mark" href="#home" aria-label="S²I home"><img src="icon.svg" alt="" width="48" height="48"></a>
   <a href="#home" data-page="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>Home</a>
   <a href="#areas" data-page="areas"><svg class="icon" aria-hidden="true"><use href="#i-areas"/></svg>Areas</a>
+  <a href="#room" data-page="room"><svg class="icon" aria-hidden="true"><use href="#i-room"/></svg>Room</a>
   <a href="#devices" data-page="devices"><svg class="icon" aria-hidden="true"><use href="#i-radar"/></svg>Devices</a>
   <a href="#history" data-page="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</a>
+  <a href="#settings" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
   <p class="rail-foot">T03 Velo</p>
 </nav>
 
 <div class="app">
   <header class="topline">
-    <p class="room-name">Demo room</p>
+    <p class="room-name" id="room-name">Demo room</p>
     <nav class="sources" id="sources" aria-label="Data source" hidden></nav>
     <time class="clock" id="clock"></time>
     <p class="source-plate" id="source-label" data-source="none">Not connected</p>
@@ -73,6 +78,15 @@
       </div>
       <p class="stage-note" id="stage-note">Drag to turn the room. It is a model; the figures show where the radar senses someone. No cameras.</p>
       <aside class="update" id="update" aria-label="Gateway update" aria-live="polite" hidden></aside>
+      <aside class="care" id="care" role="alert" hidden>
+        <h2 id="care-title"></h2>
+        <p id="care-note"></p>
+        <div class="care-actions">
+          <button type="button" class="button primary" id="care-ok">They are OK</button>
+        </div>
+        <p class="care-small">A prompt to go and look. S²I is not a medical device and cannot notice every fall.</p>
+      </aside>
+      <p class="toast" id="toast" role="status" hidden></p>
     </section>
 
     <aside class="side" id="side-home" aria-label="What is happening">
@@ -103,6 +117,7 @@
           <label class="field">What is here?
             <select id="zone-kind">
               <option value="bed">Bed</option>
+              <option value="seat">Chair or sofa</option>
               <option value="bathroom">Bathroom</option>
               <option value="door">Door</option>
               <option value="path">Walkway</option>
@@ -121,6 +136,7 @@
           </details>
           <button type="button" class="button quiet" id="zone-remove">Remove this area</button>
         </fieldset>
+        <p class="hint warn" id="zone-view" hidden></p>
         <button type="submit" class="button primary" id="zone-save">Save</button>
         <p class="hint" id="zone-status" role="status"></p>
         <button type="button" class="button quiet" id="zone-discard" hidden>Undo my changes</button>
@@ -133,6 +149,44 @@
           </div>
         </details>
       </form>
+    </aside>
+
+    <aside class="side" id="side-room" aria-label="Room designer" hidden>
+      <section>
+        <h2>Your room <span class="more" id="room-size"></span></h2>
+        <p class="hint">Drag a wall or a corner to change the shape. Or start from one of these.</p>
+        <div class="chips" id="room-shapes"></div>
+      </section>
+      <section id="room-selected"></section>
+      <section>
+        <h2>Add</h2>
+        <div class="line">
+          <select id="room-item" aria-label="What to add"></select>
+          <button type="button" class="button" id="room-add-item">Add</button>
+        </div>
+        <div class="line">
+          <button type="button" class="button" id="room-add-door">Door</button>
+          <button type="button" class="button" id="room-add-window">Window</button>
+        </div>
+      </section>
+      <section>
+        <h2>Radar</h2>
+        <p class="hint" id="room-coverage"></p>
+        <ul class="warnings" id="room-areas"></ul>
+        <div class="edges">
+          <label class="field">Reach, m <input id="radar-range" type="number" step="0.1" min="1" max="20"></label>
+          <label class="field">Width, ° <input id="radar-fov" type="number" step="5" min="10" max="180"></label>
+          <label class="field">Height, m <input id="radar-height" type="number" step="0.05" min="0" max="4"></label>
+        </div>
+      </section>
+      <div class="line">
+        <button type="button" class="button" id="room-undo">Undo</button>
+        <button type="button" class="button" id="room-redo">Redo</button>
+      </div>
+      <button type="button" class="button primary" id="room-save">Save this room</button>
+      <p class="hint" id="room-status" role="status"></p>
+      <button type="button" class="button quiet" id="room-discard" hidden>Undo my changes</button>
+      <button type="button" class="button quiet" id="room-sample" hidden>Go back to the sample room</button>
     </aside>
 
     <section class="page" id="page-devices" aria-label="Devices" hidden>
@@ -203,6 +257,61 @@
           <p class="empty" id="recordings-empty" hidden>No recordings yet. One starts by itself when the gateway connects.</p>
         </div>
       </section>
+    </section>
+    <section class="page" id="page-settings" aria-label="Settings" hidden>
+      <header class="page-head">
+        <h2>Settings</h2>
+        <p class="page-sum" id="set-status" role="status"></p>
+      </header>
+      <div class="settings">
+        <section class="card">
+          <h3>This room</h3>
+          <label class="field">Name <input id="set-room-name" maxlength="40"></label>
+        </section>
+        <section class="card">
+          <h3>Night path</h3>
+          <p class="hint">When someone leaves the bed at night, soft lights show the way.</p>
+          <label class="switch"><input type="checkbox" id="set-path-on"> Turn on</label>
+          <div class="edges">
+            <label class="field">From <input id="set-path-from" placeholder="22:00"></label>
+            <label class="field">Until <input id="set-path-to" placeholder="07:00"></label>
+            <label class="field">Brightness, % <input id="set-path-bright" type="number" min="1" max="100"></label>
+            <label class="field">Stay on, seconds <input id="set-path-hold" type="number" min="5" max="3600"></label>
+          </div>
+        </section>
+        <section class="card">
+          <h3>Wave for the curtains</h3>
+          <p class="hint">Stand still, then wave your hand toward and away from the radar.</p>
+          <label class="switch"><input type="checkbox" id="set-wave-on"> Turn on</label>
+          <label class="switch"><input type="checkbox" id="set-wave-anywhere"> Work anywhere in the room, not only by the window</label>
+        </section>
+        <section class="card">
+          <h3>Someone may need help</h3>
+          <p class="hint">If someone stops suddenly and stays down, or stays still for a long time away from a bed or chair, S²I asks first and then tells staff. It cannot notice every fall and is not a medical device.</p>
+          <label class="switch"><input type="checkbox" id="set-care-on"> Turn on</label>
+          <div class="edges">
+            <label class="field">Ask after, min <input id="set-care-check" type="number" min="0.5" step="0.5"></label>
+            <label class="field">Tell staff after, min <input id="set-care-alert" type="number" min="1" step="0.5"></label>
+            <label class="field">After a sudden stop, ask at, s <input id="set-care-fast-check" type="number" min="5"></label>
+            <label class="field">Then tell staff at, s <input id="set-care-fast-alert" type="number" min="5"></label>
+          </div>
+        </section>
+        <section class="card">
+          <h3>Messages</h3>
+          <p class="hint">Where to send a message when someone may need help. It says which room and nothing else. Nothing leaves this computer until an address is set here.</p>
+          <label class="field">ntfy address <input id="set-ntfy" placeholder="https://ntfy.sh/your-long-private-topic"></label>
+          <label class="field">Webhook address <input id="set-webhook" placeholder="https://"></label>
+          <label class="switch"><input type="checkbox" id="set-practice"> Also send practice alerts, marked Practice</label>
+          <button type="button" class="button" id="set-test">Send a test message</button>
+        </section>
+        <section class="card">
+          <h3>Privacy</h3>
+          <p class="hint">Sensing uses radar, not cameras. Room positions stay on this computer.</p>
+          <label class="switch"><input type="checkbox" id="set-paused"> Pause sensing</label>
+          <label class="switch"><input type="checkbox" id="set-record"> Keep recordings</label>
+          <label class="field">Delete recordings after, days (0 keeps them) <input id="set-keep" type="number" min="0"></label>
+        </section>
+      </div>
     </section>
   </main>
 </div>

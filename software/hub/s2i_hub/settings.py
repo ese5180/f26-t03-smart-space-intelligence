@@ -7,7 +7,7 @@ DEFAULTS = {
     "room_name": "Demo room",
     "night_path": {"enabled": True, "from": "22:00", "to": "07:00", "brightness": 20, "hold_s": 60},
     "curtain_wave": {"enabled": True, "anywhere": False},
-    "care": {"enabled": True, "check_s": 120, "alert_s": 300, "abrupt_check_s": 20, "abrupt_alert_s": 60},
+    "care": {"enabled": True, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 20, "abrupt_alert_s": 60},
     "notify": {"ntfy_url": "", "webhook_url": "", "practice": True},
     "privacy": {"paused": False, "record": True, "keep_days": 0},
 }

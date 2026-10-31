@@ -1,0 +1,97 @@
+// Settings save as soon as they change, so there is no Save button to forget.
+const API = '/api/settings';
+const $ = (id) => document.getElementById(id);
+
+const FIELDS = [
+  ['set-room-name', 'room_name', 'text'],
+  ['set-path-on', 'night_path.enabled', 'check'],
+  ['set-path-from', 'night_path.from', 'text'],
+  ['set-path-to', 'night_path.to', 'text'],
+  ['set-path-bright', 'night_path.brightness', 'number'],
+  ['set-path-hold', 'night_path.hold_s', 'number'],
+  ['set-wave-on', 'curtain_wave.enabled', 'check'],
+  ['set-wave-anywhere', 'curtain_wave.anywhere', 'check'],
+  ['set-care-on', 'care.enabled', 'check'],
+  ['set-care-check', 'care.check_s', 'minutes'],
+  ['set-care-alert', 'care.alert_s', 'minutes'],
+  ['set-care-fast-check', 'care.abrupt_check_s', 'number'],
+  ['set-care-fast-alert', 'care.abrupt_alert_s', 'number'],
+  ['set-ntfy', 'notify.ntfy_url', 'text'],
+  ['set-webhook', 'notify.webhook_url', 'text'],
+  ['set-practice', 'notify.practice', 'check'],
+  ['set-paused', 'privacy.paused', 'check'],
+  ['set-record', 'privacy.record', 'check'],
+  ['set-keep', 'privacy.keep_days', 'number'],
+];
+
+const read = (values, path) => path.split('.').reduce((value, key) => value[key], values);
+
+function patch(path, value) {
+  const keys = path.split('.');
+  return keys.reverse().reduce((inner, key) => ({[key]: inner}), value);
+}
+
+function show(field, type, value) {
+  if (type === 'check') field.checked = value;
+  else field.value = type === 'minutes' ? value / 60 : value;
+}
+
+function take(field, type) {
+  if (type === 'check') return field.checked;
+  if (type === 'minutes') return Math.round(Number(field.value) * 60);
+  return type === 'number' ? Number(field.value) : field.value.trim();
+}
+
+export class SettingsPage {
+  constructor(onChange) {
+    this.onChange = onChange;
+    for (const [id, path, type] of FIELDS) $(id).addEventListener('change', (event) => this.change(event.target, path, type));
+    $('set-test').addEventListener('click', () => this.test());
+  }
+
+  async open() {
+    this.values = await (await fetch(API)).json();
+    this.fill();
+    this.say('');
+  }
+
+  fill() {
+    for (const [id, path, type] of FIELDS) show($(id), type, read(this.values, path));
+    $('set-test').disabled = !(this.values.notify.ntfy_url || this.values.notify.webhook_url);
+  }
+
+  say(text, bad = false) {
+    const status = $('set-status');
+    status.textContent = text;
+    status.dataset.tone = bad ? 'bad' : '';
+  }
+
+  async change(field, path, type) {
+    try {
+      const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, take(field, type)))});
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        this.fill();
+        this.say(this.reason(body?.detail), true);
+        return;
+      }
+      this.values = body;
+      this.fill();
+      this.say('Saved.');
+      this.onChange(body);
+    } catch {
+      this.say('S²I Hub is not responding. Try again in a moment.', true);
+    }
+  }
+
+  reason(detail) {
+    const message = Array.isArray(detail) ? detail[0].msg.replace(/^Value error, /, '') : '';
+    if (message.includes('pattern')) return 'That does not look right. Times are like 22:00, and addresses start with https://.';
+    return message || 'That could not be saved.';
+  }
+
+  async test() {
+    await fetch('/api/notify/test', {method: 'POST'});
+    this.say('Test message sent. Check History for the result.');
+  }
+}

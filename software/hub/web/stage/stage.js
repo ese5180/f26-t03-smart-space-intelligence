@@ -9,7 +9,7 @@ import {FLOOR_Y, outline, ribbon} from './lines.js';
 import {buildShell} from './shell.js';
 import {DisplayTracks} from './smooth.js';
 
-const INK = {honey: 0xeec88a, cream: 0xfff6e4, clay: 0xc65d35, glow: 0xff8a3c};
+const INK = {honey: 0xeec88a, cream: 0xfff6e4, clay: 0xc65d35, glow: 0xff8a3c, field: 0xfff2a8};
 const CLOTHES = [0xc65d35, 0x5f8a58, 0xe0a22c, 0x6fa5b0];
 const WOOD = 0xefd4a4;
 const HAIR = 0x7d4c30;
@@ -38,7 +38,7 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Offsets from the middle of an 8 by 6 m room; larger rooms stretch them.
 const VIEWS = {
-  model: {position: [6.5, 11, 13.5], target: [0, 0, 0]},
+  model: {position: [6.5, 12.1, 13.5], target: [-.3, 1.1, 0]},
   plan: {position: [0, 17.5, .001], target: [0, 0, 0]},
 };
 const ZONE_WORD = {occupied: 'someone here', empty: 'empty', unknown: 'not sure'};
@@ -171,6 +171,7 @@ export class RoomStage {
     fill.position.set(7, 5, 6);
     scene.add(key, key.target, fill);
 
+    this.sampleOutline = SAMPLE_OUTLINE;
     this.outline = SAMPLE_OUTLINE;
     this.radar = SAMPLE_RADAR;
     this.fit = {center: [0, 3], scale: 1};
@@ -206,7 +207,7 @@ export class RoomStage {
     const view = radarView(this.outline, this.radar);
     const geometry = new THREE.ShapeGeometry(new THREE.Shape(view.map(([x, y]) => new THREE.Vector2(x, y))));
     geometry.rotateX(-Math.PI / 2);
-    const fan = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color: INK.cream, transparent: true, opacity: this.fieldOpacity ?? .1, depthWrite: false, toneMapped: false,
+    const fan = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color: this.fieldOpacity > .1 ? INK.field : INK.cream, transparent: true, opacity: this.fieldOpacity ?? .1, depthWrite: false, toneMapped: false,
       stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp}));
     fan.position.y = .012;
     fan.renderOrder = 1;
@@ -245,9 +246,11 @@ export class RoomStage {
     this.buildField();
   }
 
-  setFieldStrength(opacity) {
-    this.fieldOpacity = opacity;
-    this.fan.material.opacity = opacity;
+  // Quiet on the live room, plain to see while designing.
+  setFieldStrength(strong) {
+    this.fieldOpacity = strong ? .34 : .1;
+    this.fan.material.opacity = this.fieldOpacity;
+    this.fan.material.color.setHex(strong ? INK.field : INK.cream);
   }
 
   resize() {
@@ -276,7 +279,8 @@ export class RoomStage {
     const [x, y] = this.fit.center;
     const middle = new THREE.Vector3(x, 0, -y);
     const stretch = this.fit.scale * Math.max(1, FIT_ASPECT[name] / this.camera.aspect);
-    return {position: new THREE.Vector3(...VIEWS[name].position).multiplyScalar(stretch).add(middle), target: middle.clone()};
+    return {position: new THREE.Vector3(...VIEWS[name].position).multiplyScalar(stretch).add(middle),
+      target: new THREE.Vector3(...VIEWS[name].target).multiplyScalar(stretch).add(middle)};
   }
 
   setView(name, ms = FLIGHT_MS) {

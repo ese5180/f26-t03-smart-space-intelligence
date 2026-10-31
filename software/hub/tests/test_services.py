@@ -53,6 +53,9 @@ class CareTests(unittest.TestCase):
         self.assertEqual(kinds(notes), ["care.check", "care.alert"])
         self.assertFalse(notes[0][1]["abrupt"])
 
+    def test_the_defaults_come_from_the_recordings(self):
+        self.assertEqual((DEFAULTS["care"]["check_s"], DEFAULTS["care"]["alert_s"]), (900, 1800))
+
     def test_an_abrupt_stop_is_treated_sooner(self):
         watch = self.watch()
         self.assertEqual(kinds(self.fall(watch)), ["care.check", "care.alert"])
@@ -65,6 +68,13 @@ class CareTests(unittest.TestCase):
         for i in range(10):
             notes += watch.frame([target(i * .05, 2, .4, 0)], None, lambda t: False, i * FRAME_MS)
         self.assertEqual(kinds(notes + still(watch, 8, 1000, x=.45)), [])
+
+    def test_walking_to_a_stop_with_arms_swinging_is_not_abrupt(self):
+        watch = self.watch()
+        arms = {"track": 1, "mean_m_s": 1.5}
+        for i in range(10):
+            watch.frame([target(i * .08, 2, .9, 0)], arms, lambda t: False, i * FRAME_MS)
+        self.assertEqual(kinds(still(watch, 8, 1000, x=.72, motion=arms)), [])
 
     def test_a_person_resting_in_bed_is_left_alone(self):
         self.assertEqual(still(CareWatch(check_s=10, alert_s=30), 40, 0, resting=lambda track: True), [])
@@ -104,14 +114,23 @@ class CareTests(unittest.TestCase):
         still(watch, 12, 0)
         self.assertEqual(watch.frame([], None, lambda t: False, 12100), [])
         self.assertTrue(watch.snapshot(12200)["lost"])
-        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 30100)), ["care.alert"])
+        self.assertEqual(watch.snapshot(12200)["stage"], CHECK)
 
-    def test_a_motionless_person_whose_track_was_dropped_is_still_reported(self):
+    def test_a_vanished_track_earns_a_question_but_no_alert_on_its_own(self):
         watch = CareWatch(check_s=10, alert_s=30)
         still(watch, 5, 0)
         self.assertEqual(kinds(watch.frame([], None, lambda t: False, 5100)), [])
         self.assertEqual(kinds(watch.frame([], None, lambda t: False, 10100)), ["care.check"])
-        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 30100)), ["care.alert"])
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 40000)), [])
+
+    def test_after_an_abrupt_stop_a_vanished_track_is_reported(self):
+        watch = self.watch()
+        for i in range(10):
+            watch.frame([target(i * .1, 2, 1.5, 0)], None, lambda t: False, i * FRAME_MS)
+        still(watch, 1, 1000, x=.9)
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 2100)), [])
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 4000)), ["care.check"])
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 7000)), ["care.alert"])
 
     def test_a_track_that_ends_at_the_door_has_left(self):
         watch = self.watch()

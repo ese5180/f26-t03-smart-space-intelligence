@@ -6,15 +6,20 @@ says "may need help" and asks first. It is a prompt to go and look, never a diag
 nothing at all (SRS-03).
 
 A motionless person can lose their track within seconds, because the radar drops tracks with no points. So a track that
-vanishes away from the door is the most worrying case, not the end of the concern: its timer keeps running at the last
-place it was seen."""
+vanishes away from the door is worrying, not the end of the concern: its timer keeps running at the last place it was
+seen. On its own that only earns a question, because 5.7 hours of real recordings with no fall in them show that tracks
+also vanish from people sitting at a desk.
+
+The waits come from those recordings: asking at 15 minutes and telling staff at 30 gave 0.17 false alerts an hour with
+no bed or chair marked, against 4.4 at 2 and 5 minutes. A bed or chair area removes most of what remains."""
 import math
 
 STILL_M = .45            # a resting track wanders about this much
 HARD_STOP_M_S = .7       # moving at least this fast...
 STOPPED_M_S = .2         # ...then this slow...
 HARD_STOP_MS = 1500      # ...within this long is an abrupt stop
-HAND_ON_FLOOR_M_S = 1.2  # a burst of fast points at the stop makes it more likely a fall
+HAND_ON_FLOOR_M_S = 1.2  # a burst of fast points at a quick stop makes it more likely a fall
+QUICK_M_S = 1.0          # that burst counts only from at least this speed; walking makes bursts of its own
 CLEAR_MS = 1500          # moving again this long ends a concern
 SAME_PLACE_M = 1.0       # a new track this close to a lost one is the same person
 
@@ -35,7 +40,7 @@ class Watch:
 class CareWatch:
     """check_s and alert_s are measured from the moment a track stopped; abrupt_* apply after an abrupt stop."""
 
-    def __init__(self, check_s=120, alert_s=300, abrupt_check_s=20, abrupt_alert_s=60):
+    def __init__(self, check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60):
         self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
         self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
         self.watches = {}
@@ -91,7 +96,7 @@ class CareWatch:
         if watch.stage == OK and still_ms >= check_ms:
             watch.stage = CHECK
             notes.append(("care.check", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
-        if watch.stage == CHECK and still_ms >= alert_ms:
+        if watch.stage == CHECK and still_ms >= alert_ms and (watch.abrupt or not watch.lost):
             watch.stage = ALERT
             notes.append(("care.alert", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
         return notes
@@ -125,8 +130,9 @@ class CareWatch:
                 continue
             watch.moved_ms = None
             if speed <= STOPPED_M_S and track in self.recent and t_ms - self.recent[track][0] <= HARD_STOP_MS:
-                hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S
-                watch.abrupt = watch.abrupt or bool(hand) or self.recent[track][1] >= 2 * HARD_STOP_M_S
+                peak = self.recent[track][1]
+                hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S and peak >= QUICK_M_S
+                watch.abrupt = watch.abrupt or bool(hand) or peak >= 2 * HARD_STOP_M_S
             if resting(track) or watch.waved_off:
                 if watch.stage == OK:
                     watch.still_ms = t_ms

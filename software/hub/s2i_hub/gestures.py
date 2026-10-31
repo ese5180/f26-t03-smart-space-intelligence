@@ -15,6 +15,7 @@ BURSTS = 4
 ALTERNATING_BURSTS = 3   # fewer bursts are enough if direction clearly changes between them
 ALTERNATIONS = 2
 COOLDOWN_MS = 3000
+REARM_MS = 800           # one long wave is one wave: the hand must rest before another can begin
 
 
 class Burst:
@@ -30,6 +31,8 @@ class WaveDetector:
         self.track = None
         self.quiet_until_ms = 0
         self.last_wave_ms = None
+        self.waiting = False
+        self.moved_ms = None
 
     def reset(self):
         self.bursts = []
@@ -61,11 +64,17 @@ class WaveDetector:
             self.bursts = []
             return False
         if motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S:
-            self._note(motion["mean_m_s"], t_ms)
+            self.moved_ms = t_ms
+            if not self.waiting:
+                self._note(motion["mean_m_s"], t_ms)
+        elif self.waiting and t_ms - self.moved_ms >= REARM_MS:
+            self.waiting = False
         self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
         cooling = self.last_wave_ms is not None and t_ms - self.last_wave_ms < COOLDOWN_MS
         if t_ms < self.quiet_until_ms or cooling or not self._waving():
             return False
         self.last_wave_ms = t_ms
+        self.moved_ms = t_ms
+        self.waiting = True
         self.bursts = []
         return True

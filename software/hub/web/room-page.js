@@ -1,0 +1,219 @@
+// The Room page: the side panel around the room editor, and how much of the room the radar can see.
+import {ITEMS, SAMPLE_ROOM, SHAPES} from './catalog.js';
+import {bounds, inside, radarView, signedArea} from './geometry.js';
+import {RoomEditor} from './room-editor.js';
+
+const API = '/api/rooms/default/shape';
+const SAMPLE_STEP_M = .1;
+const PARTLY_SEEN = .95;
+
+const $ = (id) => document.getElementById(id);
+const element = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+const round = (value) => Number(value.toFixed(2));
+
+export function seenShare(box, view) {
+  let seen = 0;
+  let all = 0;
+  for (let x = box.x0 + SAMPLE_STEP_M / 2; x < box.x1; x += SAMPLE_STEP_M) {
+    for (let y = box.y0 + SAMPLE_STEP_M / 2; y < box.y1; y += SAMPLE_STEP_M) {
+      all += 1;
+      if (inside([x, y], view)) seen += 1;
+    }
+  }
+  return all ? seen / all : 0;
+}
+
+function floorShare(outline, view) {
+  const box = bounds(outline);
+  let seen = 0;
+  let all = 0;
+  for (let x = box.x0 + SAMPLE_STEP_M / 2; x < box.x1; x += SAMPLE_STEP_M) {
+    for (let y = box.y0 + SAMPLE_STEP_M / 2; y < box.y1; y += SAMPLE_STEP_M) {
+      if (!inside([x, y], outline)) continue;
+      all += 1;
+      if (inside([x, y], view)) seen += 1;
+    }
+  }
+  return all ? seen / all : 0;
+}
+
+export class RoomPage {
+  constructor(stage, canvas, areas) {
+    this.stage = stage;
+    this.areas = areas;            // the areas now in use, for the coverage list
+    this.custom = null;
+    this.editor = new RoomEditor(stage, canvas, () => this.render());
+    this.build();
+  }
+
+  build() {
+    $('room-shapes').replaceChildren(...Object.entries(SHAPES).map(([key, shape]) => {
+      const button = element('button', {type: 'button', className: 'button', textContent: shape.name});
+      button.addEventListener('click', () => this.useShape(key));
+      return button;
+    }));
+    $('room-item').replaceChildren(...Object.entries(ITEMS).map(([type, item]) => new Option(item.name, type)));
+    $('room-add-item').addEventListener('click', () => this.editor.addItem($('room-item').value));
+    $('room-add-door').addEventListener('click', () => this.editor.addOpening('door'));
+    $('room-add-window').addEventListener('click', () => this.editor.addOpening('window'));
+    $('room-undo').addEventListener('click', () => this.editor.undo());
+    $('room-redo').addEventListener('click', () => this.editor.redo());
+    $('room-save').addEventListener('click', () => this.save());
+    $('room-discard').addEventListener('click', () => this.discard());
+    $('room-sample').addEventListener('click', () => this.useSample());
+    for (const key of ['range', 'fov', 'height']) {
+      $(`radar-${key}`).addEventListener('change', (event) => {
+        const value = Number(event.target.value);
+        if (value > 0) this.editor.setRadar({[key]: value});
+      });
+    }
+    addEventListener('keydown', (event) => this.key(event));
+  }
+
+  key(event) {
+    if (!this.editor.open || event.target.matches('input, select')) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) this.editor.redo();
+      else this.editor.undo();
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      this.editor.removeSelected();
+    } else if (event.key.toLowerCase() === 'r') {
+      this.editor.turnSelected(45);
+    }
+  }
+
+  useShape(key) {
+    const outline = SHAPES[key].outline;
+    const [a, b] = [outline[0], outline[1]];
+    this.editor.useShape(outline, {x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, heading: 0});
+  }
+
+  async open() {
+    const {shape} = await (await fetch(API)).json();
+    this.custom = shape;
+    if (!this.editor.shape || !this.editor.dirty) this.editor.load(shape ?? SAMPLE_ROOM);
+    else this.stage.setShape(this.editor.shape);
+    this.editor.show();
+    this.note = shape ? 'Saved.' : 'This is the sample room. Change anything to make it yours.';
+    this.render();
+  }
+
+  // Leaving with unsaved changes shows the saved room, and the draft waits here.
+  close() {
+    this.editor.hide();
+    if (this.editor.dirty) this.stage.setShape(this.custom);
+  }
+
+  async save() {
+    try {
+      const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(this.editor.shape)});
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail = body?.detail;
+        $('room-status').textContent = Array.isArray(detail) ? detail[0].msg.replace(/^Value error, /, '') : 'That room could not be saved.';
+        return;
+      }
+      this.custom = body.shape;
+      this.editor.load(body.shape);
+      this.note = 'Saved.';
+      this.render();
+    } catch {
+      $('room-status').textContent = 'S²I Hub is not responding. Try again in a moment.';
+    }
+  }
+
+  discard() {
+    this.editor.load(this.custom ?? SAMPLE_ROOM);
+    this.stage.setShape(this.custom);
+    this.note = 'Changes undone.';
+    this.render();
+  }
+
+  async useSample() {
+    await fetch(API, {method: 'DELETE'});
+    this.custom = null;
+    this.editor.load(SAMPLE_ROOM);
+    this.stage.setShape(null);
+    this.note = 'Back to the sample room.';
+    this.render();
+  }
+
+  selectedPanel() {
+    const editor = this.editor;
+    const picked = editor.selected;
+    const box = $('room-selected');
+    const button = (text, run, quiet) => {
+      const item = element('button', {type: 'button', className: quiet ? 'button quiet' : 'button', textContent: text});
+      item.addEventListener('click', run);
+      return item;
+    };
+    const number = (label, value, change) => {
+      const field = element('label', {className: 'field', textContent: label});
+      const input = element('input', {type: 'number', step: '0.05', min: '0.3', value: round(value)});
+      input.addEventListener('change', () => {
+        const next = Number(input.value);
+        if (next >= .3) change(next);
+      });
+      field.append(input);
+      return field;
+    };
+    const parts = [element('h2', {textContent: this.title(picked)})];
+    if (!picked) parts.push(element('p', {className: 'hint', textContent: 'Click a wall, a corner or a piece of furniture to change it.'}));
+    if (picked?.kind === 'wall') {
+      const [a, b] = editor.walls[picked.index];
+      parts.push(number('Length, m', Math.hypot(b[0] - a[0], b[1] - a[1]), (value) => editor.setWallLength(picked.index, value)),
+        element('p', {className: 'hint', textContent: 'Drag it to move it. Double click to add a corner here.'}));
+    }
+    if (picked?.kind === 'corner') parts.push(button('Remove this corner', () => editor.removeSelected(), true));
+    if (picked?.kind === 'item') parts.push(button('Turn', () => editor.turnSelected(45)), button('Remove', () => editor.removeSelected(), true));
+    if (picked?.kind === 'opening') {
+      parts.push(number('Width, m', editor.shape.openings[picked.index].width, (value) => editor.setOpeningWidth(picked.index, value)),
+        button('Remove', () => editor.removeSelected(), true));
+    }
+    if (picked?.kind === 'radar') {
+      parts.push(element('p', {className: 'hint', textContent: 'Drag it to where it stands. Drag the small dot to turn it.'}));
+    }
+    box.replaceChildren(...parts);
+  }
+
+  title(picked) {
+    if (!picked) return 'Selected';
+    if (picked.kind === 'item') return ITEMS[this.editor.shape.items[picked.index].type].name;
+    if (picked.kind === 'opening') return this.editor.shape.openings[picked.index].type === 'door' ? 'Door' : 'Window';
+    return {wall: 'Wall', corner: 'Corner', radar: 'Radar'}[picked.kind];
+  }
+
+  coverage() {
+    const {outline, radar} = this.editor.shape;
+    const view = radarView(outline, radar);
+    $('room-size').textContent = `${Math.abs(signedArea(outline)).toFixed(1)} m² of floor`;
+    $('room-coverage').textContent = `The radar can see about ${Math.round(floorShare(outline, view) * 100)}% of the floor.`;
+    const missing = this.areas().map((zone) => [zone, seenShare(zone_box(zone), view)]).filter(([, share]) => share < PARTLY_SEEN);
+    $('room-areas').replaceChildren(...missing.map(([zone, share]) => element('li', {textContent: `${zone.name}: only ${Math.round(share * 100)}% in view`})));
+  }
+
+  render() {
+    const editor = this.editor;
+    if (!editor.shape) return;
+    this.selectedPanel();
+    this.coverage();
+    const {range, fov, height} = editor.shape.radar;
+    for (const [key, value] of Object.entries({range, fov, height})) {
+      const field = $(`radar-${key}`);
+      if (document.activeElement !== field) field.value = round(value);
+    }
+    const dirty = editor.dirty;
+    $('room-save').disabled = !dirty || Boolean(editor.problem);
+    $('room-discard').hidden = !dirty;
+    $('room-undo').disabled = !editor.past.length;
+    $('room-redo').disabled = !editor.future.length;
+    $('room-sample').hidden = !this.custom;
+    $('room-status').textContent = editor.problem || (dirty ? 'You have changes to save.' : this.note ?? '');
+    $('room-status').dataset.tone = editor.problem ? 'bad' : '';
+  }
+}
+
+function zone_box(zone) {
+  return {x0: zone.x0, x1: zone.x1, y0: zone.y0, y1: zone.y1};
+}

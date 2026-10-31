@@ -1,4 +1,7 @@
 import {DeviceString, icon} from './devices.js';
+import {radarView} from './geometry.js';
+import {RoomPage, seenShare} from './room-page.js';
+import {SettingsPage} from './settings-page.js';
 import {RoomStage} from './stage/stage.js';
 import {ZoneEditor} from './zones.js';
 
@@ -17,13 +20,15 @@ const UPDATE_WAIT_MS = 3 * 60 * 1000;
 const HUB_PATIENCE_MS = 8000;
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
-const PAGES = ['home', 'areas', 'devices', 'history'];
+const PAGES = ['home', 'areas', 'room', 'devices', 'history', 'settings'];
+const TOAST_MS = 3500;
+const PARTLY_SEEN = .95;
 const SOURCE_NAMES = {live_radar: 'Live', replay: 'Recording', synthetic: 'Practice'};
 const ZONE_WORDS = {occupied: 'Someone here', empty: 'Empty', unknown: 'Not sure'};
-const ZONE_ICONS = {bed: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
-const PLACES = {bed: 'by the bed', bathroom: 'by the bathroom', door: 'at the door', path: 'in the walkway', curtain: 'by the window'};
+const ZONE_ICONS = {bed: 'bed', seat: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
+const PLACES = {bed: 'by the bed', seat: 'in a chair', bathroom: 'by the bathroom', door: 'at the door', path: 'in the walkway', curtain: 'by the window'};
 const HISTORY_EVENTS = new Set(['gateway.version', 'gateway.confirmed', 'gateway.updated', 'gateway.restart_done']);
-const QUIET_EVENTS = new Set(['radar.link', 'light.link', 'alert.cleared', 'zone.state', 'zone.left']);
+const QUIET_EVENTS = new Set(['radar.link', 'light.link', 'alert.cleared', 'zone.state', 'zone.left', 'service.curtain']);
 const TONE_ICONS = {good: 'check', warn: 'alert', bad: 'alert', wait: 'wait'};
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
@@ -79,15 +84,30 @@ const TIMELINE_TEXT = {
   'zone.entered': (d) => `Someone entered ${d.name}`,
   'zone.left': (d) => `Someone left ${d.name}`,
   'zone.state': (d) => `${d.name}: ${ZONE_WORDS[d.state]}`,
+  'gesture.wave': (d) => `Wave seen${d.name ? ` in ${d.name}` : ''}`,
+  'care.check': () => 'Someone has not moved for a while. Asking if they are OK',
+  'care.alert': () => 'Someone may need help. Staff told',
+  'care.cleared': (d) => ({moving: 'They are moving again', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room'}[d.reason] ?? 'No longer a concern'),
+  'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
+  'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%` : 'Night path off'),
+  'service.curtain': (d) => ({open: 'Curtains opening', close: 'Curtains closing', stop: 'Curtains stopped', arrived: 'Curtains stopped moving'}[d.action]),
+  'notify.sent': (d) => `Message sent by ${d.channel}`,
+  'notify.failed': (d) => `Could not send a message by ${d.channel}`,
+  'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
   'room.saved': (d) => `Room layout saved with ${areaCount(d.zones)}`,
   'room.restored': (d) => `Went back to an earlier layout with ${areaCount(d.zones)}`,
 };
 const describe = (entry) => TIMELINE_TEXT[entry.kind]?.(entry.detail) ?? entry.kind;
-const eventGroup = (kind) => (kind.startsWith('alert.') ? 'alert' : kind.startsWith('zone.') || kind.startsWith('room.') ? 'zone' : 'device');
+const eventGroup = (kind) => {
+  if (kind.startsWith('alert.') || kind.startsWith('care.')) return 'alert';
+  return ['zone.', 'room.', 'gesture.', 'service.'].some((start) => kind.startsWith(start)) ? 'zone' : 'device';
+};
 
 const stage = new RoomStage($('stage'), $('zone-overlay'));
 const editor = new ZoneEditor(stage, $('zone-overlay'), renderZoneForm);
 const beads = new DeviceString($('beads'), selectDevice);
+const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? []);
+const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -104,6 +124,8 @@ let closedUpdate = null;
 let said = {key: '', at: 0};
 let zoneNote = '';
 let hubLostMs = null;
+let toastTimer = null;
+let shownCare = null;
 
 function current() {
   return hub?.gateways.find((g) => g.id === selected) ?? null;
@@ -248,6 +270,7 @@ function allGood(g) {
 function sentence(g) {
   const healthy = allGood(g);
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
+  if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
   if (!g) {
     if (selected === REPLAY_TAB && hub?.replay.running) return {line: 'Starting the recording', tone: 'wait'};
     if (selected === REPLAY_TAB) return {line: 'Nothing is playing', note: 'Choose a recording in History.', tone: 'wait'};
@@ -273,12 +296,25 @@ function sentence(g) {
     if (alert || g.kind === 'replay') return {line: 'The room looks empty', ...health};
     return {line: 'The room looks empty', ...health, note: 'Everything is working. Walk in and a figure will follow you.'};
   }
-  if (count === 1) return {line: occupied.length ? `Someone is ${PLACES[occupied[0].kind] ?? `in ${occupied[0].name}`}` : 'Someone is in the room', ...health};
+  if (count === 1) {
+    const zone = standingIn(stage.frame.targets[0], occupied);
+    return {line: zone ? `Someone is ${PLACES[zone.kind] ?? `in ${zone.name}`}` : 'Someone is in the room', ...health};
+  }
   return {line: `${count} people sensed`, ...health};
 }
 
+const act = (action) => () => fetch('/api/sim/act', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action})});
+
+// The area under the person, since one who has just left another still counts there for a moment.
+function standingIn(target, occupied) {
+  const [x, y] = [target.x_mm / 1000, target.y_mm / 1000];
+  return occupied.find((z) => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1) ?? occupied[0];
+}
+
 function practiceActions(g) {
-  return g?.kind === 'simulator' ? [{label: 'Practice a software update', primary: true, run: () => fetch('/api/sim/update', {method: 'POST'})}] : [];
+  if (g?.kind !== 'simulator') return [];
+  return [{label: 'Wave by the window', primary: true, run: act('wave')}, {label: 'Fall down', run: act('fall')}, {label: 'Get up', run: act('get_up')},
+    {label: 'Practice an update', run: () => fetch('/api/sim/update', {method: 'POST'})}];
 }
 
 function sayActions(g) {
@@ -357,10 +393,19 @@ function openArea(id) {
   location.hash = 'areas';
 }
 
+function curtainWords(g) {
+  const {position, moving} = g.services.curtain;
+  if (moving) return 'Moving';
+  return position > .9 ? 'Open' : position < .1 ? 'Closed' : 'Part open';
+}
+
 function renderSoon(g) {
   const list = $('soon');
   const lit = g?.light.state === 'online';
-  const signature = String(lit);
+  const practice = g?.services.carried_out;
+  const light = practice ? (g.services.light.on ? `On at ${g.services.light.brightness}% (practice)` : 'Off (practice)') : lit ? 'Light strip connected' : 'Lights the way from bed to bathroom';
+  const curtain = practice ? `${curtainWords(g)} (practice)` : g?.hands ? 'Your wave is seen. The curtain is not connected yet' : 'Open with a wave of your hand';
+  const signature = `${light}|${curtain}`;
   if (list.dataset.signature === signature) return;
   list.dataset.signature = signature;
   const row = (glyph, name, note) => {
@@ -371,8 +416,64 @@ function renderSoon(g) {
     item.append(token, Object.assign(document.createElement('b'), {textContent: name}), Object.assign(document.createElement('span'), {textContent: note}));
     return item;
   };
-  list.replaceChildren(row('light', 'Night light', lit ? 'Light strip connected' : 'Lights the way from bed to bathroom'),
-    row('curtain', 'Curtains', 'Open with a wave of your hand'));
+  list.replaceChildren(row('light', 'Night light', light), row('curtain', 'Curtains', curtain));
+}
+
+function careWords(care) {
+  const minutes = care.still_s >= 90 ? `${Math.round(care.still_s / 60)} min` : `${care.still_s} s`;
+  const where = care.lost ? 'The radar lost sight of someone who stopped moving' : care.abrupt ? 'Someone stopped suddenly and has not moved' : 'Someone has not moved';
+  return care.stage === 'alert' ? {title: 'Someone may need help', note: `${where} for ${minutes}. Staff have been told. Please go and look.`}
+    : {title: 'Is everyone OK?', note: `${where} for ${minutes}. If you are fine, wave or move around.`};
+}
+
+function chime() {
+  try {
+    const audio = new AudioContext();
+    const tone = audio.createOscillator();
+    const level = audio.createGain();
+    tone.frequency.value = 660;
+    level.gain.setValueAtTime(.12, audio.currentTime);
+    level.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .6);
+    tone.connect(level).connect(audio.destination);
+    tone.start();
+    tone.stop(audio.currentTime + .6);
+  } catch {
+    // Sound is a courtesy; the card on screen is what counts.
+  }
+}
+
+function renderCare(g) {
+  const care = g?.care ?? null;
+  stage.setCare(care, g?.kind === 'simulator');
+  const card = $('care');
+  card.hidden = !care;
+  if (!care) {
+    shownCare = null;
+    return;
+  }
+  const words = careWords(care);
+  card.dataset.stage = care.stage;
+  $('care-title').textContent = words.title;
+  $('care-note').textContent = words.note;
+  if (shownCare !== care.stage) chime();
+  shownCare = care.stage;
+}
+
+function toast(text) {
+  const box = $('toast');
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, TOAST_MS);
+}
+
+function announce(entry) {
+  if (entry.kind === 'gesture.wave') {
+    stage.wave(entry.detail.track);
+    toast(describe(entry));
+  } else if (['service.light', 'service.curtain'].includes(entry.kind) && entry.detail.action !== 'arrived') {
+    toast(`${describe(entry)}${current()?.services.carried_out ? '' : ' (decided, not sent: nothing connected yet)'}`);
+  }
 }
 
 function renderNotices(g) {
@@ -605,6 +706,9 @@ function render() {
   renderSay(g);
   renderUpdate(g);
   renderRecent();
+  renderCare(g);
+  stage.setDevices(g?.services);
+  if (hub) $('room-name').textContent = hub.room_name;
   if (page === 'devices') renderDevices(g);
 }
 
@@ -618,6 +722,9 @@ function renderZoneForm() {
   $('zone-save').disabled = !editor.dirty;
   $('zone-discard').hidden = !editor.dirty;
   $('zone-status').textContent = editor.dirty ? 'You have changes to save.' : zoneNote;
+  const share = zone ? seenShare(zone, radarView(stage.outline, stage.radar)) : 1;
+  $('zone-view').hidden = share >= PARTLY_SEEN;
+  $('zone-view').textContent = `Only ${Math.round(share * 100)}% of this area is in the radar's view.`;
   renderRestore();
 }
 
@@ -657,7 +764,8 @@ async function openEditor() {
 function setPage(next) {
   const leaving = page;
   page = PAGES.includes(next) ? next : 'home';
-  const onStage = page === 'home' || page === 'areas';
+  const onStage = ['home', 'areas', 'room'].includes(page);
+  const drawing = page === 'areas' || page === 'room';
   $('main').dataset.page = page;
   for (const link of document.querySelectorAll('.rail a[data-page]')) {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
@@ -666,19 +774,21 @@ function setPage(next) {
   $('stage').hidden = !onStage;
   $('side-home').hidden = page !== 'home';
   $('side-areas').hidden = page !== 'areas';
-  $('say').hidden = $('views').hidden = $('stage-note').hidden = page === 'areas';
+  $('side-room').hidden = page !== 'room';
+  $('say').hidden = $('views').hidden = $('stage-note').hidden = drawing;
   $('page-devices').hidden = page !== 'devices';
   $('page-history').hidden = page !== 'history';
+  $('page-settings').hidden = page !== 'settings';
   stage.setActive(onStage);
-  stage.setGrid(page === 'areas');
-  if (leaving === 'areas' && page !== 'areas') {
-    editor.hide();
-    stage.setView(view);
-  }
-  if (page === 'areas') {
-    stage.setView('plan');
-    openEditor();
-  }
+  stage.setGrid(drawing);
+  stage.setFieldStrength(page === 'room');
+  if (leaving === 'areas' && page !== 'areas') editor.hide();
+  if (leaving === 'room' && page !== 'room') roomPage.close();
+  if (drawing) stage.setView('plan');
+  else if (leaving === 'areas' || leaving === 'room') stage.setView(view);
+  if (page === 'areas') openEditor();
+  if (page === 'room') roomPage.open();
+  if (page === 'settings') settingsPage.open();
   if (page === 'history') loadRecordings();
   render();
   renderEvents();
@@ -706,6 +816,12 @@ function hubGone() {
   render();
 }
 
+async function loadShape() {
+  const {shape} = await (await fetch(`${ROOM_API}/shape`)).json();
+  if (shape) stage.setShape(shape);
+  else if (stage.outline !== stage.sampleOutline) stage.setShape(null);
+}
+
 function connect() {
   const socket = new WebSocket(`ws://${location.host}/ws/live`);
   socket.addEventListener('open', () => {
@@ -723,6 +839,8 @@ function connect() {
       hub = message;
       chooseDefault();
       render();
+    } else if (message.type === 'shape') {
+      if (page !== 'room') loadShape();
     } else if (message.type === 'frame' && message.gateway === selected) {
       stage.setFrame(message);
       framesThisSecond += 1;
@@ -735,6 +853,7 @@ function connect() {
       timeline.push(message.entry);
       if (timeline.length > TIMELINE_LIMIT) timeline.shift();
       renderRecent();
+      announce(message.entry);
       if (page === 'history') renderEvents();
       if (HISTORY_EVENTS.has(message.entry.kind)) loadHistory();
     }
@@ -760,6 +879,7 @@ for (const button of $('views').children) {
 }
 
 $('back-live').addEventListener('click', backToLive);
+$('care-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected})}));
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));
 $('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));
 $('event-filter').addEventListener('change', renderEvents);
@@ -816,7 +936,7 @@ $('zone-template').addEventListener('click', () => saveZones(fetch(`${ROOM_API}/
 
 addEventListener('hashchange', () => setPage(location.hash.slice(1)));
 addEventListener('beforeunload', (event) => {
-  if (editor.dirty) event.preventDefault();
+  if (editor.dirty || roomPage.editor.shape && roomPage.editor.dirty) event.preventDefault();
 });
 
 setInterval(() => {
@@ -836,4 +956,5 @@ setInterval(() => {
 buildRate();
 renderLater();
 setPage(location.hash.slice(1));
+loadShape();
 connect();
