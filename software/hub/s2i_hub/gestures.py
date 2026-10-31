@@ -48,8 +48,13 @@ class WaveDetector:
         else:
             self.bursts.append(Burst(t_ms, speed))
 
+    @property
+    def strong(self):
+        """How far a wave has got, for the page to show."""
+        return sum(burst.peak >= PEAK_M_S for burst in self.bursts)
+
     def _waving(self):
-        return sum(burst.peak >= PEAK_M_S for burst in self.bursts) >= BURSTS
+        return self.strong >= BURSTS
 
     def frame(self, motion, track_speed, t_ms):
         """motion comes from the radar node, or None without a track. Returns True on the frame a wave is recognised."""

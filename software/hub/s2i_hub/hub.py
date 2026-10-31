@@ -75,7 +75,7 @@ class Hub:
             self.insights.frame(state.frame["targets"], now)
         if packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
-                           **state.frame, "motion": packet.get("motion")})
+                           **state.frame, "bursts": state.waves.strong})
 
     def _keeps(self, packet):
         privacy = self.settings["privacy"]
@@ -270,7 +270,7 @@ class Hub:
             checks.append({"name": name, "good": bool(good), "fix": "" if good else fix})
 
         real = [s for s in self.states.values() if s.kind == "gateway"]
-        check("A gateway is set up", real, "Start the Hub without --simulate only")
+        check("A real gateway is set up", real, "This Hub was started for practice only. Open S²I Hub from its desktop icon")
         for state in real:
             snapshot = state.snapshot(now)
             check("Gateway connected", state.connected, "Check its power and that it is on the same Wi-Fi as this computer")

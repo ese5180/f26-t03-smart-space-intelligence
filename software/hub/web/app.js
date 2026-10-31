@@ -273,6 +273,7 @@ function sentence(g) {
   const healthy = allGood(g);
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
   if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
+  if (g?.care) return {line: g.care.stage === 'alert' ? 'Someone may need help' : 'Is everyone OK?', note: 'See the card on the right.', tone: g.care.stage === 'alert' ? 'bad' : 'warn'};
   if (!g) {
     if (selected === REPLAY_TAB && hub?.replay.running) return {line: 'Starting the recording', tone: 'wait'};
     if (selected === REPLAY_TAB) return {line: 'Nothing is playing', note: 'Choose a recording in History.', tone: 'wait'};
@@ -464,6 +465,13 @@ function renderCare(g) {
   $('care-note').textContent = words.note;
   if (shownCare !== care.stage) chime();
   shownCare = care.stage;
+}
+
+// While a wave is building up, three dots show how far it has got.
+function renderListening(bursts) {
+  const box = $('listening');
+  box.hidden = !bursts;
+  [...box.querySelectorAll('i')].forEach((dot, index) => { dot.dataset.on = String(index < bursts); });
 }
 
 function toast(text) {
@@ -903,6 +911,7 @@ function connect() {
       if (page !== 'room') loadShape();
     } else if (message.type === 'frame' && message.gateway === selected) {
       stage.setFrame(message);
+      renderListening(message.bursts ?? 0);
       framesThisSecond += 1;
       framesToRun += 1;
       if (page === 'devices' && framesToRun >= RUN_EVERY_FRAMES) {
@@ -1021,3 +1030,5 @@ renderLater();
 setPage(location.hash.slice(1));
 loadShape();
 connect();
+
+window.hubForTests = {stage, roomPage, editor};

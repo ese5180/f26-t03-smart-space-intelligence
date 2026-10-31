@@ -593,7 +593,7 @@ export function buildRoom(scene) {
   soft(side, M.oak, .09, .07, 4.26, -3.96, 3, .32, .01);
   const hangCurtain = curtain(side);
 
-  door(walls[3].group, M.clay, .95, 2.13, 4, -1.95, Math.PI / 2 + 1.05);
+  door(walls[3].group, M.clay, .95, 2.13, 4, 1.95, .65);
   door(room, M.milk, .85, CUT, 2.85, 3.4, -1.25);
 
   bed(room);

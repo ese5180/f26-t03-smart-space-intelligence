@@ -384,7 +384,7 @@ class HubServices(unittest.TestCase):
 
     def test_the_self_check_names_what_to_fix(self):
         checks = self.client.get("/api/check").json()
-        gateway = next(c for c in checks if c["name"] == "A gateway is set up")
+        gateway = next(c for c in checks if c["name"] == "A real gateway is set up")
         self.assertFalse(gateway["good"])
         self.assertTrue(gateway["fix"])
 
