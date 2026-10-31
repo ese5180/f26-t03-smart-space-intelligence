@@ -78,11 +78,28 @@ Devices lists the signed images it finds. Each is checked before it is offered: 
 
 Without a watchdog, a new image that hangs rather than crashes will not go back by itself until something restarts the gateway.
 
+## Moving the gateway to another Wi-Fi
+
+The gateway keeps its Wi-Fi networks in flash and joins only the first it holds: Zephyr's stored-network connect stops at the first request that is accepted, not the first that works. Adding a phone hotspot beside the home network is therefore not enough. Devices has a Gateway Wi-Fi card that does this over the USB cable, through the gateway's serial shell, and moves the chosen network to the front.
+
+The shell shows passwords when it lists networks, and moving one means deleting and adding it again, so the Hub reads them for that one step. They are never returned to the page, logged or written to disk. It holds two networks at most, and only ASCII names and passwords: the shell drops anything else, including the curly apostrophe in a default iPhone name.
+
+## Trying it with a person
+
+Green lights show that devices are talking, not that the radar sees anyone. Devices offers two short exercises, which run on Home so they can be followed from across the room.
+
+| Exercise | What it does |
+| --- | --- |
+| Walk the room | Names each area in turn and ticks it after a second inside. Keeps the whole path on the floor, and says how often the radar lost the person |
+| Try waving | Chimes and asks for a wave six times, with stillness between. Scores waves seen when asked, and any seen without being asked |
+
+Each result goes on the timeline. A wave run keeps every time, so it also serves as labelled data for tuning the detector.
+
 ## Hand wave
 
 The radar node adds a reserved entry, id 254, to its target list: how many points near the nearest track move fast, and their mean speed. The gateway checks and forwards the list without reading it, so this needs no gateway change. A Hub older than this would draw that entry as a person, so update the Hub before the radar node.
 
-A wave is three separate bursts of fast motion within 2.5 s while standing still, and one long wave counts once. On 16 labelled two-second waves it recognised 8. On the mHomeGes dataset, thinned to match this radar, it gave 0.07 false events a minute during other deliberate gestures and 1.4 an hour in daily activity. One person made the waves, in one room, and the settings were chosen on these same waves.
+A wave is three separate bursts of fast motion within 2.5 s while standing still, and one long wave counts once. On 16 labelled two-second waves it recognised 8, so wave hard for about three seconds. On the mHomeGes dataset, thinned to match this radar, it gave 0.07 false events a minute during other deliberate gestures and 1.4 an hour in daily activity. One person made the waves, in one room, and the settings were chosen on these same waves.
 
 ## Someone may need help
 

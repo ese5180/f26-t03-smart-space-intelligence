@@ -165,6 +165,21 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(body["simulate"])
         self.assertEqual(body["gateways"][0]["kind"], "simulator")
 
+    def test_practice_wifi_goes_through_without_a_password_coming_back(self):
+        added = self.client.post("/api/wifi/sim", json={"ssid": "Phone", "password": "hotspot-pass"})
+        self.assertEqual(added.status_code, 200)
+        self.assertEqual([n["ssid"] for n in added.json()["networks"]], ["Phone", "Home Wi-Fi"])
+        self.assertNotIn("hotspot-pass", added.text + self.client.get("/api/wifi/sim").text + self.client.get("/api/state").text)
+        self.assertIn("wifi.chosen", [e["kind"] for e in self.hub.timeline.list("sim")])
+
+    def test_wifi_says_why_it_was_refused(self):
+        refused = self.client.post("/api/wifi/sim", json={"ssid": "Phone", "password": "short"})
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("8 to 64", refused.json()["detail"])
+
+    def test_wifi_on_a_gateway_that_is_not_there(self):
+        self.assertEqual(self.client.get("/api/wifi/nobody").status_code, 404)
+
     def test_page_is_served(self):
         self.assertIn("S²I Hub", self.client.get("/").text)
 

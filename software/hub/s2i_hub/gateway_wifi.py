@@ -1,0 +1,255 @@
+"""Change which Wi-Fi network the gateway joins, over its USB cable, with no reflashing.
+
+The gateway only ever tries the first network it holds: its stored-network connect stops at the first
+request that is accepted, not the first that works. Choosing a network therefore means moving it to the
+front, and the shell can only do that by deleting and adding again. The gateway's listing shows passwords,
+so they are read here for that one step and are never returned, logged or written anywhere."""
+from dataclasses import dataclass
+import re
+import threading
+import time
+
+SEGGER_VID = 0x1366
+BAUD = 115200
+PROMPT = "uart:~$"
+QUIET_S = .25
+ANSWER_S = 2
+CHUNK, CHUNK_GAP_S = 24, .02   # the shell's receive ring is 64 bytes
+MIN_PASSWORD, MAX_PASSWORD = 8, 64
+MAX_SSID = 32
+MAX_NETWORKS = 2          # CONFIG_WIFI_CREDENTIALS_MAX_ENTRIES
+WRITE_TRIES = 2
+SECURITY = {"OPEN": 0, "WPA2-PSK": 1, "WPA2-PSK-SHA256": 2, "WPA3-SAE-HNP": 3, "WPA3-SAE-H2E": 4, "WPA3-SAE-AUTO": 5, "WPA-PSK": 9}
+PROTECTION = {"MFP_DISABLED": 0, "MFP_REQUIRED": 2}
+ENTRY = re.compile(r'network ssid: "(?P<ssid>.*)", ssid_len: (?P<ssid_len>\d+), type: (?P<kind>[^,\r\n]+)'
+                   r'(?:, password: "(?P<password>.*)", password_len: (?P<password_len>\d+))?(?P<rest>.*)')
+
+
+class WifiError(Exception):
+    """Says what went wrong in words someone can act on. Never holds a password."""
+
+
+@dataclass(eq=True)
+class Network:
+    ssid: str
+    kind: str = "WPA2-PSK"
+    password: str = ""
+    band: int = 0
+    channel: int = 0
+    protection: str = "MFP_OPTIONAL"
+
+    def __repr__(self):
+        return f"Network({self.ssid!r})"  # A traceback must not carry the password.
+
+
+def quoted(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def add_command(network):
+    if network.kind not in SECURITY:
+        raise WifiError(f"{network.ssid} uses {network.kind}, which this cannot move")
+    parts = ["wifi cred add -s", quoted(network.ssid), "-k", str(SECURITY[network.kind])]
+    if network.password:
+        parts += ["-p", quoted(network.password)]
+    if network.band:
+        parts += ["-b", str(network.band)]
+    if network.channel:
+        parts += ["-c", str(network.channel)]
+    if network.protection in PROTECTION and network.kind != "WPA-PSK":
+        parts += ["-w", str(PROTECTION[network.protection])]
+    return " ".join(parts)
+
+
+def parse(text):
+    """Every network in a listing. A line that does not add up is an error, not a network to lose."""
+    networks = []
+    for line in text.splitlines():
+        if "network ssid:" not in line:
+            continue
+        found = ENTRY.search(line)
+        if not found or len(found["ssid"]) != int(found["ssid_len"]) or len(found["password"] or "") != int(found["password_len"] or 0):
+            raise WifiError("The gateway's list came back garbled. Try again")
+        rest = found["rest"]
+        band = re.search(r"band: (2\.4|5)GHz", rest)
+        channel = re.search(r"channel: (\d+)", rest)
+        protection = re.search(r"MFP_\w+", rest)
+        networks.append(Network(found["ssid"], found["kind"], found["password"] or "", {"2.4": 2, "5": 5}[band[1]] if band else 0,
+                                int(channel[1]) if channel else 0, protection[0] if protection else ""))
+    return networks
+
+
+def check_new(ssid, password):
+    for text in (ssid, password):
+        if not (text.isascii() and text.isprintable()):
+            raise WifiError("Use plain letters, numbers and symbols. The gateway's shell drops anything else")
+    if not 1 <= len(ssid) <= MAX_SSID:
+        raise WifiError(f"A network name is 1 to {MAX_SSID} characters")
+    if password and not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        raise WifiError(f"A Wi-Fi password is {MIN_PASSWORD} to {MAX_PASSWORD} characters")
+
+
+class Shell:
+    """The gateway's serial shell."""
+
+    def __init__(self, link):
+        self.link = link
+
+    def run(self, command):
+        self.link.reset_input_buffer()
+        line = (command + "\r\n").encode("ascii")
+        for start in range(0, len(line), CHUNK):
+            self.link.write(line[start:start + CHUNK])
+            time.sleep(CHUNK_GAP_S)
+        data, last, end = b"", time.monotonic(), time.monotonic() + ANSWER_S
+        while time.monotonic() < end:
+            piece = self.link.read(4096)
+            if piece:
+                data, last = data + piece, time.monotonic()
+            elif PROMPT.encode() in data and time.monotonic() - last >= QUIET_S:
+                break
+        return data.decode("utf-8", "replace")
+
+    def close(self):
+        self.link.close()
+
+
+def usb_shell(port=None):
+    """Find the J-Link serial port that answers with the shell's prompt. The DK has two."""
+    import serial
+    from serial.tools import list_ports
+
+    ports = [port] if port else sorted(p.device for p in list_ports.comports() if p.vid == SEGGER_VID)
+    if not ports:
+        return None
+    busy = False
+    for name in ports:
+        try:
+            link = serial.Serial(name, BAUD, timeout=.05)
+        except serial.SerialException:
+            busy = True
+            continue
+        shell = Shell(link)
+        if PROMPT in shell.run(""):
+            return shell
+        shell.close()
+    if busy:
+        raise WifiError("Another program has the gateway's USB port open. Close it and try again")
+    return None
+
+
+class PracticeShell:
+    """Answers like the gateway, so practice mode and the tests use the same code as the real thing."""
+
+    def __init__(self, networks=()):
+        self.networks = list(networks)
+        self.commands = []
+
+    def run(self, command):
+        self.commands.append(command)
+        if command == "wifi cred list":
+            return "".join(self._line(network) for network in self.networks) + PROMPT
+        if command.startswith("wifi cred add"):
+            self._add(command)
+        elif command.startswith("wifi cred delete"):
+            ssid = command.split(" ", 3)[3].strip('"').replace('\\"', '"').replace("\\\\", "\\")
+            self.networks = [n for n in self.networks if n.ssid != ssid]
+        return PROMPT
+
+    def _add(self, command):
+        fields = dict(re.findall(r'-(\w) ("(?:[^"\\]|\\.)*"|\S+)', command))
+        text = lambda key: fields.get(key, '""')[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        if len(self.networks) < MAX_NETWORKS:
+            kind = next(name for name, number in SECURITY.items() if number == int(fields["k"]))
+            protection = {v: k for k, v in PROTECTION.items()}.get(int(fields.get("w", 1)), "MFP_OPTIONAL")
+            self.networks.append(Network(text("s"), kind, text("p"), int(fields.get("b", 0)), int(fields.get("c", 0)), protection))
+
+    @staticmethod
+    def _line(n):
+        secret = f', password: "{n.password}", password_len: {len(n.password)}' if n.kind != "OPEN" else ""
+        band = {2: ", band: 2.4GHz", 5: ", band: 5GHz"}.get(n.band, "")
+        channel = f", channel: {n.channel}" if n.channel else ""
+        return f'  network ssid: "{n.ssid}", ssid_len: {len(n.ssid)}, type: {n.kind}{secret}{band}{channel}, {n.protection}\r\n'
+
+    def close(self):
+        pass
+
+
+class GatewayWifi:
+    """One conversation with the gateway at a time. `open_shell` gives None when it is not plugged in."""
+
+    def __init__(self, open_shell=usb_shell):
+        self.open_shell = open_shell
+        self.lock = threading.Lock()
+
+    def _with_shell(self, work):
+        with self.lock:
+            shell = self.open_shell()
+            if shell is None:
+                return None
+            try:
+                return work(shell)
+            finally:
+                shell.close()
+
+    def _read(self, shell):
+        return parse(shell.run("wifi cred list"))
+
+    def _write(self, shell, networks):
+        """Put these on the gateway in this order. It never starts unless every one can be put back."""
+        for network in networks:
+            add_command(network)
+        for _ in range(WRITE_TRIES):
+            for network in self._read(shell):
+                shell.run(f"wifi cred delete {quoted(network.ssid)}")
+            for network in networks:
+                shell.run(add_command(network))
+            if self._read(shell) == networks:
+                return
+        raise WifiError("The gateway did not keep its networks. Add them again here")
+
+    @staticmethod
+    def _shown(networks):
+        return [{"ssid": n.ssid, "open": n.kind == "OPEN", "first": index == 0} for index, n in enumerate(networks)]
+
+    def list(self):
+        """None when the gateway is not plugged in."""
+        return self._with_shell(lambda shell: self._shown(self._read(shell)))
+
+    def add(self, ssid, password):
+        """Add a network and make it the one the gateway joins. Saying it again replaces the password."""
+        check_new(ssid, password)
+
+        def work(shell):
+            networks = self._read(shell)
+            others = [n for n in networks if n.ssid != ssid]
+            if len(others) >= MAX_NETWORKS:
+                raise WifiError(f"The gateway holds {MAX_NETWORKS} networks. Forget one first")
+            self._write(shell, [Network(ssid, "WPA2-PSK" if password else "OPEN", password), *others])
+            shell.run("wifi disconnect")
+            return self._shown(self._read(shell))
+
+        return self._with_shell(work)
+
+    def use(self, ssid):
+        def work(shell):
+            networks = self._read(shell)
+            chosen = next((n for n in networks if n.ssid == ssid), None)
+            if chosen is None:
+                raise WifiError(f"The gateway does not hold {ssid} any more")
+            if networks[0] is not chosen:
+                self._write(shell, [chosen, *(n for n in networks if n is not chosen)])
+            shell.run("wifi disconnect")
+            return self._shown(self._read(shell))
+
+        return self._with_shell(work)
+
+    def forget(self, ssid):
+        def work(shell):
+            networks = self._read(shell)
+            if ssid in [n.ssid for n in networks] and len(networks) == 1:
+                raise WifiError("That is the only network it holds. Add another first")
+            shell.run(f"wifi cred delete {quoted(ssid)}")
+            return self._shown(self._read(shell))
+
+        return self._with_shell(work)

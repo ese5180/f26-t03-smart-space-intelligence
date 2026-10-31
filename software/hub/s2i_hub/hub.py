@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import time
 
-from . import drills, notify, ota, protocol
+from . import drills, gateway_wifi, notify, ota, protocol
 from .insights import Insights
 from .rooms import Rooms
 from .settings import Settings
@@ -58,6 +58,9 @@ class Hub:
         self.sending = set()
         self.drill = None
         self.drill_gateway = None
+        self.wifi = gateway_wifi.GatewayWifi()
+        practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
+        self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
 
     # Sources call these. t_ms is the recorded time during replay.
 
@@ -216,6 +219,12 @@ class Hub:
             link = ota.BleLink
         self.updater.start(image, data, state, link, allow_older)
         return None
+
+    def wifi_for(self, gateway_id):
+        return self.practice_wifi if self.states[gateway_id].kind == "simulator" else self.wifi
+
+    def note_wifi(self, gateway_id, kind, ssid):
+        self._notes(self.states[gateway_id], [(kind, {"ssid": ssid})], wall_ms())
 
     def update_settings(self, change):
         values = self.settings.update(change)

@@ -228,13 +228,24 @@
       </div>
       <section class="card update-card" id="update-panel">
         <h3>Update the gateway from this computer</h3>
-        <p class="hint">Uses this computer's Bluetooth, so no phone is needed. The gateway restarts and the room goes unseen for about 90 seconds. If the new software has a problem, the gateway goes back by itself.</p>
+        <p class="hint">Uses this computer's Bluetooth, so no phone is needed. The gateway restarts and the room goes unseen for about 90 seconds. If the new software does not start properly, restarting the gateway takes it back to the old one.</p>
         <div class="line">
           <select id="update-image" aria-label="Software to install"></select>
           <button type="button" class="button primary" id="update-start">Update</button>
         </div>
         <p class="hint" id="update-note"></p>
         <div class="bar" id="update-bar" hidden><i id="update-fill"></i></div>
+      </section>
+      <section class="card update-card" id="wifi-panel">
+        <h3>Gateway Wi-Fi</h3>
+        <p class="hint">Somewhere new? Plug the gateway into this computer by USB and add the network here. The gateway joins only the first network on this list, so choose the one that is here.</p>
+        <ul class="wifi-list" id="wifi-list"></ul>
+        <form class="wifi-form" id="wifi-form" autocomplete="off">
+          <label class="field">Network name <input id="wifi-ssid" maxlength="32" required autocomplete="off"></label>
+          <label class="field">Password <input id="wifi-password" type="password" maxlength="64" autocomplete="new-password"></label>
+          <button type="submit" class="button primary" id="wifi-add">Add and use</button>
+        </form>
+        <p class="hint" id="wifi-note" role="status"></p>
       </section>
       <section class="later">
         <h3>Coming soon</h3>

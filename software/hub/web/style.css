@@ -276,6 +276,11 @@ input:hover, select:hover { border-color: var(--honey-deep); }
 .later-list .token { background: none; box-shadow: none; outline: 2px dashed var(--honey-deep); outline-offset: -2px; color: var(--walnut-soft); }
 
 .head-button { margin-left: auto; }
+.wifi-list li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; }
+.wifi-list b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wifi-list span { color: var(--walnut-soft); }
+.wifi-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); }
+.wifi-form .field { flex: 1 1 200px; }
 .card.rehearse { margin: 0 var(--space-6) var(--space-3); flex-flow: row wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); }
 .rehearse > div:first-child { flex: 1 1 340px; }
 .rehearse .warn { flex-basis: 100%; }

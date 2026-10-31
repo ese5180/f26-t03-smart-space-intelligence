@@ -1,4 +1,5 @@
 """REST, WebSocket and the page. Loopback only: there are no users or permissions yet (SEC-03)."""
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -10,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import gateway_wifi
 from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, shortest_wall, tangled
 from .settings import merged
 
@@ -22,6 +24,14 @@ MAX_CORNERS = 40
 MAX_ITEMS = 80
 MIN_FLOOR_M2 = 1
 MIN_WALL_M = .3
+
+
+class WifiChoice(BaseModel):
+    ssid: str = Field(max_length=64)
+    password: str = Field("", max_length=128)
+
+    def __repr__(self):
+        return f"WifiChoice({self.ssid!r})"
 
 
 class DrillRequest(BaseModel):
@@ -310,6 +320,37 @@ def create_app(hub):
         if reason:
             raise HTTPException(409, reason)
         return {"accepted": True}
+
+    async def wifi_step(gateway, work, kind=None, ssid=""):
+        """The serial port blocks, so it runs off the event loop. Radar frames must not wait for it."""
+        if gateway not in hub.states or hub.states[gateway].kind == "replay":
+            raise HTTPException(404, "No such gateway")
+        wifi = hub.wifi_for(gateway)
+        try:
+            networks = await asyncio.to_thread(work, wifi)
+        except gateway_wifi.WifiError as error:
+            raise HTTPException(409, str(error))
+        if networks is None:
+            return {"plugged_in": False, "networks": []}
+        if kind:
+            hub.note_wifi(gateway, kind, ssid)
+        return {"plugged_in": True, "networks": networks}
+
+    @app.get("/api/wifi/{gateway}")
+    async def wifi_list(gateway: str):
+        return await wifi_step(gateway, lambda wifi: wifi.list())
+
+    @app.post("/api/wifi/{gateway}")
+    async def wifi_add(gateway: str, choice: WifiChoice):
+        return await wifi_step(gateway, lambda wifi: wifi.add(choice.ssid, choice.password), "wifi.chosen", choice.ssid)
+
+    @app.post("/api/wifi/{gateway}/use")
+    async def wifi_use(gateway: str, choice: WifiChoice):
+        return await wifi_step(gateway, lambda wifi: wifi.use(choice.ssid), "wifi.chosen", choice.ssid)
+
+    @app.post("/api/wifi/{gateway}/forget")
+    async def wifi_forget(gateway: str, choice: WifiChoice):
+        return await wifi_step(gateway, lambda wifi: wifi.forget(choice.ssid), "wifi.forgotten", choice.ssid)
 
     @app.post("/api/drills", status_code=202)
     async def start_drill(request: DrillRequest):

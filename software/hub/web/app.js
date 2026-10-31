@@ -3,6 +3,7 @@ import {DeviceString, icon} from './devices.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
+import {WifiPanel} from './wifi-panel.js';
 import {playTour} from './tour.js';
 import {RoomStage} from './stage/stage.js';
 import {ZoneEditor} from './zones.js';
@@ -98,6 +99,8 @@ const TIMELINE_TEXT = {
   'notify.failed': (d) => `Could not send a message by ${d.channel}`,
   'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
   'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
+  'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
+  'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
   'room.saved': (d) => `Room layout saved with ${areaCount(d.zones)}`,
   'room.restored': (d) => `Went back to an earlier layout with ${areaCount(d.zones)}`,
@@ -114,6 +117,7 @@ const beads = new DeviceString($('beads'), selectDevice);
 const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? []);
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
+const wifiPanel = new WifiPanel(() => current());
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -936,7 +940,10 @@ function setPage(next) {
   if (page === 'areas') openEditor();
   if (page === 'room') roomPage.open();
   if (page === 'settings') settingsPage.open();
-  if (page === 'devices') loadImages();
+  if (page === 'devices') {
+    loadImages();
+    wifiPanel.load();
+  }
   if (page === 'history') loadRecordings();
   render();
   renderEvents();
