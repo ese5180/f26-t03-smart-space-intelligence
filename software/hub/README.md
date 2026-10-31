@@ -17,9 +17,10 @@ With no options the Hub searches the computer's own networks for a gateway. It t
 | Option | Purpose |
 | --- | --- |
 | `--gateway HOST[:PORT]` | Connect to this gateway, or `auto` to search. Repeat for more. Port 7402 by default |
-| `--simulate` | Add a built-in gateway. Its data is tagged synthetic and it can rehearse a firmware update |
+| `--simulate` | Add a built-in gateway. Its data is tagged synthetic, and its scripted person can wave, fall and get up |
 | `--recordings DIR` | Offer another folder of JSONL recordings for replay |
 | `--data-dir DIR` | Timeline database and raw records. Default `~/.s2i/hub`. These hold room positions, so keep them outside Git |
+| `--images DIR` | Folder of signed gateway images, one folder per release. Default `~/.s2i/private/releases` |
 
 ## The room
 
@@ -31,10 +32,20 @@ The interface uses plain words. An area is a zone in the API and the records, so
 
 | Page | Purpose |
 | --- | --- |
-| Home | The live room, its areas, what is coming next and recent activity. During a restart a card follows the update step by step |
-| Areas | Draw and edit areas on the floor plan, and go back to an older layout |
-| Devices | Every device on one string, the details of the selected one, radar updates over the last minute and software history |
-| History | What happened, with a filter, and the recordings to play back |
+| Home | The live room, its areas, its services and recent activity. During a restart a card follows the update step by step |
+| Areas | Draw and edit areas on the floor plan, and go back to an older layout. Warns when part of an area is out of the radar's view |
+| Room | Design the room: shape, doors, windows, furniture and where the radar stands, with what it can see drawn on the floor |
+| Devices | Every device on one string, radar updates over the last minute, a self check, and updating the gateway from this computer |
+| History | What happened, how the room was used, and the recordings to play back |
+| Settings | Night path, wave for the curtains, care, messages and privacy |
+
+## Designing the room
+
+A room is an outline of corners in metres, kept in `rooms/default/shape.json`. Dragging a wall keeps its right angles, dragging a corner lines it up with its neighbours (hold Alt to stop that), and a double click on a wall adds a corner. Ctrl+Z undoes, Delete removes and R turns what is selected.
+
+Tracks stay in the radar's own coordinates in the records. The Hub moves them into the room using where the radar stands, so areas and figures stay put if the radar is moved.
+
+What the radar can see is its sector, cut off at the side limit of the tracker's boundary box and stopped by walls. This is geometry, not a measurement.
 
 ## Sources stay labelled
 
@@ -51,6 +62,40 @@ The Hub times each restart from the packets alone, without help from the phone:
 | Wi-Fi to first radar frame | First packet of the new boot | First target frame |
 
 Version comes from a request the Hub sends after connecting. Firmware older than 0.2.1 rejects that request and adds one to its rejected-packet counter, and the page shows the version as not reported. An image running as a test appears as **Test image** until it confirms itself.
+
+## Updating the gateway from this computer
+
+Devices lists the signed images it finds. Each is checked before it is offered: signed with the team's key, for this gateway, and undamaged. The update goes over Bluetooth with `smpclient`, and no phone is needed.
+
+| Step | What happens |
+| --- | --- |
+| Reach | Connect to `S2I-Gateway` and read both slots. An image already running, or a gateway still on trial, is refused |
+| Send | Upload to the second slot. The old software keeps running; a dropped link resumes, four times at most |
+| Try | Mark the image for a trial and restart. The Hub never confirms it, because that would remove the way back |
+| Prove | Done only when the gateway returns with the new version and has confirmed itself |
+
+Without a watchdog, a new image that hangs rather than crashes will not go back by itself until something restarts the gateway.
+
+## Hand wave
+
+The radar node adds a reserved entry, id 254, to its target list: how many points near the nearest track move fast, and their mean speed. The gateway checks and forwards the list without reading it, so this needs no gateway change. A Hub older than this would draw that entry as a person, so update the Hub before the radar node.
+
+A wave is three separate bursts of fast motion within 2.5 s while standing still, and one long wave counts once. On 16 labelled two-second waves it recognised 8. On the mHomeGes dataset, thinned to match this radar, it gave 0.07 false events a minute during other deliberate gestures and 1.4 an hour in daily activity. One person made the waves, in one room, and the settings were chosen on these same waves.
+
+## Someone may need help
+
+The radar cannot measure height in this configuration, so a fall is not seen directly. Instead, the Hub watches for someone who stopped abruptly and stayed down, or who has not moved for a long time away from a bed or chair. It asks first, on screen, then tells staff. A wave or moving again ends it. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person, but on its own it only raises the question.
+
+| | Ask | Tell staff |
+| --- | --- | --- |
+| After an abrupt stop | 20 s | 60 s |
+| Otherwise | 15 min | 30 min |
+
+The long waits come from 5.7 hours of real recordings with no fall in them, with no bed or chair marked: 2 and 5 minutes gave 4.4 false alerts an hour, and 15 and 30 minutes gave 0.17. No real fall has been tested. This is a prompt to go and look. It is not a medical device and cannot notice every fall.
+
+## Room services
+
+Rules read the same notes as the timeline and decide what the room's devices should do. Commands have no path to the gateway yet, so a decision is carried out only in practice. On a live gateway it is shown as decided, not sent.
 
 ## Device states
 
@@ -77,7 +122,7 @@ Alerts come from the same packets as everything else and use their time, so a re
 
 ## Zones and occupancy
 
-A zone is a rectangle in radar coordinates, in metres: x to the radar's right, y away from it. Draw on the **Areas** page, or use the form for exact edges. A new room starts with zones that fit the demo model. Each different layout is kept as a numbered file that never changes. Going back makes an earlier one current without adding a file, and saving a layout that already exists uses that one again. Unsaved changes stay in the window until they are saved or undone, so going back waits for that.
+A zone is a rectangle in room coordinates, in metres. With the radar at the origin these are its own: x to its right, y away from it. Draw on the **Areas** page, or use the form for exact edges. A new room starts with zones that fit the demo model. Each different layout is kept as a numbered file that never changes. Going back makes an earlier one current without adding a file, and saving a layout that already exists uses that one again. Unsaved changes stay in the window until they are saved or undone, so going back waits for that.
 
 | State | Meaning |
 | --- | --- |
@@ -104,6 +149,14 @@ python software/hub/s2i.py check
 | --- | --- |
 | `GET /api/state` | All gateways with link quality, alerts and zones, current replay, layout version |
 | `GET /api/windows` | How many pages are connected. `app.py` stops the Hub when this stays at 0 |
+| `GET /api/check` | The self check, with what to fix |
+| `GET /api/insights?day=` | One day's totals: floor cells, hours, areas and link |
+| `GET`, `PUT /api/settings` | Settings. `PUT` merges and validates the whole result |
+| `POST /api/care/ack` | `{"gateway": "gw-1"}` says someone has looked |
+| `POST /api/notify/test` | Send a test message |
+| `GET /api/updates/{gateway}/images` | Signed images, checked |
+| `POST /api/updates/start` | `{"gateway": "gw-1", "image": "0.2.2"}` |
+| `GET`, `PUT`, `DELETE /api/rooms/default/shape` | The designed room. `DELETE` goes back to the sample room |
 | `GET /api/devices` | Version, states, link quality and alerts for each gateway |
 | `GET /api/devices/{gateway}/history` | Firmware versions and restarts, from the stored timeline |
 | `GET /api/rooms/default/layout` | Current layout |
@@ -116,6 +169,7 @@ python software/hub/s2i.py check
 | `POST /api/replay` | `{"recording": "name.jsonl", "speed": 1}` |
 | `DELETE /api/replay` | Stop the replay |
 | `POST /api/sim/update` | Rehearse an update on the built-in gateway |
+| `POST /api/sim/act` | `{"action": "wave"}`, `fall` or `get_up`, for the built-in gateway's person |
 | `WS /ws/live` | `state` every second, plus `frame` and `timeline` as they happen |
 
 Interactive documentation is at `/api/docs`. Requests carrying a foreign `Origin` or `Host` are refused, because room positions are private.
@@ -137,10 +191,17 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 | `s2i_hub/state.py` | One gateway's state, derived only from packets. Every change becomes a timeline note |
 | `s2i_hub/health.py` | Link quality and alerts. Pure logic |
 | `s2i_hub/zones.py` | Zone events and occupancy. Pure logic |
-| `s2i_hub/rooms.py` | Numbered room layouts |
+| `s2i_hub/gestures.py` | Hand wave. Pure logic |
+| `s2i_hub/care.py` | Someone who may need help. Pure logic |
+| `s2i_hub/services.py` | Night path and curtain rules. Pure logic |
+| `s2i_hub/insights.py` | Daily totals of how the room was used |
+| `s2i_hub/notify.py` | Messages out of the room |
+| `s2i_hub/ota.py` | Image checks and updating the gateway over Bluetooth |
+| `s2i_hub/settings.py` | The guest's and installer's choices |
+| `s2i_hub/rooms.py` | Numbered room layouts and the designed room |
 | `s2i_hub/hub.py` | Connects sources to the state, the records and the subscribers |
 | `s2i_hub/discover.py` | Finds a gateway on the local networks |
-| `s2i_hub/sources/` | Gateway TCP client, replay, and the built-in gateway |
+| `s2i_hub/sources/` | Gateway TCP client, replay, the built-in gateway and its scripted person |
 | `s2i_hub/store.py` | SQLite timeline and JSONL records |
 | `s2i_hub/api.py` | REST, WebSocket and the page |
 | `web/` | The application window. No build step |
@@ -151,7 +212,7 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 
 A new data source feeds `Hub.on_packet`. A new page reads `/api/state` or `/ws/live`. Replay runs recordings through the same path as a live gateway, so a recording can serve as a test.
 
-Actuator commands are not in the Hub yet: the gateway has no path for them.
+Actuator commands do not leave the Hub yet: the gateway has no path for them.
 
 ## Tests
 
