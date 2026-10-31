@@ -1,0 +1,52 @@
+"""Which radar tracks are people.
+
+The radar can hold a track on something that is not there. In the test room one sat 3.6 m away for
+minutes at a time, only while someone moved near the radar, and never followed them. Across 226,000
+recorded frames, nearly all of one person, 27.9% showed two or more tracks. A person gets into a room
+by walking, so a track that begins beside someone has to walk too before it counts. On the same frames
+that leaves 1.7% with two or more, and 1.6% with nobody, some of them the false track on its own.
+
+The first track in an empty room counts at once, because calling an occupied room empty is the worse
+mistake. Records keep every track, so this can be measured again."""
+import math
+
+MOVED_MM = 800        # how far a doubtful track must get from where it began
+RETURN_MM = 1000      # the tracker loses people who keep still, and finds them again about here
+RETURN_MS = 30_000
+FORGET_MS = 1500      # after this the tracker may give the id to something else
+
+
+class Track:
+    def __init__(self, x_mm, y_mm, person):
+        self.x_mm = x_mm
+        self.y_mm = y_mm
+        self.person = person
+        self.last_ms = 0
+
+
+class People:
+    def __init__(self):
+        self.tracks = {}
+        self.last_seen = {}  # id: where a person was, kept a while after their track ends
+
+    def _expected(self, x_mm, y_mm, here):
+        alone = not any(key in here and track.person for key, track in self.tracks.items())
+        return alone or any(math.hypot(x_mm - x, y_mm - y) <= RETURN_MM for x, y, _ in self.last_seen.values())
+
+    def among(self, targets, t_ms):
+        """The targets of this frame that are people, in the same form."""
+        self.tracks = {key: track for key, track in self.tracks.items() if t_ms - track.last_ms <= FORGET_MS}
+        self.last_seen = {key: spot for key, spot in self.last_seen.items() if t_ms - spot[2] <= RETURN_MS}
+        here = {target["id"] for target in targets}
+        people = []
+        for target in targets:
+            x_mm, y_mm = target["x_mm"], target["y_mm"]
+            track = self.tracks.get(target["id"])
+            if track is None:
+                track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here))
+            track.last_ms = t_ms
+            track.person = track.person or math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM
+            if track.person:
+                people.append(target)
+                self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
+        return people

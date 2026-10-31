@@ -10,6 +10,7 @@ from . import protocol
 from .care import CareWatch
 from .gestures import WaveDetector
 from .health import LinkHealth
+from .people import People
 from .rooms import DEFAULT_RADAR
 from .services import RoomServices
 from .settings import DEFAULTS
@@ -89,6 +90,7 @@ class GatewayState:
         self.link_health = LinkHealth()
         self.zones = ZoneEngine(zones)
         self.waves = WaveDetector()
+        self.people = People()
         self.motion_ms = None
         self.someone_ms = None
         self.watching_since_ms = None
@@ -211,6 +213,7 @@ class GatewayState:
         self.radar.reset()
         self.light.reset()
         self.link_health.reset()
+        self.people = People()
         self._reset_info()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
@@ -226,7 +229,7 @@ class GatewayState:
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
-        targets = [placed(target, self.radar_pose) for target in p["targets"]]
+        targets = self.people.among([placed(target, self.radar_pose) for target in p["targets"]], now_ms)
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
         self.watching_since_ms = self.watching_since_ms or now_ms
         if targets:
@@ -260,7 +263,7 @@ class GatewayState:
 
     def _wave(self, p, now_ms):
         motion = p.get("motion")
-        target = next((t for t in p["targets"] if motion and t["id"] == motion["track"]), None)
+        target = next((t for t in self.frame["targets"] if motion and t["id"] == motion["track"]), None)
         if motion:
             self.motion_ms = now_ms
         if target is None:

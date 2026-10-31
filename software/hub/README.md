@@ -96,6 +96,10 @@ Gateway software before 0.2.5 can knock itself off Wi-Fi for good after one ordi
 
 The shell shows passwords when it lists networks, and moving one means deleting and adding it again, so the Hub reads them for that one step. They are never returned to the page, logged or written to disk. It holds two networks at most, and only ASCII names and passwords: the shell drops anything else, including the curly apostrophe in a default iPhone name.
 
+## How many people
+
+The radar can hold a track on something that is not there, so the Hub decides which tracks are people (`s2i_hub/people.py`). The first track in an empty room counts at once. A track that begins beside someone counts once it has moved 0.8 m, or if it begins near where a person was lost in the last 30 s. Over 226,000 recorded frames this took two or more tracks from 27.9% of frames to 1.7%, and left nobody in 1.6%, some of them the false track alone. A second person who is already sitting still when the Hub starts is not counted until they move. Recordings keep every track.
+
 ## Trying it with a person
 
 Green lights show that devices are talking, not that the radar sees anyone. Devices offers two short exercises, which run on Home so they can be followed from across the room.
