@@ -62,6 +62,13 @@ class CareTests(unittest.TestCase):
         self.assertTrue(watch.snapshot(9000)["abrupt"])
         self.assertEqual(watch.snapshot(9000)["stage"], ALERT)
 
+    def test_an_abrupt_stop_keeps_its_peak_while_the_speed_fades(self):
+        watch = self.watch()
+        for i, speed in enumerate((1.6, 1.3, 1, .8)):
+            watch.frame([target(1, 2, speed, 0)], None, lambda t: False, i * FRAME_MS)
+        self.assertEqual(kinds(still(watch, 3, 400, x=1)), ["care.check"])
+        self.assertTrue(watch.snapshot(3400)["abrupt"])
+
     def test_a_gentle_stop_is_not_abrupt(self):
         watch = self.watch()
         notes = []

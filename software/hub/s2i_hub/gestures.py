@@ -2,18 +2,21 @@
 
 The radar node reports, for the nearest track, how many nearby points move fast and their mean radial speed. A track
 alone shows nothing: its velocity during a wave looks like standing still. Counted here are separate bursts of fast
-motion. A push or a raised arm makes one or two; a wave keeps going. Direction helps but cannot be required: the radar
-looks for 13 ms in every 100, so it often catches the hand going the same way twice."""
+motion. A push or a raised arm makes one or two; a wave keeps going. Direction cannot be required, because the radar
+looks for 13 ms in every 100 and often catches the hand going the same way twice.
+
+The numbers come from 16 labelled waves of our own and from 25 other people's gestures and daily movement in mHomeGes.
+At these settings 8 of 16 two-second waves were recognised, at 0.07 false events a minute during other deliberate
+gestures and 1.4 an hour in daily activity. A lower speed limit recognised 11 of 16 but gave 17 false events an hour,
+and a curtain that moves by itself is worse than having to wave for longer."""
 
 WALK_M_S = .7            # a track faster than this is walking, and walking swings the arms
 SETTLE_MS = 1000         # stay quiet this long after walking
 FAST_M_S = .3
-PEAK_M_S = .6            # a burst must reach this to count
+PEAK_M_S = 1.0           # a burst must reach this to count
 GAP_MS = 200             # a burst survives this long without motion
 WINDOW_MS = 2500
-BURSTS = 4
-ALTERNATING_BURSTS = 3   # fewer bursts are enough if direction clearly changes between them
-ALTERNATIONS = 2
+BURSTS = 3
 COOLDOWN_MS = 3000
 REARM_MS = 800           # one long wave is one wave: the hand must rest before another can begin
 
@@ -22,7 +25,6 @@ class Burst:
     def __init__(self, t_ms, speed):
         self.start_ms = self.end_ms = t_ms
         self.peak = abs(speed)
-        self.toward = speed < 0
 
 
 class WaveDetector:
@@ -47,9 +49,7 @@ class WaveDetector:
             self.bursts.append(Burst(t_ms, speed))
 
     def _waving(self):
-        strong = [burst for burst in self.bursts if burst.peak >= PEAK_M_S]
-        changes = sum(a.toward != b.toward for a, b in zip(strong, strong[1:]))
-        return len(strong) >= BURSTS or (len(strong) >= ALTERNATING_BURSTS and changes >= ALTERNATIONS)
+        return sum(burst.peak >= PEAK_M_S for burst in self.bursts) >= BURSTS
 
     def frame(self, motion, track_speed, t_ms):
         """motion comes from the radar node, or None without a track. Returns True on the frame a wave is recognised."""

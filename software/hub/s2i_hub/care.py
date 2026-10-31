@@ -120,8 +120,9 @@ class CareWatch:
             seen.add(track)
             x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
-            if speed >= HARD_STOP_M_S:
-                self.recent[track] = (t_ms, speed)
+            if speed >= HARD_STOP_M_S:  # keep the peak: a tracker's speed fades on the way down
+                since, peak = self.recent.get(track, (0, 0))
+                self.recent[track] = (t_ms, max(speed, peak if t_ms - since <= HARD_STOP_MS else 0))
             if track not in self.watches:
                 self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))

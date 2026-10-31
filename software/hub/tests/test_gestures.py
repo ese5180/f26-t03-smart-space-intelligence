@@ -8,7 +8,7 @@ from s2i_hub import protocol as p
 from s2i_hub.gestures import COOLDOWN_MS, SETTLE_MS, WaveDetector
 
 FRAME_MS = 100
-SPEEDS = {"+": 1.5, "-": -1.5, ".": 0, "f": .4}
+SPEEDS = {"+": 1.5, "-": -1.5, ".": 0, "f": .8}
 
 
 def motion(symbol, track=1):
@@ -25,7 +25,7 @@ class WaveTests(unittest.TestCase):
     def test_a_wave_is_one_event(self):
         self.assertEqual(len(run(WaveDetector(), "...++...--...++...--...++..")), 1)
 
-    def test_three_alternating_bursts_are_enough(self):
+    def test_three_bursts_are_enough(self):
         self.assertEqual(len(run(WaveDetector(), "..++....--....++...")), 1)
 
     def test_catching_the_hand_going_the_same_way_still_counts(self):
