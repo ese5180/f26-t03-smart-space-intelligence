@@ -283,7 +283,7 @@ input:hover, select:hover { border-color: var(--honey-deep); }
 .nearby[hidden] { display: none; }
 .nearby h4 { margin: 0 0 var(--space-1); }
 .nearby .wifi-list { max-height: 260px; overflow-y: auto; }
-.nearby .wifi-list li { flex-wrap: wrap; column-gap: var(--space-2); }
+.nearby .wifi-list li { flex-wrap: wrap; gap: 0 var(--space-2); }
 .nearby .wifi-list span { order: 1; flex-basis: 100%; font-size: .9em; }
 .wifi-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); }
 .wifi-form .field { flex: 1 1 200px; }

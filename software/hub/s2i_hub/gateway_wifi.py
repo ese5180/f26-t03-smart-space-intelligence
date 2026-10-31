@@ -17,6 +17,7 @@ PROMPT = "uart:~$"
 QUIET_S = .25
 ANSWER_S = 2
 PROBE_S = .5               # the DK's other port stays silent, and this happens on every visit to Devices
+BUSY_PROBE_S = 2           # joining a network can hold the shell for a moment
 CHUNK, CHUNK_GAP_S = 24, .02   # the shell's receive ring is 64 bytes
 MIN_PASSWORD, MAX_PASSWORD = 8, 64
 MAX_SSID = 32
@@ -170,19 +171,20 @@ def usb_shell(port=None):
     if not ports:
         return None
     busy = False
-    for name in ports:
-        try:
-            link = serial.Serial(name, BAUD, timeout=.05)
-        except serial.SerialException:
-            busy = True
-            continue
-        shell = Shell(link)
-        if PROMPT in shell.run("", PROBE_S):
-            return shell
-        shell.close()
+    for wait_s in (PROBE_S, BUSY_PROBE_S):
+        for name in ports:
+            try:
+                link = serial.Serial(name, BAUD, timeout=.05)
+            except serial.SerialException:
+                busy = True
+                continue
+            shell = Shell(link)
+            if PROMPT in shell.run("", wait_s):
+                return shell
+            shell.close()
     if busy:
         raise WifiError("Another program has the gateway's USB port open. Close it and try again")
-    return None
+    raise WifiError("The gateway is plugged in but did not answer. Try again in a moment")
 
 
 HEARD = (("Phone hotspot", 11, "2.4GHz", -44, "WPA3-SAE-AUTO", "Required"), ("Home Wi-Fi", 44, "5GHz", -52, "WPA2-PSK"),

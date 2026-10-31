@@ -2,7 +2,8 @@
 const $ = (id) => document.getElementById(id);
 const SHOWN_UNNAMED = 3;
 const JOIN_WAIT_MS = 45000;   // about 30 s for a good password: a 5 s pause, a scan and the handshake
-const JOIN_LOOK_MS = 4000;
+const JOIN_LOOK_MS = 3000;
+const JOIN_LEFT_MS = 20000;   // until then the gateway may still be on the network it is leaving
 const ROLES = {radar: 'Radar', light: 'Light'};
 
 const strength = (signal) => (signal >= -60 ? 'Strong' : signal >= -75 ? 'Fair' : 'Weak');
@@ -82,14 +83,21 @@ export class WifiPanel {
     const watch = this.watch = {};
     const id = this.available();
     this.note(`The gateway is moving to ${ssid}...`);
-    for (let waited = 0; waited < JOIN_WAIT_MS; waited += JOIN_LOOK_MS) {
+    const start = Date.now();
+    while (Date.now() - start < JOIN_WAIT_MS) {
       await new Promise((done) => { setTimeout(done, JOIN_LOOK_MS); });
       if (watch !== this.watch) return;
       const body = await fetch(`/api/wifi/${encodeURIComponent(id)}`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
       if (watch !== this.watch) return;
-      if (body?.networks.some((network) => network.connected && network.ssid === ssid)) {
+      const on = body?.networks.find((network) => network.connected);
+      if (on?.ssid === ssid) {
         this.show(body);
         this.note(`The gateway is on ${ssid}. Put this computer on ${ssid} too, and it will appear here in about a minute.`);
+        return;
+      }
+      if (on && Date.now() - start > JOIN_LEFT_MS) {
+        this.show(body);
+        this.note(`The gateway could not join ${ssid} and went back to ${on.ssid}. Check the password, and that ${ssid} is switched on and nearby.`);
         return;
       }
     }

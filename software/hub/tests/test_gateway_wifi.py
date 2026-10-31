@@ -2,8 +2,10 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import gateway_wifi
 from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell, WifiError, add_command, joined, parse, parse_nearby, parse_scan, quoted
 
 HOME = Network("Home-Base", "WPA2-PSK", "12345678", 5, 44, "MFP_DISABLED")
@@ -24,6 +26,36 @@ Scan request done
 def wifi(*networks):
     shell = PracticeShell(networks)
     return GatewayWifi(lambda: shell), shell
+
+
+class Port:
+    vid = gateway_wifi.SEGGER_VID
+    device = "COM9"
+
+
+class Finding(unittest.TestCase):
+    def link(self, *answers):
+        replies = iter(answers)
+        link = mock.Mock()
+        link.read.side_effect = lambda size: next(replies, b"")
+        return link
+
+    def found(self, link):
+        with mock.patch("serial.tools.list_ports.comports", return_value=[Port()]), mock.patch("serial.Serial", return_value=link):
+            return gateway_wifi.usb_shell()
+
+    def test_nothing_plugged_in(self):
+        with mock.patch("serial.tools.list_ports.comports", return_value=[]):
+            self.assertIsNone(gateway_wifi.usb_shell())
+
+    def test_a_gateway_that_answers(self):
+        self.assertIsInstance(self.found(self.link(b"uart:~$ ")), gateway_wifi.Shell)
+
+    def test_a_silent_gateway_is_not_called_unplugged(self):
+        with mock.patch.object(gateway_wifi, "PROBE_S", .01), mock.patch.object(gateway_wifi, "BUSY_PROBE_S", .01):
+            with self.assertRaises(WifiError) as said:
+                self.found(self.link())
+        self.assertIn("plugged in", str(said.exception))
 
 
 class Parsing(unittest.TestCase):
