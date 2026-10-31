@@ -13,8 +13,8 @@ LOG_MODULE_REGISTER(s2i_gateway, LOG_LEVEL_INF);
 int s2i_services_start(void);
 #endif
 
-/* The timer runs on through a soft reset and MCUboot does not feed it, so this must cover the
- * 90 s slot swap and the start of the new image. Firing before a trial confirms sends it back. */
+/* The timer runs on through a soft reset. MCUboot feeds it during the swap, so a trial has this
+ * long from its own start. Firing before the image confirms is what sends a hung trial back. */
 #define WATCHDOG_MS 180000
 
 static const struct device *const watchdog = DEVICE_DT_GET(DT_ALIAS(watchdog0));

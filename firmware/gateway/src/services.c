@@ -46,6 +46,7 @@ static atomic_t wifi_connected_once;
 static atomic_t wifi_reconnects;
 static atomic_t wifi_choice;
 static atomic_t wifi_joined;
+static atomic_t wifi_trying;
 static atomic_t upload_busy;
 K_SEM_DEFINE(upload_requested, 0, 1);
 K_THREAD_STACK_DEFINE(upload_stack, 8192);
@@ -143,7 +144,11 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			k_sem_give(&wifi_connect_requested);
 		} else {
 			LOG_WRN("Wi-Fi association failed; next stored network in 20 seconds");
-			atomic_inc(&wifi_choice);
+			/* The supplicant retries by itself and reports each failure: seen four
+			 * times for one request, which would land back on the same network. */
+			if (atomic_cas(&wifi_trying, 1, 0)) {
+				atomic_inc(&wifi_choice);
+			}
 			k_work_reschedule(&wifi_work, K_SECONDS(20));
 		}
 	} else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT) {
@@ -242,6 +247,7 @@ static int connect_stored(struct net_if *iface)
 	};
 
 	LOG_INF("Joining stored network %zu of %zu", pick.wanted + 1, pick.seen);
+	atomic_set(&wifi_trying, 1);
 	return net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
 }
 

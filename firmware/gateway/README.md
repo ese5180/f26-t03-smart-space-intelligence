@@ -43,7 +43,7 @@ On the nRF7002 DK the short-range radio shares the Wi-Fi antenna. The separate-a
 
 ## Provision and run
 
-Add Wi-Fi credentials using the local UART shell, then run `wifi cred auto_connect`. Credentials are stored in NVS. Do not put passwords in source or build configuration committed to Git. The console reports the assigned IPv4 address after DHCP.
+Add Wi-Fi credentials using the Gateway Wi-Fi card in the [Hub](../../software/hub/README.md), or the local UART shell. Credentials are stored in NVS, two networks at most. From version 0.2.4 the gateway tries the first, and moves to the next each time one fails. Zephyr's own stored connect stops at the first network that accepts the request, so older images never reach the second. Do not put passwords in source or build configuration committed to Git. The console reports the assigned IPv4 address after DHCP.
 
 Start the [Hub](../../software/hub/README.md) or the older [computer monitor](../../software/monitor/README.md). The main connection is **TCP 7402**, started after the gateway receives an IPv4 address. The receiver reconnects automatically and registers with a HELLO; only one TCP receiver is active at a time. UDP **7401** remains a compatibility option with a 30-second HELLO lease. A registered TCP client takes priority over UDP. The HTTP display binds to the computer's loopback interface.
 
@@ -72,7 +72,7 @@ The image version comes from `VERSION`; increase it for every image you distribu
 
 1. In nRF Device Manager, connect to `S2I-Gateway`, open **Image**, select the signed `.bin` and start with **Test and Confirm**.
 2. The image is written to the secondary slot in external SPI NOR (about one minute). The gateway then resets and MCUboot swaps the slots, which takes about 90 seconds; the app may report a timeout during the swap.
-3. The new image confirms itself 10 seconds after startup if the external Flash and network services are ready. In the app's advanced view, **Read** shows the new version in slot 0 as Active and Confirmed.
+3. From version 0.2.4 a three-minute watchdog resets an image that hangs, and MCUboot feeds it during the swap. The new image confirms itself 10 seconds after startup if the external Flash and network services are ready. In the app's advanced view, **Read** shows the new version in slot 0 as Active and Confirmed.
 
 Tested failure handling:
 - An image signed with another key, or whose contents do not match its hash, is rejected by MCUboot; the running image stays.

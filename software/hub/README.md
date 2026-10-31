@@ -76,11 +76,15 @@ Devices lists the signed images it finds. Each is checked before it is offered: 
 | Try | Mark the image for a trial and restart. The Hub never confirms it, because that would remove the way back |
 | Prove | Done only when the gateway returns with the new version and has confirmed itself |
 
-Without a watchdog, a new image that hangs rather than crashes will not go back by itself until something restarts the gateway.
+Gateway software from 0.2.4 starts a three-minute watchdog, fed only while the main thread and the system workqueue are alive. A hung trial is reset before it can confirm, and MCUboot then goes back. Measured on 2026-10-31 with an image made to hang: back on the old software, confirmed, about 7 minutes after the update began to restart. Software before 0.2.4 has no watchdog, so a hung image stays until something restarts the gateway.
+
+Going back to software older than 0.2.4 needs **Allow going back to older software** on Devices, and the watchdog already running then restarts the gateway once, three minutes after it returns.
 
 ## Moving the gateway to another Wi-Fi
 
 The gateway keeps its Wi-Fi networks in flash and joins only the first it holds: Zephyr's stored-network connect stops at the first request that is accepted, not the first that works. Adding a phone hotspot beside the home network is therefore not enough. Devices has a Gateway Wi-Fi card that does this over the USB cable, through the gateway's serial shell, and moves the chosen network to the front.
+
+From 0.2.4 the gateway moves to its next stored network when one fails, about a minute for each that is out of reach, so both can stay stored. The first is still the one it prefers.
 
 The shell shows passwords when it lists networks, and moving one means deleting and adding it again, so the Hub reads them for that one step. They are never returned to the page, logged or written to disk. It holds two networks at most, and only ASCII names and passwords: the shell drops anything else, including the curly apostrophe in a default iPhone name.
 
