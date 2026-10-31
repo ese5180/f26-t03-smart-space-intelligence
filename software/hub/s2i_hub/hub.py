@@ -61,7 +61,7 @@ class Hub:
         self._notes(state, state.packet(packet, now), now)
         if packet.get("kind") == protocol.TARGETS and state.packets != accepted:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
-                           **state.frame})
+                           **state.frame, "motion": packet.get("motion")})
 
     def on_address(self, gateway_id, address):
         self.states[gateway_id].address = address

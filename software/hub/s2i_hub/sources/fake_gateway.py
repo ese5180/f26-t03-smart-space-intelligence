@@ -1,23 +1,13 @@
 """A LAN v1 gateway on localhost, for tests and --simulate. All its data is tagged synthetic."""
 import asyncio
-import math
 import random
 import time
 
 from .. import protocol as p
+from .person import Person
 
 SYNTHETIC = 2
 RADAR_DOWN_S, RADAR_CONNECT_S = 1, 1.5   # after Wi-Fi returns: scanning, then connecting
-PATH_PERIOD_S = 28
-
-
-def walking_target(t_s):
-    """One person on a loop in front of the radar; integer mm like the real payload."""
-    a = 2 * math.pi * t_s / PATH_PERIOD_S
-    w = 2 * math.pi / PATH_PERIOD_S
-    return {"id": 1, "x_mm": round(1600 * math.sin(a)), "y_mm": round(3000 + 1500 * math.cos(2 * a)),
-            "z_mm": 900, "vx_mm_s": round(1600 * w * math.cos(a)),
-            "vy_mm_s": round(-3000 * w * math.sin(2 * a)), "vz_mm_s": 0}
 
 
 class FakeGateway:
@@ -39,6 +29,7 @@ class FakeGateway:
         self.start_time = time.monotonic()
         self.radar_ready_at = self.start_time
         self.task = None
+        self.person = Person()
 
     async def start(self):
         self.server = await asyncio.start_server(self._client, "127.0.0.1", self.port)
@@ -123,14 +114,14 @@ class FakeGateway:
 
     async def _run(self):
         tick = 0
-        start = time.monotonic()
         while True:
             await asyncio.sleep(1 / self.hz)
             tick += 1
             link = self.link()
             if link == 2:
                 self.frame += 1
-                frame = {"frame": self.frame, "targets": [walking_target(time.monotonic() - start)]}
+                target, motion = self.person.frame()
+                frame = {"frame": self.frame, "targets": [target], "motion": motion}
                 self.send(p.TARGETS, p.encode_targets(frame, seq=self.node_seq & 0xFFFF, source=SYNTHETIC))
                 self.node_seq += 1
                 self.frames_sent += 1

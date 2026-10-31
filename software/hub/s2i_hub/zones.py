@@ -118,6 +118,10 @@ class ZoneEngine:
             notes += self._set(zone, UNKNOWN, t_ms)
         return notes
 
+    def holding(self, track):
+        """The zone this track has been confirmed in, or None."""
+        return next((z for z in self.zones if (z["id"], track) in self.present and self.present[z["id"], track].confirmed), None)
+
     @property
     def watching(self):
         return self.observed_ms is not None

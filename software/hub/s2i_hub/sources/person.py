@@ -1,0 +1,121 @@
+"""A scripted person for the built-in gateway. Walks a loop, and on request goes somewhere, waves, falls or gets up.
+
+Everything here is synthetic and is tagged so. Numbers are in the same units the radar node sends."""
+import math
+
+PATH_PERIOD_S = 28
+WALK_M_S = 1.1
+SETTLE_S = 1.5           # stand still before and after a wave
+FRAME_S = .1
+FALL_S = 1
+TRACK_ID = 1
+# The shape of a real wave from the 10/26 recordings: + away from the radar, - toward it, at 10 frames a second.
+WAVE = "..++..--...++...--..+...-...++..--."
+HAND_M_S = {"+": 1.7, "-": -1.7, ".": 0}
+
+
+def loop_point(t_s):
+    a = 2 * math.pi * t_s / PATH_PERIOD_S
+    return 1.6 * math.sin(a), 3 + 1.5 * math.cos(2 * a)
+
+
+def target_at(x, y, vx=0, vy=0):
+    return {"id": TRACK_ID, "x_mm": round(x * 1000), "y_mm": round(y * 1000), "z_mm": 0,
+            "vx_mm_s": round(vx * 1000), "vy_mm_s": round(vy * 1000), "vz_mm_s": 0}
+
+
+def quiet_motion(hand=0):
+    fast = abs(hand) > .3
+    return {"track": TRACK_ID, "near": 6, "toward": 2 if hand < 0 else 0, "away": 2 if fast and hand > 0 else 0,
+            "mean_m_s": hand, "height_m": 0, "top_m": 0}
+
+
+class Person:
+    def __init__(self):
+        self.clock_s = 0
+        self.x, self.y = loop_point(0)
+        self.loop_s = 0
+        self.steps = []
+        self.down = False
+
+    @property
+    def state(self):
+        return "down" if self.down else self.steps[0][0] if self.steps else "walking"
+
+    def _go(self, x, y):
+        self.steps.append(("going", x, y))
+
+    def wave(self, at=None):
+        self.down = False
+        self.steps.clear()
+        if at:
+            self._go(*at)
+        self.steps += [("still", self.clock_s + 0, SETTLE_S), ("wave", 0), ("still", 0, SETTLE_S), ("return",)]
+
+    def fall(self, at=None):
+        self.steps.clear()
+        if at:
+            self._go(*at)
+        self.steps.append(("falling", 0))
+
+    def get_up(self):
+        self.down = False
+        self.steps = [("still", 0, 1), ("return",)]
+
+    def _walk_to(self, x, y):
+        dx, dy = x - self.x, y - self.y
+        distance = math.hypot(dx, dy)
+        step = WALK_M_S * FRAME_S
+        if distance <= step:
+            self.x, self.y = x, y
+            return True, 0, 0
+        self.x += dx / distance * step
+        self.y += dy / distance * step
+        return False, dx / distance * WALK_M_S, dy / distance * WALK_M_S
+
+    def _follow_loop(self):
+        self.loop_s += FRAME_S
+        x, y = loop_point(self.loop_s)
+        vx, vy = (x - self.x) / FRAME_S, (y - self.y) / FRAME_S
+        self.x, self.y = x, y
+        return target_at(x, y, vx, vy), quiet_motion()
+
+    def frame(self):
+        """One radar frame: (target, motion summary)."""
+        self.clock_s += FRAME_S
+        if self.down and not self.steps:
+            return target_at(self.x, self.y), quiet_motion()
+        if not self.steps:
+            return self._follow_loop()
+        step = self.steps[0]
+        if step[0] == "going":
+            arrived, vx, vy = self._walk_to(step[1], step[2])
+            if arrived:
+                self.steps.pop(0)
+            return target_at(self.x, self.y, vx, vy), quiet_motion()
+        if step[0] == "still":
+            left = step[2] - FRAME_S
+            self.steps[0] = ("still", step[1], left)
+            if left <= 0:
+                self.steps.pop(0)
+            return target_at(self.x, self.y), quiet_motion()
+        if step[0] == "wave":
+            symbol = WAVE[step[1]]
+            if step[1] + 1 < len(WAVE):
+                self.steps[0] = ("wave", step[1] + 1)
+            else:
+                self.steps.pop(0)
+            return target_at(self.x, self.y), quiet_motion(HAND_M_S[symbol])
+        if step[0] == "falling":
+            done = step[1] + FRAME_S
+            self.steps[0] = ("falling", done)
+            if done >= FALL_S:
+                self.steps.pop(0)
+                self.down = True
+            return target_at(self.x, self.y, 0, 1.4 * (1 - done)), quiet_motion(-2.4 if done < .6 else 0)
+        # Back to where the loop has reached by the time this person gets there.
+        self.loop_s += FRAME_S
+        arrived, vx, vy = self._walk_to(*loop_point(self.loop_s))
+        if arrived:
+            self.steps.pop(0)
+        return target_at(self.x, self.y, vx, vy), quiet_motion()

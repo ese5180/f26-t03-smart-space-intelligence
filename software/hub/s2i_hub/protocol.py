@@ -20,10 +20,12 @@ SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
 ROLES = ("radar", "light")
 LINKS = ("disconnected", "connecting", "subscribed")
 MAX_TARGETS = 12
+MOTION_ID = 254          # a reserved entry in the target list: the node's summary of the points near one track
 INFO_FORMAT = 1
 INFO_CONFIRMED = 0x01
 
 TARGET_FIELDS = ("id", "x_mm", "y_mm", "z_mm", "vx_mm_s", "vy_mm_s", "vz_mm_s")
+MOTION = struct.Struct("<BBBBhhhh")
 STATUS_FIELDS = ("node_boot_id", "node_uptime_ms", "rx_frames", "parse_errors", "uart_errors",
                  "ble_drops", "baud", "range_errors", "resync_bytes")
 HEALTH_FIELDS = ("frames_rx", "frames_rejected", "queue_drops", "wifi_sends", "wifi_errors")
@@ -77,11 +79,30 @@ def decode_targets(data):
                for i in range(count)]
     if len({t["id"] for t in targets}) != count:
         raise ValueError("Duplicate track ID in one frame")
-    return {"source": SOURCES[source], "seq": seq, "frame": frame, "targets": targets}
+    result = {"source": SOURCES[source], "seq": seq, "frame": frame, "targets": [t for t in targets if t["id"] != MOTION_ID]}
+    motion = next((t for t in targets if t["id"] == MOTION_ID), None)
+    if motion:
+        result["motion"] = decode_motion(motion)
+    return result
+
+
+def decode_motion(entry):
+    """The six i16 fields of a target entry, read as a summary of one track's points."""
+    packed = struct.pack("<6h", *(entry[k] for k in TARGET_FIELDS[1:]))
+    track, near, toward, away, mean_mm_s, height_mm, top_mm, _ = MOTION.unpack(packed)
+    return {"track": track, "near": near, "toward": toward, "away": away, "mean_m_s": mean_mm_s / 1000,
+            "height_m": height_mm / 1000, "top_m": top_mm / 1000}
+
+
+def motion_entry(motion):
+    fields = MOTION.pack(motion["track"], motion["near"], motion["toward"], motion["away"],
+                         round(motion["mean_m_s"] * 1000), round(motion["height_m"] * 1000),
+                         round(motion["top_m"] * 1000), 0)
+    return dict(zip(TARGET_FIELDS, (MOTION_ID, *struct.unpack("<6h", fields))))
 
 
 def encode_targets(frame, *, seq, source=2):
-    targets = frame["targets"]
+    targets = frame["targets"] + ([motion_entry(frame["motion"])] if frame.get("motion") else [])
     if source not in SOURCES or len(targets) > MAX_TARGETS:
         raise ValueError("Invalid source or target count")
     data = bytearray(TARGET_HEADER.pack(1, source, seq, frame["frame"], len(targets)))

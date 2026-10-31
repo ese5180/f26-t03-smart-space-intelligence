@@ -3,8 +3,10 @@
 Every change worth showing comes back as a note (kind, detail) for the timeline.
 Unknown and Stale are separate from offline: losing the gateway says nothing about a node."""
 from collections import deque
+import math
 
 from . import protocol
+from .gestures import WaveDetector
 from .health import LinkHealth
 from .zones import ZoneEngine
 
@@ -12,6 +14,7 @@ STALE_MS = 5000          # SRS-03: no report for 5 s
 FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
+MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 HALF_SEQ = 0x80000000
 
 
@@ -65,6 +68,8 @@ class GatewayState:
         self.light = Node()
         self.link_health = LinkHealth()
         self.zones = ZoneEngine(zones)
+        self.waves = WaveDetector()
+        self.motion_ms = None
         self._reset_info()
 
     def _reset_info(self):
@@ -168,6 +173,7 @@ class GatewayState:
         self.frame_times.append(now_ms)
         self.link_health.frame(now_ms)
         notes += self.zones.frame(p["targets"], now_ms)
+        notes += self._wave(p, now_ms)
         if self.radar.stale:
             self.radar.stale = False
             notes.append(("radar.resumed", {}))
@@ -176,6 +182,21 @@ class GatewayState:
             notes.append(("radar.first_frame", {"frame": p["frame"]}))
             notes += self._finish_restart(now_ms)
         return notes
+
+    def _wave(self, p, now_ms):
+        motion = p.get("motion")
+        target = next((t for t in p["targets"] if motion and t["id"] == motion["track"]), None)
+        if motion:
+            self.motion_ms = now_ms
+        if target is None:
+            self.waves.frame(None, 0, now_ms)
+            return []
+        speed = math.hypot(target["vx_mm_s"], target["vy_mm_s"]) / 1000
+        if not self.waves.frame(motion, speed, now_ms):
+            return []
+        zone = self.zones.holding(motion["track"])
+        return [("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],
+                                  "kind": zone and zone["kind"]})]
 
     def _finish_restart(self, now_ms):
         record = self.restart
@@ -269,4 +290,5 @@ class GatewayState:
             "alerts": self.link_health.active() if self.connected or self.kind != "replay" else [],
             "zones": self.zones.snapshot(),
             "restart": self.restart,
+            "hands": self.motion_ms is not None and now_ms - self.motion_ms <= MOTION_FRESH_MS,
         }
