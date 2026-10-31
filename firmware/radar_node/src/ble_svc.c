@@ -123,6 +123,9 @@ static void notify_targets(const struct ti_targets *targets)
 	}
 
 	memcpy(msg.t, targets->t, targets->n * sizeof(targets->t[0]));
+	if (targets->has_motion && msg.n < S2I_MAX_TARGETS) {
+		s2i_motion_to_target(&targets->motion, &msg.t[msg.n++]);
+	}
 	len = s2i_targets_encode(&msg, buf, sizeof(buf));
 
 	/* No partial packets: if the ATT MTU cannot hold this frame, drop it. */

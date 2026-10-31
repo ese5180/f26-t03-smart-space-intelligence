@@ -97,6 +97,16 @@ void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_fra
 	}
 }
 
+static int16_t get_i16(const uint8_t *p)
+{
+	return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint8_t count_u8(uint32_t count)
+{
+	return (uint8_t)MIN(count, UINT8_MAX);
+}
+
 /* Convert metres to mm, clamping to i16; each clamp counts as a range error. */
 static int16_t to_mm(float metres, uint32_t *range_errors)
 {
@@ -117,8 +127,99 @@ static int16_t to_mm(float metres, uint32_t *range_errors)
 	return (int16_t)lroundf(mm);
 }
 
+static const struct s2i_target *nearest_track(const struct ti_targets *out)
+{
+	const struct s2i_target *best = NULL;
+	int64_t best_mm2 = INT64_MAX;
+
+	for (uint8_t k = 0; k < out->n; k++) {
+		const struct s2i_target *t = &out->t[k];
+		int64_t mm2 = (int64_t)t->x_mm * t->x_mm + (int64_t)t->y_mm * t->y_mm;
+
+		if (mm2 < best_mm2) {
+			best = t;
+			best_mm2 = mm2;
+		}
+	}
+	return best;
+}
+
+/*
+ * Only this node sees the point cloud, and a hand barely moves the track. The
+ * Hub decides what the motion means; this reports how the points near the
+ * nearest track are moving.
+ */
+static void summarise_points(const uint8_t *tlv, uint32_t length, struct ti_targets *out)
+{
+	const struct s2i_target *track = nearest_track(out);
+
+	if (track == NULL) {
+		return;
+	}
+	out->has_motion = true;
+	out->motion.track = track->id;
+	if (tlv == NULL) {
+		return;
+	}
+
+	float xyz_unit = get_f32(tlv);
+	float doppler_unit = get_f32(tlv + 4);
+
+	if (!(xyz_unit > 0.0f) || !(doppler_unit > 0.0f)) {
+		return;
+	}
+
+	float track_x = track->x_mm / 1000.0f;
+	float track_y = track->y_mm / 1000.0f;
+	float height_sum = 0.0f;
+	float fast_sum = 0.0f;
+	float top = -INFINITY;
+	uint32_t near = 0, toward = 0, away = 0;
+	uint32_t points = (length - TI_POINTS_HEADER_LEN) / TI_POINT_LEN;
+
+	for (uint32_t i = 0; i < points; i++) {
+		const uint8_t *row = tlv + TI_POINTS_HEADER_LEN + i * TI_POINT_LEN;
+		float dx = get_i16(row) * xyz_unit - track_x;
+		float dy = get_i16(row + 2) * xyz_unit - track_y;
+		float z = get_i16(row + 4) * xyz_unit;
+		float speed = get_i16(row + 6) * doppler_unit;
+
+		if (dx * dx + dy * dy >= TI_NEAR_TRACK_M * TI_NEAR_TRACK_M) {
+			continue;
+		}
+		near++;
+		height_sum += z;
+		top = MAX(top, z);
+		if (fabsf(speed) > TI_FAST_POINT_M_S) {
+			fast_sum += speed;
+			if (speed < 0.0f) {
+				toward++;
+			} else {
+				away++;
+			}
+		}
+	}
+	if (near == 0) {
+		return;
+	}
+
+	uint32_t ignored = 0;
+
+	out->motion.near = count_u8(near);
+	out->motion.toward = count_u8(toward);
+	out->motion.away = count_u8(away);
+	out->motion.height_mm = to_mm(height_sum / near, &ignored);
+	out->motion.top_mm = to_mm(top, &ignored);
+	if (toward + away > 0) {
+		out->motion.mean_mm_s = to_mm(fast_sum / (toward + away), &ignored);
+	}
+}
+
 int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *out)
 {
+	const uint8_t *points = NULL;
+	uint32_t points_len = 0;
+
 	memset(out, 0, sizeof(*out));
 
 	if (len < TI_FRAME_HEADER_LEN || memcmp(frame, magic, sizeof(magic)) != 0 ||
@@ -144,7 +245,14 @@ int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *
 			return -EMSGSIZE;
 		}
 
-		if (type == TI_TLV_TRACKS || type == TI_TLV_TRACKS_ALT) {
+		if (type == TI_TLV_POINTS) {
+			if (length < TI_POINTS_HEADER_LEN ||
+			    (length - TI_POINTS_HEADER_LEN) % TI_POINT_LEN) {
+				return -EBADMSG;
+			}
+			points = frame + cursor;
+			points_len = length;
+		} else if (type == TI_TLV_TRACKS || type == TI_TLV_TRACKS_ALT) {
 			if (length % TI_TRACK_LEN) {
 				return -EBADMSG;
 			}
@@ -175,5 +283,6 @@ int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *
 		cursor += length;
 	}
 
+	summarise_points(points, points_len, out);
 	return 0;
 }

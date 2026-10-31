@@ -18,6 +18,9 @@
 #define TI_FRAME_MAX_LEN    4096
 #define TI_FRAME_MAX_TLVS   128
 
+#define TI_NEAR_TRACK_M   0.8f /* points this close belong to the person */
+#define TI_FAST_POINT_M_S 0.3f /* slower points are the standing body */
+
 #define TI_TLV_POINTS     301
 #define TI_POINTS_HEADER_LEN 20 /* four float units, two u16 counts */
 #define TI_POINT_LEN      10 /* i16 x, y, z, doppler, u8 snr, noise */
