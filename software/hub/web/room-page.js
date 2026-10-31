@@ -189,7 +189,7 @@ export class RoomPage {
     const view = radarView(outline, radar);
     $('room-size').textContent = `${Math.abs(signedArea(outline)).toFixed(1)} m² of floor`;
     $('room-coverage').textContent = `The radar can see about ${Math.round(floorShare(outline, view) * 100)}% of the floor.`;
-    const missing = this.areas().map((zone) => [zone, seenShare(zone_box(zone), view)]).filter(([, share]) => share < PARTLY_SEEN);
+    const missing = this.areas().map((zone) => [zone, seenShare(zone, view)]).filter(([, share]) => share < PARTLY_SEEN);
     $('room-areas').replaceChildren(...missing.map(([zone, share]) => element('li', {textContent: `${zone.name}: only ${Math.round(share * 100)}% in view`})));
   }
 
@@ -212,8 +212,4 @@ export class RoomPage {
     $('room-status').textContent = editor.problem || (dirty ? 'You have changes to save.' : this.note ?? '');
     $('room-status').dataset.tone = editor.problem ? 'bad' : '';
   }
-}
-
-function zone_box(zone) {
-  return {x0: zone.x0, x1: zone.x1, y0: zone.y0, y1: zone.y1};
 }

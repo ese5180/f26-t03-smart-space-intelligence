@@ -46,7 +46,7 @@ class Images(unittest.TestCase):
 
     def test_a_folder_of_releases_is_listed_newest_first(self):
         with tempfile.TemporaryDirectory() as folder:
-            for name, version in (("old", (0, 2, 0)), ("new", (0, 2, 2))):
+            for name, version in (("old", (0, 2, 9)), ("new", (0, 2, 10))):
                 Path(folder, name).mkdir()
                 Path(folder, name, "zephyr.signed.bin").write_bytes(signed(version))
             self.assertEqual([image["name"] for image in list_images([folder])], ["new", "old"])

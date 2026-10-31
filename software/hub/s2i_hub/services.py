@@ -20,7 +20,6 @@ class RoomServices:
         self.settings = settings
         self.light = {"on": False, "brightness": 0, "since_ms": None, "reason": None}
         self.light_off_ms = None
-        self.in_bed = set()
         self.curtain = {"position": 0.0, "from": 0.0, "target": None, "moved_ms": None}
 
     def _light_on(self, t_ms, reason):
@@ -65,10 +64,8 @@ class RoomServices:
             return []
         is_bed = detail.get("kind") == "bed"
         if is_bed and kind == "zone.entered":
-            self.in_bed.add(detail["track"])
             return self._light_out(t_ms) if self.light["on"] else []
         if is_bed and kind == "zone.left":
-            self.in_bed.discard(detail["track"])
             if in_hours(minute_of_day, minutes(path["from"]), minutes(path["to"])):
                 return self._light_on(t_ms, "left the bed")
         elif self.light["on"]:

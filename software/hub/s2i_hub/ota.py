@@ -87,7 +87,7 @@ def read_image(path):
 
 def list_images(folders):
     found = [read_image(path) for folder in folders if Path(folder).is_dir() for path in sorted(Path(folder).glob(IMAGE_GLOB))]
-    return sorted(found, key=lambda image: (image["version"] or "", image["name"]), reverse=True)
+    return sorted(found, key=lambda image: (version_key(image["version"]) if image["version"] else (), image["name"]), reverse=True)
 
 
 def version_key(text):
