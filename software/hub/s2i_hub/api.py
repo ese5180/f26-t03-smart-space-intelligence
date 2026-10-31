@@ -36,7 +36,7 @@ class Zone(BaseModel):
     @model_validator(mode="after")
     def has_area(self):
         if self.x1 - self.x0 < MIN_ZONE_M or self.y1 - self.y0 < MIN_ZONE_M:
-            raise ValueError(f"A zone must be at least {MIN_ZONE_M} m on each side")
+            raise ValueError(f"An area must be at least {MIN_ZONE_M} m on each side")
         return self
 
 
@@ -75,11 +75,17 @@ def create_app(hub):
     async def reject_foreign_origin(request: Request, call_next):
         if request.method != "GET" and foreign_origin(request.headers):
             return JSONResponse({"detail": "Foreign origin"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache"  # An updated Hub must not meet a page kept from before.
+        return response
 
     @app.get("/api/state")
     async def state():
         return hub.snapshot()
+
+    @app.get("/api/windows")
+    async def windows():
+        return {"open": len(hub.subscribers)}
 
     @app.get("/api/timeline")
     async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500)):
@@ -117,10 +123,9 @@ def create_app(hub):
     @app.post("/api/rooms/{room}/restore")
     async def restore_layout(room: str, request: Restore):
         known_room(room)
-        earlier = hub.rooms.get(request.version)
-        if earlier is None:
+        if hub.rooms.get(request.version) is None:
             raise HTTPException(404, "No such version")
-        return hub.save_layout(earlier["zones"])
+        return hub.restore_layout(request.version)
 
     @app.post("/api/rooms/{room}/template")
     async def use_template(room: str):

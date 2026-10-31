@@ -1,44 +1,24 @@
-// Lines on the room floor: octilinear routes, stations and the trains that run on them.
+// Marks on the room floor: the outline of each area, dashed while the room cannot be read.
 import * as THREE from 'three';
 
-const BEND_M = .28;
-const DASH_M = .26;
-const GAP_M = .2;
-export const FLOOR_Y = .014;
+const DASH_M = .2;
+const GAP_M = .16;
+const CORNER_STEPS = 6;
+export const FLOOR_Y = .03;
 
-// One bend at 45 degrees, the way a transit diagram connects two stations.
-export function octilinear(a, b) {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const run = Math.min(Math.abs(dx), Math.abs(dy));
-  const corner = Math.abs(dx) > Math.abs(dy)
-    ? [b[0] - Math.sign(dx) * run, a[1]]
-    : [a[0], b[1] - Math.sign(dy) * run];
-  return run < .01 || Math.abs(Math.abs(dx) - Math.abs(dy)) < .01 ? [a, b] : [a, corner, b];
-}
-
-export function route(stations) {
-  const points = [stations[0]];
-  for (let i = 1; i < stations.length; i++) points.push(...octilinear(stations[i - 1], stations[i]).slice(1));
-  return rounded(points);
-}
-
-function rounded(points) {
-  const out = [points[0]];
-  for (let i = 1; i < points.length - 1; i++) {
-    const [p, q, r] = [points[i - 1], points[i], points[i + 1]];
-    const before = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    const after = Math.hypot(r[0] - q[0], r[1] - q[1]);
-    const cut = Math.min(BEND_M, before / 2, after / 2);
-    const a = [q[0] + (p[0] - q[0]) * cut / before, q[1] + (p[1] - q[1]) * cut / before];
-    const c = [q[0] + (r[0] - q[0]) * cut / after, q[1] + (r[1] - q[1]) * cut / after];
-    for (let t = 0; t <= 1.001; t += .125) {
-      const u = 1 - t;
-      out.push([u * u * a[0] + 2 * u * t * q[0] + t * t * c[0], u * u * a[1] + 2 * u * t * q[1] + t * t * c[1]]);
+// A rounded rectangle on the floor, as a closed list of points.
+export function outline(x0, y0, x1, y1, radius = .16) {
+  const r = Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2);
+  const corners = [[x1 - r, y0 + r, -Math.PI / 2], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, Math.PI / 2], [x0 + r, y0 + r, Math.PI]];
+  const points = [];
+  for (const [cx, cy, start] of corners) {
+    for (let i = 0; i <= CORNER_STEPS; i++) {
+      const a = start + i / CORNER_STEPS * Math.PI / 2;
+      points.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
     }
   }
-  out.push(points.at(-1));
-  return out;
+  points.push(points[0]);
+  return points;
 }
 
 function strip(points, width, positions, indices) {
@@ -101,95 +81,4 @@ export function ribbon(points, width, color, {dashed = false, opacity = 1, y = F
     transparent: opacity < 1, opacity, depthWrite: false, toneMapped: false}));
   mesh.position.y = y;
   return mesh;
-}
-
-// Short pieces of a route, set beside it: the four light sections along a path.
-export function sections(points, count, length, offset) {
-  const lengths = [0];
-  for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
-  const total = lengths.at(-1);
-  const at = (distance) => {
-    let i = 1;
-    while (i < lengths.length - 1 && lengths[i] < distance) i += 1;
-    const f = (distance - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1);
-    const [ax, ay] = points[i - 1];
-    const [bx, by] = points[i];
-    const size = Math.hypot(bx - ax, by - ay) || 1;
-    return [ax + (bx - ax) * f - (by - ay) / size * offset, ay + (by - ay) * f + (bx - ax) / size * offset];
-  };
-  return Array.from({length: count}, (_, index) => {
-    const start = (index + .5) / count * total - length / 2;
-    return [0, .25, .5, .75, 1].map((f) => at(start + f * length));
-  });
-}
-
-export function disc(radius, color, y = FLOOR_Y + .002) {
-  const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 36), new THREE.MeshBasicMaterial({color, toneMapped: false}));
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = y;
-  return mesh;
-}
-
-export function ring(inner, outer, color, y = FLOOR_Y + .003) {
-  const mesh = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 40), new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide, toneMapped: false}));
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = y;
-  return mesh;
-}
-
-// Walks a route by distance. Trains carry one frame each, so their spacing is the link's frame rate.
-export class Trains {
-  constructor(scene, points, color, {count = 28, speed = 2.6} = {}) {
-    this.points = points;
-    this.speed = speed;
-    this.lengths = [0];
-    for (let i = 1; i < points.length; i++) {
-      this.lengths.push(this.lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
-    }
-    this.total = this.lengths.at(-1);
-    this.mesh = new THREE.InstancedMesh(new THREE.CapsuleGeometry(.055, .2, 4, 10), new THREE.MeshBasicMaterial({color, toneMapped: false}), count);
-    this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
-    this.positions = [];
-    this.limit = count;
-    this.matrix = new THREE.Matrix4();
-    this.quaternion = new THREE.Quaternion();
-    this.axis = new THREE.Vector3(0, 1, 0);
-    this.position = new THREE.Vector3();
-    this.direction = new THREE.Vector3();
-    this.scale = new THREE.Vector3(1, 1, 1);
-    scene.add(this.mesh);
-  }
-
-  depart() {
-    if (this.positions.length < this.limit) this.positions.push(0);
-  }
-
-  at(distance) {
-    let i = 1;
-    while (i < this.lengths.length - 1 && this.lengths[i] < distance) i += 1;
-    const span = this.lengths[i] - this.lengths[i - 1] || 1;
-    const f = (distance - this.lengths[i - 1]) / span;
-    const [ax, ay] = this.points[i - 1];
-    const [bx, by] = this.points[i];
-    this.position.set(ax + (bx - ax) * f, FLOOR_Y + .05, -(ay + (by - ay) * f));
-    this.direction.set(bx - ax, 0, -(by - ay)).normalize();
-  }
-
-  update(dt) {
-    this.positions = this.positions.map((p) => p + this.speed * dt).filter((p) => p < this.total);
-    this.positions.forEach((distance, index) => {
-      this.at(distance);
-      this.quaternion.setFromUnitVectors(this.axis, this.direction);
-      this.matrix.compose(this.position, this.quaternion, this.scale);
-      this.mesh.setMatrixAt(index, this.matrix);
-    });
-    this.mesh.count = this.positions.length;
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-
-  clear() {
-    this.positions = [];
-    this.mesh.count = 0;
-  }
 }

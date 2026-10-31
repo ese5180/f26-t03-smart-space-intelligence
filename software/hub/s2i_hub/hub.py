@@ -114,12 +114,22 @@ class Hub:
         return shown[::-1]
 
     def save_layout(self, zones):
-        now = wall_ms()
-        layout = self.rooms.save(zones, now)
-        for state in self.states.values():
-            state.zones.set_zones(zones)
-            self._notes(state, [("room.saved", {"version": layout["version"], "zones": len(zones)})], now)
-        self._publish({"type": "layout", "version": layout["version"]})
+        before = self.rooms.current()["zones"]
+        return self._apply_layout(before, self.rooms.save(zones, wall_ms()), "room.saved")
+
+    def restore_layout(self, version):
+        before = self.rooms.current()["zones"]
+        return self._apply_layout(before, self.rooms.use(version), "room.restored")
+
+    def _apply_layout(self, before, layout, kind):
+        """The same layout again changes nothing, so the areas keep what they have observed."""
+        zones = layout["zones"]
+        if zones != before:
+            now = wall_ms()
+            for state in self.states.values():
+                state.zones.set_zones(zones)
+                self._notes(state, [(kind, {"version": layout["version"], "zones": len(zones)})], now)
+            self._publish({"type": "layout", "version": layout["version"]})
         return layout
 
     @staticmethod

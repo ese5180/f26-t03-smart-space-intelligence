@@ -1,8 +1,10 @@
-// Draw and adjust zones on the room plan. The form beside it edits the same draft by keyboard.
+// Draw and adjust areas on the floor plan. The form beside it edits the same draft by keyboard.
 const SNAP_M = .05;
 const MIN_M = .2;
 const HANDLE_PX = 14;
-const ACCENT = '#ffc20e';
+const CLAY = '#c65d35';
+const CREAM = '#fff6e4';
+const INK = '#3f2a1d';
 
 const snap = (value) => Number((Math.round(value / SNAP_M) * SNAP_M).toFixed(2));
 const CORNERS = [['x0', 'y0'], ['x1', 'y0'], ['x0', 'y1'], ['x1', 'y1']];
@@ -13,9 +15,9 @@ export class ZoneEditor {
     this.canvas = canvas;
     this.onChange = onChange;
     this.zones = [];
+    this.saved = '[]';
     this.selectedId = null;
     this.gesture = null;
-    this.dirty = false;
     this.count = 0;
     canvas.addEventListener('pointerdown', (e) => this.down(e));
     canvas.addEventListener('pointermove', (e) => this.move(e));
@@ -31,46 +33,59 @@ export class ZoneEditor {
     return this.zones.find((z) => z.id === this.selectedId) ?? null;
   }
 
-  start(zones) {
+  get dirty() {
+    return JSON.stringify(this.zones) !== this.saved;
+  }
+
+  load(zones, selectedId = null) {
     this.zones = zones.map((z) => ({...z}));
+    this.saved = JSON.stringify(this.zones);
     this.count = zones.length;
-    this.selectedId = zones[0]?.id ?? null;
-    this.dirty = false;
+    this.selectedId = zones.some((z) => z.id === selectedId) ? selectedId : zones[0]?.id ?? null;
+    this.onChange();
+  }
+
+  discard() {
+    this.load(JSON.parse(this.saved), this.selectedId);
+  }
+
+  show(selectedId = null) {
+    if (selectedId) this.selectedId = selectedId;
     this.room.overlay = this;
     this.canvas.classList.add('editing');
     this.onChange();
   }
 
-  stop() {
+  hide() {
     this.room.overlay = null;
     this.canvas.classList.remove('editing');
   }
 
+  select(id) {
+    this.selectedId = id;
+    this.onChange();
+  }
+
   fresh(x0, y0, x1, y1) {
     this.count += 1;
-    return {id: `zone-${Date.now().toString(36)}-${this.count}`, name: `Zone ${this.count}`, kind: 'other', x0, y0, x1, y1};
+    return {id: `zone-${Date.now().toString(36)}-${this.count}`, name: `Area ${this.count}`, kind: 'other', x0, y0, x1, y1};
   }
 
   add() {
     const zone = this.fresh(-.5, 2, .5, 3);
     this.zones.push(zone);
     this.selectedId = zone.id;
-    this.changed();
+    this.onChange();
   }
 
   remove() {
     this.zones = this.zones.filter((z) => z.id !== this.selectedId);
     this.selectedId = this.zones.at(-1)?.id ?? null;
-    this.changed();
+    this.onChange();
   }
 
   update(patch) {
     if (this.selected) Object.assign(this.selected, patch);
-    this.changed();
-  }
-
-  changed() {
-    this.dirty = true;
     this.onChange();
   }
 
@@ -95,6 +110,7 @@ export class ZoneEditor {
   down(event) {
     if (!this.open) return;
     event.preventDefault();
+    document.activeElement?.blur();  // The form must follow the selection, and it skips a field in use.
     this.canvas.setPointerCapture(event.pointerId);
     const {px, py} = this.point(event);
     this.gesture = this.hit(px, py);
@@ -103,9 +119,9 @@ export class ZoneEditor {
     } else {
       const [x, y] = this.room.toWorld(px, py).map(snap);
       const zone = this.fresh(x, y, x, y);
+      this.gesture = {mode: 'draw', zone, startX: x, startY: y, before: this.selectedId};
       this.zones.push(zone);
       this.selectedId = zone.id;
-      this.gesture = {mode: 'draw', zone, startX: x, startY: y};
     }
     this.onChange();
   }
@@ -126,20 +142,20 @@ export class ZoneEditor {
       const y0 = snap(this.room.toWorld(px, py)[1] - gesture.grabY);
       Object.assign(zone, {x0, y0, x1: snap(x0 + width), y1: snap(y0 + depth)});
     } else {
-      zone[gesture.xKey] = gesture.xKey === 'x0' ? Math.min(x, zone.x1 - MIN_M) : Math.max(x, zone.x0 + MIN_M);
-      zone[gesture.yKey] = gesture.yKey === 'y0' ? Math.min(y, zone.y1 - MIN_M) : Math.max(y, zone.y0 + MIN_M);
+      zone[gesture.xKey] = snap(gesture.xKey === 'x0' ? Math.min(x, zone.x1 - MIN_M) : Math.max(x, zone.x0 + MIN_M));
+      zone[gesture.yKey] = snap(gesture.yKey === 'y0' ? Math.min(y, zone.y1 - MIN_M) : Math.max(y, zone.y0 + MIN_M));
     }
-    this.changed();
+    this.onChange();
   }
 
   up(event) {
     if (!this.open || !this.gesture) return;
-    const {mode, zone} = this.gesture;
+    const {mode, zone, before} = this.gesture;
     this.gesture = null;
     if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
     if (mode === 'draw' && (zone.x1 - zone.x0 < MIN_M || zone.y1 - zone.y0 < MIN_M)) {
       this.zones = this.zones.filter((z) => z !== zone);
-      this.selectedId = this.zones.at(-1)?.id ?? null;
+      this.selectedId = before;
       this.count -= 1;
       this.onChange();
     }
@@ -150,20 +166,32 @@ export class ZoneEditor {
       const picked = zone.id === this.selectedId;
       const [left, top] = room.project(zone.x0, zone.y1);
       const [right, bottom] = room.project(zone.x1, zone.y0);
-      ctx.fillStyle = picked ? 'rgba(255, 194, 14, .2)' : 'rgba(246, 243, 234, .1)';
-      ctx.fillRect(left, top, right - left, bottom - top);
-      ctx.strokeStyle = picked ? ACCENT : '#f6f3ea';
-      ctx.lineWidth = picked ? 3 : 1.5;
-      ctx.strokeRect(left, top, right - left, bottom - top);
-      ctx.font = '600 16px Bahnschrift, "Segoe UI", sans-serif';
+      ctx.beginPath();
+      ctx.roundRect(left, top, right - left, bottom - top, 10);
+      ctx.fillStyle = picked ? 'rgba(198, 93, 53, .32)' : 'rgba(255, 246, 228, .3)';
+      ctx.fill();
+      ctx.strokeStyle = picked ? CLAY : CREAM;
+      ctx.lineWidth = picked ? 3 : 2;
+      ctx.stroke();
+      ctx.font = '700 16px Candara, "Trebuchet MS", "Segoe UI", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#f6f3ea';
-      ctx.fillText(zone.name, left + 6, top + 19);
+      const width = ctx.measureText(zone.name).width;
+      ctx.fillStyle = picked ? CLAY : CREAM;
+      ctx.beginPath();
+      ctx.roundRect(left + 6, top + 6, width + 16, 24, 12);
+      ctx.fill();
+      ctx.fillStyle = picked ? CREAM : INK;
+      ctx.fillText(zone.name, left + 14, top + 23);
       if (!picked) continue;
-      ctx.fillStyle = ACCENT;
       for (const [xKey, yKey] of CORNERS) {
         const [cx, cy] = room.project(zone[xKey], zone[yKey]);
-        ctx.fillRect(cx - 6, cy - 6, 12, 12);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, 0, 2 * Math.PI);
+        ctx.fillStyle = CREAM;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = CLAY;
+        ctx.stroke();
       }
     }
   }

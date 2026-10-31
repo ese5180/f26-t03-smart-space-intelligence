@@ -10,7 +10,7 @@ python -m venv ~/.s2i/venvs/hub
 ~/.s2i/venvs/hub/Scripts/python software/hub/app.py
 ```
 
-`app.py` starts the Hub and opens it in a window of its own, and stops the Hub when that window closes. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
+`app.py` starts the Hub and opens it in a window of its own, and stops the Hub a few seconds after the last window closes. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
 
 With no options the Hub searches the computer's own networks for a gateway. It tries TCP 7402 on the /24 around each private address and accepts only a reply in LAN v1, so it finds the gateway again on a new hotspot without a configured address. If a found gateway stops answering, it searches again.
 
@@ -23,21 +23,22 @@ With no options the Hub searches the computer's own networks for a gateway. It t
 
 ## The room
 
-The window opens on a 3D hotel room with the radar on its south wall, in the radar's own coordinates. The furniture is a design model. Tracks and zones are measured. Walls facing the camera drop out of the way as the view turns.
+The window opens on a 3D wooden model of the room with the radar on its south wall, in the radar's own coordinates. The furniture is a design model. Figures and areas are measured. Walls facing the camera drop out of the way as the view turns.
 
-Lines on the floor are real paths. The cobalt Data line runs from the radar to the Hub, and every radar frame received is a train on it, so a weak link shows as thinning trains. A dashed line is not running: amber for the Night path and green for the Curtain line stay dashed until the gateway has a command path. A figure is drawn from smoothed positions for display only. Records keep the raw values.
+A sentence at the top says what is happening, such as "Someone is by the bed". Each radar track is a wooden figure, and the floor glows warm in any area someone is standing in. Without fresh frames an area reads Not sure, never Empty. A figure is drawn from smoothed positions for display only. Records keep the raw values.
+
+The interface uses plain words. An area is a zone in the API and the records, someone is a track, an update is a radar frame, and software is firmware.
 
 | Page | Purpose |
 | --- | --- |
-| Room | The live model, service status, zones and the event line. During a restart the event line follows the update stop by stop |
-| Network | Every device as a line map, with the details of the selected station |
-| Zones | Draw and edit zones on the plan, and restore saved versions |
-| Events | The timeline as a table, with a filter |
-| Replay | Play a recording through the same pipeline |
+| Home | The live room, its areas, what is coming next and recent activity. During a restart a card follows the update step by step |
+| Areas | Draw and edit areas on the floor plan, and go back to an older layout |
+| Devices | Every device on one string, the details of the selected one, radar updates over the last minute and software history |
+| History | What happened, with a filter, and the recordings to play back |
 
 ## Sources stay labelled
 
-Live radar, replay and synthetic data use the same pipeline and never share a label. A recording stays `replay` even if it was live when recorded. The page's label names the frames on screen, and it reads **No data** when there are none. A position older than 2 seconds is not drawn.
+Live radar, recordings and practice data use the same pipeline and never share a label. A recording stays `replay` even if it was live when recorded. The label at the top right names the frames on screen as Live, Recording or Practice, and it reads **Not connected** when there are none. A position older than 2 seconds is not drawn.
 
 ## Following a firmware update
 
@@ -76,7 +77,7 @@ Alerts come from the same packets as everything else and use their time, so a re
 
 ## Zones and occupancy
 
-A zone is a rectangle in radar coordinates, in metres: x to the radar's right, y away from it. Draw on the **Zones** page, or use the form for exact edges. A new room starts with zones that fit the demo model. Every save writes a new numbered layout and keeps the earlier ones. Restoring one saves it as a new version.
+A zone is a rectangle in radar coordinates, in metres: x to the radar's right, y away from it. Draw on the **Areas** page, or use the form for exact edges. A new room starts with zones that fit the demo model. Each different layout is kept as a numbered file that never changes. Going back makes an earlier one current without adding a file, and saving a layout that already exists uses that one again. Unsaved changes stay in the window until they are saved or undone, so going back waits for that.
 
 | State | Meaning |
 | --- | --- |
@@ -102,13 +103,14 @@ python software/hub/s2i.py check
 | Route | Purpose |
 | --- | --- |
 | `GET /api/state` | All gateways with link quality, alerts and zones, current replay, layout version |
+| `GET /api/windows` | How many pages are connected. `app.py` stops the Hub when this stays at 0 |
 | `GET /api/devices` | Version, states, link quality and alerts for each gateway |
 | `GET /api/devices/{gateway}/history` | Firmware versions and restarts, from the stored timeline |
 | `GET /api/rooms/default/layout` | Current layout |
-| `PUT /api/rooms/default/layout` | Save `{"zones": [...]}` as a new version |
-| `GET /api/rooms/default/versions` | Saved versions |
-| `POST /api/rooms/default/restore` | `{"version": 2}` makes that layout current as a new version |
-| `POST /api/rooms/default/template` | Makes the demo room zones current as a new version |
+| `PUT /api/rooms/default/layout` | Save `{"zones": [...]}` and make it current |
+| `GET /api/rooms/default/versions` | Each saved layout once, and which is in use |
+| `POST /api/rooms/default/restore` | `{"version": 2}` makes that layout current and adds nothing |
+| `POST /api/rooms/default/template` | Makes the demo room zones current |
 | `GET /api/timeline?gateway=&after_id=&limit=` | Connections, restarts, versions, alerts and zone events |
 | `GET /api/recordings` | Recordings available to replay |
 | `POST /api/replay` | `{"recording": "name.jsonl", "speed": 1}` |

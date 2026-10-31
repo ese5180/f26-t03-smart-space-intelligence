@@ -168,9 +168,19 @@ class ApiTests(unittest.TestCase):
     def test_page_is_served(self):
         self.assertIn("S²I Hub", self.client.get("/").text)
 
+    def test_the_page_is_checked_for_changes_every_time_it_loads(self):
+        for path in ("/", "/app.js", "/stage/stage.js"):
+            self.assertEqual(self.client.get(path).headers["cache-control"], "no-cache")
+
     def test_websocket_starts_with_a_snapshot(self):
         with self.client.websocket_connect("/ws/live") as socket:
             self.assertEqual(socket.receive_json()["type"], "state")
+
+    def test_open_windows_are_counted_by_their_sockets(self):
+        self.assertEqual(self.client.get("/api/windows").json(), {"open": 0})
+        with self.client.websocket_connect("/ws/live") as socket:
+            socket.receive_json()
+            self.assertEqual(self.client.get("/api/windows").json(), {"open": 1})
 
     def test_unknown_recording_is_refused(self):
         response = self.client.post("/api/replay", json={"recording": "../secret.jsonl"})

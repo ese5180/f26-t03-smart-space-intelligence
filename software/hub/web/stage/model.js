@@ -1,29 +1,36 @@
-// A hotel room as a porcelain model on an enamel plate, in radar coordinates: x to the radar's right,
-// y away from it. The furniture is a design model. Only the tracks and zones are measured.
+// The room as a wooden toy house, in radar coordinates: x to the radar's right, y away from it.
+// The furniture is a design model. Only the figures and the areas come from measurements.
 import * as THREE from 'three';
 
 const THICK = .14;
 const HIGH = 2.5;
+const PEAK = 1.3;
 const CUT = 1.05;
-const STUB = .12;
+const STUB = .1;
 const EASE_S = .18;
+const REVEAL_STEP_MS = 110;
+const REVEAL_EASE_S = .28;
+const FLOOR_PX_PER_M = 256;
 
 export const ROOM = {x0: -4, x1: 4, y0: 0, y1: 6};
 
-const mat = (color, roughness = .7, extra = {}) => new THREE.MeshStandardMaterial({color, roughness, envMapIntensity: .32, ...extra});
+const paint = (color, roughness = .84) => new THREE.MeshStandardMaterial({color, roughness, envMapIntensity: .2});
 const M = {
-  wall: mat(0xe9e6dc, .7),
-  white: mat(0xf5f3ec, .84),
-  soft: mat(0xc9ced9, .78),
-  grey: mat(0x98a0b2, .62),
-  cap: mat(0x0a1230, .5),
-  floor: mat(0x0c1640, .42, {envMapIntensity: .55}),
-  tile: mat(0x142055, .34, {envMapIntensity: .55}),
-  rug: mat(0xb9bfce, .96),
-  blanket: mat(0x2a49a6, .86),
-  metal: mat(0xcfd4dd, .32, {metalness: .7}),
-  board: mat(0xd2242c, .5),
-  glass: new THREE.MeshStandardMaterial({color: 0xcfe0ff, roughness: .08, transparent: true, opacity: .22, depthWrite: false}),
+  cream: paint(0xf8e7c9),
+  milk: paint(0xfff6e4),
+  birch: paint(0xefd4a4, .72),
+  ply: paint(0xc99a5e, .8),
+  oak: paint(0xcf9554, .66),
+  walnut: paint(0x7d4c30, .6),
+  clay: paint(0xc65d35),
+  mustard: paint(0xe6ad34),
+  sage: paint(0x93ab7b),
+  leaf: paint(0x6d9157),
+  moss: paint(0x56794a),
+  sky: paint(0xa5c8cc),
+  ink: paint(0x4a2f21, .5),
+  lit: new THREE.MeshBasicMaterial({color: 0xffe2a6, toneMapped: false}),
+  glass: new THREE.MeshStandardMaterial({color: 0xdcebe6, roughness: .1, transparent: true, opacity: .22, depthWrite: false}),
 };
 
 function shadowed(mesh) {
@@ -69,153 +76,504 @@ function cylinder(parent, material, top, bottom, h, x, y, base = 0) {
   return mesh;
 }
 
-function buildWall({a, b, normal, gaps = [], height = HIGH, drops = true}) {
+function ball(parent, material, radius, x, y, base) {
+  const mesh = shadowed(new THREE.Mesh(new THREE.SphereGeometry(radius, 20, 14), material));
+  mesh.position.set(x, base, -y);
+  parent.add(mesh);
+  return mesh;
+}
+
+function painting(width, height, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  draw(canvas.getContext('2d'), width, height);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+// The same grain and the same planks on every run.
+function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function oakPlanks(ctx, width, height) {
+  const random = seeded(7);
+  const rows = 19;
+  const row = height / rows;
+  for (let r = 0; r < rows; r++) {
+    let x = -random() * 500;
+    while (x < width) {
+      const length = 420 + random() * 520;
+      const tone = random();
+      ctx.fillStyle = `hsl(${30 + tone * 5}, ${50 + tone * 8}%, ${58 + tone * 9}%)`;
+      ctx.fillRect(x, r * row, length, row);
+      ctx.strokeStyle = 'rgba(96, 58, 28, .12)';
+      ctx.lineWidth = 1.2;
+      for (let g = 0; g < 8; g++) {
+        const y = r * row + random() * row;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.bezierCurveTo(x + length * .3, y + (random() - .5) * 9, x + length * .7, y + (random() - .5) * 9, x + length, y + (random() - .5) * 7);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(70, 40, 20, .4)';
+      ctx.fillRect(x + length - 2, r * row, 2, row);
+      x += length;
+    }
+    ctx.fillStyle = 'rgba(70, 40, 20, .34)';
+    ctx.fillRect(0, r * row, width, 2);
+  }
+}
+
+function checkTiles(ctx, width, height) {
+  const size = width / 6;
+  for (let x = 0; x < 6; x++) {
+    for (let y = 0; y < 6; y++) {
+      ctx.fillStyle = (x + y) % 2 ? '#a5c8cc' : '#fff6e4';
+      ctx.fillRect(x * size, y * size, size, size);
+    }
+  }
+  ctx.strokeStyle = 'rgba(120, 100, 80, .35)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * size, 0);
+    ctx.lineTo(i * size, height);
+    ctx.moveTo(0, i * size);
+    ctx.lineTo(width, i * size);
+    ctx.stroke();
+  }
+}
+
+function stripedRug(ctx, width, height) {
+  const bands = [['#f8e7c9', 26], ['#c65d35', 12], ['#f8e7c9', 40], ['#e6ad34', 8], ['#f8e7c9', 40], ['#93ab7b', 12]];
+  ctx.fillStyle = '#f8e7c9';
+  ctx.fillRect(0, 0, width, height);
+  let x = 0;
+  for (let i = 0; x < width; i++) {
+    const [color, size] = bands[i % bands.length];
+    ctx.fillStyle = color;
+    ctx.fillRect(x, 0, size, height);
+    x += size;
+  }
+  ctx.fillStyle = 'rgba(90, 60, 30, .06)';
+  for (let y = 0; y < height; y += 4) ctx.fillRect(0, y, width, 1.5);
+}
+
+function patchwork(ctx, width, height) {
+  const random = seeded(23);
+  const inks = ['#e6ad34', '#c65d35', '#93ab7b', '#f8e7c9', '#e6ad34', '#a5c8cc'];
+  const size = width / 6;
+  for (let x = 0; x < 6; x++) {
+    for (let y = 0; y < 5; y++) {
+      ctx.fillStyle = inks[Math.floor(random() * inks.length)];
+      ctx.fillRect(x * size, y * size, size, size);
+    }
+  }
+  ctx.strokeStyle = 'rgba(255, 246, 228, .85)';
+  ctx.setLineDash([8, 7]);
+  ctx.lineWidth = 3;
+  for (let i = 1; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * size, 0);
+    ctx.lineTo(i * size, height);
+    ctx.moveTo(0, i * size);
+    ctx.lineTo(width, i * size);
+    ctx.stroke();
+  }
+}
+
+function wainscot(ctx, width, height) {
+  ctx.fillStyle = '#93ab7b';
+  ctx.fillRect(0, 0, width, height);
+  const rail = height * .62;
+  ctx.fillStyle = '#fff1d8';
+  ctx.fillRect(0, rail, width, height - rail);
+  ctx.fillStyle = 'rgba(120, 90, 60, .24)';
+  for (let x = 0; x < width; x += 54) ctx.fillRect(x, rail, 3, height - rail);
+  ctx.fillStyle = '#efd4a4';
+  ctx.fillRect(0, rail - 10, width, 14);
+}
+
+function bathTiles(ctx, width, height) {
+  ctx.fillStyle = '#d3e3e0';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = 'rgba(255, 255, 255, .9)';
+  ctx.lineWidth = 3;
+  for (let y = 0; y < height; y += 40) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+    for (let x = (y / 40) % 2 * 40; x < width; x += 80) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + 40);
+      ctx.stroke();
+    }
+  }
+}
+
+function eveningSky(ctx, width, height) {
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, '#f6c98a');
+  sky.addColorStop(.7, '#fbe6bd');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#fff3cf';
+  ctx.beginPath();
+  ctx.arc(width * .62, height * .42, height * .13, 0, 2 * Math.PI);
+  ctx.fill();
+  for (const [color, top, wave] of [['#a9bd8f', .68, 40], ['#7f9f68', .8, 60]]) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, height);
+    for (let x = 0; x <= width; x += 20) ctx.lineTo(x, height * top + Math.sin(x / width * 9) * wave * .5);
+    ctx.lineTo(width, height);
+    ctx.fill();
+  }
+}
+
+function littleHouse(ctx, width, height) {
+  ctx.fillStyle = '#fff6e4';
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#e6ad34';
+  ctx.beginPath();
+  ctx.arc(width * .76, height * .3, 34, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.fillStyle = '#93ab7b';
+  ctx.beginPath();
+  ctx.ellipse(width * .5, height * 1.05, width * .62, height * .36, 0, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.fillStyle = '#c65d35';
+  ctx.beginPath();
+  ctx.moveTo(width * .28, height * .56);
+  ctx.lineTo(width * .46, height * .3);
+  ctx.lineTo(width * .64, height * .56);
+  ctx.fill();
+  ctx.fillStyle = '#f8e7c9';
+  ctx.fillRect(width * .32, height * .56, width * .28, height * .26);
+  ctx.fillStyle = '#7d4c30';
+  ctx.fillRect(width * .43, height * .66, width * .07, height * .16);
+}
+
+function picture(parent, texture, w, h, x, y, base) {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({map: texture, roughness: .85, envMapIntensity: .2}));
+  mesh.position.set(x, base, -y);
+  parent.add(mesh);
+  return mesh;
+}
+
+// Soft darkening where things meet the floor, which the shadow map alone leaves too clean.
+function shadeTexture(draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  draw(canvas.getContext('2d'));
+  return new THREE.CanvasTexture(canvas);
+}
+
+const contactTexture = shadeTexture((ctx) => {
+  ctx.filter = 'blur(14px)';
+  ctx.fillStyle = '#3e2412';
+  ctx.fillRect(26, 26, 76, 76);
+});
+const edgeTexture = shadeTexture((ctx) => {
+  const gradient = ctx.createLinearGradient(0, 0, 0, 128);
+  gradient.addColorStop(0, 'rgba(62,36,18,1)');
+  gradient.addColorStop(1, 'rgba(62,36,18,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 128, 128);
+});
+
+export const glowTexture = shadeTexture((ctx) => {
+  const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(.45, 'rgba(255,255,255,.45)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 128, 128);
+});
+
+export const areaTexture = shadeTexture((ctx) => {
+  ctx.filter = 'blur(10px)';
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(16, 16, 96, 96);
+});
+
+function shade(parent, texture, opacity, w, d, x, y, turn = 0, height = .009) {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d),
+    new THREE.MeshBasicMaterial({map: texture, transparent: true, opacity, depthWrite: false, toneMapped: false}));
+  mesh.rotation.set(-Math.PI / 2, 0, turn);
+  mesh.position.set(x, height, -y);
+  parent.add(mesh);
+}
+
+function contact(parent, w, d, x, y, opacity = .42) {
+  shade(parent, contactTexture, opacity, w * 1.5, d * 1.5, x, y);
+}
+
+function flat(parent, texture, w, d, x, y, height) {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({map: texture, roughness: .9, envMapIntensity: .2}));
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(x, height, -y);
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function buildWall({a, b, normal, gaps = [], height = HIGH, drops = true, material = M.cream}) {
   const group = new THREE.Group();
-  const flat = a[1] === b[1];
-  const fixed = flat ? a[1] : a[0];
-  const [start, end] = flat ? [a[0], b[0]] : [a[1], b[1]];
-  const piece = (from, to, low, high, material) => {
+  const horizontal = a[1] === b[1];
+  const fixed = horizontal ? a[1] : a[0];
+  const [start, end] = horizontal ? [a[0], b[0]] : [a[1], b[1]];
+  const piece = (from, to, low, high, skin) => {
     const length = to - from;
-    const mesh = shadowed(new THREE.Mesh(new THREE.BoxGeometry(flat ? length : THICK, high - low, flat ? THICK : length), material));
-    mesh.position.set(flat ? (from + to) / 2 : fixed, (low + high) / 2, -(flat ? fixed : (from + to) / 2));
+    const mesh = shadowed(new THREE.Mesh(new THREE.BoxGeometry(horizontal ? length : THICK, high - low, horizontal ? THICK : length), skin));
+    mesh.position.set(horizontal ? (from + to) / 2 : fixed, (low + high) / 2, -(horizontal ? fixed : (from + to) / 2));
     group.add(mesh);
   };
   const solid = (from, to) => {
-    piece(from, to, 0, height, M.wall);
-    piece(from - THICK / 2, to + THICK / 2, height, height + .03, M.cap);
+    piece(from, to, 0, height, material);
+    piece(from - THICK / 2, to + THICK / 2, height, height + .035, M.birch);
   };
   let cursor = start;
   for (const gap of gaps) {
     solid(cursor, gap.from);
-    if (gap.sill) piece(gap.from, gap.to, 0, gap.sill, M.wall);
+    if (gap.sill) piece(gap.from, gap.to, 0, gap.sill, material);
     if (gap.head < height) {
-      piece(gap.from, gap.to, gap.head, height, M.wall);
-      piece(gap.from, gap.to, height, height + .03, M.cap);
+      piece(gap.from, gap.to, gap.head, height, material);
+      piece(gap.from, gap.to, height, height + .035, M.birch);
     }
     cursor = gap.to;
   }
   solid(cursor, end);
-  return {group, normal, drops, level: 1, height, center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
+  return {group, normal, drops, level: 1, center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
+}
+
+// The back wall rises to a point with a lit round window, so the room reads as a house at once.
+function gable(parent) {
+  const half = 4 + THICK / 2;
+  const shape = new THREE.Shape();
+  shape.moveTo(-half, 0);
+  shape.lineTo(half, 0);
+  shape.lineTo(0, PEAK);
+  shape.closePath();
+  const mesh = shadowed(new THREE.Mesh(new THREE.ExtrudeGeometry(shape, {depth: THICK, bevelEnabled: false}), M.clay));
+  mesh.position.set(0, HIGH + .035, -6 - THICK / 2);
+  parent.add(mesh);
+  const face = -6 + THICK / 2 + .004;
+  const frame = new THREE.Mesh(new THREE.CircleGeometry(.33, 36), M.birch);
+  frame.position.set(0, HIGH + .5, face);
+  const window = new THREE.Mesh(new THREE.CircleGeometry(.26, 36), M.lit);
+  window.position.set(0, HIGH + .5, face + .004);
+  parent.add(frame, window);
+  const length = Math.hypot(half, PEAK);
+  const tilt = Math.atan2(PEAK, half);
+  for (const side of [-1, 1]) {
+    const beam = shadowed(new THREE.Mesh(new THREE.BoxGeometry(length + .3, .13, THICK + .22), M.birch));
+    beam.position.set(side * half / 2, HIGH + PEAK / 2 + .1, -6);
+    beam.rotation.z = -side * tilt;
+    parent.add(beam);
+  }
 }
 
 function door(parent, material, width, height, hingeX, hingeY, angle) {
   const pivot = new THREE.Group();
   pivot.position.set(hingeX, 0, -hingeY);
   pivot.rotation.y = angle;
-  const panel = shadowed(new THREE.Mesh(new THREE.BoxGeometry(width, height, .05), material));
+  const panel = shadowed(new THREE.Mesh(new THREE.BoxGeometry(width, height, .06), material));
   panel.position.set(-width / 2, height / 2, 0);
-  pivot.add(panel);
+  const knob = shadowed(new THREE.Mesh(new THREE.SphereGeometry(.05, 16, 12), M.mustard));
+  knob.position.set(-width + .12, Math.min(1, height - .1), .06);
+  pivot.add(panel, knob);
   parent.add(pivot);
 }
 
 function curtain(parent) {
-  const pleats = 34;
-  const mesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(.055, .055, 2.1, 10), M.soft, pleats);
+  const pleats = 40;
+  const fold = new THREE.CylinderGeometry(.052, .06, 2.12, 10);
+  const mesh = new THREE.InstancedMesh(fold, M.milk, pleats);
   mesh.castShadow = true;
   const place = new THREE.Matrix4();
   for (let i = 0; i < pleats; i++) {
-    const y = i < pleats / 2 ? .92 + i * .046 : 3.55 + (i - pleats / 2) * .046;
+    const y = i < pleats / 2 ? .92 + i * .04 : 4.34 + (i - pleats / 2) * .04;
     place.makeTranslation(-3.84 + (i % 2) * .05, 1.2, -y);
     mesh.setMatrixAt(i, place);
   }
   parent.add(mesh);
-  const rail = cylinder(parent, M.metal, .012, .012, 4.3, -3.84, 3, 0);
+  const rail = cylinder(parent, M.walnut, .022, .022, 4.3, -3.84, 3, 0);
   rail.rotation.x = Math.PI / 2;
   rail.position.y = 2.28;
 }
 
+function lamp(parent, x, y, base, size = 1) {
+  cylinder(parent, M.lit, .1 * size, .17 * size, .22 * size, x, y, base);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTexture, color: 0xffb95f, transparent: true, opacity: .5,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
+  glow.position.set(x, base + .12, -y);
+  glow.scale.setScalar(1.5 * size);
+  parent.add(glow);
+}
+
+function plant(parent, x, y) {
+  contact(parent, .5, .5, x, y);
+  cylinder(parent, M.clay, .15, .11, .26, x, y);
+  cylinder(parent, M.moss, .02, .03, .3, x, y, .26);
+  for (const [dx, dy, h, r, skin] of [[0, 0, .78, .21, M.leaf], [.14, .05, .62, .15, M.moss], [-.13, .06, .64, .16, M.leaf], [.05, -.13, .6, .14, M.sage], [-.04, -.06, .98, .13, M.sage]]) {
+    ball(parent, skin, r, x + dx, y + dy, h);
+  }
+}
+
 function bed(room) {
   const c = -1.6;
-  soft(room, M.soft, 2.36, 1.2, .1, c, 5.87, 0, .04);
-  soft(room, M.grey, 2.05, .24, 2.1, c, 4.8, .02, .03);
-  soft(room, M.white, 1.98, .26, 2.05, c, 4.8, .25, .07);
-  soft(room, M.white, 2.04, .08, 1.5, c, 4.42, .49, .04);
-  soft(room, M.blanket, 2.08, .05, .58, c, 4.1, .55, .025);
-  for (const [dx, y, w] of [[-.55, 5.5, .8], [.55, 5.5, .8], [-.5, 5.27, .7], [.5, 5.27, .7]]) {
-    soft(room, M.white, w, .17, .34, c + dx, y, .51, .08);
-  }
-  soft(room, M.blanket, .95, .15, .22, c, 5.02, .51, .07);
-  for (const x of [c - 1.44, c + 1.44]) {
-    soft(room, M.wall, .5, .5, .46, x, 5.66);
-    cylinder(room, M.metal, .025, .045, .18, x, 5.66, .5);
-    cylinder(room, M.white, .1, .14, .17, x, 5.66, .68);
+  contact(room, 2.5, 2.4, c, 4.85, .5);
+  soft(room, M.oak, 2.42, 1.1, .1, c, 5.88, 0, .05);
+  soft(room, M.walnut, 2.42, .05, .13, c, 5.88, 1.08, .025);
+  soft(room, M.oak, 2.14, .22, 2.16, c, 4.8, .06, .04);
+  for (const x of [c - .95, c + .95]) for (const y of [3.84, 5.76]) cylinder(room, M.walnut, .05, .05, .08, x, y);
+  soft(room, M.milk, 2.0, .28, 2.05, c, 4.8, .26, .08);
+  soft(room, M.mustard, 2.08, .11, 1.5, c, 4.42, .49, .05);
+  flat(room, painting(600, 440, patchwork), 2.0, 1.44, c, 4.42, .606);
+  for (const [dx, y, w] of [[-.5, 5.45, .82], [.5, 5.45, .82]]) soft(room, M.milk, w, .2, .4, c + dx, y, .52, .09);
+  soft(room, M.clay, .62, .17, .3, c, 5.12, .53, .08);
+  for (const x of [c - 1.46, c + 1.46]) {
+    contact(room, .5, .46, x, 5.66);
+    cylinder(room, M.walnut, .25, .25, .5, x, 5.66);
+    cylinder(room, M.clay, .04, .08, .16, x, 5.66, .5);
+    lamp(room, x, 5.66, .66);
   }
 }
 
 function desk(room) {
-  soft(room, M.wall, 2.3, .05, .62, -2.5, .34, .72, .02);
-  for (const x of [-3.58, -1.42]) soft(room, M.soft, .05, .72, .56, x, .34);
-  soft(room, M.soft, .46, .07, .46, -2.2, .78, .44, .03);
-  soft(room, M.soft, .46, .4, .06, -2.2, .56, .5, .03);
-  cylinder(room, M.metal, .02, .03, .44, -2.2, .78);
-  // The computer running the Hub and the gateway board stand where the data line ends.
-  soft(room, M.grey, .34, .015, .24, -3.05, .34, .77, .006);
-  const screen = soft(room, M.cap, .34, .22, .012, -3.05, .22, .78, .004);
-  screen.rotation.x = -.18;
-  soft(room, M.grey, .15, .02, .1, -1.85, .34, .77, .004);
+  contact(room, .66, 2.3, -3.65, 1.6);
+  soft(room, M.oak, .64, .06, 2.3, -3.64, 1.6, .72, .03);
+  for (const y of [.54, 2.66]) for (const x of [-3.9, -3.38]) cylinder(room, M.walnut, .03, .03, .72, x, y);
+  soft(room, M.sage, .46, .08, .46, -3.2, 1.55, .44, .04);
+  soft(room, M.sage, .07, .42, .46, -3, 1.55, .5, .035);
+  for (const [x, y] of [[-3.38, 1.36], [-3.02, 1.36], [-3.38, 1.74], [-3.02, 1.74]]) cylinder(room, M.walnut, .025, .025, .44, x, y);
+  // The computer running the Hub and the gateway stand on the desk, as they do at a demo.
+  soft(room, M.milk, .26, .02, .36, -3.62, 2.1, .78, .008);
+  const screen = soft(room, M.sky, .014, .24, .36, -3.78, 2.1, .79, .005);
+  screen.rotation.z = .18;
+  soft(room, M.clay, .12, .05, .17, -3.62, .95, .78, .012);
+  cylinder(room, M.ink, .008, .008, .15, -3.67, .95, .83);
 }
 
 function furnishings(room) {
-  soft(room, M.rug, 3.5, .018, 3.1, -1.6, 4.2, 0, .009);
-  soft(room, M.wall, 2.3, .46, .42, 1.95, .24, 0, .03);
-  soft(room, M.cap, 1.4, .05, .1, 1.95, .24, .46, .02);
-  soft(room, M.soft, 1.3, .44, .42, 3.72, 2.75, 0, .03);
-  soft(room, M.soft, .74, .4, .74, -3.2, 1.2, 0, .1);
-  soft(room, M.soft, .74, .46, .16, -3.2, 1.5, .4, .07);
-  soft(room, M.white, .42, .12, .42, -3.2, 1.2, .4, .05);
+  soft(room, M.cream, 3.5, .02, 3.1, -1.6, 4.2, .002, .01);
+  flat(room, painting(512, 256, stripedRug), 3.46, 3.06, -1.6, 4.2, .024);
+  contact(room, 2.3, .42, 1.95, .24);
+  soft(room, M.oak, 2.3, .5, .42, 1.95, .24, .06, .04);
+  for (const x of [.95, 2.95]) cylinder(room, M.walnut, .04, .04, .06, x, .24);
+  let shelfX = 1.05;
+  for (const [skin, w, h] of [[M.clay, .1, .3], [M.mustard, .08, .34], [M.sage, .12, .26], [M.sky, .09, .32], [M.milk, .11, .28]]) {
+    soft(room, skin, w, h, .24, shelfX, .24, .56, .012);
+    shelfX += w + .015;
+  }
+  cylinder(room, M.milk, .1, .08, .16, 2.75, .24, .56);
+  contact(room, 1.3, .44, 3.72, 2.75);
+  soft(room, M.oak, .5, .3, 1.3, 3.68, 2.75, .05, .04);
+  soft(room, M.mustard, .46, .1, 1.24, 3.68, 2.75, .35, .05);
+  contact(room, .8, .8, -3.3, 3.55);
+  soft(room, M.clay, .78, .36, .78, -3.3, 3.55, .08, .1);
+  soft(room, M.clay, .18, .5, .78, -3.6, 3.55, .4, .08);
+  soft(room, M.mustard, .42, .13, .42, -3.26, 3.55, .42, .06);
+  for (const [x, y] of [[-3.6, 3.26], [-3.0, 3.26], [-3.6, 3.84], [-3.0, 3.84]]) cylinder(room, M.walnut, .03, .03, .08, x, y);
+  cylinder(room, M.walnut, .13, .15, .03, -3.55, 2.96);
+  cylinder(room, M.walnut, .014, .014, 1.5, -3.55, 2.96, .03);
+  lamp(room, -3.55, 2.96, 1.5, 1.2);
+  plant(room, 3.6, .4);
+  plant(room, -3.55, 5.55);
 }
 
 function bathroom(room) {
-  soft(room, M.wall, 1.5, .82, .54, 2.25, 5.65, 0, .03);
-  cylinder(room, M.white, .2, .16, .05, 2.25, 5.65, .82);
-  cylinder(room, M.metal, .012, .012, .16, 2.25, 5.84, .84);
-  soft(room, M.white, .42, .34, .56, 3.72, 3.92, 0, .12);
-  soft(room, M.white, .2, .46, .46, 3.88, 3.92, .3, .05);
-  soft(room, M.soft, 1.02, .05, 1.42, 3.46, 5.22);
-  const front = new THREE.Mesh(new THREE.BoxGeometry(1, 2, .012), M.glass);
+  contact(room, 1.5, .54, 2.25, 5.65);
+  soft(room, M.oak, 1.5, .82, .54, 2.25, 5.65, 0, .03);
+  soft(room, M.milk, 1.56, .05, .58, 2.25, 5.65, .82, .02);
+  cylinder(room, M.milk, .2, .15, .08, 2.25, 5.62, .87);
+  cylinder(room, M.ink, .012, .012, .16, 2.25, 5.84, .87);
+  contact(room, .42, .56, 3.72, 3.92);
+  const bowl = cylinder(room, M.milk, .2, .15, .38, 3.62, 3.92);
+  bowl.scale.z = 1.25;
+  soft(room, M.milk, .18, .42, .4, 3.88, 3.92, .3, .05);
+  soft(room, M.sky, 1.02, .06, 1.42, 3.46, 5.22, .01, .02);
+  const front = new THREE.Mesh(new THREE.BoxGeometry(1, 2, .014), M.glass);
   front.position.set(3.46, 1, -4.5);
-  const side = new THREE.Mesh(new THREE.BoxGeometry(.012, 2, 1.4), M.glass);
+  const side = new THREE.Mesh(new THREE.BoxGeometry(.014, 2, 1.4), M.glass);
   side.position.set(2.95, 1, -5.2);
   room.add(front, side);
-  cylinder(room, M.metal, .014, .014, 1.9, 3.92, 5.88);
-  cylinder(room, M.metal, .11, .11, .02, 3.72, 5.7, 1.9);
-  soft(room, M.white, .8, .02, .5, 2.42, 3.92, 0, .01);
+  cylinder(room, M.ink, .014, .014, 1.9, 3.82, 5.82);
+  cylinder(room, M.ink, .11, .11, .02, 3.68, 5.68, 1.9);
+  soft(room, M.sage, .8, .025, .5, 2.42, 3.92, .012, .012);
+}
+
+function metreGrid() {
+  const points = [];
+  for (let x = -3; x <= 3; x++) points.push(x, .026, 0, x, .026, -6);
+  for (let y = 1; y <= 5; y++) points.push(-4, .026, -y, 4, .026, -y);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color: 0x5b3a22, transparent: true, opacity: .32, toneMapped: false}));
+  lines.visible = false;
+  return lines;
 }
 
 export function buildRoom(scene) {
   const room = new THREE.Group();
   scene.add(room);
 
-  const plate = shadowed(new THREE.Mesh(new THREE.BoxGeometry(8.76, .24, 6.76), M.wall));
-  plate.position.set(0, -.121, -3);
-  room.add(plate);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 6), M.floor);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, .001, -3);
-  floor.receiveShadow = true;
-  room.add(floor);
-  const tile = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), M.tile);
-  tile.rotation.x = -Math.PI / 2;
-  tile.position.set(2.7, .003, -4.7);
-  tile.receiveShadow = true;
-  room.add(tile);
+  // A base of glued birch plywood, with its layers showing at the edge, resting on the table.
+  shade(room, contactTexture, .5, 13, 10.4, .5, 3.1, 0, -.243);
+  soft(room, M.birch, 8.76, .09, 6.76, 0, 3, -.09, .02);
+  soft(room, M.ply, 8.78, .05, 6.78, 0, 3, -.14, .01);
+  soft(room, M.birch, 8.76, .1, 6.76, 0, 3, -.24, .03);
+  flat(room, painting(8 * FLOOR_PX_PER_M, 6 * FLOOR_PX_PER_M, oakPlanks), 8, 6, 0, 3, .002);
+  const tiles = painting(512, 512, checkTiles);
+  flat(room, tiles, 2.6, 2.6, 2.7, 4.7, .004);
+
+  shade(room, edgeTexture, .34, 8, .6, 0, 5.7);
+  shade(room, edgeTexture, .34, 6, .6, -3.7, 3, Math.PI / 2);
 
   const walls = [
     buildWall({a: [-4, 0], b: [4, 0], normal: [0, -1]}),
-    buildWall({a: [-4, 6], b: [4, 6], normal: [0, 1]}),
+    buildWall({a: [-4, 6], b: [4, 6], normal: [0, 1], material: M.sage}),
     buildWall({a: [-4, 0], b: [-4, 6], normal: [-1, 0], gaps: [{from: .9, to: 5.1, sill: .35, head: 2.25}]}),
     buildWall({a: [4, 0], b: [4, 6], normal: [1, 0], gaps: [{from: 1, to: 1.95, head: 2.15}]}),
-    buildWall({a: [1.4, 3.4], b: [1.4, 6], normal: [-1, 0], height: CUT, drops: false}),
-    buildWall({a: [1.4, 3.4], b: [4, 3.4], normal: [0, -1], height: CUT, drops: false, gaps: [{from: 2, to: 2.85, head: 2.1}]}),
+    buildWall({a: [1.4, 3.4], b: [1.4, 6], normal: [-1, 0], height: CUT, drops: false, material: M.sky}),
+    buildWall({a: [1.4, 3.4], b: [4, 3.4], normal: [0, -1], height: CUT, drops: false, material: M.sky, gaps: [{from: 2, to: 2.85, head: 2.1}]}),
   ];
   for (const wall of walls) room.add(wall.group);
 
-  const pane = new THREE.Mesh(new THREE.BoxGeometry(.02, 1.9, 4.2), M.glass);
-  pane.position.set(-4, 1.3, -3);
-  walls[2].group.add(pane);
-  curtain(walls[2].group);
-  door(walls[3].group, M.white, .95, 2.13, 4, -1.95, Math.PI / 2 + 1.05);
-  door(room, M.white, .85, CUT, 2.85, 3.4, -1.25);
+  const back = walls[1].group;
+  gable(back);
+  picture(back, painting(1024, 500, wainscot), 5.26, HIGH, -1.3, 5.925, HIGH / 2);
+  picture(back, painting(512, 480, bathTiles), 2.46, HIGH, 2.7, 5.925, HIGH / 2);
+  soft(back, M.walnut, 1.36, .96, .04, -1.6, 5.9, 1.46, .012);
+  picture(back, painting(512, 360, littleHouse), 1.22, .82, -1.6, 5.87, 1.94);
+  const mirror = cylinder(back, M.birch, .46, .46, .03, 2.25, 5.9, 0);
+  mirror.rotation.x = Math.PI / 2;
+  mirror.position.y = 1.62;
+  const silver = cylinder(back, M.sky, .4, .4, .02, 2.25, 5.87, 0);
+  silver.rotation.x = Math.PI / 2;
+  silver.position.y = 1.62;
+
+  const side = walls[2].group;
+  const view = picture(side, painting(840, 380, eveningSky), 4.2, 1.9, -4.02, 3, 1.3);
+  view.rotation.y = Math.PI / 2;
+  for (const y of [.9, 2.3, 3.7, 5.1]) soft(side, M.oak, .06, 1.9, .07, -3.98, y, .35, .01);
+  soft(side, M.oak, .09, .07, 4.26, -3.96, 3, .32, .01);
+  curtain(side);
+
+  door(walls[3].group, M.clay, .95, 2.13, 4, -1.95, Math.PI / 2 + 1.05);
+  door(room, M.milk, .85, CUT, 2.85, 3.4, -1.25);
 
   bed(room);
   desk(room);
@@ -223,19 +581,35 @@ export function buildRoom(scene) {
   bathroom(room);
 
   // Radar on its stand, facing into the room.
-  soft(room, M.grey, .3, .03, .22, 0, .12);
-  cylinder(room, M.metal, .012, .016, .86, 0, .12, .03);
-  soft(room, M.board, .15, .11, .025, 0, .13, .86, .006);
+  contact(room, .3, .24, 0, .12);
+  cylinder(room, M.walnut, .15, .17, .04, 0, .12);
+  cylinder(room, M.birch, .02, .025, .84, 0, .12, .04);
+  soft(room, M.clay, .32, .2, .09, 0, .13, .84, .03);
+  const eye = cylinder(room, M.milk, .05, .05, .02, 0, .08, 0);
+  eye.rotation.x = Math.PI / 2;
+  eye.position.y = .94;
+
+  const grid = metreGrid();
+  room.add(grid);
+
+  const started = performance.now();
+  walls.forEach((wall, index) => {
+    wall.level = .02;
+    wall.rise = started + 350 + index * REVEAL_STEP_MS;
+    wall.group.scale.y = wall.level;
+  });
 
   return {
-    update(camera, dt) {
-      const ease = 1 - Math.exp(-dt / EASE_S);
+    showGrid(shown) {
+      grid.visible = shown;
+    },
+    update(camera, dt, now) {
       for (const wall of walls) {
-        if (!wall.drops) continue;
         const facing = (camera.position.x - wall.center[0]) * wall.normal[0]
           + (-camera.position.z - wall.center[1]) * wall.normal[1];
-        const target = facing > .05 ? STUB : 1;
-        wall.level += (target - wall.level) * ease;
+        const risen = now >= wall.rise;
+        const target = !risen ? .02 : wall.drops && facing > .05 ? STUB : 1;
+        wall.level += (target - wall.level) * (1 - Math.exp(-dt / (now < started + 2500 ? REVEAL_EASE_S : EASE_S)));
         wall.group.scale.y = wall.level;
       }
     },

@@ -1,82 +1,85 @@
-// The live room: model, lines, tracks and the camera around them.
+// The live room: the toy house, the wooden figures in it and the camera around them.
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/OrbitControls.js';
 import {CSS2DObject, CSS2DRenderer} from 'three/addons/CSS2DRenderer.js';
 import {RoomEnvironment} from 'three/addons/RoomEnvironment.js';
-import {buildRoom, ROOM} from './model.js';
-import {disc, FLOOR_Y, ribbon, ring, route, sections, Trains} from './lines.js';
+import {areaTexture, buildRoom, glowTexture, ROOM} from './model.js';
+import {FLOOR_Y, outline, ribbon} from './lines.js';
 import {DisplayTracks} from './smooth.js';
 
-export const INK = {midnight: 0x0b1434, porcelain: 0xf6f3ea, scarlet: 0xe5282f, cobalt: 0x3f7bff, amber: 0xffc20e, green: 0x22b14c};
+const INK = {honey: 0xeec88a, cream: 0xfff6e4, clay: 0xc65d35, glow: 0xff8a3c};
+const CLOTHES = [0xc65d35, 0x5f8a58, 0xe0a22c, 0x6fa5b0];
+const WOOD = 0xefd4a4;
+const HAIR = 0x7d4c30;
 
 const FRAME_EXPIRY_MS = 2000;  // matches the Hub: an old position is never drawn
 const FLIGHT_MS = 1100;
-const TRAIL_DOTS = 22;
-const TRAIL_STEP_M = .22;
-const PULSE_S = 2.6;
+const ARRIVAL_MS = 1900;
+const REFIT_MS = 250;
+const FIT_ASPECT = {model: 1.2, plan: .95};  // in a narrower window the camera moves back to keep the whole room in view
+const TRAIL_DOTS = 18;
+const TRAIL_STEP_M = .26;
+const PULSE_S = 3.2;
+const GLOW_EASE_S = .35;
+const AREA_GLOW = .36;
+const POOL_GLOW = .26;
+const FIGURE_SCALE = .86;
+const FIGURE_LIGHTS = 3;
+const FIGURE_LIGHT = 1.3;
 const FOV_DEG = 70;            // aoaFovCfg in the radar configuration
 const REACH_M = 6.2;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const VIEWS = {
-  model: {position: [5.9, 11.2, 9.1], target: [0, .2, -3.05]},
+  model: {position: [6.2, 12.1, 10.5], target: [-.3, 1.1, -3]},
   plan: {position: [0, 17.5, -3.099], target: [0, 0, -3.1]},
   radar: {position: [0, 2.3, 2.2], target: [0, .5, -4]},
 };
-const DATA_STATIONS = [['radar', 'Radar', [0, .5]], ['xiao', 'XIAO', [-.75, .95]], ['gateway', 'Gateway', [-1.85, .95]], ['hub', 'Hub', [-3.1, .95]]];
-const ZONE_STYLE = {
-  occupied: {line: INK.scarlet, fill: INK.scarlet, opacity: .22, word: 'Occupied'},
-  empty: {line: INK.porcelain, fill: INK.porcelain, opacity: .04, word: 'Empty'},
-  unknown: {line: INK.porcelain, fill: INK.porcelain, opacity: .02, word: 'Unknown'},
-};
+const ZONE_WORD = {occupied: 'someone here', empty: 'empty', unknown: 'not sure'};
 
-function plate(html, className, onClick) {
+function plate(text, className, onClick) {
   const element = document.createElement('button');
   element.type = 'button';
   element.className = `plate-3d ${className}`;
-  element.innerHTML = html;
-  if (onClick) element.addEventListener('click', onClick);
-  else element.disabled = true;
+  element.textContent = text;
+  element.addEventListener('click', onClick);
   return new CSS2DObject(element);
 }
 
-function floorRect(x0, y0, x1, y1) {
-  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
-}
-
-function makeFigure(scene) {
-  const material = new THREE.MeshStandardMaterial({color: INK.scarlet, roughness: .5, transparent: true});
+// A peg figure: a turned wooden body, a painted coat and a round head.
+function makeFigure(scene, index) {
+  const coat = new THREE.MeshStandardMaterial({color: CLOTHES[index % CLOTHES.length], roughness: .7, transparent: true, envMapIntensity: .3});
+  const wood = new THREE.MeshStandardMaterial({color: WOOD, roughness: .62, transparent: true, envMapIntensity: .3});
+  const hair = new THREE.MeshStandardMaterial({color: HAIR, roughness: .6, transparent: true, envMapIntensity: .3});
   const group = new THREE.Group();
-  const capsule = (radius, length) => {
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 6, 12), material);
+  group.scale.setScalar(FIGURE_SCALE);
+  const part = (geometry, material) => {
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = true;
+    group.add(mesh);
     return mesh;
   };
-  const limb = (radius, length, x, y) => {
-    const pivot = new THREE.Object3D();
-    pivot.position.set(x, y, 0);
-    const mesh = capsule(radius, length);
-    mesh.position.y = -(length / 2 + radius);
-    pivot.add(mesh);
-    group.add(pivot);
-    return pivot;
-  };
-  const legs = [limb(.08, .68, -.1, .9), limb(.08, .68, .1, .9)];
-  const arms = [limb(.058, .5, -.26, 1.48), limb(.058, .5, .26, 1.48)];
-  const torso = capsule(.18, .42);
-  torso.position.y = 1.2;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(.13, 24, 18), material);
-  head.position.y = 1.7;
-  head.castShadow = true;
-  group.add(torso, head, ring(.26, .34, INK.scarlet, .02));
-  const tag = plate('', 'track');
-  tag.position.set(0, 2.15, 0);
-  group.add(tag);
-  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(.06, 20), new THREE.MeshBasicMaterial({color: INK.scarlet, toneMapped: false}), TRAIL_DOTS);
+  const turned = (profile, material) => part(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 32), material);
+  turned([[.001, 0], [.25, 0], [.28, .04], [.27, .11], [.2, .52], [.18, .84], [.21, 1.08], [.2, 1.18], [.13, 1.26], [.001, 1.27]], coat);
+  turned([[.001, 1.25], [.1, 1.25], [.09, 1.31], [.001, 1.32]], wood);
+  const head = part(new THREE.SphereGeometry(.22, 28, 20), wood);
+  head.position.y = 1.5;
+  const cap = part(new THREE.SphereGeometry(.23, 28, 14, 0, 2 * Math.PI, 0, 1.45), hair);
+  cap.position.y = 1.51;
+  cap.rotation.x = -.42;
+  for (const side of [-1, 1]) {
+    const eye = part(new THREE.SphereGeometry(.021, 10, 8), hair);
+    eye.position.set(side * .08, 1.49, .205);
+  }
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({map: glowTexture, color: INK.glow, transparent: true,
+    opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.y = FLOOR_Y + .002;
+  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(.055, 18), new THREE.MeshBasicMaterial({color: CLOTHES[index % CLOTHES.length], transparent: true, opacity: .55, toneMapped: false}), TRAIL_DOTS);
   dots.frustumCulled = false;
   dots.count = 0;
-  scene.add(group, dots);
-  return {group, material, legs, arms, tag, dots, trail: [], last: null};
+  scene.add(group, pool, dots);
+  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null};
 }
 
 export class RoomStage {
@@ -103,7 +106,7 @@ export class RoomStage {
     const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.VSMShadowMap;
     renderer.localClippingEnabled = true;
     host.prepend(renderer.domElement);
     this.renderer = renderer;
@@ -113,7 +116,7 @@ export class RoomStage {
     this.labels = labels;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(INK.midnight);
+    scene.background = new THREE.Color(INK.honey);
     const environment = new THREE.PMREMGenerator(renderer);
     scene.environment = environment.fromScene(new RoomEnvironment(renderer), .04).texture;
     this.scene = scene;
@@ -125,31 +128,45 @@ export class RoomStage {
     controls.dampingFactor = .08;
     controls.minDistance = 4;
     controls.maxDistance = 30;
-    controls.maxPolarAngle = 1.62;
+    controls.maxPolarAngle = 1.5;
     controls.target.set(...VIEWS.model.target);
     this.controls = controls;
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x27346e, .9));
-    const key = new THREE.DirectionalLight(0xfff5ea, 2.3);
-    key.position.set(-5, 11, 3);
+    scene.add(new THREE.HemisphereLight(0xfff0d8, 0xd9a76a, 1.05));
+    const key = new THREE.DirectionalLight(0xffe4bd, 1.9);
+    key.position.set(-6, 11, 4);
     key.target.position.set(0, 0, -3);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.radius = 5;
-    key.shadow.bias = -.0004;
-    Object.assign(key.shadow.camera, {left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 30});
-    scene.add(key, key.target);
+    key.shadow.radius = 6;
+    key.shadow.blurSamples = 16;
+    key.shadow.bias = -.0002;
+    Object.assign(key.shadow.camera, {left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 32});
+    const fill = new THREE.DirectionalLight(0xffd8bb, .4);
+    fill.position.set(7, 5, 6);
+    scene.add(key, key.target, fill);
 
     this.model = buildRoom(scene);
     this.buildField();
-    this.buildDataLine();
-    this.lines = new THREE.Group();
+    this.lights = Array.from({length: FIGURE_LIGHTS}, () => {
+      const light = new THREE.PointLight(0xffb769, 0, 5, 1.7);
+      scene.add(light);
+      return light;
+    });
+    const radarLabel = plate('Radar', 'device', () => this.onSelect('device', 'radar'));
+    radarLabel.position.set(0, .22, .12);
+    scene.add(radarLabel);
+    this.deviceLabel = radarLabel;
     this.zones = new THREE.Group();
-    scene.add(this.lines, this.zones);
+    scene.add(this.zones);
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     renderer.setAnimationLoop(() => this.loop());
+    if (!reducedMotion) {
+      camera.position.set(10, 13, 14);
+      this.setView('model', ARRIVAL_MS);
+    }
   }
 
   buildField() {
@@ -158,45 +175,18 @@ export class RoomStage {
     const start = (90 - FOV_DEG) * Math.PI / 180;
     const sweep = 2 * FOV_DEG * Math.PI / 180;
     const fan = new THREE.Mesh(new THREE.CircleGeometry(REACH_M, 64, start, sweep),
-      new THREE.MeshBasicMaterial({color: 0x9db8ff, transparent: true, opacity: .07, depthWrite: false, clippingPlanes: clip, toneMapped: false}));
+      new THREE.MeshBasicMaterial({color: INK.cream, transparent: true, opacity: .08, depthWrite: false, clippingPlanes: clip, toneMapped: false}));
     fan.rotation.x = -Math.PI / 2;
-    fan.position.set(0, .006, -.13);
+    fan.position.set(0, .012, -.13);
     this.scene.add(fan);
     this.pulses = [0, 1, 2].map((index) => {
       const mesh = new THREE.Mesh(new THREE.RingGeometry(.975, 1, 64, 1, start, sweep),
-        new THREE.MeshBasicMaterial({color: INK.porcelain, transparent: true, opacity: 0, depthWrite: false, clippingPlanes: clip, toneMapped: false}));
+        new THREE.MeshBasicMaterial({color: INK.cream, transparent: true, opacity: 0, depthWrite: false, clippingPlanes: clip, toneMapped: false}));
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(0, .008, -.13);
+      mesh.position.set(0, .014, -.13);
       this.scene.add(mesh);
       return {mesh, offset: index / 3};
     });
-  }
-
-  buildDataLine() {
-    const stations = DATA_STATIONS.map((s) => s[2]);
-    const points = route([stations[0], [-.45, .95], ...stations.slice(1)]);
-    this.dataSolid = ribbon(points, .11, INK.cobalt);
-    this.dataDashed = ribbon(points, .11, INK.cobalt, {dashed: true});
-    this.dataDashed.visible = false;
-    this.scene.add(this.dataSolid, this.dataDashed);
-    this.trains = new Trains(this.scene, points, INK.porcelain);
-    for (const [id, name, [x, y]] of DATA_STATIONS) {
-      const big = id === 'gateway';
-      const group = new THREE.Group();
-      group.position.set(x, 0, -y);
-      group.add(disc(big ? .15 : .1, INK.porcelain), ring(big ? .15 : .1, big ? .2 : .135, INK.midnight));
-      const label = plate(name, 'station', () => this.onSelect('device', id));
-      label.position.set(0, .05, .4);
-      group.add(label);
-      this.scene.add(group);
-    }
-  }
-
-  // Dashed is how a map draws a line that is not running: planned, or down right now.
-  setDataLine(running) {
-    this.dataSolid.visible = running;
-    this.dataDashed.visible = !running;
-    if (!running) this.trains.clear();
   }
 
   resize() {
@@ -208,25 +198,35 @@ export class RoomStage {
     this.overlayCanvas.width = width * ratio;
     this.overlayCanvas.height = height * ratio;
     this.overlayContext.setTransform(ratio, 0, 0, ratio, 0, 0);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    const reshaped = aspect !== this.camera.aspect;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+    if (reshaped && this.view in FIT_ASPECT) this.setView(this.view, REFIT_MS);
   }
 
-  setView(name) {
+  setView(name, ms = FLIGHT_MS) {
+    this.view = name;
     const view = VIEWS[name];
     const to = {position: new THREE.Vector3(...view.position), target: new THREE.Vector3(...view.target)};
+    const back = Math.max(1, (FIT_ASPECT[name] ?? 0) / this.camera.aspect);
+    to.position.sub(to.target).multiplyScalar(back).add(to.target);
     if (reducedMotion) {
       this.camera.position.copy(to.position);
       this.controls.target.copy(to.target);
       return;
     }
-    this.flight = {from: {position: this.camera.position.clone(), target: this.controls.target.clone()}, to, start: performance.now()};
+    this.flight = {from: {position: this.camera.position.clone(), target: this.controls.target.clone()}, to, ms, start: performance.now()};
   }
 
   setActive(active) {
     this.active = active;
     this.renderer.setAnimationLoop(active ? () => this.loop() : null);
     if (active) this.resize();
+  }
+
+  setGrid(shown) {
+    this.model.showGrid(shown);
   }
 
   project(x, y) {
@@ -246,14 +246,12 @@ export class RoomStage {
     this.arrived = performance.now();
     this.display.update(this.arrived / 1000, frame.targets.map((t) => ({id: t.id, x: t.x_mm / 1000, y: t.y_mm / 1000,
       vx: (t.vx_mm_s ?? 0) / 1000, vy: (t.vy_mm_s ?? 0) / 1000})));
-    if (!reducedMotion) this.trains.depart();
   }
 
   clear() {
     this.frame = null;
     this.arrived = -Infinity;
     this.display.reset();
-    this.trains.clear();
   }
 
   fresh() {
@@ -270,42 +268,29 @@ export class RoomStage {
     this.zoneKey = key;
     for (const view of this.zoneViews.values()) view.label.element.remove();
     this.zones.clear();
-    this.lines.clear();
     this.zoneViews.clear();
     for (const zone of zones) {
       const group = new THREE.Group();
       const width = zone.x1 - zone.x0;
       const depth = zone.y1 - zone.y0;
-      const fill = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.MeshBasicMaterial({transparent: true, depthWrite: false, toneMapped: false}));
-      fill.rotation.x = -Math.PI / 2;
-      fill.position.set((zone.x0 + zone.x1) / 2, FLOOR_Y - .004, -(zone.y0 + zone.y1) / 2);
-      const outline = floorRect(zone.x0, zone.y0, zone.x1, zone.y1);
-      const solid = ribbon(outline, .03, INK.porcelain);
-      const dashed = ribbon(outline, .025, INK.porcelain, {dashed: true, opacity: .6});
       const center = [(zone.x0 + zone.x1) / 2, (zone.y0 + zone.y1) / 2];
-      const marker = disc(.12, INK.porcelain);
-      const band = ring(.12, .17, INK.midnight);
-      for (const mesh of [marker, band]) mesh.position.set(center[0], mesh.position.y, -center[1]);
-      const label = plate('', 'station zone', () => this.onSelect('zone', zone.id));
-      label.position.set(center[0], .05, -center[1] + .5);
-      group.add(fill, solid, dashed, marker, band, label);
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(width * 1.34, depth * 1.34), new THREE.MeshBasicMaterial({map: areaTexture, color: INK.glow,
+        transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.set(center[0], FLOOR_Y - .002, -center[1]);
+      const edge = outline(zone.x0, zone.y0, zone.x1, zone.y1);
+      const solid = ribbon(edge, .035, INK.cream, {opacity: .7});
+      const dashed = ribbon(edge, .04, INK.cream, {dashed: true, opacity: .85});
+      const label = plate('', 'zone', () => this.onSelect('zone', zone.id));
+      label.position.set(center[0], .05, -(zone.y0 + .16));
+      group.add(glow, solid, dashed, label);
       this.zones.add(group);
       label.visible = this.zonesShown !== false;
-      this.zoneViews.set(zone.id, {fill, solid, dashed, marker, label});
+      this.zoneViews.set(zone.id, {glow, solid, dashed, label, target: 0});
     }
-    const centre = (zone) => [(zone.x0 + zone.x1) / 2, (zone.y0 + zone.y1) / 2];
-    const ofKind = (kind) => zones.filter((z) => z.kind === kind).map(centre);
-    const night = [...ofKind('bed'), ...ofKind('path'), ...ofKind('bathroom')];
-    if (night.length > 1) {
-      const points = route(night);
-      this.lines.add(ribbon(points, .1, INK.amber, {dashed: true}));
-      for (const section of sections(points, 4, .55, .17)) this.lines.add(ribbon(section, .05, INK.porcelain, {opacity: .55}));
-    }
-    const curtain = ofKind('curtain');
-    if (curtain.length) this.lines.add(ribbon(route([DATA_STATIONS[2][2], curtain[0]]), .1, INK.green, {dashed: true}));
   }
 
-  // A CSS label ignores its parent's visibility, so the zone labels are hidden one by one.
+  // A CSS label ignores its parent's visibility, so the area labels are hidden one by one.
   setZonesShown(shown) {
     if (shown === this.zonesShown) return;
     this.zonesShown = shown;
@@ -316,44 +301,50 @@ export class RoomStage {
   styleZone(zone) {
     const view = this.zoneViews.get(zone.id);
     if (!view) return;
-    const style = ZONE_STYLE[zone.state] ?? ZONE_STYLE.unknown;
-    view.fill.material.color.setHex(style.fill);
-    view.fill.material.opacity = style.opacity;
+    const occupied = zone.state === 'occupied';
+    view.target = occupied ? AREA_GLOW : 0;
     view.solid.visible = zone.state !== 'unknown';
-    view.solid.material.color.setHex(style.line);
+    view.solid.material.color.setHex(occupied ? INK.clay : INK.cream);
+    view.solid.material.opacity = occupied ? 1 : .7;
     view.dashed.visible = zone.state === 'unknown';
-    view.marker.material.color.setHex(zone.state === 'occupied' ? INK.scarlet : INK.porcelain);
     const element = view.label.element;
-    const signature = `${zone.name}|${style.word}`;
-    if (element.dataset.signature !== signature) {
-      element.dataset.signature = signature;
-      element.replaceChildren(zone.name, Object.assign(document.createElement('small'), {textContent: style.word}));
-    }
+    element.textContent = zone.name;
+    element.title = `${zone.name}: ${ZONE_WORD[zone.state] ?? ZONE_WORD.unknown}`;
     element.dataset.state = zone.state;
+  }
+
+  updateZones(dt) {
+    const step = reducedMotion ? 1 : 1 - Math.exp(-dt / GLOW_EASE_S);
+    for (const view of this.zoneViews.values()) {
+      view.glow.material.opacity += (view.target - view.glow.material.opacity) * step;
+    }
   }
 
   updateFigures(now, dt) {
     const shown = new Set();
     for (const view of this.display.view(now / 1000, dt)) {
+      const light = this.lights[shown.size];  // Lights are shared, so the first few figures in view hold them.
       shown.add(view.id);
-      if (!this.figures.has(view.id)) this.figures.set(view.id, makeFigure(this.scene));
+      if (!this.figures.has(view.id)) this.figures.set(view.id, makeFigure(this.scene, this.figures.size));
       const figure = this.figures.get(view.id);
+      const swing = Math.sin(view.phase);
       figure.group.visible = view.opacity > .01;
-      figure.group.position.set(view.x, 0, -view.y);
-      figure.group.rotation.y = view.yaw;
-      const swing = Math.sin(view.phase) * view.amp;
-      figure.legs[0].rotation.x = swing;
-      figure.legs[1].rotation.x = -swing;
-      figure.arms[0].rotation.x = -swing * .8;
-      figure.arms[1].rotation.x = swing * .8;
-      figure.material.opacity = view.opacity;
-      figure.tag.element.textContent = `Track ${view.id}`;
-      figure.tag.element.style.opacity = view.opacity;
+      figure.group.position.set(view.x, Math.abs(swing) * view.amp * .1, -view.y);
+      figure.group.rotation.set(0, view.yaw, swing * view.amp * .22);
+      for (const material of figure.paints) material.opacity = view.opacity;
+      figure.pool.visible = true;
+      figure.pool.position.x = view.x;
+      figure.pool.position.z = -view.y;
+      figure.pool.material.opacity = POOL_GLOW * view.opacity;
+      light?.position.set(view.x, 1.5, -view.y);
+      if (light) light.intensity = FIGURE_LIGHT * view.opacity;
       this.layTrail(figure, view);
     }
+    for (const light of this.lights.slice(shown.size)) light.intensity = 0;
     for (const [id, figure] of this.figures) {
       if (shown.has(id)) continue;
       figure.group.visible = false;
+      figure.pool.visible = false;
       figure.dots.count = 0;
       figure.trail = [];
       figure.last = null;
@@ -371,7 +362,7 @@ export class RoomStage {
     const scale = new THREE.Vector3();
     figure.trail.forEach(([x, y], index) => {
       const size = .35 + .65 * index / TRAIL_DOTS;
-      position.set(x, FLOOR_Y + .004, -y);
+      position.set(x, FLOOR_Y + .006, -y);
       scale.setScalar(size);
       figure.dots.setMatrixAt(index, this.matrix.compose(position, rotation, scale));
     });
@@ -383,13 +374,13 @@ export class RoomStage {
     for (const {mesh, offset} of this.pulses) {
       const phase = reducedMotion ? offset : (now / 1000 / PULSE_S + offset) % 1;
       mesh.scale.setScalar(.35 + phase * (REACH_M - .35));
-      mesh.material.opacity = reducedMotion ? .1 : .3 * (1 - phase);
+      mesh.material.opacity = reducedMotion ? .12 : .4 * (1 - phase);
     }
   }
 
   flightStep(now) {
     const flight = this.flight;
-    const t = Math.min(1, (now - flight.start) / FLIGHT_MS);
+    const t = Math.min(1, (now - flight.start) / flight.ms);
     const eased = 1 - Math.pow(1 - t, 4);
     this.camera.position.lerpVectors(flight.from.position, flight.to.position, eased);
     this.controls.target.lerpVectors(flight.from.target, flight.to.target, eased);
@@ -403,10 +394,11 @@ export class RoomStage {
     if (this.flight) this.flightStep(now);
     this.controls.update();
     this.setZonesShown(!this.overlay);
-    this.model.update(this.camera, dt);
+    this.deviceLabel.visible = !this.overlay;
+    this.model.update(this.camera, dt, now);
     this.updateFigures(now, dt);
+    this.updateZones(dt);
     this.updatePulses(now);
-    this.trains.update(dt);
     this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
     const context = this.overlayContext;

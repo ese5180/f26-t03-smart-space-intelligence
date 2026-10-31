@@ -40,6 +40,38 @@ class RoomFiles(unittest.TestCase):
         Rooms(self.path).save([ZONE], 1000)
         self.assertEqual(Rooms(self.path).current()["version"], 1)
 
+    def test_going_back_adds_nothing_and_survives_a_restart(self):
+        rooms = Rooms(self.path)
+        rooms.save([ZONE], 1000)
+        rooms.save([], 2000)
+        self.assertEqual(rooms.use(1)["zones"], [ZONE])
+        self.assertEqual(len(rooms.versions()), 2)
+        self.assertEqual(Rooms(self.path).current()["version"], 1)
+
+    def test_saving_after_going_back_never_overwrites_a_later_layout(self):
+        rooms = Rooms(self.path)
+        rooms.save([ZONE], 1000)
+        rooms.save([], 2000)
+        rooms.use(1)
+        moved = {**ZONE, "x1": 2}
+        self.assertEqual(rooms.save([moved], 3000)["version"], 3)
+        self.assertEqual(rooms.get(2)["zones"], [])
+
+    def test_a_layout_that_exists_is_used_again_rather_than_stored_twice(self):
+        rooms = Rooms(self.path)
+        rooms.save([ZONE], 1000)
+        rooms.save([], 2000)
+        self.assertEqual(rooms.save([ZONE], 3000)["version"], 1)
+        self.assertEqual(len(rooms.versions()), 2)
+
+    def test_copies_left_by_older_versions_are_listed_once(self):
+        rooms = Rooms(self.path)
+        for version, zones in ((1, [ZONE]), (2, []), (3, [ZONE])):
+            layout = {"room": "default", "version": version, "saved_ms": version, "zones": zones}
+            Path(rooms.directory, f"v{version:04d}.json").write_text(json.dumps(layout), encoding="utf-8")
+        listed = Rooms(self.path).versions()
+        self.assertEqual([(v["version"], v["in_use"]) for v in listed], [(1, True), (2, False)])
+
 
 class Api(unittest.TestCase):
     def setUp(self):
@@ -59,12 +91,27 @@ class Api(unittest.TestCase):
         self.assertEqual(state["room"]["version"], 1)
         self.assertEqual(state["gateways"][0]["zones"][0]["state"], "unknown")
 
-    def test_restore_saves_a_new_version_rather_than_rewinding(self):
+    def test_going_back_changes_the_room_without_adding_a_layout(self):
         self.client.put(LAYOUT, json={"zones": [ZONE]})
         self.client.put(LAYOUT, json={"zones": []})
         restored = self.client.post("/api/rooms/default/restore", json={"version": 1}).json()
-        self.assertEqual((restored["version"], len(restored["zones"])), (3, 1))
-        self.assertEqual(len(self.client.get("/api/rooms/default/versions").json()), 3)
+        self.assertEqual((restored["version"], len(restored["zones"])), (1, 1))
+        listed = self.client.get("/api/rooms/default/versions").json()
+        self.assertEqual([(v["version"], v["in_use"]) for v in listed], [(1, True), (2, False)])
+        self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["zones"][0]["id"], "bed")
+        self.assertEqual(self.hub.timeline.list("sim")[-1]["kind"], "room.restored")
+
+    def test_going_back_to_an_unknown_layout_is_refused(self):
+        self.assertEqual(self.client.post("/api/rooms/default/restore", json={"version": 9}).status_code, 404)
+
+    def test_saving_the_layout_in_use_leaves_the_areas_as_they_are(self):
+        self.client.put(LAYOUT, json={"zones": [ZONE]})
+        engine = self.hub.states["sim"].zones
+        engine.state["bed"] = "occupied"
+        notes = len(self.hub.timeline.list("sim"))
+        self.assertEqual(self.client.put(LAYOUT, json={"zones": [ZONE]}).json()["version"], 1)
+        self.assertEqual(engine.state["bed"], "occupied")
+        self.assertEqual(len(self.hub.timeline.list("sim")), notes)
 
     def test_a_new_room_starts_from_the_demo_zones_and_can_return_to_them(self):
         self.assertEqual(self.client.get(LAYOUT).json()["version"], 0)

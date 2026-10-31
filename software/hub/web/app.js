@@ -1,21 +1,30 @@
-import {NetworkMap} from './network.js';
+import {DeviceString, icon} from './devices.js';
 import {RoomStage} from './stage/stage.js';
 import {ZoneEditor} from './zones.js';
 
 const $ = (id) => document.getElementById(id);
 const REPLAY_TAB = 'replay';
 const TIMELINE_LIMIT = 300;
-const AXIS_WINDOW_MS = 15 * 60 * 1000;
-const RESTART_SHOWN_MS = 10 * 60 * 1000;
-const SWAP_NOTE = 'A measured image swap takes about 90 s.';
+const RATE_SECONDS = 60;
+const RATE_MAX = 12;
+const RATE_HEIGHT = 44;
+const RUN_EVERY_FRAMES = 3;
+const SAY_HOLD_MS = 1200;
+const MIN_RECORDING_BYTES = 50000;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const UPDATE_SHOWN_MS = 10 * 60 * 1000;
+const UPDATE_WAIT_MS = 3 * 60 * 1000;
+const HUB_PATIENCE_MS = 8000;
+const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
-const PAGES = ['room', 'network', 'zones', 'events', 'replay'];
-const SOURCE_NAMES = {live_radar: 'LIVE RADAR', replay: 'REPLAY', synthetic: 'SIMULATED'};
-const ZONE_WORDS = {occupied: 'Occupied', empty: 'Empty', unknown: 'Unknown'};
-const HEADINGS = {away: 'away from the radar', toward: 'toward the radar', left: 'left', right: 'right'};
+const PAGES = ['home', 'areas', 'devices', 'history'];
+const SOURCE_NAMES = {live_radar: 'Live', replay: 'Recording', synthetic: 'Practice'};
+const ZONE_WORDS = {occupied: 'Someone here', empty: 'Empty', unknown: 'Not sure'};
+const ZONE_ICONS = {bed: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
+const PLACES = {bed: 'by the bed', bathroom: 'by the bathroom', door: 'at the door', path: 'in the walkway', curtain: 'by the window'};
 const HISTORY_EVENTS = new Set(['gateway.version', 'gateway.confirmed', 'gateway.updated', 'gateway.restart_done']);
-const AXIS_QUIET = new Set(['radar.link', 'light.link', 'zone.left']);
-const LINE_COLORS = {data: 'var(--cobalt)', night: 'var(--amber)', curtain: 'var(--green)', firmware: 'var(--porcelain)'};
+const QUIET_EVENTS = new Set(['radar.link', 'light.link', 'alert.cleared', 'zone.state', 'zone.left']);
+const TONE_ICONS = {good: 'check', warn: 'alert', bad: 'alert', wait: 'wait'};
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 const duration = (ms) => {
@@ -33,74 +42,97 @@ const uptime = (ms) => {
   return `${hours ? `${hours} h ` : ''}${minutes} min ${total % 60} s`;
 };
 const time = (ms) => new Date(ms).toLocaleTimeString('en-GB');
+const day = (ms) => new Date(ms).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+const today = (ms) => new Date(ms).toDateString() === new Date().toDateString();
+const moment = (ms) => `${day(ms)}, ${time(ms).slice(0, 5)}`;
+const areaCount = (count) => `${count} ${count === 1 ? 'area' : 'areas'}`;
 
 const ALERT_TEXT = {
-  gateway_lost: (a) => `Gateway silent for ${duration(a.silent_ms)}. Check its power and Wi-Fi.`,
-  radar_stale: () => 'Radar subscribed but silent for 5 s. Zones read Unknown until it reports.',
-  radar_down: (a) => `Radar node not connected for ${duration(a.down_ms)}. Check the XIAO has power.`,
-  radar_unstable: (a) => `Radar link needed ${a.attempts} connection attempts in a minute.`,
-  frames_low: (a) => `Receiving ${a.fps} of ${a.expected_fps} radar frames each second.`,
-  frames_dropped: (a) => `The radar node could not send ${a.drops} frames in the last minute.`,
+  gateway_lost: (a) => `The gateway has been quiet for ${duration(a.silent_ms)}. Check its power and Wi-Fi.`,
+  radar_stale: () => 'The radar has gone quiet. Areas say Not sure until it is back.',
+  radar_down: () => 'The radar is not connected. Check that its radio board has power.',
+  radar_unstable: () => 'The radar keeps reconnecting. Try moving it closer to the gateway.',
+  frames_low: (a) => `The radar signal is weak: ${a.fps} of ${a.expected_fps} updates each second.`,
+  frames_dropped: (a) => `${a.drops} radar updates were lost in the last minute.`,
 };
 const ALERT_NAMES = {
-  gateway_lost: 'gateway silent', radar_stale: 'radar silent', radar_down: 'radar not connected',
-  radar_unstable: 'repeated reconnects', frames_low: 'low frame rate', frames_dropped: 'dropped frames',
+  gateway_lost: 'gateway quiet', radar_stale: 'radar quiet', radar_down: 'radar not connected',
+  radar_unstable: 'radar reconnecting', frames_low: 'weak radar signal', frames_dropped: 'lost radar updates',
 };
 const TIMELINE_TEXT = {
-  'link.connected': (d) => `Gateway connected${d.address ? ` at ${d.address}` : ''}`,
-  'link.lost': (d) => `Gateway link lost: ${d.reason}`,
-  'gateway.rebooted': (d) => `Gateway restarted, up ${seconds(d.uptime_ms)}`,
-  'gateway.version': (d) => `Firmware ${d.version}${d.confirmed ? '' : ', running as a test image'}`,
-  'gateway.confirmed': (d) => `Firmware ${d.version} confirmed itself`,
-  'gateway.version_unreported': () => 'This firmware does not report its version',
+  'link.connected': () => 'Gateway connected',
+  'link.lost': () => 'Lost contact with the gateway',
+  'gateway.rebooted': () => 'Gateway restarted',
+  'gateway.version': (d) => `Gateway software ${d.version}${d.confirmed ? '' : ', on trial'}`,
+  'gateway.confirmed': (d) => `Gateway software ${d.version} is now permanent`,
+  'gateway.version_unreported': () => 'Gateway did not report its software version',
   'gateway.updated': (d) => `Update finished in ${duration(d.frame_ms - d.lost_ms)}`,
-  'gateway.restart_done': (d) => `Restart finished in ${duration(d.frame_ms - d.lost_ms)}`,
+  'gateway.restart_done': (d) => `Back after a restart in ${duration(d.frame_ms - d.lost_ms)}`,
   'radar.link': (d) => `Radar link ${d.link}`,
-  'light.link': (d) => `Light link ${d.link}`,
-  'radar.first_frame': (d) => `First radar frame, number ${d.frame}`,
-  'radar.stale': () => 'Radar silent for 5 s, marked Stale',
-  'radar.resumed': () => 'Radar reporting again',
-  'radar.rebooted': () => 'Radar node restarted',
+  'light.link': (d) => `Light strip link ${d.link}`,
+  'radar.first_frame': () => 'Radar started reporting',
+  'radar.stale': () => 'Radar went quiet',
+  'radar.resumed': () => 'Radar is reporting again',
+  'radar.rebooted': () => 'Radar restarted',
   'alert.raised': (d) => ALERT_TEXT[d.key]?.(d) ?? d.key,
-  'alert.cleared': (d) => `Cleared: ${ALERT_NAMES[d.key] ?? d.key}`,
-  'zone.entered': (d) => `Track ${d.track} entered ${d.name}`,
-  'zone.left': (d) => `Track ${d.track} left ${d.name}${d.heading ? `, heading ${HEADINGS[d.heading]}` : ''}`,
+  'alert.cleared': (d) => `Sorted: ${ALERT_NAMES[d.key] ?? d.key}`,
+  'zone.entered': (d) => `Someone entered ${d.name}`,
+  'zone.left': (d) => `Someone left ${d.name}`,
   'zone.state': (d) => `${d.name}: ${ZONE_WORDS[d.state]}`,
-  'room.saved': (d) => `Layout version ${d.version} saved with ${d.zones} ${d.zones === 1 ? 'zone' : 'zones'}`,
+  'room.saved': (d) => `Room layout saved with ${areaCount(d.zones)}`,
+  'room.restored': (d) => `Went back to an earlier layout with ${areaCount(d.zones)}`,
 };
 const describe = (entry) => TIMELINE_TEXT[entry.kind]?.(entry.detail) ?? entry.kind;
-const eventGroup = (kind) => (kind.startsWith('alert.') ? 'alert' : kind.startsWith('zone.') || kind === 'room.saved' ? 'zone' : 'device');
+const eventGroup = (kind) => (kind.startsWith('alert.') ? 'alert' : kind.startsWith('zone.') || kind.startsWith('room.') ? 'zone' : 'device');
 
 const stage = new RoomStage($('stage'), $('zone-overlay'));
 const editor = new ZoneEditor(stage, $('zone-overlay'), renderZoneForm);
-const network = new NetworkMap($('network-map'), selectStation);
+const beads = new DeviceString($('beads'), selectDevice);
 let hub = null;
 let selected = null;
-let page = 'room';
-let station = 'gateway';
+let page = 'home';
+let device = 'gateway';
+let pickedZone = null;
 let timeline = [];
 let history = [];
+let rate = new Array(RATE_SECONDS).fill(null);
+let rateBars = [];
+let framesThisSecond = 0;
+let framesToRun = 0;
+let view = 'model';
+let closedUpdate = null;
+let said = {key: '', at: 0};
+let zoneNote = '';
+let hubLostMs = null;
 
 function current() {
   return hub?.gateways.find((g) => g.id === selected) ?? null;
 }
 
+function liveSource() {
+  return hub?.gateways.find((g) => g.kind === 'gateway') ?? hub?.gateways.find((g) => g.kind === 'simulator') ?? null;
+}
+
 function chooseDefault() {
   if (selected || !hub) return;
-  const choice = hub.gateways.find((g) => g.kind === 'gateway') ?? hub.gateways.find((g) => g.kind === 'simulator');
-  if (choice) selectSource(choice.id);
-  else selectSource(REPLAY_TAB);
+  selectSource(liveSource()?.id ?? REPLAY_TAB);
 }
 
 async function selectSource(id) {
   selected = id;
   stage.clear();
   timeline = [];
+  rate = new Array(RATE_SECONDS).fill(null);
   render();
   renderEvents();
   loadRecordings();
   loadHistory();
   await loadTimeline();
+}
+
+async function backToLive() {
+  await fetch('/api/replay', {method: 'DELETE'});
+  await selectSource(liveSource()?.id ?? REPLAY_TAB);
 }
 
 async function loadTimeline() {
@@ -109,7 +141,7 @@ async function loadTimeline() {
   if (response.ok && asked === selected) {
     timeline = await response.json();
     renderEvents();
-    renderStrip(current());
+    renderRecent();
   }
 }
 
@@ -127,18 +159,30 @@ async function loadHistory() {
   }
 }
 
+function recordingName(name) {
+  const stamp = name.match(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/);
+  if (!stamp) return name;
+  const [, year, month, day, hour, minute, second] = stamp.map(Number);
+  return new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+    .toLocaleString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+}
+
 async function loadRecordings() {
   const list = await (await fetch('/api/recordings')).json();
-  $('recording-rows').replaceChildren(...list.map((item) => {
+  const worthPlaying = list.filter((item) => item.bytes >= MIN_RECORDING_BYTES);
+  $('recordings-empty').hidden = worthPlaying.length > 0;
+  $('recording-rows').replaceChildren(...worthPlaying.map((item) => {
     const row = document.createElement('tr');
     const name = document.createElement('td');
-    name.textContent = item.name;
+    name.textContent = recordingName(item.name);
+    name.title = item.name;
     const size = document.createElement('td');
     size.className = 'number';
     size.textContent = `${(item.bytes / 1e6).toFixed(1)} MB`;
     const action = document.createElement('td');
     action.className = 'number';
     const button = Object.assign(document.createElement('button'), {type: 'button', className: 'button', textContent: 'Play'});
+    button.prepend(icon('play'));
     button.addEventListener('click', () => play(item.name));
     action.append(button);
     row.append(name, size, action);
@@ -151,18 +195,18 @@ async function play(recording) {
     body: JSON.stringify({recording, speed: Number($('speed').value)})});
   stage.clear();
   timeline = [];
-  location.hash = 'room';
+  location.hash = 'home';
   await selectSource(REPLAY_TAB);
 }
 
 function renderSources() {
   const tabs = [];
   for (const g of hub?.gateways ?? []) {
-    if (g.kind === 'gateway') tabs.push([g.id, g.address ? `Gateway ${g.address.split(':')[0]}` : 'Searching for gateway']);
-    if (g.kind === 'simulator') tabs.push([g.id, 'Simulated']);
+    if (g.kind === 'gateway') tabs.push([g.id, 'Gateway']);
+    if (g.kind === 'simulator') tabs.push([g.id, 'Practice']);
   }
-  tabs.push([REPLAY_TAB, 'Replay']);
   const nav = $('sources');
+  nav.hidden = tabs.length < 2;
   const signature = tabs.map((t) => t.join('=')).join('|');
   if (nav.dataset.tabs !== signature) {
     nav.dataset.tabs = signature;
@@ -174,80 +218,161 @@ function renderSources() {
     }));
   }
   for (const button of nav.children) button.setAttribute('aria-pressed', String(button.dataset.id === selected));
+  $('replay-banner').hidden = selected !== REPLAY_TAB;
 }
 
 function renderSourceLabel() {
   const label = $('source-label');
   const source = stage.fresh() ? stage.frame?.source : null;  // Names what is on screen now.
   label.dataset.source = source ?? 'none';
-  label.textContent = SOURCE_NAMES[source] ?? 'No data';
-  $('clock').textContent = time(Date.now());
+  label.textContent = SOURCE_NAMES[source] ?? 'Not connected';
+  $('clock').textContent = time(Date.now()).slice(0, 5);
 }
 
-function dataLine(g) {
-  if (!g) return {state: 'down', word: 'No source', detail: 'Choose a gateway or a recording'};
-  if (!g.connected) {
-    return {state: 'down', word: g.kind === 'replay' ? 'Not playing' : 'Suspended', detail: g.kind === 'replay' ? 'Start a recording' : 'No packets from the gateway'};
+function radarState(g) {
+  if (!g?.connected) return {tone: 'down', word: 'Not sure'};
+  switch (g.radar.state) {
+    case 'online': return {tone: 'good', word: 'Working'};
+    case 'stale': return {tone: 'warn', word: 'Gone quiet'};
+    case 'connecting': return {tone: 'warn', word: 'Connecting'};
+    case 'offline': return {tone: 'down', word: 'Not connected'};
+    default: return {tone: 'warn', word: 'Not sure'};
   }
-  const rate = `${g.link.fps_10s.toFixed(1)} of ${g.link.expected_fps} frames/s`;
-  if (g.radar.state === 'online') {
-    const delayed = g.alerts.some((a) => ['frames_low', 'frames_dropped', 'radar_unstable'].includes(a.key));
-    return delayed ? {state: 'delay', word: 'Minor delays', detail: rate} : {state: 'good', word: 'Good service', detail: rate};
+}
+
+function allGood(g) {
+  return Boolean(g?.connected && g.radar.state === 'online' && !g.alerts.length);
+}
+
+// One sentence about the room and one about the system, in words a guest would use.
+function sentence(g) {
+  const healthy = allGood(g);
+  if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
+  if (!g) {
+    if (selected === REPLAY_TAB && hub?.replay.running) return {line: 'Starting the recording', tone: 'wait'};
+    if (selected === REPLAY_TAB) return {line: 'Nothing is playing', note: 'Choose a recording in History.', tone: 'wait'};
+    return {line: 'Looking for your gateway', note: 'Check it is plugged in and on the same Wi-Fi as this computer.', tone: 'wait'};
   }
-  if (g.radar.state === 'stale') return {state: 'delay', word: 'Part suspended', detail: 'Radar silent'};
-  if (g.radar.state === 'connecting') return {state: 'delay', word: 'Connecting', detail: 'BLE setup in progress'};
-  return {state: 'down', word: 'Suspended', detail: 'Radar node not connected'};
+  if (!stage.fresh()) {
+    if (g.kind === 'replay') return hub.replay.running ? {line: 'A quiet moment in the recording', tone: 'wait'} : {line: 'The recording has finished', tone: 'wait'};
+    if (!g.connected && g.gateway.last_packet_ms > 0) return {line: 'Can\'t see the room right now', note: 'The gateway has gone quiet. It usually comes back by itself.', tone: 'bad'};
+    if (!g.connected) return {line: 'Looking for your gateway', note: 'Check it is plugged in and on the same Wi-Fi as this computer.', tone: 'wait'};
+    if (g.radar.state === 'offline') return {line: 'Waiting for the radar', note: 'The gateway is on. Check that the radar\'s radio board has power.', tone: 'bad'};
+    if (g.radar.state === 'connecting') return {line: 'Connecting to the radar', note: 'This takes about 10 seconds.', tone: 'wait'};
+    if (g.radar.frame_age_ms !== null) return {line: 'Can\'t see the room right now', note: 'The radar stopped reporting. Areas say Not sure until it is back.', tone: 'bad'};
+    return {line: 'Waiting for the radar', note: 'This takes about 10 seconds.', tone: 'wait'};
+  }
+  const count = stage.frame.targets.length;
+  const occupied = g.zones.filter((z) => z.state === 'occupied');
+  const alert = g.alerts[0];
+  const health = alert
+    ? {note: ALERT_TEXT[alert.key]?.(alert) ?? alert.key, tone: alert.level === 'bad' ? 'bad' : 'warn'}
+    : {note: g.kind === 'replay' ? 'Played from a recording' : healthy ? 'Everything is working' : 'Connecting', tone: 'good'};
+  if (count === 0) {
+    if (g.zones.some((z) => z.state === 'unknown')) return {line: 'Checking the room', note: 'This takes about 10 seconds.', tone: 'wait'};
+    if (alert || g.kind === 'replay') return {line: 'The room looks empty', ...health};
+    return {line: 'The room looks empty', ...health, note: 'Everything is working. Walk in and a figure will follow you.'};
+  }
+  if (count === 1) return {line: occupied.length ? `Someone is ${PLACES[occupied[0].kind] ?? `in ${occupied[0].name}`}` : 'Someone is in the room', ...health};
+  return {line: `${count} people sensed`, ...health};
 }
 
-function nightLine(g) {
-  return g?.light.state === 'online'
-    ? {state: 'good', word: 'Node connected', detail: 'No light commands yet'}
-    : {state: 'planned', word: 'Planned', detail: 'Bedside to bathroom door'};
+function practiceActions(g) {
+  return g?.kind === 'simulator' ? [{label: 'Practice a software update', primary: true, run: () => fetch('/api/sim/update', {method: 'POST'})}] : [];
 }
 
-function renderServices(g) {
-  const data = dataLine(g);
-  stage.setDataLine(data.state !== 'down');
-  const gw = g?.gateway;
-  const firmware = gw?.version
-    ? {state: gw.confirmed ? 'good' : 'delay', word: gw.version, detail: gw.confirmed ? 'Confirmed image' : 'Running as a test image'}
-    : {state: 'planned', word: gw?.version_state === 'waiting' ? 'Asking' : 'Not reported', detail: g ? 'Gateway firmware' : 'No gateway'};
-  const rows = [['data', 'Data line', data], ['night', 'Night path', nightLine(g)],
-    ['curtain', 'Curtain line', {state: 'planned', word: 'Planned', detail: 'Gesture to curtain'}], ['firmware', 'Firmware', firmware]];
-  $('services').replaceChildren(...rows.map(([id, name, line]) => {
-    const row = document.createElement('li');
-    const mark = document.createElement('i');
-    mark.className = 'line-mark';
-    mark.dataset.state = line.state;
-    mark.style.setProperty('--ink', LINE_COLORS[id]);
-    const title = Object.assign(document.createElement('b'), {textContent: name});
-    const word = Object.assign(document.createElement('span'), {textContent: line.word});
-    const detail = Object.assign(document.createElement('small'), {textContent: line.detail});
-    row.append(mark, title, word, detail);
-    return row;
-  }));
-  return data;
+function sayActions(g) {
+  if (selected === REPLAY_TAB && !hub?.replay.running) return [{label: 'Choose a recording', run: openRecordings}];
+  if (!g && selected !== REPLAY_TAB) return [{label: 'Watch a recording', run: openRecordings}];
+  if (g?.kind === 'gateway' && !g.connected) return [{label: 'Watch a recording', run: openRecordings}];
+  return practiceActions(g);
+}
+
+function renderSay(g) {
+  const say = sentence(g);
+  const key = `${say.line}|${say.note ?? ''}|${say.tone}`;
+  const now = performance.now();
+  if (key !== said.key && now - said.at >= SAY_HOLD_MS) {
+    said = {key, at: now};
+    $('headline').textContent = say.line;
+    const note = $('note');
+    note.dataset.tone = say.tone;
+    note.hidden = !say.note;
+    note.replaceChildren(icon(TONE_ICONS[say.tone]), Object.assign(document.createElement('span'), {textContent: say.note ?? ''}));
+  }
+  const actions = sayActions(g);
+  const box = $('say-actions');
+  const signature = actions.map((a) => a.label).join('|');
+  if (box.dataset.signature !== signature) {
+    box.dataset.signature = signature;
+    box.replaceChildren(...actions.map((action) => {
+      const button = Object.assign(document.createElement('button'), {type: 'button', className: `button${action.primary ? ' primary' : ''}`, textContent: action.label});
+      button.addEventListener('click', action.run);
+      return button;
+    }));
+  }
+}
+
+function openRecordings() {
+  showHistoryTab('recordings');
+  location.hash = 'history';
 }
 
 function renderZones(g) {
   const zones = g?.zones ?? [];
   stage.setZones(zones);
+  const list = $('zones');
   if (!zones.length) {
-    $('zones').replaceChildren(Object.assign(document.createElement('li'), {className: 'empty', textContent: 'No zones yet.'}));
+    list.dataset.keys = '';
+    list.replaceChildren(Object.assign(document.createElement('li'), {className: 'empty', textContent: 'No areas yet. Add one in Areas.'}));
     return;
   }
-  $('zones').replaceChildren(...zones.map((zone) => {
-    const item = document.createElement('li');
+  if (list.dataset.keys !== zones.map((z) => `${z.id}=${z.kind}`).join('|')) {
+    list.dataset.keys = zones.map((z) => `${z.id}=${z.kind}`).join('|');
+    list.replaceChildren(...zones.map((zone) => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      const token = document.createElement('i');
+      token.className = 'token';
+      token.append(icon(ZONE_ICONS[zone.kind] ?? 'other'));
+      button.append(token, document.createElement('b'), document.createElement('span'));
+      button.addEventListener('click', () => openArea(zone.id));
+      item.append(button);
+      return item;
+    }));
+  }
+  zones.forEach((zone, index) => {
+    const item = list.children[index];
     item.dataset.state = zone.state;
-    const name = Object.assign(document.createElement('button'), {type: 'button', textContent: zone.name});
-    name.addEventListener('click', () => {
-      location.hash = 'zones';
-    });
-    const state = document.createElement('span');
-    state.textContent = zone.tracks.length ? `${ZONE_WORDS[zone.state]}, track ${zone.tracks.join(', ')}` : ZONE_WORDS[zone.state];
-    item.append(name, state);
+    const [, name, word] = item.firstChild.children;
+    name.textContent = zone.name;
+    word.textContent = ZONE_WORDS[zone.state];
+  });
+}
+
+function openArea(id) {
+  pickedZone = id;
+  if (page === 'areas') editor.select(id);
+  location.hash = 'areas';
+}
+
+function renderSoon(g) {
+  const list = $('soon');
+  const lit = g?.light.state === 'online';
+  const signature = String(lit);
+  if (list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  const row = (glyph, name, note) => {
+    const item = document.createElement('li');
+    const token = document.createElement('i');
+    token.className = 'token';
+    token.append(icon(glyph));
+    item.append(token, Object.assign(document.createElement('b'), {textContent: name}), Object.assign(document.createElement('span'), {textContent: note}));
     return item;
-  }));
+  };
+  list.replaceChildren(row('light', 'Night light', lit ? 'Light strip connected' : 'Lights the way from bed to bathroom'),
+    row('curtain', 'Curtains', 'Open with a wave of your hand'));
 }
 
 function renderNotices(g) {
@@ -267,116 +392,129 @@ function renderNotices(g) {
   });
 }
 
-function roomMessage(g) {
-  if (page === 'zones') return '';
-  if (selected === REPLAY_TAB && !g) return 'Choose a recording on the Replay page.';
-  if (!g) return 'No gateway configured.';
-  if (stage.fresh()) return '';
-  if (g.kind === 'replay' && !g.connected) return hub.replay.running ? 'Silence in the recording.' : 'Replay finished.';
-  if (!g.connected) return g.error || `Waiting for the gateway at ${g.address}.`;
-  if (g.radar.state === 'offline') return 'Gateway connected. Waiting for the radar node.';
-  if (g.radar.state === 'connecting') return 'Radar node connecting.';
-  if (g.radar.frame_age_ms !== null) return `Last radar frame ${seconds(g.radar.frame_age_ms)} ago. Position hidden.`;
-  return 'Waiting for radar frames.';
-}
-
-function renderRoomMessage(g) {
-  const text = roomMessage(g);
-  const element = $('room-message');
-  element.hidden = !text;
-  element.textContent = text;
-}
-
-function strip(signature, build) {
-  const box = $('strip');
-  if (box.dataset.signature === signature) return false;
-  box.dataset.signature = signature;
-  box.replaceChildren(...build());
-  return true;
-}
-
-function heading(title, note, extra = []) {
-  const head = Object.assign(document.createElement('div'), {className: 'strip-head'});
-  head.append(Object.assign(document.createElement('h2'), {textContent: title}));
-  if (note) head.append(Object.assign(document.createElement('p'), {textContent: note}));
-  head.append(...extra);
-  return head;
-}
-
-function simulateButton(g) {
-  if (g?.kind !== 'simulator') return [];
-  const button = Object.assign(document.createElement('button'), {type: 'button', className: 'button primary', textContent: 'Simulate firmware update'});
-  button.addEventListener('click', () => fetch('/api/sim/update', {method: 'POST'}));
-  return [button];
-}
-
 function stop(label, value, done) {
   const element = Object.assign(document.createElement('div'), {className: done ? 'stop done' : 'stop'});
   element.append(Object.assign(document.createElement('b'), {textContent: value}), Object.assign(document.createElement('span'), {textContent: label}));
   return element;
 }
 
-function restartHeadline(record) {
-  const before = record.version_before ?? 'not reported';
-  if (!record.frame_ms) return 'Gateway restarted. Line reopening.';
+function updateTitle(record) {
+  const before = record.version_before ?? 'an unknown version';
+  if (!record.frame_ms) return 'The gateway is restarting';
   const elapsed = duration(record.frame_ms - record.lost_ms);
-  if (record.updated) return `Updated ${before} to ${record.version_after ?? 'not reported'} in ${elapsed}`;
-  return `Restarted on ${record.version_after ?? 'unreported firmware'} in ${elapsed}`;
+  if (record.updated) return `Updated ${before} to ${record.version_after ?? 'a new version'} in ${elapsed}`;
+  return `Restarted and back in ${elapsed}`;
 }
 
-function renderStrip(g) {
-  const silent = g && !g.connected && g.gateway.last_packet_ms > 0 && g.kind !== 'replay';
+function setUpdateCard(signature, build) {
+  const card = $('update');
+  card.hidden = false;
+  if (card.dataset.signature === signature) return;
+  card.dataset.signature = signature;
+  card.replaceChildren(...build());
+}
+
+function updateHead(title, extra = []) {
+  const head = Object.assign(document.createElement('div'), {className: 'update-head'});
+  head.append(Object.assign(document.createElement('h2'), {textContent: title}), ...extra);
+  return head;
+}
+
+function renderUpdate(g) {
+  const card = $('update');
+  const quietFor = g ? Date.now() - g.gateway.last_packet_ms : 0;
+  const silent = g && !g.connected && g.gateway.last_packet_ms > 0 && g.kind !== 'replay' && hubLostMs === null && quietFor < UPDATE_WAIT_MS;
   const record = g?.restart;
   if (silent) {
-    const key = 'silent';
-    strip(key, () => {
+    setUpdateCard('silent', () => {
       const count = Object.assign(document.createElement('span'), {className: 'count', id: 'silent-count'});
-      return [heading('Gateway line suspended', `since the last packet. ${SWAP_NOTE}`, []), count];
+      return [updateHead('Waiting for the gateway', [count]), Object.assign(document.createElement('p'), {textContent: 'If it is updating, this takes about 90 seconds.'})];
     });
-    const count = $('silent-count');
-    if (count) count.textContent = clock(Date.now() - g.gateway.last_packet_ms);
+    $('silent-count').textContent = clock(quietFor);
     return;
   }
-  const clockNow = g?.kind === 'replay' ? g.gateway.last_packet_ms : Date.now();
-  if (record && (!record.frame_ms || clockNow - record.frame_ms < RESTART_SHOWN_MS)) {
+  const now = g?.kind === 'replay' ? g.gateway.last_packet_ms : Date.now();
+  if (record && record.lost_ms !== closedUpdate && (!record.frame_ms || now - record.frame_ms < UPDATE_SHOWN_MS)) {
     const span = (from, to) => (from !== null && to !== null ? seconds(Math.max(0, to - from)) : 'Waiting');
-    const key = `restart|${record.lost_ms}|${record.frame_ms}|${record.version_after}`;
-    strip(key, () => {
+    setUpdateCard(`restart|${record.lost_ms}|${record.frame_ms}|${record.version_after}|${g.kind}`, () => {
       const stops = Object.assign(document.createElement('div'), {className: 'stops'});
-      stops.append(stop('Bootloader', span(record.lost_ms, record.booted_ms), record.booted_ms !== null),
-        stop('Boot to Wi-Fi', span(record.booted_ms, record.back_ms), record.back_ms !== null),
-        stop('Wi-Fi to first radar frame', span(record.back_ms, record.frame_ms), record.frame_ms !== null));
-      return [heading(restartHeadline(record), '', simulateButton(g)), stops];
+      stops.append(stop('Restarting', span(record.lost_ms, record.booted_ms), record.booted_ms !== null),
+        stop('Joining Wi-Fi', span(record.booted_ms, record.back_ms), record.back_ms !== null),
+        stop('Finding the radar', span(record.back_ms, record.frame_ms), record.frame_ms !== null));
+      const close = Object.assign(document.createElement('button'), {type: 'button', className: 'close'});
+      close.setAttribute('aria-label', 'Close');
+      close.append(icon('close'));
+      close.addEventListener('click', () => {
+        closedUpdate = record.lost_ms;
+        renderUpdate(current());
+      });
+      return [updateHead(updateTitle(record)), stops, ...(record.frame_ms ? [close] : [])];
     });
     return;
   }
-  const events = timeline.filter((e) => !AXIS_QUIET.has(e.kind));
-  const latest = events.at(-1);
-  const end = Date.now();
-  const key = `axis|${events.length}|${latest?.id}|${Math.floor(end / 15000)}|${g?.kind}`;
-  strip(key, () => {
-    const axis = Object.assign(document.createElement('div'), {className: 'axis'});
-    for (const event of events) {
-      const place = 100 - (end - event.t_ms) / AXIS_WINDOW_MS * 100;
-      if (place < 0) continue;
-      const mark = document.createElement('i');
-      mark.style.left = `${place}%`;
-      mark.dataset.kind = eventGroup(event.kind);
-      mark.title = `${time(event.t_ms)} ${describe(event)}`;
-      axis.append(mark);
-    }
-    const ends = Object.assign(document.createElement('div'), {className: 'axis-ends'});
-    ends.append(Object.assign(document.createElement('span'), {textContent: '15 min ago'}), Object.assign(document.createElement('span'), {textContent: 'Now'}));
-    return [heading('Latest', latest ? `${time(latest.t_ms)}  ${describe(latest)}` : 'Nothing yet', simulateButton(g)), axis, ends];
+  card.hidden = true;
+  card.dataset.signature = '';
+}
+
+function buildRate() {
+  const chart = $('rate');
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${RATE_SECONDS * 10} ${RATE_HEIGHT}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Radar updates received in each of the last 60 seconds');
+  const goal = document.createElementNS(SVG_NS, 'line');
+  const goalY = RATE_HEIGHT - RATE_HEIGHT * 10 / RATE_MAX;
+  for (const [key, value] of Object.entries({x1: 0, x2: RATE_SECONDS * 10, y1: goalY, y2: goalY, class: 'goal'})) goal.setAttribute(key, value);
+  rateBars = Array.from({length: RATE_SECONDS}, (_, index) => {
+    const bar = document.createElementNS(SVG_NS, 'rect');
+    bar.setAttribute('x', index * 10);
+    bar.setAttribute('width', 8);
+    bar.setAttribute('rx', 2);
+    bar.append(document.createElementNS(SVG_NS, 'title'));
+    svg.append(bar);
+    return bar;
   });
+  svg.append(goal);
+  const caption = document.createElement('figcaption');
+  caption.append(Object.assign(document.createElement('span'), {textContent: '1 minute ago'}), Object.assign(document.createElement('span'), {textContent: 'Dashed line: 10 each second'}), Object.assign(document.createElement('span'), {textContent: 'Now'}));
+  chart.append(svg, caption);
+}
+
+function renderRate() {
+  rateBars.forEach((bar, index) => {
+    const count = rate[index];
+    const height = count === null ? 0 : Math.max(2, Math.min(count, RATE_MAX) / RATE_MAX * RATE_HEIGHT);
+    bar.setAttribute('y', RATE_HEIGHT - height);
+    bar.setAttribute('height', height);
+    bar.dataset.low = count !== null && count < 8;
+    bar.firstChild.textContent = count === null ? 'No data' : `${count} updates, ${RATE_SECONDS - index} s ago`;
+  });
+  const g = current();
+  $('now-rate').textContent = g?.connected ? g.link.fps_10s.toFixed(1) : '–';
+}
+
+function renderRecent() {
+  const seen = new Set();
+  const notable = timeline.filter((e) => !QUIET_EVENTS.has(e.kind)).reverse()
+    .filter((e) => !seen.has(describe(e)) && seen.add(describe(e))).slice(0, 4);
+  $('recent').replaceChildren(...(notable.length ? notable.map((entry) => {
+    const item = document.createElement('li');
+    item.dataset.kind = eventGroup(entry.kind);
+    item.append(Object.assign(document.createElement('time'), {textContent: today(entry.t_ms) ? time(entry.t_ms).slice(0, 5) : day(entry.t_ms)}),
+      Object.assign(document.createElement('span'), {textContent: describe(entry)}));
+    return item;
+  }) : [Object.assign(document.createElement('li'), {className: 'empty', textContent: 'Nothing yet.'})]));
 }
 
 function renderEvents() {
   const filter = $('event-filter').value;
-  $('event-rows').replaceChildren(...timeline.filter((e) => filter === 'all' || eventGroup(e.kind) === filter).slice().reverse().map((entry) => {
+  const rows = timeline.filter((e) => e.kind !== 'zone.state' && (filter === 'all' || eventGroup(e.kind) === filter)).slice().reverse();
+  $('events-empty').hidden = rows.length > 0;
+  $('event-rows').replaceChildren(...rows.map((entry) => {
     const row = document.createElement('tr');
     row.dataset.kind = eventGroup(entry.kind);
-    row.append(Object.assign(document.createElement('td'), {textContent: time(entry.t_ms)}),
+    row.append(Object.assign(document.createElement('td'), {textContent: today(entry.t_ms) ? time(entry.t_ms) : `${day(entry.t_ms)}, ${time(entry.t_ms)}`}),
       Object.assign(document.createElement('td'), {textContent: describe(entry)}));
     return row;
   }));
@@ -389,76 +527,85 @@ function facts(rows) {
   return list;
 }
 
-const STATE_WORDS = {online: 'Online', connecting: 'Connecting', offline: 'Not connected', stale: 'Stale', unknown: 'Unknown'};
+const STATE_WORDS = {online: 'Working', connecting: 'Connecting', offline: 'Not connected', stale: 'Gone quiet', unknown: 'Not sure'};
 
-function stationDetail(g) {
+function deviceDetail(g) {
   const gw = g?.gateway;
   const radar = g?.radar;
   const health = gw?.health ?? {};
-  const known = (value) => value ?? 'Unknown';
-  const planned = (name, note) => ({title: name, note, rows: []});
-  switch (station) {
-    case 'radar': return {title: 'Radar', note: 'Detects, tracks and predicts motion on the chip. No camera.', rows: [['State', STATE_WORDS[radar?.state] ?? 'Unknown'],
-      ['Frame rate', radar ? `${radar.fps.toFixed(1)} /s` : 'Unknown'], ['Last frame', radar?.frame_age_ms != null ? `${seconds(radar.frame_age_ms)} ago` : 'None yet'], ['UART rate', known(radar?.status?.baud)]]};
-    case 'xiao': return {title: 'XIAO radar node', note: 'Reads the radar over UART and sends each target list over BLE.', rows: [['BLE MTU', radar?.diag?.mtu || 'Unknown'],
-      ['Dropped, last minute', g ? g.link.drops_60s : 'Unknown'], ['Connections, last minute', g ? g.link.attempts_60s : 'Unknown'], ['Sequence gaps', known(radar?.diag?.node_seq_gaps)],
-      ['Parse errors', known(radar?.status?.parse_errors)], ['UART errors', known(radar?.status?.uart_errors)]]};
-    case 'gateway': return {title: 'Gateway', note: 'Checks and forwards. Rules run on the Hub.', rows: [['Firmware', gw?.version ?? (gw?.version_state === 'waiting' ? 'Asking' : 'Not reported')],
-      ['Image', gw?.confirmed === null || !gw ? 'Not reported' : gw.confirmed ? 'Confirmed' : 'Test image'], ['Build', gw?.build_id ?? 'Not reported'], ['Uptime', gw?.boot_id == null ? 'Unknown' : uptime(gw.uptime_ms)],
-      ['Restarts seen', gw?.restarts ?? 'Unknown'], ['Address', g?.address || 'Searching']]};
-    case 'hub': return {title: 'Hub', note: 'This computer. Records, judges zones and serves this window. Room positions stay here.', rows: [['Packets', gw?.packets ?? 'Unknown'], ['Gateway gaps', gw?.gaps ?? 'Unknown'],
-      ['Duplicates', gw?.duplicates ?? 'Unknown'], ['Invalid', gw?.invalid ?? 'Unknown'], ['Queue drops', known(health.queue_drops)], ['Wi-Fi errors', known(health.wifi_errors)]]};
-    case 'memfault': return planned('Memfault', 'Device health, uploaded over Wi-Fi HTTPS when started by hand. Carries no room positions.');
-    case 'light': return {title: 'Light node', note: 'Four LED sections. The gateway has no command path yet.', rows: [['State', STATE_WORDS[g?.light.state] ?? 'Unknown'],
-      ['Last ACK', g?.light.last_ack ? `Command ${g.light.last_ack.seq}, result ${g.light.last_ack.result}` : 'None yet']]};
-    case 'curtain': return planned('Curtain node', 'Planned. Limit switches and travel timeout stay on the node.');
-    case 'bed': return planned('Bed node', 'Planned. Two pressure strips. Not built.');
-    case 'bathroom': return planned('Bathroom node', 'Planned. Presence inside the bathroom. Not built.');
-    default: return planned('Entry node', 'Planned. Door contact. Not built.');
+  const known = (value) => value ?? 'Not sure';
+  switch (device) {
+    case 'radar': return {title: 'Radar', kind: 'TI IWRL6432BOOST', note: 'Senses movement in the room. It works out positions on the chip and uses no camera.', rows: [['Status', STATE_WORDS[radar?.state] ?? 'Not sure'],
+      ['Updates', radar ? `${radar.fps.toFixed(1)} each second` : 'Not sure'], ['Last update', radar?.frame_age_ms != null ? `${seconds(radar.frame_age_ms)} ago` : 'None yet'], ['Serial speed', known(radar?.status?.baud)]]};
+    case 'radio': return {title: 'Radio board', kind: 'Seeed XIAO nRF52840', note: 'Sits next to the radar and passes what it sees to the gateway over Bluetooth.', rows: [['Lost, last minute', g ? g.link.drops_60s : 'Not sure'], ['Reconnects, last minute', g ? g.link.attempts_60s : 'Not sure'],
+      ['Bluetooth MTU', radar?.diag?.mtu || 'Not sure'], ['Sequence gaps', known(radar?.diag?.node_seq_gaps)], ['Parse errors', known(radar?.status?.parse_errors)], ['Serial errors', known(radar?.status?.uart_errors)]]};
+    case 'gateway': return {title: 'Gateway', kind: 'nRF7002 DK', note: 'Collects everything over Bluetooth and sends it here over Wi-Fi. Health reports go to Memfault only when started by hand.', rows: [['Software', gw?.version ?? (gw?.version_state === 'waiting' ? 'Asking' : 'Not reported')],
+      ['Software state', gw?.confirmed === null || !gw ? 'Not reported' : gw.confirmed ? 'Permanent' : 'On trial'], ['Running for', gw?.boot_id == null ? 'Not sure' : uptime(gw.uptime_ms)], ['Restarts seen', gw?.restarts ?? 'Not sure'], ['Address', g?.address || 'Searching'], ['Build', gw?.build_id ?? 'Not reported']]};
+    default: return {title: 'This computer', kind: 'S²I Hub', note: 'Records everything and works out the areas. Room positions stay on this computer.', rows: [['Messages', gw?.packets ?? 'Not sure'], ['Gaps', gw?.gaps ?? 'Not sure'],
+      ['Repeats', gw?.duplicates ?? 'Not sure'], ['Rejected', gw?.invalid ?? 'Not sure'], ['Queue drops', known(health.queue_drops)], ['Wi-Fi errors', known(health.wifi_errors)]]};
   }
 }
 
 function renderDetail(g) {
-  const detail = stationDetail(g);
+  const detail = deviceDetail(g);
   const parts = [Object.assign(document.createElement('p'), {className: 'detail-title', textContent: detail.title}),
-    Object.assign(document.createElement('p'), {className: 'detail-note', textContent: detail.note})];
-  if (detail.rows.length) parts.push(facts(detail.rows));
-  if (station === 'gateway' && history.length) {
+    Object.assign(document.createElement('p'), {className: 'detail-kind', textContent: detail.kind}),
+    Object.assign(document.createElement('p'), {className: 'detail-note', textContent: detail.note}), facts(detail.rows)];
+  if (device === 'gateway' && history.length) {
     const box = Object.assign(document.createElement('section'), {className: 'history'});
     const list = document.createElement('ol');
-    list.append(...history.slice(0, 8).map((entry) => {
+    list.append(...history.slice(0, 3).map((entry) => {
       const item = document.createElement('li');
-      item.append(Object.assign(document.createElement('time'), {textContent: new Date(entry.t_ms).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})}),
+      item.append(Object.assign(document.createElement('time'), {textContent: moment(entry.t_ms)}),
         Object.assign(document.createElement('span'), {textContent: describe(entry)}));
       return item;
     }));
-    box.append(Object.assign(document.createElement('h3'), {textContent: 'Firmware history'}), list);
+    box.append(Object.assign(document.createElement('h4'), {textContent: 'Software history'}), list);
     parts.push(box);
   }
-  $('network-detail').replaceChildren(...parts);
+  $('device-detail').replaceChildren(...parts);
 }
 
-function renderNetwork(g) {
-  const data = dataLine(g);
-  network.update({data: data.state, light: nightLine(g).state, curtain: 'planned', sense: 'planned', health: 'good'}, station);
+function renderDevices(g) {
+  const radar = radarState(g);
+  const states = {radar, radio: radar, gateway: g?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not reachable'},
+    hub: hubLostMs === null ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not responding'}};
+  beads.update(states, device);
+  const sum = $('devices-sum');
+  const issues = [radar, states.gateway].filter((s) => s.tone !== 'good').length;
+  sum.dataset.tone = issues ? 'warn' : 'good';
+  sum.textContent = g?.kind === 'replay' ? 'Showing a recording' : issues ? 'Something needs a look' : 'Everything is connected';
   renderDetail(g);
+  renderRate();
 }
 
-function selectStation(id) {
-  station = id;
-  renderNetwork(current());
+function selectDevice(id) {
+  device = id;
+  renderDevices(current());
+}
+
+function renderLater() {
+  const row = (glyph, name) => {
+    const item = document.createElement('li');
+    const token = document.createElement('i');
+    token.className = 'token';
+    token.append(icon(glyph));
+    item.append(token, Object.assign(document.createElement('span'), {textContent: name}));
+    return item;
+  };
+  $('later').replaceChildren(row('light', 'Light strip'), row('curtain', 'Curtains'), row('bed', 'Bed sensor'), row('bathroom', 'Bathroom sensor'), row('door', 'Door sensor'));
 }
 
 function render() {
   const g = current();
   renderSources();
   renderNotices(g);
-  renderServices(g);
   renderZones(g);
-  renderRoomMessage(g);
-  renderStrip(g);
-  if (page === 'network') renderNetwork(g);
-  $('replay-stop').disabled = !hub?.replay.running;
+  renderSoon(g);
+  renderSay(g);
+  renderUpdate(g);
+  renderRecent();
+  if (page === 'devices') renderDevices(g);
 }
 
 function renderZoneForm() {
@@ -469,59 +616,105 @@ function renderZoneForm() {
     if (document.activeElement !== field) field.value = zone?.[key] ?? '';
   }
   $('zone-save').disabled = !editor.dirty;
-  if (editor.dirty) $('zone-status').textContent = 'Not saved';
+  $('zone-discard').hidden = !editor.dirty;
+  $('zone-status').textContent = editor.dirty ? 'You have changes to save.' : zoneNote;
+  renderRestore();
 }
 
-async function openEditor() {
-  const [layout, versions] = await Promise.all([fetch(`${ROOM_API}/layout`), fetch(`${ROOM_API}/versions`)]
-    .map((request) => request.then((r) => r.json())));
-  if (page !== 'zones') return;
-  editor.start(layout.zones);
-  $('zone-status').textContent = layout.version ? `Version ${layout.version}` : 'Demo room zones, not saved yet';
+// Going back replaces the draft, so it waits until the draft is saved or undone.
+function renderRestore() {
+  const chosen = $('zone-versions').selectedOptions[0];
+  $('zone-restore').disabled = !chosen || chosen.dataset.inUse === 'true' || editor.dirty;
+  $('zone-template').disabled = editor.dirty;
+}
+
+async function loadLayouts(note) {
+  const versions = await (await fetch(`${ROOM_API}/versions`)).json();
   const picker = $('zone-versions');
-  picker.replaceChildren(...versions.slice().reverse().map((v) => new Option(`Version ${v.version}, ${v.zones} ${v.zones === 1 ? 'zone' : 'zones'}`, v.version)));
-  picker.disabled = $('zone-restore').disabled = !versions.length;
+  picker.replaceChildren(...versions.slice().reverse().map((v) => {
+    const label = `${moment(v.saved_ms)}, ${areaCount(v.zones)}`;
+    const option = new Option(v.in_use ? `${label} (in use)` : label, v.version);
+    option.dataset.inUse = v.in_use;
+    return option;
+  }));
+  picker.disabled = !versions.length;
+  const inUse = versions.find((v) => v.in_use);
+  if (inUse) picker.value = inUse.version;
+  zoneNote = note;
   renderZoneForm();
+}
+
+// Unsaved changes wait here until the person comes back to them.
+async function openEditor() {
+  const layout = await (await fetch(`${ROOM_API}/layout`)).json();
+  if (page !== 'areas') return;
+  if (!editor.dirty) editor.load(layout.zones, pickedZone);
+  editor.show(pickedZone);
+  pickedZone = null;
+  await loadLayouts(layout.version ? 'All changes saved.' : 'This is the sample room.');
 }
 
 function setPage(next) {
   const leaving = page;
-  page = PAGES.includes(next) ? next : 'room';
-  const onStage = page === 'room' || page === 'zones';
+  page = PAGES.includes(next) ? next : 'home';
+  const onStage = page === 'home' || page === 'areas';
   $('main').dataset.page = page;
   for (const link of document.querySelectorAll('.rail a[data-page]')) {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  $('stage').hidden = $('strip').hidden = !onStage;
-  $('side-status').hidden = page !== 'room';
-  $('side-zones').hidden = page !== 'zones';
-  $('views').hidden = page === 'zones';
-  $('page-network').hidden = page !== 'network';
-  $('page-events').hidden = page !== 'events';
-  $('page-replay').hidden = page !== 'replay';
+  $('stage').hidden = !onStage;
+  $('side-home').hidden = page !== 'home';
+  $('side-areas').hidden = page !== 'areas';
+  $('say').hidden = $('views').hidden = $('stage-note').hidden = page === 'areas';
+  $('page-devices').hidden = page !== 'devices';
+  $('page-history').hidden = page !== 'history';
   stage.setActive(onStage);
-  if (leaving === 'zones' && page !== 'zones') {
-    editor.stop();
-    if (page === 'room') stage.setView('model');
+  stage.setGrid(page === 'areas');
+  if (leaving === 'areas' && page !== 'areas') {
+    editor.hide();
+    stage.setView(view);
   }
-  if (page === 'zones') {
+  if (page === 'areas') {
     stage.setView('plan');
     openEditor();
   }
-  if (page === 'replay') loadRecordings();
+  if (page === 'history') loadRecordings();
   render();
   renderEvents();
+}
+
+function showHistoryTab(name) {
+  const recordings = name === 'recordings';
+  $('tab-events').setAttribute('aria-selected', String(!recordings));
+  $('tab-recordings').setAttribute('aria-selected', String(recordings));
+  $('panel-events').hidden = recordings;
+  $('panel-recordings').hidden = !recordings;
+}
+
+// What the Hub said last is no longer known, so no area may keep showing it (SRS-03).
+function hubGone() {
+  hubLostMs ??= Date.now();
+  for (const g of hub?.gateways ?? []) {
+    g.connected = false;
+    g.alerts = [];
+    for (const zone of g.zones) zone.state = 'unknown';
+  }
+  const banner = $('hub-lost');
+  banner.hidden = false;
+  banner.textContent = Date.now() - hubLostMs < HUB_PATIENCE_MS ? 'Reconnecting to S²I Hub.' : 'S²I Hub has stopped. Close this window and open S²I Hub again.';
+  render();
 }
 
 function connect() {
   const socket = new WebSocket(`ws://${location.host}/ws/live`);
   socket.addEventListener('open', () => {
+    hubLostMs = null;
     $('hub-lost').hidden = true;
     if (selected) loadTimeline();
   });
   socket.addEventListener('close', () => {
-    $('hub-lost').hidden = false;
+    hubGone();
     setTimeout(connect, 1000);
   });
   socket.addEventListener('message', (event) => {
@@ -532,11 +725,17 @@ function connect() {
       render();
     } else if (message.type === 'frame' && message.gateway === selected) {
       stage.setFrame(message);
+      framesThisSecond += 1;
+      framesToRun += 1;
+      if (page === 'devices' && framesToRun >= RUN_EVERY_FRAMES) {
+        framesToRun = 0;
+        beads.run();
+      }
     } else if (message.type === 'timeline' && message.entry.gateway === selected) {
       timeline.push(message.entry);
       if (timeline.length > TIMELINE_LIMIT) timeline.shift();
-      renderStrip(current());
-      if (page === 'events') renderEvents();
+      renderRecent();
+      if (page === 'history') renderEvents();
       if (HISTORY_EVENTS.has(message.entry.kind)) loadHistory();
     }
   });
@@ -544,24 +743,31 @@ function connect() {
 
 stage.onSelect = (kind, id) => {
   if (kind === 'device') {
-    station = id;
-    location.hash = 'network';
+    device = id;
+    location.hash = 'devices';
   } else {
-    location.hash = 'zones';
+    openArea(id);
   }
 };
 
 for (const button of $('views').children) {
   button.addEventListener('click', () => {
-    stage.setView(button.dataset.view);
+    view = button.dataset.view;
+    $('stage').dataset.view = view;
+    stage.setView(view);
     for (const other of $('views').children) other.setAttribute('aria-pressed', String(other === button));
   });
 }
 
-$('replay-stop').addEventListener('click', () => fetch('/api/replay', {method: 'DELETE'}));
+$('back-live').addEventListener('click', backToLive);
+$('tab-events').addEventListener('click', () => showHistoryTab('events'));
+$('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));
 $('event-filter').addEventListener('change', renderEvents);
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());
+$('zone-discard').addEventListener('click', () => editor.discard());
+$('zone-versions').addEventListener('change', renderRestore);
+$('zone-tools').addEventListener('focusout', renderZoneForm);
 $('zone-name').addEventListener('input', (event) => editor.update({name: event.target.value}));
 $('zone-kind').addEventListener('change', (event) => editor.update({kind: event.target.value}));
 for (const key of ['x0', 'x1', 'y0', 'y1']) {
@@ -570,36 +776,64 @@ for (const key of ['x0', 'x1', 'y0', 'y1']) {
   });
 }
 
-async function saveZones(request) {
-  const response = await request;
-  if (response.ok) {
-    await openEditor();
-    return;
+async function saveZones(request, note) {
+  try {
+    const response = await request;
+    if (response.ok) {
+      const layout = await response.json();
+      editor.load(layout.zones, editor.selectedId);
+      await loadLayouts(note(layout));
+      return;
+    }
+    const body = await response.json().catch(() => null);
+    const detail = body?.detail;
+    $('zone-status').textContent = Array.isArray(detail) ? detail[0].msg.replace(/^Value error, /, '') : detail ?? 'That layout could not be saved.';
+  } catch {
+    $('zone-status').textContent = 'S²I Hub is not responding. Try again in a moment.';
   }
-  const body = await response.json().catch(() => null);
-  const detail = body?.detail;
-  $('zone-status').textContent = Array.isArray(detail) ? detail[0].msg.replace(/^Value error, /, '') : detail ?? 'The Hub refused this layout.';
+}
+
+function draftProblem() {
+  if (editor.zones.some((zone) => !zone.name.trim())) return 'Every area needs a name.';
+  return editor.zones.length > MAX_AREAS ? `A room can have up to ${MAX_AREAS} areas.` : null;
 }
 
 $('zone-tools').addEventListener('submit', (event) => {
   event.preventDefault();
+  const problem = draftProblem();
+  if (problem) {
+    $('zone-status').textContent = problem;
+    return;
+  }
   saveZones(fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({zones: editor.zones})}));
+    body: JSON.stringify({zones: editor.zones})}), () => 'All changes saved.');
 });
 $('zone-restore').addEventListener('click', () => {
   saveZones(fetch(`${ROOM_API}/restore`, {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({version: Number($('zone-versions').value)})}));
+    body: JSON.stringify({version: Number($('zone-versions').value)})}), (layout) => `Back to the layout from ${moment(layout.saved_ms)}.`);
 });
-$('zone-template').addEventListener('click', () => saveZones(fetch(`${ROOM_API}/template`, {method: 'POST'})));
+$('zone-template').addEventListener('click', () => saveZones(fetch(`${ROOM_API}/template`, {method: 'POST'}), () => 'Back to the sample room.'));
 
 addEventListener('hashchange', () => setPage(location.hash.slice(1)));
+addEventListener('beforeunload', (event) => {
+  if (editor.dirty) event.preventDefault();
+});
+
+setInterval(() => {
+  rate.push(selected ? framesThisSecond : null);
+  rate.shift();
+  framesThisSecond = 0;
+  if (page === 'devices') renderRate();
+}, 1000);
 
 setInterval(() => {
   const g = current();
   renderSourceLabel();
-  renderRoomMessage(g);
-  if (g && !g.connected) renderStrip(g);
+  renderSay(g);
+  if (g && !g.connected) renderUpdate(g);
 }, 250);
 
+buildRate();
+renderLater();
 setPage(location.hash.slice(1));
 connect();

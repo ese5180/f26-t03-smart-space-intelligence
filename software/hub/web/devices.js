@@ -1,0 +1,56 @@
+// The system as wooden beads on a string, from the radar to this computer. A small bead runs along it as updates arrive.
+const BEADS = [['radar', 'Radar', 'radar'], ['radio', 'Radio board', 'radio'], ['gateway', 'Gateway', 'gateway'], ['hub', 'This computer', 'computer']];
+const RUN_MS = 1500;
+const RUN_LIMIT = 8;
+
+export function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+export class DeviceString {
+  constructor(host, onSelect) {
+    this.host = host;
+    this.items = new Map();
+    this.runs = document.createElement('li');
+    this.runs.className = 'runs';
+    this.runs.setAttribute('aria-hidden', 'true');
+    host.append(this.runs);
+    for (const [id, name, glyph] of BEADS) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'bead';
+      const token = document.createElement('i');
+      token.className = 'token';
+      token.append(icon(glyph));
+      const word = document.createElement('span');
+      button.append(token, Object.assign(document.createElement('b'), {textContent: name}), word);
+      button.addEventListener('click', () => onSelect(id));
+      item.append(button);
+      host.append(item);
+      this.items.set(id, {button, word});
+    }
+  }
+
+  run() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || this.runs.childElementCount >= RUN_LIMIT) return;
+    const runner = document.createElement('i');
+    this.runs.append(runner);
+    runner.animate([{left: '12.5%'}, {left: '87.5%'}], {duration: RUN_MS}).onfinish = () => runner.remove();
+  }
+
+  update(states, selected) {
+    for (const [id, {button, word}] of this.items) {
+      const state = states[id];
+      button.dataset.state = state.tone;
+      button.setAttribute('aria-pressed', String(id === selected));
+      word.textContent = state.word;
+    }
+  }
+}

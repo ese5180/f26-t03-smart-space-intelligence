@@ -1,0 +1,48 @@
+"""How long the desktop launcher keeps the Hub running."""
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import app
+
+
+class FakeHub:
+    def __init__(self, dies_after=None):
+        self.polls = 0
+        self.dies_after = dies_after
+
+    def poll(self):
+        self.polls += 1
+        return 1 if self.dies_after is not None and self.polls > self.dies_after else None
+
+
+class WaitingForWindows(unittest.TestCase):
+    def wait(self, answers, hub=None):
+        """Run the wait against the page counts in answers, then count how many it asked for."""
+        pages = mock.Mock(side_effect=[*answers, *[0] * 100])
+        with mock.patch.object(app, "windows_open", pages), mock.patch.object(app.time, "sleep"):
+            app.wait_for_windows_to_close(hub or FakeHub())
+        return pages.call_count
+
+    def test_the_hub_stops_soon_after_the_last_window_closes(self):
+        self.assertEqual(self.wait([1, 1, 1]), 3 + app.CLOSE_GRACE_S)
+
+    def test_a_reload_inside_the_grace_keeps_the_hub(self):
+        self.assertEqual(self.wait([1, 0, 0, 1, 0]), 4 + app.CLOSE_GRACE_S)
+
+    def test_a_window_that_never_connects_does_not_keep_the_hub(self):
+        self.assertEqual(self.wait([]), app.OPEN_TIMEOUT_S)
+
+    def test_the_wait_ends_if_the_hub_stops_by_itself(self):
+        self.assertEqual(self.wait([1] * 50, FakeHub(dies_after=4)), 4)
+
+    def test_sleeping_with_a_window_open_does_not_stop_the_hub(self):
+        clock = iter(range(0, 10 ** 7, 3600))  # every poll, an hour has passed on the clock
+        with mock.patch.object(app.time, "monotonic", lambda: next(clock)):
+            self.assertEqual(self.wait([1, 1, 1, 1, 1, 1]), 6 + app.CLOSE_GRACE_S)
+
+
+if __name__ == "__main__":
+    unittest.main()

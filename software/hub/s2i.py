@@ -92,7 +92,7 @@ def zones(args):
 
 
 def restore(args):
-    print("Saved as version", call(args, f"{ROOM}/restore", "POST", {"version": args.version})["version"])
+    print("Now using version", call(args, f"{ROOM}/restore", "POST", {"version": args.version})["version"])
 
 
 def main():
@@ -115,7 +115,7 @@ def main():
     command.set_defaults(run=replay)
     commands.add_parser("stop", help="Stop the replay").set_defaults(run=stop)
     commands.add_parser("zones", help="Current room layout").set_defaults(run=zones)
-    command = commands.add_parser("restore", help="Make an earlier layout current as a new version")
+    command = commands.add_parser("restore", help="Go back to an earlier layout")
     command.add_argument("version", type=int)
     command.set_defaults(run=restore)
     args = parser.parse_args()
