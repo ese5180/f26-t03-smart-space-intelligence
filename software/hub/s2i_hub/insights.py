@@ -10,6 +10,7 @@ CELL_M = .25
 FRAME_S = .1
 EXPECTED_FPS = 10
 SAVE_EVERY_S = 60
+LINK_GAP_S = 5           # a longer silence is the link being down, not a slow radar
 
 
 def blank_day(day):
@@ -41,6 +42,7 @@ class Insights:
         self.folder = folder
         self.today = None
         self.dirty_s = 0
+        self.last_ms = None
 
     def _path(self, day):
         return self.folder / f"{day}.json"
@@ -64,7 +66,11 @@ class Insights:
     def frame(self, targets, t_ms):
         today = self._day(t_ms)
         today["frames"] += 1
-        today["watched_s"] += FRAME_S
+        if self.last_ms is not None:
+            elapsed_s = (t_ms - self.last_ms) / 1000
+            if 0 < elapsed_s <= LINK_GAP_S:   # by the clock, or frames that never came could not show
+                today["watched_s"] += elapsed_s
+        self.last_ms = t_ms
         if targets:
             today["hours"][datetime.fromtimestamp(t_ms / 1000).hour] += FRAME_S
         for target in targets:

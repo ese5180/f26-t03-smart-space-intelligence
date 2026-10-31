@@ -295,6 +295,16 @@ class InsightsTests(unittest.TestCase):
             self.assertEqual(report["areas"], {"Bedside": 3})
             self.assertEqual(report["restarts"], 1)
 
+    def test_watched_time_comes_from_the_clock_so_lost_frames_show(self):
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            for i in range(0, 1000, 2):      # every second frame arrives
+                insights.frame([], self.NOON + i * 100)
+            insights.flush()
+            day = datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d")
+            report = insights.report(day)
+            self.assertLess(report["frames"], report["watched_s"] * report["expected_fps"] * .55)
+
     def test_a_day_with_nothing_is_empty_not_an_error(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(Insights(Path(folder)).report("2020-01-01")["frames"], 0)
