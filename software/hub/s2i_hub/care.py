@@ -1,9 +1,13 @@
 """Someone who may need help. Pure logic on the frame's own time.
 
 The radar in this room cannot measure height, so a fall cannot be seen directly. What it can see is a person who was
-moving, stopped abruptly, and stayed down, or a person who has not moved for a long time outside anywhere people rest.
-So this says "may need help" and asks first. It is a prompt to go and look, never a diagnosis, and without fresh
-frames it says nothing at all (SRS-03)."""
+moving, stopped abruptly and stayed down, or one who has not moved for a long time outside anywhere people rest. So this
+says "may need help" and asks first. It is a prompt to go and look, never a diagnosis, and without fresh frames it says
+nothing at all (SRS-03).
+
+A motionless person can lose their track within seconds, because the radar drops tracks with no points. So a track that
+vanishes away from the door is the most worrying case, not the end of the concern: its timer keeps running at the last
+place it was seen."""
 import math
 
 STILL_M = .45            # a resting track wanders about this much
@@ -12,6 +16,7 @@ STOPPED_M_S = .2         # ...then this slow...
 HARD_STOP_MS = 1500      # ...within this long is an abrupt stop
 HAND_ON_FLOOR_M_S = 1.2  # a burst of fast points at the stop makes it more likely a fall
 CLEAR_MS = 1500          # moving again this long ends a concern
+SAME_PLACE_M = 1.0       # a new track this close to a lost one is the same person
 
 OK, CHECK, ALERT = "ok", "check", "alert"
 
@@ -24,6 +29,7 @@ class Watch:
         self.abrupt = False
         self.moved_ms = None
         self.waved_off = False
+        self.lost = False
 
 
 class CareWatch:
@@ -46,19 +52,21 @@ class CareWatch:
         self.recent.clear()
         return notes
 
-    def acknowledge(self):
-        """Someone has looked. Stay quiet about these tracks until they move."""
+    def acknowledge(self, reason="acknowledged"):
+        """Someone has looked, or the person waved. Stay quiet about these tracks until they move."""
         notes = []
-        for track, watch in self.watches.items():
+        for track, watch in list(self.watches.items()):
             if watch.stage != OK:
-                notes.append(("care.cleared", {**self._detail(track, watch), "reason": "acknowledged"}))
+                notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
                 watch.stage = OK
             watch.waved_off = True
+            if watch.lost:
+                del self.watches[track]
         return notes
 
     @staticmethod
     def _detail(track, watch):
-        return {"track": track, "abrupt": watch.abrupt, "x": round(watch.x, 2), "y": round(watch.y, 2)}
+        return {"track": track, "abrupt": watch.abrupt, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2)}
 
     def _limits(self, watch):
         return (self.abrupt_check_ms, self.abrupt_alert_ms) if watch.abrupt else (self.check_ms, self.alert_ms)
@@ -76,8 +84,30 @@ class CareWatch:
         self.watches[track] = Watch(x, y, t_ms)
         return notes
 
-    def frame(self, targets, motion, resting, t_ms):
-        """targets are this frame's tracks; resting(track id) says if that track is somewhere people rest."""
+    def _escalate(self, track, watch, t_ms):
+        check_ms, alert_ms = self._limits(watch)
+        still_ms = t_ms - watch.still_ms
+        notes = []
+        if watch.stage == OK and still_ms >= check_ms:
+            watch.stage = CHECK
+            notes.append(("care.check", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
+        if watch.stage == CHECK and still_ms >= alert_ms:
+            watch.stage = ALERT
+            notes.append(("care.alert", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
+        return notes
+
+    def _adopt(self, track, x, y):
+        """A track appearing where one vanished is the same person, with the same concern."""
+        for old, watch in self.watches.items():
+            if watch.lost and math.hypot(x - watch.x, y - watch.y) <= SAME_PLACE_M:
+                del self.watches[old]
+                watch.lost = False
+                self.watches[track] = watch
+                return
+
+    def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False):
+        """targets are this frame's tracks. resting(track id) says if a track is somewhere people rest, and
+        leaving(x, y) says if a place is next to a way out of the room."""
         notes = []
         seen = set()
         for target in targets:
@@ -87,6 +117,8 @@ class CareWatch:
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             if speed >= HARD_STOP_M_S:
                 self.recent[track] = (t_ms, speed)
+            if track not in self.watches:
+                self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
                 notes += self._moved(track, watch, x, y, t_ms)
@@ -96,21 +128,21 @@ class CareWatch:
                 hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S
                 watch.abrupt = watch.abrupt or bool(hand) or self.recent[track][1] >= 2 * HARD_STOP_M_S
             if resting(track) or watch.waved_off:
-                watch.still_ms = max(watch.still_ms, t_ms) if watch.stage == OK else watch.still_ms
+                if watch.stage == OK:
+                    watch.still_ms = t_ms
                 continue
-            check_ms, alert_ms = self._limits(watch)
-            still_ms = t_ms - watch.still_ms
-            if watch.stage == OK and still_ms >= check_ms:
-                watch.stage = CHECK
-                notes.append(("care.check", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
-            if watch.stage == CHECK and still_ms >= alert_ms:
-                watch.stage = ALERT
-                notes.append(("care.alert", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
-        for track in [t for t in self.watches if t not in seen]:
-            watch = self.watches.pop(track)
+            notes += self._escalate(track, watch, t_ms)
+        for track in [t for t, watch in self.watches.items() if t not in seen]:
+            watch = self.watches[track]
             self.recent.pop(track, None)
-            if watch.stage != OK:
-                notes.append(("care.cleared", {**self._detail(track, watch), "reason": "track lost"}))
+            if not watch.lost and (leaving(watch.x, watch.y) or watch.waved_off or (watch.stage == OK and t_ms - watch.still_ms < self.check_ms / 4)):
+                # Walked out, or a passing track that was never of concern.
+                del self.watches[track]
+                if watch.stage != OK:
+                    notes.append(("care.cleared", {**self._detail(track, watch), "reason": "left"}))
+                continue
+            watch.lost = True
+            notes += self._escalate(track, watch, t_ms)
         return notes
 
     def snapshot(self, t_ms):
@@ -118,8 +150,8 @@ class CareWatch:
         for track, watch in self.watches.items():
             if watch.stage == OK:
                 continue
-            entry = {"track": track, "stage": watch.stage, "abrupt": watch.abrupt, "still_s": round((t_ms - watch.still_ms) / 1000),
-                     "x": round(watch.x, 2), "y": round(watch.y, 2)}
+            entry = {"track": track, "stage": watch.stage, "abrupt": watch.abrupt, "lost": watch.lost,
+                     "still_s": round((t_ms - watch.still_ms) / 1000), "x": round(watch.x, 2), "y": round(watch.y, 2)}
             if worst is None or watch.stage == ALERT:
                 worst = entry
         return worst

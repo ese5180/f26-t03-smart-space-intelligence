@@ -3,8 +3,10 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/OrbitControls.js';
 import {CSS2DObject, CSS2DRenderer} from 'three/addons/CSS2DRenderer.js';
 import {RoomEnvironment} from 'three/addons/RoomEnvironment.js';
+import {bounds, radarView} from '../geometry.js';
 import {areaTexture, buildRoom, glowTexture, ROOM} from './model.js';
 import {FLOOR_Y, outline, ribbon} from './lines.js';
+import {buildShell} from './shell.js';
 import {DisplayTracks} from './smooth.js';
 
 const INK = {honey: 0xeec88a, cream: 0xfff6e4, clay: 0xc65d35, glow: 0xff8a3c};
@@ -17,6 +19,12 @@ const FLIGHT_MS = 1100;
 const ARRIVAL_MS = 1900;
 const REFIT_MS = 250;
 const FIT_ASPECT = {model: 1.2, plan: .95};  // in a narrower window the camera moves back to keep the whole room in view
+const SAMPLE_OUTLINE = [[ROOM.x0, ROOM.y0], [ROOM.x1, ROOM.y0], [ROOM.x1, ROOM.y1], [ROOM.x0, ROOM.y1]];
+const SAMPLE_RADAR = {x: 0, y: 0, heading: 0, range: 6.2, fov: 140, height: 1.2};
+const WAVE_MS = 2600;
+const DOWN_EASE_S = .35;
+const WALK_SWING = 1.1;
+const CARE_RING_S = 1.6;
 const TRAIL_DOTS = 18;
 const TRAIL_STEP_M = .26;
 const PULSE_S = 3.2;
@@ -26,14 +34,12 @@ const POOL_GLOW = .26;
 const FIGURE_SCALE = .86;
 const FIGURE_LIGHTS = 3;
 const FIGURE_LIGHT = 1.3;
-const FOV_DEG = 70;            // aoaFovCfg in the radar configuration
-const REACH_M = 6.2;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// Offsets from the middle of an 8 by 6 m room; larger rooms stretch them.
 const VIEWS = {
-  model: {position: [6.2, 12.1, 10.5], target: [-.3, 1.1, -3]},
-  plan: {position: [0, 17.5, -3.099], target: [0, 0, -3.1]},
-  radar: {position: [0, 2.3, 2.2], target: [0, .5, -4]},
+  model: {position: [6.5, 11, 13.5], target: [0, 0, 0]},
+  plan: {position: [0, 17.5, .001], target: [0, 0, 0]},
 };
 const ZONE_WORD = {occupied: 'someone here', empty: 'empty', unknown: 'not sure'};
 
@@ -62,6 +68,21 @@ function makeFigure(scene, index) {
   const turned = (profile, material) => part(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 32), material);
   turned([[.001, 0], [.25, 0], [.28, .04], [.27, .11], [.2, .52], [.18, .84], [.21, 1.08], [.2, 1.18], [.13, 1.26], [.001, 1.27]], coat);
   turned([[.001, 1.25], [.1, 1.25], [.09, 1.31], [.001, 1.32]], wood);
+  const arms = [-1, 1].map((side) => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * .235, 1.13, 0);
+    shoulder.rotation.z = side * .1;
+    group.add(shoulder);
+    const limb = (geometry, material, y) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.y = y;
+      mesh.castShadow = true;
+      shoulder.add(mesh);
+    };
+    limb(new THREE.CapsuleGeometry(.062, .34, 6, 14), coat, -.2);
+    limb(new THREE.SphereGeometry(.078, 18, 14), wood, -.45);
+    return {shoulder, side};
+  });
   const head = part(new THREE.SphereGeometry(.22, 28, 20), wood);
   head.position.y = 1.5;
   const cap = part(new THREE.SphereGeometry(.23, 28, 14, 0, 2 * Math.PI, 0, 1.45), hair);
@@ -79,7 +100,11 @@ function makeFigure(scene, index) {
   dots.frustumCulled = false;
   dots.count = 0;
   scene.add(group, pool, dots);
-  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null};
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.55, .64, 48), new THREE.MeshBasicMaterial({color: INK.clay, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false}));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = FLOOR_Y + .004;
+  scene.add(ring);
+  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, wantDown: false, care: false};
 }
 
 export class RoomStage {
@@ -103,7 +128,7 @@ export class RoomStage {
     this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.matrix = new THREE.Matrix4();
 
-    const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
+    const renderer = new THREE.WebGLRenderer({antialias: true, stencil: true, powerPreference: 'high-performance'});
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.VSMShadowMap;
@@ -146,7 +171,12 @@ export class RoomStage {
     fill.position.set(7, 5, 6);
     scene.add(key, key.target, fill);
 
+    this.outline = SAMPLE_OUTLINE;
+    this.radar = SAMPLE_RADAR;
+    this.fit = {center: [0, 3], scale: 1};
     this.model = buildRoom(scene);
+    this.field = new THREE.Group();
+    scene.add(this.field);
     this.buildField();
     this.lights = Array.from({length: FIGURE_LIGHTS}, () => {
       const light = new THREE.PointLight(0xffb769, 0, 5, 1.7);
@@ -154,7 +184,7 @@ export class RoomStage {
       return light;
     });
     const radarLabel = plate('Radar', 'device', () => this.onSelect('device', 'radar'));
-    radarLabel.position.set(0, .22, .12);
+    radarLabel.position.set(0, .22, -.12);
     scene.add(radarLabel);
     this.deviceLabel = radarLabel;
     this.zones = new THREE.Group();
@@ -169,24 +199,55 @@ export class RoomStage {
     }
   }
 
+  // What the radar can see, stopped by the walls. Pulses are full rings masked to that shape by the stencil.
   buildField() {
-    const clip = [new THREE.Plane(new THREE.Vector3(1, 0, 0), -ROOM.x0), new THREE.Plane(new THREE.Vector3(-1, 0, 0), ROOM.x1),
-      new THREE.Plane(new THREE.Vector3(0, 0, 1), ROOM.y1)];
-    const start = (90 - FOV_DEG) * Math.PI / 180;
-    const sweep = 2 * FOV_DEG * Math.PI / 180;
-    const fan = new THREE.Mesh(new THREE.CircleGeometry(REACH_M, 64, start, sweep),
-      new THREE.MeshBasicMaterial({color: INK.cream, transparent: true, opacity: .08, depthWrite: false, clippingPlanes: clip, toneMapped: false}));
-    fan.rotation.x = -Math.PI / 2;
-    fan.position.set(0, .012, -.13);
-    this.scene.add(fan);
+    for (const child of this.field.children) child.geometry.dispose();
+    this.field.clear();
+    const view = radarView(this.outline, this.radar);
+    const geometry = new THREE.ShapeGeometry(new THREE.Shape(view.map(([x, y]) => new THREE.Vector2(x, y))));
+    geometry.rotateX(-Math.PI / 2);
+    const fan = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color: INK.cream, transparent: true, opacity: this.fieldOpacity ?? .1, depthWrite: false, toneMapped: false,
+      stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp}));
+    fan.position.y = .012;
+    fan.renderOrder = 1;
+    this.fan = fan;
+    const edge = ribbon([...view, view[0]], .035, INK.cream, {opacity: .6, y: .018, dashed: true});
+    this.field.add(fan, edge);
     this.pulses = [0, 1, 2].map((index) => {
-      const mesh = new THREE.Mesh(new THREE.RingGeometry(.975, 1, 64, 1, start, sweep),
-        new THREE.MeshBasicMaterial({color: INK.cream, transparent: true, opacity: 0, depthWrite: false, clippingPlanes: clip, toneMapped: false}));
+      const mesh = new THREE.Mesh(new THREE.RingGeometry(.975, 1, 72), new THREE.MeshBasicMaterial({color: INK.cream, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
+        stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc}));
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(0, .014, -.13);
-      this.scene.add(mesh);
+      mesh.position.set(this.radar.x, .014, -this.radar.y);
+      mesh.renderOrder = 2;
+      this.field.add(mesh);
       return {mesh, offset: index / 3};
     });
+  }
+
+  // null brings back the sample room.
+  setShape(shape) {
+    this.model.remove();
+    this.outline = shape?.outline ?? SAMPLE_OUTLINE;
+    this.radar = shape?.radar ?? SAMPLE_RADAR;
+    const box = bounds(this.outline);
+    this.fit = {center: [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2], scale: Math.max((box.x1 - box.x0) / 8, (box.y1 - box.y0) / 6, .7)};
+    this.model = shape ? buildShell(this.scene, shape, box) : buildRoom(this.scene);
+    this.model.showGrid(this.gridShown ?? false);
+    this.deviceLabel.position.set(this.radar.x, .22, -this.radar.y - .12);
+    this.buildField();
+    this.setView(this.view ?? 'model', REFIT_MS);
+  }
+
+  // The radar alone moved or turned; the walls are unchanged.
+  setRadar(radar) {
+    this.radar = radar;
+    this.deviceLabel.position.set(radar.x, .22, -radar.y - .12);
+    this.buildField();
+  }
+
+  setFieldStrength(opacity) {
+    this.fieldOpacity = opacity;
+    this.fan.material.opacity = opacity;
   }
 
   resize() {
@@ -205,12 +266,22 @@ export class RoomStage {
     if (reshaped && this.view in FIT_ASPECT) this.setView(this.view, REFIT_MS);
   }
 
+  viewFor(name) {
+    if (name === 'radar') {
+      const look = (90 + this.radar.heading) * Math.PI / 180;
+      const [dx, dy] = [Math.cos(look), Math.sin(look)];
+      return {position: new THREE.Vector3(this.radar.x - dx * 2.2, 2.3, -(this.radar.y - dy * 2.2)),
+        target: new THREE.Vector3(this.radar.x + dx * 4, .5, -(this.radar.y + dy * 4))};
+    }
+    const [x, y] = this.fit.center;
+    const middle = new THREE.Vector3(x, 0, -y);
+    const stretch = this.fit.scale * Math.max(1, FIT_ASPECT[name] / this.camera.aspect);
+    return {position: new THREE.Vector3(...VIEWS[name].position).multiplyScalar(stretch).add(middle), target: middle.clone()};
+  }
+
   setView(name, ms = FLIGHT_MS) {
     this.view = name;
-    const view = VIEWS[name];
-    const to = {position: new THREE.Vector3(...view.position), target: new THREE.Vector3(...view.target)};
-    const back = Math.max(1, (FIT_ASPECT[name] ?? 0) / this.camera.aspect);
-    to.position.sub(to.target).multiplyScalar(back).add(to.target);
+    const to = this.viewFor(name);
     if (reducedMotion) {
       this.camera.position.copy(to.position);
       this.controls.target.copy(to.target);
@@ -226,7 +297,27 @@ export class RoomStage {
   }
 
   setGrid(shown) {
+    this.gridShown = shown;
     this.model.showGrid(shown);
+  }
+
+  wave(track) {
+    const figure = this.figures.get(track);
+    if (figure) figure.waveUntil = performance.now() + WAVE_MS;
+  }
+
+  // A concern about one track: a ring on the floor, and in practice the figure is on the ground.
+  setCare(care, lying) {
+    for (const [id, figure] of this.figures) {
+      figure.care = care?.track === id;
+      figure.wantDown = figure.care && lying;
+    }
+  }
+
+  setDevices(services) {
+    const glow = services?.carried_out && services.light.on ? services.light.brightness / 100 : 0;
+    this.pathLight = glow;
+    this.model.setCurtain(services?.carried_out ? services.curtain.position : 1);
   }
 
   project(x, y) {
@@ -286,7 +377,7 @@ export class RoomStage {
       group.add(glow, solid, dashed, label);
       this.zones.add(group);
       label.visible = this.zonesShown !== false;
-      this.zoneViews.set(zone.id, {glow, solid, dashed, label, target: 0});
+      this.zoneViews.set(zone.id, {glow, solid, dashed, label, target: 0, path: zone.kind === 'path' || zone.kind === 'door'});
     }
   }
 
@@ -313,6 +404,15 @@ export class RoomStage {
     element.dataset.state = zone.state;
   }
 
+  // The night path, in practice only: a low warm glow on the floor of every walkway and door area.
+  updateLight(dt) {
+    const step = reducedMotion ? 1 : 1 - Math.exp(-dt / GLOW_EASE_S);
+    this.pathGlow = (this.pathGlow ?? 0) + ((this.pathLight ?? 0) * 2.2 - (this.pathGlow ?? 0)) * step;
+    for (const {glow, path} of this.zoneViews.values()) {
+      if (path) glow.material.opacity = Math.max(glow.material.opacity, Math.min(.5, this.pathGlow));
+    }
+  }
+
   updateZones(dt) {
     const step = reducedMotion ? 1 : 1 - Math.exp(-dt / GLOW_EASE_S);
     for (const view of this.zoneViews.values()) {
@@ -328,9 +428,19 @@ export class RoomStage {
       if (!this.figures.has(view.id)) this.figures.set(view.id, makeFigure(this.scene, this.figures.size));
       const figure = this.figures.get(view.id);
       const swing = Math.sin(view.phase);
+      figure.down += ((figure.wantDown ? 1 : 0) - figure.down) * (1 - Math.exp(-dt / DOWN_EASE_S));
       figure.group.visible = view.opacity > .01;
-      figure.group.position.set(view.x, Math.abs(swing) * view.amp * .1, -view.y);
-      figure.group.rotation.set(0, view.yaw, swing * view.amp * .22);
+      figure.group.position.set(view.x, Math.abs(swing) * view.amp * .1 + figure.down * .3, -view.y);
+      figure.group.rotation.set(-figure.down * Math.PI / 2, view.yaw, swing * view.amp * .22 * (1 - figure.down), 'YXZ');
+      this.moveArms(figure, swing * view.amp, now);
+      figure.ring.visible = figure.care;
+      if (figure.care) {
+        figure.ring.position.x = view.x;
+        figure.ring.position.z = -view.y;
+        const beat = (now / 1000 / CARE_RING_S) % 1;
+        figure.ring.scale.setScalar(1 + beat * .8);
+        figure.ring.material.opacity = .9 * (1 - beat);
+      }
       for (const material of figure.paints) material.opacity = view.opacity;
       figure.pool.visible = true;
       figure.pool.position.x = view.x;
@@ -345,9 +455,19 @@ export class RoomStage {
       if (shown.has(id)) continue;
       figure.group.visible = false;
       figure.pool.visible = false;
+      figure.ring.visible = false;
       figure.dots.count = 0;
       figure.trail = [];
       figure.last = null;
+    }
+  }
+
+  moveArms(figure, walking, now) {
+    const waving = now < figure.waveUntil;
+    for (const {shoulder, side} of figure.arms) {
+      const raised = waving && side > 0;
+      shoulder.rotation.x = raised ? 0 : side * walking * WALK_SWING;
+      shoulder.rotation.z = raised ? 2.7 + Math.sin(now / 130) * .4 : side * (.1 + figure.down * .3);
     }
   }
 
@@ -373,7 +493,7 @@ export class RoomStage {
   updatePulses(now) {
     for (const {mesh, offset} of this.pulses) {
       const phase = reducedMotion ? offset : (now / 1000 / PULSE_S + offset) % 1;
-      mesh.scale.setScalar(.35 + phase * (REACH_M - .35));
+      mesh.scale.setScalar(.35 + phase * (this.radar.range - .35));
       mesh.material.opacity = reducedMotion ? .12 : .4 * (1 - phase);
     }
   }
@@ -395,6 +515,7 @@ export class RoomStage {
     this.controls.update();
     this.setZonesShown(!this.overlay);
     this.deviceLabel.visible = !this.overlay;
+    this.updateLight(dt);
     this.model.update(this.camera, dt, now);
     this.updateFigures(now, dt);
     this.updateZones(dt);

@@ -2,8 +2,8 @@
 
 The radar node reports, for the nearest track, how many nearby points move fast and their mean radial speed. A track
 alone shows nothing: its velocity during a wave looks like standing still. Counted here are separate bursts of fast
-motion. A push or a raised arm makes one or two; a wave keeps going. Direction helps but cannot be required, because a
-fast hand folds past the radar's velocity limit and comes back with the wrong sign."""
+motion. A push or a raised arm makes one or two; a wave keeps going. Direction helps but cannot be required: the radar
+looks for 13 ms in every 100, so it often catches the hand going the same way twice."""
 
 WALK_M_S = .7            # a track faster than this is walking, and walking swings the arms
 SETTLE_MS = 1000         # stay quiet this long after walking

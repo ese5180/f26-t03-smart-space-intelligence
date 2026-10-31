@@ -2,12 +2,12 @@
 // The furniture is a design model. Only the figures and the areas come from measurements.
 import * as THREE from 'three';
 
-const THICK = .14;
-const HIGH = 2.5;
+export const THICK = .14;
+export const HIGH = 2.5;
 const PEAK = 1.3;
 const CUT = 1.05;
-const STUB = .1;
-const EASE_S = .18;
+export const STUB = .1;
+export const EASE_S = .18;
 const REVEAL_STEP_MS = 110;
 const REVEAL_EASE_S = .28;
 const FLOOR_PX_PER_M = 256;
@@ -15,7 +15,7 @@ const FLOOR_PX_PER_M = 256;
 export const ROOM = {x0: -4, x1: 4, y0: 0, y1: 6};
 
 const paint = (color, roughness = .84) => new THREE.MeshStandardMaterial({color, roughness, envMapIntensity: .2});
-const M = {
+export const M = {
   cream: paint(0xf8e7c9),
   milk: paint(0xfff6e4),
   birch: paint(0xefd4a4, .72),
@@ -33,7 +33,7 @@ const M = {
   glass: new THREE.MeshStandardMaterial({color: 0xdcebe6, roughness: .1, transparent: true, opacity: .22, depthWrite: false}),
 };
 
-function shadowed(mesh) {
+export function shadowed(mesh) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -62,28 +62,28 @@ function softGeometry(w, h, d, r = .03) {
 }
 
 // Placed by floor point and height above the floor, with the box's base at that height.
-function soft(parent, material, w, h, d, x, y, base = 0, r = .03) {
+export function soft(parent, material, w, h, d, x, y, base = 0, r = .03) {
   const mesh = shadowed(new THREE.Mesh(softGeometry(w, h, d, r), material));
   mesh.position.set(x, base, -y);
   parent.add(mesh);
   return mesh;
 }
 
-function cylinder(parent, material, top, bottom, h, x, y, base = 0) {
+export function cylinder(parent, material, top, bottom, h, x, y, base = 0) {
   const mesh = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, h, 28), material));
   mesh.position.set(x, base + h / 2, -y);
   parent.add(mesh);
   return mesh;
 }
 
-function ball(parent, material, radius, x, y, base) {
+export function ball(parent, material, radius, x, y, base) {
   const mesh = shadowed(new THREE.Mesh(new THREE.SphereGeometry(radius, 20, 14), material));
   mesh.position.set(x, base, -y);
   parent.add(mesh);
   return mesh;
 }
 
-function painting(width, height, draw) {
+export function painting(width, height, draw) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -104,7 +104,7 @@ function seeded(seed) {
   };
 }
 
-function oakPlanks(ctx, width, height) {
+export function oakPlanks(ctx, width, height) {
   const random = seeded(7);
   const rows = 19;
   const row = height / rows;
@@ -153,7 +153,7 @@ function checkTiles(ctx, width, height) {
   }
 }
 
-function stripedRug(ctx, width, height) {
+export function stripedRug(ctx, width, height) {
   const bands = [['#f8e7c9', 26], ['#c65d35', 12], ['#f8e7c9', 40], ['#e6ad34', 8], ['#f8e7c9', 40], ['#93ab7b', 12]];
   ctx.fillStyle = '#f8e7c9';
   ctx.fillRect(0, 0, width, height);
@@ -168,7 +168,7 @@ function stripedRug(ctx, width, height) {
   for (let y = 0; y < height; y += 4) ctx.fillRect(0, y, width, 1.5);
 }
 
-function patchwork(ctx, width, height) {
+export function patchwork(ctx, width, height) {
   const random = seeded(23);
   const inks = ['#e6ad34', '#c65d35', '#93ab7b', '#f8e7c9', '#e6ad34', '#a5c8cc'];
   const size = width / 6;
@@ -191,7 +191,7 @@ function patchwork(ctx, width, height) {
   }
 }
 
-function wainscot(ctx, width, height) {
+export function wainscot(ctx, width, height) {
   ctx.fillStyle = '#93ab7b';
   ctx.fillRect(0, 0, width, height);
   const rail = height * .62;
@@ -222,7 +222,7 @@ function bathTiles(ctx, width, height) {
   }
 }
 
-function eveningSky(ctx, width, height) {
+export function eveningSky(ctx, width, height) {
   const sky = ctx.createLinearGradient(0, 0, 0, height);
   sky.addColorStop(0, '#f6c98a');
   sky.addColorStop(.7, '#fbe6bd');
@@ -316,11 +316,11 @@ function shade(parent, texture, opacity, w, d, x, y, turn = 0, height = .009) {
   parent.add(mesh);
 }
 
-function contact(parent, w, d, x, y, opacity = .42) {
+export function contact(parent, w, d, x, y, opacity = .42) {
   shade(parent, contactTexture, opacity, w * 1.5, d * 1.5, x, y);
 }
 
-function flat(parent, texture, w, d, x, y, height) {
+export function flat(parent, texture, w, d, x, y, height) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({map: texture, roughness: .9, envMapIntensity: .2}));
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(x, height, -y);
@@ -385,7 +385,7 @@ function gable(parent) {
   }
 }
 
-function door(parent, material, width, height, hingeX, hingeY, angle) {
+export function door(parent, material, width, height, hingeX, hingeY, angle) {
   const pivot = new THREE.Group();
   pivot.position.set(hingeX, 0, -hingeY);
   pivot.rotation.y = angle;
@@ -397,24 +397,32 @@ function door(parent, material, width, height, hingeX, hingeY, angle) {
   parent.add(pivot);
 }
 
+// Pleats gather at both ends when open and spread across the window when closed.
 function curtain(parent) {
   const pleats = 40;
   const fold = new THREE.CylinderGeometry(.052, .06, 2.12, 10);
   const mesh = new THREE.InstancedMesh(fold, M.milk, pleats);
   mesh.castShadow = true;
+  mesh.frustumCulled = false;
   const place = new THREE.Matrix4();
-  for (let i = 0; i < pleats; i++) {
-    const y = i < pleats / 2 ? .92 + i * .04 : 4.34 + (i - pleats / 2) * .04;
-    place.makeTranslation(-3.84 + (i % 2) * .05, 1.2, -y);
-    mesh.setMatrixAt(i, place);
-  }
+  const hang = (open) => {
+    for (let i = 0; i < pleats; i++) {
+      const gathered = i < pleats / 2 ? .92 + i * .04 : 4.34 + (i - pleats / 2) * .04;
+      const spread = .92 + i / (pleats - 1) * 4.16;
+      place.makeTranslation(-3.84 + (i % 2) * .05, 1.2, -(spread + (gathered - spread) * open));
+      mesh.setMatrixAt(i, place);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+  hang(1);
   parent.add(mesh);
   const rail = cylinder(parent, M.walnut, .022, .022, 4.3, -3.84, 3, 0);
   rail.rotation.x = Math.PI / 2;
   rail.position.y = 2.28;
+  return hang;
 }
 
-function lamp(parent, x, y, base, size = 1) {
+export function lamp(parent, x, y, base, size = 1) {
   cylinder(parent, M.lit, .1 * size, .17 * size, .22 * size, x, y, base);
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTexture, color: 0xffb95f, transparent: true, opacity: .5,
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
@@ -526,6 +534,19 @@ function metreGrid() {
   return lines;
 }
 
+// The radar on its stand, looking along +y from the origin.
+export function radarProp() {
+  const prop = new THREE.Group();
+  contact(prop, .3, .24, 0, .12);
+  cylinder(prop, M.walnut, .15, .17, .04, 0, .12);
+  cylinder(prop, M.birch, .02, .025, .84, 0, .12, .04);
+  soft(prop, M.clay, .32, .2, .09, 0, .13, .84, .03);
+  const eye = cylinder(prop, M.milk, .05, .05, .02, 0, .18, 0);
+  eye.rotation.x = Math.PI / 2;
+  eye.position.y = .94;
+  return prop;
+}
+
 export function buildRoom(scene) {
   const room = new THREE.Group();
   scene.add(room);
@@ -570,7 +591,7 @@ export function buildRoom(scene) {
   view.rotation.y = Math.PI / 2;
   for (const y of [.9, 2.3, 3.7, 5.1]) soft(side, M.oak, .06, 1.9, .07, -3.98, y, .35, .01);
   soft(side, M.oak, .09, .07, 4.26, -3.96, 3, .32, .01);
-  curtain(side);
+  const hangCurtain = curtain(side);
 
   door(walls[3].group, M.clay, .95, 2.13, 4, -1.95, Math.PI / 2 + 1.05);
   door(room, M.milk, .85, CUT, 2.85, 3.4, -1.25);
@@ -580,14 +601,7 @@ export function buildRoom(scene) {
   furnishings(room);
   bathroom(room);
 
-  // Radar on its stand, facing into the room.
-  contact(room, .3, .24, 0, .12);
-  cylinder(room, M.walnut, .15, .17, .04, 0, .12);
-  cylinder(room, M.birch, .02, .025, .84, 0, .12, .04);
-  soft(room, M.clay, .32, .2, .09, 0, .13, .84, .03);
-  const eye = cylinder(room, M.milk, .05, .05, .02, 0, .08, 0);
-  eye.rotation.x = Math.PI / 2;
-  eye.position.y = .94;
+  room.add(radarProp());
 
   const grid = metreGrid();
   room.add(grid);
@@ -602,6 +616,11 @@ export function buildRoom(scene) {
   return {
     showGrid(shown) {
       grid.visible = shown;
+    },
+    setCurtain: hangCurtain,
+    remove() {
+      scene.remove(room);
+      room.traverse((node) => node.geometry?.dispose());
     },
     update(camera, dt, now) {
       for (const wall of walls) {

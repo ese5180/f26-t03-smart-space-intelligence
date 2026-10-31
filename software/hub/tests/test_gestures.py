@@ -28,7 +28,7 @@ class WaveTests(unittest.TestCase):
     def test_three_alternating_bursts_are_enough(self):
         self.assertEqual(len(run(WaveDetector(), "..++....--....++...")), 1)
 
-    def test_a_folded_fast_hand_counts_with_its_sign_wrong(self):
+    def test_catching_the_hand_going_the_same_way_still_counts(self):
         self.assertEqual(len(run(WaveDetector(), "..+...+...+...+....")), 1)
 
     def test_a_push_and_lowering_the_arm_are_not_a_wave(self):

@@ -13,7 +13,7 @@ from .health import LinkHealth
 from .rooms import DEFAULT_RADAR
 from .services import RoomServices
 from .settings import DEFAULTS
-from .zones import ZoneEngine
+from .zones import ZoneEngine, contains
 
 STALE_MS = 5000          # SRS-03: no report for 5 s
 FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
@@ -21,6 +21,7 @@ INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 REST_KINDS = ("bed", "seat")
+DOOR_MARGIN_M = .6
 
 
 def placed(target, radar):
@@ -205,12 +206,17 @@ class GatewayState:
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] in REST_KINDS
 
+    def _by_a_door(self, x, y):
+        return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
+
     def _observe(self, p, now_ms):
         targets = [placed(target, self.radar_pose) for target in p["targets"]]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
         notes = self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
         if self.settings["care"]["enabled"]:
-            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms)
+            if any(kind == "gesture.wave" for kind, _ in notes):
+                notes += self.care.acknowledge("waved")
+            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door)
         return notes
 
     def _targets(self, p, now_ms):

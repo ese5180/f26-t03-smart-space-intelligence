@@ -99,10 +99,41 @@ class CareTests(unittest.TestCase):
         self.assertEqual(kinds(watch.acknowledge()), ["care.cleared"])
         self.assertEqual(still(watch, 40, 12100), [])
 
-    def test_losing_the_track_closes_the_concern(self):
+    def test_a_track_that_vanishes_in_the_room_keeps_its_timer(self):
         watch = self.watch()
         still(watch, 12, 0)
-        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 12100)), ["care.cleared"])
+        self.assertEqual(watch.frame([], None, lambda t: False, 12100), [])
+        self.assertTrue(watch.snapshot(12200)["lost"])
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 30100)), ["care.alert"])
+
+    def test_a_motionless_person_whose_track_was_dropped_is_still_reported(self):
+        watch = CareWatch(check_s=10, alert_s=30)
+        still(watch, 5, 0)
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 5100)), [])
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 10100)), ["care.check"])
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 30100)), ["care.alert"])
+
+    def test_a_track_that_ends_at_the_door_has_left(self):
+        watch = self.watch()
+        still(watch, 12, 0)
+        by_door = lambda x, y: True
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 12100, by_door)), ["care.cleared"])
+        self.assertIsNone(watch.snapshot(12200))
+
+    def test_a_new_track_in_the_same_place_is_the_same_person(self):
+        watch = self.watch()
+        still(watch, 12, 0)
+        watch.frame([], None, lambda t: False, 12100)
+        watch.frame([target(1.1, 2.1, track=7)], None, lambda t: False, 12200)
+        self.assertEqual(watch.snapshot(12300)["track"], 7)
+        self.assertFalse(watch.snapshot(12300)["lost"])
+
+    def test_someone_walking_through_never_raises_a_concern(self):
+        watch = self.watch()
+        for i in range(10):
+            watch.frame([target(i * .2, 2, 1, 0)], None, lambda t: False, i * FRAME_MS)
+        self.assertEqual(watch.frame([], None, lambda t: False, 1100), [])
+        self.assertEqual(watch.watches, {})
 
 
 class ServiceTests(unittest.TestCase):
@@ -214,6 +245,12 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(results, [("ntfy", None), ("webhook", None)])
         self.assertEqual(Receiver.seen[0], ("Check on the room", "urgent", b"Hello"))
         self.assertEqual(json.loads(Receiver.seen[1][2])["title"], "Check on the room")
+
+    def test_a_room_name_in_any_language_can_be_sent(self):
+        target = {**DEFAULTS["notify"], "ntfy_url": self.base + "/ok"}
+        results = asyncio.run(notify.send(target, "请查看 412 房间", "Hello"))
+        self.assertEqual(results, [("ntfy", None)])
+        self.assertTrue(Receiver.seen[0][0].startswith("=?UTF-8?B?"))
 
     def test_a_failure_is_reported_not_raised(self):
         results = asyncio.run(notify.send({**DEFAULTS["notify"], "ntfy_url": self.base + "/fail"}, "t", "m"))
