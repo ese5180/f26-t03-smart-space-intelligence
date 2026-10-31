@@ -277,7 +277,7 @@ class Hub:
             check("Gateway software reported", state.version, "It may be restarting. Wait a minute")
             check("Software confirmed", state.confirmed, "It is on trial and goes back at the next restart unless it confirms itself")
             check("Radar online", snapshot["radar"]["state"] == "online", "Check the radar and its radio board have power")
-            check(f"At least {GOOD_FPS} radar updates a second", state.link_health.rate() >= GOOD_FPS, "Move the gateway closer to the radar")
+            check(f"At least {GOOD_FPS} radar updates a second", state.fps(now) >= GOOD_FPS, "Move the gateway closer to the radar")
             check("No warnings", not state.link_health.active(), "See Devices for what they say")
         check("Space for recordings", shutil.disk_usage(self.config.data_dir.parent if not self.config.data_dir.exists() else self.config.data_dir).free >= MIN_FREE_BYTES,
               "Free up some disk space")

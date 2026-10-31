@@ -319,10 +319,15 @@ function practiceActions(g) {
     {label: 'Practice an update', run: () => fetch('/api/sim/update', {method: 'POST'})}];
 }
 
+function fallbackActions() {
+  const practice = hub?.gateways.find((g) => g.kind === 'simulator');
+  return [...(practice ? [{label: 'Try practice mode', primary: true, run: () => selectSource(practice.id)}] : []), {label: 'Watch a recording', run: openRecordings}];
+}
+
 function sayActions(g) {
   if (selected === REPLAY_TAB && !hub?.replay.running) return [{label: 'Choose a recording', run: openRecordings}];
-  if (!g && selected !== REPLAY_TAB) return [{label: 'Watch a recording', run: openRecordings}];
-  if (g?.kind === 'gateway' && !g.connected) return [{label: 'Watch a recording', run: openRecordings}];
+  if (!g && selected !== REPLAY_TAB) return fallbackActions();
+  if (g?.kind === 'gateway' && !g.connected) return fallbackActions();
   return practiceActions(g);
 }
 

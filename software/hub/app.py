@@ -21,6 +21,7 @@ POLL_S = 1
 NO_WINDOW = 0x08000000
 PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "S2I Hub" / "window"
 LOG = Path.home() / ".s2i" / "hub" / "hub.log"
+DEFAULT_ARGS = ("--gateway", "auto", "--simulate")   # the real room, with practice one click away
 BROWSERS = (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
             Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
             Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"))
@@ -39,7 +40,7 @@ def start_hub():
     console = python.with_name("python.exe")  # pythonw has no stdout for the Hub's first line
     LOG.parent.mkdir(parents=True, exist_ok=True)
     with LOG.open("ab") as log:  # there is no console, so this is the only trace of a failure
-        hub = subprocess.Popen([console if console.exists() else python, "-X", "utf8", HERE / "run.py", *sys.argv[1:]],
+        hub = subprocess.Popen([console if console.exists() else python, "-X", "utf8", HERE / "run.py", *(sys.argv[1:] or DEFAULT_ARGS)],
                                creationflags=NO_WINDOW, stdout=log, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < deadline and not hub_is_up():

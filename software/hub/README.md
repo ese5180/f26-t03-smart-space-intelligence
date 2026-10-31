@@ -10,7 +10,7 @@ python -m venv ~/.s2i/venvs/hub
 ~/.s2i/venvs/hub/Scripts/python software/hub/app.py
 ```
 
-`app.py` starts the Hub and opens it in a window of its own, and stops the Hub a few seconds after the last window closes. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
+`app.py` starts the Hub, with practice mode beside the real room, and opens it in a window of its own. It stops the Hub a few seconds after the last window closes. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
 
 With no options the Hub searches the computer's own networks for a gateway. It tries TCP 7402 on the /24 around each private address and accepts only a reply in LAN v1, so it finds the gateway again on a new hotspot without a configured address. If a found gateway stops answering, it searches again.
 
