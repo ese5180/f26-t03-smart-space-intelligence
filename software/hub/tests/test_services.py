@@ -21,6 +21,7 @@ from s2i_hub.hub import Config, Hub
 from s2i_hub.insights import Insights
 from s2i_hub.services import RoomServices, in_hours
 from s2i_hub.settings import DEFAULTS, Settings
+from s2i_hub.state import GatewayState
 
 FRAME_MS = 100
 NIGHT = 23 * 60
@@ -237,6 +238,40 @@ class SettingsTests(unittest.TestCase):
             settings = Settings(path)
             self.assertEqual(settings["room_name"], DEFAULTS["room_name"])
             self.assertNotIn("nope", settings.update({"nope": 1}))
+
+
+class OccupancyTests(unittest.TestCase):
+    def setUp(self):
+        self.state = GatewayState("gw-1", "gateway")
+
+    def frame(self, targets, t_ms):
+        self.state._observe({"frame": 1, "seq": 1, "targets": targets}, t_ms)
+
+    def test_nothing_is_claimed_before_frames_arrive(self):
+        self.assertEqual(self.state.occupancy(1000)["state"], "unknown")
+
+    def test_a_person_makes_the_room_occupied_and_it_stays_so_for_a_while(self):
+        self.frame([target(1, 2)], 1000)
+        self.assertEqual(self.state.occupancy(1100)["state"], "occupied")
+        for t_ms in range(1100, 300_000, 1000):
+            self.frame([], t_ms)
+        self.assertEqual(self.state.occupancy(300_000)["state"], "occupied")
+
+    def test_ten_quiet_minutes_make_it_vacant(self):
+        self.frame([target(1, 2)], 1000)
+        for t_ms in range(1100, 602_000, 1000):
+            self.frame([], t_ms)
+        self.assertEqual(self.state.occupancy(602_000)["state"], "vacant")
+
+    def test_a_short_look_at_an_empty_room_is_not_vacant(self):
+        self.frame([], 1000)
+        self.assertEqual(self.state.occupancy(1100)["state"], "unknown")
+
+    def test_losing_the_radar_makes_it_unknown_never_vacant(self):
+        for t_ms in range(0, 700_000, 1000):
+            self.frame([], t_ms)
+        self.assertEqual(self.state.occupancy(700_000)["state"], "vacant")
+        self.assertEqual(self.state.occupancy(705_000)["state"], "unknown")
 
 
 class InsightsTests(unittest.TestCase):

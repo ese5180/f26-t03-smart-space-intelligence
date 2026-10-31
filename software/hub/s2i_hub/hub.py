@@ -142,7 +142,7 @@ class Hub:
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
-                "update": self.updater.state,
+                "update": self.updater.state, "guest": self.settings["guest"],
                 "simulate": self.fake is not None}
 
     def devices(self):

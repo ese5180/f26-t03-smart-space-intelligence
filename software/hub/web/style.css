@@ -149,7 +149,7 @@ main[data-page="areas"] .update { display: none; }
 .care .care-small { font-size: 15px; color: var(--walnut-soft); }
 .toast { position: absolute; z-index: 3; left: 50%; bottom: 96px; transform: translateX(-50%); padding: var(--space-2) var(--space-5); border-radius: 999px; background: var(--walnut); color: var(--cream); font-weight: 700; white-space: nowrap; box-shadow: 0 4px 14px rgba(74, 47, 33, .3); }
 main[data-page="areas"] .care, main[data-page="room"] .care { display: none; }
-.side { grid-area: side; min-height: 0; overflow-y: auto; background: var(--oat); padding: var(--space-4) var(--space-5) var(--space-5); display: flex; flex-direction: column; gap: var(--space-5); }
+.side { grid-area: side; min-height: 0; overflow-y: auto; background: var(--oat); padding: var(--space-4) var(--space-5) var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
 .side h2 { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--space-2); }
 .more { font-size: 16px; font-weight: 400; color: var(--clay-deep); text-underline-offset: 3px; }
 .hint { color: var(--walnut-soft); font-size: 16px; }
@@ -161,6 +161,11 @@ main[data-page="areas"] .care, main[data-page="room"] .care { display: none; }
 .areas li[data-state="occupied"] .token { background: var(--clay); color: var(--cream); box-shadow: none; }
 .areas li[data-state="occupied"] span { color: var(--clay-deep); font-weight: 700; }
 .areas li[data-state="unknown"] .token { background: none; color: var(--walnut-soft); box-shadow: none; outline: 2px dashed var(--honey-deep); outline-offset: -2px; }
+.status-line { font-weight: 700; margin-bottom: var(--space-2); }
+.status-line span { display: block; font-weight: 400; font-size: 16px; color: var(--walnut-soft); }
+.toggle { padding: 3px 12px; font-size: 16px; }
+.toggle[aria-pressed="true"] { background: var(--clay); border-color: var(--clay); color: var(--cream); }
+.toggle[aria-pressed="true"]:hover:not(:disabled) { background: var(--clay-deep); border-color: var(--clay-deep); }
 .soon li { display: grid; grid-template-columns: 40px 1fr; column-gap: var(--space-3); align-items: center; padding: 3px 0; }
 .soon .token { grid-row: 1 / 3; background: none; color: var(--walnut-soft); box-shadow: none; outline: 2px dashed var(--honey-deep); outline-offset: -2px; }
 .soon b { font-weight: 700; }

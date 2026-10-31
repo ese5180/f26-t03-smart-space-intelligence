@@ -3,6 +3,7 @@ import {DeviceString, icon} from './devices.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
+import {playTour} from './tour.js';
 import {RoomStage} from './stage/stage.js';
 import {ZoneEditor} from './zones.js';
 
@@ -316,8 +317,8 @@ function standingIn(target, occupied) {
 
 function practiceActions(g) {
   if (g?.kind !== 'simulator') return [];
-  return [{label: 'Wave by the window', primary: true, run: act('wave')}, {label: 'Fall down', run: act('fall')}, {label: 'Get up', run: act('get_up')},
-    {label: 'Practice an update', run: () => fetch('/api/sim/update', {method: 'POST'})}];
+  return [{label: 'Play the tour', primary: true, run: () => playTour(act, toast)}, {label: 'Wave by the window', run: act('wave')}, {label: 'Fall down', run: act('fall')},
+    {label: 'Get up', run: act('get_up')}, {label: 'Practice an update', run: () => fetch('/api/sim/update', {method: 'POST'})}];
 }
 
 function fallbackActions() {
@@ -474,12 +475,34 @@ function renderListening(bursts) {
   [...box.querySelectorAll('i')].forEach((dot, index) => { dot.dataset.on = String(index < bursts); });
 }
 
-function toast(text) {
+function toast(text, ms = TOAST_MS) {
   const box = $('toast');
   box.textContent = text;
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, TOAST_MS);
+  toastTimer = setTimeout(() => { box.hidden = true; }, ms);
+}
+
+const OCCUPANCY_WORDS = {occupied: 'Occupied', vacant: 'Vacant', unknown: 'Not sure'};
+
+function renderRoomStatus(g) {
+  const occupancy = g?.occupancy ?? {state: 'unknown'};
+  const guest = hub?.guest ?? {};
+  let advice = 'Knock first.';
+  if (guest.do_not_disturb) advice = 'Guest asked not to be disturbed.';
+  else if (g?.care) advice = 'Go and look now.';
+  else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Ready for housekeeping.' : 'Looks empty. Staff may enter.';
+  else if (guest.make_up_room) advice = 'Guest asked for housekeeping, once they are out.';
+  $('room-status-line').replaceChildren(document.createTextNode(OCCUPANCY_WORDS[occupancy.state]), Object.assign(document.createElement('span'), {textContent: advice}));
+  $('guest-dnd').setAttribute('aria-pressed', String(Boolean(guest.do_not_disturb)));
+  $('guest-mur').setAttribute('aria-pressed', String(Boolean(guest.make_up_room)));
+}
+
+function toggleGuest(key) {
+  const change = {guest: {[key]: !hub?.guest?.[key]}};
+  if (key === 'do_not_disturb' && change.guest[key]) change.guest.make_up_room = false;
+  if (key === 'make_up_room' && change.guest[key]) change.guest.do_not_disturb = false;
+  return fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)});
 }
 
 function announce(entry) {
@@ -760,6 +783,7 @@ function render() {
   renderUpdate(g);
   renderRecent();
   renderCare(g);
+  renderRoomStatus(g);
   stage.setDevices(g?.services);
   if (hub) $('room-name').textContent = hub.room_name;
   if (page === 'devices') renderDevices(g);
@@ -948,6 +972,8 @@ for (const button of $('views').children) {
 }
 
 $('back-live').addEventListener('click', backToLive);
+$('guest-dnd').addEventListener('click', () => toggleGuest('do_not_disturb'));
+$('guest-mur').addEventListener('click', () => toggleGuest('make_up_room'));
 $('update-start').addEventListener('click', startUpdate);
 $('care-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected})}));
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));

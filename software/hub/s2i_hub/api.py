@@ -160,6 +160,11 @@ class PrivacySettings(BaseModel):
     keep_days: int = Field(ge=0, le=3650)
 
 
+class GuestSettings(BaseModel):
+    do_not_disturb: bool
+    make_up_room: bool
+
+
 class AllSettings(BaseModel):
     room_name: str = Field(min_length=1, max_length=40)
     night_path: NightPathSettings
@@ -167,6 +172,7 @@ class AllSettings(BaseModel):
     care: CareSettings
     notify: NotifySettings
     privacy: PrivacySettings
+    guest: GuestSettings
 
 
 def foreign_origin(headers):

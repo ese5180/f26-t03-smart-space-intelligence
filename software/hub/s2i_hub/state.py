@@ -21,6 +21,8 @@ INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 REST_KINDS = ("bed", "seat")
+VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a still guest can lose their track
+PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
 DOOR_MARGIN_M = .6
 
 
@@ -88,6 +90,8 @@ class GatewayState:
         self.zones = ZoneEngine(zones)
         self.waves = WaveDetector()
         self.motion_ms = None
+        self.someone_ms = None
+        self.watching_since_ms = None
         self.settings = settings
         self.care = CareWatch()
         self.configure_care()
@@ -96,10 +100,21 @@ class GatewayState:
 
     def configure_care(self):
         care = self.settings["care"]
-        self.care.configure(care["check_s"], care["alert_s"], care["abrupt_check_s"], care["abrupt_alert_s"])
+        practice = self.kind == "simulator"
+        self.care.configure(care["check_s"], care["alert_s"], PRACTICE_ASK_S if practice else care["abrupt_check_s"], PRACTICE_TELL_S if practice else care["abrupt_alert_s"])
 
     def _unobserved(self, now_ms):
+        self.watching_since_ms = None
         return self.zones.no_data(now_ms) + self.care.no_data()
+
+    def occupancy(self, now_ms):
+        """Occupied, vacant or not sure, and for how long the room has looked that way."""
+        if self.watching_since_ms is None or not self._frame_is_fresh(now_ms):
+            return {"state": "unknown", "since_ms": None}
+        if self.someone_ms is not None and now_ms - self.someone_ms < VACANT_MS:
+            return {"state": "occupied", "since_ms": self.someone_ms}
+        quiet_from = max(self.someone_ms or 0, self.watching_since_ms)
+        return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= VACANT_MS else {"state": "unknown", "since_ms": None}
 
     def _reset_info(self):
         self.version = None
@@ -212,6 +227,9 @@ class GatewayState:
     def _observe(self, p, now_ms):
         targets = [placed(target, self.radar_pose) for target in p["targets"]]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
+        self.watching_since_ms = self.watching_since_ms or now_ms
+        if targets:
+            self.someone_ms = now_ms
         notes = self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
         if self.settings["care"]["enabled"]:
             if any(kind == "gesture.wave" for kind, _ in notes):
@@ -348,5 +366,6 @@ class GatewayState:
             "restart": self.restart,
             "hands": self.motion_ms is not None and now_ms - self.motion_ms <= MOTION_FRESH_MS,
             "care": self.care.snapshot(now_ms),
+            "occupancy": self.occupancy(now_ms),
             "services": {**self.services.snapshot(now_ms), "carried_out": self.kind == "simulator"},
         }

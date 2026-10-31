@@ -4,6 +4,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 
+from .zones import contains
+
 CELL_M = .25
 FRAME_S = .1
 EXPECTED_FPS = 10
@@ -25,10 +27,11 @@ def rebuild(folder: Path, records: Path, read_packets, zones=()):
             if day in known or packet.get("kind") != 1 or "targets" not in packet:
                 continue
             insights.frame(packet["targets"], t_ms)
-            for zone in zones:
-                x, y = packet["targets"][0].get("x_mm", 0) / 1000 if packet["targets"] else None, packet["targets"][0].get("y_mm", 0) / 1000 if packet["targets"] else None
-                if x is not None and zone["x0"] <= x <= zone["x1"] and zone["y0"] <= y <= zone["y1"]:
-                    insights.area(zone["name"], FRAME_S, t_ms)
+            for target in packet["targets"]:
+                point = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
+                for zone in zones:
+                    if contains(zone, *point):
+                        insights.area(zone["name"], FRAME_S, t_ms)
     insights.flush()
     return insights
 
