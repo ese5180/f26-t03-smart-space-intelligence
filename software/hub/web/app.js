@@ -274,7 +274,7 @@ function sentence(g) {
   const healthy = allGood(g);
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
   if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
-  if (g?.care) return {line: g.care.stage === 'alert' ? 'Someone may need help' : 'Is everyone OK?', note: 'See the card on the right.', tone: g.care.stage === 'alert' ? 'bad' : 'warn'};
+  if (g?.care) return {line: g.care.stage === 'alert' ? 'Someone may need help' : 'Is everyone OK?', note: 'See the card below.', tone: g.care.stage === 'alert' ? 'bad' : 'warn'};
   if (!g) {
     if (selected === REPLAY_TAB && hub?.replay.running) return {line: 'Starting the recording', tone: 'wait'};
     if (selected === REPLAY_TAB) return {line: 'Nothing is playing', note: 'Choose a recording in History.', tone: 'wait'};
@@ -318,7 +318,7 @@ function standingIn(target, occupied) {
 function practiceActions(g) {
   if (g?.kind !== 'simulator') return [];
   return [{label: 'Play the tour', primary: true, run: () => playTour(act, toast)}, {label: 'Wave by the window', run: act('wave')}, {label: 'Fall down', run: act('fall')},
-    {label: 'Get up', run: act('get_up')}, {label: 'Practice an update', run: () => fetch('/api/sim/update', {method: 'POST'})}];
+    {label: 'Get up', run: act('get_up')}];
 }
 
 function fallbackActions() {

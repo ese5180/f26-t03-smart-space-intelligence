@@ -10,6 +10,8 @@ python -m venv ~/.s2i/venvs/hub
 ~/.s2i/venvs/hub/Scripts/python software/hub/app.py
 ```
 
+On Windows, `software/hub/install.ps1` does all of this and puts an icon on the desktop.
+
 `app.py` starts the Hub, with practice mode beside the real room, and opens it in a window of its own. It stops the Hub a few seconds after the last window closes. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
 
 With no options the Hub searches the computer's own networks for a gateway. It tries TCP 7402 on the /24 around each private address and accepts only a reply in LAN v1, so it finds the gateway again on a new hotspot without a configured address. If a found gateway stops answering, it searches again.
@@ -92,6 +94,14 @@ The radar cannot measure height in this configuration, so a fall is not seen dir
 | Otherwise | 15 min | 30 min |
 
 The long waits come from 5.7 hours of real recordings with no fall in them, with no bed or chair marked: 2 and 5 minutes gave 4.4 false alerts an hour, and 15 and 30 minutes gave 0.17. No real fall has been tested. This is a prompt to go and look. It is not a medical device and cannot notice every fall.
+
+## Room status
+
+Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. Without frames it says not sure, never vacant.
+
+## Practice
+
+Practice mode runs beside the real room in the desktop app. Its scripted person can wave, fall and get up, and Play the tour walks through them with captions. Falls in practice use short waits, so nobody stands around for a minute. Everything in it is labelled Practice.
 
 ## Room services
 

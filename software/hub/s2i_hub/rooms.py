@@ -2,6 +2,7 @@
 Each different layout is one numbered file that never changes. Going back moves a pointer to an
 earlier file, so it adds nothing, and a layout that already exists is used again."""
 import json
+import math
 from pathlib import Path
 
 ROOM_ID = "default"
@@ -35,6 +36,10 @@ def tangled(outline):
     walls = list(zip(outline, outline[1:] + outline[:1]))
     return any(crossing(*walls[i], *walls[j]) for i in range(len(walls)) for j in range(i + 2, len(walls))
                if not (i == 0 and j == len(walls) - 1))
+
+
+def shortest_wall(outline):
+    return min(math.dist(a, b) for a, b in zip(outline, outline[1:] + outline[:1]))
 
 
 def floor_area(outline):

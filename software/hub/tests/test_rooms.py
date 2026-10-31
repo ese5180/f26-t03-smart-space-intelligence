@@ -154,7 +154,8 @@ class Api(unittest.TestCase):
     def test_impossible_rooms_are_refused(self):
         radar = DEFAULT_RADAR
         bowtie = [[0, 0], [4, 4], [4, 0], [0, 4]]
-        for outline in (bowtie, [[0, 0], [.1, 0], [0, .1]], [[0, 0], [90, 0], [0, 90]], [[0, 0], [1, 0]]):
+        doubled = [[0, 0], [4, 0], [4, 0], [4, 4], [0, 4]]
+        for outline in (bowtie, doubled, [[0, 0], [.1, 0], [0, .1]], [[0, 0], [90, 0], [0, 90]], [[0, 0], [1, 0]]):
             self.assertEqual(self.client.put(SHAPE, json={"outline": outline, "radar": radar}).status_code, 422, outline)
         lost = {"outline": L_ROOM, "radar": radar, "openings": [{"type": "door", "wall": 9, "at": 0, "width": 1}]}
         self.assertEqual(self.client.put(SHAPE, json=lost).status_code, 422)

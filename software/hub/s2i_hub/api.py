@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, tangled
+from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, shortest_wall, tangled
 from .settings import merged
 
 WEB = Path(__file__).resolve().parents[1] / "web"
@@ -21,6 +21,7 @@ ROOM_M = 12              # farther than the radar's reach in any direction
 MAX_CORNERS = 40
 MAX_ITEMS = 80
 MIN_FLOOR_M2 = 1
+MIN_WALL_M = .3
 
 
 class ReplayRequest(BaseModel):
@@ -91,6 +92,8 @@ class RoomShape(BaseModel):
             raise ValueError(f"A room needs at least {MIN_FLOOR_M2} square metre of floor")
         if tangled(self.outline):
             raise ValueError("Two walls cross. Move a corner so they do not")
+        if shortest_wall(self.outline) < MIN_WALL_M:
+            raise ValueError(f"Each wall must be at least {MIN_WALL_M} m long")
         if any(opening.wall >= len(self.outline) for opening in self.openings):
             raise ValueError("A door or window is on a wall that no longer exists")
         return self
