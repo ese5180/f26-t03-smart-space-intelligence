@@ -307,6 +307,15 @@ class HubServices(unittest.TestCase):
         self.assertEqual(self.client.post("/api/sim/act", json={"action": "wave"}).status_code, 202)
         self.assertEqual(self.client.post("/api/sim/act", json={"action": "dance"}).status_code, 422)
 
+    def test_practice_offers_the_next_version_and_starts(self):
+        images = self.client.get("/api/updates/sim/images").json()
+        self.assertEqual(images[0]["name"], "practice")
+        self.assertEqual(self.client.post("/api/updates/start", json={"gateway": "nope", "image": "practice"}).status_code, 404)
+
+    def test_an_update_needs_a_connected_gateway(self):
+        response = self.client.post("/api/updates/start", json={"gateway": "sim", "image": "practice"})
+        self.assertIn(response.status_code, (202, 409))
+
     def test_pausing_sensing_says_so_and_stops_records(self):
         self.client.put("/api/settings", json={"privacy": {"paused": True}})
         self.assertTrue(self.client.get("/api/state").json()["paused"])

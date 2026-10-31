@@ -100,6 +100,12 @@ class Restore(BaseModel):
     version: int = Field(ge=1)
 
 
+class UpdateRequest(BaseModel):
+    gateway: str
+    image: str
+    allow_older: bool = False
+
+
 class Practice(BaseModel):
     action: Literal["wave", "fall", "get_up"]
 
@@ -267,6 +273,21 @@ def create_app(hub):
         except ValidationError as error:
             raise HTTPException(422, [{"msg": item["msg"]} for item in error.errors()]) from error
         return hub.update_settings(change)
+
+    @app.get("/api/updates/{gateway}/images")
+    async def update_images(gateway: str):
+        if gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        return [{key: image[key] for key in ("name", "version", "bytes", "hash", "problem")} for image in hub.images(gateway)]
+
+    @app.post("/api/updates/start", status_code=202)
+    async def start_update(request: UpdateRequest):
+        if request.gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        reason = hub.start_update(request.gateway, request.image, request.allow_older)
+        if reason:
+            raise HTTPException(409, reason)
+        return {"accepted": True}
 
     @app.post("/api/care/ack", status_code=202)
     async def acknowledge_care(request: CareAck):

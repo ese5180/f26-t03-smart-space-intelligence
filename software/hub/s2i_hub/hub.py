@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import time
 
-from . import notify, protocol
+from . import notify, ota, protocol
 from .rooms import Rooms
 from .settings import Settings
 from .sources.fake_gateway import FakeGateway
@@ -30,6 +30,7 @@ class Config:
     gateways: list = field(default_factory=list)   # host or host:port
     recordings: list = field(default_factory=list)  # extra folders of JSONL recordings
     simulate: bool = False
+    images: list = field(default_factory=list)      # folders of signed gateway images
 
 
 class Hub:
@@ -46,6 +47,7 @@ class Hub:
         self.recorder = Recorder(config.data_dir / "records")
         self.rooms = Rooms(config.data_dir / "rooms")
         self.settings = Settings(config.data_dir / "settings.json")
+        self.updater = ota.Updater()
         self.sending = set()
 
     # Sources call these. t_ms is the recorded time during replay.
@@ -129,6 +131,7 @@ class Hub:
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
+                "update": self.updater.state,
                 "simulate": self.fake is not None}
 
     def devices(self):
@@ -164,6 +167,37 @@ class Hub:
             self._notes(state, [("room.shape", {"custom": saved is not None})], self._clock(state, wall_ms()))
         self._publish({"type": "shape"})
         return saved
+
+    def images(self, gateway_id):
+        """What this source could be updated to. Practice offers the next version, which needs no file."""
+        if self.states[gateway_id].kind == "simulator":
+            major, minor, patch = self.fake.version
+            return [{"name": "practice", "file": "", "version": f"{major}.{minor}.{patch + 1}", "bytes": ota.PRACTICE_BYTES,
+                     "hash": "practice-new", "sha256": "", "problem": None}]
+        return ota.list_images(self.config.images)
+
+    def start_update(self, gateway_id, name, allow_older):
+        """Returns why it cannot start, or None once it has."""
+        state = self.states[gateway_id]
+        if self.updater.busy:
+            return "An update is already running"
+        if state.kind == "replay" or not state.connected:
+            return "The gateway must be connected first"
+        image = next((i for i in self.images(gateway_id) if i["name"] == name), None)
+        if image is None:
+            return "That image is not here any more"
+        if image["problem"]:
+            return image["problem"]
+        if state.version and not allow_older and ota.version_key(image["version"]) <= ota.version_key(state.version):
+            return f"That is not newer than {state.version}"
+        if state.kind == "simulator":
+            data = bytes(image["bytes"])
+            link = lambda: ota.PracticeLink(self.fake, image["version"])
+        else:
+            data = Path(image["file"]).read_bytes()
+            link = ota.BleLink
+        self.updater.start(image, data, state, link, allow_older)
+        return None
 
     def update_settings(self, change):
         values = self.settings.update(change)
@@ -259,7 +293,7 @@ class Hub:
         self.tasks.append(asyncio.create_task(GatewaySource(gateway_id, host, port, self).run()))
 
     async def stop(self):
-        pending = [*self.tasks, *self.sending, *(t for t in (self.replay_task, self.update_task) if t)]
+        pending = [*self.tasks, *self.sending, *(t for t in (self.replay_task, self.update_task, self.updater.task) if t)]
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)

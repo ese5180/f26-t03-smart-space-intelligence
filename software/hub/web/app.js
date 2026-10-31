@@ -678,6 +678,44 @@ function renderDevices(g) {
   sum.textContent = g?.kind === 'replay' ? 'Showing a recording' : issues ? 'Something needs a look' : 'Everything is connected';
   renderDetail(g);
   renderRate();
+  renderUpdatePanel();
+}
+
+const UPDATE_WORDS = {checking: 'Checking the file', connecting: 'Reaching the gateway by Bluetooth', sending: 'Sending', marking: 'Asking it to try the new software',
+  restarting: 'Restarting. The room is unseen for about 90 seconds', done: 'Updated', failed: 'Not updated'};
+
+async function loadImages() {
+  const asked = selected;
+  if (!asked || asked === REPLAY_TAB) return;
+  const response = await fetch(`/api/updates/${encodeURIComponent(asked)}/images`);
+  if (!response.ok || asked !== selected) return;
+  const images = await response.json();
+  const usable = images.filter((image) => !image.problem);
+  $('update-image').replaceChildren(...usable.map((image) => new Option(`${image.version}, ${image.name}, ${(image.bytes / 1e6).toFixed(2)} MB`, image.name)));
+  renderUpdatePanel();
+}
+
+function renderUpdatePanel() {
+  const state = hub?.update ?? {stage: 'idle'};
+  const running = !['idle', 'done', 'failed'].includes(state.stage);
+  $('update-panel').hidden = selected === REPLAY_TAB;
+  $('update-start').disabled = running || !$('update-image').options.length;
+  $('update-image').disabled = running;
+  const bar = $('update-bar');
+  bar.hidden = state.stage !== 'sending';
+  if (state.total) $('update-fill').style.width = `${Math.round(state.sent / state.total * 100)}%`;
+  const words = state.stage === 'idle' ? ($('update-image').options.length ? '' : 'No signed software found on this computer.')
+    : `${UPDATE_WORDS[state.stage]}${state.stage === 'sending' ? ` ${Math.round(state.sent / state.total * 100)}%` : ''}${state.version ? ` (${state.version})` : ''}${state.error ? `. ${state.error}` : ''}`;
+  $('update-note').textContent = words;
+}
+
+async function startUpdate() {
+  const response = await fetch('/api/updates/start', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({gateway: selected, image: $('update-image').value})});
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    $('update-note').textContent = body?.detail ?? 'The update could not start.';
+  }
 }
 
 function selectDevice(id) {
@@ -789,6 +827,7 @@ function setPage(next) {
   if (page === 'areas') openEditor();
   if (page === 'room') roomPage.open();
   if (page === 'settings') settingsPage.open();
+  if (page === 'devices') loadImages();
   if (page === 'history') loadRecordings();
   render();
   renderEvents();
@@ -879,6 +918,7 @@ for (const button of $('views').children) {
 }
 
 $('back-live').addEventListener('click', backToLive);
+$('update-start').addEventListener('click', startUpdate);
 $('care-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected})}));
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));
 $('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));

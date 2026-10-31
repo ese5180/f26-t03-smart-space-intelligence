@@ -1,0 +1,179 @@
+"""Signed image checks and the update flow, against a stand-in for the gateway's update service."""
+import asyncio
+import hashlib
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import ota
+from s2i_hub.ota import LinkLost, Refused, Updater, list_images, read_image
+
+BODY = bytes(range(256)) * 8
+
+
+def signed(version=(0, 2, 2), key=ota.TEAM_KEY_HASH, load=ota.LOAD_ADDRESS, magic=ota.MAGIC, body=BODY):
+    header = ota.HEADER.pack(magic, load, 32, 0, len(body), 0x100, *version[:2], version[2], 0)
+    digest = hashlib.sha256(header + body).digest()
+    entries = b"".join(struct.pack("<BxH", kind, len(value)) + value for kind, value in (
+        (ota.TLV_SHA256, digest), (ota.TLV_KEY_HASH, bytes.fromhex(key)), (ota.TLV_ECDSA, bytes(71))))
+    return header + body + struct.pack("<HH", ota.TLV_INFO, len(entries) + 4) + entries
+
+
+class Images(unittest.TestCase):
+    def check(self, data):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "zephyr.signed.bin")
+            path.write_bytes(data)
+            return read_image(path)
+
+    def test_a_good_image_is_described(self):
+        image = self.check(signed())
+        self.assertIsNone(image["problem"])
+        self.assertEqual(image["version"], "0.2.2")
+        self.assertEqual(image["bytes"], len(signed()))
+
+    def test_bad_files_are_refused_with_a_plain_reason(self):
+        good = signed()
+        damaged = good[:100] + b"\xff" + good[101:]
+        cases = {"damaged": damaged, "cut short": good[:-30], "not an image": b"hello" * 40, "empty": b"",
+                 "foreign key": signed(key="00" * 32), "wrong address": signed(load=0x1000), "wrong magic": signed(magic=1)}
+        for name, data in cases.items():
+            self.assertIsNotNone(self.check(data)["problem"], name)
+
+    def test_a_folder_of_releases_is_listed_newest_first(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, version in (("old", (0, 2, 0)), ("new", (0, 2, 2))):
+                Path(folder, name).mkdir()
+                Path(folder, name, "zephyr.signed.bin").write_bytes(signed(version))
+            self.assertEqual([image["name"] for image in list_images([folder])], ["new", "old"])
+
+
+class Gateway:
+    version = "0.2.1"
+    confirmed = True
+    boot_id = 1
+
+
+class Link:
+    """Scripted like the real service: state in the gateway survives a dropped link."""
+    shared = None
+
+    def __init__(self, drop_at=None, running="old", confirmed=True):
+        self.log = []
+        self.drop_at = drop_at
+        self.running = running
+        self.confirmed = confirmed
+        self.slot1 = None
+        self.sent_upto = 0
+
+    def __call__(self):
+        return self
+
+    async def open(self):
+        self.log.append("open")
+
+    async def slots(self):
+        slots = [{"slot": 0, "version": "0.2.1", "hash": self.running, "confirmed": self.confirmed, "pending": False, "active": True}]
+        if self.slot1:
+            slots.append({"slot": 1, "version": "0.2.2", "hash": self.slot1, "confirmed": False, "pending": False, "active": False})
+        return slots
+
+    async def send(self, data, allow_older, progress):
+        while self.sent_upto < len(data):
+            self.sent_upto += 256
+            if self.drop_at and self.sent_upto >= self.drop_at:
+                self.drop_at = None
+                raise LinkLost("dropped")
+            progress(min(self.sent_upto, len(data)))
+        self.slot1 = read_image_hash(data)
+
+    async def trial(self, image_hash):
+        self.log.append("trial")
+
+    async def restart(self):
+        self.log.append("restart")
+
+    async def close(self):
+        self.log.append("close")
+
+
+def read_image_hash(data):
+    return hashlib.sha256(data[:len(BODY) + 32]).hexdigest()
+
+
+class Flow(unittest.IsolatedAsyncioTestCase):
+    def image(self):
+        return {"name": "0.2.2", "version": "0.2.2", "hash": read_image_hash(signed())}
+
+    async def run_update(self, link, gateway=None, after=None):
+        updater = Updater()
+        gateway = gateway or Gateway()
+        with mock.patch.object(ota, "RETRY_S", 0), mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .3):
+            updater.start(self.image(), signed(), gateway, link)
+            if after:
+                await asyncio.sleep(.02)
+                after(gateway)
+            await updater.task
+        return updater.state
+
+    def came_back(self, version, confirmed=True):
+        def apply(gateway):
+            gateway.boot_id, gateway.version, gateway.confirmed = 2, version, confirmed
+        return apply
+
+    async def test_a_full_update_sends_tries_and_confirms_by_itself(self):
+        link = Link()
+        state = await self.run_update(link, after=self.came_back("0.2.2"))
+        self.assertEqual(state["stage"], ota.DONE)
+        self.assertEqual(link.log[-3:], ["trial", "restart", "close"])
+        self.assertEqual(state["sent"], state["total"])
+
+    async def test_a_dropped_link_resumes_and_finishes(self):
+        link = Link(drop_at=512)
+        state = await self.run_update(link, after=self.came_back("0.2.2"))
+        self.assertEqual(state["stage"], ota.DONE)
+        self.assertEqual(link.log.count("open"), 2)
+
+    async def test_a_link_that_never_holds_leaves_the_old_software(self):
+        class Never(Link):
+            async def open(self):
+                raise LinkLost("Could not reach the gateway")
+        state = await self.run_update(Never())
+        self.assertEqual(state["stage"], ota.FAILED)
+        self.assertIn("still running its old software", state["error"])
+
+    async def test_an_image_already_running_is_refused(self):
+        state = await self.run_update(Link(running=self.image()["hash"]))
+        self.assertEqual(state["stage"], ota.FAILED)
+        self.assertIn("already running", state["error"])
+
+    async def test_an_unfinished_trial_is_left_alone(self):
+        state = await self.run_update(Link(confirmed=False))
+        self.assertEqual(state["stage"], ota.FAILED)
+        self.assertIn("still trying", state["error"])
+
+    async def test_a_gateway_that_rolled_back_is_reported(self):
+        state = await self.run_update(Link(), after=self.came_back("0.2.1"))
+        self.assertEqual(state["stage"], ota.FAILED)
+        self.assertIn("went back", state["error"])
+
+    async def test_a_gateway_that_never_returns_is_unknown_not_failed_silently(self):
+        state = await self.run_update(Link())
+        self.assertIn("unknown", state["error"])
+
+    async def test_a_refusal_is_not_retried(self):
+        class Rude(Link):
+            async def send(self, data, allow_older, progress):
+                raise Refused("The gateway refused the image")
+        link = Rude()
+        state = await self.run_update(link)
+        self.assertEqual(state["stage"], ota.FAILED)
+        self.assertEqual(link.log.count("open"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

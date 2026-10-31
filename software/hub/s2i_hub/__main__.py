@@ -16,11 +16,13 @@ def main():
     parser.add_argument("--recordings", action="append", type=Path, default=[], help="Extra folder of JSONL recordings")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".s2i" / "hub",
                         help="Timeline and records; keep it outside Git")
+    parser.add_argument("--images", action="append", type=Path, default=[Path.home() / ".s2i" / "private" / "releases"],
+                        help="Folder of signed gateway images, one folder per release")
     parser.add_argument("--port", type=int, default=8785)
     args = parser.parse_args()
     if not args.gateway and not args.simulate:
         args.gateway = [AUTO]
-    config = Config(args.data_dir, args.gateway, args.recordings, args.simulate)
+    config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images)
     print(f"S2I Hub: http://127.0.0.1:{args.port}/  data: {args.data_dir}", flush=True)
     uvicorn.run(create_app(Hub(config)), host="127.0.0.1", port=args.port, log_level="warning")
 

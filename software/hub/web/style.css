@@ -255,6 +255,9 @@ input:hover, select:hover { border-color: var(--honey-deep); }
 .rate rect[data-low="true"] { fill: var(--mustard); }
 .rate .goal { stroke: var(--walnut-soft); stroke-width: 1.5; stroke-dasharray: 5 5; vector-effect: non-scaling-stroke; }
 .rate figcaption { display: flex; justify-content: space-between; color: var(--walnut-soft); font-size: 15px; }
+.update-card { margin: 0 var(--space-6) var(--space-4); }
+.bar { height: 14px; border-radius: 7px; background: var(--oat); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; border-radius: 7px; background: var(--sage); transition: width 200ms; }
 .later { padding: 0 var(--space-6) var(--space-6); }
 .later-list { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin-top: var(--space-2); }
 .later-list li { display: flex; align-items: center; gap: var(--space-2); color: var(--walnut-soft); }

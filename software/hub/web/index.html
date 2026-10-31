@@ -204,6 +204,16 @@
           <figure class="rate" id="rate"></figure>
         </section>
       </div>
+      <section class="card update-card" id="update-panel">
+        <h3>Update the gateway from this computer</h3>
+        <p class="hint">Uses this computer's Bluetooth, so no phone is needed. The gateway restarts and the room goes unseen for about 90 seconds. If the new software has a problem, the gateway goes back by itself.</p>
+        <div class="line">
+          <select id="update-image" aria-label="Software to install"></select>
+          <button type="button" class="button primary" id="update-start">Update</button>
+        </div>
+        <p class="hint" id="update-note"></p>
+        <div class="bar" id="update-bar" hidden><i id="update-fill"></i></div>
+      </section>
       <section class="later">
         <h3>Coming soon</h3>
         <ul class="later-list" id="later"></ul>
