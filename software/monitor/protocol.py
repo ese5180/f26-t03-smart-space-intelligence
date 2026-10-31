@@ -13,6 +13,7 @@ BLE_DIAG = struct.Struct("!4BHH8I")
 TEST_INPUT = 129
 SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
 MAX_TARGETS = 12
+MOTION_ID = 254          # a reserved entry from newer radar nodes, not a track
 
 
 class StreamDecoder:
@@ -57,7 +58,8 @@ def decode_targets(data):
         if target["id"] in ids:
             raise ValueError("Duplicate track ID in one frame")
         ids.add(target["id"])
-        targets.append(target)
+        if target["id"] != MOTION_ID:
+            targets.append(target)
     return {"source": SOURCES[source], "source_code": source, "seq": seq, "frame": frame, "targets": targets}
 
 

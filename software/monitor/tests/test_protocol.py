@@ -45,6 +45,11 @@ class ProtocolTests(unittest.TestCase):
             raw = p.encode_targets({"frame": 1, "targets": [{"id": i} for i in range(n)]}, seq=0)
             self.assertEqual(len(p.decode_targets(raw)["targets"]), n)
 
+    def test_the_reserved_motion_entry_is_not_a_track(self):
+        person = {"id": 1, "x_mm": 100, "y_mm": 2000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
+        data = p.encode_targets({"frame": 7, "targets": [person, {**person, "id": p.MOTION_ID}]}, seq=1)
+        self.assertEqual(p.decode_targets(data)["targets"], [person])
+
     def test_rejects_malformed_or_ambiguous_frames(self):
         good = p.encode_targets({"frame": 1, "targets": [{"id": 1}]}, seq=0)
         for raw in (good[:-1], good + b"x", bytes([2]) + good[1:], good[:1] + bytes([3]) + good[2:], good[:8] + bytes([13]) + good[9:]):
