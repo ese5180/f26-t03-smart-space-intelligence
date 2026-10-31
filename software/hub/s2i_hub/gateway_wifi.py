@@ -34,6 +34,7 @@ SCAN_ROW = re.compile(r"\d+\s+\| (?P<ssid>.*?)\s+\d+\s+\| \d+\s+\((?P<band>[\d.]
 HEARD_ROW = re.compile(r"HEARD (?P<address>[0-9A-F:]{17}) (?P<signal>-?\d+) ?(?P<name>.*)")
 LINK_ROW = re.compile(r"LINK (?P<role>\w+) (?P<address>[0-9A-F:]{17})")
 ON_NETWORK = re.compile(r"(?<!B)SSID: (.*?)\s*$", re.MULTILINE)
+FOLDS = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\s")  # the shell folds a long help line at 80 columns
 
 
 class WifiError(Exception):
@@ -206,7 +207,7 @@ class PracticeShell:
         if command == "wifi scan":
             return "Scan requested\r\n" + "".join(self.scan_row(number, *row) for number, row in enumerate(HEARD, 1)) + SCAN_DONE + "\r\n"
         if command == "s2i_ble":
-            return "s2i_ble - status|test|live|live_radar|targets_off|targets_on|reconnect|stop|nearby\r\n" + PROMPT
+            return "s2i_ble - status|test|live|live_radar|targets_off|targets_on|reconnect|stop|near\r\n\x1b[10Cby\r\n" + PROMPT
         if command == "s2i_ble nearby":
             return "\r\n".join(NEARBY) + "\r\n" + NEARBY_DONE + "\r\n"
         if command.startswith("wifi cred add"):
@@ -324,7 +325,7 @@ class GatewayWifi:
     def bluetooth(self):
         """What is connected to the gateway and what it can hear. None when it is not plugged in."""
         def work(shell):
-            if "nearby" not in shell.run("s2i_ble"):
+            if "nearby" not in FOLDS.sub("", shell.run("s2i_ble")):
                 return {"supported": False, "links": [], "heard": []}
             answer = shell.run("s2i_ble nearby", NEARBY_S, NEARBY_DONE)
             if NEARBY_DONE not in answer:

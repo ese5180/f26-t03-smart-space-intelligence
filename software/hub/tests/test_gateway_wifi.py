@@ -98,6 +98,16 @@ class Hearing(unittest.TestCase):
         with self.assertRaises(WifiError):
             GatewayWifi(lambda: Busy()).scan()
 
+    def test_a_help_line_folded_by_the_shell_still_shows_the_command(self):
+        class Real(PracticeShell):
+            def run(self, command, answer_s=None, until=None):
+                if command == "s2i_ble":
+                    return ('\r\n\x1b[1;31ms2i_ble: wrong parameter count\r\n\x1b[ms2i_ble - status|test|live|live_radar|targets_off|'
+                            'targets_on|reconnect|stop|near\r\n\x1b[10Cby\r\n\x1b[1;32muart:~$ \x1b[m')
+                return PracticeShell.run(self, command)
+
+        self.assertTrue(GatewayWifi(lambda: Real()).bluetooth()["supported"])
+
     def test_older_gateway_software_cannot_list_bluetooth(self):
         class Older(PracticeShell):
             def run(self, command, answer_s=None, until=None):
