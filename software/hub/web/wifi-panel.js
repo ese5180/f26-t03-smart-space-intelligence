@@ -29,7 +29,11 @@ export class WifiPanel {
     return usable ? gateway.id : null;
   }
 
+  // Also runs on a change of source: what one gateway heard must not stand under another.
   async load() {
+    this.watch = null;
+    $('nearby-lists').hidden = true;
+    $('nearby-note').textContent = '';
     const id = this.available();
     if (id) await this.step(fetch(`/api/wifi/${encodeURIComponent(id)}`));
   }
@@ -123,18 +127,19 @@ export class WifiPanel {
   }
 
   async look() {
-    if (!this.available()) return;
+    const id = this.available();
+    if (!id) return;
     $('nearby-look').disabled = true;
     $('nearby-wifi').replaceChildren();
     $('nearby-bluetooth').replaceChildren();
     $('nearby-note').textContent = 'Listening for Wi-Fi...';
     const wifi = await this.hear('wifi');
-    if (wifi) {
+    if (wifi && this.available() === id) {
       $('nearby-lists').hidden = false;
       this.heardWifi(wifi.networks);
       $('nearby-note').textContent = 'Listening for Bluetooth...';
       const bluetooth = await this.hear('bluetooth');
-      if (bluetooth) {
+      if (bluetooth && this.available() === id) {
         this.heardBluetooth(bluetooth);
         $('nearby-note').textContent = '';
       }
