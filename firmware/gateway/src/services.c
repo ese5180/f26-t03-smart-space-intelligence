@@ -138,6 +138,9 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 				atomic_inc(&wifi_reconnects);
 			}
 			atomic_set(&wifi_joined, 1);
+			/* The supplicant rejoins by itself in about 4 s. A connect from the timer set on the
+			 * drop would end that link and set the timer again, every 5 s for ever. */
+			k_work_cancel_delayable(&wifi_work);
 			LOG_INF("Wi-Fi associated; starting DHCP");
 			net_dhcpv4_start(iface);
 			atomic_set(&coex_requested, 1);
@@ -266,6 +269,7 @@ static void wifi_worker(void *a, void *b, void *c)
 			coex_apply(iface);
 			continue;
 		}
+		if (atomic_get(&wifi_joined)) { continue; }
 		net_if_up(iface);
 		/* BLE needs the antenna even when no access point is in range. */
 		coex_apply(iface);
