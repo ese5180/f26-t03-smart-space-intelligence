@@ -9,6 +9,7 @@
 #include <zephyr/net/net_event.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_mgmt.h>
+#include <zephyr/net/wifi_credentials.h>
 #include <zephyr/net/wifi_mgmt.h>
 #include <zephyr/net/dhcpv4.h>
 #include <zephyr/net/socket.h>
@@ -43,6 +44,8 @@ static atomic_t wifi_paused;
 static atomic_t network_ready;
 static atomic_t wifi_connected_once;
 static atomic_t wifi_reconnects;
+static atomic_t wifi_choice;
+static atomic_t wifi_joined;
 static atomic_t upload_busy;
 K_SEM_DEFINE(upload_requested, 0, 1);
 K_THREAD_STACK_DEFINE(upload_stack, 8192);
@@ -133,16 +136,21 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			if (!atomic_cas(&wifi_connected_once, 0, 1)) {
 				atomic_inc(&wifi_reconnects);
 			}
+			atomic_set(&wifi_joined, 1);
 			LOG_INF("Wi-Fi associated; starting DHCP");
 			net_dhcpv4_start(iface);
 			atomic_set(&coex_requested, 1);
 			k_sem_give(&wifi_connect_requested);
 		} else {
-			LOG_WRN("Wi-Fi association failed; retry in 20 seconds");
+			LOG_WRN("Wi-Fi association failed; next stored network in 20 seconds");
+			atomic_inc(&wifi_choice);
 			k_work_reschedule(&wifi_work, K_SECONDS(20));
 		}
 	} else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT) {
 		atomic_clear(&network_ready);
+		if (atomic_cas(&wifi_joined, 1, 0)) {
+			atomic_clear(&wifi_choice);  /* the list may have changed; its first network is preferred */
+		}
 #ifdef CONFIG_S2I_TRANSPORT
 		s2i_transport_network_state(0);
 #endif
@@ -181,6 +189,62 @@ static void coex_apply(struct net_if *iface)
 	LOG_INF("Wi-Fi/BLE coexistence shared antenna band=%u result=%d", status.band, err);
 }
 
+struct stored_pick {
+	size_t wanted;
+	size_t seen;
+	char ssid[WIFI_SSID_MAX_LEN];
+	size_t ssid_len;
+};
+
+static void stored_pick_visit(void *arg, const char *ssid, size_t ssid_len)
+{
+	struct stored_pick *pick = arg;
+
+	if (pick->seen++ == pick->wanted) {
+		memcpy(pick->ssid, ssid, ssid_len);
+		pick->ssid_len = ssid_len;
+	}
+}
+
+/* Zephyr's stored connect stops at the first network that accepts the request, so a gateway carried
+ * to another room would try its old network for ever. Each failure moves on to the next one. */
+static int connect_stored(struct net_if *iface)
+{
+	static struct wifi_credentials_personal creds;
+	struct stored_pick pick = {.wanted = SIZE_MAX};
+
+	wifi_credentials_for_each_ssid(stored_pick_visit, &pick);
+	if (pick.seen == 0) {
+		return -ENOENT;
+	}
+	pick.wanted = (size_t)atomic_get(&wifi_choice) % pick.seen;
+	pick.seen = 0;
+	wifi_credentials_for_each_ssid(stored_pick_visit, &pick);
+	int err = wifi_credentials_get_by_ssid_personal_struct(pick.ssid, pick.ssid_len, &creds);
+
+	if (err != 0) {
+		return err;
+	}
+	uint32_t flags = creds.header.flags;
+	struct wifi_connect_req_params params = {
+		.ssid = (const uint8_t *)creds.header.ssid,
+		.ssid_length = creds.header.ssid_len,
+		.psk = (const uint8_t *)creds.password,
+		.psk_length = creds.password_len,
+		.security = creds.header.type,
+		.channel = creds.header.channel ? creds.header.channel : WIFI_CHANNEL_ANY,
+		.timeout = creds.header.timeout ? creds.header.timeout :
+			   CONFIG_WIFI_CREDENTIALS_CONNECT_STORED_CONNECTION_TIMEOUT,
+		.band = (flags & WIFI_CREDENTIALS_FLAG_2_4GHz) ? WIFI_FREQ_BAND_2_4_GHZ :
+			(flags & WIFI_CREDENTIALS_FLAG_5GHz) ? WIFI_FREQ_BAND_5_GHZ : WIFI_FREQ_BAND_UNKNOWN,
+		.mfp = (flags & WIFI_CREDENTIALS_FLAG_MFP_DISABLED) ? WIFI_MFP_DISABLE :
+		       (flags & WIFI_CREDENTIALS_FLAG_MFP_REQUIRED) ? WIFI_MFP_REQUIRED : WIFI_MFP_OPTIONAL,
+	};
+
+	LOG_INF("Joining stored network %zu of %zu", pick.wanted + 1, pick.seen);
+	return net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
+}
+
 static void wifi_worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
@@ -200,9 +264,10 @@ static void wifi_worker(void *a, void *b, void *c)
 		/* BLE needs the antenna even when no access point is in range. */
 		coex_apply(iface);
 		/* The supplicant path can exceed a 4 KiB system-workqueue stack. */
-		int err = net_mgmt(NET_REQUEST_WIFI_CONNECT_STORED, iface, NULL, 0);
+		int err = connect_stored(iface);
 		if (err != 0 && err != -EALREADY) {
 			LOG_INF("Stored Wi-Fi connect result=%d; add local credentials if needed", err);
+			atomic_inc(&wifi_choice);
 			k_work_reschedule(&wifi_work, K_SECONDS(20));
 		}
 	}
