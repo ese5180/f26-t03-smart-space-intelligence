@@ -1,11 +1,11 @@
-"""The two exercises a person does in front of the radar, on the frames' own clock."""
+"""The exercises a person does in front of the radar, on the frames' own clock."""
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.drills import PERIOD_MS, READY_MS, TRIES, VISIT_MS, WAVE_MS, Walk, WaveTrial
+from s2i_hub.drills import PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TRIES, VISIT_MS, WAVE_MS, PostureTrial, Walk, WaveTrial
 from s2i_hub.hub import Config, Hub
 
 FRAME_MS = 100
@@ -22,6 +22,64 @@ def walk_to(drill, x, y, start_ms, stay_ms, track=1):
     for t in range(start_ms, start_ms + stay_ms, FRAME_MS):
         drill.frame([at(x, y, track)], None, t)
     return start_ms + stay_ms
+
+
+def posed(top_m, height_m=-.2):
+    return {**HANDS, "top_m": top_m, "height_m": height_m}
+
+
+def hold(drill, number, top_m):
+    for t in range(number * POSE_MS, (number + 1) * POSE_MS, FRAME_MS):
+        drill.frame([{**at(0, 2), "z_mm": -200}], posed(top_m), t)
+
+
+class Postures(unittest.TestCase):
+    def test_asks_for_each_in_turn_with_time_to_get_there(self):
+        drill = PostureTrial(0)
+        self.assertEqual(drill.snapshot()["pose"], "stand")
+        self.assertEqual(drill.snapshot()["phase"], "settle")
+        drill.tick(SETTLE_MS)
+        self.assertEqual(drill.snapshot()["phase"], "hold")
+        drill.tick(POSE_MS)
+        self.assertEqual((drill.snapshot()["pose"], drill.snapshot()["phase"], drill.snapshot()["try"]), ("sit", "settle", 2))
+
+    def test_only_the_hold_counts(self):
+        drill = PostureTrial(0)
+        drill.frame([at(0, 2)], posed(.9), SETTLE_MS - 100)
+        self.assertEqual(drill.result()["poses"]["stand"]["frames"], 0)
+        drill.frame([at(0, 2)], posed(.9), SETTLE_MS + 100)
+        self.assertEqual(drill.result()["poses"]["stand"]["frames"], 1)
+
+    def test_a_run_gives_each_pose_its_height_and_its_times(self):
+        drill = PostureTrial(0)
+        for number, top in enumerate((.6, .1, -.4)):
+            hold(drill, number, top)
+        drill.tick(3 * POSE_MS)
+        self.assertFalse(drill.running)
+        result = drill.result()
+        self.assertEqual([result["poses"][pose]["top_m"] for pose in POSES], [.6, .1, -.4])
+        self.assertEqual(result["poses"]["sit"]["holds_ms"], [POSE_MS + SETTLE_MS, 2 * POSE_MS])
+        self.assertEqual(result["poses"]["lie"]["track_z_m"], -.2)
+
+    def test_a_frame_without_points_near_the_person_is_no_measurement(self):
+        drill = PostureTrial(0)
+        drill.frame([at(0, 2)], {**HANDS, "near": 0}, SETTLE_MS + 100)
+        drill.frame([at(0, 2)], None, SETTLE_MS + 200)
+        self.assertEqual(drill.result()["poses"]["stand"]["frames"], 0)
+
+    def test_stopping_early_keeps_what_was_measured(self):
+        drill = PostureTrial(0)
+        hold(drill, 0, .6)
+        drill.stop(POSE_MS + 100, "asked")
+        self.assertEqual(drill.result()["poses"]["stand"]["top_m"], .6)
+        self.assertIsNone(drill.result()["poses"]["lie"]["top_m"])
+        self.assertEqual(drill.result()["stopped"], "asked")
+
+    def test_a_snapshot_says_what_was_measured(self):
+        drill = PostureTrial(0)
+        hold(drill, 0, .6)
+        drill.stop(POSE_MS, "asked")
+        self.assertEqual(drill.snapshot()["heights"]["stand"], .6)
 
 
 def ask(number):

@@ -100,6 +100,7 @@ const TIMELINE_TEXT = {
   'notify.failed': (d) => `Could not send a message by ${d.channel}`,
   'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
   'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
+  'drill.posture': () => 'Stood, sat and lay down for the radar',
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
@@ -355,9 +356,27 @@ function waveWords(drill) {
   return {line: asked, note: `${stray}${away}`, tone: drill.seen / drill.asked >= PASSING_WAVES && !drill.unasked ? 'good' : 'warn'};
 }
 
+const POSE_ASK = {stand: 'Stand up', sit: 'Sit down', lie: 'Lie down'};
+const POSE_HOLD = {stand: 'Stay standing', sit: 'Stay sitting', lie: 'Stay lying down'};
+const POSE_NAME = {stand: 'Standing', sit: 'Sitting', lie: 'Lying down'};
+
+function postureWords(drill) {
+  const step = `${drill.try} of ${drill.tries}.`;
+  if (drill.running) {
+    if (drill.phase === 'hold') return {line: POSE_HOLD[drill.pose], note: `${step} Keep still until the next chime.`, tone: 'wait'};
+    return {line: POSE_ASK[drill.pose], note: `${step} Stay where the radar can see you.`, tone: 'wait'};
+  }
+  const measured = Object.entries(drill.heights).filter(([, height]) => height !== null);
+  if (!measured.length) return {line: 'Nothing was measured', note: 'Stand in view of the radar and try again.', tone: 'bad'};
+  if (measured.every(([, height]) => height === 0)) return {line: 'The radar gave no height', note: 'Its radio board needs the software that measures height.', tone: 'bad'};
+  const heights = measured.map(([pose, height]) => `${POSE_NAME[pose]} ${height >= 0 ? '+' : ''}${height.toFixed(2)} m`).join(', ');
+  return {line: 'Postures measured', note: `Top of the body, from the radar: ${heights}.`, tone: 'good'};
+}
+
 function drillWords(drill) {
   if (drill.stopped === 'lost') return {line: 'The radar went quiet', note: 'Check it is working, then try again.', tone: 'bad'};
   if (drill.stopped === 'time') return {...walkWords(drill), line: 'Out of time'};
+  if (drill.kind === 'posture') return postureWords(drill);
   return drill.kind === 'walk' ? walkWords(drill) : waveWords(drill);
 }
 
@@ -381,9 +400,10 @@ function drillActions(drill) {
 
 function renderDrill(drill) {
   stage.setLongTrail(drill?.kind === 'walk');
+  const act = drill?.running && (drill.phase === 'wave' || drill.kind === 'posture');
   $('headline').dataset.go = String(Boolean(drill?.running && drill.phase === 'wave'));
   const cue = drill?.running ? `${drill.phase}${drill.try}` : '';
-  if (cue !== heardCue && drill?.running && drill.phase === 'wave') chime();
+  if (cue !== heardCue && act) chime();
   heardCue = cue;
 }
 
@@ -1066,6 +1086,7 @@ $('tab-activity').addEventListener('click', () => showHistoryTab('activity'));
 $('check-run').addEventListener('click', runChecks);
 $('drill-walk').addEventListener('click', () => startDrill('walk'));
 $('drill-wave').addEventListener('click', () => startDrill('wave'));
+$('drill-posture').addEventListener('click', () => startDrill('posture'));
 $('event-filter').addEventListener('change', renderEvents);
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());

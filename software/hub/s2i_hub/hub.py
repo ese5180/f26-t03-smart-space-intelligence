@@ -267,7 +267,7 @@ class Hub:
         zones = self.rooms.current()["zones"]
         if kind == "walk" and not zones:
             return "Add an area first"
-        self.drill = drills.Walk(zones, now) if kind == "walk" else drills.WaveTrial(now)
+        self.drill = drills.Walk(zones, now) if kind == "walk" else drills.WaveTrial(now) if kind == "wave" else drills.PostureTrial(now)
         self.drill_gateway = gateway_id
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])

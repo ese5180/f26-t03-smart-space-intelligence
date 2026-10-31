@@ -1,8 +1,11 @@
-"""Two short exercises with a real person, because a green status light cannot prove the sensing works.
+"""Short exercises with a real person, because a green status light cannot prove the sensing works.
 
 Walk: someone visits every area, and each is ticked once the radar has put them there.
 Wave: the Hub asks for waves at set times, so the answer is a score and not an impression.
-Results keep every time, so a wave run doubles as labelled data for tuning the detector."""
+Postures: the Hub asks someone to stand, sit and lie down, and measures the height of each.
+Results keep every time, so a run doubles as labelled data for tuning the detectors."""
+from statistics import median
+
 from .zones import contains
 
 VISIT_MS = 1000           # this long inside an area is a visit, not a track drifting through
@@ -12,6 +15,9 @@ WAVE_MS, STILL_MS = 5000, 5000
 PERIOD_MS = WAVE_MS + STILL_MS
 LATE_MS = 1500            # the detector answers after the wave has started to end
 TRIES = 6
+POSES = ("stand", "sit", "lie")
+SETTLE_MS, HOLD_MS = 10_000, 20_000
+POSE_MS = SETTLE_MS + HOLD_MS
 ASKED, LOST, TIME_UP = "asked", "lost", "time"
 
 
@@ -129,3 +135,56 @@ class WaveTrial:
         return {"seen": len(self.scored), "tries": asked, "unasked": len(self.unasked_ms), "away": asked - len(self.someone), "hands": self.hands,
                 "asks_ms": [self.started_ms + READY_MS + n * PERIOD_MS for n in range(asked)], "seen_ms": self.seen_ms, "unasked_ms": self.unasked_ms,
                 "wave_ms": WAVE_MS, "stopped": self.stopped}
+
+
+class PostureTrial:
+    kind = "posture"
+
+    def __init__(self, t_ms):
+        self.started_ms = t_ms
+        self.samples = {pose: [] for pose in POSES}
+        self.reached = ("settle", 0)
+        self.stopped = None
+        self.running = True
+
+    def phase(self, t_ms):
+        since = t_ms - self.started_ms
+        return ("settle" if since % POSE_MS < SETTLE_MS else "hold"), since // POSE_MS
+
+    def tick(self, t_ms):
+        self.reached = self.phase(t_ms)
+        if self.reached[1] >= len(POSES):
+            self.reached = "hold", len(POSES) - 1
+            self.running = False
+
+    def frame(self, targets, motion, t_ms):
+        self.tick(t_ms)
+        kind, number = self.reached
+        if not self.running or kind != "hold" or not motion or not motion["near"]:
+            return
+        track = next((t for t in targets if t["id"] == motion["track"]), None)
+        if track:
+            self.samples[POSES[number]].append((motion["top_m"], motion["height_m"], track.get("z_mm", 0) / 1000, track["x_mm"] / 1000, track["y_mm"] / 1000))
+
+    def wave(self, t_ms):
+        pass
+
+    def stop(self, t_ms, reason):
+        self.tick(t_ms)
+        self.stopped = reason
+        self.running = False
+
+    def _measured(self, number, pose):
+        rows = self.samples[pose]
+        start = self.started_ms + number * POSE_MS + SETTLE_MS
+        medians = [round(median(column), 2) for column in zip(*rows)] if rows else [None] * 5
+        return {"frames": len(rows), "holds_ms": [start, start + HOLD_MS], "top_m": medians[0], "height_m": medians[1],
+                "track_z_m": medians[2], "x_m": medians[3], "y_m": medians[4]}
+
+    def result(self):
+        return {"poses": {pose: self._measured(number, pose) for number, pose in enumerate(POSES)}, "stopped": self.stopped}
+
+    def snapshot(self):
+        kind, number = self.reached
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": kind, "pose": POSES[number],
+                "try": number + 1, "tries": len(POSES), "heights": {pose: self.result()["poses"][pose]["top_m"] for pose in POSES}}
