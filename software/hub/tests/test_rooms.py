@@ -259,6 +259,19 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         entries = await self.play(lines)
         self.assertNotIn("empty", [e["detail"]["state"] for e in entries if e["kind"] == "zone.state"])
 
+    async def test_a_recorded_wave_reaches_the_curtain_rule_but_moves_nothing_real(self):
+        self.hub.settings.update({"curtain_wave": {"anywhere": True}})
+        target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
+        lines = []
+        for i, symbol in enumerate("..++...--...++...--...." * 2):
+            speed = {"+": 1.6, "-": -1.6, ".": 0}[symbol]
+            motion = {"track": 1, "near": 6, "toward": int(speed < 0), "away": int(speed > 0), "mean_m_s": speed, "height_m": 0, "top_m": 0}
+            lines.append(self.frame(i, 1000 + i * 100, [target]) | {"motion": motion})
+        kinds = [entry["kind"] for entry in await self.play(lines)]
+        self.assertIn("gesture.wave", kinds)
+        self.assertIn("service.curtain", kinds)
+        self.assertFalse(self.hub.snapshot()["gateways"][-1]["services"]["carried_out"])
+
     async def test_a_recording_of_a_poor_link_raises_the_alert(self):
         diag = {"kind": p.BLE_DIAGNOSTICS, "role": "radar", "link": "subscribed", "source": "live_radar", "mtu": 247,
                 "node_boot_id": 1, "link_epoch": 1, "packets_rx": 0, "node_seq_gaps": 0, "node_duplicates": 0,
