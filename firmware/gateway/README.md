@@ -89,6 +89,8 @@ Because recovery uses the UART, MCUboot logs over RTT. MCUboot changes need a wi
 
 ## BLE receiver
 
+`s2i_ble nearby` listens for 4 s and prints each connected node as `LINK` and up to 16 devices it heard as `HEARD`, keeping the closest.
+
 `s2i_ble status` shows mode, scanning and setup phases. `s2i_ble stop` stops scanning and disconnects only connections owned by this client. SMP peripheral connections remain independent.
 
 From version 0.2.1 the gateway starts radar-only matching (`s2i_ble live_radar`) by itself the first time it receives an IPv4 address after boot. `s2i_ble stop` turns this off until the next reboot.
