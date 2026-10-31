@@ -69,7 +69,7 @@ class ZoneEngine:
                 del self.present[key]
             elif t_ms - presence.first_ms >= ENTER_MS:
                 presence.confirmed = True
-                return [("zone.entered", {"zone": zone["id"], "name": zone["name"], "track": target["id"],
+                return [("zone.entered", {"zone": zone["id"], "name": zone["name"], "kind": zone["kind"], "track": target["id"],
                                           "heading": heading(target)})]
             return []
         presence.outside_ms = None if contains(zone, x, y, MARGIN_M) else presence.outside_ms or t_ms
@@ -88,7 +88,7 @@ class ZoneEngine:
                 continue
             del self.present[key]
             zone = next(z for z in self.zones if z["id"] == zone_id)
-            notes.append(("zone.left", {"zone": zone_id, "name": zone["name"], "track": track,
+            notes.append(("zone.left", {"zone": zone_id, "name": zone["name"], "kind": zone["kind"], "track": track,
                                         "heading": heading(presence.last) if presence.last else None}))
         return notes
 

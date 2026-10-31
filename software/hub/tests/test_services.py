@@ -1,0 +1,260 @@
+"""Care, room services, settings and messages out of the room."""
+import asyncio
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import notify
+from s2i_hub.api import create_app
+from s2i_hub.care import ALERT, CHECK, CareWatch
+from s2i_hub.hub import Config, Hub
+from s2i_hub.services import RoomServices, in_hours
+from s2i_hub.settings import DEFAULTS, Settings
+
+FRAME_MS = 100
+NIGHT = 23 * 60
+DAY = 12 * 60
+
+
+def target(x, y, vx=0, vy=0, track=1):
+    return {"id": track, "x_mm": int(x * 1000), "y_mm": int(y * 1000), "vx_mm_s": int(vx * 1000), "vy_mm_s": int(vy * 1000)}
+
+
+def still(watch, seconds, start_ms, x=1, y=2, resting=lambda track: False, motion=None):
+    notes = []
+    for i in range(int(seconds * 1000 / FRAME_MS)):
+        notes += watch.frame([target(x, y)], motion, resting, start_ms + i * FRAME_MS)
+    return notes
+
+
+def kinds(notes):
+    return [kind for kind, _ in notes]
+
+
+class CareTests(unittest.TestCase):
+    def watch(self):
+        return CareWatch(check_s=10, alert_s=30, abrupt_check_s=2, abrupt_alert_s=5)
+
+    def fall(self, watch, hand=2.0, speed=1.5):
+        notes = []
+        for i in range(10):
+            notes += watch.frame([target(i * .1, 2, speed, 0)], None, lambda t: False, i * FRAME_MS)
+        return notes + still(watch, 8, 1000, x=.9, motion={"track": 1, "mean_m_s": hand})
+
+    def test_someone_still_for_a_long_time_is_asked_about_then_reported(self):
+        notes = still(CareWatch(check_s=10, alert_s=30), 31, 0)
+        self.assertEqual(kinds(notes), ["care.check", "care.alert"])
+        self.assertFalse(notes[0][1]["abrupt"])
+
+    def test_an_abrupt_stop_is_treated_sooner(self):
+        watch = self.watch()
+        self.assertEqual(kinds(self.fall(watch)), ["care.check", "care.alert"])
+        self.assertTrue(watch.snapshot(9000)["abrupt"])
+        self.assertEqual(watch.snapshot(9000)["stage"], ALERT)
+
+    def test_a_gentle_stop_is_not_abrupt(self):
+        watch = self.watch()
+        notes = []
+        for i in range(10):
+            notes += watch.frame([target(i * .05, 2, .4, 0)], None, lambda t: False, i * FRAME_MS)
+        self.assertEqual(kinds(notes + still(watch, 8, 1000, x=.45)), [])
+
+    def test_a_person_resting_in_bed_is_left_alone(self):
+        self.assertEqual(still(CareWatch(check_s=10, alert_s=30), 40, 0, resting=lambda track: True), [])
+
+    def test_moving_again_ends_the_concern(self):
+        watch = self.watch()
+        still(watch, 31, 0)
+        self.assertEqual(watch.snapshot(31000)["stage"], ALERT)
+        notes = []
+        for i in range(30):
+            notes += watch.frame([target(2 + i * .05, 3, .5, 0)], None, lambda t: False, 31000 + i * FRAME_MS)
+        self.assertEqual(kinds(notes), ["care.cleared"])
+        self.assertEqual(notes[0][1]["reason"], "moving")
+        self.assertIsNone(watch.snapshot(35000))
+
+    def test_one_jump_of_the_estimate_does_not_end_the_concern(self):
+        watch = self.watch()
+        still(watch, 12, 0)
+        watch.frame([target(3, 3)], None, lambda t: False, 12000)
+        self.assertEqual(kinds(still(watch, 1, 12100)), [])
+        self.assertEqual(watch.snapshot(13000)["stage"], CHECK)
+
+    def test_no_frames_ends_the_concern_without_a_verdict(self):
+        watch = self.watch()
+        still(watch, 12, 0)
+        self.assertEqual(kinds(watch.no_data()), ["care.unknown"])
+        self.assertIsNone(watch.snapshot(13000))
+
+    def test_an_acknowledged_concern_stays_quiet_until_they_move(self):
+        watch = self.watch()
+        still(watch, 12, 0)
+        self.assertEqual(kinds(watch.acknowledge()), ["care.cleared"])
+        self.assertEqual(still(watch, 40, 12100), [])
+
+    def test_losing_the_track_closes_the_concern(self):
+        watch = self.watch()
+        still(watch, 12, 0)
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 12100)), ["care.cleared"])
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.services = RoomServices({key: DEFAULTS[key] for key in ("night_path", "curtain_wave")})
+
+    def bed(self, kind, minute=NIGHT, t_ms=0):
+        return self.services.note(kind, {"kind": "bed", "track": 1}, t_ms, minute)
+
+    def test_leaving_bed_at_night_lights_the_path_then_it_goes_off(self):
+        notes = self.bed("zone.left")
+        self.assertEqual(kinds(notes), ["service.light"])
+        self.assertTrue(self.services.light["on"])
+        self.assertEqual(self.services.light["brightness"], 20)
+        self.assertEqual(self.services.tick(59_000), [])
+        self.assertEqual(notes[0][1]["on"], True)
+        self.assertEqual(kinds(self.services.tick(60_000)), ["service.light"])
+        self.assertFalse(self.services.light["on"])
+
+    def test_leaving_bed_by_day_does_nothing(self):
+        self.assertEqual(self.bed("zone.left", DAY), [])
+
+    def test_walking_on_keeps_the_light_on_and_returning_to_bed_turns_it_off(self):
+        self.bed("zone.left")
+        self.services.note("zone.entered", {"kind": "path", "track": 1}, 50_000, NIGHT)
+        self.assertEqual(self.services.tick(70_000), [])
+        self.assertEqual(kinds(self.bed("zone.entered", t_ms=71_000)), ["service.light"])
+        self.assertFalse(self.services.light["on"])
+
+    def test_the_service_can_be_turned_off(self):
+        self.services.settings = {**self.services.settings, "night_path": {**DEFAULTS["night_path"], "enabled": False}}
+        self.assertEqual(self.bed("zone.left"), [])
+
+    def test_hours_can_wrap_past_midnight(self):
+        self.assertTrue(in_hours(23 * 60, 22 * 60, 7 * 60))
+        self.assertTrue(in_hours(6 * 60, 22 * 60, 7 * 60))
+        self.assertFalse(in_hours(12 * 60, 22 * 60, 7 * 60))
+
+    def wave(self, t_ms, kind="curtain"):
+        return self.services.note("gesture.wave", {"kind": kind, "track": 1}, t_ms, DAY)
+
+    def test_a_wave_by_the_window_opens_the_curtain_and_another_closes_it(self):
+        self.assertEqual(self.wave(0)[0][1]["action"], "open")
+        self.assertEqual(self.services.snapshot(4000)["curtain"], {"position": .5, "moving": True})
+        self.assertEqual(self.services.tick(8000)[0][1]["action"], "arrived")
+        self.assertEqual(self.services.snapshot(9000)["curtain"], {"position": 1.0, "moving": False})
+        self.assertEqual(self.wave(9000)[0][1]["action"], "close")
+
+    def test_a_wave_while_moving_stops_the_curtain(self):
+        self.wave(0)
+        self.assertEqual(self.wave(2000)[0][1]["action"], "stop")
+        self.assertEqual(self.services.snapshot(9000)["curtain"], {"position": .25, "moving": False})
+
+    def test_a_wave_elsewhere_is_ignored(self):
+        self.assertEqual(self.wave(0, "bed"), [])
+
+
+class SettingsTests(unittest.TestCase):
+    def test_a_change_survives_and_defaults_fill_the_rest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            Settings(path).update({"care": {"alert_s": 90}})
+            again = Settings(path)
+            self.assertEqual(again["care"]["alert_s"], 90)
+            self.assertEqual(again["care"]["check_s"], DEFAULTS["care"]["check_s"])
+
+    def test_unknown_keys_are_ignored_and_a_damaged_file_gives_defaults(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            path.write_text("{ not json", encoding="utf-8")
+            settings = Settings(path)
+            self.assertEqual(settings["room_name"], DEFAULTS["room_name"])
+            self.assertNotIn("nope", settings.update({"nope": 1}))
+
+
+class Receiver(BaseHTTPRequestHandler):
+    seen = []
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        Receiver.seen.append((self.headers.get("Title"), self.headers.get("Priority"), body))
+        self.send_response(200 if "ok" in self.path else 500)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class NotifyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = HTTPServer(("127.0.0.1", 0), Receiver)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        Receiver.seen.clear()
+
+    def test_nothing_leaves_without_an_address(self):
+        self.assertEqual(asyncio.run(notify.send(DEFAULTS["notify"], "t", "m")), [])
+
+    def test_a_message_goes_to_each_address(self):
+        target = {**DEFAULTS["notify"], "ntfy_url": self.base + "/ok", "webhook_url": self.base + "/ok"}
+        results = asyncio.run(notify.send(target, "Check on the room", "Hello", urgent=True))
+        self.assertEqual(results, [("ntfy", None), ("webhook", None)])
+        self.assertEqual(Receiver.seen[0], ("Check on the room", "urgent", b"Hello"))
+        self.assertEqual(json.loads(Receiver.seen[1][2])["title"], "Check on the room")
+
+    def test_a_failure_is_reported_not_raised(self):
+        results = asyncio.run(notify.send({**DEFAULTS["notify"], "ntfy_url": self.base + "/fail"}, "t", "m"))
+        self.assertIsNotNone(results[0][1])
+
+
+class HubServices(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.hub = Hub(Config(Path(self.folder.name), simulate=True))
+        self.client = TestClient(create_app(self.hub), base_url="http://127.0.0.1")
+        self.client.__enter__()
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        self.folder.cleanup()
+
+    def test_settings_round_trip_through_the_api(self):
+        self.assertEqual(self.client.get("/api/settings").json()["room_name"], DEFAULTS["room_name"])
+        changed = self.client.put("/api/settings", json={"room_name": "Room 412", "care": {"check_s": 30}}).json()
+        self.assertEqual(changed["room_name"], "Room 412")
+        self.assertEqual(self.hub.settings["care"]["check_s"], 30)
+
+    def test_bad_settings_are_refused(self):
+        for change in ({"care": {"check_s": 0}}, {"care": {"check_s": 90, "alert_s": 30}}, {"night_path": {"from": "25:00"}},
+                       {"night_path": {"brightness": 400}}, {"notify": {"ntfy_url": "ftp://x"}}):
+            self.assertEqual(self.client.put("/api/settings", json=change).status_code, 422, change)
+
+    def test_a_snapshot_reports_care_and_services(self):
+        gateway = self.client.get("/api/state").json()["gateways"][0]
+        self.assertIsNone(gateway["care"])
+        self.assertFalse(gateway["services"]["light"]["on"])
+
+    def test_practice_actions_only_work_on_the_built_in_gateway(self):
+        self.assertEqual(self.client.post("/api/sim/act", json={"action": "wave"}).status_code, 202)
+        self.assertEqual(self.client.post("/api/sim/act", json={"action": "dance"}).status_code, 422)
+
+    def test_pausing_sensing_says_so_and_stops_records(self):
+        self.client.put("/api/settings", json={"privacy": {"paused": True}})
+        self.assertTrue(self.client.get("/api/state").json()["paused"])
+
+
+if __name__ == "__main__":
+    unittest.main()

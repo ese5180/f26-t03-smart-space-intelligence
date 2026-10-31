@@ -4,8 +4,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import time
 
-from . import protocol
+from . import notify, protocol
 from .rooms import Rooms
+from .settings import Settings
 from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
@@ -44,6 +45,8 @@ class Hub:
         self.timeline = None
         self.recorder = Recorder(config.data_dir / "records")
         self.rooms = Rooms(config.data_dir / "rooms")
+        self.settings = Settings(config.data_dir / "settings.json")
+        self.sending = set()
 
     # Sources call these. t_ms is the recorded time during replay.
 
@@ -55,13 +58,17 @@ class Hub:
     def on_packet(self, gateway_id, packet, t_ms=None):
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
-        if state.kind == "gateway":
+        if state.kind == "gateway" and self._keeps(packet):
             self.recorder.write(gateway_id, {**packet, "received_unix_ms": now})
         accepted = state.packets
         self._notes(state, state.packet(packet, now), now)
-        if packet.get("kind") == protocol.TARGETS and state.packets != accepted:
+        if packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
                            **state.frame, "motion": packet.get("motion")})
+
+    def _keeps(self, packet):
+        privacy = self.settings["privacy"]
+        return privacy["record"] and not (privacy["paused"] and packet.get("kind") == protocol.TARGETS)
 
     def on_address(self, gateway_id, address):
         self.states[gateway_id].address = address
@@ -73,6 +80,34 @@ class Hub:
         for kind, detail in notes:
             entry = self.timeline.add(state.id, kind, detail, now, persist=state.kind == "gateway")
             self._publish({"type": "timeline", "entry": entry})
+            if kind == "care.alert":
+                self._send_alert(state, detail)
+
+    def _send_alert(self, state, detail):
+        """Replays never call anyone. Practice says so in the message, so nobody runs to an empty room."""
+        practice = state.kind == "simulator"
+        if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
+            return
+        minutes = max(1, round(detail["still_s"] / 60))
+        room = self.settings["room_name"]
+        title = f"{'Practice: ' if practice else ''}Please check on {room}"
+        message = f"Someone may need help in {room}. They have not moved for about {minutes} min."
+        self._deliver(state, title, message, urgent=not practice)
+
+    def _deliver(self, state, title, message, urgent):
+        task = asyncio.create_task(self._send(state, title, message, urgent))
+        self.sending.add(task)
+        task.add_done_callback(self.sending.discard)
+
+    async def _send(self, state, title, message, urgent):
+        for channel, error in await notify.send(self.settings["notify"], title, message, urgent=urgent):
+            kind = "notify.failed" if error else "notify.sent"
+            self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
+
+    def test_notification(self):
+        state = next(iter(self.states.values()), None)
+        if state:
+            self._deliver(state, "S2I test", f"This is a test from {self.settings['room_name']}.", False)
 
     def _publish(self, message):
         for queue in self.subscribers:
@@ -93,6 +128,7 @@ class Hub:
         return {"t_ms": now, "gateways": [s.snapshot(self._clock(s, now)) for s in self.states.values()],
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
+                "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
                 "simulate": self.fake is not None}
 
     def devices(self):
@@ -120,6 +156,30 @@ class Hub:
     def restore_layout(self, version):
         before = self.rooms.current()["zones"]
         return self._apply_layout(before, self.rooms.use(version), "room.restored")
+
+    def update_settings(self, change):
+        values = self.settings.update(change)
+        for state in self.states.values():
+            state.configure_care()
+        return values
+
+    def acknowledge_care(self, gateway_id):
+        state = self.states[gateway_id]
+        self._notes(state, state.care.acknowledge(), self._clock(state, wall_ms()))
+
+    def _spot(self, kind):
+        zone = next((z for z in self.rooms.current()["zones"] if z["kind"] == kind), None)
+        return ((zone["x0"] + zone["x1"]) / 2, (zone["y0"] + zone["y1"]) / 2) if zone else None
+
+    def practice(self, action):
+        """Ask the built-in gateway's person to do something, at a place that makes sense in this room."""
+        person = self.fake.person
+        if action == "wave":
+            person.wave(self._spot("curtain"))
+        elif action == "fall":
+            person.fall(self._spot("path"))
+        else:
+            person.get_up()
 
     def _apply_layout(self, before, layout, kind):
         """The same layout again changes nothing, so the areas keep what they have observed."""
@@ -158,7 +218,7 @@ class Hub:
         path = self.recordings()[name]
         self.stop_replay()
         self.timeline.clear("replay")
-        self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"])
+        self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings)
         self.replay_name = name
         self.replay_task = asyncio.create_task(ReplaySource(path, speed, self).run())
 
@@ -187,11 +247,11 @@ class Hub:
 
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""
-        self.states[gateway_id] = GatewayState(gateway_id, kind, address, self.rooms.current()["zones"])
+        self.states[gateway_id] = GatewayState(gateway_id, kind, address, self.rooms.current()["zones"], self.settings)
         self.tasks.append(asyncio.create_task(GatewaySource(gateway_id, host, port, self).run()))
 
     async def stop(self):
-        pending = [*self.tasks, *(t for t in (self.replay_task, self.update_task) if t)]
+        pending = [*self.tasks, *self.sending, *(t for t in (self.replay_task, self.update_task) if t)]
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)

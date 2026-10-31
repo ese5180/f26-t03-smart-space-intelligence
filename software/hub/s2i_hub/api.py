@@ -7,10 +7,11 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .rooms import ROOM_ID, TEMPLATE, ZONE_KINDS
+from .settings import merged
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
@@ -52,6 +53,69 @@ class Layout(BaseModel):
 
 class Restore(BaseModel):
     version: int = Field(ge=1)
+
+
+class Practice(BaseModel):
+    action: Literal["wave", "fall", "get_up"]
+
+
+class CareAck(BaseModel):
+    gateway: str
+
+
+CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
+WEB_ADDRESS = r"^(https?://\S+)?$"
+MAX_WAIT_S = 86_400
+
+
+class NightPathSettings(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    enabled: bool
+    start: str = Field(alias="from", pattern=CLOCK)
+    to: str = Field(pattern=CLOCK)
+    brightness: int = Field(ge=1, le=100)
+    hold_s: int = Field(ge=5, le=3600)
+
+
+class WaveSettings(BaseModel):
+    enabled: bool
+    anywhere: bool
+
+
+class CareSettings(BaseModel):
+    enabled: bool
+    check_s: int = Field(ge=5, le=MAX_WAIT_S)
+    alert_s: int = Field(ge=5, le=MAX_WAIT_S)
+    abrupt_check_s: int = Field(ge=5, le=MAX_WAIT_S)
+    abrupt_alert_s: int = Field(ge=5, le=MAX_WAIT_S)
+
+    @model_validator(mode="after")
+    def asks_before_telling(self):
+        if self.check_s >= self.alert_s or self.abrupt_check_s >= self.abrupt_alert_s:
+            raise ValueError("The question must come before the alert")
+        return self
+
+
+class NotifySettings(BaseModel):
+    ntfy_url: str = Field(pattern=WEB_ADDRESS, max_length=300)
+    webhook_url: str = Field(pattern=WEB_ADDRESS, max_length=300)
+    practice: bool
+
+
+class PrivacySettings(BaseModel):
+    paused: bool
+    record: bool
+    keep_days: int = Field(ge=0, le=3650)
+
+
+class AllSettings(BaseModel):
+    room_name: str = Field(min_length=1, max_length=40)
+    night_path: NightPathSettings
+    curtain_wave: WaveSettings
+    care: CareSettings
+    notify: NotifySettings
+    privacy: PrivacySettings
 
 
 def foreign_origin(headers):
@@ -132,6 +196,30 @@ def create_app(hub):
         known_room(room)
         return hub.save_layout(TEMPLATE)
 
+    @app.get("/api/settings")
+    async def get_settings():
+        return hub.settings.values
+
+    @app.put("/api/settings")
+    async def put_settings(change: dict):
+        try:
+            AllSettings.model_validate(merged(hub.settings.values, change))
+        except ValidationError as error:
+            raise HTTPException(422, [{"msg": item["msg"]} for item in error.errors()]) from error
+        return hub.update_settings(change)
+
+    @app.post("/api/care/ack", status_code=202)
+    async def acknowledge_care(request: CareAck):
+        if request.gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        hub.acknowledge_care(request.gateway)
+        return {"accepted": True}
+
+    @app.post("/api/notify/test", status_code=202)
+    async def test_notification():
+        hub.test_notification()
+        return {"accepted": True}
+
     @app.get("/api/recordings")
     async def recordings():
         return [{"name": name, "bytes": path.stat().st_size} for name, path in hub.recordings().items()]
@@ -152,6 +240,13 @@ def create_app(hub):
         if hub.fake is None:
             raise HTTPException(409, "Simulation is off")
         hub.simulate_update()
+        return {"accepted": True}
+
+    @app.post("/api/sim/act", status_code=202)
+    async def practice(request: Practice):
+        if hub.fake is None:
+            raise HTTPException(409, "Simulation is off")
+        hub.practice(request.action)
         return {"accepted": True}
 
     @app.websocket("/ws/live")

@@ -1,0 +1,125 @@
+"""Someone who may need help. Pure logic on the frame's own time.
+
+The radar in this room cannot measure height, so a fall cannot be seen directly. What it can see is a person who was
+moving, stopped abruptly, and stayed down, or a person who has not moved for a long time outside anywhere people rest.
+So this says "may need help" and asks first. It is a prompt to go and look, never a diagnosis, and without fresh
+frames it says nothing at all (SRS-03)."""
+import math
+
+STILL_M = .45            # a resting track wanders about this much
+HARD_STOP_M_S = .7       # moving at least this fast...
+STOPPED_M_S = .2         # ...then this slow...
+HARD_STOP_MS = 1500      # ...within this long is an abrupt stop
+HAND_ON_FLOOR_M_S = 1.2  # a burst of fast points at the stop makes it more likely a fall
+CLEAR_MS = 1500          # moving again this long ends a concern
+
+OK, CHECK, ALERT = "ok", "check", "alert"
+
+
+class Watch:
+    def __init__(self, x, y, t_ms):
+        self.x, self.y = x, y
+        self.still_ms = t_ms
+        self.stage = OK
+        self.abrupt = False
+        self.moved_ms = None
+        self.waved_off = False
+
+
+class CareWatch:
+    """check_s and alert_s are measured from the moment a track stopped; abrupt_* apply after an abrupt stop."""
+
+    def __init__(self, check_s=120, alert_s=300, abrupt_check_s=20, abrupt_alert_s=60):
+        self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
+        self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
+        self.watches = {}
+        self.recent = {}         # track id -> (t_ms, speed) of the last fast moment
+
+    def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
+        self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
+        self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
+
+    def no_data(self):
+        """Frames stopped: what the person is doing is unknown, so every concern ends without a verdict."""
+        notes = [("care.unknown", self._detail(track, watch)) for track, watch in self.watches.items() if watch.stage != OK]
+        self.watches.clear()
+        self.recent.clear()
+        return notes
+
+    def acknowledge(self):
+        """Someone has looked. Stay quiet about these tracks until they move."""
+        notes = []
+        for track, watch in self.watches.items():
+            if watch.stage != OK:
+                notes.append(("care.cleared", {**self._detail(track, watch), "reason": "acknowledged"}))
+                watch.stage = OK
+            watch.waved_off = True
+        return notes
+
+    @staticmethod
+    def _detail(track, watch):
+        return {"track": track, "abrupt": watch.abrupt, "x": round(watch.x, 2), "y": round(watch.y, 2)}
+
+    def _limits(self, watch):
+        return (self.abrupt_check_ms, self.abrupt_alert_ms) if watch.abrupt else (self.check_ms, self.alert_ms)
+
+    def _moved(self, track, watch, x, y, t_ms):
+        """Returns notes once the track has really moved on; a single jump of the estimate does not count."""
+        if watch.stage == OK:
+            watch.x, watch.y, watch.still_ms = x, y, t_ms
+            watch.abrupt = watch.waved_off = False
+            return []
+        watch.moved_ms = watch.moved_ms or t_ms
+        if t_ms - watch.moved_ms < CLEAR_MS:
+            return []
+        notes = [("care.cleared", {**self._detail(track, watch), "reason": "moving"})]
+        self.watches[track] = Watch(x, y, t_ms)
+        return notes
+
+    def frame(self, targets, motion, resting, t_ms):
+        """targets are this frame's tracks; resting(track id) says if that track is somewhere people rest."""
+        notes = []
+        seen = set()
+        for target in targets:
+            track = target["id"]
+            seen.add(track)
+            x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
+            speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
+            if speed >= HARD_STOP_M_S:
+                self.recent[track] = (t_ms, speed)
+            watch = self.watches.setdefault(track, Watch(x, y, t_ms))
+            if math.hypot(x - watch.x, y - watch.y) > STILL_M:
+                notes += self._moved(track, watch, x, y, t_ms)
+                continue
+            watch.moved_ms = None
+            if speed <= STOPPED_M_S and track in self.recent and t_ms - self.recent[track][0] <= HARD_STOP_MS:
+                hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S
+                watch.abrupt = watch.abrupt or bool(hand) or self.recent[track][1] >= 2 * HARD_STOP_M_S
+            if resting(track) or watch.waved_off:
+                watch.still_ms = max(watch.still_ms, t_ms) if watch.stage == OK else watch.still_ms
+                continue
+            check_ms, alert_ms = self._limits(watch)
+            still_ms = t_ms - watch.still_ms
+            if watch.stage == OK and still_ms >= check_ms:
+                watch.stage = CHECK
+                notes.append(("care.check", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
+            if watch.stage == CHECK and still_ms >= alert_ms:
+                watch.stage = ALERT
+                notes.append(("care.alert", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
+        for track in [t for t in self.watches if t not in seen]:
+            watch = self.watches.pop(track)
+            self.recent.pop(track, None)
+            if watch.stage != OK:
+                notes.append(("care.cleared", {**self._detail(track, watch), "reason": "track lost"}))
+        return notes
+
+    def snapshot(self, t_ms):
+        worst = None
+        for track, watch in self.watches.items():
+            if watch.stage == OK:
+                continue
+            entry = {"track": track, "stage": watch.stage, "abrupt": watch.abrupt, "still_s": round((t_ms - watch.still_ms) / 1000),
+                     "x": round(watch.x, 2), "y": round(watch.y, 2)}
+            if worst is None or watch.stage == ALERT:
+                worst = entry
+        return worst

@@ -3,11 +3,15 @@
 Every change worth showing comes back as a note (kind, detail) for the timeline.
 Unknown and Stale are separate from offline: losing the gateway says nothing about a node."""
 from collections import deque
+from datetime import datetime
 import math
 
 from . import protocol
+from .care import CareWatch
 from .gestures import WaveDetector
 from .health import LinkHealth
+from .services import RoomServices
+from .settings import DEFAULTS
 from .zones import ZoneEngine
 
 STALE_MS = 5000          # SRS-03: no report for 5 s
@@ -15,6 +19,7 @@ FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
+REST_KINDS = ("bed", "seat")
 HALF_SEQ = 0x80000000
 
 
@@ -43,7 +48,7 @@ class Node:
 
 
 class GatewayState:
-    def __init__(self, gateway_id, kind, address="", zones=()):
+    def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS):
         self.id = gateway_id
         self.kind = kind          # gateway, simulator or replay
         self.address = address
@@ -70,7 +75,18 @@ class GatewayState:
         self.zones = ZoneEngine(zones)
         self.waves = WaveDetector()
         self.motion_ms = None
+        self.settings = settings
+        self.care = CareWatch()
+        self.configure_care()
+        self.services = RoomServices(settings)
         self._reset_info()
+
+    def configure_care(self):
+        care = self.settings["care"]
+        self.care.configure(care["check_s"], care["alert_s"], care["abrupt_check_s"], care["abrupt_alert_s"])
+
+    def _unobserved(self, now_ms):
+        return self.zones.no_data(now_ms) + self.care.no_data()
 
     def _reset_info(self):
         self.version = None
@@ -92,17 +108,25 @@ class GatewayState:
             if self.connected:
                 notes.append(("link.lost", {"reason": detail}))
             self.error = detail
-            notes += self.zones.no_data(now_ms)
+            notes += self._unobserved(now_ms)
         self.connected = connected
         return notes
 
     def packet(self, p, now_ms):
-        return self._packet(p, now_ms) + self._review(now_ms)
+        return self._serve(self._packet(p, now_ms) + self._review(now_ms), now_ms)
+
+    def _serve(self, notes, now_ms):
+        """Rules read the same notes the timeline gets, and their decisions join them."""
+        if not notes:
+            return notes
+        when = datetime.fromtimestamp(now_ms / 1000)
+        minute = when.hour * 60 + when.minute
+        return notes + [note for kind, detail in notes for note in self.services.note(kind, detail, now_ms, minute)]
 
     def _review(self, now_ms):
         notes = []
         if self.zones.watching and not self._frame_is_fresh(now_ms):
-            notes += self.zones.no_data(now_ms)
+            notes += self._unobserved(now_ms)
         return notes + self.link_health.review(now_ms, connected=self.connected, link=self.radar.link,
                                                stale=self.radar.stale, last_packet_ms=self.last_packet_ms)
 
@@ -165,15 +189,28 @@ class GatewayState:
     def _frame_is_fresh(self, now_ms):
         return self.frame is not None and now_ms - self.frame["t_ms"] <= FRAME_EXPIRY_MS
 
+    def _resting(self, track):
+        zone = self.zones.holding(track)
+        return zone is not None and zone["kind"] in REST_KINDS
+
+    def _observe(self, p, now_ms):
+        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": p["targets"]}
+        notes = self.zones.frame(p["targets"], now_ms) + self._wave(p, now_ms)
+        if self.settings["care"]["enabled"]:
+            notes += self.care.frame(p["targets"], p.get("motion"), self._resting, now_ms)
+        return notes
+
     def _targets(self, p, now_ms):
         notes = []
-        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": p["targets"]}
         self.source = p["source"]
         self.radar.last_report_ms = now_ms
         self.frame_times.append(now_ms)
         self.link_health.frame(now_ms)
-        notes += self.zones.frame(p["targets"], now_ms)
-        notes += self._wave(p, now_ms)
+        if self.settings["privacy"]["paused"] and self.kind != "replay":
+            self.frame = None
+            notes += self._unobserved(now_ms)
+        else:
+            notes += self._observe(p, now_ms)
         if self.radar.stale:
             self.radar.stale = False
             notes.append(("radar.resumed", {}))
@@ -191,7 +228,7 @@ class GatewayState:
         if target is None:
             self.waves.frame(None, 0, now_ms)
             return []
-        speed = math.hypot(target["vx_mm_s"], target["vy_mm_s"]) / 1000
+        speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
         if not self.waves.frame(motion, speed, now_ms):
             return []
         zone = self.zones.holding(motion["track"])
@@ -264,7 +301,7 @@ class GatewayState:
                 and now_ms - self.radar.last_report_ms > STALE_MS):
             self.radar.stale = True
             notes.append(("radar.stale", {}))
-        return notes + self._review(now_ms)
+        return self._serve(notes + self._review(now_ms) + self.services.tick(now_ms), now_ms)
 
     def fps(self, now_ms):
         while self.frame_times and now_ms - self.frame_times[0] > FPS_WINDOW_MS:
@@ -291,4 +328,6 @@ class GatewayState:
             "zones": self.zones.snapshot(),
             "restart": self.restart,
             "hands": self.motion_ms is not None and now_ms - self.motion_ms <= MOTION_FRESH_MS,
+            "care": self.care.snapshot(now_ms),
+            "services": {**self.services.snapshot(now_ms), "carried_out": self.kind == "simulator"},
         }
