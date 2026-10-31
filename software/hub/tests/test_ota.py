@@ -53,6 +53,7 @@ class Images(unittest.TestCase):
 
 
 class Gateway:
+    build_id = "old"
     version = "0.2.1"
     confirmed = True
     boot_id = 1
@@ -164,6 +165,28 @@ class Flow(unittest.IsolatedAsyncioTestCase):
     async def test_a_gateway_that_never_returns_is_unknown_not_failed_silently(self):
         state = await self.run_update(Link())
         self.assertIn("unknown", state["error"])
+
+    async def test_an_unexpected_failure_reaches_the_page(self):
+        def broken():
+            raise ImportError("no Bluetooth library")
+        updater = Updater()
+        updater.start(self.image(), signed(), Gateway(), broken)
+        await updater.task
+        self.assertEqual(updater.state["stage"], ota.FAILED)
+        self.assertIn("no Bluetooth library", updater.state["error"])
+
+    async def test_reinstalling_a_version_is_proved_by_the_build(self):
+        def rebuilt(gateway):
+            self.came_back("0.2.2")(gateway)
+            gateway.build_id = "new"
+
+        def on_this_version():
+            gateway = Gateway()
+            gateway.version = "0.2.2"
+            return gateway
+
+        self.assertEqual((await self.run_update(Link(), on_this_version(), self.came_back("0.2.2")))["stage"], ota.FAILED)
+        self.assertEqual((await self.run_update(Link(), on_this_version(), rebuilt))["stage"], ota.DONE)
 
     async def test_a_refusal_is_not_retried(self):
         class Rude(Link):

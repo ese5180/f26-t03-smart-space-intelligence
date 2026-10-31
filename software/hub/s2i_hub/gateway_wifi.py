@@ -14,6 +14,7 @@ BAUD = 115200
 PROMPT = "uart:~$"
 QUIET_S = .25
 ANSWER_S = 2
+PROBE_S = .5               # the DK's other port stays silent, and this happens on every visit to Devices
 CHUNK, CHUNK_GAP_S = 24, .02   # the shell's receive ring is 64 bytes
 MIN_PASSWORD, MAX_PASSWORD = 8, 64
 MAX_SSID = 32
@@ -95,13 +96,13 @@ class Shell:
     def __init__(self, link):
         self.link = link
 
-    def run(self, command):
+    def run(self, command, answer_s=ANSWER_S):
         self.link.reset_input_buffer()
         line = (command + "\r\n").encode("ascii")
         for start in range(0, len(line), CHUNK):
             self.link.write(line[start:start + CHUNK])
             time.sleep(CHUNK_GAP_S)
-        data, last, end = b"", time.monotonic(), time.monotonic() + ANSWER_S
+        data, last, end = b"", time.monotonic(), time.monotonic() + answer_s
         while time.monotonic() < end:
             piece = self.link.read(4096)
             if piece:
@@ -116,8 +117,11 @@ class Shell:
 
 def usb_shell(port=None):
     """Find the J-Link serial port that answers with the shell's prompt. The DK has two."""
-    import serial
-    from serial.tools import list_ports
+    try:
+        import serial
+        from serial.tools import list_ports
+    except ImportError as missing:
+        raise WifiError("A part of S²I Hub is missing. Run install.ps1 again") from missing
 
     ports = [port] if port else sorted(p.device for p in list_ports.comports() if p.vid == SEGGER_VID)
     if not ports:
@@ -130,7 +134,7 @@ def usb_shell(port=None):
             busy = True
             continue
         shell = Shell(link)
-        if PROMPT in shell.run(""):
+        if PROMPT in shell.run("", PROBE_S):
             return shell
         shell.close()
     if busy:
@@ -193,15 +197,21 @@ class GatewayWifi:
                 shell.close()
 
     def _read(self, shell):
-        return parse(shell.run("wifi cred list"))
+        answer = shell.run("wifi cred list")
+        if PROMPT not in answer:  # silence is not an empty list
+            raise WifiError("The gateway did not answer. Try again")
+        return parse(answer)
 
     def _write(self, shell, networks):
-        """Put these on the gateway in this order. It never starts unless every one can be put back."""
+        """Put these on the gateway in this order. It never starts unless every one can be put back,
+        and it deletes only networks in this list, because a password it does not hold is lost for good."""
         for network in networks:
             add_command(network)
+        names = {network.ssid for network in networks}
         for _ in range(WRITE_TRIES):
             for network in self._read(shell):
-                shell.run(f"wifi cred delete {quoted(network.ssid)}")
+                if network.ssid in names:
+                    shell.run(f"wifi cred delete {quoted(network.ssid)}")
             for network in networks:
                 shell.run(add_command(network))
             if self._read(shell) == networks:
@@ -247,7 +257,9 @@ class GatewayWifi:
     def forget(self, ssid):
         def work(shell):
             networks = self._read(shell)
-            if ssid in [n.ssid for n in networks] and len(networks) == 1:
+            if ssid not in [n.ssid for n in networks]:
+                raise WifiError(f"The gateway does not hold {ssid}")
+            if len(networks) == 1:
                 raise WifiError("That is the only network it holds. Add another first")
             shell.run(f"wifi cred delete {quoted(ssid)}")
             return self._shown(self._read(shell))

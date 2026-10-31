@@ -104,6 +104,18 @@ class WaveTrialTests(unittest.TestCase):
         result = self.play({ask(0) + 1000, ask(0) + 4000}).result()
         self.assertEqual((result["seen"], result["unasked"]), (1, 0))
 
+    def test_nothing_counts_after_the_last_try(self):
+        drill = WaveTrial(0)
+        drill.wave(ask(TRIES))
+        self.assertEqual((drill.result()["seen"], drill.result()["unasked"]), (0, 0))
+
+    def test_a_trial_cut_short_counts_only_what_was_asked(self):
+        drill = WaveTrial(0)
+        drill.frame([at(1, 1)], HANDS, ask(1) + 100)
+        drill.stop(ask(1) + 200, "asked")
+        self.assertEqual(drill.snapshot()["asked"], 2)
+        self.assertEqual(WaveTrial(0).snapshot()["asked"], 0)
+
     def test_a_try_with_nobody_in_view_is_named(self):
         drill = WaveTrial(0)
         for t in range(0, ask(TRIES), FRAME_MS):

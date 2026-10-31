@@ -91,9 +91,9 @@ const TIMELINE_TEXT = {
   'gesture.wave': (d) => `Wave seen${d.name ? ` in ${d.name}` : ''}`,
   'care.check': () => 'Someone has not moved for a while. Asking if they are OK',
   'care.alert': () => 'Someone may need help. Staff told',
-  'care.cleared': (d) => ({moving: 'They are moving again', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room'}[d.reason] ?? 'No longer a concern'),
+  'care.cleared': (d) => ({moving: 'They are moving again', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off'}[d.reason] ?? 'No longer a concern'),
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
-  'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%` : 'Night path off'),
+  'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
   'service.curtain': (d) => ({open: 'Curtains opening', close: 'Curtains closing', stop: 'Curtains stopped', arrived: 'Curtains stopped moving'}[d.action]),
   'notify.sent': (d) => `Message sent by ${d.channel}`,
   'notify.failed': (d) => `Could not send a message by ${d.channel}`,
@@ -151,6 +151,11 @@ function chooseDefault() {
   selectSource(liveSource()?.id ?? REPLAY_TAB);
 }
 
+function loadDevices() {
+  loadImages();
+  wifiPanel.load();
+}
+
 async function selectSource(id) {
   selected = id;
   stage.clear();
@@ -160,6 +165,7 @@ async function selectSource(id) {
   renderEvents();
   loadRecordings();
   loadHistory();
+  if (page === 'devices') loadDevices();
   await loadTimeline();
 }
 
@@ -338,11 +344,14 @@ function waveWords(drill) {
     if (drill.phase === 'wave') return {line: 'Wave now', note: `${progress} Big, fast waves.`, tone: 'wait'};
     return {line: 'Stand still', note: drill.phase === 'ready' ? 'Face the radar, about 2 metres away. It will chime when it is time to wave.' : progress, tone: 'wait'};
   }
-  if (!drill.hands) return {line: 'No hand movement arrived', note: 'The radar\'s radio board may need newer software, or nobody was in view.', tone: 'bad'};
-  const asked = drill.seen === drill.tries ? `All ${drill.tries} waves seen` : `${drill.seen} of ${drill.tries} waves seen`;
+  if (!drill.asked) return {line: 'Stopped', note: 'Nothing was tried.', tone: 'wait'};
+  if (drill.away === drill.asked) return {line: 'Nobody was in view', note: 'Stand facing the radar, about 2 metres away, and try again.', tone: 'warn'};
+  if (!drill.hands) return {line: 'No hand movement arrived', note: 'The radar\'s radio board may need newer software.', tone: 'bad'};
+  const waves = drill.asked === 1 ? 'wave' : 'waves';
+  const asked = drill.seen === drill.asked ? `All ${drill.asked} ${waves} seen` : `${drill.seen} of ${drill.asked} ${waves} seen`;
   const stray = drill.unasked ? `It also saw ${drill.unasked} when you had not been asked.` : 'It saw none when you had not been asked.';
   const away = drill.away ? ` Nobody was in view for ${drill.away} of the tries.` : '';
-  return {line: asked, note: `${stray}${away}`, tone: drill.seen / drill.tries >= PASSING_WAVES && !drill.unasked ? 'good' : 'warn'};
+  return {line: asked, note: `${stray}${away}`, tone: drill.seen / drill.asked >= PASSING_WAVES && !drill.unasked ? 'good' : 'warn'};
 }
 
 function drillWords(drill) {
@@ -822,7 +831,7 @@ function renderUpdatePanel() {
 
 async function startUpdate() {
   const response = await fetch('/api/updates/start', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({gateway: selected, image: $('update-image').value})});
+    body: JSON.stringify({gateway: selected, image: $('update-image').value, allow_older: $('update-older').checked})});
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     $('update-note').textContent = body?.detail ?? 'The update could not start.';
@@ -940,10 +949,7 @@ function setPage(next) {
   if (page === 'areas') openEditor();
   if (page === 'room') roomPage.open();
   if (page === 'settings') settingsPage.open();
-  if (page === 'devices') {
-    loadImages();
-    wifiPanel.load();
-  }
+  if (page === 'devices') loadDevices();
   if (page === 'history') loadRecordings();
   render();
   renderEvents();

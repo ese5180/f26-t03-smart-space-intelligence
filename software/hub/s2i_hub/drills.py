@@ -100,6 +100,8 @@ class WaveTrial:
 
     def wave(self, t_ms):
         kind, number = self.phase(t_ms)
+        if number >= TRIES:
+            return
         since = (t_ms - self.started_ms - READY_MS) % PERIOD_MS
         if kind == "wave" or (kind == "still" and since < WAVE_MS + LATE_MS):
             if number not in self.scored:
@@ -119,7 +121,7 @@ class WaveTrial:
 
     def snapshot(self):
         kind, number = self.reached
-        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": kind, "try": min(number + 1, TRIES), "tries": TRIES,
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": kind, "try": min(number + 1, TRIES), "tries": TRIES, "asked": self._asked(),
                 "seen": len(self.scored), "unasked": len(self.unasked_ms), "away": self._asked() - len(self.someone), "hands": self.hands}
 
     def result(self):

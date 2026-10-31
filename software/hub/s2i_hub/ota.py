@@ -20,7 +20,7 @@ MAX_IMAGE = 0xD0000 - 0x9F0
 IMAGE_GLOB = "*/zephyr.signed.bin"
 ATTEMPTS = 4
 RETRY_S = 3
-RETURN_S = 240           # the swap takes about 90 s; longer than this and the outcome is unknown
+RETURN_S = 360           # swap 90 s, watchdog on a hung image 180 s, swap back 90 s; past that the outcome is unknown
 POLL_S = 1
 PRACTICE_BYTES = 810_000
 SIM_CHUNK = 60_000
@@ -219,6 +219,12 @@ class Updater:
         await link.restart()
 
     async def _run(self, image, data, gateway, link_factory, allow_older):
+        try:
+            await self._update(image, data, gateway, link_factory, allow_older)
+        except Exception as error:  # Whatever it was, the page must not wait for ever.
+            self._set(FAILED, error=str(error) or type(error).__name__)
+
+    async def _update(self, image, data, gateway, link_factory, allow_older):
         error = None
         for attempt in range(ATTEMPTS):
             link = link_factory()
@@ -242,12 +248,13 @@ class Updater:
 
     async def _await_return(self, image, gateway):
         self._set(RESTARTING)
-        boot = gateway.boot_id
+        boot, build = gateway.boot_id, gateway.build_id
+        reinstall = self.state["before"] == image["version"]  # only the build can tell these apart
         for _ in range(int(RETURN_S / POLL_S)):
             await asyncio.sleep(POLL_S)
             if gateway.boot_id == boot or gateway.version is None:
                 continue
-            if gateway.version != image["version"]:
+            if gateway.version != image["version"] or (reinstall and gateway.build_id == build):
                 self._set(FAILED, error=f"The gateway went back to {gateway.version}.")
                 return
             if gateway.confirmed:

@@ -10,13 +10,14 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import notify
 from s2i_hub.api import create_app
-from s2i_hub.care import ALERT, CHECK, CareWatch
+from s2i_hub.care import ALERT, CHECK, CareWatch, Watch
 from s2i_hub.hub import Config, Hub
 from s2i_hub.insights import Insights
 from s2i_hub.services import RoomServices, in_hours
@@ -330,6 +331,8 @@ class RecordKeeping(unittest.TestCase):
 
     def test_recordings_past_the_limit_are_deleted(self):
         self.hub.settings.update({"privacy": {"keep_days": 7}})
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError):
+            self.assertEqual(self.hub.tidy_records(), [])
         self.assertEqual(self.hub.tidy_records(), ["old.jsonl"])
         self.assertFalse(self.old.exists())
         self.assertTrue(self.new.exists())
@@ -408,6 +411,13 @@ class HubServices(unittest.TestCase):
         for change in ({"care": {"check_s": 0}}, {"care": {"check_s": 90, "alert_s": 30}}, {"night_path": {"from": "25:00"}},
                        {"night_path": {"brightness": 400}}, {"notify": {"ntfy_url": "ftp://x"}}):
             self.assertEqual(self.client.put("/api/settings", json=change).status_code, 422, change)
+
+    def test_turning_care_off_ends_a_concern(self):
+        care = self.hub.states["sim"].care
+        care.watches[1] = Watch(0, 0, 0)
+        care.watches[1].stage = "check"
+        self.client.put("/api/settings", json={"care": {"enabled": False}})
+        self.assertIsNone(care.snapshot(1000))
 
     def test_a_snapshot_reports_care_and_services(self):
         gateway = self.client.get("/api/state").json()["gateways"][0]

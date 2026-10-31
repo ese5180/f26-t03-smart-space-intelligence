@@ -109,6 +109,35 @@ class Choosing(unittest.TestCase):
     def test_the_password_stays_out_of_a_traceback(self):
         self.assertNotIn("12345678", repr(HOME))
 
+    def test_silence_is_not_an_empty_list(self):
+        class Silent(PracticeShell):
+            def run(self, command):
+                return "" if command == "wifi cred list" else PracticeShell.run(self, command)
+
+        shell = Silent([HOME])
+        with self.assertRaises(WifiError):
+            GatewayWifi(lambda: shell).add("Phone", "hotspot-pass")
+        self.assertEqual(shell.networks, [HOME])
+
+    def test_a_network_it_never_read_is_never_deleted(self):
+        class Forgets(PracticeShell):
+            def run(self, command):
+                answer = PracticeShell.run(self, command)
+                return "uart:~$" if command == "wifi cred list" and self.commands.count(command) == 1 else answer
+
+        shell = Forgets([HOME])
+        with self.assertRaises(WifiError):
+            GatewayWifi(lambda: shell).add("Phone", "hotspot-pass")
+        self.assertIn(HOME, shell.networks)
+        self.assertFalse([c for c in shell.commands if "delete" in c and "Home-Base" in c])
+
+    def test_forgetting_a_name_it_does_not_hold_sends_nothing(self):
+        hub, shell = wifi(HOME, Network("Phone", "WPA2-PSK", "hotspot-pass"))
+        for name in ("Nobody", "x\r\nkernel reboot", "咖啡"):
+            with self.assertRaises(WifiError):
+                hub.forget(name)
+        self.assertFalse([c for c in shell.commands if "delete" in c])
+
     def test_a_write_that_does_not_stick_is_tried_again_then_reported(self):
         class Forgetful(PracticeShell):
             def run(self, command):

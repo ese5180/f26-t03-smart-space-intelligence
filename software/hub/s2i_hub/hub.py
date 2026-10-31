@@ -230,6 +230,8 @@ class Hub:
         values = self.settings.update(change)
         for state in self.states.values():
             state.configure_care()
+            if not values["care"]["enabled"]:
+                self._notes(state, state.care.acknowledge("off"), self._clock(state, wall_ms()))
         return values
 
     def acknowledge_care(self, gateway_id):
@@ -337,10 +339,15 @@ class Hub:
             return []
         oldest = time.time() - keep_days * DAY_S
         writing = {Path(stream.name) for stream in self.recorder.files.values()}
-        old = [path for path in self.recorder.directory.glob("*.jsonl") if path not in writing and path.stat().st_mtime < oldest]
-        for path in old:
-            path.unlink()
-        return [path.name for path in old]
+        gone = []
+        for path in self.recorder.directory.glob("*.jsonl"):
+            try:
+                if path not in writing and path.stat().st_mtime < oldest:
+                    path.unlink()
+                    gone.append(path.name)
+            except OSError:
+                pass  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
+        return gone
 
     def self_check(self):
         """Everything a demonstration depends on, in words someone can act on."""

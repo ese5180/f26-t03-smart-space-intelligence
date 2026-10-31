@@ -330,6 +330,8 @@ def create_app(hub):
             networks = await asyncio.to_thread(work, wifi)
         except gateway_wifi.WifiError as error:
             raise HTTPException(409, str(error))
+        except OSError as error:
+            raise HTTPException(409, "Lost the gateway's USB connection. Check the cable and try again") from error
         if networks is None:
             return {"plugged_in": False, "networks": []}
         if kind:
