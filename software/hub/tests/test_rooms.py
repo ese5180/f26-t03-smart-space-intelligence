@@ -12,11 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.api import create_app
 from s2i_hub.hub import Config, Hub
-from s2i_hub.rooms import Rooms
+from s2i_hub.rooms import DEFAULT_RADAR, Rooms
+from s2i_hub.state import placed
 from s2i_hub.sources.fake_gateway import FakeGateway
 
 ZONE = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 2, "x1": 1, "y1": 4}
 LAYOUT = "/api/rooms/default/layout"
+SHAPE = "/api/rooms/default/shape"
+L_ROOM = [[0, 0], [5, 0], [5, 3], [3, 3], [3, 5], [0, 5]]
 
 
 class RoomFiles(unittest.TestCase):
@@ -73,6 +76,18 @@ class RoomFiles(unittest.TestCase):
         self.assertEqual([(v["version"], v["in_use"]) for v in listed], [(1, True), (2, False)])
 
 
+class RadarPlacement(unittest.TestCase):
+    def test_a_radar_at_the_origin_changes_nothing(self):
+        target = {"id": 1, "x_mm": 500, "y_mm": 2000, "vx_mm_s": 100, "vy_mm_s": -100}
+        self.assertEqual(placed(target, DEFAULT_RADAR), target)
+
+    def test_a_moved_and_turned_radar_puts_tracks_in_the_room(self):
+        radar = {**DEFAULT_RADAR, "x": 3, "y": 1, "heading": 90}
+        got = placed({"id": 1, "x_mm": 0, "y_mm": 2000, "vx_mm_s": 0, "vy_mm_s": 1000}, radar)
+        self.assertEqual((got["x_mm"], got["y_mm"]), (1000, 1000))
+        self.assertEqual((got["vx_mm_s"], got["vy_mm_s"]), (-1000, 0))
+
+
 class Api(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -124,6 +139,25 @@ class Api(unittest.TestCase):
     def test_bad_layouts_are_refused(self):
         for zones in ([{**ZONE, "x1": -.95}], [ZONE, ZONE], [{**ZONE, "kind": "kitchen"}], [{**ZONE, "id": "../x"}]):
             self.assertEqual(self.client.put(LAYOUT, json={"zones": zones}).status_code, 422)
+
+    def test_a_designed_room_is_kept_and_can_be_undone(self):
+        shape = {"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "x": 1, "heading": 90}, "items": [{"type": "bed", "x": 1, "y": 1, "turn": 0}],
+                 "openings": [{"type": "door", "wall": 1, "at": .5, "width": .9}]}
+        self.assertIsNone(self.client.get(SHAPE).json()["shape"])
+        self.assertEqual(self.client.put(SHAPE, json=shape).status_code, 200)
+        self.assertEqual(self.client.get(SHAPE).json()["shape"]["items"][0]["type"], "bed")
+        self.assertEqual(Rooms(Path(self.folder.name, "rooms")).radar()["heading"], 90)
+        self.assertEqual(self.hub.states["sim"].radar_pose["heading"], 90)
+        self.assertIsNone(self.client.delete(SHAPE).json()["shape"])
+        self.assertEqual(self.hub.states["sim"].radar_pose, DEFAULT_RADAR)
+
+    def test_impossible_rooms_are_refused(self):
+        radar = DEFAULT_RADAR
+        bowtie = [[0, 0], [4, 4], [4, 0], [0, 4]]
+        for outline in (bowtie, [[0, 0], [.1, 0], [0, .1]], [[0, 0], [90, 0], [0, 90]], [[0, 0], [1, 0]]):
+            self.assertEqual(self.client.put(SHAPE, json={"outline": outline, "radar": radar}).status_code, 422, outline)
+        lost = {"outline": L_ROOM, "radar": radar, "openings": [{"type": "door", "wall": 9, "at": 0, "width": 1}]}
+        self.assertEqual(self.client.put(SHAPE, json=lost).status_code, 422)
 
     def test_unknown_room_is_refused(self):
         self.assertEqual(self.client.get("/api/rooms/other/layout").status_code, 404)

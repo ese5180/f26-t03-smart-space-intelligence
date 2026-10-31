@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .rooms import ROOM_ID, TEMPLATE, ZONE_KINDS
+from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, tangled
 from .settings import merged
 
 WEB = Path(__file__).resolve().parents[1] / "web"
@@ -18,6 +18,9 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost")
 MAX_ZONES = 20
 MIN_ZONE_M = .2
 ROOM_M = 12              # farther than the radar's reach in any direction
+MAX_CORNERS = 40
+MAX_ITEMS = 80
+MIN_FLOOR_M2 = 1
 
 
 class ReplayRequest(BaseModel):
@@ -48,6 +51,48 @@ class Layout(BaseModel):
     def unique_ids(self):
         if len({zone.id for zone in self.zones}) != len(self.zones):
             raise ValueError("Zone ids must be unique")
+        return self
+
+
+class RadarPlace(BaseModel):
+    x: float = Field(ge=-ROOM_M, le=ROOM_M)
+    y: float = Field(ge=-ROOM_M, le=ROOM_M)
+    heading: float = Field(ge=-360, le=360)
+    range: float = Field(gt=0, le=20)
+    fov: float = Field(gt=0, le=180)
+    height: float = Field(ge=0, le=4)
+
+
+class RoomItem(BaseModel):
+    type: Literal[ITEM_TYPES]
+    x: float = Field(ge=-ROOM_M, le=ROOM_M)
+    y: float = Field(ge=-ROOM_M, le=ROOM_M)
+    turn: float = Field(default=0, ge=-360, le=360)
+
+
+class Opening(BaseModel):
+    type: Literal[OPENING_TYPES]
+    wall: int = Field(ge=0)
+    at: float = Field(ge=0)
+    width: float = Field(gt=.2, le=6)
+
+
+class RoomShape(BaseModel):
+    outline: list[tuple[float, float]] = Field(min_length=3, max_length=MAX_CORNERS)
+    radar: RadarPlace
+    items: list[RoomItem] = Field(default=[], max_length=MAX_ITEMS)
+    openings: list[Opening] = Field(default=[], max_length=MAX_ITEMS)
+
+    @model_validator(mode="after")
+    def is_a_room(self):
+        if any(abs(value) > ROOM_M for point in self.outline for value in point):
+            raise ValueError(f"A room must fit within {ROOM_M} m of the radar")
+        if floor_area(self.outline) < MIN_FLOOR_M2:
+            raise ValueError(f"A room needs at least {MIN_FLOOR_M2} square metre of floor")
+        if tangled(self.outline):
+            raise ValueError("Two walls cross. Move a corner so they do not")
+        if any(opening.wall >= len(self.outline) for opening in self.openings):
+            raise ValueError("A door or window is on a wall that no longer exists")
         return self
 
 
@@ -178,6 +223,21 @@ def create_app(hub):
     async def put_layout(room: str, layout: Layout):
         known_room(room)
         return hub.save_layout([zone.model_dump() for zone in layout.zones])
+
+    @app.get("/api/rooms/{room}/shape")
+    async def get_shape(room: str):
+        known_room(room)
+        return {"shape": hub.rooms.shape}
+
+    @app.put("/api/rooms/{room}/shape")
+    async def put_shape(room: str, shape: RoomShape):
+        known_room(room)
+        return {"shape": hub.save_shape(shape.model_dump())}
+
+    @app.delete("/api/rooms/{room}/shape")
+    async def delete_shape(room: str):
+        known_room(room)
+        return {"shape": hub.save_shape(None)}
 
     @app.get("/api/rooms/{room}/versions")
     async def layout_versions(room: str):

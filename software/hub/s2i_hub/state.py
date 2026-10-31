@@ -10,6 +10,7 @@ from . import protocol
 from .care import CareWatch
 from .gestures import WaveDetector
 from .health import LinkHealth
+from .rooms import DEFAULT_RADAR
 from .services import RoomServices
 from .settings import DEFAULTS
 from .zones import ZoneEngine
@@ -20,6 +21,16 @@ INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 REST_KINDS = ("bed", "seat")
+
+
+def placed(target, radar):
+    """A track in room coordinates, given where the radar stands. Records keep the radar's own numbers."""
+    turn = math.radians(radar["heading"])
+    across, along = math.cos(turn), math.sin(turn)
+    x, y = target.get("x_mm", 0), target.get("y_mm", 0)
+    vx, vy = target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)
+    return {**target, "x_mm": round(x * across - y * along + radar["x"] * 1000), "y_mm": round(x * along + y * across + radar["y"] * 1000),
+            "vx_mm_s": round(vx * across - vy * along), "vy_mm_s": round(vx * along + vy * across)}
 HALF_SEQ = 0x80000000
 
 
@@ -48,8 +59,9 @@ class Node:
 
 
 class GatewayState:
-    def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS):
+    def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR):
         self.id = gateway_id
+        self.radar_pose = radar
         self.kind = kind          # gateway, simulator or replay
         self.address = address
         self.connected = False
@@ -194,10 +206,11 @@ class GatewayState:
         return zone is not None and zone["kind"] in REST_KINDS
 
     def _observe(self, p, now_ms):
-        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": p["targets"]}
-        notes = self.zones.frame(p["targets"], now_ms) + self._wave(p, now_ms)
+        targets = [placed(target, self.radar_pose) for target in p["targets"]]
+        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
+        notes = self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
         if self.settings["care"]["enabled"]:
-            notes += self.care.frame(p["targets"], p.get("motion"), self._resting, now_ms)
+            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms)
         return notes
 
     def _targets(self, p, now_ms):

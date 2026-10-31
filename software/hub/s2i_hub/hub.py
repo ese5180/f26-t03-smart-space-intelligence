@@ -157,6 +157,14 @@ class Hub:
         before = self.rooms.current()["zones"]
         return self._apply_layout(before, self.rooms.use(version), "room.restored")
 
+    def save_shape(self, shape):
+        saved = self.rooms.save_shape(shape)
+        for state in self.states.values():
+            state.radar_pose = self.rooms.radar()
+            self._notes(state, [("room.shape", {"custom": saved is not None})], self._clock(state, wall_ms()))
+        self._publish({"type": "shape"})
+        return saved
+
     def update_settings(self, change):
         values = self.settings.update(change)
         for state in self.states.values():
@@ -218,7 +226,7 @@ class Hub:
         path = self.recordings()[name]
         self.stop_replay()
         self.timeline.clear("replay")
-        self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings)
+        self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings, self.rooms.radar())
         self.replay_name = name
         self.replay_task = asyncio.create_task(ReplaySource(path, speed, self).run())
 
@@ -247,7 +255,7 @@ class Hub:
 
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""
-        self.states[gateway_id] = GatewayState(gateway_id, kind, address, self.rooms.current()["zones"], self.settings)
+        self.states[gateway_id] = GatewayState(gateway_id, kind, address, self.rooms.current()["zones"], self.settings, self.rooms.radar())
         self.tasks.append(asyncio.create_task(GatewaySource(gateway_id, host, port, self).run()))
 
     async def stop(self):

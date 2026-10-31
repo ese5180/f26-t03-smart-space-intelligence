@@ -17,12 +17,38 @@ TEMPLATE = [
 ]
 
 
+ITEM_TYPES = ("bed", "nightstand", "desk", "chair", "armchair", "sofa", "wardrobe", "table", "tv", "plant", "lamp", "rug",
+              "bath", "shower", "toilet", "sink")
+OPENING_TYPES = ("door", "window")
+DEFAULT_RADAR = {"x": 0.0, "y": 0.0, "heading": 0.0, "range": 6.2, "fov": 140.0, "height": 1.2}
+
+
+def crossing(a, b, c, d):
+    """True if segment ab properly crosses segment cd."""
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def tangled(outline):
+    """True if any two walls cross, which no real room does."""
+    walls = list(zip(outline, outline[1:] + outline[:1]))
+    return any(crossing(*walls[i], *walls[j]) for i in range(len(walls)) for j in range(i + 2, len(walls))
+               if not (i == 0 and j == len(walls) - 1))
+
+
+def floor_area(outline):
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(outline, outline[1:] + outline[:1]))) / 2
+
+
 class Rooms:
     def __init__(self, directory: Path):
         self.directory = directory / ROOM_ID
         self.directory.mkdir(parents=True, exist_ok=True)
         self.pointer = self.directory / "current.txt"
         self.layout = self._in_use()
+        self.shape_path = self.directory / "shape.json"
+        self.shape = self._read(self.shape_path) if self.shape_path.is_file() else None
 
     def _paths(self):
         return sorted(self.directory.glob("v*.json"))
@@ -47,6 +73,18 @@ class Rooms:
 
     def current(self):
         return self.layout
+
+    def radar(self):
+        """Where the radar stands in the room. The sample room has it at the origin, looking along y."""
+        return self.shape["radar"] if self.shape else DEFAULT_RADAR
+
+    def save_shape(self, shape):
+        self.shape = shape
+        if shape is None:
+            self.shape_path.unlink(missing_ok=True)
+        else:
+            self.shape_path.write_text(json.dumps(shape, indent=1), encoding="utf-8")
+        return shape
 
     def versions(self):
         return [{"version": layout["version"], "saved_ms": layout["saved_ms"], "zones": len(layout["zones"]),
