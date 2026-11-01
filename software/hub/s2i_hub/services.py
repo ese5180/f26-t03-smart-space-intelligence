@@ -37,7 +37,7 @@ class RoomServices:
         curtain = self.curtain
         if curtain["target"] is None:
             return curtain["position"]
-        travelled = (t_ms - curtain["moved_ms"]) / CURTAIN_TRAVEL_MS
+        travelled = max(0, t_ms - curtain["moved_ms"]) / CURTAIN_TRAVEL_MS
         step = curtain["target"] - curtain["from"]
         done = abs(step) <= travelled
         return curtain["target"] if done else curtain["from"] + travelled * (1 if step > 0 else -1)

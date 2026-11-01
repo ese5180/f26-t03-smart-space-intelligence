@@ -16,7 +16,7 @@ from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
 from .settings import DEFAULTS
-from .zones import ZoneEngine, contains
+from .zones import UNKNOWN, ZoneEngine, contains
 
 STALE_MS = 5000          # SRS-03: no report for 5 s
 WALL_MARGIN_M = .3       # tracks wander a little past a wall someone is standing at
@@ -157,6 +157,12 @@ class GatewayState:
         self.build_id = None
         self.info_silent = False
 
+    def new_layout(self, zones, now_ms):
+        """Areas start over, so what the rules were following in the old ones ends with them."""
+        notes = self.zones.no_data(now_ms)
+        self.zones.set_zones(zones)
+        return self._serve(notes, now_ms)
+
     def wants_info(self):
         """Ask once per connection; ask again only while an image that answers is unconfirmed."""
         return self.version is not None and self.confirmed is False
@@ -174,7 +180,7 @@ class GatewayState:
             self.error = detail
             notes += self._unobserved(now_ms)
         self.connected = connected
-        return notes
+        return self._serve(notes, now_ms)
 
     def packet(self, p, now_ms):
         return self._serve(self._packet(p, now_ms) + self._review(now_ms), now_ms)
@@ -191,12 +197,13 @@ class GatewayState:
         when = datetime.fromtimestamp(now_ms / 1000)
         return when.hour * 60 + when.minute
 
+    def _lapsed(self, now_ms):
+        """Frames stopped. A tick usually sees it first, but a frame can arrive before one does, as when a computer wakes."""
+        return self._unobserved(now_ms) if self.watching_since_ms is not None and not self._frame_is_fresh(now_ms) else []
+
     def _review(self, now_ms):
-        notes = []
-        if self.zones.watching and not self._frame_is_fresh(now_ms):
-            notes += self._unobserved(now_ms)
-        return notes + self.link_health.review(now_ms, connected=self.connected, link=self.radar.link,
-                                               stale=self.radar.stale, last_packet_ms=self.last_packet_ms)
+        return self._lapsed(now_ms) + self.link_health.review(now_ms, connected=self.connected, link=self.radar.link,
+                                                              stale=self.radar.stale, last_packet_ms=self.last_packet_ms)
 
     def _packet(self, p, now_ms):
         if "invalid" in p:
@@ -257,7 +264,7 @@ class GatewayState:
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
 
     def _frame_is_fresh(self, now_ms):
-        return self.frame is not None and now_ms - self.frame["t_ms"] <= FRAME_EXPIRY_MS
+        return self.frame is not None and abs(now_ms - self.frame["t_ms"]) <= FRAME_EXPIRY_MS  # abs: the clock can be put back
 
     def _in_the_room(self, targets):
         """Those within the walls, for a room someone has drawn."""
@@ -298,7 +305,7 @@ class GatewayState:
         return notes
 
     def _targets(self, p, now_ms):
-        notes = []
+        notes = self._lapsed(now_ms)
         self.source = p["source"]
         self.radar.last_report_ms = now_ms
         self.frame_times.append(now_ms)
@@ -339,7 +346,7 @@ class GatewayState:
             return []
         record["frame_ms"] = now_ms
         record["version_after"] = self.version
-        record["updated"] = record["version_before"] != self.version
+        record["updated"] = self.version is not None and record["version_before"] != self.version
         return [("gateway.updated" if record["updated"] else "gateway.restart_done", dict(record))]
 
     def _node_status(self, p, now_ms):
@@ -408,6 +415,11 @@ class GatewayState:
             self.frame_times.popleft()
         return round(len(self.frame_times) * 1000 / FPS_WINDOW_MS, 1)
 
+    def _zones_now(self, now_ms):
+        """A page can ask between ticks, or as a computer wakes, before the zones have heard that frames stopped."""
+        zones = self.zones.snapshot()
+        return zones if self._frame_is_fresh(now_ms) else [{**zone, "state": UNKNOWN, "tracks": []} for zone in zones]
+
     def snapshot(self, now_ms):
         version_state = ("reported" if self.version else
                          "unreported" if self.info_silent or self.kind == "replay" else "waiting")
@@ -425,7 +437,7 @@ class GatewayState:
             "light": {**self.light.snapshot(self.connected), "last_ack": self.light_ack},
             "link": self.link_health.summary(now_ms),
             "alerts": self.link_health.active() if self.connected or self.kind != "replay" else [],
-            "zones": self.zones.snapshot(),
+            "zones": self._zones_now(now_ms),
             "restart": self.restart,
             "hands": self.motion_ms is not None and now_ms - self.motion_ms <= MOTION_FRESH_MS,
             "care": self.care.snapshot(now_ms),

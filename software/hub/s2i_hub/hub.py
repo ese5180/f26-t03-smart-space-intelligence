@@ -87,11 +87,12 @@ class Hub:
             self.recorder.write(gateway_id, {**packet, "received_unix_ms": now})
         accepted = state.packets
         self._notes(state, state.packet(packet, now), now)
-        if state.kind == "gateway" and packet.get("kind") == protocol.TARGETS and state.frame:
+        new_frame = packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame
+        if new_frame and state.kind == "gateway":
             self.insights.frame(state.frame["targets"], now)
-        if packet.get("kind") == protocol.TARGETS and state.frame and gateway_id == self.drill_gateway:
+        if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, packet, now)
-        if packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame:
+        if new_frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
                            **state.frame, "bursts": state.waves.building})
 
@@ -413,8 +414,7 @@ class Hub:
         if zones != before:
             now = wall_ms()
             for state in self.states.values():
-                state.zones.set_zones(zones)
-                self._notes(state, [(kind, {"version": layout["version"], "zones": len(zones)})], now)
+                self._notes(state, [*state.new_layout(zones, now), (kind, {"version": layout["version"], "zones": len(zones)})], now)
             self._publish({"type": "layout", "version": layout["version"]})
         return layout
 

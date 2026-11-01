@@ -254,10 +254,9 @@ class RestingTests(unittest.TestCase):
 
     def test_it_does_not_last_for_ever(self):
         state = self.state(self.BED)
-        start = self.frames(state, True, 5)
-        self.frames(state, False, 10, start)
-        state.packet({**targets(seq=9999, frame=9999), "targets": []}, start + RESTING_MS + 20_000)
-        self.assertEqual(state.occupancy(start + RESTING_MS + 20_100)["state"], "vacant")
+        end = self.frames(state, False, 11 * 60, self.frames(state, True, 5))
+        state.rested_ms -= RESTING_MS
+        self.assertEqual(state.occupancy(end - 100)["state"], "vacant")
 
     def test_no_frames_is_still_not_sure(self):
         state = self.state(self.BED)

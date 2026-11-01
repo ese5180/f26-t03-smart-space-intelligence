@@ -31,9 +31,10 @@ def in_room(outline, x, y, margin=0):
     for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1]):
         if (ay > y) != (by > y) and x < (bx - ax) * (y - ay) / (by - ay) + ax:
             inside = not inside
-        span = (bx - ax) ** 2 + (by - ay) ** 2
-        along = max(0, min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / span)) if span else 0
-        near = near or (x - ax - along * (bx - ax)) ** 2 + (y - ay - along * (by - ay)) ** 2 <= margin ** 2
+        across, up = bx - ax, by - ay
+        span = across * across + up * up
+        along = max(0, min(1, ((x - ax) * across + (y - ay) * up) / span)) if span else 0
+        near = near or math.hypot(x - ax - along * across, y - ay - along * up) <= margin
     return inside or near
 
 
@@ -59,28 +60,54 @@ def floor_area(outline):
     return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(outline, outline[1:] + outline[:1]))) / 2
 
 
+def _stored(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+
+
+def _numbers(row, keys):
+    return isinstance(row, dict) and all(type(row.get(key)) in (int, float) and abs(row[key]) < 2 ** 53 for key in keys)
+
+
+def _good_layout(layout, path):
+    return (isinstance(layout, dict) and type(layout.get("version")) is int and path.name == f"v{layout['version']:04d}.json"
+            and isinstance(layout.get("zones"), list)
+            and all(_numbers(zone, ("x0", "y0", "x1", "y1")) and all(isinstance(zone.get(key), str) for key in ("id", "name", "kind")) for zone in layout["zones"]))
+
+
+def _good_shape(shape):
+    return (isinstance(shape, dict) and _numbers(shape.get("radar"), DEFAULT_RADAR) and isinstance(shape.get("outline"), list)
+            and all(isinstance(corner, list) and len(corner) == 2 and _numbers(dict(enumerate(corner)), (0, 1)) for corner in shape["outline"]))
+
+
 class Rooms:
+    """A file a power loss cut short is passed over, so the Hub still starts, on the last good layout."""
+
     def __init__(self, directory: Path):
         self.directory = directory / ROOM_ID
         self.directory.mkdir(parents=True, exist_ok=True)
         self.pointer = self.directory / "current.txt"
         self.layout = self._in_use()
         self.shape_path = self.directory / "shape.json"
-        self.shape = self._read(self.shape_path) if self.shape_path.is_file() else None
+        shape = _stored(self.shape_path) if self.shape_path.is_file() else None
+        self.shape = shape if _good_shape(shape) else None
 
     def _paths(self):
-        return sorted(self.directory.glob("v*.json"))
+        return [path for path in sorted(self.directory.glob("v*.json")) if self._read(path)]
 
     @staticmethod
     def _read(path):
-        return json.loads(path.read_text(encoding="utf-8"))
+        layout = _stored(path)
+        return layout if _good_layout(layout, path) else None
 
     def _in_use(self):
         paths = self._paths()
         if not paths:
             return {"room": ROOM_ID, "version": 0, "saved_ms": None, "zones": TEMPLATE}
-        pointed = self.pointer.read_text(encoding="utf-8").strip() if self.pointer.is_file() else ""
-        return (self.get(int(pointed)) if pointed.isdigit() else None) or self._read(paths[-1])
+        pointed = self.pointer.read_text(encoding="utf-8", errors="replace").strip() if self.pointer.is_file() else ""
+        return (self.get(int(pointed)) if pointed.isdecimal() else None) or self._read(paths[-1])
 
     def _distinct(self):
         """Earliest first. Older Hubs wrote a copy each time they went back, so copies can exist."""

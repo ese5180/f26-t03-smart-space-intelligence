@@ -41,6 +41,7 @@ class Routines:
         self.up_counted = False
         self.seen_up = False     # someone was up and about this morning
         self.morning_done = False
+        self.ticked_ms = None
         self.night_open = False
         self.night = self._new_night()
         self.away_since_ms = None
@@ -78,14 +79,11 @@ class Routines:
         self.visit = None
         self.up_ms = None
         self.bed_ms = None
-        return [note for what in list(self.open) for note in self._clear(what, "unknown")]
+        return [note for what in list(self.open) if what != "dnd" for note in self._clear(what, "unknown")]  # that is the guest's own switch
 
     def _is_night(self, minute):
         path = self.settings["night_path"]
         return in_hours(minute, clock_minutes(path["from"]), clock_minutes(path["to"]))
-
-    def _is_morning(self, minute):
-        return MORNING_FROM <= minute < clock_minutes(self.settings["routines"]["morning_by"])
 
     def _back_in_bed(self, t_ms):
         if self.up_ms is not None and self.up_counted:
@@ -118,7 +116,7 @@ class Routines:
                 self.visit["left_ms"] = t_ms
         notes = []
         if (place != "bed" and arriving) or (place == "bed" and not arriving and not detail.get("lost")):
-            if self._is_morning(minute):
+            if minute >= MORNING_FROM:
                 self.seen_up = True
                 notes += self._clear("morning")
         if place == "bed":
@@ -143,10 +141,10 @@ class Routines:
                 notes += self._raise("bathroom", t_ms, name=visit["name"], minutes=round((t_ms - visit["since_ms"]) / 60_000 * self.shorten))
         return notes
 
-    def _night(self, t_ms, minute):
+    def _night(self, t_ms, minute, occupancy):
         notes = []
         if self.up_ms is not None:
-            if not self._is_night(minute):
+            if not self._is_night(minute) or not self._on("night_on"):
                 self.up_ms = None
                 notes += self._clear("night")
             else:
@@ -157,8 +155,8 @@ class Routines:
                 if "night" not in self.open and t_ms - self.up_ms >= self._wait_ms("night_s"):
                     notes += self._raise("night", t_ms, minutes=round((t_ms - self.up_ms) / 60_000 * self.shorten))
         if self._is_night(minute):
-            self.night_open = True
-        elif self.night_open and minute >= clock_minutes(self.settings["night_path"]["to"]) + SUMMARY_AFTER_MIN:
+            self.night_open = self.night_open or occupancy["state"] != "unknown"  # a night nobody watched has nothing to sum up
+        elif self.night_open and (minute - clock_minutes(self.settings["night_path"]["to"])) % 1440 >= SUMMARY_AFTER_MIN:
             self.night_open = False
             night, self.night = self.night, self._new_night()
             if self._on("night_on") or self._on("bathroom_on"):
@@ -167,13 +165,16 @@ class Routines:
 
     def _morning(self, t_ms, minute, occupancy):
         by = clock_minutes(self.settings["routines"]["morning_by"])
-        if minute < MORNING_FROM:
+        slept = self.ticked_ms is not None and self.ticked_ms < t_ms - minute * 60_000  # a computer can sleep through the small hours
+        self.ticked_ms = t_ms
+        notes = []
+        if minute < MORNING_FROM or slept:
             self.seen_up = self.morning_done = False
-            return []
-        if minute < by or self.morning_done or not self._on("morning_on"):
-            return []
+            notes = self._clear("morning", "a new day")
+        if minute < max(MORNING_FROM, by) or self.morning_done or not self._on("morning_on"):
+            return notes
         self.morning_done = True
-        return self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] != "vacant" else []
+        return notes + self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] == "occupied" else notes
 
     def _service(self):
         """Noticed here rather than where the button is pressed, like every other change of the settings."""
@@ -218,7 +219,7 @@ class Routines:
             return []
         state, since_ms = occupancy["state"], occupancy["since_ms"]
         if self.away_since_ms is not None and state == "occupied":
-            away_s = round((t_ms - self.away_since_ms) / 1000)
+            away_s = max(0, round((t_ms - self.away_since_ms) / 1000))  # the clock can be put back while they are out
             self.away_s += away_s
             self.away_since_ms = None
             return [("routine.back", {"away_s": away_s})]
@@ -251,7 +252,7 @@ class Routines:
     def tick(self, t_ms, minute, occupancy, reporting=True):
         """occupancy is the state's own: occupied, vacant or unknown, and since when. reporting is False once frames have
         stopped coming: an unknown room can also be one the radar is watching but has not yet had long enough to call."""
-        return (self._service() + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute) + self._morning(t_ms, minute, occupancy)
+        return (self._service() + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
                 + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
                 + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
 

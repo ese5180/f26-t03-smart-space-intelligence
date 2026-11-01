@@ -173,17 +173,17 @@ class Postures:
 
     @staticmethod
     def _trim(entry, t_ms):
-        while t_ms - entry.recent[0][0] > WINDOW_MS:
+        while abs(t_ms - entry.recent[0][0]) > WINDOW_MS:   # abs: a clock put back leaves readings from the future
             entry.recent.popleft()
-        while entry.tops and t_ms - entry.tops[0][0] > TOP_MS:
+        while entry.tops and abs(t_ms - entry.tops[0][0]) > TOP_MS:
             entry.tops.popleft()
-        while entry.fast and t_ms - entry.fast[0][0] > FAST_MS:
+        while entry.fast and abs(t_ms - entry.fast[0][0]) > FAST_MS:
             entry.fast.popleft()
 
-    def _new_track(self, track, x, y, t_ms):
+    def _new_track(self, track, x, y, t_ms, seen):
         """Trackers often end a still person's track and begin another on the spot. That is the same person, so the
         new track starts from what was known, and the margin around each boundary carries over."""
-        here = set(self.tracks)
+        here = set(self.tracks) - seen
         gone = [other for other in here if self.tracks[other].last and self.tracks[other].last[0] < t_ms
                 and math.hypot(self.tracks[other].last[1] - x, self.tracks[other].last[2] - y) <= SAME_PLACE_M]
         entry = Track()
@@ -198,10 +198,11 @@ class Postures:
         is in a bed area. Returns a note for each track whose posture changed."""
         self.t_ms = t_ms
         notes = []
+        seen = {target["id"] for target in targets}
         for target in targets:
             track = target["id"]
             x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
-            entry = self.tracks.get(track) or self._new_track(track, x, y, t_ms)
+            entry = self.tracks.get(track) or self._new_track(track, x, y, t_ms, seen)
             entry.last = (t_ms, x, y)
             z_m = target.get("z_mm", 0) / 1000
             entry.has_height = entry.has_height or z_m != 0

@@ -2,7 +2,9 @@
 import copy
 import json
 from pathlib import Path
+import re
 
+CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 DEFAULTS = {
     "room_name": "Demo room",
     "night_path": {"enabled": True, "from": "22:00", "to": "07:00", "brightness": 20, "hold_s": 60},
@@ -27,13 +29,26 @@ def merged(base, change):
     return result
 
 
+def fitted(base, stored):
+    """Like merged, for a file, which can hold anything: a value of the wrong kind leaves the default."""
+    result = copy.deepcopy(base)
+    for key, value in stored.items() if isinstance(stored, dict) else ():
+        if key not in base:
+            continue
+        if isinstance(base[key], dict):
+            result[key] = fitted(base[key], value)
+        elif type(value) is type(base[key]) and (not CLOCK.fullmatch(str(base[key])) or CLOCK.fullmatch(value)):
+            result[key] = value
+    return result
+
+
 class Settings:
     def __init__(self, path: Path):
         self.path = path
         self.values = copy.deepcopy(DEFAULTS)
         if path.is_file():
             try:
-                self.values = merged(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
+                self.values = fitted(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
             except ValueError:
                 pass  # A damaged file must not stop the Hub; the next save replaces it.
 

@@ -32,6 +32,7 @@ CLEAR_MS = 1500          # moving again this long ends a concern
 UP_MS = 3000             # sitting or standing this long ends one
 SLOW_FALL = 2            # how much longer the waits are on the floor with no fall seen
 SAME_PLACE_M = 1.0       # a new track this close to a lost one is the same person
+RETURN_MS = 30_000       # the tracker finds someone still again within this, so an acknowledged track is kept that long
 
 OK, CHECK, ALERT = "ok", "check", "alert"
 
@@ -39,7 +40,7 @@ OK, CHECK, ALERT = "ok", "check", "alert"
 class Watch:
     def __init__(self, x, y, t_ms):
         self.x, self.y = x, y
-        self.still_ms = t_ms
+        self.still_ms = self.seen_ms = t_ms
         self.stage = OK
         self.abrupt = False
         self.floor = False
@@ -116,7 +117,7 @@ class CareWatch:
         """Returns notes once the track has really moved on; a single jump of the estimate does not count."""
         if watch.stage == OK:
             watch.x, watch.y, watch.still_ms = x, y, t_ms
-            watch.abrupt = watch.floor = watch.dropped = watch.waved_off = False
+            watch.abrupt = watch.floor = watch.dropped = watch.waved_off = watch.wave_noted = False
             return []
         watch.moved_ms = watch.moved_ms or t_ms
         if t_ms - watch.moved_ms < CLEAR_MS:
@@ -170,10 +171,11 @@ class CareWatch:
         leaving(x, y) says if a place is next to a way out of the room, posture(track id) gives a track's posture if it
         is known, dropped(track id) says if it was seen going down, and heard(track id) if its height can be believed."""
         notes = []
-        seen = set()
+        seen = {target["id"] for target in targets}
+        for track in seen & self.watches.keys():
+            self.watches[track].lost = False
         for target in targets:
             track = target["id"]
-            seen.add(track)
             x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             if speed >= HARD_STOP_M_S:  # keep the peak: a tracker's speed fades on the way down
@@ -182,6 +184,7 @@ class CareWatch:
             if track not in self.watches:
                 self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
+            watch.seen_ms = t_ms
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
                 if watch.stage == OK or posture(track) != FLOOR:
                     notes += self._moved(track, watch, x, y, t_ms)
@@ -206,7 +209,12 @@ class CareWatch:
         for track in [t for t, watch in self.watches.items() if t not in seen]:
             watch = self.watches[track]
             self.recent.pop(track, None)
-            if not watch.lost and (leaving(watch.x, watch.y) or watch.waved_off or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
+            if watch.waved_off:  # quiet until they move, and the tracker dropping someone still is not moving
+                watch.lost = True
+                if t_ms - watch.seen_ms > RETURN_MS:
+                    del self.watches[track]
+                continue
+            if not watch.lost and (leaving(watch.x, watch.y) or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
                 # Walked out, or a passing track that was never of concern.
                 del self.watches[track]
                 if watch.stage != OK:
