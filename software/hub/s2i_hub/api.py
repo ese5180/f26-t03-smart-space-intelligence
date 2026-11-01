@@ -208,7 +208,7 @@ class NotifySettings(BaseModel):
 class HomeAssistantSettings(BaseModel):
     enabled: bool
     host: str = Field(max_length=253)
-    port: int = Field(ge=1, le=65535)
+    port: int
     username: str = Field(max_length=128)
     posture: bool
     device: str = Field(pattern=r"^[0-9a-f]*$", max_length=16)
@@ -216,7 +216,9 @@ class HomeAssistantSettings(BaseModel):
     @model_validator(mode="after")
     def plain_address(self):
         if self.host and not re.fullmatch(BROKER_HOST, self.host):
-            raise ValueError("Just the address, like 192.168.1.20 or homeassistant.local")
+            raise ValueError("Just the address, like 192.168.1.20 or homeassistant.local. The port goes in its own box")
+        if not 1 <= self.port <= 65535:
+            raise ValueError("The port is a number from 1 to 65535, and it is usually 1883")
         return self
 
 

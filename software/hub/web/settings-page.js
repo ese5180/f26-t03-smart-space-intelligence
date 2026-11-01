@@ -76,8 +76,15 @@ export class SettingsPage {
     const line = $('set-ha-status');
     if (line.textContent !== status.words) line.textContent = status.words;
     line.dataset.tone = status.tone;
-    $('set-ha-password').placeholder = status.password ? 'Kept on this computer' : '';
+    $('set-ha-password').placeholder = status.password ? 'Saved' : '';
     $('set-ha-forget').hidden = !status.password;
+  }
+
+  // This card is far down a long page, so what it has to say stays beside it.
+  note(text, bad = false) {
+    const note = $('set-ha-note');
+    note.textContent = text;
+    note.dataset.tone = bad ? 'bad' : '';
   }
 
   async password(value) {
@@ -85,10 +92,10 @@ export class SettingsPage {
     field.value = '';
     try {
       const response = await fetch('/api/homeassistant/password', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: value})});
-      if (response.ok) this.say(value ? 'Password saved on this computer.' : 'Password forgotten.');
-      else this.say((await response.json().catch(() => null))?.detail || 'That could not be saved.', true);
+      if (response.ok) this.note(value ? 'Password saved on this computer.' : 'Password forgotten.');
+      else this.note((await response.json().catch(() => null))?.detail || 'That could not be saved.', true);
     } catch {
-      this.say('S²I Hub is not responding. Try again in a moment.', true);
+      this.note('S²I Hub is not responding. Try again in a moment.', true);
     }
   }
 
@@ -113,14 +120,17 @@ export class SettingsPage {
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, take(field, type)))});
       const body = await response.json().catch(() => null);
+      const ours = path.startsWith('homeassistant.');
       if (!response.ok) {
         this.fill();
         this.say(this.reason(body?.detail), true);
+        if (ours) this.note(this.reason(body?.detail), true);
         return;
       }
       this.values = body;
       this.fill();
       this.say('Saved.');
+      if (ours) this.note('');
       this.onChange(body);
     } catch {
       this.say('S²I Hub is not responding. Try again in a moment.', true);

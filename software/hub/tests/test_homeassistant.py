@@ -857,6 +857,12 @@ class Api(unittest.TestCase):
             self.assertEqual(response.status_code, 422, host)
             self.assertIn("Just the address", response.json()["detail"][0]["msg"])
 
+    def test_a_port_out_of_range_is_refused_in_plain_words(self):
+        for port in (0, 70000):
+            response = self.client.put("/api/settings", json={"homeassistant": {"port": port}})
+            self.assertEqual(response.status_code, 422, port)
+            self.assertIn("usually 1883", response.json()["detail"][0]["msg"])
+
     def test_bad_values_are_refused(self):
         for change in ({"port": 0}, {"port": 70000}, {"port": "many"}, {"enabled": "maybe"}, {"device": "a/b"}, {"device": "#"}, {"username": "x" * 129}):
             self.assertEqual(self.client.put("/api/settings", json={"homeassistant": change}).status_code, 422, change)
