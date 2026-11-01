@@ -573,9 +573,64 @@ class Sources(Bridge):
         self.assertNotEqual(self.bridge.root, real)
 
 
+class AfterDiscovery(Bridge):
+    """Home Assistant cannot hear a reading until it has subscribed, and readings are not retained."""
+
+    async def settle(self):
+        self.frame(SOMEONE, advance_ms=ha.SETTLE_MS)
+        await self.step()
+
+    async def test_what_went_out_with_discovery_goes_again_once(self):
+        client = await self.occupied()
+        self.assertEqual(client.says(self.topic("help")), ["OFF"])
+        await self.settle()
+        self.assertEqual(client.says(self.topic("help")), ["OFF", "OFF"])
+        self.assertEqual(client.says(self.topic("occupancy")), ["ON", "ON"])
+        await self.settle()
+        self.assertEqual(client.says(self.topic("help")), ["OFF", "OFF"])
+
+    async def test_discovery_itself_does_not_go_again(self):
+        client = await self.occupied()
+        before = len(client.discovery())
+        await self.settle()
+        self.assertEqual(len([entry for entry in client.log if entry[0].endswith("/config")]), before)
+
+    async def test_online_still_comes_last(self):
+        client = await self.occupied()
+        before = len(client.log)
+        await self.settle()
+        self.assertEqual(client.log[-1][0], self.bridge.available)
+        self.assertGreater(len(client.log), before + 1)
+
+    async def test_a_new_area_gets_its_reading_again_and_the_room_stays_quiet_after(self):
+        client = await self.occupied()
+        await self.settle()
+        self.state.zones.set_zones([*ZONES, {"id": "chair", "name": "Chair", "kind": "seat", "x0": 0, "y0": 0, "x1": 1, "y1": 1}])
+        self.frame(SOMEONE)
+        await self.step()
+        self.assertEqual(len(client.says(self.topic("area-chair"))), 1)
+        await self.settle()
+        self.assertEqual(len(client.says(self.topic("area-chair"))), 2)
+
+    async def test_with_no_frames_nothing_but_unavailable_goes_again(self):
+        client = await self.connected()
+        await self.step()
+        await self.step(ha.SETTLE_MS)
+        self.assertEqual(set(client.says(self.bridge.available)), {"offline"})
+        self.assertEqual([entry for entry in client.log if entry[0].startswith(self.bridge.root) and entry[0] != self.bridge.available], [])
+
+    async def test_a_room_that_changed_meanwhile_is_not_told_the_old_reading(self):
+        client = await self.occupied()
+        self.state.care.snapshot = lambda t_ms: {"stage": "alert"}
+        await self.settle()
+        self.assertEqual(client.says(self.topic("help")), ["OFF", "ON"])
+
+
 class OnChangeOnly(Bridge):
     async def test_a_steady_room_is_published_once(self):
         client = await self.occupied()
+        self.frame(SOMEONE, advance_ms=ha.SETTLE_MS)
+        await self.step()
         before = len(client.log)
         for _ in range(100):
             self.frame(SOMEONE)

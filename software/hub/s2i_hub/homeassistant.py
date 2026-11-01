@@ -29,6 +29,7 @@ HA_STATUS = "homeassistant/status"  # says online when Home Assistant starts, an
 CHECK_S = 1
 KEEPALIVE_S = 30         # a Hub that loses power reads unavailable after about 1.5 times this
 RETRY_S = (1, 60)        # the first and the longest wait between attempts; paho doubles it each time
+SETTLE_MS = 5000         # readings go again this long after discovery: a real Home Assistant missed those sent with it
 ONLINE, OFFLINE = "online", "offline"
 ON, OFF, NOT_SURE = "ON", "OFF", "None"
 READS = {"occupied": ON, "vacant": OFF, "empty": OFF}
@@ -47,6 +48,7 @@ class HomeAssistant:
         self.client = self.using = None  # using is what the client was made with
         self.device = self.root = self.available = None
         self.sent = {}           # topic: payload, what the broker has been told
+        self.again_ms = None     # when readings go again, because Home Assistant was just told something new
         self.posture_seen = False
         self.link = None         # these three are written on paho's thread
         self.fresh = False       # everything must go out again
@@ -174,11 +176,14 @@ class HomeAssistant:
         messages[self.available] = ONLINE if reporting else OFFLINE
         return messages
 
-    def _changes(self, messages):
+    def _changes(self, messages, now_ms):
         """What the broker has not been told. Discovery for something gone is cleared, or it comes back as a ghost."""
         if self.fresh:
             self.fresh = False
             self.sent.clear()
+        if self.again_ms and now_ms >= self.again_ms:
+            self.again_ms = None
+            self.sent = {topic: payload for topic, payload in self.sent.items() if topic.startswith(DISCOVERY)}
         while self.strays:
             self.sent.setdefault(self.strays.pop(), "")
         changes = [(topic, "", True) for topic in self.sent if topic not in messages and topic.startswith(DISCOVERY)]
@@ -187,6 +192,7 @@ class HomeAssistant:
             if self.sent.get(topic) != payload:
                 self.sent[topic] = payload
                 changes.append((topic, payload, topic.startswith(DISCOVERY) or topic == self.available))
+                self.again_ms = now_ms + SETTLE_MS if topic.startswith(DISCOVERY) else self.again_ms
         return changes
 
     @staticmethod
@@ -201,7 +207,7 @@ class HomeAssistant:
             if wanted:
                 self._open(wanted)
         if self.link == CONNECTED:
-            changes = self._changes(self._messages(self._source(), now_ms))
+            changes = self._changes(self._messages(self._source(), now_ms), now_ms)
             if changes:
                 await asyncio.to_thread(self._send, self.client, changes)
 
