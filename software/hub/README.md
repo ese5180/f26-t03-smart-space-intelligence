@@ -121,13 +121,17 @@ The radar node adds a reserved entry, id 254, to its target list: how many point
 
 A wave is three separate bursts of fast motion within 2.5 s while standing still, and one long wave counts once. On 16 labelled two-second waves it recognised 8, so wave hard for about three seconds. On the mHomeGes dataset, thinned to match this radar, it gave 0.07 false events a minute during other deliberate gestures and 1.4 an hour in daily activity. One person made the waves, in one room, and the settings were chosen on these same waves.
 
+With elevation on, a wave also shows as points moving well above the track, at 2.4 m too and with a sideways wave. How many frames that takes depends on how densely they come: 4 in 0.5 s, 6 in 2 s or 8 in 3 s. On the evening of 10/31 the answer came a median 0.8 s after the first such frame, against 1.5 s for a flat 8 in 3 s, and the page shows dots as soon as a wave begins. The price was about 18 more short movements an hour read as waves. Those were not labelled, so some may be short real waves, and only three waves have been checked against a camera.
+
 ## Someone may need help
 
-The radar cannot measure height in this configuration, so a fall is not seen directly. Instead, the Hub watches for someone who stopped abruptly and stayed down, or who has not moved for a long time away from a bed or chair. It asks first, on screen, then tells staff. A wave or moving again ends it. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person, but on its own it only raises the question.
+The Hub reads each track's height as standing, sitting or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Sitting or standing still is no concern, however long it lasts. Someone on the floor, away from a bed or chair, who is not moving is asked about first, on screen, then staff are told. A wave, moving again or getting up ends it. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person, but on its own it only raises the question.
+
+These heights were set on one person in one room with the radar 1.46 m up. A chair 2 m from the radar and a bed have not been measured, and sitting and lying on the floor read the same. Radar software without elevation gives no posture, and the Hub then watches for someone who stopped abruptly and stayed down, or who has not moved for a long time away from a bed or chair.
 
 | | Ask | Tell staff |
 | --- | --- | --- |
-| After an abrupt stop | 20 s | 60 s |
+| On the floor, or after an abrupt stop | 20 s | 60 s |
 | Otherwise | 15 min | 30 min |
 
 The long waits come from 5.7 hours of real recordings with no fall in them, with no bed or chair marked: 2 and 5 minutes gave 4.4 false alerts an hour, and 15 and 30 minutes gave 0.17. No real fall has been tested. This is a prompt to go and look. It is not a medical device and cannot notice every fall.
