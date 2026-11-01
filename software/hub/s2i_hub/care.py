@@ -145,10 +145,11 @@ class CareWatch:
         leaving(x, y) says if a place is next to a way out of the room, and posture(track id) gives a track's posture
         if it is known."""
         notes = []
-        seen = set()
+        seen = {target["id"] for target in targets}
+        for track in seen & self.watches.keys():
+            self.watches[track].lost = False
         for target in targets:
             track = target["id"]
-            seen.add(track)
             x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             if speed >= HARD_STOP_M_S:  # keep the peak: a tracker's speed fades on the way down
