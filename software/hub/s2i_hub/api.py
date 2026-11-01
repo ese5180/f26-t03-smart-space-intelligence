@@ -323,7 +323,7 @@ def create_app(hub):
 
     @app.get("/api/insights")
     async def insights(day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
-        return {**hub.insights.report(day), "days": hub.insights.days()}
+        return {**hub.insights.report(day), "days": hub.insights.days(), "week": hub.insights.week(day)}
 
     @app.get("/api/settings")
     async def get_settings():

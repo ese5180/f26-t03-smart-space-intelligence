@@ -6,6 +6,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const PADDING = 24;
 const BAR_HEIGHT = 90;
 const BAR_WIDTH = 20;
+const ROW_HEIGHT = 20;
+const LABEL_WIDTH = 44;
 const element = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 
 const spoken = (seconds) => {
@@ -86,6 +88,40 @@ function drawHours(host, hours) {
   host.replaceChildren(svg, caption);
 }
 
+// A week at a glance. A day nobody was watching is left blank and says so, because it is not an empty day.
+function drawWeek(host, week) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${LABEL_WIDTH + 24 * BAR_WIDTH} ${7 * ROW_HEIGHT}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'How much of each hour the room was in use, for the last seven days');
+  week.forEach(({day, hours, watched}, row) => {
+    const name = new Date(`${day}T12:00`).toLocaleDateString('en-GB', {weekday: 'short'});
+    const label = document.createElementNS(SVG_NS, 'text');
+    label.setAttribute('x', 0);
+    label.setAttribute('y', row * ROW_HEIGHT + 14);
+    label.textContent = name;
+    if (!watched) label.setAttribute('class', 'unseen');
+    svg.append(label);
+    if (!watched) return;
+    hours.forEach((seconds, hour) => {
+      const cell = document.createElementNS(SVG_NS, 'rect');
+      cell.setAttribute('x', LABEL_WIDTH + hour * BAR_WIDTH + 1);
+      cell.setAttribute('y', row * ROW_HEIGHT + 1);
+      cell.setAttribute('width', BAR_WIDTH - 2);
+      cell.setAttribute('height', ROW_HEIGHT - 2);
+      cell.setAttribute('rx', 3);
+      cell.setAttribute('class', seconds ? 'used' : 'idle');
+      if (seconds) cell.setAttribute('fill-opacity', (.25 + .75 * Math.min(1, seconds / 3600)).toFixed(2));
+      const title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = `${name} ${String(hour).padStart(2, '0')}:00, ${seconds ? spoken(seconds) : 'nobody seen'}`;
+      cell.append(title);
+      svg.append(cell);
+    });
+  });
+  const caption = element('figcaption', {textContent: 'Darker means someone was in for more of that hour. A blank row is a day nothing was watching.'});
+  host.replaceChildren(svg, caption);
+}
+
 const times = (count, one) => (count === 1 ? `${one} once` : `${one} ${count} times`);
 
 // What a family member or a carer would ask about. Only what happened is listed, so a quiet day reads as one.
@@ -122,6 +158,7 @@ export class Activity {
     const {outline, zones} = this.getRoom();
     drawHeat($('heat'), report, outline, zones);
     drawHours($('hours'), report.hours);
+    drawWeek($('week'), report.week);
     const areas = Object.entries(report.areas).sort((a, b) => b[1] - a[1]);
     $('area-times').replaceChildren(...(areas.length ? areas.map(([name, seconds]) => {
       const row = element('li');

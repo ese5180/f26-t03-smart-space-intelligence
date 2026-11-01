@@ -1,6 +1,6 @@
 """How the room was used, kept per day as totals only: seconds in each floor cell, each hour and each area, and how well
 the link held. No track or moment can be read back from these, which is why they may be kept when recordings are not."""
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 
@@ -123,6 +123,14 @@ class Insights:
 
     def days(self):
         return sorted(path.stem for path in self.folder.glob("*.json"))
+
+    def week(self, day=None):
+        """The seven days up to this one, hour by hour, to see a person's own pattern. Nothing is compared or alerted on:
+        routine monitoring is not shown to help anyone, and a week is too little to say what is usual."""
+        end = datetime.strptime(day, "%Y-%m-%d") if day else datetime.now()
+        days = [(end - timedelta(days=back)).strftime("%Y-%m-%d") for back in range(6, -1, -1)]
+        loaded = [self.today if self.today and self.today["day"] == d else self._load(d) for d in days]
+        return [{"day": data["day"], "hours": [round(h) for h in data["hours"]], "watched": data["frames"] > 0} for data in loaded]
 
     def report(self, day=None):
         """One day's totals, with how much of what the radar should have sent arrived."""

@@ -456,6 +456,27 @@ class EmptyRoomHours(unittest.TestCase):
         self.assertEqual(report["still_s"], 3)
 
 
+class WeekTests(unittest.TestCase):
+    NOON = 1_700_000_000_000
+
+    def test_a_week_is_seven_days_ending_on_the_day_asked_for(self):
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            day = datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d")
+            insights.frame([{"id": 1, "x_mm": 0, "y_mm": 1000}], self.NOON)
+            week = insights.week(day)
+        self.assertEqual((len(week), week[-1]["day"], week[-1]["watched"], week[0]["watched"]), (7, day, True, False))
+
+    def test_a_month_end_is_crossed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(Insights(Path(folder)).week("2026-11-02")[0]["day"], "2026-10-27")
+
+    def test_it_reads_a_day_cut_short_as_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "2026-11-02.json").write_text("{", encoding="utf-8")
+            self.assertFalse(Insights(Path(folder)).week("2026-11-02")[-1]["watched"])
+
+
 class InsightsTests(unittest.TestCase):
     NOON = 1_793_448_000_000   # some moment; the hour comes from local time
 
