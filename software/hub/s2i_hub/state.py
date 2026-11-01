@@ -149,7 +149,7 @@ class GatewayState:
             self.error = detail
             notes += self._unobserved(now_ms)
         self.connected = connected
-        return notes
+        return self._serve(notes, now_ms)
 
     def packet(self, p, now_ms):
         return self._serve(self._packet(p, now_ms) + self._review(now_ms), now_ms)
