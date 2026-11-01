@@ -31,9 +31,10 @@ def in_room(outline, x, y, margin=0):
     for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1]):
         if (ay > y) != (by > y) and x < (bx - ax) * (y - ay) / (by - ay) + ax:
             inside = not inside
-        span = (bx - ax) ** 2 + (by - ay) ** 2
-        along = max(0, min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / span)) if span else 0
-        near = near or (x - ax - along * (bx - ax)) ** 2 + (y - ay - along * (by - ay)) ** 2 <= margin ** 2
+        across, up = bx - ax, by - ay
+        span = across * across + up * up
+        along = max(0, min(1, ((x - ax) * across + (y - ay) * up) / span)) if span else 0
+        near = near or math.hypot(x - ax - along * across, y - ay - along * up) <= margin
     return inside or near
 
 
