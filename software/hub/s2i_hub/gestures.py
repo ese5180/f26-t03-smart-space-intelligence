@@ -13,7 +13,12 @@ and a curtain that moves by itself is worse than having to wave for longer.
 Those bursts need a hand moving toward or away from the radar, close enough to make points. Beyond about 2 m a wave
 leaves almost none, but with elevation on it shows up another way: while the hand moves over the head, points appear
 well above the track. They stop when the hand stops, so a raised hand held still does not count. On the 10/31 recording
-the camera saw moving hands in the same seconds the radar saw these points, at 2.4 m and with a sideways wave too."""
+the camera saw moving hands in the same seconds the radar saw these points, at 2.4 m and with a sideways wave too.
+
+Sitting or standing still such a frame is rare, about one every ten seconds, and a wave is a burst of them, so how many
+are needed depends on how densely they come. Over that evening's real waves the answer came a median 0.8 s after the
+first raised frame, where a flat eight frames in three seconds took 1.5 s. The price is about 18 more short movements an
+hour taken for waves. Some of those were probably short real waves: nobody labelled them."""
 from collections import deque
 
 WALK_M_S = .7            # a track faster than this is walking, and walking swings the arms
@@ -26,8 +31,9 @@ BURSTS = 3
 COOLDOWN_MS = 3000
 REARM_MS = 800           # one long wave is one wave: the hand must rest before another can begin
 OVERHEAD_M = .4          # a point this far above the track is a hand over the head
-OVERHEAD_FRAMES = 8      # this many such frames...
-OVERHEAD_MS = 3000       # ...within this long are a wave
+OVERHEAD = ((4, 500), (6, 2000), (8, 3000))  # this many such frames within this long are a wave
+OVERHEAD_KEPT_MS = OVERHEAD[-1][1]
+BUILDING_MS = 1000       # the page shows a wave beginning from the frames this recent
 
 
 class Burst:
@@ -45,6 +51,7 @@ class WaveDetector:
         self.waiting = False
         self.moved_ms = None
         self.overhead = deque()
+        self.t_ms = 0
 
     def reset(self):
         self.bursts = []
@@ -61,21 +68,29 @@ class WaveDetector:
 
     @property
     def strong(self):
-        """How far a wave has got, for the page to show."""
         return sum(burst.peak >= PEAK_M_S for burst in self.bursts)
 
+    def _overhead_within(self, ms):
+        return sum(self.t_ms - t_ms <= ms for t_ms in self.overhead)
+
+    @property
+    def building(self):
+        """How far a wave has got, for the page to show. One raised frame alone says nothing: they come by themselves."""
+        return min(BURSTS, max(self.strong, self._overhead_within(BUILDING_MS) - 1))
+
     def _waving(self):
-        return self.strong >= BURSTS or len(self.overhead) >= OVERHEAD_FRAMES
+        return self.strong >= BURSTS or any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD)
 
     def _overhead(self, motion, track_z_m, t_ms):
         if motion["near"] and motion["top_m"] - track_z_m >= OVERHEAD_M and not self.waiting:
             self.overhead.append(t_ms)
-        while self.overhead and t_ms - self.overhead[0] > OVERHEAD_MS:
+        while self.overhead and t_ms - self.overhead[0] > OVERHEAD_KEPT_MS:
             self.overhead.popleft()
 
     def frame(self, motion, track_speed, t_ms, track_z_m=0):
         """motion comes from the radar node, or None without a track, and track_z_m is the track's height from the
         radar. Returns True on the frame a wave is recognised."""
+        self.t_ms = t_ms
         if motion is None:
             self.reset()
             return False

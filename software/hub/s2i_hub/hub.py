@@ -82,7 +82,7 @@ class Hub:
             self._drill_frame(state, packet, now)
         if packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
-                           **state.frame, "bursts": state.waves.strong})
+                           **state.frame, "bursts": state.waves.building})
 
     def _keeps(self, packet):
         privacy = self.settings["privacy"]

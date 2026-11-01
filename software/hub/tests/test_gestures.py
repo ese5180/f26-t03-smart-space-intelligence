@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
-from s2i_hub.gestures import COOLDOWN_MS, OVERHEAD_FRAMES, OVERHEAD_MS, SETTLE_MS, WaveDetector
+from s2i_hub.gestures import COOLDOWN_MS, OVERHEAD, SETTLE_MS, WaveDetector
 
 FRAME_MS = 100
 SPEEDS = {"+": 1.5, "-": -1.5, ".": 0, "f": .8}
@@ -27,6 +27,14 @@ def overhead(detector, tops, start_ms=0, track_z_m=-.28, speed=0):
     return [start_ms + i * FRAME_MS for i, frame in enumerate(frames) if detector.frame(frame, speed, start_ms + i * FRAME_MS, track_z_m)]
 
 
+def spaced(*gaps):
+    """Raised frames this many frames apart."""
+    tops = [.6]
+    for gap in gaps:
+        tops += [0] * (gap - 1) + [.6]
+    return tops
+
+
 class OverheadTests(unittest.TestCase):
     """2.4 m from the radar, where a wave makes almost no fast points. Track at 1.18 m, radar at 1.46 m."""
 
@@ -37,11 +45,41 @@ class OverheadTests(unittest.TestCase):
         self.assertEqual(overhead(WaveDetector(), [0, -.3] * 30), [])
 
     def test_a_few_stray_points_are_not(self):
-        self.assertEqual(overhead(WaveDetector(), [1.9] * (OVERHEAD_FRAMES - 1) + [0] * 40), [])
+        self.assertEqual(overhead(WaveDetector(), [1.9] * (OVERHEAD[0][0] - 1) + [0] * 40), [])
 
     def test_they_have_to_come_close_together(self):
-        gap = int(OVERHEAD_MS / FRAME_MS / (OVERHEAD_FRAMES - 2))
+        frames, within = OVERHEAD[-1]
+        gap = int(within / FRAME_MS / (frames - 2))
         self.assertEqual(overhead(WaveDetector(), ([.6] + [0] * gap) * 12), [])
+
+    def test_a_dense_burst_is_answered_in_half_a_second(self):
+        self.assertEqual(overhead(WaveDetector(), [.6] * 4 + [0] * 20), [300])
+
+    def test_a_steadier_wave_takes_longer(self):
+        self.assertEqual(overhead(WaveDetector(), spaced(3, 3, 3, 3, 3) + [0] * 20), [1500])
+
+    def test_a_slow_wave_still_gets_there(self):
+        self.assertEqual(overhead(WaveDetector(), spaced(4, 4, 5, 4, 4, 5, 4) + [0] * 20), [3000])
+
+    def test_the_page_hears_a_wave_begin_at_once(self):
+        detector = WaveDetector()
+        overhead(detector, [.6, .6])
+        self.assertEqual(detector.building, 1)
+
+    def test_the_page_ignores_one_stray_point(self):
+        detector = WaveDetector()
+        overhead(detector, [.6])
+        self.assertEqual(detector.building, 0)
+
+    def test_the_page_lets_go_when_the_hand_stops(self):
+        detector = WaveDetector()
+        overhead(detector, [.6, .6] + [0] * 12)
+        self.assertEqual(detector.building, 0)
+
+    def test_the_page_starts_again_after_a_wave(self):
+        detector = WaveDetector()
+        self.assertEqual(len(overhead(detector, [.6] * 4)), 1)
+        self.assertEqual(detector.building, 0)
 
     def test_the_top_of_a_head_close_to_the_radar_is_not(self):
         self.assertEqual(overhead(WaveDetector(), [.1] * 40, track_z_m=-.17), [])
