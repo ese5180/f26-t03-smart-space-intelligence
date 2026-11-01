@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.care import CareWatch
+from s2i_hub.postures import Postures
 from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import GatewayState
 
@@ -119,6 +120,23 @@ class Care(unittest.TestCase):
         self.still(1, NOON + 4000)
         self.still(3, NOON + 5000, "floor")
         self.assertEqual(kinds(self.care.waved(1)), ["care.waved"])
+
+
+class Heights(unittest.TestCase):
+    def test_a_new_track_takes_nothing_from_one_still_in_the_frame(self):
+        postures = Postures()
+        for i in range(40):
+            postures.frame([person(z_mm=-1040)], 1.46, NOON + i * 100)
+        postures.frame([person(track=0, x_mm=200, z_mm=-1040), person(z_mm=-1040)], 1.46, NOON + 4000)
+        self.assertEqual((postures.of(0), postures.of(1)), (None, "floor"))
+
+    def test_the_clock_going_back_does_not_hold_up_someone_reaching_the_floor(self):
+        postures = Postures()
+        for i in range(40):
+            postures.frame([person(z_mm=-170)], 1.46, NOON + i * 100)
+        for i in range(40):
+            postures.frame([person(z_mm=-1040)], 1.46, NOON - 60_000 + i * 100)
+        self.assertEqual(postures.of(1), "floor")
 
 
 if __name__ == "__main__":

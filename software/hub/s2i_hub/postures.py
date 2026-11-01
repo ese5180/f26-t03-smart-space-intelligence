@@ -120,11 +120,11 @@ class Postures:
 
     @staticmethod
     def _trim(entry, t_ms):
-        while t_ms - entry.recent[0][0] > WINDOW_MS:
+        while abs(t_ms - entry.recent[0][0]) > WINDOW_MS:   # abs: a clock put back leaves readings from the future
             entry.recent.popleft()
-        while entry.tops and t_ms - entry.tops[0][0] > TOP_MS:
+        while entry.tops and abs(t_ms - entry.tops[0][0]) > TOP_MS:
             entry.tops.popleft()
-        while entry.fast and t_ms - entry.fast[0][0] > FAST_MS:
+        while entry.fast and abs(t_ms - entry.fast[0][0]) > FAST_MS:
             entry.fast.popleft()
 
     def _new_track(self, track, x, y, t_ms, seen):
