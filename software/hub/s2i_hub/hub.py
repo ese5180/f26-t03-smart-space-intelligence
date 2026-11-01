@@ -7,6 +7,7 @@ import shutil
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol
+from .homeassistant import PASSWORD_FILE, HomeAssistant
 from .insights import Insights
 from .rooms import Rooms, in_room
 from .settings import Settings
@@ -72,6 +73,7 @@ class Hub:
         self.wifi = gateway_wifi.GatewayWifi()
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
+        self.homeassistant = HomeAssistant(self.settings, self.states, self.workshop.private / PASSWORD_FILE)
 
     # Sources call these. t_ms is the recorded time during replay.
 
@@ -197,7 +199,7 @@ class Hub:
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
                 "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"], "demo_timer": self.settings["demo_timer"],
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
-                "simulate": self.fake is not None}
+                "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None}
 
     def devices(self):
         now = wall_ms()
@@ -531,6 +533,7 @@ class Hub:
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
         self.tidy_records()
         self.tasks.append(asyncio.create_task(self._ticker()))
+        self.tasks.append(asyncio.create_task(self.homeassistant.run()))
 
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""

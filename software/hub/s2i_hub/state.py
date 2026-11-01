@@ -123,11 +123,15 @@ class GatewayState:
         self.watching_since_ms = None
         return self.zones.no_data(now_ms) + self.care.no_data()
 
+    def reporting(self, now_ms):
+        """Are frames arriving? Without them nothing can be said about the room, not even that it is empty."""
+        return self.watching_since_ms is not None and self._frame_is_fresh(now_ms)
+
     def occupancy(self, now_ms):
         """Occupied, vacant or not sure, and for how long the room has looked that way. A room does not empty by itself:
         anyone leaving a bed or chair is seen somewhere else on the way out, and without that the radar has only lost
         someone keeping still. Calling a sleeping guest's room empty is the worst thing this can say."""
-        if self.watching_since_ms is None or not self._frame_is_fresh(now_ms):
+        if not self.reporting(now_ms):
             return {"state": "unknown", "since_ms": None}
         if self.rested_ms is not None and now_ms - self.rested_ms < RESTING_MS:
             return {"state": "occupied", "since_ms": self.someone_ms, "resting": True}

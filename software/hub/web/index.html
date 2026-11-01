@@ -440,6 +440,22 @@
           <button type="button" class="button" id="set-test">Send a test message</button>
         </section>
         <section class="card">
+          <h3>Home Assistant</h3>
+          <p class="hint">Show this room in Home Assistant, so your own automations can use it. S²I shares whether the room and its areas look occupied, how many people it sees, and whether someone may need help. It never shares where anyone is, or anything about the bathroom, the bed or sleep. If the radar goes quiet the room shows as unavailable, never as empty.</p>
+          <label class="switch"><input type="checkbox" id="set-ha-on"> Turn on</label>
+          <div class="edges">
+            <label class="field">Broker address <input id="set-ha-host" placeholder="homeassistant.local" maxlength="253" autocomplete="off"></label>
+            <label class="field">Port <input id="set-ha-port" type="number" min="1" max="65535"></label>
+            <label class="field">User name <input id="set-ha-user" maxlength="128" autocomplete="off"></label>
+            <label class="field">Password <input id="set-ha-password" type="password" maxlength="256" autocomplete="new-password"></label>
+          </div>
+          <button type="button" class="button quiet" id="set-ha-forget" hidden>Forget the password</button>
+          <label class="switch"><input type="checkbox" id="set-ha-posture"> Also share standing, sitting or on the floor</label>
+          <p class="hint" id="set-ha-note" role="status"></p>
+          <p class="hint" id="set-ha-status" role="status"></p>
+          <p class="hint">The broker is the small message service that Home Assistant uses, usually its Mosquitto add-on. The room then appears by itself, through MQTT discovery. This link is not encrypted, so keep the broker on your own private network.</p>
+        </section>
+        <section class="card">
           <h3>Privacy</h3>
           <p class="hint">Sensing uses radar, not cameras. Room positions stay on this computer.</p>
           <label class="switch"><input type="checkbox" id="set-paused"> Pause sensing</label>

@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
+import re
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -140,8 +141,17 @@ class CareAck(BaseModel):
     gateway: str
 
 
+class BrokerPassword(BaseModel):
+    password: str
+
+    def __repr__(self):
+        return "BrokerPassword()"
+
+
 CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 WEB_ADDRESS = r"^(https?://\S+)?$"
+BROKER_HOST = r"[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"  # paho's thread dies on a name with an empty label
+MAX_PASSWORD = 256
 MAX_WAIT_S = 86_400
 
 
@@ -200,6 +210,23 @@ class NotifySettings(BaseModel):
     practice: bool
 
 
+class HomeAssistantSettings(BaseModel):
+    enabled: bool
+    host: str = Field(max_length=253)
+    port: int
+    username: str = Field(max_length=128)
+    posture: bool
+    device: str = Field(pattern=r"^[0-9a-f]*$", max_length=16)
+
+    @model_validator(mode="after")
+    def plain_address(self):
+        if self.host and not re.fullmatch(BROKER_HOST, self.host):
+            raise ValueError("Just the address, like 192.168.1.20 or homeassistant.local. The port goes in its own box")
+        if not 1 <= self.port <= 65535:
+            raise ValueError("The port is a number from 1 to 65535, and it is usually 1883")
+        return self
+
+
 class PrivacySettings(BaseModel):
     paused: bool
     record: bool
@@ -220,6 +247,7 @@ class AllSettings(BaseModel):
     care: CareSettings
     routines: RoutineSettings
     notify: NotifySettings
+    homeassistant: HomeAssistantSettings
     privacy: PrivacySettings
     guest: GuestSettings
     demo_timer: bool
@@ -337,6 +365,12 @@ def create_app(hub):
         except ValidationError as error:
             raise HTTPException(422, [{"msg": item["msg"]} for item in error.errors()]) from error
         return hub.update_settings(change)
+
+    @app.put("/api/homeassistant/password", status_code=204)
+    async def set_broker_password(request: BrokerPassword):
+        if len(request.password) > MAX_PASSWORD:  # A limit on the field would send the password back in its error.
+            raise HTTPException(422, "That password is too long")
+        hub.homeassistant.set_password(request.password)
 
     @app.get("/api/updates/{gateway}/images")
     async def update_images(gateway: str):
