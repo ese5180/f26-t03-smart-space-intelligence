@@ -18,6 +18,18 @@ def blank_day(day):
             "night_trips": 0, "bathroom_visits": 0, "floor": 0, "concerns": 0, "waves": 0, "away_s": 0}
 
 
+def _count(value):
+    return type(value) in (int, float) and 0 <= value < 2 ** 53
+
+
+def _fits(value, blank):
+    if isinstance(blank, list):
+        return isinstance(value, list) and len(value) == len(blank) and all(map(_count, value))
+    if isinstance(blank, dict):
+        return isinstance(value, dict) and all(map(_count, value.values()))
+    return _count(value)
+
+
 def rebuild(folder: Path, records: Path, read_packets, zones=()):
     """Fill in days from raw recordings, for a Hub that started keeping totals later than it started recording.
     Days that already have totals are left alone."""
@@ -50,12 +62,15 @@ class Insights:
 
     def _load(self, day):
         path = self._path(day)
+        blank = blank_day(day)
         if path.is_file():
             try:
-                return {**blank_day(day), **json.loads(path.read_text(encoding="utf-8"))}
+                stored = json.loads(path.read_text(encoding="utf-8"))
             except ValueError:
-                pass  # A file cut short by a power loss costs that day's totals, not the Hub.
-        return blank_day(day)
+                return blank  # A file cut short by a power loss costs that day's totals, not the Hub.
+            if isinstance(stored, dict):
+                return {**blank, **{key: value for key, value in stored.items() if key in blank and key != "day" and _fits(value, blank[key])}}
+        return blank
 
     def _day(self, t_ms):
         day = datetime.fromtimestamp(t_ms / 1000).strftime("%Y-%m-%d")
