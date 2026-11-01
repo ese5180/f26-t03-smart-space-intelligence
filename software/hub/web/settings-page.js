@@ -31,6 +31,11 @@ const FIELDS = [
   ['set-ntfy', 'notify.ntfy_url', 'text'],
   ['set-webhook', 'notify.webhook_url', 'text'],
   ['set-practice', 'notify.practice', 'check'],
+  ['set-ha-on', 'homeassistant.enabled', 'check'],
+  ['set-ha-host', 'homeassistant.host', 'text'],
+  ['set-ha-port', 'homeassistant.port', 'number'],
+  ['set-ha-user', 'homeassistant.username', 'text'],
+  ['set-ha-posture', 'homeassistant.posture', 'check'],
   ['set-paused', 'privacy.paused', 'check'],
   ['set-record', 'privacy.record', 'check'],
   ['set-keep', 'privacy.keep_days', 'number'],
@@ -60,6 +65,31 @@ export class SettingsPage {
     this.onChange = onChange;
     for (const [id, path, type] of FIELDS) $(id).addEventListener('change', (event) => this.change(event.target, path, type));
     $('set-test').addEventListener('click', () => this.test());
+    $('set-ha-password').addEventListener('change', (event) => this.password(event.target.value));
+    $('set-ha-forget').addEventListener('click', () => this.password(''));
+  }
+
+  // The password only ever travels this way. The Hub says whether it has one, never what it is.
+  report(hub) {
+    const status = hub?.homeassistant;
+    if (!status) return;
+    const line = $('set-ha-status');
+    if (line.textContent !== status.words) line.textContent = status.words;
+    line.dataset.tone = status.tone;
+    $('set-ha-password').placeholder = status.password ? 'Kept on this computer' : '';
+    $('set-ha-forget').hidden = !status.password;
+  }
+
+  async password(value) {
+    const field = $('set-ha-password');
+    field.value = '';
+    try {
+      const response = await fetch('/api/homeassistant/password', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: value})});
+      if (response.ok) this.say(value ? 'Password saved on this computer.' : 'Password forgotten.');
+      else this.say((await response.json().catch(() => null))?.detail || 'That could not be saved.', true);
+    } catch {
+      this.say('S²I Hub is not responding. Try again in a moment.', true);
+    }
   }
 
   async open() {

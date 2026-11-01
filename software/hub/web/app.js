@@ -932,6 +932,7 @@ function render() {
   if (hub) $('room-name').textContent = hub.room_name;
   if (page === 'devices') renderDevices(g);
   if (page === 'software') softwarePage.show(hub);
+  if (page === 'settings') settingsPage.report(hub);
 }
 
 function renderZoneForm() {
