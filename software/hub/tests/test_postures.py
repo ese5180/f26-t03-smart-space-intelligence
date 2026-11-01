@@ -14,10 +14,13 @@ def target(height_m, x=0.0, y=1.0, track=1):
     return {"id": track, "x_mm": int(x * 1000), "y_mm": int(y * 1000), "z_mm": round((height_m - RADAR_M) * 1000)}
 
 
-def hold(postures, height_m, seconds=4, start_ms=0, x=0.0, y=1.0):
+def hold(postures, height_m, seconds=4, start_ms=0, x=0.0, y=1.0, top=None, fast=0, track=1):
+    """top is the highest point near the track, above the floor, and fast the fast points each frame. Leave top out for a
+    source that says nothing about its points."""
     notes = []
     for i in range(int(seconds * 1000 / FRAME_MS)):
-        notes += postures.frame([target(height_m, x, y)], RADAR_M, start_ms + i * FRAME_MS)
+        motion = None if top is None else {"track": track, "near": 5, "toward": fast, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": top - RADAR_M}
+        notes += postures.frame([target(height_m, x, y, track)], RADAR_M, start_ms + i * FRAME_MS, motion)
     return notes
 
 
@@ -57,6 +60,79 @@ class MarginTests(unittest.TestCase):
 
     def test_someone_first_seen_slumped_is_sitting(self):
         self.assertEqual(self.after(.66), SIT)
+
+
+class MovingFirst(unittest.TestCase):
+    """Nobody goes from sitting to standing without moving."""
+
+    def test_a_track_that_drifts_without_moving_stays_sitting(self):
+        postures = Postures()
+        hold(postures, 1.03, top=1.05)
+        hold(postures, 1.3, seconds=10, start_ms=4000, top=1.3)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_getting_up_takes_fast_points_and_then_shows(self):
+        postures = Postures()
+        hold(postures, 1.03, top=1.05)
+        hold(postures, 1.3, seconds=10, start_ms=4000, top=1.3, fast=2)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_sitting_down_takes_them_too(self):
+        postures = Postures()
+        hold(postures, 1.3, top=1.3)
+        hold(postures, 1.03, seconds=10, start_ms=4000, top=1.05, fast=2)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_going_to_the_floor_does_not_wait_for_them(self):
+        postures = Postures()
+        hold(postures, 1.03, top=1.05)
+        hold(postures, .42, seconds=8, start_ms=4000, top=.45)
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_a_source_that_says_nothing_about_its_points_is_not_held_back(self):
+        postures = Postures()
+        hold(postures, 1.03)
+        hold(postures, 1.3, seconds=8, start_ms=4000)
+        self.assertEqual(postures.of(1), STAND)
+
+
+class HighestPoint(unittest.TestCase):
+    def test_a_slumped_sitter_is_not_on_the_floor(self):
+        postures = Postures()
+        hold(postures, .58, seconds=8, top=.95)
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_someone_really_on_the_floor_is(self):
+        postures = Postures()
+        hold(postures, .42, seconds=8, top=.43)
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_an_arm_raised_on_the_floor_does_not_get_them_up(self):
+        postures = Postures()
+        hold(postures, .42, seconds=8, top=.43)
+        hold(postures, .42, seconds=8, start_ms=8000, top=1.2)
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_standing_far_away_reads_as_standing_though_the_highest_point_is_lower(self):
+        postures = Postures()
+        hold(postures, 1.05, seconds=8, y=2.4, top=1.2, fast=2)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_sitting_close_by_reads_as_sitting(self):
+        postures = Postures()
+        hold(postures, 1.05, seconds=8, y=1.0, top=1.05, fast=2)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_a_reflection_is_not_the_highest_point(self):
+        postures = Postures()
+        hold(postures, 1.05, seconds=8, y=1.0, top=3.2, fast=2)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_a_track_too_low_to_be_in_bed_is_said_to_be(self):
+        postures = Postures()
+        hold(postures, .42)
+        self.assertTrue(postures.below(1, .55))
+        self.assertFalse(postures.below(2, .55))
 
 
 class ComingBack(unittest.TestCase):

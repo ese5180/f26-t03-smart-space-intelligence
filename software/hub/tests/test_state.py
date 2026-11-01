@@ -65,6 +65,14 @@ class PostureTests(unittest.TestCase):
         notes = self.hold(self.ON_FLOOR, seconds=30)
         self.assertIn("care.check", kinds(notes))
 
+    def test_on_the_floor_beside_the_bed_is_not_being_in_bed(self):
+        self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
+        self.assertIn("care.check", kinds(self.hold(self.ON_FLOOR, seconds=30)))
+
+    def test_lying_on_the_bed_is_no_concern(self):
+        self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
+        self.assertNotIn("care.check", kinds(self.hold(-720, seconds=300, step_ms=1000)))
+
     def test_without_elevation_the_old_long_wait_still_protects_them(self):
         notes = self.hold(0, seconds=1000, step_ms=1000)
         self.assertIsNone(self.s.frame["targets"][0]["posture"])

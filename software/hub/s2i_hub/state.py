@@ -24,6 +24,7 @@ INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 REST_KINDS = ("bed", "seat")
+TOO_LOW_TO_REST_M = .55  # a bed reads about 0.74 m, so this low in a bed area is someone on the floor beside it
 VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a still guest can lose their track
 PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
 PRACTICE_SHORTEN = 60    # a minute of a routine's wait is a second in practice
@@ -233,14 +234,14 @@ class GatewayState:
 
     def _resting(self, track):
         zone = self.zones.holding(track)
-        return zone is not None and zone["kind"] in REST_KINDS
+        return zone is not None and zone["kind"] in REST_KINDS and not self.postures.below(track, TOO_LOW_TO_REST_M)
 
     def _by_a_door(self, x, y):
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
         people = self.people.among(p["targets"], now_ms)
-        notes = self.postures.frame(people, self.radar_pose["height"], now_ms)
+        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"))
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
         self.watching_since_ms = self.watching_since_ms or now_ms

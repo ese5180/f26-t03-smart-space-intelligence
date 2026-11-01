@@ -15,10 +15,24 @@ sitting alike, and a track holding still with no points can keep a stale speed f
 Real use that evening was less tidy. Someone at a desk read from 0.65 to 1.2 m, and a single line between postures
 changed the answer 207 times in under four hours and once reported them still on the floor. So each boundary has a
 margin: a track stays on the side it came from until it is clearly past. That cut the changes to 72 and raised the
-labelled recording from 94.6% to 96.4%, but the margins were set on those same two recordings."""
+labelled recording from 94.6% to 96.4%, but the margins were set on those same two recordings.
+
+Half of those 72 changes had no movement near them: the height had drifted, or the track had twitched. Nobody goes from
+sitting to standing without moving, so sitting and standing now only swap with fast points or a walk in the last 15 s.
+Going to the floor does not wait for that, because someone can get there with no fast points at all.
+
+Sitting and standing are told apart by the mean of the highest point, not the track. Elevation has no interpolation, so a
+reading lands on a grid of r/8. Walking past, the median of that drifts down with distance while the mean holds at 1.22 m
+from 1.5 to 3 m, because the noise moves it between two grid lines. A track also stops updating when nothing moves.
+The line under standing falls with distance for the same reason. mm-ADL, a public set of 11 people with a radar at 1.53 m,
+agrees: mean over median took standing against sitting from 75% to 85% when put on our grid.
+
+The highest point also stops a slumped sitter being called on the floor. Three readings of the track near 0.6 m had their
+highest points at 0.84 to 1.05 m, where a person really on the floor had 0.43 m. All of this was chosen on recordings of
+one person, and nobody has yet been measured sitting 2 m away."""
 from collections import deque
 import math
-from statistics import median
+from statistics import mean, median
 
 STAND, SIT, FLOOR = "stand", "sit", "floor"
 UPRIGHT = (STAND, SIT)
@@ -31,8 +45,15 @@ MIN_WINDOW_MS = 1000     # less than this is a reading or two, and one frame can
 FORGET_MS = 30_000       # a track back within this is the same person, and keeps what was known about them
 SAME_PLACE_M = 1.0       # so is a new track this close to where one ended
 WINDOW_MS = 3000        # height is the median of this long, because single frames jump by a whole elevation step
-WALKED_M = .5            # going this far within the window is walking
+WALKED_M = .8            # going this far within the window is walking
 AFTER_WALK_MS = 15_000
+TOP_MS, TOP_MIN = 5000, 5   # the highest point is averaged over this long, from at least this many frames with points
+FLOOR_TOP_M = .8         # with its highest points above this, a track is not on the floor
+SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
+SEAT_FALL = .1875        # and the line under standing falls this much for each metre away, 1.5 elevation steps
+SEAT_MARGIN = .025       # the margin around it, for each metre away
+FAST_NEEDED, FAST_MS = 10, 15_000  # sitting and standing only swap with this many fast points this recently
+CEILING_M = .95          # higher than this above the radar is a reflection
 
 
 class Track:
@@ -42,6 +63,9 @@ class Track:
         self.walked_ms = None
         self.posture = None
         self.last = None         # (t_ms, x, y) when last seen
+        self.tops = deque()      # (t_ms, height of the highest point near this track)
+        self.fast = deque()      # (t_ms, fast points near this track)
+        self.has_motion = False
 
 
 class Postures:
@@ -53,16 +77,55 @@ class Postures:
         entry = self.tracks.get(track)
         return entry.posture if entry else None
 
+    def below(self, track, height_m):
+        """Is this track reading lower than this, on what has been seen lately?"""
+        entry = self.tracks.get(track)
+        return bool(entry and entry.recent) and median(sample[1] for sample in entry.recent) < height_m
+
     @staticmethod
-    def _read(entry, t_ms):
+    def _on_the_floor(entry, height):
+        if entry.posture == FLOOR:
+            return height < OFF_FLOOR_M
+        return height < FLOOR_M and not (len(entry.tops) >= TOP_MIN and median(top for _, top in entry.tops) > FLOOR_TOP_M)
+
+    @staticmethod
+    def _upright(entry, height, radar_height_m):
+        """What the track looks to be, by its highest points if there are enough, or else by its own height."""
+        if len(entry.tops) < TOP_MIN:
+            return SIT if height < (RISEN_M if entry.posture == SIT else SEATED_M) else STAND
+        away = math.hypot(*entry.last[1:])
+        line = max(SEAT_LINE_M, radar_height_m - SEAT_FALL * away)
+        line += SEAT_MARGIN * away * (1 if entry.posture == SIT else -1)
+        return SIT if mean(top for _, top in entry.tops) < line else STAND
+
+    def _read(self, entry, t_ms, radar_height_m):
         if t_ms - entry.recent[0][0] < MIN_WINDOW_MS:
             return entry.posture
         height = median(sample[1] for sample in entry.recent)
-        if height < (OFF_FLOOR_M if entry.posture == FLOOR else FLOOR_M):
+        if self._on_the_floor(entry, height):
             return FLOOR
-        if entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS:
-            return STAND
-        return SIT if height < (RISEN_M if entry.posture == SIT else SEATED_M) else STAND
+        walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
+        wanted = STAND if walked else self._upright(entry, height, radar_height_m)
+        moved = sum(count for _, count in entry.fast) >= FAST_NEEDED or (entry.walked_ms is not None and t_ms - entry.walked_ms < FAST_MS)
+        return entry.posture if entry.has_motion and entry.posture in UPRIGHT and not moved else wanted
+
+    @staticmethod
+    def _points(entry, motion, radar_height_m, t_ms):
+        """What the radar node said about the points near this track. It only says for one track at a time."""
+        entry.has_motion = True
+        if motion["near"] and motion["top_m"] <= CEILING_M:
+            entry.tops.append((t_ms, motion["top_m"] + radar_height_m))
+        if motion["toward"] + motion["away"]:
+            entry.fast.append((t_ms, motion["toward"] + motion["away"]))
+
+    @staticmethod
+    def _trim(entry, t_ms):
+        while t_ms - entry.recent[0][0] > WINDOW_MS:
+            entry.recent.popleft()
+        while entry.tops and t_ms - entry.tops[0][0] > TOP_MS:
+            entry.tops.popleft()
+        while entry.fast and t_ms - entry.fast[0][0] > FAST_MS:
+            entry.fast.popleft()
 
     def _new_track(self, track, x, y, t_ms):
         """Trackers often end a still person's track and begin another on the spot. That is the same person, so the
@@ -76,8 +139,9 @@ class Postures:
         self.tracks[track] = entry
         return entry
 
-    def frame(self, targets, radar_height_m, t_ms):
-        """targets are this frame's tracks. Returns a note for each track whose posture changed."""
+    def frame(self, targets, radar_height_m, t_ms, motion=None):
+        """targets are this frame's tracks and motion the radar node's summary, if any. Returns a note for each track
+        whose posture changed."""
         notes = []
         for target in targets:
             track = target["id"]
@@ -89,11 +153,12 @@ class Postures:
             if not entry.has_height:
                 continue
             entry.recent.append((t_ms, z_m + radar_height_m, x, y))
-            while t_ms - entry.recent[0][0] > WINDOW_MS:
-                entry.recent.popleft()
+            if motion and motion["track"] == track:
+                self._points(entry, motion, radar_height_m, t_ms)
+            self._trim(entry, t_ms)
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= WALKED_M:
                 entry.walked_ms = t_ms
-            posture = self._read(entry, t_ms)
+            posture = self._read(entry, t_ms, radar_height_m)
             if posture != entry.posture:
                 if entry.posture is not None:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))
