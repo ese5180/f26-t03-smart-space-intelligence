@@ -170,6 +170,22 @@ Practice mode runs beside the real room in the desktop app. Its scripted person 
 
 Rules read the same notes as the timeline and decide what the room's devices should do. Commands have no path to the gateway yet, so a decision is carried out only in practice. On a live gateway it is shown as decided, not sent.
 
+Quiet services watch the ordinary day (`s2i_hub/routines.py`). Each has its own switch and wait in Settings, and each raises a concern on Home and sends a message that is never marked urgent. They are for peace of mind, not emergencies, and they are not medical advice.
+
+| Service | Says something when | Default |
+| --- | --- | --- |
+| A long time in the bathroom | Someone went in and has not been seen since | 40 min |
+| Up at night | Someone left the bed during the night hours and has not gone back | 30 min |
+| Not up by the morning | Someone is still in bed at this time. Off by default, because a hotel guest may sleep in | 09:00 |
+| Save energy when empty | The room has looked empty for this long. Decided and shown, not carried out, until heating and lights are connected | 15 min |
+| Housekeeping | A guest who asked for it has gone out, unless Do not disturb is on | 5 min |
+
+The radar does not see through a bathroom door, so a track ends there and the room looks empty. A visit therefore lasts until someone is seen after leaving the area, and the room does not count as empty until then. Nothing is claimed while the radar is down.
+
+Room use on the History page gives the day in short: time on the floor, anything worth a look, trips out of bed at night, bathroom visits and how long the room was empty. Like the rest of that page, these are totals and no moment can be read back from them.
+
+These waits are reasoned, not measured: none has been tested on a real resident or guest, and bathroom and bed areas depend on where they are drawn. In Practice, each minute of a wait takes a second.
+
 ## Device states
 
 | State | Meaning |
@@ -244,7 +260,7 @@ python software/hub/s2i.py check
 | `POST /api/replay` | `{"recording": "name.jsonl", "speed": 1}` |
 | `DELETE /api/replay` | Stop the replay |
 | `POST /api/sim/update` | Rehearse an update on the built-in gateway |
-| `POST /api/sim/act` | `{"action": "wave"}`, `fall` or `get_up`, for the built-in gateway's person |
+| `POST /api/sim/act` | `{"action": "wave"}`, `fall`, `bathroom` or `get_up`, for the built-in gateway's person |
 | `WS /ws/live` | `state` every second, plus `frame` and `timeline` as they happen |
 
 Interactive documentation is at `/api/docs`. Requests carrying a foreign `Origin` or `Host` are refused, because room positions are private.
@@ -269,6 +285,7 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 | `s2i_hub/gestures.py` | Hand wave. Pure logic |
 | `s2i_hub/care.py` | Someone who may need help. Pure logic |
 | `s2i_hub/services.py` | Night path and curtain rules. Pure logic |
+| `s2i_hub/routines.py` | Quiet services for carers and for the room. Pure logic |
 | `s2i_hub/insights.py` | Daily totals of how the room was used |
 | `s2i_hub/notify.py` | Messages out of the room |
 | `s2i_hub/ota.py` | Image checks and updating the gateway over Bluetooth |
