@@ -720,6 +720,21 @@ class BrokerTrouble(Bridge):
         self.assertEqual(status["words"], "Cannot reach broker.test. S²I keeps trying, and the room carries on working here.")
         self.assertEqual(client.log, [])
 
+    async def test_a_port_that_takes_the_connection_and_drops_it_is_said_plainly(self):
+        self.turn_on()
+        await self.step()
+        client = self.clients[0]
+        client.on_disconnect(client, None, None, SimpleNamespace(is_failure=True), None)
+        self.assertIn("Cannot reach broker.test", self.bridge.status(self.now)["words"])
+
+    async def test_a_refused_login_stays_said_until_the_broker_goes_away(self):
+        self.turn_on()
+        await self.step()
+        client = self.clients[0]
+        client.on_connect(client, None, None, SimpleNamespace(is_failure=True), None)
+        client.on_connect_fail(client, None)
+        self.assertIn("Cannot reach broker.test", self.bridge.status(self.now)["words"])
+
     async def test_a_lost_broker_is_said_plainly_and_nothing_is_queued_for_it(self):
         client = await self.occupied()
         client.on_disconnect(client, None, None, SimpleNamespace(is_failure=True), None)

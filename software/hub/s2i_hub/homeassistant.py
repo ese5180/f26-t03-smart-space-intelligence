@@ -118,7 +118,7 @@ class HomeAssistant:
         self.link = CONNECTED
 
     def _disconnected(self, client, _, flags, reason, properties=None):
-        if self.link == CONNECTED:
+        if self.link != REFUSED:  # also what a port that takes the connection and drops it does, like a TLS one
             self.link = UNREACHABLE
 
     def _failed(self, client, _):
