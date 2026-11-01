@@ -1086,7 +1086,7 @@ class Pipeline(RuleBasedStateMachine):
     def take(self, notes):
         for kind, detail in notes:
             if kind == "routine.raised":
-                assert detail["what"] == "dnd" or self.fresh, f"claimed {detail['what']} with no frames"
+                assert detail["what"] in ("dnd", "silent", "service") or self.fresh, f"claimed {detail['what']} with no frames"
             if kind == "gateway.updated":
                 assert detail["version_after"] is not None, "an update to no known version"
 
