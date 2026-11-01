@@ -24,6 +24,19 @@ OPENING_TYPES = ("door", "window")
 DEFAULT_RADAR = {"x": 0.0, "y": 0.0, "heading": 0.0, "range": 6.2, "fov": 140.0, "height": 1.46}
 
 
+def in_room(outline, x, y, margin=0):
+    """Is this point within the outline, or within margin of its walls?"""
+    inside = False
+    near = False
+    for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1]):
+        if (ay > y) != (by > y) and x < (bx - ax) * (y - ay) / (by - ay) + ax:
+            inside = not inside
+        span = (bx - ax) ** 2 + (by - ay) ** 2
+        along = max(0, min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / span)) if span else 0
+        near = near or (x - ax - along * (bx - ax)) ** 2 + (y - ay - along * (by - ay)) ** 2 <= margin ** 2
+    return inside or near
+
+
 def crossing(a, b, c, d):
     """True if segment ab properly crosses segment cd."""
     def side(p, q, r):
@@ -82,6 +95,10 @@ class Rooms:
     def radar(self):
         """Where the radar stands in the room. The sample room has it at the origin, looking along y."""
         return self.shape["radar"] if self.shape else DEFAULT_RADAR
+
+    def walls(self):
+        """The outline of a room someone has drawn. The sample room has none worth trusting."""
+        return [tuple(corner) for corner in self.shape["outline"]] if self.shape else None
 
     def save_shape(self, shape):
         self.shape = shape

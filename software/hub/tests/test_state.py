@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
-from s2i_hub.rooms import DEFAULT_RADAR
+from s2i_hub.rooms import DEFAULT_RADAR, in_room
 from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import FRAME_EXPIRY_MS, INFO_WAIT_MS, STALE_MS, GatewayState
 
@@ -210,6 +210,38 @@ class StateTests(unittest.TestCase):
         self.assertEqual(snap["gateway"]["version_state"], "waiting")
         self.assertEqual(snap["radar"]["state"], "unknown")
         self.assertEqual(snap["restart"]["version_before"], "0.2.0")
+
+
+class WallTests(unittest.TestCase):
+    RADAR = {**DEFAULT_RADAR, "x": 0, "y": 0}
+    OUTLINE = [(-2, 0), (2, 0), (2, 4), (-2, 4)]
+
+    def frame(self, state, x_mm, y_mm, t_ms=1000):
+        state.connection(True, 0)
+        state.packet({**targets(), "targets": [{"id": 1, "x_mm": x_mm, "y_mm": y_mm}]}, t_ms)
+        return state.frame
+
+    def test_a_track_beyond_a_drawn_wall_is_nobody_and_is_owned_up_to(self):
+        frame = self.frame(GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE), 0, 5500)
+        self.assertEqual((frame["targets"], frame["beyond"]), ([], 1))
+
+    def test_someone_in_the_room_counts(self):
+        frame = self.frame(GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE), 0, 2000)
+        self.assertEqual((len(frame["targets"]), frame["beyond"]), (1, 0))
+
+    def test_someone_standing_at_a_wall_counts(self):
+        frame = self.frame(GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE), 2200, 2000)
+        self.assertEqual(len(frame["targets"]), 1)
+
+    def test_the_sample_room_filters_nothing(self):
+        frame = self.frame(GatewayState("g", "gateway", radar=self.RADAR), 0, 9000)
+        self.assertEqual(len(frame["targets"]), 1)
+
+    def test_a_room_with_a_corner_missing(self):
+        outline = [(0, 0), (4, 0), (4, 2), (2, 2), (2, 4), (0, 4)]
+        self.assertTrue(in_room(outline, 1, 3))
+        self.assertFalse(in_room(outline, 3, 3))
+        self.assertTrue(in_room(outline, 2.2, 3, .3))
 
 
 if __name__ == "__main__":

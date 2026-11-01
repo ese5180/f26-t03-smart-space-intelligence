@@ -340,6 +340,7 @@ function sentence(g) {
     : {note: g.kind === 'replay' ? 'Played from a recording' : healthy ? 'Everything is working' : 'Connecting', tone: 'good'};
   if (count === 0) {
     if (g.zones.some((z) => z.state === 'unknown')) return {line: 'Checking the room', note: 'This takes about 10 seconds.', tone: 'wait'};
+    if (stage.frame.beyond) return {line: 'The room looks empty', note: 'The radar sees something past your walls. If someone is there, the room shape needs a look.', tone: 'wait'};
     if (alert || g.kind === 'replay') return {line: 'The room looks empty', ...health};
     return {line: 'The room looks empty', ...health, note: 'Everything is working. Walk in and a figure will follow you.'};
   }

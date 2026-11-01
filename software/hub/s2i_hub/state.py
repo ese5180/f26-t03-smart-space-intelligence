@@ -12,13 +12,14 @@ from .gestures import WaveDetector
 from .health import LinkHealth
 from .people import People
 from .postures import Postures
-from .rooms import DEFAULT_RADAR
+from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
 from .settings import DEFAULTS
 from .zones import ZoneEngine, contains
 
 STALE_MS = 5000          # SRS-03: no report for 5 s
+WALL_MARGIN_M = .3       # tracks wander a little past a wall someone is standing at
 FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
@@ -67,9 +68,10 @@ class Node:
 
 
 class GatewayState:
-    def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR):
+    def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR, outline=None):
         self.id = gateway_id
         self.radar_pose = radar
+        self.outline = outline    # the walls of a room someone has drawn
         self.kind = kind          # gateway, simulator or replay
         self.address = address
         self.connected = False
@@ -232,6 +234,13 @@ class GatewayState:
     def _frame_is_fresh(self, now_ms):
         return self.frame is not None and now_ms - self.frame["t_ms"] <= FRAME_EXPIRY_MS
 
+    def _in_the_room(self, targets):
+        """Those within the walls, for a room someone has drawn."""
+        if not self.outline:
+            return targets
+        spots = [placed(target, self.radar_pose) for target in targets]
+        return [target for target, spot in zip(targets, spots) if in_room(self.outline, spot["x_mm"] / 1000, spot["y_mm"] / 1000, WALL_MARGIN_M)]
+
     def _resting(self, track):
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] in REST_KINDS and not self.postures.below(track, TOO_LOW_TO_REST_M)
@@ -240,10 +249,11 @@ class GatewayState:
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
-        people = self.people.among(p["targets"], now_ms)
+        inside = self._in_the_room(p["targets"])
+        people = self.people.among(inside, now_ms)
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"))
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
-        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets}
+        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
         self.watching_since_ms = self.watching_since_ms or now_ms
         if targets:
             self.someone_ms = now_ms

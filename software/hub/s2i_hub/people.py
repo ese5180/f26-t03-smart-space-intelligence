@@ -9,7 +9,14 @@ that leaves 1.7% with two or more, and 1.6% with nobody, some of them the false 
 The first track in an empty room counts at once, because calling an occupied room empty is the worse
 mistake. Tracks are in the radar's own coordinates, and of several found together the nearest counts:
 the Hub can start with the false track already running, under any id. Records keep every track, so
-this can be measured again."""
+this can be measured again.
+
+False tracks also sit where nobody can walk, so once someone has drawn their room a track beyond
+its walls is nobody. In a box measured from where people had walked, 12,790 target frames counted as
+people were outside it. Nothing is filtered for the sample room, which says nothing of the real walls.
+
+Treating far tracks at the radar's own height as doubtful was tried and dropped: mounted at 1.46 m that
+height is a person's head. On the recordings it hid someone for most of four minutes."""
 import math
 
 MOVED_MM = 800        # how far a doubtful track must get from where it began
