@@ -118,6 +118,39 @@ def encode_gateway_info(version, *, confirmed, build_id=bytes(8)):
     return GATEWAY_INFO_PAYLOAD.pack(INFO_FORMAT, major, minor, patch, flags, build_id)
 
 
+def _numbers(packet, fields, types=(int,)):
+    return all(type(packet.get(field)) in types and abs(packet[field]) < 2 ** 53 for field in fields)
+
+
+def _good_targets(packet):
+    targets, motion = packet.get("targets"), packet.get("motion")
+    return (isinstance(packet.get("source"), str) and isinstance(targets, list)
+            and all(isinstance(t, dict) and _numbers(t, ("id",)) and _numbers(t, [k for k in TARGET_FIELDS[1:] if k in t], (int, float)) for t in targets)
+            and (motion is None or (isinstance(motion, dict) and _numbers(motion, ("track", "near", "toward", "away"))
+                                    and _numbers(motion, ("mean_m_s", "top_m"), (int, float)))))
+
+
+def well_formed(packet):
+    """Could decode have made this? A recording is only JSON, so it can hold anything at all."""
+    if not isinstance(packet, dict):
+        return False
+    if "invalid" in packet:
+        return True
+    if not _numbers(packet, ("kind", "gateway_boot_id", "gateway_seq", "gateway_uptime_ms")):
+        return False
+    kind = packet["kind"]
+    if kind == TARGETS:
+        return _numbers(packet, ("seq", "frame")) and _good_targets(packet)
+    if kind == GATEWAY_INFO:
+        return isinstance(packet.get("version"), str) and isinstance(packet.get("build_id"), str) and isinstance(packet.get("confirmed"), bool)
+    if kind == NODE_STATUS and not isinstance(packet.get("source"), str):
+        return False
+    if kind == BLE_DIAGNOSTICS and not (packet.get("role") in ROLES and packet.get("link") in LINKS):
+        return False
+    return _numbers(packet, {NODE_STATUS: STATUS_FIELDS, GATEWAY_STATUS: HEALTH_FIELDS, BLE_DIAGNOSTICS: ("mtu", *DIAG_FIELDS),
+                             LIGHT_ACK: ("command_seq", "result")}.get(kind, ()))
+
+
 def _header(data):
     _, _, kind, boot, seq, uptime, _ = HEADER.unpack_from(data)
     return {"kind": kind, "gateway_boot_id": boot, "gateway_seq": seq, "gateway_uptime_ms": uptime}

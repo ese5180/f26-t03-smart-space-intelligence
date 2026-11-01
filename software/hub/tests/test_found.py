@@ -1,5 +1,7 @@
 """Plain cases of what the properties in test_properties.py found. These run without hypothesis."""
+import asyncio
 from datetime import datetime
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -15,6 +17,7 @@ from s2i_hub.rooms import in_room
 from s2i_hub.routines import Routines
 from s2i_hub.services import RoomServices
 from s2i_hub.settings import DEFAULTS, merged
+from s2i_hub.sources.replay import ReplaySource
 from s2i_hub.state import GatewayState
 from s2i_hub.store import Timeline
 
@@ -253,6 +256,36 @@ class Rest(unittest.TestCase):
 
     def test_a_wall_too_far_away_to_be_real_is_still_only_a_number(self):
         self.assertFalse(in_room([(0, 1e200), (1, 1e200), (1, 2e200)], 0, 0))
+
+
+class StoredFiles(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def replay(self, *lines):
+        state = GatewayState("replay", "replay", settings=merged(DEFAULTS, {}))
+
+        class Listener:
+            on_connection = lambda _, gateway, connected, detail="", t_ms=None: state.connection(connected, t_ms or NOON, detail)
+            on_packet = lambda _, gateway, packet, t_ms=None: state.packet(packet, t_ms)
+
+        path = self.folder / "take.jsonl"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        asyncio.run(ReplaySource(path, 1e12, Listener()).run())
+        return state
+
+    def test_a_recording_cut_short_plays_up_to_the_cut(self):
+        good = json.dumps({**frame(1, person()), "received_unix_ms": NOON})
+        state = self.replay(good, good[:20], json.dumps({**frame(2, person()), "received_unix_ms": NOON + 100}))
+        self.assertEqual((state.frame["frame"], state.invalid), (2, 1))
+
+    def test_a_line_that_is_no_packet_is_counted_and_passed_over(self):
+        for bad in ("3", "[1, 2]", '{"kind": 1}', '{"kind": 1, "gateway_boot_id": null, "gateway_seq": 1, "gateway_uptime_ms": 1}',
+                    json.dumps({**frame(1), "targets": [{"x_mm": 1}]}), json.dumps({**frame(1), "received_unix_ms": "soon"})):
+            state = self.replay(bad, json.dumps({**frame(2, person()), "received_unix_ms": NOON}))
+            self.assertEqual((state.frame["frame"], state.invalid, state.seq), (2, 1, 2), bad)
 
 
 if __name__ == "__main__":
