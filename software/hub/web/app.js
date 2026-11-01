@@ -345,9 +345,11 @@ function sentence(g) {
     : {note: g.kind === 'replay' ? 'Played from a recording' : healthy ? 'Everything is working' : 'Connecting', tone: 'good'};
   if (count === 0) {
     if (g.zones.some((z) => z.state === 'unknown')) return {line: 'Checking the room', note: 'This takes about 10 seconds.', tone: 'wait'};
-    if (stage.frame.beyond) return {line: 'The room looks empty', note: 'The radar sees something past your walls. If someone is there, the room shape needs a look.', tone: 'wait'};
-    if (alert || g.kind === 'replay') return {line: 'The room looks empty', ...health};
-    return {line: 'The room looks empty', ...health, note: 'Everything is working. Walk in and a figure will follow you.'};
+    const quiet = g.occupancy?.state === 'occupied' ? 'Nobody in view right now' : 'The room looks empty';
+    if (stage.frame.beyond) return {line: quiet, note: 'The radar sees something past your walls. If someone is there, the room shape needs a look.', tone: 'wait'};
+    if (alert || g.kind === 'replay') return {line: quiet, ...health};
+    if (g.occupancy?.state === 'occupied') return {line: quiet, ...health, note: 'Someone was here a moment ago. They may be keeping still or out of sight.'};
+    return {line: quiet, ...health, note: 'Everything is working. Walk in and a figure will follow you.'};
   }
   if (count === 1) {
     const zone = standingIn(stage.frame.targets[0], occupied);
