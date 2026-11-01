@@ -63,6 +63,13 @@ class State(unittest.TestCase):
         state.packet(frame(2), NOON + 15_000)
         self.assertEqual(state.zones.snapshot()[0]["state"], "unknown")
 
+    def test_a_page_asking_between_ticks_is_not_told_a_zone_is_empty(self):
+        state = self.state([BATH])
+        for i in range(120):
+            state.packet(frame(i + 1), NOON + i * 100)
+        self.assertEqual(state.snapshot(NOON + 11_900)["zones"][0]["state"], "empty")
+        self.assertEqual(state.snapshot(NOON + 15_000)["zones"][0]["state"], "unknown")
+
     def test_a_computer_waking_up_tells_nobody_that_someone_has_not_moved(self):
         state = self.state(care={"check_s": 5, "alert_s": 10})
         for i in range(30):

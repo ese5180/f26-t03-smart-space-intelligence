@@ -16,7 +16,7 @@ from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
 from .settings import DEFAULTS
-from .zones import ZoneEngine, contains
+from .zones import UNKNOWN, ZoneEngine, contains
 
 STALE_MS = 5000          # SRS-03: no report for 5 s
 WALL_MARGIN_M = .3       # tracks wander a little past a wall someone is standing at
@@ -381,6 +381,11 @@ class GatewayState:
             self.frame_times.popleft()
         return round(len(self.frame_times) * 1000 / FPS_WINDOW_MS, 1)
 
+    def _zones_now(self, now_ms):
+        """A page can ask between ticks, or as a computer wakes, before the zones have heard that frames stopped."""
+        zones = self.zones.snapshot()
+        return zones if self._frame_is_fresh(now_ms) else [{**zone, "state": UNKNOWN, "tracks": []} for zone in zones]
+
     def snapshot(self, now_ms):
         version_state = ("reported" if self.version else
                          "unreported" if self.info_silent or self.kind == "replay" else "waiting")
@@ -398,7 +403,7 @@ class GatewayState:
             "light": {**self.light.snapshot(self.connected), "last_ack": self.light_ack},
             "link": self.link_health.summary(now_ms),
             "alerts": self.link_health.active() if self.connected or self.kind != "replay" else [],
-            "zones": self.zones.snapshot(),
+            "zones": self._zones_now(now_ms),
             "restart": self.restart,
             "hands": self.motion_ms is not None and now_ms - self.motion_ms <= MOTION_FRESH_MS,
             "care": self.care.snapshot(now_ms),
