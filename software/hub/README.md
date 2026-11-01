@@ -126,6 +126,8 @@ The shell shows passwords when it lists networks, and moving one means deleting 
 
 The radar can hold a track on something that is not there, so the Hub decides which tracks are people (`s2i_hub/people.py`). The first track in an empty room counts at once. A track that begins beside someone counts once it has moved 0.8 m, or if it begins near where a person was lost in the last 30 s. Over 226,000 recorded frames this took two or more tracks from 27.9% of frames to 1.7%, and left nobody in 1.6%, some of them the false track alone. A second person who is already sitting still when the Hub starts is not counted until they move. Recordings keep every track.
 
+Once a room has been drawn, a track more than 0.3 m past its walls is nobody. If that leaves the room looking empty, Home says the radar sees something past the walls, because a wall drawn in the wrong place would otherwise hide someone. The sample room filters nothing.
+
 ## Trying it with a person
 
 Green lights show that devices are talking, not that the radar sees anyone. Devices offers two short exercises, which run on Home so they can be followed from across the room.
@@ -141,26 +143,35 @@ Each result goes on the timeline. A wave run keeps every time, so it also serves
 
 The radar node adds a reserved entry, id 254, to its target list: how many points near the nearest track move fast, and their mean speed. The gateway checks and forwards the list without reading it, so this needs no gateway change. A Hub older than this would draw that entry as a person, so update the Hub before the radar node.
 
-A wave is three separate bursts of fast motion within 2.5 s while standing still, and one long wave counts once. On 16 labelled two-second waves it recognised 8, so wave hard for about three seconds. On the mHomeGes dataset, thinned to match this radar, it gave 0.07 false events a minute during other deliberate gestures and 1.4 an hour in daily activity. One person made the waves, in one room, and the settings were chosen on these same waves.
+A wave is the hand changing direction twice within 2 s, at any distance. Three separate bursts of fast motion within 2.5 s also count, and one long wave counts once. On 16 labelled two-second waves, turns found 13 where bursts alone found 8.
 
-With elevation on, a wave also shows as points moving well above the track, at 2.4 m too and with a sideways wave. How many frames that takes depends on how densely they come: 4 in 0.5 s, 6 in 2 s or 8 in 3 s. On the evening of 10/31 the answer came a median 0.8 s after the first such frame, against 1.5 s for a flat 8 in 3 s, and the page shows dots as soon as a wave begins. The price was about 18 more short movements an hour read as waves. Those were not labelled, so some may be short real waves, and only three waves have been checked against a camera.
+With elevation on, a wave also shows as points moving well above the track. Close up, six such frames in a second are enough. Beyond 2 m the turns are too sparse to count, so these frames need a fast frame with them and a body that stays where it is: 4 in 0.5 s, 6 in 2 s or 8 in 3 s. The page shows dots as soon as a wave begins. Three waves checked against a camera were answered in 1.3, 0.9 and 0.5 s. Two waves were recognised in 1.3 tracked hours after midnight, when nobody was trying.
+
+One person made these waves in one room, and the settings were chosen on the same recordings the numbers come from.
 
 ## Someone may need help
 
-The Hub reads each track's height as standing, sitting or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Sitting or standing still is no concern, however long it lasts. Someone on the floor, away from a bed or chair, who is not moving is asked about first, on screen, then staff are told. A wave, moving again or getting up ends it. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person, but on its own it only raises the question.
+The Hub reads each person as standing, sitting or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Sitting and standing are told apart by the mean height of the highest points near the track, and only swap after movement. Someone slumped in a chair is not called on the floor, because their highest points stay up. On one labelled session this gave 99.6% of 1,384 frames, and about 14 changes an hour over a real evening, but the thresholds were set on that same person.
 
-These heights were set on one person in one room with the radar 1.46 m up. A chair 2 m from the radar and a bed have not been measured, and sitting and lying on the floor read the same. Radar software without elevation gives no posture, and the Hub then watches for someone who stopped abruptly and stayed down, or who has not moved for a long time away from a bed or chair.
+Sitting or standing still is no concern, however long it lasts. Someone on the floor, away from a bed or chair, who is not moving is asked about first, on screen, then staff are told. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
 
 | | Ask | Tell staff |
 | --- | --- | --- |
-| On the floor, or after an abrupt stop | 20 s | 60 s |
+| On the floor after a fast drop, or after an abrupt stop | 20 s | 60 s |
+| On the floor with no drop seen | 40 s | 120 s |
 | Otherwise | 15 min | 30 min |
 
-The long waits come from 5.7 hours of real recordings with no fall in them, with no bed or chair marked: 2 and 5 minutes gave 4.4 false alerts an hour, and 15 and 30 minutes gave 0.17. No real fall has been tested. This is a prompt to go and look. It is not a medical device and cannot notice every fall.
+Only getting up ends a concern about the floor: three seconds sitting or standing, with points near them to show it. Moving about on the floor does not, and a wave from the floor is passed on to staff and cancels nothing. A height with no points near it for 30 s is not believed. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person, and someone up beside where it vanished ends the concern.
+
+Nothing here has been tested on a real fall. On 6 tracked hours of real use the only concerns were the two times someone lay on the floor on purpose, but those hours are one person in one room, and a chair 2 m from the radar and a bed have not been measured. Sitting and lying on the floor read the same. Radar software without elevation gives no posture, and the Hub then watches for someone who stopped abruptly and stayed down, or who has not moved for a long time away from a bed or chair.
+
+The long waits come from 5.7 hours of real recordings with no fall in them, with no bed or chair marked: 2 and 5 minutes gave 4.4 false alerts an hour, and 15 and 30 minutes gave 0.17. This is a prompt to go and look. It is not a medical device and cannot notice every fall.
 
 ## Room status
 
-Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. Without frames it says not sure, never vacant.
+Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
+
+Staff press In service when they start and Done when they finish, so housekeeping is not read as the guest coming back. Done also ends the cleaning request. Rented says if the room is sold tonight. There is no link to a hotel's booking system, so someone has to set it.
 
 ## Practice
 
@@ -172,17 +183,23 @@ Rules read the same notes as the timeline and decide what the room's devices sho
 
 Quiet services watch the ordinary day (`s2i_hub/routines.py`). Each has its own switch and wait in Settings, and each raises a concern on Home and sends a message that is never marked urgent. They are for peace of mind, not emergencies, and they are not medical advice.
 
-| Service | Says something when | Default |
-| --- | --- | --- |
-| A long time in the bathroom | Someone went in and has not been seen since | 40 min |
-| Up at night | Someone left the bed during the night hours and has not gone back | 30 min |
-| Not up by the morning | Someone is still in bed at this time. Off by default, because a hotel guest may sleep in | 09:00 |
-| Save energy when empty | The room has looked empty for this long. Decided and shown, not carried out, until heating and lights are connected | 15 min |
-| Housekeeping | A guest who asked for it has gone out, unless Do not disturb is on | 5 min |
+| Service | Says something when | Wait | On at first |
+| --- | --- | --- | --- |
+| A long time in the bathroom | Someone went in and has not been seen since | 30 min | No |
+| Up at night | Someone left the bed during the night hours and has not gone back | 30 min | No |
+| Left at night | Someone went to the door during the night hours and has not been seen since | 3 min | No |
+| Not up by the morning | Someone is still in bed at this time | 10:00 | No |
+| Save energy when empty | The room has looked empty for this long. Decided and shown, not carried out, until heating and lights are connected | 30 min | Yes |
+| Housekeeping | A guest who asked for it has gone out, unless Do not disturb is on | 5 min | Yes |
+| Long Do not disturb | Do not disturb has been on this long. It does not replace the hotel's own check | 24 h | No |
+| Rented and occupied differ | Someone is in a room marked not rented, or a rented room has looked empty for a day | 10 min, 24 h | Yes |
+| Not reporting | The radar has gone quiet. Not while the guest has paused sensing | 5 min | Yes |
+
+What people do in their room is theirs, so anything about a person's body or sleep is off, and not even counted, until someone turns it on with that person's agreement.
 
 The radar does not see through a bathroom door, so a track ends there and the room looks empty. A visit therefore lasts until someone is seen after leaving the area, and the room does not count as empty until then. Nothing is claimed while the radar is down.
 
-Room use on the History page gives the day in short: time on the floor, anything worth a look, trips out of bed at night, bathroom visits and how long the room was empty. Like the rest of that page, these are totals and no moment can be read back from them.
+Room use on the History page gives the day in short: time on the floor, anything worth a look, trips out of bed at night, bathroom visits and how long a rented room looked empty. Empty hours are given for both the 10 minute wait and a 30 minute one, and are marked as an estimate because air conditioning is not connected. It also says how long someone was in but barely moved for half an hour or more, which is where a sensor that needs movement could call a room empty. Like the rest of that page, these are totals and no moment can be read back from them.
 
 These waits are reasoned, not measured: none has been tested on a real resident or guest, and bathroom and bed areas depend on where they are drawn. In Practice, each minute of a wait takes a second.
 
