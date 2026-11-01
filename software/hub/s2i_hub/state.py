@@ -282,7 +282,8 @@ class GatewayState:
             self.waves.frame(None, 0, now_ms)
             return []
         speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
-        if not self.waves.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000):
+        where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
+        if not self.waves.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where):
             return []
         zone = self.zones.holding(motion["track"])
         return [("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],

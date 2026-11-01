@@ -15,11 +15,19 @@ leaves almost none, but with elevation on it shows up another way: while the han
 well above the track. They stop when the hand stops, so a raised hand held still does not count. On the 10/31 recording
 the camera saw moving hands in the same seconds the radar saw these points, at 2.4 m and with a sideways wave too.
 
-Sitting or standing still such a frame is rare, about one every ten seconds, and a wave is a burst of them, so how many
-are needed depends on how densely they come. Over that evening's real waves the answer came a median 0.8 s after the
-first raised frame, where a flat eight frames in three seconds took 1.5 s. The price is about 18 more short movements an
-hour taken for waves. Some of those were probably short real waves: nobody labelled them."""
+A hand going to and fro shows best as the fast points turning from one direction to the other, which a push or a reach
+does not do, so two turns within two seconds is a wave at any distance. It is the oldest idea in this field (WiSee, 2013),
+and on our recordings it found 13 of the 16 waves where the bursts alone found 8. A turn is seen at about 0.5 m/s.
+
+Raised points are weaker evidence: on 10/31 they came at 0.8 frames a second with the hand still and 2 to 3 with it
+waving. So beyond 2 m, where turns are too sparse to count, they need a fast frame to go with them and a body staying
+where it is. Close up, a hand beside the head makes them far thicker. Six in a second was seen 45 times in 1.5 hours
+of trying to wave and twice in 1.3 hours of not, and without it those tries were missed.
+
+None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
+were chosen on the same recordings they are quoted from."""
 from collections import deque
+import math
 
 WALK_M_S = .7            # a track faster than this is walking, and walking swings the arms
 SETTLE_MS = 1000         # stay quiet this long after walking
@@ -34,10 +42,30 @@ OVERHEAD_M = .4          # a point this far above the track is a hand over the h
 OVERHEAD = ((4, 500), (6, 2000), (8, 3000))  # this many such frames within this long are a wave
 OVERHEAD_KEPT_MS = OVERHEAD[-1][1]
 BUILDING_MS = 1000       # the page shows a wave beginning from the frames this recent
+FLIPS = 2                # the hand changing direction this many times...
+FLIP_PEAK_M_S = .5       # ...each way reaching this speed...
+FLIP_WINDOW_MS = 2000    # ...within this long is a wave
+FLIP_GAP_MS = 900        # a turn takes no longer than this
+RUN_JOIN_MS = 300        # fast frames the same way this close are one stroke
+CEILING_M = .95          # a point this far above the radar is 2.4 m up: a reflection, not a hand
+FAR_M = 2.0              # beyond this the turns are too sparse to count, so raised points have to do
+SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
+ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
+DRIFT_M = .4             # ...and a body that has not moved this far
+NEAR_BURST = (6, 1000)   # close up, raised points as thick as this are a hand beside the head
 
 
 class Burst:
     def __init__(self, t_ms, speed):
+        self.start_ms = self.end_ms = t_ms
+        self.peak = abs(speed)
+
+
+class Run:
+    """One stroke of the hand: fast frames all going the same way."""
+
+    def __init__(self, sign, t_ms, speed):
+        self.sign = sign
         self.start_ms = self.end_ms = t_ms
         self.peak = abs(speed)
 
@@ -51,11 +79,20 @@ class WaveDetector:
         self.waiting = False
         self.moved_ms = None
         self.overhead = deque()
+        self.runs = []
+        self.fast = deque()      # (t_ms, toward, away) of frames with fast points
+        self.body = deque()      # (t_ms, x, y)
         self.t_ms = 0
 
-    def reset(self):
+    def _clear(self):
         self.bursts = []
+        self.runs = []
         self.overhead.clear()
+        self.fast.clear()
+
+    def reset(self):
+        self._clear()
+        self.body.clear()
         self.track = None
 
     def _note(self, speed, t_ms):
@@ -66,9 +103,23 @@ class WaveDetector:
         else:
             self.bursts.append(Burst(t_ms, speed))
 
+    def _stroke(self, speed, t_ms):
+        sign = 1 if speed > 0 else -1
+        last = self.runs[-1] if self.runs else None
+        if last and last.sign == sign and t_ms - last.end_ms <= RUN_JOIN_MS:
+            last.end_ms = t_ms
+            last.peak = max(last.peak, abs(speed))
+        else:
+            self.runs.append(Run(sign, t_ms, speed))
+
     @property
     def strong(self):
         return sum(burst.peak >= PEAK_M_S for burst in self.bursts)
+
+    @property
+    def flips(self):
+        strokes = [run for run in self.runs if self.t_ms - run.end_ms <= FLIP_WINDOW_MS and run.peak >= FLIP_PEAK_M_S]
+        return sum(a.sign != b.sign and b.start_ms - a.end_ms <= FLIP_GAP_MS for a, b in zip(strokes, strokes[1:]))
 
     def _overhead_within(self, ms):
         return sum(self.t_ms - t_ms <= ms for t_ms in self.overhead)
@@ -76,20 +127,35 @@ class WaveDetector:
     @property
     def building(self):
         """How far a wave has got, for the page to show. One raised frame alone says nothing: they come by themselves."""
-        return min(BURSTS, max(self.strong, self._overhead_within(BUILDING_MS) - 1))
+        return min(BURSTS, max(self.strong, self.flips + 1 if self.flips else 0, self._overhead_within(BUILDING_MS) - 1))
 
-    def _waving(self):
-        return self.strong >= BURSTS or any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD)
+    def _steady_far_away(self):
+        """Raised points alone happen on their own. From far away they count only with the hand seen moving, and with
+        the person staying where they are, because reaching and leaning raise points too."""
+        toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
+        drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0) if self.body else 0
+        return self.fast and not (max(toward, away) >= ONE_WAY and min(toward, away) == 0) and drift < DRIFT_M
 
-    def _overhead(self, motion, track_z_m, t_ms):
-        if motion["near"] and motion["top_m"] - track_z_m >= OVERHEAD_M and not self.waiting:
-            self.overhead.append(t_ms)
+    def _waving(self, range_m):
+        if self.strong >= BURSTS or self.flips >= FLIPS:
+            return True
+        if range_m >= FAR_M:
+            return any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD) and self._steady_far_away()
+        return self._overhead_within(NEAR_BURST[1]) >= NEAR_BURST[0]
+
+    def _trim(self, t_ms):
         while self.overhead and t_ms - self.overhead[0] > OVERHEAD_KEPT_MS:
             self.overhead.popleft()
+        while self.fast and t_ms - self.fast[0][0] > SUPPORT_MS:
+            self.fast.popleft()
+        while self.body and t_ms - self.body[0][0] > SUPPORT_MS:
+            self.body.popleft()
+        self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
+        self.runs = [run for run in self.runs if t_ms - run.end_ms <= FLIP_WINDOW_MS]
 
-    def frame(self, motion, track_speed, t_ms, track_z_m=0):
-        """motion comes from the radar node, or None without a track, and track_z_m is the track's height from the
-        radar. Returns True on the frame a wave is recognised."""
+    def frame(self, motion, track_speed, t_ms, track_z_m=0, where=(0, 0)):
+        """motion comes from the radar node, or None without a track, track_z_m is the track's height from the radar and
+        where is its position from the radar. Returns True on the frame a wave is recognised."""
         self.t_ms = t_ms
         if motion is None:
             self.reset()
@@ -99,24 +165,30 @@ class WaveDetector:
             self.track = motion["track"]
         if track_speed > WALK_M_S:
             self.quiet_until_ms = t_ms + SETTLE_MS
-            self.bursts = []
-            self.overhead.clear()
+            self._clear()
             return False
-        self._overhead(motion, track_z_m, t_ms)
-        high = motion["near"] and motion["top_m"] - track_z_m >= OVERHEAD_M
-        if high or (motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S):
+        self.body.append((t_ms, *where))
+        lift = motion["top_m"] - track_z_m
+        high = motion["near"] and lift >= OVERHEAD_M and motion["top_m"] <= CEILING_M
+        fast = motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S
+        if high or fast:
             self.moved_ms = t_ms
-            if not self.waiting and not high:
-                self._note(motion["mean_m_s"], t_ms)
         elif self.waiting and t_ms - self.moved_ms >= REARM_MS:
             self.waiting = False
-        self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
+        if not self.waiting:
+            if high:
+                self.overhead.append(t_ms)
+            if fast:
+                self.fast.append((t_ms, motion["toward"], motion["away"]))
+                self._stroke(motion["mean_m_s"], t_ms)
+                if not high:
+                    self._note(motion["mean_m_s"], t_ms)
+        self._trim(t_ms)
         cooling = self.last_wave_ms is not None and t_ms - self.last_wave_ms < COOLDOWN_MS
-        if t_ms < self.quiet_until_ms or cooling or not self._waving():
+        if t_ms < self.quiet_until_ms or cooling or not self._waving(math.hypot(*where)):
             return False
         self.last_wave_ms = t_ms
         self.moved_ms = t_ms
         self.waiting = True
-        self.bursts = []
-        self.overhead.clear()
+        self._clear()
         return True
