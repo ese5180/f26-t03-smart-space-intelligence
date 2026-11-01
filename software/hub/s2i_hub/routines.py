@@ -63,7 +63,7 @@ class Routines:
         self.visit = None
         self.up_ms = None
         self.bed_ms = None
-        return [note for what in list(self.open) for note in self._clear(what, "unknown")]
+        return [note for what in list(self.open) if what != "dnd" for note in self._clear(what, "unknown")]  # that is the guest's own switch
 
     def _is_night(self, minute):
         path = self.settings["night_path"]
