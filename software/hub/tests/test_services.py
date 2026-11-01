@@ -124,6 +124,13 @@ class PostureCareTests(unittest.TestCase):
         self.assertEqual(kinds(self.still(watch, None, 11)), ["care.check"])
         self.assertEqual(kinds(watch.frame([], None, lambda _: False, 11000, leaving=lambda x, y: True)), ["care.cleared"])
 
+    def test_a_new_track_standing_there_only_says_someone_is_there(self):
+        watch = self.watch()
+        self.still(watch, "floor", 6)
+        watch.frame([], None, lambda _: False, 6000)
+        notes = self.still(watch, "stand", 4, start_ms=6100, x=1.3, track=2)
+        self.assertEqual([detail["reason"] for kind, detail in notes if kind == "care.cleared"], ["someone_there"])
+
     def test_a_new_track_walking_off_does_not_end_a_concern_about_the_floor(self):
         watch = self.watch()
         self.still(watch, "floor", 6)
@@ -465,6 +472,16 @@ class OccupancyTests(unittest.TestCase):
             self.frame([], t_ms)
         self.assertEqual(self.state.occupancy(700_000)["state"], "vacant")
         self.assertEqual(self.state.occupancy(705_000)["state"], "unknown")
+
+
+class OddDates(unittest.TestCase):
+    def test_no_such_day_gives_no_week(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(Insights(Path(folder)).week("2026-02-31"), [])
+
+    def test_nor_does_a_day_too_early_to_count_back_from(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(Insights(Path(folder)).week("0001-01-03"), [])
 
 
 class EmptyRoomHours(unittest.TestCase):

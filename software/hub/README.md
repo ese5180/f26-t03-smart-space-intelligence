@@ -172,7 +172,7 @@ The long waits come from 5.7 hours of real recordings with no fall in them, with
 
 ## Room status
 
-Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. A track that ends in a bed or chair area does not count towards that: the room stays occupied for up to 12 hours, until a track that begins at that bed or chair lasts five seconds. A blip or someone else coming and going does not end it, and if the radar was blind since then it says not sure. This has not been tested on a sleeping person. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
+Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. A track that ends in a bed or chair area does not count towards that: the room stays occupied for up to 12 hours, until a track that begins at that bed or chair lasts five seconds. A blip or someone else coming and going does not end it, a track that only passed through does not start it, and if the radar was blind since then it says not sure unless someone has been seen. This has not been tested on a sleeping person. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
 
 Staff press In service when they start and Done when they finish, so housekeeping is not read as the guest coming back. Done also ends the cleaning request, and two hours in service is mentioned in case it was forgotten. Rented says if the room is sold tonight. There is no link to a hotel's booking system, so someone has to set it.
 
@@ -201,7 +201,7 @@ Quiet services watch the ordinary day (`s2i_hub/routines.py`). Each has its own 
 | Housekeeping left on | In service has stayed on this long | 2 h | Yes |
 | Not reporting | Frames that had been coming have stopped. Not while the guest has paused sensing | 5 min | Yes |
 
-What people do in their room is theirs, so anything about a person's body or sleep is off until someone turns it on with that person's agreement. Until then visits to a bathroom area and time in a bed area stay out of the timeline and the totals, lying down is shown live but not kept, and how long someone kept still and the week view are not counted or shown.
+What people do in their room is theirs, so anything about a person's body or sleep is off until someone turns it on with that person's agreement. Until then visits to a bathroom area and time in a bed area stay out of the timeline and the totals, the night light from leaving a bed is not written down, lying down is shown live but not kept, and how long someone kept still and the week view are not counted or shown.
 
 The radar does not see through a bathroom door, so a track ends there and the room looks empty. A visit therefore lasts until someone is seen after leaving the area, and the room does not count as empty until then. Nothing is claimed while the radar is down.
 
@@ -219,7 +219,7 @@ Without fresh frames every entity is unavailable, never off, and a last-will mes
 
 Replays are never published, and practice appears as a separate device, so neither can set off a real automation. If the broker is down the Hub carries on and retries, waiting from 1 s up to 60 s. The password is kept in `~/.s2i/private`, not in `settings.json`, and the page never gets it back. The link is not encrypted, so keep the broker on a private network.
 
-Tested with Home Assistant 2024.12.5 and amqtt on Windows against the simulator, not yet with a real gateway or Mosquitto.
+Tested with Home Assistant 2024.12.5 and amqtt on Windows against the simulator, not yet with a real gateway or Mosquitto. The demo timer applies here too, so keep automations off during a demonstration.
 
 ## Device states
 

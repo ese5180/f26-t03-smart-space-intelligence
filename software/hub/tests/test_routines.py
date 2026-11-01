@@ -381,9 +381,24 @@ class Guest(unittest.TestCase):
         notes = run(routines, 12, occupancy=lambda t_ms: {"state": "occupied", "since_ms": 0})
         self.assertNotIn("routine.raised", kinds(notes))
 
-    def test_someone_last_seen_resting_is_not_someone_in_a_room_they_should_not_be(self):
+    def test_someone_asleep_in_a_room_marked_not_rented_is_mentioned(self):
         routines = Routines(self.values(rented=False))
-        self.assertNotIn("routine.raised", kinds(run(routines, 30, occupancy=lambda t_ms: {"state": "occupied", "since_ms": t_ms, "resting": True})))
+        notes = run(routines, 30, occupancy=lambda t_ms: {"state": "occupied", "since_ms": 0, "resting": True})
+        self.assertEqual([detail["what"] for kind, detail in notes if kind == "routine.raised"], ["mismatch"])
+
+    def test_a_passer_by_is_not_mentioned_on_the_demo_timer_either(self):
+        routines = Routines(merged(self.values(rented=False), {"demo_timer": True}))
+        ticks = [routines.tick(i * 1000, DAY, {"state": "occupied", "since_ms": 0}) for i in range(600)]
+        self.assertNotIn("routine.raised", [kind for notes in ticks for kind, _ in notes])
+
+    def test_blips_do_not_repeat_the_mention_of_housekeeping_left_on(self):
+        routines = Routines(self.values(in_service=True))
+        run(routines, 130, step_min=5)
+        notes = []
+        for blip in range(4):
+            notes += routines.note("zone.state", {"state": "unknown"}, (140 + blip) * MIN_MS, DAY)
+            notes += routines.tick((140 + blip) * MIN_MS, DAY, SEEN((140 + blip) * MIN_MS))
+        self.assertNotIn("routine.raised", kinds(notes))
 
     def test_it_clears_when_they_match_again(self):
         values = self.values(rented=False)

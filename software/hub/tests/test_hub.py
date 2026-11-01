@@ -1,5 +1,6 @@
 """End to end over real TCP: fake gateway -> gateway source -> Hub -> REST and WebSocket."""
 import asyncio
+from datetime import datetime
 import json
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from s2i_hub.api import create_app
 from s2i_hub.hub import Config, Hub
 from s2i_hub.sources.fake_gateway import FakeGateway
 from s2i_hub.sources.gateway import GatewaySource
+from s2i_hub.rooms import DEFAULT_RADAR
 from s2i_hub.state import GatewayState
 
 
@@ -271,6 +273,37 @@ class PrivateAreas(unittest.TestCase):
     def test_other_areas_are_kept(self):
         self.assertTrue(self.kept("zone.entered", kind="path"))
         self.assertTrue(self.kept("posture.changed", posture="sit", was="stand"))
+
+    def test_the_time_of_day_in_a_private_area_is_not_counted(self):
+        self.state.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": 0, "y0": 0, "x1": 2, "y1": 2}])
+        self.state.frame = {"targets": [{"id": 1, "x_mm": 1000, "y_mm": 1000}, {"id": 2, "x_mm": 3000, "y_mm": 3000}]}
+        self.assertEqual([t["id"] for t in self.hub._countable(self.state)], [2])
+        self.hub.update_settings({"routines": {"night_on": True}})
+        self.assertEqual(len(self.hub._countable(self.state)), 2)
+
+    def test_the_time_spent_in_a_private_area_is_not_kept(self):
+        self.state.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": 0, "y0": 0, "x1": 9, "y1": 9}])
+        self.state.connection(True, 0)
+        self.state.packet({"kind": p.TARGETS, "gateway_boot_id": 1, "gateway_seq": 1, "gateway_uptime_ms": 1, "source": "live_radar", "seq": 0, "frame": 1,
+                           "targets": [{"id": 1, "x_mm": 1000, "y_mm": 1000}]}, 5000)
+        self.state.zones.snapshot = lambda: [{"name": "Bed", "kind": "bed", "state": "occupied"}]
+        self.hub._tally(self.state, 1_700_000_000_000)
+        self.assertEqual(self.hub.insights.report(datetime.fromtimestamp(1_700_000_000).strftime("%Y-%m-%d"))["areas"], {})
+
+    def test_turning_on_the_lights_from_a_bed_stays_out_of_the_records(self):
+        self.assertFalse(self.kept("service.light", cause="left the bed"))
+
+    def test_a_wave_is_kept_but_not_where_it_was(self):
+        detail = {"track": 1, "zone": "bath", "name": "Bathroom", "kind": "bathroom"}
+        self.assertTrue(self.hub._kept(self.state, "gesture.wave", detail))
+        self.assertIsNone(self.hub._written(self.state, "gesture.wave", detail)["name"])
+
+    def test_a_new_room_reaches_what_is_running(self):
+        hub = self.hub
+        hub.states["g"] = self.state
+        hub._notes = lambda *note: None
+        hub.save_shape({"outline": [(0, 0), (4, 0), (4, 4), (0, 4)], "radar": {**DEFAULT_RADAR}, "items": [], "openings": []})
+        self.assertEqual(self.state.outline, [(0, 0), (4, 0), (4, 4), (0, 4)])
 
     def test_practice_shows_everything(self):
         self.assertTrue(self.hub._kept(GatewayState("s", "simulator"), "zone.entered", {"kind": "bathroom"}))

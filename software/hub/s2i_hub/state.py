@@ -82,6 +82,7 @@ class GatewayState:
         self.rested_ms = None     # when a track ended in a bed or chair
         self.rest_zone = None     # and which
         self.rest_tracks = {}     # track id: when a track began there
+        self.tracks_seen = set()  # who was in the last frame
         self.framed = False       # frames have come at some time, so their stopping means something
         self.beyond_ms = None     # when something was last seen past the walls
         self.kind = kind          # gateway, simulator or replay
@@ -128,7 +129,9 @@ class GatewayState:
     def _unobserved(self, now_ms):
         self.watching_since_ms = None
         self.anchor = None
-        resting = next((z for z in self.zones.zones for zone, _ in self.zones.present if z["id"] == zone and z["kind"] in REST_KINDS), None)
+        self.rest_tracks, self.tracks_seen = {}, set()
+        resting = next((z for z in self.zones.zones for (zone, _), presence in self.zones.present.items()
+                        if presence.confirmed and z["id"] == zone and z["kind"] in REST_KINDS), None)
         if resting:
             self._rested_in(resting, now_ms)
         return self.zones.no_data(now_ms) + self.care.no_data()
@@ -144,12 +147,13 @@ class GatewayState:
     def _got_up(self, targets, now_ms):
         """Only a track that began where someone was resting says they got up. A blip does not last, and somebody else
         coming and going says nothing about them."""
+        before, self.tracks_seen = self.tracks_seen, {target["id"] for target in targets}
         if self.rested_ms is None:
             return
         known, self.rest_tracks = self.rest_tracks, {}
         for target in targets:
             began = known.get(target["id"])
-            if began is None and contains(self.rest_zone, target["x_mm"] / 1000, target["y_mm"] / 1000, REST_MARGIN_M):
+            if began is None and target["id"] not in before and contains(self.rest_zone, target["x_mm"] / 1000, target["y_mm"] / 1000, REST_MARGIN_M):
                 began = now_ms
             if began is None:
                 continue
@@ -168,11 +172,13 @@ class GatewayState:
         someone keeping still. Calling a sleeping guest's room empty is the worst thing this can say."""
         if not self.reporting(now_ms):
             return {"state": "unknown", "since_ms": None}
-        if self.rested_ms is not None and now_ms - self.rested_ms < RESTING_MS:
-            if self.rested_ms < self.watching_since_ms:
-                return {"state": "unknown", "since_ms": None}  # blind since then, so they may have gone
-            return {"state": "occupied", "since_ms": self.someone_ms, "resting": True}
         vacant_ms = SHOWN_VACANT_MS if self.kind == "simulator" or self.settings["demo_timer"] else VACANT_MS
+        if self.rested_ms is not None and now_ms - self.rested_ms < RESTING_MS:
+            if self.rested_ms >= self.watching_since_ms:
+                return {"state": "occupied", "since_ms": self.someone_ms, "resting": True}
+            if self.someone_ms < self.watching_since_ms or now_ms - self.someone_ms >= vacant_ms:
+                return {"state": "unknown", "since_ms": None}  # blind since then, so they may have gone
+            return {"state": "occupied", "since_ms": self.someone_ms}
         if self.someone_ms is not None and now_ms - self.someone_ms < vacant_ms:
             return {"state": "occupied", "since_ms": self.someone_ms}
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms, self.beyond_ms or 0)
@@ -190,7 +196,7 @@ class GatewayState:
 
     def barely_moving(self, now_ms):
         """In the room for a long while in almost one place, which is where a sensor that needs movement gets it wrong."""
-        return self.anchor is not None and self.occupancy(now_ms)["state"] == "occupied" and now_ms - self.anchor[2] >= BARELY_MOVING_MS
+        return self.settings["routines"]["night_on"] and self.anchor is not None and self.occupancy(now_ms)["state"] == "occupied" and now_ms - self.anchor[2] >= BARELY_MOVING_MS
 
     def _reset_info(self):
         self.version = None
@@ -199,8 +205,12 @@ class GatewayState:
         self.info_silent = False
 
     def new_layout(self, zones, now_ms):
-        self.forget_rest()
         """Areas start over, so what the rules were following in the old ones ends with them."""
+        kept = next((zone for zone in zones if self.rest_zone and zone["id"] == self.rest_zone["id"]), None)
+        if kept:
+            self.rest_zone = kept
+        else:
+            self.forget_rest()
         notes = self.zones.no_data(now_ms)
         self.zones.set_zones(zones)
         return self._serve(notes, now_ms)
@@ -341,7 +351,7 @@ class GatewayState:
         self._got_up(targets, now_ms)
         notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
         for kind, detail in notes:
-            if kind == "zone.left" and detail.get("lost") and detail["kind"] in REST_KINDS:
+            if kind == "zone.left" and detail.get("lost") and detail["kind"] in REST_KINDS and detail["stayed_ms"] >= ROSE_MS:
                 self._rested_in(next(z for z in self.zones.zones if z["id"] == detail["zone"]), now_ms)
         self._anchor(targets, now_ms)
         if self.settings["care"]["enabled"]:

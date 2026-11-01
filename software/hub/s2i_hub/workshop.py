@@ -35,7 +35,7 @@ LOG_LINES = 5
 SECRET = re.compile(r"PROJECT_KEY")
 STEP = re.compile(r"\[(\d+)/(\d+)\]")
 ATTEMPTS = 3
-RETURN_S = 90            # after flashing over USB, Wi-Fi and the Hub's search take up to about this long
+RETURN_S = 180           # after flashing over USB, Wi-Fi and the Hub's search take about 90 s at home, longer on a busy network
 POLL_S = 1
 TOOL_S = 900             # no tool here takes this long; one that does has hung
 FAULTY_RAN_S = 150       # measured 384 s: the swap, the watchdog and the swap back. Quicker means it never ran
@@ -220,7 +220,7 @@ class Workshop:
     def _memfault_key(self):
         try:
             found = re.search(r'"([^"]+)"', (self.private / MEMFAULT_FILE).read_text(encoding="utf-8-sig"))
-        except OSError:
+        except (OSError, ValueError):
             return None
         return found[1] if found else None
 

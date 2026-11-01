@@ -156,7 +156,7 @@ class HomeAssistant:
                 "people": str(max(len(people), 1)) if room == "occupied" else "0" if room == "vacant" else NOT_SURE,
                 # Off says something was watching. With care turned off, or the room not yet read, nothing was.
                 "help": ON if care and care["stage"] == ALERT else NOT_SURE if room == "unknown" or not self.settings["care"]["enabled"] else OFF,
-                "posture": (people[0]["posture"] or "unknown") if len(people) == 1 else "unknown",
+                "posture": people[0]["posture"] if len(people) == 1 and people[0]["posture"] in ("stand", "sit", "floor") else "unknown",
                 **{f"area-{zone['id']}": READS.get(zone["state"], NOT_SURE) for zone in self._areas(state)}}
 
     def _messages(self, state, now_ms):

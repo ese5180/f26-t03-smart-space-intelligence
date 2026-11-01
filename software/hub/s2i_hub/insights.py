@@ -144,9 +144,9 @@ class Insights:
         routine monitoring is not shown to help anyone, and a week is too little to say what is usual."""
         try:
             end = datetime.strptime(day, "%Y-%m-%d") if day else datetime.now()
-        except ValueError:
-            end = datetime.now()  # the shape of a date, like 02-31, but no such day
-        days = [(end - timedelta(days=back)).strftime("%Y-%m-%d") for back in range(6, -1, -1)]
+            days = [(end - timedelta(days=back)).strftime("%Y-%m-%d") for back in range(6, -1, -1)]
+        except (ValueError, OverflowError):  # the shape of a date, like 02-31 or the year 1, but no use as one
+            return []
         loaded = [self.today if self.today and self.today["day"] == d else self._load(d) for d in days]
         return [{"day": data["day"], "hours": [round(h) for h in data["hours"]], "watched": data["frames"] > 0} for data in loaded]
 

@@ -258,14 +258,46 @@ class RestingTests(unittest.TestCase):
         self.frames(state, True, .5, end)
         self.assertIsNotNone(state.rested_ms)
 
-    def test_someone_else_coming_and_going_does_not(self):
-        bed = {**self.BED, "x0": 3, "x1": 4}
-        state = self.state(bed)
-        self.seq = 0
-        for i in range(10):
+    def rest_at_the_far_side(self):
+        state = self.state({**self.BED, "x0": 3, "x1": 4})
+        for i in range(12):
             state.packet({**targets(seq=i, frame=i), "targets": [{"id": 1, "x_mm": 3500, "y_mm": 2000}]}, i * 500)
-        end = self.frames(state, False, 60, 5000)
+        self.seq = 20
+        return state, self.frames(state, False, 60, 6000)
+
+    def test_someone_else_coming_and_going_does_not(self):
+        state, end = self.rest_at_the_far_side()
         self.frames(state, True, 30, end)
+        self.assertIsNotNone(state.rested_ms)
+
+    def test_a_visitor_walking_up_to_the_bed_does_not(self):
+        state, end = self.rest_at_the_far_side()
+        for i in range(60):
+            self.seq += 1
+            x_mm = min(2600, 100 + i * 200)
+            state.packet({**targets(seq=self.seq, frame=self.seq), "targets": [{"id": 2, "x_mm": x_mm, "y_mm": 2000}]}, end + i * 500)
+        self.assertIsNotNone(state.rested_ms)
+
+    def test_a_track_only_passing_through_a_bed_is_nobody_resting(self):
+        state = self.state(self.BED)
+        end = self.frames(state, True, 3)
+        self.frames(state, False, 5, end)
+        self.assertIsNone(state.rested_ms)
+
+    def test_someone_seen_since_being_blind_is_someone_in_the_room(self):
+        state = self.state({**self.BED, "x0": 3, "x1": 4})
+        for i in range(12):
+            state.packet({**targets(seq=i, frame=i), "targets": [{"id": 1, "x_mm": 3500, "y_mm": 2000}]}, i * 500)
+        self.seq = 20
+        end = self.frames(state, False, 10, 6000)
+        state.tick(end + 30_000)
+        end = self.frames(state, True, 5, end + 60_000)
+        self.assertEqual(state.occupancy(end - 100)["state"], "occupied")
+
+    def test_renaming_the_bed_keeps_someone_resting(self):
+        state = self.state(self.BED)
+        self.frames(state, False, 10, self.frames(state, True, 6))
+        state.new_layout([{**self.BED, "name": "Big bed"}], 20_000)
         self.assertIsNotNone(state.rested_ms)
 
     def test_frames_stopping_with_someone_in_bed_counts_as_them_resting(self):
@@ -283,7 +315,7 @@ class RestingTests(unittest.TestCase):
 
     def test_new_areas_start_over(self):
         state = self.state(self.BED)
-        self.frames(state, False, 10, self.frames(state, True, 5))
+        self.frames(state, False, 10, self.frames(state, True, 6))
         state.new_layout([], 20_000)
         self.assertIsNone(state.rested_ms)
 
@@ -359,6 +391,12 @@ class SleepIsPrivate(unittest.TestCase):
 
     def test_nor_is_keeping_still_anywhere_else(self):
         self.assertFalse(self.still([]).barely_moving(1_999_000))
+
+    def test_turning_it_off_stops_the_count_with_nobody_in_view(self):
+        values = merged(DEFAULTS, {"routines": {"night_on": True}})
+        state = self.still([self.BED], values)
+        values["routines"]["night_on"] = False
+        self.assertFalse(state.barely_moving(1_999_000))
 
 
 class WallTests(unittest.TestCase):

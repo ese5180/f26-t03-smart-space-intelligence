@@ -198,7 +198,7 @@ class CareWatch:
                 hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S and peak >= QUICK_M_S
                 watch.abrupt = watch.abrupt or bool(hand) or peak >= 2 * HARD_STOP_M_S
             if posture(track) in OFF_THE_FLOOR and heard(track):
-                notes += self._upright(track, watch, t_ms)
+                notes += self._upright(track, watch, t_ms, "someone_there" if watch.floor and watch.adopted else "upright")
                 continue
             watch.up_ms = None
             if resting(track) or watch.waved_off:

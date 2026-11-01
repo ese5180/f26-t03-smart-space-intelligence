@@ -17,6 +17,7 @@ from .sources.replay import ReplaySource
 from .state import GatewayState
 from .store import Recorder, Timeline
 from .workshop import Workshop
+from .zones import contains
 
 SOURCE = Path(__file__).resolve().parents[3]
 INSTALLED_RADAR_M = 1.46
@@ -91,7 +92,7 @@ class Hub:
         self._notes(state, state.packet(packet, now), now)
         new_frame = packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame
         if new_frame and state.kind == "gateway":
-            self.insights.frame(state.frame["targets"], now)
+            self.insights.frame(self._countable(state), now)
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, packet, now)
         if new_frame:
@@ -116,14 +117,25 @@ class Hub:
     def _kept(self, state, kind, detail):
         if state.kind != "gateway":
             return True
+        if kind == "service.light":
+            return self._agreed("bed")
         if kind.startswith("zone."):
             return self._agreed(detail.get("kind"))
         return kind != "posture.changed" or "lie" not in (detail["posture"], detail["was"]) or self._agreed("bed")
 
+    def _countable(self, state):
+        private = [zone for zone in state.zones.zones if not self._agreed(zone["kind"])]
+        return [target for target in state.frame["targets"] if not any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000) for zone in private)]
+
+    def _written(self, state, kind, detail):
+        """A wave is worth keeping wherever it was, but not where that was if that is private."""
+        private = state.kind == "gateway" and kind == "gesture.wave" and not self._agreed(detail.get("kind"))
+        return {**detail, "zone": None, "name": None, "kind": None} if private else detail
+
     def _notes(self, state, notes, now):
         for kind, detail in notes:
             if self._kept(state, kind, detail):
-                entry = self.timeline.add(state.id, kind, detail, now, persist=state.kind == "gateway")
+                entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")
                 self._publish({"type": "timeline", "entry": entry})
             if state.kind == "gateway":
                 self.insights.event(kind, now, detail)
@@ -438,6 +450,7 @@ class Hub:
         return moved
 
     def use_trace(self, shape, zones):
+        self.drill.room = None  # a second press must not turn the areas again
         self.save_shape(shape)
         self.save_layout(zones)
 

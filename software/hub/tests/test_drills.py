@@ -249,6 +249,21 @@ class HubDrills(unittest.IsolatedAsyncioTestCase):
 
 
 class TurningTheRoomTests(unittest.TestCase):
+    def test_furniture_turns_with_the_radar(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = Hub(Config(data_dir=Path(folder)))
+            hub.rooms.save_shape({"outline": [(-6, -6), (6, -6), (6, 6), (-6, 6)], "radar": {"x": 0, "y": 0, "heading": 0, "range": 6, "fov": 140, "height": 1.46},
+                                  "items": [{"type": "bed", "x": 0, "y": 3, "turn": 10}], "openings": []})
+            hub.drill = SimpleNamespace(kind="trace", room={"turn": 90, "heading": 90, "outline": [(-6, -6), (6, -6), (6, 6), (-6, 6)]})
+            self.assertEqual(hub.traced_shape()["items"], [{"type": "bed", "x": -3, "y": 0, "turn": 100}])
+
+    def test_a_second_press_does_not_turn_them_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = Hub(Config(data_dir=Path(folder)))
+            hub.drill = SimpleNamespace(kind="trace", room={"turn": 90, "heading": 90, "outline": [(-6, -6), (6, -6), (6, 6), (-6, 6)]})
+            hub.use_trace(hub.traced_shape(), [])
+            self.assertIsNone(hub.traced_shape())
+
     def test_areas_and_furniture_turn_with_the_radar(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = Hub(Config(data_dir=Path(folder)))
@@ -388,6 +403,13 @@ class TraceTests(unittest.TestCase):
             path.add(-3 + i * .1, 1)
         for i in range(60):
             path.add(3 - i * .1, 1.05)
+        self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
+
+    def test_there_and_back_round_a_corner_gives_nothing(self):
+        path = tracing.Path()
+        out = [(i * .1, 1) for i in range(40)] + [(4, 1 + i * .1) for i in range(30)]
+        for x, y in [*out, *reversed(out)]:
+            path.add(x, y)
         self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
 
     def test_round_and_round_on_the_spot_gives_nothing(self):

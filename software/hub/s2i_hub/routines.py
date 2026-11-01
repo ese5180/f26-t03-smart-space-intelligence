@@ -83,7 +83,7 @@ class Routines:
         self.up_ms = None
         self.bed_ms = None
         self.door_ms = None
-        return [note for what in list(self.open) if what != "dnd" for note in self._clear(what, "unknown")]  # that is the guest's own switch
+        return [note for what in list(self.open) if what not in ("dnd", "service") for note in self._clear(what, "unknown")]  # that is the guest's own switch
 
     def _is_night(self, minute):
         path = self.settings["night_path"]
@@ -198,7 +198,7 @@ class Routines:
 
     def _mismatch(self, t_ms, occupancy):
         guest, state = self.settings["guest"], occupancy["state"]
-        seen = state == "occupied" and not occupancy.get("resting") and t_ms - occupancy["since_ms"] < SEEN_LATELY_MS
+        seen = state == "occupied" and (occupancy.get("resting") or t_ms - occupancy["since_ms"] < SEEN_LATELY_MS / self.shorten)
         self.in_since_ms = (self.in_since_ms or t_ms) if seen and not self.in_service else None
         lingering = self.in_since_ms is not None and not guest["rented"] and t_ms - self.in_since_ms >= UNRENTED_IN_MS / self.shorten
         deserted = state == "vacant" and guest["rented"] and t_ms - occupancy["since_ms"] >= RENTED_EMPTY_MS / self.shorten
