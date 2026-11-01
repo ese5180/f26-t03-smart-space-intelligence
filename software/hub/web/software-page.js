@@ -3,8 +3,8 @@ import {icon} from './devices.js';
 
 const $ = (id) => document.getElementById(id);
 const ROWS = [
-  {id: 'radar', title: 'Radar over Bluetooth', note: 'The radar node sends what it sees to the gateway.'},
-  {id: 'wifi', title: 'Room data over Wi-Fi', note: 'The gateway sends it on to this computer.'},
+  {id: 'link-radar', title: 'Radar over Bluetooth', note: 'The radar node sends what it sees to the gateway.'},
+  {id: 'link-wifi', title: 'Room data over Wi-Fi', note: 'The gateway sends it on to this computer.'},
   {id: 'report', title: 'Health report to the cloud', note: 'The gateway sends its uptime and reconnects over HTTPS. Needs the USB cable.', button: 'Send report'},
   {id: 'slots', title: 'What is on the gateway', note: 'Reads both image slots by Bluetooth.', button: 'Read'},
   {id: 'update', title: 'Signed update over Bluetooth', note: 'No phone needed. About 3 minutes, and the room goes unseen for 90 seconds of it.'},
@@ -121,12 +121,12 @@ export class SoftwarePage {
   }
 
   result(row, gateway, software, update) {
-    if (row.id === 'radar') {
+    if (row.id === 'link-radar') {
       const fps = gateway?.radar?.fps;
       const good = Boolean(gateway?.connected) && fps > 0;
       return {state: good ? 'good' : 'idle', words: good ? `${fps.toFixed(1)} updates each second` : 'Not reporting right now'};
     }
-    if (row.id === 'wifi') {
+    if (row.id === 'link-wifi') {
       return {state: gateway?.connected ? 'good' : 'idle', words: gateway?.connected ? `Connected at ${gateway.address}` : 'Not connected right now'};
     }
     if (row.id === 'update' && !update.proof && !AT_REST.has(update.stage)) return {state: 'idle', words: 'Running'};
