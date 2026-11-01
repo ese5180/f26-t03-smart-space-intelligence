@@ -70,6 +70,41 @@ class PostureTests(unittest.TestCase):
         self.assertIn("care.check", kinds(notes))
 
 
+class RoutineTests(unittest.TestCase):
+    """From packets to a quiet concern, through the same notes the timeline gets."""
+    ZONES = [{"id": "bath", "name": "Bathroom door", "kind": "bathroom", "x0": -1, "y0": 0, "x1": 1, "y1": 3}]
+
+    def setUp(self):
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", radar={**DEFAULT_RADAR, "height": 1.46})
+        self.s.zones.set_zones(self.ZONES)
+        self.s.connection(True, 0)
+        self.seq = 0
+
+    def frames(self, seconds, start_ms, tracked=True):
+        notes = []
+        for i in range(seconds * 10):
+            self.seq += 1
+            frame = targets(seq=self.seq, frame=self.seq)
+            if not tracked:
+                frame["targets"] = []
+            now = start_ms + i * 100
+            notes += self.s.packet(frame, now)
+            if i % 10 == 0:
+                notes += self.s.tick(now)
+        return notes
+
+    def test_a_long_visit_reaches_the_timeline_and_the_page(self):
+        notes = self.frames(2, 0) + self.frames(2500, 2000, tracked=False)
+        self.assertIn("routine.raised", kinds(notes))
+        self.assertEqual(self.s.snapshot(2_600_000)["routines"]["open"][0]["what"], "bathroom")
+
+    def test_the_room_going_quiet_is_not_a_bathroom_visit_without_one(self):
+        self.s.zones.set_zones([])
+        notes = self.frames(2, 0) + self.frames(1000, 2000, tracked=False)
+        self.assertIn("routine.away", kinds(notes))
+        self.assertNotIn("routine.raised", kinds(notes))
+
+
 class StateTests(unittest.TestCase):
     def setUp(self):
         self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402")

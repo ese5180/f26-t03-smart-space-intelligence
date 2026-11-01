@@ -13,6 +13,7 @@ from .health import LinkHealth
 from .people import People
 from .postures import Postures
 from .rooms import DEFAULT_RADAR
+from .routines import Routines
 from .services import RoomServices
 from .settings import DEFAULTS
 from .zones import ZoneEngine, contains
@@ -25,6 +26,7 @@ MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software t
 REST_KINDS = ("bed", "seat")
 VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a still guest can lose their track
 PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
+PRACTICE_SHORTEN = 60    # a minute of a routine's wait is a second in practice
 DOOR_MARGIN_M = .6
 
 
@@ -100,6 +102,7 @@ class GatewayState:
         self.care = CareWatch()
         self.configure_care()
         self.services = RoomServices(settings)
+        self.routines = Routines(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1)
         self._reset_info()
 
     def configure_care(self):
@@ -152,9 +155,13 @@ class GatewayState:
         """Rules read the same notes the timeline gets, and their decisions join them."""
         if not notes:
             return notes
+        minute = self._minute(now_ms)
+        return notes + [note for kind, detail in notes for rule in (self.services, self.routines) for note in rule.note(kind, detail, now_ms, minute)]
+
+    @staticmethod
+    def _minute(now_ms):
         when = datetime.fromtimestamp(now_ms / 1000)
-        minute = when.hour * 60 + when.minute
-        return notes + [note for kind, detail in notes for note in self.services.note(kind, detail, now_ms, minute)]
+        return when.hour * 60 + when.minute
 
     def _review(self, now_ms):
         notes = []
@@ -347,7 +354,8 @@ class GatewayState:
                 and now_ms - self.radar.last_report_ms > STALE_MS):
             self.radar.stale = True
             notes.append(("radar.stale", {}))
-        return self._serve(notes + self._review(now_ms) + self.services.tick(now_ms), now_ms)
+        notes += self._review(now_ms) + self.services.tick(now_ms)
+        return self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms))
 
     def fps(self, now_ms):
         while self.frame_times and now_ms - self.frame_times[0] > FPS_WINDOW_MS:
@@ -377,4 +385,5 @@ class GatewayState:
             "care": self.care.snapshot(now_ms),
             "occupancy": self.occupancy(now_ms),
             "services": {**self.services.snapshot(now_ms), "carried_out": self.kind == "simulator"},
+            "routines": self.routines.snapshot(),
         }

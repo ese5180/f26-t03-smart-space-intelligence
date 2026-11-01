@@ -174,6 +174,19 @@ class CareSettings(BaseModel):
         return self
 
 
+class RoutineSettings(BaseModel):
+    bathroom_on: bool
+    bathroom_s: int = Field(ge=60, le=MAX_WAIT_S)
+    night_on: bool
+    night_s: int = Field(ge=60, le=MAX_WAIT_S)
+    morning_on: bool
+    morning_by: str = Field(pattern=CLOCK)
+    away_on: bool
+    away_s: int = Field(ge=60, le=MAX_WAIT_S)
+    housekeeping_on: bool
+    housekeeping_s: int = Field(ge=60, le=MAX_WAIT_S)
+
+
 class NotifySettings(BaseModel):
     ntfy_url: str = Field(pattern=WEB_ADDRESS, max_length=300)
     webhook_url: str = Field(pattern=WEB_ADDRESS, max_length=300)
@@ -196,6 +209,7 @@ class AllSettings(BaseModel):
     night_path: NightPathSettings
     curtain_wave: WaveSettings
     care: CareSettings
+    routines: RoutineSettings
     notify: NotifySettings
     privacy: PrivacySettings
     guest: GuestSettings

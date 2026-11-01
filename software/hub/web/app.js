@@ -25,6 +25,12 @@ const HUB_PATIENCE_MS = 8000;
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'devices', 'software', 'history', 'settings'];
+const ROUTINE_WORDS = {
+  bathroom: (d) => `In the bathroom for ${d.minutes} min`,
+  night: (d) => `Up for ${d.minutes} min at night`,
+  morning: () => 'Not up yet this morning',
+};
+const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', morning: 'Up and about'};
 const TOAST_MS = 3500;
 const PARTLY_SEEN = .95;
 const PASSING_WAVES = .8;
@@ -104,6 +110,11 @@ const TIMELINE_TEXT = {
   'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
   'drill.posture': () => 'Stood, sat and lay down for the radar',
   'software.done': (d) => d.words,
+  'routine.raised': (d) => ROUTINE_WORDS[d.what]?.(d) ?? 'Worth a look',
+  'routine.cleared': (d) => (d.reason === 'unknown' ? 'Can no longer see the room, so that concern is unresolved' : ROUTINE_ENDED[d.what] ?? 'All well again'),
+  'routine.away': () => 'The room is empty. Saving energy (decided, not sent)',
+  'routine.back': (d) => `Someone is back after ${duration(d.away_s * 1000)}`,
+  'routine.housekeeping': () => 'The room is ready for housekeeping',
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
@@ -598,11 +609,22 @@ function renderRoomStatus(g) {
   let advice = 'Knock first.';
   if (guest.do_not_disturb) advice = 'Guest asked not to be disturbed.';
   else if (g?.care) advice = 'Go and look now.';
-  else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Ready for housekeeping.' : 'Looks empty. Staff may enter.';
+  else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Ready for housekeeping.' : g?.routines?.away ? 'Looks empty. Saving energy.' : 'Looks empty. Staff may enter.';
   else if (guest.make_up_room) advice = 'Guest asked for housekeeping, once they are out.';
   $('room-status-line').replaceChildren(document.createTextNode(OCCUPANCY_WORDS[occupancy.state]), Object.assign(document.createElement('span'), {textContent: advice}));
   $('guest-dnd').setAttribute('aria-pressed', String(Boolean(guest.do_not_disturb)));
   $('guest-mur').setAttribute('aria-pressed', String(Boolean(guest.make_up_room)));
+}
+
+function renderWorth(g) {
+  const open = g?.routines?.open ?? [];
+  $('worth').hidden = !open.length;
+  const lines = open.map((item) => ROUTINE_WORDS[item.what]?.(item) ?? 'Worth a look');
+  const list = $('worth-list');
+  if (list.dataset.lines !== lines.join('|')) {
+    list.dataset.lines = lines.join('|');
+    list.replaceChildren(...lines.map((line) => Object.assign(document.createElement('li'), {textContent: line})));
+  }
 }
 
 function toggleGuest(key) {
@@ -891,6 +913,7 @@ function render() {
   renderRecent();
   renderCare(g);
   renderRoomStatus(g);
+  renderWorth(g);
   renderDrill(myDrill());
   stage.setDevices(g?.services);
   if (hub) $('room-name').textContent = hub.room_name;

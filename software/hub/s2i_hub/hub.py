@@ -109,6 +109,8 @@ class Hub:
                 self.insights.event(kind, now)
             if kind == "care.alert":
                 self._send_alert(state, detail)
+            if kind in ("routine.raised", "routine.housekeeping"):
+                self._send_routine(state, kind, detail)
             if kind == "gesture.wave" and self.drill and self.drill.running and state.id == self.drill_gateway:
                 self.drill.wave(now)
 
@@ -123,6 +125,19 @@ class Hub:
         where = "They look to be on the floor and have" if detail.get("floor") else "They have"
         message = f"Someone may need help in {room}. {where} not moved for about {minutes} min."
         self._deliver(state, title, message, urgent=not practice)
+
+    def _send_routine(self, state, kind, detail):
+        """Worth a look, not an emergency, so these are never urgent."""
+        practice = state.kind == "simulator"
+        if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
+            return
+        room = self.settings["room_name"]
+        words = {"bathroom": f"Someone has been in the bathroom in {room} for about {detail.get('minutes')} min.",
+                 "night": f"Someone in {room} has been up for about {detail.get('minutes')} min and has not gone back to bed.",
+                 "morning": f"Someone in {room} has not got up yet this morning."}
+        message = "The room looks empty and the guest asked for housekeeping." if kind == "routine.housekeeping" else words[detail["what"]]
+        title = "Ready for housekeeping" if kind == "routine.housekeeping" else f"Worth a look: {room}"
+        self._deliver(state, f"{'Practice: ' if practice else ''}{title}", message, urgent=False)
 
     def _deliver(self, state, title, message, urgent):
         task = asyncio.create_task(self._send(state, title, message, urgent))
