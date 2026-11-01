@@ -21,6 +21,44 @@ def hold(postures, height_m, seconds=4, start_ms=0, x=0.0, y=1.0):
     return notes
 
 
+class MarginTests(unittest.TestCase):
+    """A height near a boundary stays on the side it came from. Without this, someone sitting at a desk on the evening of
+    10/31 read as sitting, standing and on the floor by turns, and was once reported as still on the floor."""
+
+    def after(self, *steps):
+        postures = Postures()
+        for i, height in enumerate(steps):
+            hold(postures, height, seconds=8, start_ms=i * 8000)
+        return postures.of(1)
+
+    def test_someone_seated_who_reads_a_little_high_stays_seated(self):
+        self.assertEqual(self.after(1.03, 1.2), SIT)
+
+    def test_someone_seated_who_stands_up_is_standing(self):
+        self.assertEqual(self.after(1.03, 1.3), STAND)
+
+    def test_someone_standing_who_reads_a_little_low_stays_standing(self):
+        self.assertEqual(self.after(1.3, 1.14), STAND)
+
+    def test_someone_standing_who_sits_down_is_sitting(self):
+        self.assertEqual(self.after(1.3, 1.03), SIT)
+
+    def test_someone_slumped_in_a_chair_is_not_on_the_floor(self):
+        self.assertEqual(self.after(1.03, .66), SIT)
+
+    def test_someone_who_goes_down_is_on_the_floor(self):
+        self.assertEqual(self.after(1.03, .42), FLOOR)
+
+    def test_someone_on_the_floor_who_reads_a_little_high_stays_there(self):
+        self.assertEqual(self.after(.42, .7), FLOOR)
+
+    def test_someone_who_gets_up_from_the_floor_onto_a_chair_is_sitting(self):
+        self.assertEqual(self.after(.42, 1.03), SIT)
+
+    def test_someone_first_seen_slumped_is_sitting(self):
+        self.assertEqual(self.after(.66), SIT)
+
+
 class PostureTests(unittest.TestCase):
     def test_each_height_reads_as_its_posture(self):
         for height, posture in ((1.03, SIT), (1.3, STAND), (1.18, STAND), (.42, FLOOR)):
