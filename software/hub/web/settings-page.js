@@ -65,7 +65,7 @@ export class SettingsPage {
     this.onChange = onChange;
     for (const [id, path, type] of FIELDS) $(id).addEventListener('change', (event) => this.change(event.target, path, type));
     $('set-test').addEventListener('click', () => this.test());
-    $('set-ha-password').addEventListener('change', (event) => this.password(event.target.value));
+    $('set-ha-password').addEventListener('change', (event) => { if (event.target.value) this.password(event.target.value); });
     $('set-ha-forget').addEventListener('click', () => this.password(''));
   }
 

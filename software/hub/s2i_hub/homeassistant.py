@@ -106,6 +106,8 @@ class HomeAssistant:
     # paho calls these on its own thread.
 
     def _connected(self, client, _, flags, reason, properties=None):
+        if client is not self.client:
+            return  # one being closed
         if reason.is_failure:
             self.link = REFUSED
             return
@@ -124,6 +126,7 @@ class HomeAssistant:
         if message.topic == HA_STATUS:
             self.fresh = self.fresh or message.payload == ONLINE.encode()
         elif message.retain and message.payload:
+            self.posture_seen = self.posture_seen or message.topic.endswith("/posture/config")
             self.strays.add(message.topic)
 
     def _areas(self, state):

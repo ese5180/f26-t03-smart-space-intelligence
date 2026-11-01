@@ -204,6 +204,18 @@ class Connecting(Bridge):
         await self.bridge._close()
         self.assertIn("disconnect", client.events)
 
+    async def test_a_closed_client_connecting_late_changes_nothing(self):
+        self.turn_on()
+        await self.step()
+        client = self.clients[0]
+        self.settings.update({"homeassistant": {"enabled": False}})
+        await self.step()
+        client.on_connect(client, None, None, SimpleNamespace(is_failure=False), None)
+        await self.step()
+        self.assertTrue(self.bridge.status(self.now)["words"].startswith("Off."))
+        self.assertIsNone(self.bridge.link)
+        self.assertEqual([entry for entry in client.log if entry[1] == "online"], [])
+
     async def test_an_old_failure_is_not_said_of_a_new_attempt(self):
         client = await self.connected()
         await self.bridge._close()
@@ -480,6 +492,23 @@ class Privacy(Bridge):
         self.frame()
         await self.step()
         self.assertEqual(client.says(self.topic("posture")), ["sit", "unknown"])
+
+    async def test_a_hub_restart_does_not_delete_a_posture_entity_someone_turned_on(self):
+        self.settings.update({"homeassistant": {"posture": True}})
+        client = await self.occupied()
+        topic = f"homeassistant/sensor/{self.bridge.device}/posture/config"
+        client.on_message(client, None, SimpleNamespace(topic=topic, payload=b"{}", retain=True))
+        self.frame(SOMEONE)
+        await self.step()
+        self.assertNotIn("", client.says(topic))
+        self.assertEqual(client.says(self.topic("posture")), ["unknown"])
+
+    async def test_turning_posture_off_while_the_hub_was_away_clears_it(self):
+        client = await self.occupied()
+        topic = f"homeassistant/sensor/{self.bridge.device}/posture/config"
+        client.on_message(client, None, SimpleNamespace(topic=topic, payload=b"{}", retain=True))
+        await self.step()
+        self.assertEqual(client.says(topic), [""])
 
     async def test_turning_posture_off_takes_the_entity_away(self):
         client = await self.occupied()
@@ -764,11 +793,11 @@ class Api(unittest.TestCase):
         self.assertNotIn("s3cret", repr(BrokerPassword(password="s3cret")))
 
     def test_addresses_people_type_are_taken(self):
-        for host in ("192.168.1.20", "homeassistant.local", "broker", "::1", ""):
+        for host in ("192.168.1.20", "homeassistant.local", "broker", "core-mosquitto", "::1", "fe80::1", ""):
             self.assertEqual(self.client.put("/api/settings", json={"homeassistant": {"host": host}}).status_code, 200, host)
 
     def test_addresses_that_would_stop_the_client_are_refused_in_plain_words(self):
-        for host in ("mqtt://broker", "a..b", ".local", "a b", "broker/", "x" * 64):
+        for host in ("mqtt://broker", "a..b", ".local", "a b", "broker/", "x" * 64, "192.168.1.20:1883", "homeassistant.local:1883"):
             response = self.client.put("/api/settings", json={"homeassistant": {"host": host}})
             self.assertEqual(response.status_code, 422, host)
             self.assertIn("Just the address", response.json()["detail"][0]["msg"])

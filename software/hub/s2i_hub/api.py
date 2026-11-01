@@ -150,7 +150,7 @@ class BrokerPassword(BaseModel):
 
 CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 WEB_ADDRESS = r"^(https?://\S+)?$"
-BROKER_HOST = r"[A-Za-z0-9:_-]{1,63}(\.[A-Za-z0-9:_-]{1,63})*"   # paho's thread dies on a name with an empty label
+BROKER_HOST = r"[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"  # paho's thread dies on a name with an empty label
 MAX_PASSWORD = 256
 MAX_WAIT_S = 86_400
 
