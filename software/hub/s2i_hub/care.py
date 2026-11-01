@@ -34,7 +34,7 @@ OK, CHECK, ALERT = "ok", "check", "alert"
 class Watch:
     def __init__(self, x, y, t_ms):
         self.x, self.y = x, y
-        self.still_ms = t_ms
+        self.still_ms = self.seen_ms = t_ms
         self.stage = OK
         self.abrupt = False
         self.floor = False
@@ -159,6 +159,7 @@ class CareWatch:
             if track not in self.watches:
                 self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
+            watch.seen_ms = t_ms
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
                 notes += self._moved(track, watch, x, y, t_ms)
                 continue
@@ -181,7 +182,7 @@ class CareWatch:
             self.recent.pop(track, None)
             if watch.waved_off:  # quiet until they move, and the tracker dropping someone still is not moving
                 watch.lost = True
-                if t_ms - watch.still_ms > RETURN_MS:
+                if t_ms - watch.seen_ms > RETURN_MS:
                     del self.watches[track]
                 continue
             if not watch.lost and (leaving(watch.x, watch.y) or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):

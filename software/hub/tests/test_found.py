@@ -118,6 +118,12 @@ class Care(unittest.TestCase):
         self.blink(NOON + 12_000)
         self.assertEqual(self.still(40, NOON + 12_100), [])
 
+    def test_a_blink_long_after_they_stopped_asks_nobody_either(self):
+        self.still(40, NOON)
+        self.care.acknowledge()
+        self.blink(NOON + 40_000)
+        self.assertEqual(self.still(40, NOON + 40_100), [])
+
     def test_a_person_kept_quiet_about_does_not_stay_kept_quiet_about_for_ever(self):
         self.still(12, NOON)
         self.care.acknowledge()
