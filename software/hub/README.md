@@ -23,6 +23,8 @@ With no options the Hub searches the computer's own networks for a gateway. It t
 | `--recordings DIR` | Offer another folder of JSONL recordings for replay |
 | `--data-dir DIR` | Timeline database and raw records. Default `~/.s2i/hub`. These hold room positions, so keep them outside Git |
 | `--images DIR` | Folder of signed gateway images, one folder per release. Default `~/.s2i/private/releases` |
+| `--test-images DIR` | Folder of images that must fail, for the safety tests. Default `~/.s2i/private/releases-test` |
+| `--private DIR` | Where this computer keeps its signing key. Default `~/.s2i/private`. Keep it outside Git |
 
 ## The room
 
@@ -79,6 +81,26 @@ Devices lists the signed images it finds. Each is checked before it is offered: 
 Gateway software from 0.2.4 starts a three-minute watchdog, fed only while the main thread and the system workqueue are alive. A hung trial is reset before it can confirm, and MCUboot then goes back. Measured on 2026-10-31 with an image made to hang: back on the old software, confirmed, about 7 minutes after the update began to restart. Software before 0.2.4 has no watchdog, so a hung image stays until something restarts the gateway.
 
 Going back to software older than 0.2.4 needs **Allow going back to older software** on Devices, and the watchdog already running then restarts the gateway once, three minutes after it returns.
+
+## Software
+
+The Software page holds what the teaching team asks to see, one row and one button each. Everything runs on the real gateway, and each result goes on the timeline.
+
+| Row | What it does | About |
+| --- | --- | --- |
+| Radar over Bluetooth, Room data over Wi-Fi | Shown live | |
+| Health report to the cloud | Has the gateway send its report to Memfault over HTTPS. Needs the USB cable | 5 s |
+| What is on the gateway | Reads both image slots by Bluetooth | 5 s |
+| Signed update over Bluetooth | Installs the newest software on this computer | 3 min |
+| A damaged update is refused | Sends a good image with 16 bytes changed, asks for it to run, and checks that the gateway stays on what it was running | 2.5 min |
+| A wrong signature is refused | The same, signed with a key made up on the spot and thrown away. Needs the SDK | 2.5 min |
+| Faulty software goes back | Installs test software that hangs before it can confirm itself, and checks that the gateway goes back. The image comes from `--test-images` | 7 min |
+| Recovery over USB | Writes signed software through the bootloader. Hold Button 1, press RESET and let go, or use it when no valid software is left | 3 min |
+| Build and sign here | Builds the gateway from these sources with the next version number and adds it to the list. The repository keeps its own version | 1 to 10 min |
+| Install over USB | Writes software through the J-Link. Settings and Wi-Fi stay. **New board** also writes the bootloader and radio software, for software built here | 30 s |
+| Radar node software | Restarts the radar's XIAO into its bootloader and copies a `.uf2` file from `releases-xiao` in the `--private` folder. Needs its USB cable | 30 s |
+
+The signing key stays in the folder given by `--private` and is not copied anywhere. A computer with no key makes its own, so a teammate can build and flash their own board without the team's key. A board only runs software signed with the key its bootloader was built with, so such a board needs **New board** the first time. Building and signing need the nRF Connect SDK v3.4.0.
 
 ## Moving the gateway to another Wi-Fi
 
@@ -207,6 +229,8 @@ python software/hub/s2i.py check
 | `POST /api/notify/test` | Send a test message |
 | `GET /api/updates/{gateway}/images` | Signed images, checked |
 | `POST /api/updates/start` | `{"gateway": "gw-1", "image": "0.2.2"}` |
+| `GET /api/software` | Whether this computer can build, and what it can install |
+| `POST /api/software` | `{"gateway": "gw-1", "job": "damaged"}`, with `image` and `whole` where the job takes them |
 | `GET`, `PUT`, `DELETE /api/rooms/default/shape` | The designed room. `DELETE` goes back to the sample room |
 | `GET /api/devices` | Version, states, link quality and alerts for each gateway |
 | `GET /api/devices/{gateway}/history` | Firmware versions and restarts, from the stored timeline |
@@ -248,6 +272,7 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 | `s2i_hub/insights.py` | Daily totals of how the room was used |
 | `s2i_hub/notify.py` | Messages out of the room |
 | `s2i_hub/ota.py` | Image checks and updating the gateway over Bluetooth |
+| `s2i_hub/workshop.py` | Building, signing, safety tests and recovery |
 | `s2i_hub/settings.py` | The guest's and installer's choices |
 | `s2i_hub/rooms.py` | Numbered room layouts and the designed room |
 | `s2i_hub/hub.py` | Connects sources to the state, the records and the subscribers |

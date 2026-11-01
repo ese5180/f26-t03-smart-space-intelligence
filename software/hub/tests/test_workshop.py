@@ -1,0 +1,448 @@
+"""Building and the safety tests, with the SDK's tools and the gateway stood in for."""
+import asyncio
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import gateway_wifi, ota, workshop
+from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
+from tests.test_ota import Gateway, Link, read_image_hash, signed
+
+VERSION = "VERSION_MAJOR = 0\nVERSION_MINOR = 2\nPATCHLEVEL = 7\nVERSION_TWEAK = 0\nEXTRAVERSION =\n"
+
+
+class Live(Gateway):
+    kind = "gateway"
+    connected = True
+    version = "0.2.7"
+
+
+def source_tree(folder):
+    gateway = folder / "firmware" / "gateway"
+    (gateway / "src").mkdir(parents=True)
+    (gateway / "build-old").mkdir()
+    (folder / "firmware" / "common").mkdir()
+    (gateway / "VERSION").write_text(VERSION)
+    (gateway / "g2.conf").write_text('CONFIG_MEMFAULT_NCS_FW_VERSION="0.2.7"\n')
+    (gateway / "src" / "main.c").write_text("int main(void) { return 0; }\n")
+    (gateway / "build-old" / "junk").write_text("left over")
+    (folder / "firmware" / "common" / "s2i_ble.h").write_text("#define S2I 1\n")
+
+
+class FakeTools:
+    def __init__(self, folder):
+        self.sdk = folder
+        self.python, self.nrfutil, self.imgtool = folder / "python", folder / "nrfutil", folder / "imgtool.py"
+
+    def environment(self):
+        return {}
+
+
+class Bench(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.private, self.images, self.data = self.root / "private", self.root / "releases", self.root / "hub"
+        self.private.mkdir()
+        self.images.mkdir()
+        self.data.mkdir()
+        self.tree = self.root / "repo"
+        source_tree(self.tree)
+        self.commands = []
+        self.done = []
+
+    def image(self, version):
+        folder = self.images / ".".join(map(str, version))
+        folder.mkdir()
+        (folder / "zephyr.signed.bin").write_bytes(signed(version))
+
+    def workshop(self, tools=True, run=None, test_images=None):
+        made = workshop.Workshop([self.images], test_images, self.private, self.data, self.tree, tools=lambda: FakeTools(self.root) if tools else None,
+                                 run=run or self.ran, on_done=lambda job, result: self.done.append((job, result)))
+        return made
+
+    def ran(self, command, env, cwd, line):
+        self.commands.append([str(part) for part in command])
+        return 0
+
+    async def finish(self, bench, job, gateway=None, updater=None, link=Link, wifi=None, **options):
+        reason = bench.begin(job, gateway or Live(), updater or ota.Updater(), link, wifi, **options)
+        self.assertIsNone(reason)
+        await bench.task
+        return bench.results[job]
+
+
+class Versions(Bench):
+    def test_a_new_build_goes_past_the_source(self):
+        self.assertEqual(workshop.next_version(self.tree, []), "0.2.8")
+
+    def test_a_new_build_goes_past_what_is_already_built(self):
+        self.assertEqual(workshop.next_version(self.tree, [{"version": "0.2.12"}, {"version": "0.2.9"}]), "0.2.13")
+
+    def test_the_copy_carries_the_version_and_the_repository_keeps_its_own(self):
+        stage = self.root / "stage"
+        workshop.stage_source(self.tree, stage, "0.2.9")
+        self.assertIn("PATCHLEVEL = 9", (stage / "VERSION").read_text())
+        self.assertIn('"0.2.9"', (stage / "g2.conf").read_text())
+        self.assertIn("PATCHLEVEL = 7", (self.tree / "firmware/gateway/VERSION").read_text())
+
+    def test_old_build_folders_do_not_come_along(self):
+        stage = self.root / "stage"
+        workshop.stage_source(self.tree, stage, "0.2.9")
+        self.assertFalse((stage / "build-old").exists())
+        self.assertTrue((stage / "shared-interface" / "s2i_ble.h").exists())
+
+    def test_a_file_that_has_not_changed_is_left_alone(self):
+        stage = self.root / "stage"
+        workshop.stage_source(self.tree, stage, "0.2.9")
+        before = (stage / "src" / "main.c").stat().st_mtime_ns
+        workshop.stage_source(self.tree, stage, "0.2.10")
+        self.assertEqual((stage / "src" / "main.c").stat().st_mtime_ns, before)
+
+
+class Finding(unittest.TestCase):
+    def test_the_sdk_is_found_with_its_toolchain(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / workshop.SDK_VERSION / "zephyr").mkdir(parents=True)
+            (root / "toolchains" / "abc").mkdir(parents=True)
+            (root / "toolchains" / "abc" / "environment.json").write_text("{}")
+            tools = workshop.find_tools([root])
+            self.assertEqual(tools.toolchain.name, "abc")
+
+    def test_a_computer_without_it_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(workshop.find_tools([Path(folder)]))
+
+
+class Refusals(Bench):
+    async def test_the_safety_tests_need_the_real_gateway(self):
+        gateway = Live()
+        gateway.kind = "simulator"
+        for job in ("damaged", "signature", "faulty"):
+            self.assertEqual(self.workshop().begin(job, gateway, ota.Updater(), Link, None), workshop.NOT_LIVE)
+
+    async def test_they_need_it_connected(self):
+        gateway = Live()
+        gateway.connected = False
+        self.assertEqual(self.workshop().begin("damaged", gateway, ota.Updater(), Link, None), workshop.NOT_LIVE)
+
+    async def test_recovery_works_with_the_gateway_off_the_network(self):
+        gateway = Live()
+        gateway.connected = False
+        bench = self.workshop()
+        self.image((0, 2, 7))
+        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=None)), mock.patch.object(gateway_wifi, "jlink_ports", lambda: []):
+            result = await self.finish(bench, "recover", gateway, image="0.2.7")
+        self.assertFalse(result["good"])
+        self.assertEqual(result["words"], workshop.NOT_WAITING)
+
+    async def test_building_needs_the_sdk(self):
+        self.assertEqual(self.workshop(tools=False).begin("build", Live(), ota.Updater(), Link, None), workshop.NO_SDK)
+
+    async def test_only_one_job_at_a_time(self):
+        bench = self.workshop()
+        hold = asyncio.Event()
+
+        class Slow(Link):
+            async def open(self):
+                await hold.wait()
+        self.assertIsNone(bench.begin("slots", Live(), ota.Updater(), Slow, None))
+        self.assertIn("Wait", bench.begin("damaged", Live(), ota.Updater(), Link, None))
+        hold.set()
+        await bench.task
+
+    async def test_not_during_an_update(self):
+        updater = ota.Updater()
+        updater.task = asyncio.create_task(asyncio.sleep(1))
+        self.addCleanup(updater.task.cancel)
+        self.assertIn("Wait", self.workshop().begin("slots", Live(), updater, Link, None))
+
+    async def test_without_a_faulty_image_it_says_so(self):
+        self.assertIn("faulty", self.workshop().begin("faulty", Live(), ota.Updater(), Link, None))
+
+
+class Jobs(Bench):
+    async def test_the_slots_are_read_and_described(self):
+        class Slots(Link):
+            async def slots(self):
+                return [{"slot": 0, "version": "0.2.7", "hash": "a", "confirmed": True, "pending": False, "active": True},
+                        {"slot": 1, "version": "0.2.8", "hash": "b", "confirmed": False, "pending": False, "active": False}]
+        result = await self.finish(self.workshop(), "slots", link=Slots)
+        self.assertEqual(result["words"], "Slot 0: 0.2.7, running, confirmed. Slot 1: 0.2.8")
+        self.assertEqual(len(result["slots"]), 2)
+
+    async def test_bluetooth_gets_a_few_tries_at_the_slots(self):
+        tries = []
+
+        class Flaky(Link):
+            async def open(self):
+                tries.append(1)
+                if len(tries) < 3:
+                    raise ota.LinkLost("dropped")
+
+            async def slots(self):
+                return []
+        result = await self.finish(self.workshop(), "slots", link=Flaky)
+        self.assertTrue(result["good"])
+        self.assertEqual(len(tries), 3)
+
+    async def test_the_report_says_how_much_went(self):
+        wifi = GatewayWifi(lambda: PracticeShell([Network("Home Wi-Fi", password="practice-only")]))
+        with mock.patch.object(PracticeShell, "close", lambda self: None, create=True):
+            result = await self.finish(self.workshop(), "report", wifi=wifi)
+        self.assertEqual(result["words"], "Sent 1024 bytes to the cloud over Wi-Fi")
+
+    async def test_the_report_needs_the_cable(self):
+        result = await self.finish(self.workshop(), "report", wifi=GatewayWifi(lambda: None))
+        self.assertFalse(result["good"])
+        self.assertEqual(result["words"], workshop.NO_USB)
+
+    async def test_a_refused_image_is_a_pass(self):
+        self.image((0, 2, 8))
+        gateway, updater = Live(), ota.Updater()
+
+        async def comes_back():
+            await asyncio.sleep(.05)
+            gateway.boot_id = 2
+        with mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .5):
+            helper = asyncio.create_task(comes_back())
+            result = await self.finish(self.workshop(), "damaged", gateway, updater)
+            await helper
+        self.assertTrue(result["good"], result)
+        self.assertIn("still running 0.2.7", result["words"])
+
+    async def test_a_gateway_that_kept_it_is_reported_as_a_failure(self):
+        self.image((0, 2, 8))
+        gateway, updater = Live(), ota.Updater()
+
+        async def kept():
+            await asyncio.sleep(.05)
+            gateway.boot_id, gateway.build_id, gateway.version, gateway.confirmed = 2, "new", "0.2.8", True
+        with mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .5):
+            helper = asyncio.create_task(kept())
+            result = await self.finish(self.workshop(), "damaged", gateway, updater)
+            await helper
+        self.assertFalse(result["good"])
+
+    async def test_the_tests_need_another_version_to_work_with(self):
+        self.image((0, 2, 7))
+        result = await self.finish(self.workshop(), "damaged")
+        self.assertFalse(result["good"])
+        self.assertIn("another version", result["words"])
+
+    async def test_results_are_kept_and_reported(self):
+        await self.finish(self.workshop(), "slots")
+        again = self.workshop()
+        self.assertIn("slots", again.results)
+        self.assertEqual(self.done[0][0], "slots")
+
+    async def test_a_job_that_blows_up_still_ends(self):
+        class Broken(Link):
+            async def open(self):
+                raise RuntimeError("no adapter")
+        bench = self.workshop()
+        result = await self.finish(bench, "slots", link=Broken)
+        self.assertFalse(result["good"])
+        self.assertEqual(result["words"], "no adapter")
+        self.assertIsNone(bench.state["job"])
+
+
+class Building(Bench):
+    def builds(self, command, env, cwd, line):
+        """Stands in for west: what a successful build leaves behind."""
+        self.commands.append([str(part) for part in command])
+        if "keygen" in self.commands[-1]:
+            (self.private / workshop.KEY_FILE).write_text("key")
+        elif "west" in self.commands[-1]:
+            line("[10/40] Building C object")
+            line('CONFIG_MEMFAULT_NCS_PROJECT_KEY="secret"')
+            build = self.data.parent / "build" / "gateway"
+            for name, data in (("s2i-gateway/zephyr/zephyr.signed.bin", signed((0, 2, 8))), ("s2i-gateway/zephyr/zephyr.signed.hex", b"hex"),
+                               ("mcuboot/zephyr/zephyr.hex", b"boot"), ("hci_ipc/zephyr/zephyr.hex", b"radio")):
+                (build / name).parent.mkdir(parents=True, exist_ok=True)
+                (build / name).write_bytes(data)
+        return 0
+
+    async def test_a_build_lands_where_the_update_list_looks(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        result = await self.finish(self.workshop(run=self.builds), "build")
+        self.assertTrue(result["good"], result)
+        self.assertIn("Built 0.2.8", result["words"])
+        self.assertIn("the team's key", result["words"])
+        self.assertEqual([image["version"] for image in self.workshop().usable_images()], ["0.2.8"])
+
+    async def test_it_keeps_what_a_new_board_needs(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        await self.finish(self.workshop(run=self.builds), "build")
+        self.assertTrue((self.images / "0.2.8" / "boot.hex").exists())
+        self.assertTrue((self.images / "0.2.8" / "radio.hex").exists())
+        self.assertTrue(self.workshop().details()["images"][0]["whole"])
+
+    async def test_a_computer_with_no_key_makes_its_own(self):
+        await self.finish(self.workshop(run=self.builds), "build")
+        self.assertTrue(any("keygen" in command for command in self.commands))
+
+    async def test_an_existing_key_is_never_replaced(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        await self.finish(self.workshop(run=self.builds), "build")
+        self.assertFalse(any("keygen" in command for command in self.commands))
+        self.assertEqual((self.private / workshop.KEY_FILE).read_text(), "key")
+
+    async def test_the_key_stays_out_of_the_build_folder(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        await self.finish(self.workshop(run=self.builds), "build")
+        copies = [path for path in (self.data.parent / "build").rglob("*") if path.is_file() and path.read_bytes() == b"key"]
+        self.assertEqual(copies, [])
+
+    async def test_a_memfault_key_never_reaches_the_page(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        bench = self.workshop(run=self.builds)
+        seen = []
+        original = bench._heard
+        bench._heard = lambda text: (original(text), seen.append(json.dumps(bench.state)))
+        await self.finish(bench, "build")
+        self.assertTrue(seen)
+        self.assertFalse(any("secret" in state for state in seen))
+
+    async def test_a_failed_build_is_reported(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        result = await self.finish(self.workshop(run=lambda command, env, cwd, line: 1), "build")
+        self.assertFalse(result["good"])
+        self.assertFalse((self.images / "0.2.8").exists())
+
+    async def test_a_failed_build_keeps_its_last_words(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+
+        def fails(command, env, cwd, line):
+            line("undefined reference to main")
+            return 1
+        result = await self.finish(self.workshop(run=fails), "build")
+        self.assertEqual(result["log"], ["undefined reference to main"])
+
+    def test_the_command_signs_with_the_file_it_is_given(self):
+        tools = FakeTools(self.root)
+        command = workshop.build_command(tools, self.root / "stage", self.root / "out", self.root / "signing.conf", self.root / "memfault.conf")
+        joined = " ".join(str(part) for part in command)
+        self.assertIn("signing.conf", joined)
+        self.assertIn("memfault.conf", joined)
+        self.assertIn(workshop.BOARD, joined)
+
+
+class Installing(Bench):
+    def board(self, serials):
+        def run(command, env, cwd, line):
+            self.commands.append([str(part) for part in command])
+            if "list" in self.commands[-1]:
+                line(json.dumps({"type": "info", "data": {"devices": [{"serialNumber": serial} for serial in serials]}}))
+            return 0
+        return run
+
+    async def test_only_the_application_is_written_by_default(self):
+        self.image((0, 2, 7))
+        gateway = Live()
+        with mock.patch.object(workshop, "RETURN_S", .01), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(self.workshop(run=self.board(["1050764645"])), "install", gateway, image="0.2.7")
+        self.assertTrue(result["good"], result)
+        written = [command[command.index("--firmware") + 1] for command in self.commands if "--firmware" in command]
+        self.assertEqual([Path(path).name for path in written], ["zephyr.signed.hex"])
+
+    async def test_a_new_board_also_gets_its_bootloader_and_radio_software(self):
+        self.image((0, 2, 7))
+        for name in ("boot.hex", "radio.hex"):
+            (self.images / "0.2.7" / name).write_text("x")
+        with mock.patch.object(workshop, "RETURN_S", .01), mock.patch.object(workshop, "POLL_S", .01):
+            await self.finish(self.workshop(run=self.board(["1050764645"])), "install", image="0.2.7", whole=True)
+        written = [Path(command[command.index("--firmware") + 1]).name for command in self.commands if "--firmware" in command]
+        self.assertEqual(written, ["radio.hex", "boot.hex", "zephyr.signed.hex"])
+
+    async def test_a_new_board_needs_software_built_here(self):
+        self.image((0, 2, 7))
+        result = await self.finish(self.workshop(run=self.board(["1"])), "install", image="0.2.7", whole=True)
+        self.assertFalse(result["good"])
+
+    async def test_no_board_means_no_writing(self):
+        self.image((0, 2, 7))
+        result = await self.finish(self.workshop(run=self.board([])), "install", image="0.2.7")
+        self.assertEqual(result["words"], workshop.NO_USB)
+
+    async def test_two_boards_are_not_guessed_between(self):
+        self.image((0, 2, 7))
+        result = await self.finish(self.workshop(run=self.board(["1", "2"])), "install", image="0.2.7")
+        self.assertIn("More than one", result["words"])
+
+
+class RadarNode(Bench):
+    def setUp(self):
+        super().setUp()
+        (self.private / workshop.XIAO_FOLDER).mkdir()
+        (self.private / workshop.XIAO_FOLDER / "radar.uf2").write_bytes(b"uf2 file")
+        self.drive = self.root / "drive"
+        self.drive.mkdir()
+        self.touched = []
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(workshop, "TOUCH_S", .001).start()
+        mock.patch.object(workshop, "UF2_WAIT_S", .05).start()
+        mock.patch.object(workshop, "touch", self.touched.append).start()
+
+    def plugged(self, ports, drives=None):
+        mock.patch.object(workshop, "xiao_ports", lambda: ports).start()
+        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if drives is None else drives).start()
+
+    async def test_the_file_goes_onto_the_board(self):
+        self.plugged(["COM8"])
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertTrue(result["good"], result)
+        self.assertEqual(self.touched, ["COM8"])
+        self.assertEqual((self.drive / "radar.uf2").read_bytes(), b"uf2 file")
+
+    async def test_a_board_already_in_its_bootloader_needs_no_touch(self):
+        ports = iter(([], [], ["COM8"]))
+        mock.patch.object(workshop, "xiao_ports", lambda: next(ports, ["COM8"])).start()
+        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive]).start()
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertTrue(result["good"], result)
+        self.assertEqual(self.touched, [])
+
+    async def test_no_board_means_no_writing(self):
+        self.plugged([], [])
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertEqual(result["words"], workshop.NO_XIAO)
+
+    async def test_two_boards_are_not_guessed_between(self):
+        self.plugged(["COM8", "COM11"])
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("More than one", result["words"])
+        self.assertEqual(self.touched, [])
+
+    async def test_a_board_that_does_not_come_back_is_reported(self):
+        ports = iter((["COM8"],))
+        mock.patch.object(workshop, "xiao_ports", lambda: next(ports, [])).start()
+        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive]).start()
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertFalse(result["good"])
+
+    def test_the_files_are_offered(self):
+        self.assertEqual(self.workshop().details()["radar_images"], ["radar.uf2"])
+
+
+class Recovery(Bench):
+    async def test_the_image_goes_through_the_bootloader(self):
+        self.image((0, 2, 7))
+        link = mock.Mock(send=mock.AsyncMock(), restart=mock.AsyncMock(), close=mock.AsyncMock())
+        gateway = Live()
+        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=link)), mock.patch.object(gateway_wifi, "jlink_ports", lambda: ["COM9"]), \
+                mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(self.workshop(), "recover", gateway, image="0.2.7")
+        self.assertTrue(result["good"], result)
+        self.assertIn("Restored 0.2.7", result["words"])
+        link.restart.assert_awaited_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

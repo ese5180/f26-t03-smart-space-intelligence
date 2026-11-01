@@ -1,0 +1,496 @@
+"""Making the gateway's software and proving it safe, from the Hub.
+
+The teaching team asks to see a signed update and what happens to an update that should not run. Each of those is one
+button here, done on the real gateway: a damaged image, one signed with a key made up on the spot, and one that hangs.
+
+The signing key stays on this computer and never reaches Git. A computer without one makes its own, so a teammate can
+build and flash their own board without being handed the team's key. A board only runs images signed with the key its
+bootloader was built with, so such a board has to be installed in full over USB first.
+
+The SDK's own tools do the work. They can run for minutes, so each runs on a thread with its output read a line at a time."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
+import time
+
+from . import gateway_wifi, ota
+
+SDK_VERSION = "v3.4.0"
+ROOTS = (Path("C:/ncs"), Path.home() / "ncs", Path("/opt/nordic/ncs"))
+BOARD = "nrf7002dk/nrf5340/cpuapp"
+KEY_FILE = "gateway-signing-p256.pem"
+KEY_HASH_FILE = "gateway-signing-key-hash.txt"
+MEMFAULT_FILE = "memfault.conf"
+SLOT_BYTES = 0xD0000
+PROGRAM = "chip_erase_mode=ERASE_RANGES_TOUCHED_BY_FIRMWARE,verify=VERIFY_READ"
+LOG_LINES = 5
+SECRET = re.compile(r"PROJECT_KEY")
+STEP = re.compile(r"\[(\d+)/(\d+)\]")
+ATTEMPTS = 3
+RETURN_S = 60            # after flashing over USB, Wi-Fi and the Hub's search take about this long
+POLL_S = 1
+RESULTS_FILE = "software.json"
+NO_SDK = "This needs the nRF Connect SDK v3.4.0 on this computer"
+NOT_LIVE = "This needs the real gateway, connected"
+NO_USB = "Plug the gateway into this computer by USB first"
+NOT_WAITING = "The gateway is not waiting for recovery. Hold Button 1, press RESET, let go, and try again"
+NO_XIAO = "Plug the radar's XIAO into this computer by USB first"
+XIAO_USB = (0x2FE3, 0x0004)
+XIAO_FOLDER = "releases-xiao"
+UF2_INFO = "INFO_UF2.TXT"
+TOUCH_BAUD = 1200
+TOUCH_S = .3
+UF2_WAIT_S = 20
+JOBS = ("slots", "report", "damaged", "signature", "faulty", "recover", "build", "install", "radar")
+
+
+class Tools:
+    """The SDK and the toolchain that goes with it."""
+
+    def __init__(self, sdk, toolchain):
+        self.sdk, self.toolchain = sdk, toolchain
+        exe = ".exe" if os.name == "nt" else ""
+        self.python = toolchain / "opt" / "bin" / f"python{exe}"
+        self.nrfutil = toolchain / "nrfutil" / "bin" / f"nrfutil{exe}"
+        self.imgtool = sdk / "bootloader" / "mcuboot" / "scripts" / "imgtool.py"
+
+    def environment(self):
+        env = os.environ.copy()
+        for item in json.loads((self.toolchain / "environment.json").read_text())["env_vars"]:
+            if item["type"] == "relative_paths":
+                value = os.pathsep.join(str(self.toolchain / path) for path in item["values"])
+                if item.get("existing_value_treatment") == "prepend_to":
+                    value += os.pathsep + env.get(item["key"], "")
+            else:
+                value = item["value"]
+            env[item["key"]] = value
+        env["ZEPHYR_BASE"] = str(self.sdk / "zephyr")
+        env["PYTHONUTF8"] = "1"
+        return env
+
+
+def find_tools(roots=ROOTS):
+    """The SDK on this computer, or None."""
+    for root in roots:
+        if (root / SDK_VERSION / "zephyr").is_dir():
+            for environment in sorted(root.glob("toolchains/*/environment.json")):
+                return Tools(root / SDK_VERSION, environment.parent)
+    return None
+
+
+def run_tool(command, env, cwd, line):
+    """Run a tool, handing over its output a line at a time. Returns its exit code."""
+    hidden = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    process = subprocess.Popen([str(part) for part in command], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding="utf-8", errors="replace", creationflags=hidden)
+    for text in process.stdout:
+        line(text.rstrip())
+    return process.wait()
+
+
+def source_version(source):
+    text = (source / "firmware" / "gateway" / "VERSION").read_text()
+    return tuple(int(re.search(rf"{name}\s*=\s*(\d+)", text)[1]) for name in ("VERSION_MAJOR", "VERSION_MINOR", "PATCHLEVEL"))
+
+
+def next_version(source, images):
+    """One past both the source and anything already built, so a new build can always be installed over them."""
+    known = [source_version(source)] + [ota.version_key(image["version"]) for image in images if image["version"]]
+    major, minor, patch = max(known)
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def stage_source(source, stage, version):
+    """Copy the sources and set the version there, so the repository stays as it is. A file that has not changed is
+    left alone, which keeps the next build quick. Zephyr cannot build from a path with spaces, and this one has none."""
+    gateway = source / "firmware" / "gateway"
+    files = {path.relative_to(gateway): path.read_bytes() for path in gateway.rglob("*")
+             if path.is_file() and not any(part.startswith("build") for part in path.relative_to(gateway).parts)}
+    for path in (source / "firmware" / "common").glob("*.h"):
+        files[Path("shared-interface", path.name)] = path.read_bytes()
+    major, minor, patch = version.split(".")
+    numbers = {b"VERSION_MAJOR": major, b"VERSION_MINOR": minor, b"PATCHLEVEL": patch}
+    for name, number in numbers.items():
+        files[Path("VERSION")] = re.sub(name + rb"\s*=\s*\d+", name + b" = " + number.encode(), files[Path("VERSION")])
+    files[Path("g2.conf")] = re.sub(rb'FW_VERSION="[\d.]+"', b'FW_VERSION="' + version.encode() + b'"', files[Path("g2.conf")])
+    for relative, data in files.items():
+        target = stage / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists() or target.read_bytes() != data:
+            target.write_bytes(data)
+
+
+def build_command(tools, stage, build, signing, extra=None):
+    configs = [stage / "g2.conf", stage / "ble.conf", *([extra] if extra else [])]
+    return [tools.python, "-m", "west", "build", "--sysbuild", "-b", BOARD, "-d", build, stage, "--",
+            "-DSB_EXTRA_CONF_FILE=" + ";".join(path.as_posix() for path in (signing, stage / "sysbuild-g2.conf")),
+            "-DEXTRA_CONF_FILE=" + ";".join(path.as_posix() for path in configs),
+            "-Ds2i-gateway_S2I_COMMON_DIR=" + (stage / "shared-interface").as_posix()]
+
+
+def xiao_ports():
+    from serial.tools import list_ports
+    return [port.device for port in list_ports.comports() if (port.vid, port.pid) == XIAO_USB]
+
+
+def touch(port):
+    """Opening the port at this speed is how the XIAO is told to restart into its bootloader."""
+    import serial
+    with serial.Serial(port, TOUCH_BAUD):
+        time.sleep(TOUCH_S)
+
+
+def uf2_drives():
+    """A board in its bootloader shows up as a small drive with this file on it."""
+    roots = [Path(f"{letter}:/") for letter in string.ascii_uppercase] if os.name == "nt" else [
+        *Path("/Volumes").glob("*"), *Path("/media").glob("*/*"), *Path("/run/media").glob("*/*")]
+    return [root for root in roots if (root / UF2_INFO).exists()]
+
+
+def code_of(data):
+    """The bare program inside a signed image."""
+    _, _, header_size, _, size, *_ = ota.HEADER.unpack_from(data)
+    return data[header_size:header_size + size], header_size
+
+
+class Workshop:
+    """One job at a time, and not during an update. state is what the page shows while one runs."""
+
+    def __init__(self, images, test_images, private, data_dir, source, tools=find_tools, run=run_tool, on_done=lambda job, result: None):
+        self.images, self.test_images = [Path(folder) for folder in images], Path(test_images) if test_images else None
+        self.private, self.data_dir, self.source = Path(private), Path(data_dir), Path(source)
+        self.tools = tools
+        self.run_tool = run
+        self.on_done = on_done
+        self.state = {"job": None}
+        self.task = None
+        self.results = self._load()
+
+    def _load(self):
+        try:
+            return json.loads((self.data_dir / RESULTS_FILE).read_text())
+        except (OSError, ValueError):
+            return {}
+
+    @property
+    def busy(self):
+        return self.task is not None and not self.task.done()
+
+    def keys(self):
+        """Team images, and any built on this computer with a key of its own."""
+        try:
+            return (ota.TEAM_KEY_HASH, (self.private / KEY_HASH_FILE).read_text().strip())
+        except OSError:
+            return (ota.TEAM_KEY_HASH,)
+
+    def usable_images(self):
+        return [image for image in ota.list_images(self.images, self.keys()) if not image["problem"]]
+
+    def _faulty(self):
+        found = sorted(self.test_images.glob(ota.IMAGE_GLOB)) if self.test_images and self.test_images.is_dir() else []
+        return found[0] if found else None
+
+    def live(self):
+        """Sent with every update of the page, so it reads no files."""
+        return {**self.state, "results": self.results}
+
+    def details(self):
+        images = self.usable_images()
+        return {"sdk": self.tools() is not None, "key": (self.private / KEY_FILE).exists(), "faulty": self._faulty() is not None,
+                "radar_images": [path.name for path in self._radar_images()],
+                "next": next_version(self.source, images) if self._has_source() else None,
+                "images": [{"name": image["name"], "version": image["version"], "whole": (Path(image["file"]).parent / "boot.hex").exists()} for image in images]}
+
+    def _radar_images(self):
+        return sorted((self.private / XIAO_FOLDER).glob("*.uf2"), reverse=True)
+
+    def _has_source(self):
+        return (self.source / "firmware" / "gateway" / "VERSION").exists()
+
+    def say(self, stage):
+        self.state = {**self.state, "stage": stage}
+
+    def _heard(self, text):
+        if text and not SECRET.search(text):
+            log = self.state.get("log", []) + [text[:160]]
+            self.state = {**self.state, "log": log[-LOG_LINES:]}
+            step = STEP.search(text)
+            if step:
+                self.state = {**self.state, "step": [int(step[1]), int(step[2])]}
+
+    def begin(self, job, gateway, updater, link, wifi, image=None, whole=False):
+        """Returns why it cannot start, or None once it has."""
+        if self.busy or updater.busy:
+            return "Something else is running. Wait for it to finish"
+        live = gateway.kind == "gateway" and gateway.connected
+        if job in ("damaged", "signature", "faulty") and not live:
+            return NOT_LIVE
+        if job == "recover" and gateway.kind != "gateway":
+            return NOT_LIVE
+        if job in ("signature", "build", "install") and self.tools() is None:
+            return NO_SDK
+        if job == "build" and not (self._has_source() and self.images):
+            return "The firmware sources are not here"
+        if job == "faulty" and self._faulty() is None:
+            return "There is no faulty test image on this computer"
+        work = {"slots": lambda: self._slots(link),
+                "report": lambda: self._report(wifi),
+                "damaged": lambda: self._damaged(gateway, updater, link),
+                "signature": lambda: self._signature(gateway, updater, link),
+                "faulty": lambda: self._hanging(gateway, updater, link),
+                "recover": lambda: self._recover(gateway, image),
+                "build": self._build,
+                "install": lambda: self._install(gateway, image, whole),
+                "radar": lambda: self._radar(image)}[job]
+        self.state = {"job": job, "stage": "Starting", "log": []}
+        self.task = asyncio.create_task(self._run(job, work))
+        return None
+
+    async def _run(self, job, work):
+        try:
+            good, words, *extra = await work()
+        except Exception as error:  # Whatever it was, the page must not wait for ever.
+            good, words, extra = False, str(error) or type(error).__name__, []
+        self.results[job] = {"good": good, "words": words, "t_ms": int(time.time() * 1000), **(extra[0] if extra else {})}
+        if not good:
+            self.results[job]["log"] = self.state.get("log", [])  # the tool's own last words are the useful part
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        (self.data_dir / RESULTS_FILE).write_text(json.dumps(self.results))
+        self.state = {"job": None}
+        self.on_done(job, self.results[job])
+
+    async def _slots(self, link):
+        self.say("Asking the gateway by Bluetooth")
+        error = None
+        for _ in range(ATTEMPTS):
+            current = link()
+            try:
+                await current.open()
+                rows = await current.slots()
+                break
+            except ota.LinkLost as lost:
+                error = str(lost) or "Bluetooth dropped"
+            finally:
+                await current.close()
+        else:
+            return False, f"Could not read them: {error}"
+        words = ". ".join(f"Slot {row['slot']}: {row['version']}" + "".join(
+            f", {name}" for name, on in (("running", row["active"]), ("confirmed", row["confirmed"]), ("waiting to run", row["pending"])) if on) for row in rows)
+        return True, words or "Nothing is stored", {"slots": rows}
+
+    async def _report(self, wifi):
+        self.say("Asking the gateway to send it")
+        try:
+            sent = await asyncio.to_thread(wifi.report)
+        except gateway_wifi.WifiError as error:
+            return False, str(error)
+        if sent is None:
+            return False, NO_USB
+        if sent < 0:
+            return False, f"The upload failed (error {sent}). Check the gateway's Wi-Fi and internet"
+        return True, f"Sent {sent} bytes to the cloud over Wi-Fi" if sent else "Sent. There was nothing new to report"
+
+    def _other_image(self, gateway):
+        """A good image that is not the one running, because the gateway will not take its own hash on trial."""
+        for image in self.usable_images():
+            if image["version"] != gateway.version:
+                return image
+        raise ValueError("This needs another version to test with. Build one first")
+
+    async def _prove(self, name, data, image_hash, gateway, updater, link, words):
+        before = gateway.version
+        updater.prove(name, data, image_hash, gateway, link)
+        self.say("Sending it, then watching the gateway restart")
+        await updater.task
+        if updater.state["stage"] != ota.DONE:
+            return False, updater.state["error"] or "It did not finish"
+        return True, words.format(before=before)
+
+    async def _damaged(self, gateway, updater, link):
+        image = self._other_image(gateway)
+        data = ota.damaged(Path(image["file"]).read_bytes())
+        return await self._prove(f"Damaged {image['version']}", data, image["hash"], gateway, updater, link,
+                                 "Refused. The gateway is still running {before}")
+
+    def _sign_with_a_stranger(self, image):
+        """Sign the same code with a key made up here and thrown away, so only the signature is wrong."""
+        tools = self.tools()
+        env = tools.environment()
+        code, header_size = code_of(Path(image["file"]).read_bytes())
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "code.bin").write_bytes(code)
+            for command in (["keygen", "-k", folder / "stranger.pem", "-t", "ecdsa-p256"],
+                            ["sign", "--key", folder / "stranger.pem", "--header-size", hex(header_size), "--pad-header", "--align", "4",
+                             "--version", image["version"], "--slot-size", hex(SLOT_BYTES), "--rom-fixed", hex(ota.LOAD_ADDRESS),
+                             folder / "code.bin", folder / "signed.bin"]):
+                if self.run_tool([tools.python, tools.imgtool, *command], env, folder, self._heard):
+                    raise ValueError("Could not make the test image")
+            return (folder / "signed.bin").read_bytes()
+
+    async def _signature(self, gateway, updater, link):
+        image = self._other_image(gateway)
+        self.say("Signing it with a key the gateway has never seen")
+        data = await asyncio.to_thread(self._sign_with_a_stranger, image)
+        return await self._prove("Wrong signature", data, ota.image_hash(data), gateway, updater, link,
+                                 "Refused. The gateway is still running {before}")
+
+    async def _hanging(self, gateway, updater, link):
+        data = self._faulty().read_bytes()
+        return await self._prove("Faulty software", data, ota.image_hash(data), gateway, updater, link,
+                                 "It ran, never confirmed itself, and the gateway went back to {before}")
+
+    def _key(self, tools, env):
+        """The signing key, made here if this computer has none. It never goes into the build folder or to Git."""
+        key = self.private / KEY_FILE
+        if not key.exists():
+            self.private.mkdir(parents=True, exist_ok=True)
+            self.say("Making a signing key for this computer")
+            if self.run_tool([tools.python, tools.imgtool, "keygen", "-k", key, "-t", "ecdsa-p256"], env, self.private, self._heard):
+                raise ValueError("Could not make a signing key")
+        return key
+
+    def _build_blocking(self, version):
+        tools = self.tools()
+        env = tools.environment()
+        key = self._key(tools, env)
+        root = self.private.parent / "build"  # beside the key, on a short path: the build goes deep and Windows has a limit
+        stage, build = root / "s2i-gateway", root / "gateway"
+        root.mkdir(parents=True, exist_ok=True)
+        stage_source(self.source, stage, version)
+        signing = root / "signing.conf"
+        signing.write_text(f'SB_CONFIG_BOOT_SIGNATURE_KEY_FILE="{key.as_posix()}"\n')
+        memfault = self.private / MEMFAULT_FILE
+        self.say(f"Building and signing {version}")
+        code = self.run_tool(build_command(tools, stage, build, signing, memfault if memfault.exists() else None), env, tools.sdk, self._heard)
+        if code:
+            raise ValueError("The build failed")
+        output = self.images[0] / version
+        output.mkdir(parents=True, exist_ok=True)
+        for origin, name in ((build / "s2i-gateway/zephyr/zephyr.signed.bin", "zephyr.signed.bin"),
+                             (build / "s2i-gateway/zephyr/zephyr.signed.hex", "zephyr.signed.hex"),
+                             (build / "mcuboot/zephyr/zephyr.hex", "boot.hex"), (build / "hci_ipc/zephyr/zephyr.hex", "radio.hex")):
+            shutil.copy(origin, output / name)
+        data = (output / "zephyr.signed.bin").read_bytes()
+        _, _, header_size, _, size, *_ = ota.HEADER.unpack_from(data)
+        key_hash = ota._tlvs(data, header_size + size)[ota.TLV_KEY_HASH].hex()
+        if key_hash != ota.TEAM_KEY_HASH:
+            (self.private / KEY_HASH_FILE).write_text(key_hash)
+        return len(data), key_hash == ota.TEAM_KEY_HASH
+
+    async def _build(self):
+        version = next_version(self.source, self.usable_images())
+        started = time.monotonic()
+        size, team = await asyncio.to_thread(self._build_blocking, version)
+        minutes = (time.monotonic() - started) / 60
+        key = "the team's key" if team else "this computer's own key"
+        return True, f"Built {version}: {size:,} bytes, signed with {key}, in {minutes:.1f} minutes"
+
+    def _board(self, tools, env):
+        """The one J-Link board connected, or an error saying what is wrong."""
+        lines = []
+        self.run_tool([tools.nrfutil, "device", "list", "--traits", "jlink", "--json"], env, None, lines.append)
+        found = []
+        for line in lines:
+            try:
+                found = json.loads(line).get("data", {}).get("devices") or found
+            except ValueError:
+                pass
+        serials = [device["serialNumber"] for device in found if device.get("serialNumber")]
+        if len(serials) != 1:
+            raise ValueError(NO_USB if not serials else "More than one board is plugged in. Leave only the gateway")
+        return serials[0]
+
+    def _install_blocking(self, folder, whole):
+        tools = self.tools()
+        env = tools.environment()
+        board = self._board(tools, env)
+        steps = ([("network", "radio.hex"), ("application", "boot.hex")] if whole else []) + [("application", "zephyr.signed.hex")]
+        for core, name in steps:
+            self.say(f"Writing {name}")
+            if self.run_tool([tools.nrfutil, "device", "program", "--serial-number", board, "--core", core, "--firmware", folder / name,
+                              "--options", PROGRAM], env, None, self._heard):
+                raise ValueError(f"Could not write {name}")
+        if self.run_tool([tools.nrfutil, "device", "reset", "--serial-number", board], env, None, self._heard):
+            raise ValueError("Written, but the board did not restart. Press RESET")
+
+    def _image(self, name):
+        image = next((image for image in self.usable_images() if image["name"] == name), None)
+        if image is None:
+            raise ValueError("That software is not here any more")
+        return image
+
+    async def _install(self, gateway, name, whole):
+        image = self._image(name)
+        folder = Path(image["file"]).parent
+        if whole and not (folder / "boot.hex").exists():
+            return False, "Only software built by this Hub can be written to a new board"
+        await asyncio.to_thread(self._install_blocking, folder, whole)
+        self.say("Waiting for the gateway to come back")
+        for _ in range(int(RETURN_S / POLL_S)):
+            await asyncio.sleep(POLL_S)
+            if gateway.connected and gateway.version == image["version"]:
+                return True, f"Installed {image['version']} over USB, and the gateway is running it"
+        return True, f"Installed {image['version']} over USB. The gateway has not come back on Wi-Fi yet"
+
+    def _radar_blocking(self, path):
+        """Copying the file is the whole of it: the board writes it and restarts by itself, often before the copy returns."""
+        ports = xiao_ports()
+        if len(ports) > 1:
+            raise ValueError("More than one XIAO is plugged in. Leave only the radar's")
+        if not ports and not uf2_drives():
+            raise ValueError(NO_XIAO)
+        if ports:
+            self.say("Restarting the XIAO into its bootloader")
+            touch(ports[0])
+        for _ in range(int(UF2_WAIT_S / TOUCH_S)):
+            drives = uf2_drives()
+            if drives:
+                break
+            time.sleep(TOUCH_S)
+        else:
+            raise ValueError("The XIAO's drive did not appear. Double-press its reset button and try again")
+        self.say(f"Writing {path.name}")
+        try:
+            shutil.copyfile(path, drives[0] / path.name)
+        except OSError:
+            pass  # The board can vanish as the last block lands; whether it worked shows when it comes back.
+        for _ in range(int(UF2_WAIT_S / TOUCH_S)):
+            time.sleep(TOUCH_S)
+            if xiao_ports():
+                return
+        raise ValueError("The XIAO did not come back. Check its cable, then try again")
+
+    async def _radar(self, name):
+        path = next((path for path in self._radar_images() if path.name == name), None)
+        if path is None:
+            return False, "That file is not here any more"
+        await asyncio.to_thread(self._radar_blocking, path)
+        return True, f"Wrote {path.stem}. The radar reconnects by itself in about 30 seconds"
+
+    async def _recover(self, gateway, name):
+        image = self._image(name)
+        data = Path(image["file"]).read_bytes()
+        self.say("Looking for the waiting bootloader")
+        link = await ota.SerialLink.find(gateway_wifi.jlink_ports())
+        if link is None:
+            return False, NOT_WAITING
+        try:
+            self.say(f"Writing {image['version']} over USB. This takes about 3 minutes")
+            await link.send(data, lambda offset: self.say(f"Writing {image['version']} over USB: {offset * 100 // len(data)}%"))
+            await link.restart()
+        finally:
+            await link.close()
+        self.say("Waiting for the gateway to come back")
+        for _ in range(int(RETURN_S / POLL_S)):
+            await asyncio.sleep(POLL_S)
+            if gateway.connected and gateway.version == image["version"]:
+                return True, f"Restored {image['version']} through the bootloader, and the gateway is running it"
+        return True, f"Restored {image['version']} through the bootloader. The gateway has not come back on Wi-Fi yet"

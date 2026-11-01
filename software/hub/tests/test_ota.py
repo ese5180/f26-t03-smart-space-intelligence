@@ -44,6 +44,13 @@ class Images(unittest.TestCase):
         for name, data in cases.items():
             self.assertIsNotNone(self.check(data)["problem"], name)
 
+    def test_a_key_this_computer_trusts_is_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "zephyr.signed.bin")
+            path.write_bytes(signed(key="11" * 32))
+            self.assertIsNotNone(read_image(path)["problem"])
+            self.assertIsNone(read_image(path, (ota.TEAM_KEY_HASH, "11" * 32))["problem"])
+
     def test_a_folder_of_releases_is_listed_newest_first(self):
         with tempfile.TemporaryDirectory() as folder:
             for name, version in (("old", (0, 2, 9)), ("new", (0, 2, 10))):
@@ -104,6 +111,67 @@ class Link:
 
 def read_image_hash(data):
     return hashlib.sha256(data[:len(BODY) + 32]).hexdigest()
+
+
+class Proof(unittest.IsolatedAsyncioTestCase):
+    """Things the gateway must not keep. Here the test passes when it stays on what it was running."""
+
+    async def prove(self, link, after=None, gateway=None):
+        updater = Updater()
+        gateway = gateway or Gateway()
+        with mock.patch.object(ota, "RETRY_S", 0), mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .3):
+            updater.prove("Damaged 0.2.2", ota.damaged(signed()), read_image_hash(signed()), gateway, link)
+            await asyncio.sleep(.03)
+            for step in after or ():
+                step(gateway)
+                await asyncio.sleep(.03)
+            await updater.task
+        return updater.state, gateway
+
+    def back_on_the_same_build(self, gateway):
+        gateway.boot_id = 2
+
+    async def test_a_gateway_that_comes_back_unchanged_has_refused_it(self):
+        state, _ = await self.prove(Link(), [self.back_on_the_same_build])
+        self.assertEqual(state["stage"], ota.DONE)
+        self.assertTrue(state["proof"])
+
+    async def test_it_goes_even_if_the_slot_already_holds_that_hash(self):
+        link = Link()
+        link.slot1 = read_image_hash(signed())
+        await self.prove(link, [self.back_on_the_same_build])
+        self.assertEqual(link.sent_upto >= len(signed()), True)
+
+    async def test_a_gateway_that_keeps_it_has_failed(self):
+        def kept(gateway):
+            gateway.boot_id, gateway.build_id, gateway.version, gateway.confirmed = 2, "new", "0.2.2", True
+        state, _ = await self.prove(Link(), [kept])
+        self.assertEqual(state["stage"], ota.FAILED)
+        self.assertIn("0.2.2", state["error"])
+
+    async def test_software_on_trial_must_go_back_at_its_next_restart(self):
+        def on_trial(gateway):
+            gateway.boot_id, gateway.build_id, gateway.version, gateway.confirmed = 2, "new", "0.2.4", False
+
+        def went_back(gateway):
+            gateway.boot_id, gateway.build_id, gateway.version, gateway.confirmed = 3, "old", "0.2.1", True
+        state, _ = await self.prove(Link(), [on_trial, went_back])
+        self.assertEqual(state["stage"], ota.DONE)
+
+    async def test_refusing_it_on_the_way_in_also_counts(self):
+        class Refusing(Link):
+            async def send(self, data, allow_older, progress):
+                raise ota.Rejected("no")
+        state, _ = await self.prove(Refusing())
+        self.assertEqual(state["stage"], ota.DONE)
+
+    async def test_a_gateway_that_never_returns_is_not_a_pass(self):
+        state, _ = await self.prove(Link())
+        self.assertEqual(state["stage"], ota.FAILED)
+
+    def test_damage_leaves_the_hash_it_carries_alone(self):
+        self.assertEqual(ota.image_hash(ota.damaged(signed())), ota.image_hash(signed()))
+        self.assertNotEqual(ota.damaged(signed()), signed())
 
 
 class Flow(unittest.IsolatedAsyncioTestCase):

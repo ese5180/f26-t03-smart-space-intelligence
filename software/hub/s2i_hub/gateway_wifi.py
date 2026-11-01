@@ -25,6 +25,8 @@ MAX_NETWORKS = 2          # CONFIG_WIFI_CREDENTIALS_MAX_ENTRIES
 WRITE_TRIES = 2
 SCAN_S, SCAN_DONE = 15, "Scan request done"
 NEARBY_S, NEARBY_DONE = 8, "Nearby done"
+REPORT_S, REPORT_DONE = 30, "Diagnostics upload bytes="
+REPORT_BYTES = re.compile(r"Diagnostics upload bytes=(-?\d+)")
 SECURITY = {"OPEN": 0, "WPA2-PSK": 1, "WPA2-PSK-SHA256": 2, "WPA3-SAE-HNP": 3, "WPA3-SAE-H2E": 4, "WPA3-SAE-AUTO": 5, "WPA-PSK": 9}
 HIDDEN = {"WPA3-SAE-H2E", "WPA3-SAE-AUTO"}   # the shell lists these without their passwords
 PROTECTION = {"MFP_DISABLED": 0, "MFP_REQUIRED": 2}
@@ -159,6 +161,11 @@ class Shell:
         self.link.close()
 
 
+def jlink_ports():
+    from serial.tools import list_ports
+    return sorted(p.device for p in list_ports.comports() if p.vid == SEGGER_VID)
+
+
 def usb_shell(port=None):
     """Find the J-Link serial port that answers with the shell's prompt. The DK has two."""
     try:
@@ -208,6 +215,8 @@ class PracticeShell:
             return f"State: COMPLETED\r\nSSID: {self.networks[0].ssid}\r\n{PROMPT}"
         if command == "wifi scan":
             return "Scan requested\r\n" + "".join(self.scan_row(number, *row) for number, row in enumerate(HEARD, 1)) + SCAN_DONE + "\r\n"
+        if command == "s2i upload":
+            return "Diagnostics upload queued\r\nDiagnostics upload bytes=1024 stack_unused=4096 stack_result=0\r\n" + PROMPT
         if command == "s2i_ble":
             return "s2i_ble - status|test|live|live_radar|targets_off|targets_on|reconnect|stop|near\r\n\x1b[10Cby\r\n" + PROMPT
         if command == "s2i_ble nearby":
@@ -333,6 +342,18 @@ class GatewayWifi:
             if NEARBY_DONE not in answer:
                 raise WifiError("The gateway did not finish listening. Try again")
             return {"supported": True, **parse_nearby(answer)}
+
+        return self._with_shell(work)
+
+    def report(self):
+        """Have the gateway send its health report to the cloud. How many bytes went, or None when it is not plugged in."""
+        def work(shell):
+            answer = shell.run("s2i upload", REPORT_S, REPORT_DONE)
+            sent = REPORT_BYTES.search(answer)
+            if sent is None:
+                words = " ".join(line.strip() for line in answer.splitlines() if "no upload attempted" in line)
+                raise WifiError(words or "The gateway did not say whether the report went. Try again")
+            return int(sent[1])
 
         return self._with_shell(work)
 

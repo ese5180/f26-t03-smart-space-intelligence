@@ -45,6 +45,7 @@
   <a href="#areas" data-page="areas"><svg class="icon" aria-hidden="true"><use href="#i-areas"/></svg>Areas</a>
   <a href="#room" data-page="room"><svg class="icon" aria-hidden="true"><use href="#i-room"/></svg>Room</a>
   <a href="#devices" data-page="devices"><svg class="icon" aria-hidden="true"><use href="#i-radar"/></svg>Devices</a>
+  <a href="#software" data-page="software"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Software</a>
   <a href="#history" data-page="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</a>
   <a href="#settings" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
   <p class="rail-foot">T03 Velo</p>
@@ -263,6 +264,20 @@
         <h3>Coming soon</h3>
         <ul class="later-list" id="later"></ul>
       </section>
+    </section>
+
+    <section class="page" id="page-software" aria-label="Software" hidden>
+      <header class="page-head">
+        <h2>Software</h2>
+        <p class="page-sum" id="software-sum"></p>
+      </header>
+      <section class="card software-now" id="software-now" aria-live="polite" hidden>
+        <h3 id="software-stage"></h3>
+        <div class="bar" id="software-bar" hidden><i id="software-fill"></i></div>
+        <pre class="software-log" id="software-log" hidden></pre>
+      </section>
+      <p class="hint warn software-problem" id="software-problem" role="status" hidden></p>
+      <ul class="software-list" id="software-list"></ul>
     </section>
 
     <section class="page" id="page-history" aria-label="History" hidden>

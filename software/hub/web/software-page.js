@@ -1,0 +1,189 @@
+// The Software page: everything the teaching team asks to see, one row and one button each.
+import {icon} from './devices.js';
+
+const $ = (id) => document.getElementById(id);
+const ROWS = [
+  {id: 'radar', title: 'Radar over Bluetooth', note: 'The radar node sends what it sees to the gateway.'},
+  {id: 'wifi', title: 'Room data over Wi-Fi', note: 'The gateway sends it on to this computer.'},
+  {id: 'report', title: 'Health report to the cloud', note: 'The gateway sends its uptime and reconnects over HTTPS. Needs the USB cable.', button: 'Send report'},
+  {id: 'slots', title: 'What is on the gateway', note: 'Reads both image slots by Bluetooth.', button: 'Read'},
+  {id: 'update', title: 'Signed update over Bluetooth', note: 'No phone needed. About 3 minutes, and the room goes unseen for 90 seconds of it.'},
+  {id: 'damaged', title: 'A damaged update is refused', note: '16 bytes of a good image are changed on the way. About 3 minutes.', button: 'Try it', live: true},
+  {id: 'signature', title: 'A wrong signature is refused', note: 'The same software, signed with a key made up on the spot. About 3 minutes.', button: 'Try it', live: true, sdk: true},
+  {id: 'faulty', title: 'Faulty software goes back', note: 'Software that hangs before it can confirm itself. About 7 minutes.', button: 'Try it', live: true, faulty: true},
+  {id: 'recover', title: 'Recovery over USB', note: 'Hold Button 1, press RESET and let go. LED 1 stays on. Then start. About 3 minutes.', button: 'Start', pick: true},
+  {id: 'build', title: 'Build and sign here', note: 'Signs with the key on this computer. The key stays here.', sdk: true},
+  {id: 'install', title: 'Install over USB', note: 'Writes the software through the J-Link. Settings and Wi-Fi stay. About 30 seconds.', button: 'Install', pick: true, sdk: true},
+  {id: 'radar', title: 'Radar node software', note: 'Writes a file to the radar\'s XIAO. Needs its USB cable. About 30 seconds.', button: 'Write', pick: 'radar_images'},
+];
+const AT_REST = new Set(['idle', 'done', 'failed']);
+
+function versionKey(text) {
+  return text.split('.').map(Number);
+}
+
+function isNewer(a, b) {
+  const [left, right] = [versionKey(a), versionKey(b)];
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] > right[index];
+  }
+  return false;
+}
+
+function when(ms) {
+  return new Date(ms).toLocaleString('en-GB', {weekday: 'short', hour: '2-digit', minute: '2-digit'});
+}
+
+export class SoftwarePage {
+  constructor(gateway) {
+    this.gateway = gateway;
+    this.details = null;
+    this.running = null;
+    this.rows = new Map();
+    $('software-list').replaceChildren(...ROWS.map((row) => this.build(row)));
+  }
+
+  build(row) {
+    const item = document.createElement('li');
+    item.dataset.job = row.id;
+    const said = Object.assign(document.createElement('p'), {className: 'said', hidden: true});
+    const log = Object.assign(document.createElement('pre'), {className: 'software-log', hidden: true});
+    const words = document.createElement('div');
+    words.append(Object.assign(document.createElement('h3'), {textContent: row.title}),
+      Object.assign(document.createElement('p'), {className: 'hint', textContent: row.note}), said, log);
+    const actions = Object.assign(document.createElement('div'), {className: 'software-do'});
+    const entry = {item, said, log, actions, sign: icon('check')};
+    if (row.pick) {
+      entry.pick = document.createElement('select');
+      entry.pick.setAttribute('aria-label', `Software for ${row.title}`);
+      entry.pick.dataset.from = row.pick;
+      actions.append(entry.pick);
+    }
+    if (row.id === 'install') {
+      const label = Object.assign(document.createElement('label'), {className: 'switch'});
+      entry.whole = Object.assign(document.createElement('input'), {type: 'checkbox'});
+      label.append(entry.whole, ' New board');
+      actions.append(label);
+    }
+    if (row.button || row.id === 'build' || row.id === 'update') {
+      entry.button = Object.assign(document.createElement('button'), {type: 'button', className: 'button', textContent: row.button ?? ''});
+      entry.button.addEventListener('click', () => (row.id === 'update' ? this.startUpdate() : this.start(row.id)));
+      actions.append(entry.button);
+    }
+    item.append(entry.sign, words, actions);
+    this.rows.set(row.id, entry);
+    return item;
+  }
+
+  async open() {
+    this.details = await (await fetch('/api/software')).json();
+    for (const entry of this.rows.values()) {
+      if (!entry.pick) continue;
+      const chosen = entry.pick.value;
+      entry.pick.replaceChildren(...this.choices(entry).map(([label, value]) => new Option(label, value)));
+      if (chosen) entry.pick.value = chosen;
+    }
+    this.render();
+  }
+
+  choices(entry) {
+    if (entry.pick.dataset.from === 'radar_images') return this.details.radar_images.map((name) => [name.replace(/\.uf2$/, ''), name]);
+    return this.details.images.map((image) => [image.version, image.name]);
+  }
+
+  newest(gateway) {
+    return this.details?.images.find((image) => !gateway?.version || isNewer(image.version, gateway.version));
+  }
+
+  say(text) {
+    const box = $('software-problem');
+    box.textContent = text ?? '';
+    box.hidden = !text;
+  }
+
+  async post(url, body, fallback) {
+    this.say(null);
+    const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (!response.ok) {
+      const answer = await response.json().catch(() => null);
+      this.say(answer?.detail ?? fallback);
+    }
+  }
+
+  start(job) {
+    const entry = this.rows.get(job);
+    return this.post('/api/software', {gateway: this.gateway()?.id, job, image: entry.pick?.value ?? null, whole: entry.whole?.checked ?? false}, 'That could not start.');
+  }
+
+  startUpdate() {
+    const gateway = this.gateway();
+    return this.post('/api/updates/start', {gateway: gateway?.id, image: this.newest(gateway)?.name, allow_older: false}, 'The update could not start.');
+  }
+
+  result(row, gateway, software, update) {
+    if (row.id === 'radar') {
+      const fps = gateway?.radar?.fps;
+      const good = Boolean(gateway?.connected) && fps > 0;
+      return {state: good ? 'good' : 'idle', words: good ? `${fps.toFixed(1)} updates each second` : 'Not reporting right now'};
+    }
+    if (row.id === 'wifi') {
+      return {state: gateway?.connected ? 'good' : 'idle', words: gateway?.connected ? `Connected at ${gateway.address}` : 'Not connected right now'};
+    }
+    if (row.id === 'update' && !update.proof && !AT_REST.has(update.stage)) return {state: 'idle', words: 'Running'};
+    if (row.id === 'update' && !update.proof && update.stage === 'done') return {state: 'good', words: `Updated to ${update.version}`};
+    if (row.id === 'update' && !update.proof && update.stage === 'failed') return {state: 'bad', words: update.error};
+    const last = software.results?.[row.id];
+    return last ? {state: last.good ? 'good' : 'bad', words: `${last.words}. ${when(last.t_ms)}`, log: last.log} : {state: 'idle', words: ''};
+  }
+
+  showNow(software, update) {
+    const job = software.job;
+    $('software-now').hidden = !job;
+    if (!job) return;
+    const sending = update.stage === 'sending' && update.proof;
+    const step = software.step;
+    $('software-stage').textContent = sending ? `Sending it: ${Math.round(update.sent / update.total * 100)}%` : software.stage;
+    $('software-bar').hidden = !sending && !step;
+    $('software-fill').style.width = `${sending ? update.sent / update.total * 100 : step ? step[0] / step[1] * 100 : 0}%`;
+    $('software-log').hidden = !software.log?.length;
+    $('software-log').textContent = (software.log ?? []).join('\n');
+  }
+
+  render() {
+    const gateway = this.gateway();
+    const software = this.software ?? {};
+    const update = this.updateState ?? {stage: 'idle'};
+    const busy = Boolean(software.job) || !AT_REST.has(update.stage);
+    if (this.running && !software.job) this.open();
+    this.running = software.job ?? null;
+    this.showNow(software, update);
+    const live = gateway?.kind === 'gateway' && gateway.connected;
+    $('software-sum').textContent = this.details?.sdk === false ? 'Building needs the nRF Connect SDK v3.4.0 on this computer.' : 'What the teaching team asks to see, on the real gateway.';
+    for (const row of ROWS) {
+      const entry = this.rows.get(row.id);
+      const {state, words, log} = this.result(row, gateway, software, update);
+      entry.item.dataset.state = state;
+      entry.said.textContent = words;
+      entry.said.hidden = !words;
+      entry.log.textContent = (log ?? []).join('\n');
+      entry.log.hidden = !log?.length;
+      entry.sign.replaceChildren(...icon(state === 'bad' ? 'alert' : 'check').childNodes);
+      if (!entry.button) continue;
+      const missing = (row.live && !live) || (row.sdk && this.details?.sdk === false) || (row.faulty && this.details?.faulty === false) || (row.pick && !entry.pick.options.length);
+      if (row.id === 'update') {
+        const newest = this.newest(gateway);
+        entry.button.textContent = newest ? `Update to ${newest.version}` : 'Nothing newer';
+        entry.button.disabled = busy || !newest || !live;
+      } else {
+        if (row.id === 'build') entry.button.textContent = this.details?.next ? `Build ${this.details.next}` : 'Build';
+        entry.button.disabled = busy || Boolean(missing) || (row.id === 'build' && !this.details?.next);
+      }
+    }
+  }
+
+  show(hub) {
+    this.software = hub?.software;
+    this.updateState = hub?.update;
+    this.render();
+  }
+}

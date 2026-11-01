@@ -14,7 +14,9 @@ from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
 from .state import GatewayState
 from .store import Recorder, Timeline
+from .workshop import Workshop
 
+SOURCE = Path(__file__).resolve().parents[3]
 TICK_S = 1
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
@@ -37,6 +39,8 @@ class Config:
     recordings: list = field(default_factory=list)  # extra folders of JSONL recordings
     simulate: bool = False
     images: list = field(default_factory=list)      # folders of signed gateway images
+    test_images: Path = None                        # folders of images that must fail, for the safety tests
+    private: Path = None                            # where this computer keeps its signing key
 
 
 class Hub:
@@ -54,6 +58,9 @@ class Hub:
         self.rooms = Rooms(config.data_dir / "rooms")
         self.settings = Settings(config.data_dir / "settings.json")
         self.updater = ota.Updater()
+        self.workshop = Workshop(config.images, config.test_images, config.private or config.data_dir / "private", config.data_dir, SOURCE,
+                                 on_done=self._software_done)
+        self.software_gateway = None
         self.insights = Insights(config.data_dir / "insights")
         self.sending = set()
         self.drill = None
@@ -152,7 +159,7 @@ class Hub:
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
-                "update": self.updater.state, "guest": self.settings["guest"],
+                "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"],
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "simulate": self.fake is not None}
 
@@ -196,7 +203,7 @@ class Hub:
             major, minor, patch = self.fake.version
             return [{"name": "practice", "file": "", "version": f"{major}.{minor}.{patch + 1}", "bytes": ota.PRACTICE_BYTES,
                      "hash": "practice-new", "sha256": "", "problem": None}]
-        return ota.list_images(self.config.images)
+        return ota.list_images(self.config.images, self.workshop.keys())
 
     def start_update(self, gateway_id, name, allow_older):
         """Returns why it cannot start, or None once it has."""
@@ -220,6 +227,16 @@ class Hub:
             link = ota.BleLink
         self.updater.start(image, data, state, link, allow_older)
         return None
+
+    def start_software(self, gateway_id, job, image, whole):
+        """Returns why it cannot start, or None once it has."""
+        state = self.states[gateway_id]
+        link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else ota.BleLink
+        self.software_gateway = gateway_id
+        return self.workshop.begin(job, state, self.updater, link, self.wifi_for(gateway_id), image, whole)
+
+    def _software_done(self, job, result):
+        self._notes(self.states[self.software_gateway], [("software.done", {"job": job, "good": result["good"], "words": result["words"]})], wall_ms())
 
     def wifi_for(self, gateway_id):
         return self.practice_wifi if self.states[gateway_id].kind == "simulator" else self.wifi

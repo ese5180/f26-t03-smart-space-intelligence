@@ -39,6 +39,10 @@ class Refused(Exception):
     """The gateway or this file said no; trying again will not help."""
 
 
+class Rejected(Refused):
+    """The gateway turned the image down while it was arriving. For a safety test, that is the right answer."""
+
+
 def _tlvs(data, start):
     """{type: value} of the trailer, or a ValueError."""
     tlvs = {}
@@ -58,7 +62,22 @@ def _tlvs(data, start):
     return tlvs
 
 
-def read_image(path):
+def image_hash(data):
+    """The hash an image carries, which is what the gateway is told to try."""
+    _, _, header_size, _, size, *_ = HEADER.unpack_from(data)
+    return _tlvs(data, header_size + size)[TLV_SHA256].hex()
+
+
+def damaged(data):
+    """The image as a bad download would leave it: 16 bytes wrong in the middle of the code, and its hash unchanged."""
+    copy = bytearray(data)
+    middle = len(copy) // 2
+    for index in range(middle, middle + 16):
+        copy[index] ^= 0xFF
+    return bytes(copy)
+
+
+def read_image(path, keys=(TEAM_KEY_HASH,)):
     """What a signed image says about itself. problem is None only for a file this gateway could run."""
     path = Path(path)
     data = path.read_bytes()
@@ -78,15 +97,15 @@ def read_image(path):
         image["hash"] = tlvs[TLV_SHA256].hex()
         if hashlib.sha256(data[:end]).hexdigest() != image["hash"]:
             raise ValueError("The file is damaged")
-        if tlvs.get(TLV_KEY_HASH, b"").hex() != TEAM_KEY_HASH:
+        if tlvs.get(TLV_KEY_HASH, b"").hex() not in keys:
             raise ValueError("This image was not signed with the team's key")
     except (ValueError, struct.error) as error:
         image["problem"] = str(error) if isinstance(error, ValueError) and not isinstance(error, struct.error) else "The file is damaged"
     return image
 
 
-def list_images(folders):
-    found = [read_image(path) for folder in folders if Path(folder).is_dir() for path in sorted(Path(folder).glob(IMAGE_GLOB))]
+def list_images(folders, keys=(TEAM_KEY_HASH,)):
+    found = [read_image(path, keys) for folder in folders if Path(folder).is_dir() for path in sorted(Path(folder).glob(IMAGE_GLOB))]
     return sorted(found, key=lambda image: (version_key(image["version"]) if image["version"] else (), image["name"]), reverse=True)
 
 
@@ -135,7 +154,7 @@ class BleLink:
             async for offset in self.client.upload(data, upgrade=not allow_older, first_timeout_s=90, subsequent_timeout_s=10):
                 progress(offset)
         except SMPUploadError as refused:
-            raise Refused(f"The gateway refused the image: {refused}") from refused
+            raise Rejected(f"The gateway refused the image: {refused}") from refused
         except self.lost as lost:
             raise LinkLost(str(lost)) from lost
 
@@ -154,6 +173,53 @@ class BleLink:
         try:
             await self.client.disconnect()
         except self.lost:
+            pass
+
+
+class SerialLink:
+    """MCUboot's recovery mode over the USB cable. It writes the running slot directly, so no working application is
+    needed. It lists what it holds, but knows little else: it has no idea what buffer sizes are, so this says."""
+    FIND_S, ANSWER_S, FIRST_S, NEXT_S = 6, 4, 60, 10
+    PAYLOAD = 512
+
+    def __init__(self, port):
+        from smpclient import SMPClient
+        from smpclient.transport.serial import SMPSerialTransport
+        from smpclient.transport.serial.encoded import BufferSize
+        self.client = SMPClient(SMPSerialTransport(BufferSize(self.PAYLOAD), timeout=1), port, timeout_s=self.ANSWER_S)
+
+    @classmethod
+    async def find(cls, ports):
+        """The port with a bootloader waiting on it, or None. An application answers these requests too, so only a list
+        with nothing running marks the bootloader."""
+        from smpclient.requests.image_management import ImageStatesRead
+        for port in ports:
+            link = cls(port)
+            try:
+                await asyncio.wait_for(link.client.connect(), cls.FIND_S)
+                images = (await asyncio.wait_for(link.client.request(ImageStatesRead()), cls.FIND_S)).images
+                if not any(image.active for image in images):
+                    return link
+            except Exception:
+                pass  # Whatever a port without a bootloader does, it is simply not the one.
+            await link.close()
+        return None
+
+    async def send(self, data, progress):
+        async for offset in self.client.upload(data, first_timeout_s=self.FIRST_S, subsequent_timeout_s=self.NEXT_S):
+            progress(offset)
+
+    async def restart(self):
+        from smpclient.requests.os_management import ResetWrite
+        try:
+            await self.client.request(ResetWrite())
+        except (OSError, TimeoutError, asyncio.TimeoutError):
+            pass  # The bootloader often goes before its answer arrives.
+
+    async def close(self):
+        try:
+            await self.client.disconnect()
+        except Exception:
             pass
 
 
@@ -203,6 +269,11 @@ class Updater:
         self.state = {"stage": CHECKING, "name": image["name"], "version": image["version"], "total": len(data), "sent": 0, "error": None, "before": gateway.version}
         self.task = asyncio.create_task(self._run(image, data, gateway, link_factory, allow_older))
 
+    def prove(self, name, data, image_hash, gateway, link_factory):
+        """Offer the gateway something it must not keep, and see that it stays on what it was running."""
+        self.state = {"stage": CHECKING, "name": name, "version": None, "total": len(data), "sent": 0, "error": None, "before": gateway.version, "proof": True}
+        self.task = asyncio.create_task(self._prove({"name": name, "version": None, "hash": image_hash}, data, gateway, link_factory))
+
     async def _attempt(self, image, data, link, allow_older):
         await link.open()
         slots = {slot["slot"]: slot for slot in await link.slots()}
@@ -211,7 +282,7 @@ class Updater:
             raise Refused("The gateway is already running this image")
         if running and not running["confirmed"]:
             raise Refused("The gateway is still trying its last update. Wait for it to finish")
-        if slots.get(1, {}).get("hash") != image["hash"]:
+        if self.state.get("proof") or slots.get(1, {}).get("hash") != image["hash"]:  # a damaged image keeps its hash
             self._set(SENDING)
             await link.send(data, allow_older, lambda offset: self._set(SENDING, sent=offset))
         self._set(MARKING, sent=len(data))
@@ -224,27 +295,59 @@ class Updater:
         except Exception as error:  # Whatever it was, the page must not wait for ever.
             self._set(FAILED, error=str(error) or type(error).__name__)
 
-    async def _update(self, image, data, gateway, link_factory, allow_older):
+    async def _deliver(self, image, data, link_factory, allow_older):
+        """True once the image is on trial and the gateway is restarting. Otherwise the state says what happened."""
         error = None
         for attempt in range(ATTEMPTS):
             link = link_factory()
             self._set(CONNECTING, attempt=attempt + 1)
             try:
                 await self._attempt(image, data, link, allow_older)
-                error = None
-                break
+                return True
+            except Rejected as rejected:
+                self._set(DONE) if self.state.get("proof") else self._set(FAILED, error=str(rejected))
+                return False
             except Refused as refused:
                 self._set(FAILED, error=str(refused))
-                return
+                return False
             except LinkLost as lost:
                 error = str(lost) or "Bluetooth dropped"
                 await asyncio.sleep(RETRY_S * (attempt + 1))
             finally:
                 await link.close()
-        if error:
-            self._set(FAILED, error=f"{error}. The gateway is still running its old software.")
-            return
-        await self._await_return(image, gateway)
+        self._set(FAILED, error=f"{error}. The gateway is still running its old software.")
+        return False
+
+    async def _update(self, image, data, gateway, link_factory, allow_older):
+        if await self._deliver(image, data, link_factory, allow_older):
+            await self._await_return(image, gateway)
+
+    async def _prove(self, image, data, gateway, link_factory):
+        try:
+            if await self._deliver(image, data, link_factory, True):
+                await self._await_refusal(gateway)
+        except Exception as error:
+            self._set(FAILED, error=str(error) or type(error).__name__)
+
+    async def _await_refusal(self, gateway):
+        """Back on the same build and confirmed. Something else running means it got past the bootloader: if it
+        confirms itself, the test has failed; if not, it is on trial and the next restart must bring the old one back."""
+        self._set(RESTARTING)
+        boot, build = gateway.boot_id, gateway.build_id
+        for _ in range(int(RETURN_S / POLL_S)):
+            await asyncio.sleep(POLL_S)
+            if gateway.boot_id == boot or gateway.version is None:
+                continue
+            if gateway.build_id == build:
+                if gateway.confirmed:
+                    self._set(DONE)
+                    return
+            elif gateway.confirmed:
+                self._set(FAILED, error=f"The gateway kept {gateway.version}. It should not have.")
+                return
+            else:
+                boot = gateway.boot_id
+        self._set(FAILED, error="The gateway has not come back. Check that it has power.")
 
     async def _await_return(self, image, gateway):
         self._set(RESTARTING)

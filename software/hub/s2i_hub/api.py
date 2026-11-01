@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import gateway_wifi
 from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, shortest_wall, tangled
 from .settings import merged
+from .workshop import JOBS
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
@@ -122,6 +123,13 @@ class UpdateRequest(BaseModel):
     gateway: str
     image: str
     allow_older: bool = False
+
+
+class SoftwareJob(BaseModel):
+    gateway: str
+    job: Literal[JOBS]
+    image: str | None = None
+    whole: bool = False
 
 
 class Practice(BaseModel):
@@ -317,6 +325,19 @@ def create_app(hub):
         if request.gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
         reason = hub.start_update(request.gateway, request.image, request.allow_older)
+        if reason:
+            raise HTTPException(409, reason)
+        return {"accepted": True}
+
+    @app.get("/api/software")
+    async def software():
+        return await asyncio.to_thread(hub.workshop.details)
+
+    @app.post("/api/software", status_code=202)
+    async def start_software(request: SoftwareJob):
+        if request.gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        reason = hub.start_software(request.gateway, request.job, request.image, request.whole)
         if reason:
             raise HTTPException(409, reason)
         return {"accepted": True}

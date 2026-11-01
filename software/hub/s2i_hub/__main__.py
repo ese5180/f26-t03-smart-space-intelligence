@@ -8,6 +8,9 @@ from .api import create_app
 from .hub import AUTO, Config, Hub
 
 
+PRIVATE = Path.home() / ".s2i" / "private"
+
+
 def main():
     parser = argparse.ArgumentParser(description="S2I Hub, the local room backend")
     parser.add_argument("--gateway", action="append", default=[],
@@ -16,13 +19,15 @@ def main():
     parser.add_argument("--recordings", action="append", type=Path, default=[], help="Extra folder of JSONL recordings")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".s2i" / "hub",
                         help="Timeline and records; keep it outside Git")
-    parser.add_argument("--images", action="append", type=Path, default=[Path.home() / ".s2i" / "private" / "releases"],
+    parser.add_argument("--images", action="append", type=Path, default=[PRIVATE / "releases"],
                         help="Folder of signed gateway images, one folder per release")
+    parser.add_argument("--test-images", type=Path, default=PRIVATE / "releases-test", help="Folder of images that must fail, for the safety tests")
+    parser.add_argument("--private", type=Path, default=PRIVATE, help="Where this computer keeps its signing key; keep it outside Git")
     parser.add_argument("--port", type=int, default=8785)
     args = parser.parse_args()
     if not args.gateway and not args.simulate:
         args.gateway = [AUTO]
-    config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images)
+    config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images, args.test_images, args.private)
     print(f"S2I Hub: http://127.0.0.1:{args.port}/  data: {args.data_dir}", flush=True)
     uvicorn.run(create_app(Hub(config)), host="127.0.0.1", port=args.port, log_level="warning")
 

@@ -3,6 +3,7 @@ import {DeviceString, icon} from './devices.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
+import {SoftwarePage} from './software-page.js';
 import {WifiPanel} from './wifi-panel.js';
 import {playTour} from './tour.js';
 import {RoomStage} from './stage/stage.js';
@@ -23,7 +24,7 @@ const UPDATE_WAIT_MS = 3 * 60 * 1000;
 const HUB_PATIENCE_MS = 8000;
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
-const PAGES = ['home', 'areas', 'room', 'devices', 'history', 'settings'];
+const PAGES = ['home', 'areas', 'room', 'devices', 'software', 'history', 'settings'];
 const TOAST_MS = 3500;
 const PARTLY_SEEN = .95;
 const PASSING_WAVES = .8;
@@ -102,6 +103,7 @@ const TIMELINE_TEXT = {
   'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
   'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
   'drill.posture': () => 'Stood, sat and lay down for the radar',
+  'software.done': (d) => d.words,
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
@@ -121,6 +123,7 @@ const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
+const softwarePage = new SoftwarePage(() => current());
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -892,6 +895,7 @@ function render() {
   stage.setDevices(g?.services);
   if (hub) $('room-name').textContent = hub.room_name;
   if (page === 'devices') renderDevices(g);
+  if (page === 'software') softwarePage.show(hub);
 }
 
 function renderZoneForm() {
@@ -959,6 +963,7 @@ function setPage(next) {
   $('side-room').hidden = page !== 'room';
   $('say').hidden = $('views').hidden = $('stage-note').hidden = drawing;
   $('page-devices').hidden = page !== 'devices';
+  $('page-software').hidden = page !== 'software';
   $('page-history').hidden = page !== 'history';
   $('page-settings').hidden = page !== 'settings';
   stage.setActive(onStage);
@@ -973,6 +978,7 @@ function setPage(next) {
   if (page === 'settings') settingsPage.open();
   if (page === 'devices') loadDevices();
   if (page === 'history') loadRecordings();
+  if (page === 'software') softwarePage.open();
   render();
   renderEvents();
 }
