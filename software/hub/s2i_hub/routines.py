@@ -68,9 +68,6 @@ class Routines:
         path = self.settings["night_path"]
         return in_hours(minute, clock_minutes(path["from"]), clock_minutes(path["to"]))
 
-    def _is_morning(self, minute):
-        return MORNING_FROM <= minute < clock_minutes(self.settings["routines"]["morning_by"])
-
     def _back_in_bed(self, t_ms):
         if self.up_ms is not None and self.up_counted:
             self.night["longest_ms"] = max(self.night["longest_ms"], t_ms - self.up_ms)
@@ -100,7 +97,7 @@ class Routines:
                 self.visit["left_ms"] = t_ms
         notes = []
         if (place != "bed" and arriving) or (place == "bed" and not arriving and not detail.get("lost")):
-            if self._is_morning(minute):
+            if minute >= MORNING_FROM:
                 self.seen_up = True
                 notes += self._clear("morning")
         if place == "bed":
