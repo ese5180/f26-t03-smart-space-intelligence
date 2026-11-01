@@ -415,11 +415,12 @@ def create_app(hub):
 
     async def wifi_step(gateway, work, kind=None, ssid=""):
         networks = await ask_gateway(gateway, work)
+        computer = await asyncio.to_thread(gateway_wifi.computer_network)
         if networks is None:
-            return {"plugged_in": False, "networks": []}
+            return {"plugged_in": False, "networks": [], "computer": computer}
         if kind:
             hub.note_wifi(gateway, kind, ssid)
-        return {"plugged_in": True, "networks": networks}
+        return {"plugged_in": True, "networks": networks, "computer": computer}
 
     @app.get("/api/wifi/{gateway}")
     async def wifi_list(gateway: str):

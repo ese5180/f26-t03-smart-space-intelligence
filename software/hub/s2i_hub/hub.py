@@ -502,7 +502,7 @@ class Hub:
         check("A real gateway is set up", real, "This Hub was started for practice only. Open S²I Hub from its desktop icon")
         for state in real:
             snapshot = state.snapshot(now)
-            check("Gateway connected", state.connected, "Check its power and that it is on the same Wi-Fi as this computer")
+            check("Gateway connected", state.connected, "It can take a minute to find. If it does not appear, check its power and that it is on the same Wi-Fi as this computer")
             check("Gateway software reported", state.version, "It may be restarting. Wait a minute")
             check("Software confirmed", state.confirmed, "It is on trial and goes back at the next restart unless it confirms itself")
             check("Radar online", snapshot["radar"]["state"] == "online", "Check the radar and its radio board have power")

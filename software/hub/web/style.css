@@ -285,8 +285,29 @@ input:hover, select:hover { border-color: var(--honey-deep); }
 .nearby .wifi-list { max-height: 260px; overflow-y: auto; }
 .nearby .wifi-list li { flex-wrap: wrap; gap: 0 var(--space-2); }
 .nearby .wifi-list span { order: 1; flex-basis: 100%; font-size: .9em; }
-.wifi-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); }
-.wifi-form .field { flex: 1 1 200px; }
+.wifi-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.net-list { margin: 0; padding: 0; list-style: none; border: 2px solid var(--line); border-radius: 14px; background: var(--cream); overflow: hidden; }
+.net + .net { border-top: 2px solid var(--line); }
+.net-row { display: flex; align-items: center; gap: var(--space-2); padding-right: var(--space-3); }
+.net-pick { flex: 1; min-width: 0; min-height: 56px; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.net-pick:hover:not(:disabled), .net-pick:focus-visible { background: var(--oat); }
+.net-pick:disabled { cursor: default; }
+.net-words { min-width: 0; display: flex; flex-direction: column; }
+.net-words b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-words span { color: var(--walnut-soft); font-size: .9em; }
+.net.on .net-words span { color: var(--sage-deep); font-weight: 700; }
+.net-bars { flex: none; display: inline-flex; align-items: flex-end; gap: 3px; height: 18px; }
+.net-bars i { width: 5px; border-radius: 2px; background: var(--line); }
+.net-bars i:nth-child(1) { height: 7px; }
+.net-bars i:nth-child(2) { height: 12px; }
+.net-bars i:nth-child(3) { height: 18px; }
+.net-bars[data-level="1"] i:nth-child(-n+1), .net-bars[data-level="2"] i:nth-child(-n+2), .net-bars[data-level="3"] i { background: var(--walnut); }
+.net.on .net-bars i { background: var(--sage-deep); }
+.net.on .net-bars[data-level="1"] i:nth-child(n+2), .net.on .net-bars[data-level="2"] i:nth-child(n+3) { background: var(--line); }
+.net-wait { margin: 0; padding: var(--space-3) var(--space-4); color: var(--walnut-soft); }
+.net-join { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); padding: 0 var(--space-4) var(--space-3); }
+.net-join .field { flex: 1 1 220px; }
+.net-join .switch, .net-join .button { min-height: 44px; }
 .card.rehearse { margin: 0 var(--space-6) var(--space-3); flex-flow: row wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); }
 .rehearse > div:first-child { flex: 1 1 340px; }
 .rehearse .warn { flex-basis: 100%; }

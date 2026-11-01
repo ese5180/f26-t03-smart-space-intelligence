@@ -8,6 +8,7 @@ so they are read here for that one step and are never returned, logged or writte
 The same cable asks what the gateway can hear, which works whether or not it is on a network."""
 from dataclasses import dataclass, replace
 import re
+import subprocess
 import threading
 import time
 
@@ -36,6 +37,7 @@ SCAN_ROW = re.compile(r"\d+\s+\| (?P<ssid>.*?)\s+\d+\s+\| \d+\s+\((?P<band>[\d.]
                       r"(?P<kind>.+?)\s*\| [0-9A-Fa-f:]{17} \| (?P<protection>\w+)")
 HEARD_ROW = re.compile(r"HEARD (?P<address>[0-9A-F:]{17}) (?P<signal>-?\d+) ?(?P<name>.*)")
 LINK_ROW = re.compile(r"LINK (?P<role>\w+) (?P<address>[0-9A-F:]{17})")
+OWN_NETWORK = re.compile(r"^\s*SSID\s*:\s*(.+?)\s*$", re.MULTILINE)
 ON_NETWORK = re.compile(r"(?<!B)SSID: (.*?)\s*$", re.MULTILINE)
 FOLDS = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\s")  # the shell folds a long help line at 80 columns
 
@@ -106,6 +108,16 @@ def parse_scan(text):
         if row["band"] not in network["bands"]:
             network["bands"].append(row["band"])
     return list(heard.values())
+
+
+def computer_network(run=subprocess.run):
+    """The Wi-Fi this computer is on, so someone moving the gateway can be told whether to follow it. None if it cannot say."""
+    try:
+        answer = run(["netsh", "wlan", "show", "interfaces"], capture_output=True, timeout=3, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = OWN_NETWORK.search(answer.decode("utf-8", "replace"))
+    return found[1] if found else None
 
 
 def parse_nearby(text):

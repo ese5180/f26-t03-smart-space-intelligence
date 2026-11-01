@@ -1,20 +1,29 @@
-// Which Wi-Fi the gateway joins, and what it can hear. The password box is emptied as soon as it has been sent.
+// Which Wi-Fi the gateway joins, chosen from what it can hear, and what Bluetooth it can hear. The password box is emptied
+// as soon as it has been sent.
 const $ = (id) => document.getElementById(id);
 const SHOWN_UNNAMED = 3;
-const JOIN_WAIT_MS = 45000;   // about 30 s for a good password: a 5 s pause, a scan and the handshake
+const JOIN_WAIT_MS = 90000;   // a good password takes about 30 s, and a phone's hotspot can take longer to answer
 const JOIN_LOOK_MS = 3000;
 const JOIN_LEFT_MS = 20000;   // until then the gateway may still be on the network it is leaving
+const FOLLOW_WAIT_MS = 180000; // long enough to move this computer too
+const HEARD_FOR_MS = 60000;   // a list this fresh is not worth 15 s of listening again
 const ROLES = {radar: 'Radar', light: 'Light'};
 
 const strength = (signal) => (signal >= -60 ? 'Strong' : signal >= -75 ? 'Fair' : 'Weak');
+const level = (signal) => (signal >= -60 ? 3 : signal >= -75 ? 2 : 1);
+const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
 export class WifiPanel {
   constructor(source) {
     this.source = source;
-    $('wifi-form').addEventListener('submit', (event) => {
-      event.preventDefault();
-      this.add();
-    });
+    this.saved = [];
+    this.near = null;        // what the gateway last heard, or null when it has not listened
+    this.nearMs = 0;
+    this.sourceId = null;
+    this.asking = null;      // the network whose password is being asked for
+    this.joining = null;     // the network the gateway is moving to
+    this.looking = false;
+    $('wifi-look').addEventListener('click', () => this.listen());
     $('nearby-look').addEventListener('click', () => this.look());
   }
 
@@ -31,11 +40,20 @@ export class WifiPanel {
 
   // Also runs on a change of source: what one gateway heard must not stand under another.
   async load() {
-    this.watch = null;
+    const id = this.available();
     $('nearby-lists').hidden = true;
     $('nearby-note').textContent = '';
-    const id = this.available();
-    if (id) await this.step(fetch(`/api/wifi/${encodeURIComponent(id)}`));
+    if (id !== this.sourceId) {
+      this.sourceId = id;
+      this.watch = null;
+      this.joining = this.asking = this.near = null;
+      this.nearMs = 0;
+      this.saved = [];
+      this.render();
+    }
+    if (!id || this.joining) return;
+    await this.step(fetch(`/api/wifi/${encodeURIComponent(id)}`));
+    if (this.pluggedIn && Date.now() - this.nearMs > HEARD_FOR_MS) this.listen();
   }
 
   send(path, body) {
@@ -60,53 +78,226 @@ export class WifiPanel {
     }
   }
 
-  show({plugged_in: pluggedIn, networks}) {
-    $('wifi-add').disabled = !pluggedIn;
-    this.note(pluggedIn ? '' : 'The gateway is not plugged into this computer by USB.');
-    $('wifi-list').replaceChildren(...networks.map((network) => this.row(network, networks.length)));
+  show({plugged_in: pluggedIn, networks, computer}) {
+    this.pluggedIn = pluggedIn;
+    this.saved = networks;
+    if (!this.joining) this.note(pluggedIn ? '' : 'The gateway is not plugged into this computer by USB.');
+    $('wifi-here').textContent = computer ? `This computer is on ${computer}.` : '';
+    this.render();
   }
 
-  row(network, count) {
-    const item = document.createElement('li');
-    item.append(Object.assign(document.createElement('b'), {textContent: network.ssid}));
-    const standing = network.connected ? 'Connected now' : network.first ? 'Joins this one' : '';
-    if (standing) item.append(Object.assign(document.createElement('span'), {textContent: standing}));
-    if (!network.first) item.append(this.action('Use', () => this.use(network.ssid)));
-    if (count > 1) item.append(this.action('Forget', () => this.forget(network.ssid), 'quiet'));
+  // Asks the gateway what it can hear. Each list is kept apart from the saved ones until it is shown.
+  async listen() {
+    const id = this.available();
+    if (!id || this.looking || this.joining) return;
+    this.looking = true;
+    this.render();
+    try {
+      let response = await this.send('/scan');
+      if (response.status === 409) {   // it can turn away a scan straight after another one
+        await pause(JOIN_LOOK_MS);
+        response = await this.send('/scan');
+      }
+      const body = await response.json().catch(() => null);
+      if (id !== this.available()) return;
+      if (!response.ok) {
+        this.note(body?.detail ?? 'The gateway did not answer. Try again.');
+      } else if (body.plugged_in) {
+        this.near = body.networks;
+        this.nearMs = Date.now();
+      } else {
+        this.note('The gateway is not plugged into this computer by USB.');
+      }
+    } catch {
+      this.note('S²I Hub is not responding. Try again in a moment.');
+    } finally {
+      this.looking = false;
+      this.render();
+    }
+  }
+
+  // Those the gateway is on and holds come first, as on a phone, then the rest by signal.
+  networks() {
+    const near = new Map((this.near ?? []).map((network) => [network.ssid, network]));
+    const saved = this.saved.map((network) => ({...near.get(network.ssid), ...network, saved: true, away: this.near !== null && !near.has(network.ssid)}));
+    saved.sort((a, b) => Number(b.connected) - Number(a.connected));
+    const known = new Set(saved.map((network) => network.ssid));
+    return [...saved, ...(this.near ?? []).filter((network) => !known.has(network.ssid)).sort((a, b) => b.signal - a.signal)];
+  }
+
+  render() {
+    const typed = $('wifi-password')?.value;   // a list arriving must not wipe what is being typed
+    const look = $('wifi-look');
+    look.disabled = this.looking || Boolean(this.joining) || !this.available();
+    look.textContent = this.looking ? 'Looking...' : 'Look again';
+    const rows = this.networks().map((network) => this.row(network));
+    if (this.looking && !this.near) rows.push(this.waiting());
+    $('wifi-list').replaceChildren(...rows);
+    const box = $('wifi-password');
+    if (box) {
+      box.value = typed ?? '';
+      box.focus();
+    }
+  }
+
+  waiting() {
+    const item = Object.assign(document.createElement('li'), {className: 'net'});
+    item.append(Object.assign(document.createElement('p'), {className: 'net-wait', textContent: 'Looking for networks. This takes about 15 seconds.'}));
     return item;
   }
 
-  action(label, run, style = '') {
-    const button = Object.assign(document.createElement('button'), {type: 'button', className: `button ${style}`, textContent: label});
-    button.addEventListener('click', run);
-    return button;
+  status(network) {
+    if (network.ssid === this.joining) return 'Joining...';
+    if (network.connected) return 'Connected';
+    if (network.blocked) return network.blocked;
+    if (network.saved) return network.away ? 'Saved, not nearby' : 'Saved';
+    return network.open ? 'No password' : '';
+  }
+
+  bars(network) {
+    const bars = Object.assign(document.createElement('span'), {className: 'net-bars', title: network.signal === undefined ? '' : `${strength(network.signal)}, ${network.signal} dBm`});
+    bars.dataset.level = network.signal === undefined ? 0 : level(network.signal);
+    bars.append(...[1, 2, 3].map(() => document.createElement('i')));
+    return bars;
+  }
+
+  row(network) {
+    const item = Object.assign(document.createElement('li'), {className: `net${network.connected ? ' on' : ''}`});
+    const pick = Object.assign(document.createElement('button'), {type: 'button', className: 'net-pick'});
+    pick.disabled = Boolean(this.joining) || network.connected || Boolean(network.blocked);
+    pick.addEventListener('click', () => this.pick(network));
+    const words = document.createElement('span');
+    words.className = 'net-words';
+    words.append(Object.assign(document.createElement('b'), {textContent: network.ssid}));
+    const status = this.status(network);
+    if (status) words.append(Object.assign(document.createElement('span'), {textContent: status}));
+    pick.append(this.bars(network), words);
+    const line = Object.assign(document.createElement('div'), {className: 'net-row'});
+    line.append(pick);
+    if (network.saved && this.saved.length > 1) {
+      const forget = Object.assign(document.createElement('button'), {type: 'button', className: 'button quiet', textContent: 'Forget'});
+      forget.disabled = Boolean(this.joining);
+      forget.addEventListener('click', () => this.forget(network.ssid));
+      line.append(forget);
+    }
+    item.append(line);
+    if (network.ssid === this.asking) item.append(this.password(network));
+    return item;
+  }
+
+  password(network) {
+    const form = Object.assign(document.createElement('form'), {className: 'net-join', autocomplete: 'off'});
+    const box = Object.assign(document.createElement('input'), {id: 'wifi-password', type: 'password', maxLength: 64, autocomplete: 'new-password'});
+    const field = Object.assign(document.createElement('label'), {className: 'field', textContent: `Password for ${network.ssid}`});
+    field.append(box);
+    const shown = Object.assign(document.createElement('label'), {className: 'switch'});
+    const check = Object.assign(document.createElement('input'), {type: 'checkbox'});
+    check.addEventListener('change', () => { box.type = check.checked ? 'text' : 'password'; });
+    shown.append(check, 'Show');
+    const join = Object.assign(document.createElement('button'), {type: 'submit', className: 'button primary', textContent: 'Join'});
+    const cancel = Object.assign(document.createElement('button'), {type: 'button', className: 'button quiet', textContent: 'Cancel'});
+    cancel.addEventListener('click', () => {
+      this.asking = null;
+      this.render();
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      this.join(network.ssid);
+    });
+    form.append(field, shown, join, cancel);
+    return form;
+  }
+
+  pick(network) {
+    this.note('');
+    if (network.saved) {
+      this.asking = null;
+      this.use(network.ssid);
+    } else if (network.open) {
+      this.join(network.ssid);
+    } else {
+      this.asking = network.ssid;
+      this.render();
+    }
+  }
+
+  async join(ssid) {
+    const box = $('wifi-password');
+    const password = box ? box.value : '';
+    if (box) box.value = '';
+    this.watch = null;
+    this.note('Telling the gateway...');
+    if (await this.step(this.send('', {ssid, password}))) {
+      this.asking = null;
+      this.moved(ssid);
+    }
+  }
+
+  async use(ssid) {
+    this.watch = null;
+    this.note('Telling the gateway...');
+    if (await this.step(this.send('/use', {ssid}))) this.moved(ssid);
+  }
+
+  async forget(ssid) {
+    this.watch = null;
+    if (await this.step(this.send('/forget', {ssid}))) this.note(`The gateway has forgotten ${ssid}.`);
+  }
+
+  ask(id) {
+    return fetch(`/api/wifi/${encodeURIComponent(id)}`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+  }
+
+  finish(body, words) {
+    this.joining = null;
+    if (body) this.show(body);
+    this.note(words);
+    this.render();
   }
 
   // The gateway stays quiet about a wrong password, so ask it over USB until it has joined or the wait is over.
   async moved(ssid) {
     const watch = this.watch = {};
     const id = this.available();
-    this.note(`The gateway is moving to ${ssid}...`);
+    this.joining = ssid;
+    this.render();
     const start = Date.now();
     while (Date.now() - start < JOIN_WAIT_MS) {
-      await new Promise((done) => { setTimeout(done, JOIN_LOOK_MS); });
+      this.note(`The gateway is moving to ${ssid}. This can take a minute (${Math.round((Date.now() - start) / 1000)} s so far).`);
+      await pause(JOIN_LOOK_MS);
       if (watch !== this.watch) return;
-      const body = await fetch(`/api/wifi/${encodeURIComponent(id)}`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+      const body = await this.ask(id);
       if (watch !== this.watch) return;
       const on = body?.networks.find((network) => network.connected);
       if (on?.ssid === ssid) {
-        this.show(body);
-        this.note(`The gateway is on ${ssid}. Put this computer on ${ssid} too, and it will appear here in about a minute.`);
+        this.follow(ssid, id, body, watch);
         return;
       }
       if (on && Date.now() - start > JOIN_LEFT_MS) {
-        this.show(body);
-        this.note(`The gateway could not join ${ssid} and went back to ${on.ssid}. Check the password, and that ${ssid} is switched on and nearby.`);
+        this.finish(body, `The gateway could not join ${ssid} and went back to ${on.ssid}. Check the password, and that ${ssid} is switched on and nearby.`);
         return;
       }
     }
-    this.note(`The gateway has not joined ${ssid}. Check the password, and that the network is switched on and nearby.`);
-    this.load();
+    this.finish(await this.ask(id), `The gateway has not joined ${ssid}. Check the password, and that the network is switched on and nearby.`);
+  }
+
+  // It has joined. It shows up here once this computer can reach it, so say so until it does.
+  async follow(ssid, id, joined, watch) {
+    let body = joined;
+    const start = Date.now();
+    while (Date.now() - start < FOLLOW_WAIT_MS) {
+      const together = body?.computer === ssid;
+      if (together && this.source()?.connected) {
+        this.finish(body, `The gateway and this computer are both on ${ssid}.`);
+        return;
+      }
+      this.finish(body, together ? `The gateway is on ${ssid}. This computer is too, so it will appear here in about a minute.`
+        : `The gateway is on ${ssid}. Put this computer on ${ssid} too, and it will appear here in about a minute.`);
+      await pause(JOIN_LOOK_MS);
+      if (watch !== this.watch) return;
+      body = await this.ask(id) ?? body;
+      if (watch !== this.watch) return;
+    }
   }
 
   // Null when it could not ask, having said why.
@@ -130,41 +321,22 @@ export class WifiPanel {
     const id = this.available();
     if (!id) return;
     $('nearby-look').disabled = true;
-    $('nearby-wifi').replaceChildren();
     $('nearby-bluetooth').replaceChildren();
-    $('nearby-note').textContent = 'Listening for Wi-Fi...';
-    const wifi = await this.hear('wifi');
-    if (wifi && this.available() === id) {
+    $('nearby-note').textContent = 'Listening for Bluetooth...';
+    const bluetooth = await this.hear('bluetooth');
+    if (bluetooth && this.available() === id) {
       $('nearby-lists').hidden = false;
-      this.heardWifi(wifi.networks);
-      $('nearby-note').textContent = 'Listening for Bluetooth...';
-      const bluetooth = await this.hear('bluetooth');
-      if (bluetooth && this.available() === id) {
-        this.heardBluetooth(bluetooth);
-        $('nearby-note').textContent = '';
-      }
+      this.heardBluetooth(bluetooth);
+      $('nearby-note').textContent = '';
     }
     $('nearby-look').disabled = false;
   }
 
-  heard(name, detail, action, title = '') {
+  heard(name, detail, title = '') {
     const item = Object.assign(document.createElement('li'), {title});
     item.append(Object.assign(document.createElement('b'), {textContent: name}));
     item.append(Object.assign(document.createElement('span'), {textContent: detail}));
-    if (action) item.append(action);
     return item;
-  }
-
-  heardWifi(networks) {
-    if (!networks.length) {
-      $('nearby-wifi').replaceChildren(this.heard('Nothing heard', 'Try again, or move the gateway.'));
-      return;
-    }
-    $('nearby-wifi').replaceChildren(...networks.map((network) => {
-      const bands = network.bands.map((band) => `${band} GHz`).join(', ');
-      const detail = [strength(network.signal), bands, network.open ? 'No password' : '', network.blocked ?? ''].filter(Boolean).join(' · ');
-      return this.heard(network.ssid, detail, network.blocked ? null : this.action('Choose', () => this.choose(network)), `${network.signal} dBm`);
-    }));
   }
 
   heardBluetooth({supported, links, heard}) {
@@ -175,43 +347,11 @@ export class WifiPanel {
     const named = heard.filter((device) => device.name);
     const unnamed = heard.filter((device) => !device.name);
     const rows = [
-      ...links.map((link) => this.heard(ROLES[link.role] ?? link.role, 'Connected to the gateway', null, link.address)),
-      ...named.map((device) => this.heard(device.name, strength(device.signal), null, `${device.address}, ${device.signal} dBm`)),
-      ...unnamed.slice(0, SHOWN_UNNAMED).map((device) => this.heard('Device with no name', strength(device.signal), null, `${device.address}, ${device.signal} dBm`)),
+      ...links.map((link) => this.heard(ROLES[link.role] ?? link.role, 'Connected to the gateway', link.address)),
+      ...named.map((device) => this.heard(device.name, strength(device.signal), `${device.address}, ${device.signal} dBm`)),
+      ...unnamed.slice(0, SHOWN_UNNAMED).map((device) => this.heard('Device with no name', strength(device.signal), `${device.address}, ${device.signal} dBm`)),
     ];
     if (unnamed.length > SHOWN_UNNAMED) rows.push(this.heard(`${unnamed.length - SHOWN_UNNAMED} more with no name`, 'Further away'));
     $('nearby-bluetooth').replaceChildren(...(rows.length ? rows : [this.heard('Nothing heard', 'Nothing nearby is advertising.')]));
-  }
-
-  choose(network) {
-    $('wifi-ssid').value = network.ssid;
-    $('wifi-password').value = '';
-    this.note(network.open ? `${network.ssid} has no password. Press Add and use.` : `Type the password for ${network.ssid}, then press Add and use.`);
-    const next = network.open ? $('wifi-add') : $('wifi-password');
-    next.scrollIntoView({block: 'center'});
-    next.focus();
-  }
-
-  async add() {
-    this.watch = null;
-    const ssid = $('wifi-ssid').value;
-    const password = $('wifi-password').value;
-    $('wifi-password').value = '';
-    this.note('Telling the gateway...');
-    if (await this.step(this.send('', {ssid, password}))) {
-      $('wifi-ssid').value = '';
-      this.moved(ssid);
-    }
-  }
-
-  async use(ssid) {
-    this.watch = null;
-    this.note('Telling the gateway...');
-    if (await this.step(this.send('/use', {ssid}))) this.moved(ssid);
-  }
-
-  async forget(ssid) {
-    this.watch = null;
-    if (await this.step(this.send('/forget', {ssid}))) this.note(`The gateway has forgotten ${ssid}.`);
   }
 }

@@ -1,6 +1,7 @@
 """The practice shell answers in the gateway's exact words, captured from the real one on 2026-10-31."""
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -31,6 +32,24 @@ def wifi(*networks):
 class Port:
     vid = gateway_wifi.SEGGER_VID
     device = "COM9"
+
+
+class ComputerNetworkTests(unittest.TestCase):
+    @staticmethod
+    def answer(text):
+        return lambda *args, **kwargs: SimpleNamespace(stdout=text.encode("utf-8"))
+
+    def test_it_reads_the_network_and_not_the_access_point(self):
+        text = "  BSSID                  : 26:1a:22:0f:70:e3\r\n  SSID                   : Home-Base\r\n"
+        self.assertEqual(gateway_wifi.computer_network(self.answer(text)), "Home-Base")
+
+    def test_a_computer_on_no_wifi_is_on_none(self):
+        self.assertIsNone(gateway_wifi.computer_network(self.answer("There is 1 interface on the system:\r\n  State : disconnected\r\n")))
+
+    def test_a_computer_that_cannot_say_is_on_none(self):
+        def broken(*args, **kwargs):
+            raise OSError("no netsh")
+        self.assertIsNone(gateway_wifi.computer_network(broken))
 
 
 class Finding(unittest.TestCase):

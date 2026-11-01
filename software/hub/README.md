@@ -108,9 +108,9 @@ The gateway keeps its Wi-Fi networks in flash and joins only the first it holds:
 
 From 0.2.4 the gateway moves to its next stored network when one fails, about a minute for each that is out of reach, so both can stay stored. The first is still the one it prefers.
 
-**Look around** on Devices asks the gateway what it can hear over the same cable, so it works when the gateway is on no network at all. Choosing a Wi-Fi network from that list stores it the way it asks to be joined: a WPA3 network turns a WPA2 request away. A name typed by hand is looked up first. Listing Bluetooth needs gateway software 0.2.5, and listening cost no radar frames when measured on 2026-10-31.
+**Gateway Wi-Fi** on Devices lists what the gateway can hear over the same cable, so it works when the gateway is on no network at all. Press a network to join it: one it holds moves at once, and a new one asks for its password, stored the way the network was heard. Networks needing an enterprise sign-in, or with a name the shell cannot take, say so and cannot be pressed. **Look around** under Bluetooth nearby lists what it can hear there, with what is connected first.
 
-After **Add and use** the Hub keeps asking the gateway until it has joined, because a wrong password otherwise looks like nothing at all. The shell lists WPA3 networks without their passwords, so one cannot be moved: forget it and add it again.
+After joining the Hub keeps asking the gateway until it has moved, because a wrong password otherwise looks like nothing at all, and nothing can be pressed in the meantime. It then says whether this computer needs to follow, and says so again once both are on the same network.
 
 Without the cable, the gateway can join only what it already holds. Its Bluetooth takes software updates, which are signed, but not Wi-Fi details, which anyone in range could change.
 
