@@ -10,11 +10,13 @@ from s2i_hub import protocol as p
 from s2i_hub.care import CareWatch
 from s2i_hub.hub import Config, Hub
 from s2i_hub.postures import Postures
+from s2i_hub.routines import Routines
 from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import GatewayState
 from s2i_hub.store import Timeline
 
 NOON = int(datetime(2026, 11, 2, 12, 0).timestamp() * 1000)
+MINUTE = 60_000
 BATH = {"id": "bath", "name": "Bathroom", "kind": "bathroom", "x0": -1, "y0": 0, "x1": 1, "y1": 3}
 
 
@@ -167,6 +169,68 @@ class HubCases(unittest.TestCase):
         self.assertIsNotNone(self.state.routines.visit)
         self.hub.save_layout([])
         self.assertIsNone(self.state.routines.visit)
+
+
+class Days(unittest.TestCase):
+    SEEN = {"state": "occupied", "since_ms": NOON}
+    UNSURE = {"state": "unknown", "since_ms": None}
+
+    def routines(self, **routines):
+        return Routines(merged(DEFAULTS, {"routines": routines}))
+
+    def test_nobody_is_said_not_to_be_up_with_the_radar_down(self):
+        self.assertEqual(self.routines(morning_on=True).tick(NOON, 10 * 60, self.UNSURE), [])
+
+    def test_someone_up_after_the_hour_ends_the_morning_concern(self):
+        routines = self.routines(morning_on=True)
+        routines.tick(NOON, 10 * 60, self.SEEN)
+        self.assertEqual(kinds(routines.note("zone.entered", {"kind": "path"}, NOON + 300_000, 10 * 60 + 5)), ["routine.cleared"])
+
+    def test_yesterdays_morning_concern_is_closed_before_todays_is_raised(self):
+        routines = self.routines(morning_on=True)
+        routines.tick(NOON, 10 * 60, self.SEEN)
+        self.assertEqual(kinds(routines.tick(NOON + 16 * MINUTE, 2 * 60, self.SEEN)), ["routine.cleared"])
+        self.assertEqual(kinds(routines.tick(NOON + 24 * MINUTE, 10 * 60, self.SEEN)), ["routine.raised"])
+
+    def test_one_long_do_not_disturb_is_mentioned_once_though_the_radar_goes_down(self):
+        routines = Routines(merged(DEFAULTS, {"guest": {"do_not_disturb": True}, "routines": {"dnd_on": True, "dnd_s": 3600}}))
+        routines.tick(NOON, 12 * 60, self.SEEN)
+        self.assertEqual(kinds(routines.tick(NOON + 61 * MINUTE, 13 * 60, self.SEEN)), ["routine.raised"])
+        self.assertEqual(routines.note("zone.state", {"state": "unknown"}, NOON + 62 * MINUTE, 13 * 60), [])
+        self.assertEqual(routines.tick(NOON + 63 * MINUTE, 13 * 60, self.SEEN), [])
+
+    def test_switching_night_watching_off_stops_the_count_there_and_then(self):
+        routines = self.routines(night_on=True, night_s=600)
+        routines.note("zone.entered", {"kind": "bed"}, NOON, 60)
+        routines.note("zone.left", {"kind": "bed"}, NOON + 20 * MINUTE, 80)
+        routines.settings["routines"]["night_on"] = False
+        notes = routines.tick(NOON + 40 * MINUTE, 100, self.SEEN)
+        self.assertEqual(notes, [])
+        self.assertEqual(routines.snapshot()["night"]["up"], 0)
+
+    def test_the_clock_going_back_does_not_make_time_away_negative(self):
+        routines = self.routines(away_on=True, away_s=600)
+        routines.tick(NOON + 20 * MINUTE, 12 * 60, {"state": "vacant", "since_ms": NOON})
+        notes = routines.tick(NOON - 60 * MINUTE, 12 * 60, self.SEEN)
+        self.assertEqual(notes, [("routine.back", {"away_s": 0})])
+
+    def test_a_night_that_ends_near_midnight_is_still_summed_up(self):
+        routines = Routines(merged(DEFAULTS, {"routines": {"night_on": True}, "night_path": {"from": "22:00", "to": "23:50"}}))
+        routines.tick(NOON, 23 * 60, self.SEEN)
+        self.assertEqual(routines.tick(NOON + 60 * MINUTE, 15, self.SEEN), [])
+        self.assertEqual(kinds(routines.tick(NOON + 61 * MINUTE, 21, self.SEEN)), ["routine.night_summary"])
+
+    def test_a_night_nobody_watched_is_not_summed_up_as_a_quiet_one(self):
+        routines = self.routines(night_on=True)
+        routines.tick(NOON, 2 * 60, self.UNSURE)
+        self.assertEqual(routines.tick(NOON + 6 * 60 * MINUTE, 8 * 60, self.SEEN), [])
+
+    def test_the_morning_is_asked_about_after_a_computer_slept_through_the_night(self):
+        routines = self.routines(morning_on=True)
+        day = 1440 * MINUTE
+        routines.tick(NOON, 10 * 60, self.SEEN)
+        routines.tick(NOON + 11 * 60 * MINUTE, 21 * 60, self.SEEN)
+        self.assertEqual(kinds(routines.tick(NOON + day, 10 * 60, self.SEEN)), ["routine.cleared", "routine.raised"])
 
 
 if __name__ == "__main__":

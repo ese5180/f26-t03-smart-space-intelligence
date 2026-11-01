@@ -123,7 +123,7 @@ class Routines:
                 notes += self._raise("bathroom", t_ms, name=visit["name"], minutes=round((t_ms - visit["since_ms"]) / 60_000 * self.shorten))
         return notes
 
-    def _night(self, t_ms, minute):
+    def _night(self, t_ms, minute, occupancy):
         notes = []
         if self.up_ms is not None:
             if not self._is_night(minute) or not self._on("night_on"):
@@ -137,8 +137,8 @@ class Routines:
                 if "night" not in self.open and t_ms - self.up_ms >= self._wait_ms("night_s"):
                     notes += self._raise("night", t_ms, minutes=round((t_ms - self.up_ms) / 60_000 * self.shorten))
         if self._is_night(minute):
-            self.night_open = True
-        elif self.night_open and minute >= clock_minutes(self.settings["night_path"]["to"]) + SUMMARY_AFTER_MIN:
+            self.night_open = self.night_open or occupancy["state"] != "unknown"  # a night nobody watched has nothing to sum up
+        elif self.night_open and (minute - clock_minutes(self.settings["night_path"]["to"])) % 1440 >= SUMMARY_AFTER_MIN:
             self.night_open = False
             night, self.night = self.night, self._new_night()
             if self._on("night_on") or self._on("bathroom_on"):
@@ -193,7 +193,7 @@ class Routines:
 
     def tick(self, t_ms, minute, occupancy):
         """occupancy is the state's own: occupied, vacant or unknown, and since when."""
-        return (self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute) + self._morning(t_ms, minute, occupancy)
+        return (self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
                 + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy))
 
     def snapshot(self):
