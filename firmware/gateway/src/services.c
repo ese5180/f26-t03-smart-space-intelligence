@@ -69,6 +69,10 @@ static const struct bt_data sd[] = {
  */
 #define SEPARATE_ANTENNAS false
 
+#define WIFI_CHECK K_SECONDS(5)
+#define WIFI_LOST_CHECKS 2   /* joined, yet not connected, this many checks running */
+#define WIFI_IDLE_CHECKS 12  /* not joined and nothing under way: longer than one connect's 30 s timeout */
+
 static void advertise(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -129,6 +133,19 @@ BT_CONN_CB_DEFINE(gateway_connections) = {
 	.le_param_updated = le_param_updated,
 };
 
+static void wifi_lost(struct net_if *iface)
+{
+	atomic_clear(&network_ready);
+	if (atomic_cas(&wifi_joined, 1, 0)) {
+		atomic_clear(&wifi_choice);  /* the list may have changed; its first network is preferred */
+	}
+#ifdef CONFIG_S2I_TRANSPORT
+	s2i_transport_network_state(0);
+#endif
+	net_dhcpv4_stop(iface);
+	k_work_reschedule(&wifi_work, K_SECONDS(5));
+}
+
 static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct net_if *iface)
 {
 	if (event == NET_EVENT_WIFI_CONNECT_RESULT) {
@@ -155,15 +172,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			k_work_reschedule(&wifi_work, K_SECONDS(20));
 		}
 	} else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT) {
-		atomic_clear(&network_ready);
-		if (atomic_cas(&wifi_joined, 1, 0)) {
-			atomic_clear(&wifi_choice);  /* the list may have changed; its first network is preferred */
-		}
-#ifdef CONFIG_S2I_TRANSPORT
-		s2i_transport_network_state(0);
-#endif
-		net_dhcpv4_stop(iface);
-		k_work_reschedule(&wifi_work, K_SECONDS(5));
+		wifi_lost(iface);
 	} else if (event == NET_EVENT_IPV4_ADDR_ADD) {
 		const struct in_addr *addr = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
 		char text[NET_IPV4_ADDR_LEN];
@@ -254,15 +263,52 @@ static int connect_stored(struct net_if *iface)
 	return net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
 }
 
+/* The flags here follow events, and not every drop raises one. The supplicant reports a drop during a rekey or a rejoin
+ * as a failed connect, and one with no current network as nothing, which on 10/31 left the gateway joined on paper and
+ * off the network until someone stepped in. So the link itself is looked at as well. A dormant interface is the driver's
+ * own word that the link is down, and reading it costs nothing; a status request would send the Wi-Fi chip two commands
+ * on a healthy link, so it waits until the link is down, when it sends none. */
+static bool wifi_stranded(struct net_if *iface)
+{
+	static int checks;
+	struct wifi_iface_status status = {0};
+
+	if (!net_if_is_dormant(iface) ||
+	    net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status)) != 0) {
+		checks = 0;
+		return false;
+	}
+	bool joined = atomic_get(&wifi_joined);
+	bool idle = status.state <= WIFI_STATE_INACTIVE && !k_work_delayable_is_pending(&wifi_work);
+
+	if (!joined && !idle) {
+		checks = 0;
+		return false;
+	}
+	if (++checks < (joined ? WIFI_LOST_CHECKS : WIFI_IDLE_CHECKS)) {
+		return false;
+	}
+	checks = 0;
+	return true;
+}
+
 static void wifi_worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
 	while (true) {
-		k_sem_take(&wifi_connect_requested, K_FOREVER);
+		bool asked = k_sem_take(&wifi_connect_requested, WIFI_CHECK) == 0;
+
 		if (atomic_get(&wifi_paused)) { continue; }
 		struct net_if *iface = net_if_get_wifi_sta();
 		if (iface == NULL) {
 			LOG_ERR("Wi-Fi STA interface missing");
+			continue;
+		}
+		if (!asked) {
+			if (wifi_stranded(iface)) {
+				LOG_WRN("Wi-Fi is down with nothing reported; rejoining");
+				wifi_lost(iface);
+			}
 			continue;
 		}
 		if (atomic_cas(&coex_requested, 1, 0)) {

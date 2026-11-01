@@ -94,6 +94,8 @@ Without the cable, the gateway can join only what it already holds. Its Bluetoot
 
 Gateway software before 0.2.5 can knock itself off Wi-Fi for good after one ordinary drop: the supplicant rejoins in about 4 s, the reconnect timer set by the drop then fires anyway, and that connect ends the link and sets the timer again. **Press RESET** to stop it. The Hub warns when the connection is lost three times in a minute.
 
+Before 0.2.7 a drop during a key exchange or a rejoin could leave it off the network until someone stepped in, because that drop is reported as a failed connect and the reconnect code took the gateway to be still joined. From 0.2.7 the gateway also looks at the link itself every 5 s and rejoins, in about 15 s on the bench.
+
 The shell shows passwords when it lists networks, and moving one means deleting and adding it again, so the Hub reads them for that one step. They are never returned to the page, logged or written to disk. It holds two networks at most, and only ASCII names and passwords: the shell drops anything else, including the curly apostrophe in a default iPhone name.
 
 ## How many people
