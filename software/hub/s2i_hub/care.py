@@ -26,6 +26,7 @@ HAND_ON_FLOOR_M_S = 1.2  # a burst of fast points at a quick stop makes it more 
 QUICK_M_S = 1.0          # that burst counts only from at least this speed; walking makes bursts of its own
 CLEAR_MS = 1500          # moving again this long ends a concern
 SAME_PLACE_M = 1.0       # a new track this close to a lost one is the same person
+RETURN_MS = 30_000       # the tracker finds someone still again within this, so an acknowledged track is kept that long
 
 OK, CHECK, ALERT = "ok", "check", "alert"
 
@@ -178,7 +179,12 @@ class CareWatch:
         for track in [t for t, watch in self.watches.items() if t not in seen]:
             watch = self.watches[track]
             self.recent.pop(track, None)
-            if not watch.lost and (leaving(watch.x, watch.y) or watch.waved_off or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
+            if watch.waved_off:  # quiet until they move, and the tracker dropping someone still is not moving
+                watch.lost = True
+                if t_ms - watch.still_ms > RETURN_MS:
+                    del self.watches[track]
+                continue
+            if not watch.lost and (leaving(watch.x, watch.y) or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
                 # Walked out, or a passing track that was never of concern.
                 del self.watches[track]
                 if watch.stage != OK:

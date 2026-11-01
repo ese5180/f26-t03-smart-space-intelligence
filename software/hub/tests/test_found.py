@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
+from s2i_hub.care import CareWatch
 from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import GatewayState
 
@@ -70,6 +71,54 @@ class State(unittest.TestCase):
         notes = state.packet(frame(0, boot=2), NOON + 5000)
         self.assertIn("gateway.restart_done", kinds(notes))
         self.assertNotIn("gateway.updated", kinds(notes))
+
+
+class Care(unittest.TestCase):
+    def setUp(self):
+        self.care = CareWatch(check_s=10, alert_s=30, abrupt_check_s=2, abrupt_alert_s=5)
+
+    def still(self, seconds, start_ms, posture=None, x_mm=1000):
+        notes = []
+        for i in range(seconds * 10):
+            notes += self.care.frame([person(x_mm=x_mm)], None, lambda track: False, start_ms + i * 100, posture=lambda track: posture)
+        return notes
+
+    def blink(self, t_ms):
+        return self.care.frame([], None, lambda track: False, t_ms)
+
+    def test_a_track_that_blinks_is_not_lost_and_still_reaches_staff(self):
+        self.still(5, NOON)
+        self.blink(NOON + 5000)
+        self.assertEqual(kinds(self.still(30, NOON + 5100)), ["care.check", "care.alert"])
+        self.assertFalse(self.care.watches[1].lost)
+
+    def test_a_track_back_in_view_keeps_its_concern_from_a_new_one_beside_it(self):
+        self.still(12, NOON)
+        self.blink(NOON + 12_000)
+        self.care.frame([person(track=0, x_mm=1200), person()], None, lambda track: False, NOON + 12_100)
+        self.assertEqual(self.care.snapshot(NOON + 12_100)["track"], 1)
+
+    def test_a_blink_after_someone_has_looked_asks_nobody(self):
+        self.still(12, NOON)
+        self.care.acknowledge()
+        self.blink(NOON + 12_000)
+        self.assertEqual(self.still(40, NOON + 12_100), [])
+
+    def test_a_person_kept_quiet_about_does_not_stay_kept_quiet_about_for_ever(self):
+        self.still(12, NOON)
+        self.care.acknowledge()
+        self.blink(NOON + 12_000)
+        self.blink(NOON + 60_000)
+        self.assertEqual(self.care.watches, {})
+
+    def test_a_wave_for_help_is_passed_on_in_each_new_concern(self):
+        self.still(3, NOON, "floor")
+        self.assertEqual(kinds(self.care.waved(1)), ["care.waved"])
+        self.care.acknowledge()
+        self.still(1, NOON + 3000, x_mm=3000)
+        self.still(1, NOON + 4000)
+        self.still(3, NOON + 5000, "floor")
+        self.assertEqual(kinds(self.care.waved(1)), ["care.waved"])
 
 
 if __name__ == "__main__":
