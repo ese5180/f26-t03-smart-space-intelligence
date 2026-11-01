@@ -349,6 +349,7 @@ function sentence(g) {
     const quiet = g.occupancy?.state === 'occupied' ? 'Nobody in view right now' : 'The room looks empty';
     if (stage.frame.beyond) return {line: quiet, note: 'The radar sees something past your walls. If someone is there, the room shape needs a look.', tone: 'wait'};
     if (alert || g.kind === 'replay') return {line: quiet, ...health};
+    if (g.occupancy?.resting) return {line: quiet, ...health, note: 'Someone was last seen resting and has not been seen leaving.'};
     if (g.occupancy?.state === 'occupied') return {line: quiet, ...health, note: 'Someone was here a moment ago. They may be keeping still or out of sight.'};
     return {line: quiet, ...health, note: 'Everything is working. Walk in and a figure will follow you.'};
   }

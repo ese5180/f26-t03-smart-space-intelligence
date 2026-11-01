@@ -171,7 +171,7 @@ The long waits come from 5.7 hours of real recordings with no fall in them, with
 
 ## Room status
 
-Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
+Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. A track that ends in a bed or chair area does not count towards that: anyone leaving would be seen somewhere else on the way out, so the room stays occupied for up to 12 hours or until someone is seen. This has not been tested on a sleeping person. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
 
 Staff press In service when they start and Done when they finish, so housekeeping is not read as the guest coming back. Done also ends the cleaning request. Rented says if the room is sold tonight. There is no link to a hotel's booking system, so someone has to set it.
 

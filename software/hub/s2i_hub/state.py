@@ -27,6 +27,7 @@ MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software t
 REST_KINDS = ("bed", "seat")
 TOO_LOW_TO_REST_M = .55  # a bed reads about 0.74 m, so this low in a bed area is someone on the floor beside it
 BARELY_MOVING_MS = 30 * 60_000  # someone staying this close to one spot this long
+RESTING_MS = 12 * 3_600_000   # how long someone last seen in a bed or chair is taken to still be there
 VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a still guest can lose their track
 PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
 PRACTICE_SHORTEN = 60    # a minute of a routine's wait is a second in practice
@@ -75,6 +76,7 @@ class GatewayState:
         self.outline = outline    # the walls of a room someone has drawn
         self.tracing = False      # someone is walking the walls, which may not be where they were drawn
         self.anchor = None        # (x, y, t_ms) where someone has been staying
+        self.rested_ms = None     # when a track ended in a bed or chair
         self.kind = kind          # gateway, simulator or replay
         self.address = address
         self.connected = False
@@ -121,9 +123,13 @@ class GatewayState:
         return self.zones.no_data(now_ms) + self.care.no_data()
 
     def occupancy(self, now_ms):
-        """Occupied, vacant or not sure, and for how long the room has looked that way."""
+        """Occupied, vacant or not sure, and for how long the room has looked that way. A room does not empty by itself:
+        anyone leaving a bed or chair is seen somewhere else on the way out, and without that the radar has only lost
+        someone keeping still. Calling a sleeping guest's room empty is the worst thing this can say."""
         if self.watching_since_ms is None or not self._frame_is_fresh(now_ms):
             return {"state": "unknown", "since_ms": None}
+        if self.rested_ms is not None and now_ms - self.rested_ms < RESTING_MS:
+            return {"state": "occupied", "since_ms": self.someone_ms, "resting": True}
         if self.someone_ms is not None and now_ms - self.someone_ms < VACANT_MS:
             return {"state": "occupied", "since_ms": self.someone_ms}
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms)
@@ -131,6 +137,9 @@ class GatewayState:
 
     def _anchor(self, targets, now_ms):
         if not targets:
+            return
+        if self._in_bed(targets[0]["id"]) and not self.settings["routines"]["night_on"]:
+            self.anchor = None  # how long someone lay still is sleep, which is not counted unless they have agreed
             return
         x, y = targets[0]["x_mm"] / 1000, targets[0]["y_mm"] / 1000
         if self.anchor is None or math.hypot(x - self.anchor[0], y - self.anchor[1]) > STILL_M:
@@ -275,8 +284,11 @@ class GatewayState:
         self.watching_since_ms = self.watching_since_ms or now_ms
         if targets:
             self.someone_ms = now_ms
-        self._anchor(targets, now_ms)
+            self.rested_ms = None
         notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
+        if any(kind == "zone.left" and detail.get("lost") and detail["kind"] in REST_KINDS for kind, detail in notes):
+            self.rested_ms = now_ms
+        self._anchor(targets, now_ms)
         if self.settings["care"]["enabled"]:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
                 notes += self.care.waved(detail["track"])

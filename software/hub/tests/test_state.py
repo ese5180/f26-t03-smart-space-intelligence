@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.rooms import DEFAULT_RADAR, in_room
 from s2i_hub.settings import DEFAULTS, merged
-from s2i_hub.state import FRAME_EXPIRY_MS, INFO_WAIT_MS, STALE_MS, GatewayState
+from s2i_hub.state import FRAME_EXPIRY_MS, INFO_WAIT_MS, RESTING_MS, STALE_MS, GatewayState
 
 
 def packet(kind, boot=1, seq=0, uptime=1000, **fields):
@@ -215,6 +215,75 @@ class StateTests(unittest.TestCase):
         self.assertEqual(snap["gateway"]["version_state"], "waiting")
         self.assertEqual(snap["radar"]["state"], "unknown")
         self.assertEqual(snap["restart"]["version_before"], "0.2.0")
+
+
+class RestingTests(unittest.TestCase):
+    BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}
+    WALKWAY = {**BED, "id": "walk", "name": "Walkway", "kind": "path"}
+
+    def state(self, zone):
+        state = GatewayState("g", "gateway", zones=[zone])
+        state.connection(True, 0)
+        self.seq = 0
+        return state
+
+    def frames(self, state, seen, seconds, start_ms=0, step_ms=500):
+        for i in range(int(seconds * 1000 / step_ms)):
+            self.seq += 1
+            frame = targets(seq=self.seq, frame=self.seq)
+            state.packet({**frame, "targets": frame["targets"] if seen else []}, start_ms + i * step_ms)
+        return start_ms + int(seconds * 1000)
+
+    def test_a_track_that_ends_in_bed_does_not_empty_the_room(self):
+        state = self.state(self.BED)
+        end = self.frames(state, False, 30 * 60, self.frames(state, True, 5))
+        self.assertEqual(state.occupancy(end - 100)["state"], "occupied")
+        self.assertTrue(state.occupancy(end - 100)["resting"])
+
+    def test_a_track_that_ends_elsewhere_does(self):
+        state = self.state(self.WALKWAY)
+        end = self.frames(state, False, 11 * 60, self.frames(state, True, 5))
+        self.assertEqual(state.occupancy(end - 100)["state"], "vacant")
+
+    def test_being_seen_again_ends_it(self):
+        state = self.state(self.BED)
+        end = self.frames(state, False, 60, self.frames(state, True, 5))
+        self.assertIsNotNone(state.rested_ms)
+        self.frames(state, True, 1, end)
+        self.assertIsNone(state.rested_ms)
+
+    def test_it_does_not_last_for_ever(self):
+        state = self.state(self.BED)
+        start = self.frames(state, True, 5)
+        self.frames(state, False, 10, start)
+        state.packet({**targets(seq=9999, frame=9999), "targets": []}, start + RESTING_MS + 20_000)
+        self.assertEqual(state.occupancy(start + RESTING_MS + 20_100)["state"], "vacant")
+
+    def test_no_frames_is_still_not_sure(self):
+        state = self.state(self.BED)
+        end = self.frames(state, False, 10, self.frames(state, True, 5))
+        self.assertEqual(state.occupancy(end + 60_000)["state"], "unknown")
+
+
+class SleepIsPrivate(unittest.TestCase):
+    BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}
+
+    def still(self, zones, settings=DEFAULTS):
+        state = GatewayState("g", "gateway", zones=zones, settings=settings)
+        state.connection(True, 0)
+        for i in range(2000):
+            frame = targets(seq=i, frame=i)
+            state.packet(frame, i * 1000)
+        return state
+
+    def test_lying_still_in_bed_is_not_counted_until_someone_agrees(self):
+        self.assertFalse(self.still([self.BED]).barely_moving(1_999_000))
+
+    def test_it_is_with_their_agreement(self):
+        self.assertTrue(self.still([self.BED], merged(DEFAULTS, {"routines": {"night_on": True}})).barely_moving(1_999_000))
+
+    def test_keeping_still_anywhere_else_is_counted(self):
+        self.assertTrue(self.still([]).barely_moving(1_999_000))
 
 
 class WallTests(unittest.TestCase):
