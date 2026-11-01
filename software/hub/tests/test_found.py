@@ -10,6 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.care import CareWatch
+from s2i_hub.health import LinkHealth
 from s2i_hub.hub import Config, Hub
 from s2i_hub.insights import Insights
 from s2i_hub.people import People
@@ -249,6 +250,21 @@ class Rest(unittest.TestCase):
         people = People()
         people.among([person()], NOON)
         self.assertEqual(len(people.among([person(), person(track=2, x_mm=500)], NOON + 100)), 1)
+
+    def test_frames_stopping_just_as_the_clock_is_put_back_still_count_as_stopped(self):
+        state = GatewayState("gw", "gateway", zones=[BATH], settings=merged(DEFAULTS, {}))
+        state.connection(True, NOON)
+        for i in range(120):
+            state.packet(frame(i + 1), NOON + i * 100)
+        self.assertEqual(state.zones.snapshot()[0]["state"], "empty")
+        state.tick(NOON - 60 * MINUTE)
+        self.assertEqual(state.zones.snapshot()[0]["state"], "unknown")
+
+    def test_link_alerts_are_still_reviewed_after_the_clock_is_put_back(self):
+        health = LinkHealth()
+        health.review(NOON, connected=True, link="subscribed", stale=False, last_packet_ms=NOON)
+        notes = health.review(NOON - 60 * MINUTE, connected=True, link="subscribed", stale=True, last_packet_ms=NOON)
+        self.assertEqual(kinds(notes), ["alert.raised"])
 
     def test_the_curtain_stays_on_its_rail_when_the_clock_is_put_back(self):
         services = RoomServices(DEFAULTS)

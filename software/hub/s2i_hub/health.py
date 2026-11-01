@@ -93,7 +93,7 @@ class LinkHealth:
         return wanted
 
     def review(self, now_ms, *, connected, link, stale, last_packet_ms):
-        if now_ms < self.next_review_ms:
+        if 0 < self.next_review_ms - now_ms <= REVIEW_MS:  # further off than that, the clock has been put back
             return []
         self.next_review_ms = now_ms + REVIEW_MS
         wanted = self._wanted(now_ms, connected, link, stale, last_packet_ms)

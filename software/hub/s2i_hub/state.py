@@ -239,7 +239,7 @@ class GatewayState:
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
 
     def _frame_is_fresh(self, now_ms):
-        return self.frame is not None and now_ms - self.frame["t_ms"] <= FRAME_EXPIRY_MS
+        return self.frame is not None and abs(now_ms - self.frame["t_ms"]) <= FRAME_EXPIRY_MS  # abs: the clock can be put back
 
     def _in_the_room(self, targets):
         """Those within the walls, for a room someone has drawn."""
