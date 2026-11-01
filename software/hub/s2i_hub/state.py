@@ -20,6 +20,8 @@ from .zones import UNKNOWN, ZoneEngine, contains
 
 STALE_MS = 5000          # SRS-03: no report for 5 s
 WALL_MARGIN_M = .3       # tracks wander a little past a wall someone is standing at
+FOLLOWED_M, FOLLOWED_MS = 1.0, 30_000   # a track this close to where someone inside was last seen, this recently, is them
+SAME_TRACK_MS = 2000     # a track number back within this is the same track, wherever the tracker has moved it
 FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
@@ -85,6 +87,7 @@ class GatewayState:
         self.tracks_seen = set()  # who was in the last frame
         self.framed = False       # frames have come at some time, so their stopping means something
         self.beyond_ms = None     # when something was last seen past the walls
+        self.indoors = {}         # track id: (t_ms, x, y) of those known to have come from inside the walls
         self.kind = kind          # gateway, simulator or replay
         self.address = address
         self.connected = False
@@ -318,12 +321,31 @@ class GatewayState:
     def _frame_is_fresh(self, now_ms):
         return self.frame is not None and abs(now_ms - self.frame["t_ms"]) <= FRAME_EXPIRY_MS  # abs: the clock can be put back
 
-    def _in_the_room(self, targets):
-        """Those within the walls, for a room someone has drawn."""
+    def _followed(self, track, x, y, now_ms, tracks):
+        for other, (seen_ms, seen_x, seen_y) in self.indoors.items():
+            if other == track and abs(now_ms - seen_ms) <= SAME_TRACK_MS:
+                return True
+            if (other == track or other not in tracks) and math.hypot(x - seen_x, y - seen_y) <= FOLLOWED_M:
+                return True
+        return False
+
+    def _in_the_room(self, targets, now_ms):
+        """Those within the walls, for a room someone has drawn. Walls only say where a track may begin. Someone sitting
+        still near the radar gives it next to no points, and on 11/1 their track slid a metre onto a reflection past the
+        wall while they sat there. A walk round the room can miss a corner too. Losing a person is worse than keeping a
+        ghost, so a track that has been inside stays in wherever it goes, as does one that begins where such a track ended."""
         if not self.outline or self.tracing:
             return targets
-        spots = [placed(target, self.radar_pose) for target in targets]
-        return [target for target, spot in zip(targets, spots) if in_room(self.outline, spot["x_mm"] / 1000, spot["y_mm"] / 1000, WALL_MARGIN_M)]
+        tracks = {target["id"] for target in targets}
+        inside = []
+        for target in targets:
+            spot = placed(target, self.radar_pose)
+            x, y = spot["x_mm"] / 1000, spot["y_mm"] / 1000
+            if in_room(self.outline, x, y, WALL_MARGIN_M) or self._followed(target["id"], x, y, now_ms, tracks):
+                self.indoors[target["id"]] = (now_ms, x, y)
+                inside.append(target)
+        self.indoors = {track: seen for track, seen in self.indoors.items() if abs(now_ms - seen[0]) <= FOLLOWED_MS}
+        return inside
 
     def _resting(self, track):
         zone = self.zones.holding(track)
@@ -337,7 +359,7 @@ class GatewayState:
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
-        inside = self._in_the_room(p["targets"])
+        inside = self._in_the_room(p["targets"], now_ms)
         people = self.people.among(inside, now_ms)
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"), self._in_bed)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]

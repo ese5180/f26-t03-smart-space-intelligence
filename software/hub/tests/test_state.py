@@ -428,6 +428,40 @@ class WallTests(unittest.TestCase):
             state.packet({**frame, "targets": [{"id": 1, "x_mm": 0, "y_mm": 5500}]}, i * 1000)
         self.assertEqual(state.occupancy(699_100)["state"], "unknown")
 
+    def walk(self, state, *steps, start_ms=1000):
+        """Each step is a frame's tracks, as (id, x_mm, y_mm), 100 ms after the last."""
+        state.connection(True, 0)
+        for i, seen in enumerate(steps):
+            frame = {**targets(seq=i, frame=i), "targets": [{"id": n, "x_mm": x, "y_mm": y} for n, x, y in seen]}
+            state.packet(frame, start_ms + i * 100)
+        return state.frame
+
+    def test_someone_who_slides_past_a_wall_stays_someone(self):
+        """11/1: sitting still gave the radar no points, and the track slid a metre onto a reflection beyond the drawn wall."""
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        frame = self.walk(state, [(2, -1000, 2000)], [(2, -2000, 2000)], [(2, -2600, 2000)], [(2, -3200, 2000)])
+        self.assertEqual((len(frame["targets"]), frame["beyond"]), (1, 0))
+
+    def test_a_track_that_begins_where_someone_ended_past_a_wall_is_them(self):
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        frame = self.walk(state, [(2, -2000, 2000)], [(2, -3000, 2000)], [], [(1, -3300, 2100)])
+        self.assertEqual(len(frame["targets"]), 1)
+
+    def test_a_ghost_past_the_wall_gets_nothing_from_someone_in_the_room(self):
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        frame = self.walk(state, [(2, 0, 3500)], [(2, 0, 3500), (1, 0, 4600)], [(2, 0, 3500), (1, 0, 4600)])
+        self.assertEqual(([t["id"] for t in frame["targets"]], frame["beyond"]), ([2], 1))
+
+    def test_a_track_number_handed_on_past_the_wall_is_nobody(self):
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        frame = self.walk(state, [(2, 0, 2000)], *[[]] * 30, [(2, 0, 5500)])
+        self.assertEqual(frame["targets"], [])
+
+    def test_someone_gone_for_a_while_leaves_no_way_in(self):
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        frame = self.walk(state, [(2, -2000, 2000)], *[[]] * 320, [(1, -2600, 2000)])
+        self.assertEqual(frame["targets"], [])
+
     def test_the_sample_room_filters_nothing(self):
         frame = self.frame(GatewayState("g", "gateway", radar=self.RADAR), 0, 9000)
         self.assertEqual(len(frame["targets"]), 1)
