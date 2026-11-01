@@ -166,12 +166,13 @@ class GatewayState:
         when = datetime.fromtimestamp(now_ms / 1000)
         return when.hour * 60 + when.minute
 
+    def _lapsed(self, now_ms):
+        """Frames stopped. A tick usually sees it first, but a frame can arrive before one does, as when a computer wakes."""
+        return self._unobserved(now_ms) if self.watching_since_ms is not None and not self._frame_is_fresh(now_ms) else []
+
     def _review(self, now_ms):
-        notes = []
-        if self.zones.watching and not self._frame_is_fresh(now_ms):
-            notes += self._unobserved(now_ms)
-        return notes + self.link_health.review(now_ms, connected=self.connected, link=self.radar.link,
-                                               stale=self.radar.stale, last_packet_ms=self.last_packet_ms)
+        return self._lapsed(now_ms) + self.link_health.review(now_ms, connected=self.connected, link=self.radar.link,
+                                                              stale=self.radar.stale, last_packet_ms=self.last_packet_ms)
 
     def _packet(self, p, now_ms):
         if "invalid" in p:
@@ -265,7 +266,7 @@ class GatewayState:
         return notes
 
     def _targets(self, p, now_ms):
-        notes = []
+        notes = self._lapsed(now_ms)
         self.source = p["source"]
         self.radar.last_report_ms = now_ms
         self.frame_times.append(now_ms)

@@ -42,6 +42,28 @@ class State(unittest.TestCase):
         notes = [note for i in range(120) for note in state.tick(NOON + 1000 + i * 1000)]
         self.assertNotIn("routine.raised", kinds(notes))
 
+    def test_a_frame_after_a_long_silence_is_not_a_long_look(self):
+        state = self.state([BATH])
+        state.packet(frame(1), NOON)
+        state.packet(frame(2), NOON + 15_000)
+        self.assertEqual(state.zones.snapshot()[0]["state"], "unknown")
+
+    def test_a_computer_waking_up_tells_nobody_that_someone_has_not_moved(self):
+        state = self.state(care={"check_s": 5, "alert_s": 10})
+        for i in range(30):
+            state.packet(frame(i + 1, person()), NOON + i * 100)
+        notes = state.packet(frame(40, person()), NOON + 3_600_000)
+        self.assertEqual([kind for kind in kinds(notes) if kind in ("care.check", "care.alert")], [])
+
+    def test_frames_stopping_right_after_a_new_layout_still_end_a_concern(self):
+        state = self.state([BATH], care={"check_s": 1, "alert_s": 3})
+        for i in range(20):
+            state.packet(frame(i + 1, person()), NOON + i * 100)
+        self.assertIsNotNone(state.snapshot(NOON + 2000)["care"])
+        state.zones.set_zones([])
+        state.tick(NOON + 6000)
+        self.assertIsNone(state.snapshot(NOON + 6000)["care"])
+
 
 if __name__ == "__main__":
     unittest.main()
