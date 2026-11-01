@@ -105,7 +105,7 @@ class CareWatch:
         """Returns notes once the track has really moved on; a single jump of the estimate does not count."""
         if watch.stage == OK:
             watch.x, watch.y, watch.still_ms = x, y, t_ms
-            watch.abrupt = watch.floor = watch.waved_off = False
+            watch.abrupt = watch.floor = watch.waved_off = watch.wave_noted = False
             return []
         watch.moved_ms = watch.moved_ms or t_ms
         if t_ms - watch.moved_ms < CLEAR_MS:
