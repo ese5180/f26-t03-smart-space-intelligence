@@ -441,6 +441,7 @@ async function startDrill(kind) {
   problem.hidden = response.ok;
   if (!response.ok) {
     problem.textContent = (await response.json().catch(() => null))?.detail ?? 'That could not start.';
+    toast(problem.textContent);
     return;
   }
   location.hash = 'home';
@@ -1182,6 +1183,8 @@ $('drill-wave').addEventListener('click', () => startDrill('wave'));
 $('drill-posture').addEventListener('click', () => startDrill('posture'));
 $('drill-trace').addEventListener('click', () => startDrill('trace'));
 $('drill-places').addEventListener('click', () => startDrill('places'));
+$('room-trace').addEventListener('click', () => startDrill('trace'));
+$('zone-places').addEventListener('click', () => startDrill('places'));
 $('event-filter').addEventListener('change', renderEvents);
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());

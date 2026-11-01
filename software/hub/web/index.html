@@ -125,6 +125,7 @@
         <h2>Areas</h2>
         <p class="hint">Areas are the places S²I keeps an eye on. Drag on the floor to add one, then give it a name. Each square is 1 metre.</p>
         <button type="button" class="button" id="zone-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add an area</button>
+        <button type="button" class="button quiet" id="zone-places">Or walk to each place</button>
       </section>
       <form id="zone-tools" novalidate>
         <fieldset id="zone-fields" disabled>
@@ -170,7 +171,8 @@
     <aside class="side" id="side-room" aria-label="Room designer" hidden>
       <section>
         <h2>Your room <span class="more" id="room-size"></span></h2>
-        <p class="hint">Drag a wall or a corner to change the shape. Or start from one of these.</p>
+        <p class="hint">Walk a lap of your walls and the room draws itself. Or drag a wall or a corner, or start from one of these.</p>
+        <button type="button" class="button" id="room-trace">Trace the walls</button>
         <div class="chips" id="room-shapes"></div>
       </section>
       <section id="room-selected"></section>
