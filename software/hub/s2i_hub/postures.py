@@ -37,16 +37,22 @@ people it had not seen. It also fires on 11% of sitting down and 16% of getting 
 track that has lost its points keeps its last height for a long time, so a height is not trusted beyond 30 s without them.
 
 Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
-track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening."""
+track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
+
+Lying on a bed needs a bed area, because height alone cannot tell it from sitting: on mm-ADL a bed read 0.74 m. Inside a
+bed area a reading from the floor line to 0.85 m is lying down. No bed has been measured with our radar, and hotel beds
+are higher than the sofas in that set."""
 from collections import deque
 import math
 from statistics import mean, median
 
-STAND, SIT, FLOOR = "stand", "sit", "floor"
+STAND, SIT, FLOOR, LIE = "stand", "sit", "floor", "lie"
 UPRIGHT = (STAND, SIT)
+OFF_THE_FLOOR = (STAND, SIT, LIE)
 
 FLOOR_M = .6             # below this a track is on the floor...
 OFF_FLOOR_M = .75        # ...until it is above this
+BED_M, OFF_BED_M = .85, .95   # in a bed area, lying down below this, and until above this
 SEATED_M = 1.1           # below this it is sitting...
 RISEN_M = 1.25           # ...until it is above this
 MIN_WINDOW_MS = 1000     # less than this is a reading or two, and one frame can jump a whole elevation step
@@ -111,8 +117,8 @@ class Postures:
         return not (entry and entry.has_motion) or self.t_ms - entry.heard_ms <= HEARD_MS
 
     @staticmethod
-    def _on_the_floor(entry, height):
-        if entry.posture == FLOOR:
+    def _on_the_floor(entry, height, in_bed):
+        if entry.posture == FLOOR and not in_bed:
             return height < OFF_FLOOR_M
         return height < FLOOR_M and not (len(entry.tops) >= TOP_MIN and median(top for _, top in entry.tops) > FLOOR_TOP_M)
 
@@ -126,12 +132,14 @@ class Postures:
         line += SEAT_MARGIN * away * (1 if entry.posture == SIT else -1)
         return SIT if mean(top for _, top in entry.tops) < line else STAND
 
-    def _read(self, entry, t_ms, radar_height_m):
+    def _read(self, entry, t_ms, radar_height_m, in_bed):
         if t_ms - entry.recent[0][0] < MIN_WINDOW_MS:
             return entry.posture
         height = median(sample[1] for sample in entry.recent)
-        if self._on_the_floor(entry, height):
+        if self._on_the_floor(entry, height, in_bed):
             return FLOOR
+        if in_bed and height < (OFF_BED_M if entry.posture == LIE else BED_M):
+            return LIE
         walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
         wanted = STAND if walked else self._upright(entry, height, radar_height_m)
         moved = sum(count for _, count in entry.fast) >= FAST_NEEDED or (entry.walked_ms is not None and t_ms - entry.walked_ms < FAST_MS)
@@ -185,9 +193,9 @@ class Postures:
         self.tracks[track] = entry
         return entry
 
-    def frame(self, targets, radar_height_m, t_ms, motion=None):
-        """targets are this frame's tracks and motion the radar node's summary, if any. Returns a note for each track
-        whose posture changed."""
+    def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False):
+        """targets are this frame's tracks, motion the radar node's summary, if any, and in_bed(track id) says if a track
+        is in a bed area. Returns a note for each track whose posture changed."""
         self.t_ms = t_ms
         notes = []
         for target in targets:
@@ -208,7 +216,7 @@ class Postures:
             self._trim(entry, t_ms)
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= WALKED_M:
                 entry.walked_ms = t_ms
-            posture = self._read(entry, t_ms, radar_height_m)
+            posture = self._read(entry, t_ms, radar_height_m, in_bed(track))
             if posture != entry.posture:
                 if entry.posture is not None:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))

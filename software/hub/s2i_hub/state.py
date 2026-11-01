@@ -259,13 +259,17 @@ class GatewayState:
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] in REST_KINDS and not self.postures.below(track, TOO_LOW_TO_REST_M)
 
+    def _in_bed(self, track):
+        zone = self.zones.holding(track)
+        return zone is not None and zone["kind"] == "bed"
+
     def _by_a_door(self, x, y):
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
         inside = self._in_the_room(p["targets"])
         people = self.people.among(inside, now_ms)
-        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"))
+        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"), self._in_bed)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
         self.watching_since_ms = self.watching_since_ms or now_ms

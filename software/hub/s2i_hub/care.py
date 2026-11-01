@@ -20,7 +20,7 @@ The waits come from those recordings: asking at 15 minutes and telling staff at 
 no bed or chair marked, against 4.4 at 2 and 5 minutes. A bed or chair area removes most of what remains."""
 import math
 
-from .postures import FLOOR, UPRIGHT
+from .postures import FLOOR, OFF_THE_FLOOR
 
 STILL_M = .45            # a resting track wanders about this much
 HARD_STOP_M_S = .7       # moving at least this fast...
@@ -151,7 +151,7 @@ class CareWatch:
     def _up_nearby(watch, targets, posture, heard):
         """One body can hold two tracks, and the low one is the one that ends. Whoever is up beside a lost track is either
         that person on their feet or someone there with them."""
-        return any(posture(target["id"]) in UPRIGHT and heard(target["id"])
+        return any(posture(target["id"]) in OFF_THE_FLOOR and heard(target["id"])
                    and math.hypot(target.get("x_mm", 0) / 1000 - watch.x, target.get("y_mm", 0) / 1000 - watch.y) <= SAME_PLACE_M
                    for target in targets)
 
@@ -192,7 +192,7 @@ class CareWatch:
                 peak = self.recent[track][1]
                 hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S and peak >= QUICK_M_S
                 watch.abrupt = watch.abrupt or bool(hand) or peak >= 2 * HARD_STOP_M_S
-            if posture(track) in UPRIGHT and heard(track):
+            if posture(track) in OFF_THE_FLOOR and heard(track):
                 notes += self._upright(track, watch, t_ms)
                 continue
             watch.up_ms = None

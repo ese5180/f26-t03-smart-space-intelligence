@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.postures import AFTER_WALK_MS, FLOOR, SIT, STAND, WINDOW_MS, Postures
+from s2i_hub.postures import AFTER_WALK_MS, FLOOR, LIE, Postures, SIT, STAND, WINDOW_MS
 
 FRAME_MS = 100
 RADAR_M = 1.46
@@ -133,6 +133,38 @@ class HighestPoint(unittest.TestCase):
         hold(postures, .42)
         self.assertTrue(postures.below(1, .55))
         self.assertFalse(postures.below(2, .55))
+
+
+class InBed(unittest.TestCase):
+    def still(self, height_m, in_bed, postures=None, start_ms=0):
+        postures = postures or Postures()
+        for i in range(40):
+            postures.frame([target(height_m)], RADAR_M, start_ms + i * FRAME_MS, None, lambda track: in_bed)
+        return postures
+
+    def test_a_bed_reading_in_a_bed_area_is_lying_down(self):
+        self.assertEqual(self.still(.74, True).of(1), LIE)
+
+    def test_the_same_reading_elsewhere_is_sitting(self):
+        self.assertEqual(self.still(.74, False).of(1), SIT)
+
+    def test_sitting_on_the_edge_of_the_bed_is_sitting(self):
+        self.assertEqual(self.still(1.0, True).of(1), SIT)
+
+    def test_too_low_for_a_bed_is_the_floor(self):
+        self.assertEqual(self.still(.42, True).of(1), FLOOR)
+
+    def test_it_holds_through_a_small_rise(self):
+        postures = self.still(.74, True)
+        self.assertEqual(self.still(.9, True, postures, 4000).of(1), LIE)
+
+    def test_sitting_up_is_seen(self):
+        postures = self.still(.74, True)
+        self.assertEqual(self.still(1.05, True, postures, 4000).of(1), SIT)
+
+    def test_from_the_floor_into_bed_is_seen(self):
+        postures = self.still(.42, True)
+        self.assertEqual(self.still(.74, True, postures, 4000).of(1), LIE)
 
 
 class GoingDown(unittest.TestCase):

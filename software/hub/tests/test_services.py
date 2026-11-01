@@ -103,6 +103,15 @@ class PostureCareTests(unittest.TestCase):
         self.still(watch, "floor", 1, dropped=False)
         self.assertEqual(kinds(self.still(watch, "floor", 1.5, start_ms=1000, dropped=True)), ["care.check"])
 
+    def test_getting_into_bed_from_the_floor_ends_the_concern(self):
+        watch = self.watch()
+        self.still(watch, "floor", 3)
+        notes = self.still(watch, "lie", 3.5, start_ms=3000, resting=lambda track: True)
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "upright")])
+
+    def test_lying_in_bed_is_no_concern_however_long(self):
+        self.assertEqual(self.still(self.watch(), "lie", 60, resting=lambda track: True), [])
+
     def test_crawling_is_not_getting_up(self):
         watch = self.watch()
         self.still(watch, "floor", 3)

@@ -73,6 +73,11 @@ class PostureTests(unittest.TestCase):
         self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
         self.assertNotIn("care.check", kinds(self.hold(-720, seconds=300, step_ms=1000)))
 
+    def test_a_bed_area_tells_lying_from_sitting(self):
+        self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
+        self.hold(-720)
+        self.assertEqual(self.s.frame["targets"][0]["posture"], "lie")
+
     def test_without_elevation_the_old_long_wait_still_protects_them(self):
         notes = self.hold(0, seconds=1000, step_ms=1000)
         self.assertIsNone(self.s.frame["targets"][0]["posture"])

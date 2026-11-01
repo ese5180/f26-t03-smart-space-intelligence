@@ -153,7 +153,7 @@ One person made these waves in one room, and the settings were chosen on the sam
 
 ## Someone may need help
 
-The Hub reads each person as standing, sitting or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Sitting and standing are told apart by the mean height of the highest points near the track, and only swap after movement. Someone slumped in a chair is not called on the floor, because their highest points stay up. On one labelled session this gave 99.6% of 1,384 frames, and about 14 changes an hour over a real evening, but the thresholds were set on that same person.
+The Hub reads each person as standing, sitting, lying on a bed or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Lying on a bed needs a bed area drawn, and no real bed has been measured yet. Sitting and standing are told apart by the mean height of the highest points near the track, and only swap after movement. Someone slumped in a chair is not called on the floor, because their highest points stay up. On one labelled session this gave 99.6% of 1,384 frames, and about 14 changes an hour over a real evening, but the thresholds were set on that same person.
 
 Sitting or standing still is no concern, however long it lasts. Someone on the floor, away from a bed or chair, who is not moving is asked about first, on screen, then staff are told. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
 
