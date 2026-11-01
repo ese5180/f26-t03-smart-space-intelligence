@@ -1249,13 +1249,29 @@ PipelineRuns = Pipeline.TestCase
 class HubCounts(unittest.TestCase):
     """A packet that was dropped must not be counted as a frame anywhere else."""
 
+    @staticmethod
+    def hub(folder):
+        hub = Hub(Config(Path(folder)))
+        hub.timeline = Timeline(Path(folder, "hub.db"))
+        hub.states["gw"] = GatewayState("gw", "gateway", zones=ROOM, settings=hub.settings)
+        hub.on_connection("gw", True, t_ms=START_MS)
+        return hub
+
+    @given(WIRE)
+    def test_whatever_gets_through_is_kept_and_shown_without_trouble(self, wire):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder)
+            for i, message in enumerate(p.StreamDecoder().feed(wire)):
+                hub.on_packet("gw", message, t_ms=START_MS + i * 100)
+            json.dumps(hub.snapshot())
+            hub.insights.flush()
+            hub.timeline.close()
+            hub.recorder.close()
+
     @given(st.lists(st.sampled_from(("good", "duplicate", "late", "invalid")), max_size=25))
     def test_only_frames_taken_in_reach_the_days_totals(self, sends):
         with tempfile.TemporaryDirectory() as folder:
-            hub = Hub(Config(Path(folder)))
-            hub.timeline = Timeline(Path(folder, "hub.db"))
-            hub.states["gw"] = GatewayState("gw", "gateway", zones=ROOM, settings=hub.settings)
-            hub.on_connection("gw", True, t_ms=START_MS)
+            hub = self.hub(folder)
             seq, taken = 10, 0
             for i, send in enumerate(["good", *sends]):
                 base = {"kind": p.TARGETS, "gateway_boot_id": 1, "gateway_uptime_ms": 1, "source": "live_radar", "seq": 0, "frame": i, "targets": [at(1, (0, 3))]}
