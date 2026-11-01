@@ -468,7 +468,7 @@ function standingIn(target, occupied) {
 function practiceActions(g) {
   if (g?.kind !== 'simulator') return [];
   return [{label: 'Play the tour', primary: true, run: () => playTour(act, toast)}, {label: 'Wave by the window', run: act('wave')}, {label: 'Fall down', run: act('fall')},
-    {label: 'Get up', run: act('get_up')}, {label: 'Go to the bathroom', run: act('bathroom')}, {label: 'Come back', run: act('get_up')}];
+    {label: 'Get up', run: act('get_up')}, {label: 'Go to the bathroom', run: act('bathroom')}, {label: 'Go out', run: act('go_out')}, {label: 'Come back', run: act('get_up')}];
 }
 
 function fallbackActions() {
@@ -647,7 +647,8 @@ function renderRoomStatus(g) {
   else if (guest.in_service) advice = 'Housekeeping is in the room.';
   else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Looks empty and asked for cleaning. Knock first.' : g?.routines?.away ? 'Looks empty. Saving energy. Knock first.' : 'Looks empty. Knock first.';
   else if (guest.make_up_room && occupancy.state === 'occupied') advice = 'Asked for cleaning. Waiting for the guest to go out.';
-  $('room-status-line').replaceChildren(document.createTextNode(OCCUPANCY_WORDS[occupancy.state]), Object.assign(document.createElement('span'), {textContent: advice}));
+  const timer = hub?.demo_timer && g?.kind !== 'simulator' ? ' (demo timer)' : '';
+  $('room-status-line').replaceChildren(document.createTextNode(`${OCCUPANCY_WORDS[occupancy.state]}${timer}`), Object.assign(document.createElement('span'), {textContent: advice}));
   $('guest-dnd').setAttribute('aria-pressed', String(Boolean(guest.do_not_disturb)));
   $('guest-mur').setAttribute('aria-pressed', String(Boolean(guest.make_up_room)));
   $('guest-service').setAttribute('aria-pressed', String(Boolean(guest.in_service)));

@@ -377,6 +377,16 @@ class Guest(unittest.TestCase):
         self.assertNotIn("routine.raised", kinds(run(Routines(self.values()), 60)))
 
 
+class DemoTimer(unittest.TestCase):
+    def test_a_wait_is_twenty_times_shorter(self):
+        routines = Routines(merged(DEFAULTS, {"demo_timer": True, "guest": {"make_up_room": True}, "routines": {"housekeeping_on": True, "housekeeping_s": 300}}))
+        self.assertEqual(kinds(routines.tick(15_000, DAY, empty(0))), ["routine.housekeeping"])
+
+    def test_without_it_the_wait_is_the_wait(self):
+        routines = Routines(merged(DEFAULTS, {"guest": {"make_up_room": True}, "routines": {"housekeeping_on": True, "housekeeping_s": 300}}))
+        self.assertEqual(routines.tick(15_000, DAY, empty(0)), [])
+
+
 class Silent(unittest.TestCase):
     def go(self, routines, minutes, reporting=False, start_min=0):
         notes = []

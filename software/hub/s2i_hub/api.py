@@ -133,7 +133,7 @@ class SoftwareJob(BaseModel):
 
 
 class Practice(BaseModel):
-    action: Literal["wave", "fall", "bathroom", "get_up"]
+    action: Literal["wave", "fall", "bathroom", "go_out", "get_up"]
 
 
 class CareAck(BaseModel):
@@ -222,6 +222,7 @@ class AllSettings(BaseModel):
     notify: NotifySettings
     privacy: PrivacySettings
     guest: GuestSettings
+    demo_timer: bool
 
 
 def foreign_origin(headers):

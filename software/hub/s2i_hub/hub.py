@@ -147,7 +147,8 @@ class Hub:
                  "left": f"{room}: someone went to the door in the night and has not been seen since. Worth a look."}
         message = f"{room} looks empty and asked for cleaning. Please knock first." if kind == "routine.housekeeping" else words[detail["what"]]
         title = "Ready for housekeeping" if kind == "routine.housekeeping" else f"Worth a look: {room}"
-        self._deliver(state, f"{'Practice: ' if practice else ''}{title}", message, urgent=False)
+        label = "Practice: " if practice else "Demo timer: " if self.settings["demo_timer"] else ""
+        self._deliver(state, f"{label}{title}", message, urgent=False)
 
     def _send_wave(self, state):
         """A wave from the floor adds to the concern. It is told to whoever is already going to look."""
@@ -192,7 +193,7 @@ class Hub:
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
-                "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"],
+                "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"], "demo_timer": self.settings["demo_timer"],
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "simulate": self.fake is not None}
 
@@ -305,6 +306,8 @@ class Hub:
             person.fall(self._spot("path"))
         elif action == "bathroom":
             person.out_of_sight(self._spot("bathroom"))
+        elif action == "go_out":
+            person.out_of_sight(self._spot("door"))
         else:
             person.get_up()
 

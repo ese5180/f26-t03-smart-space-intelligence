@@ -177,7 +177,9 @@ Staff press In service when they start and Done when they finish, so housekeepin
 
 ## Practice
 
-Practice mode runs beside the real room in the desktop app. Its scripted person can wave, fall and get up, and Play the tour walks through them with captions. Falls in practice use short waits, so nobody stands around for a minute. Everything in it is labelled Practice.
+Practice mode runs beside the real room in the desktop app. Its scripted person can wave, fall, get up and go out, and Play the tour walks through them with captions. Waits are short, so nobody stands around. Everything in it is labelled Practice.
+
+For a demonstration on the live room, the demo timer in Settings makes the room look empty after 30 seconds and shortens the other waits 20 times. Room status and every message it sends say Demo timer. Care waits are not changed by it.
 
 ## Room services
 

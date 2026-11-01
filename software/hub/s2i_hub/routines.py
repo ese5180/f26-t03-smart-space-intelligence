@@ -1,7 +1,8 @@
 """The day-to-day services of a room, as pure rules: long bathroom visits, nights, mornings, empty rooms and housekeeping.
 
 Care watches for an emergency. These watch for what a carer or a hotel would want to know in the ordinary run of a day,
-so they raise a quiet concern, never an alarm. Nothing is claimed while the radar is down.
+so they raise a quiet concern, never an alarm. Nothing is claimed while the radar is down. On a stage nobody can wait
+ten minutes, so a demo timer shortens the waits on the live room, and says so wherever it shows.
 
 What people do in their room is theirs. A hotel must not learn how often a guest uses the bathroom, so everything about
 a person's body or sleep is off until someone turns it on with that person's agreement, and is not even counted till then.
@@ -23,6 +24,7 @@ SUMMARY_AFTER_MIN = 30   # the night's summary comes this long after the night e
 SETTLED_MS = 10 * 60_000 # in bed this long before getting up counts as a night trip
 TRIP_MS = 60_000         # back within this was not really up
 VISIT_MS = 30_000        # in the bathroom area this long is a visit, not walking past
+DEMO_SHORTEN = 20        # a minute of a wait is three seconds on the demo timer
 UNRENTED_IN_MS = 10 * 60_000       # someone in a room marked not rented for this long
 RENTED_EMPTY_MS = 24 * 3_600_000   # a rented room looking empty for this long
 
@@ -30,7 +32,7 @@ RENTED_EMPTY_MS = 24 * 3_600_000   # a rented room looking empty for this long
 class Routines:
     def __init__(self, settings, shorten=1, practice=False):
         self.settings = settings
-        self.shorten = shorten   # practice is watched by people waiting for it
+        self.practice_shorten = shorten   # practice is watched by people waiting for it
         self.practice = practice # and shows every service, whatever is switched on
         self.open = {}           # what -> what the page and the message need
         self.visit = None        # {"name", "since_ms", "left_ms", "counted"}: left_ms is None while the track is in the area
@@ -49,6 +51,10 @@ class Routines:
         self.in_since_ms = None  # how long someone other than housekeeping has been in
         self.silent_ms = None
         self.door_ms = None      # when someone was last at the door at night
+
+    @property
+    def shorten(self):
+        return max(self.practice_shorten, DEMO_SHORTEN if self.settings["demo_timer"] else 1)
 
     @staticmethod
     def _new_night():

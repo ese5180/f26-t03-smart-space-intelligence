@@ -28,6 +28,7 @@ REST_KINDS = ("bed", "seat")
 TOO_LOW_TO_REST_M = .55  # a bed reads about 0.74 m, so this low in a bed area is someone on the floor beside it
 BARELY_MOVING_MS = 30 * 60_000  # someone staying this close to one spot this long
 RESTING_MS = 12 * 3_600_000   # how long someone last seen in a bed or chair is taken to still be there
+SHOWN_VACANT_MS = 30_000 # the same in practice and on the demo timer, for people watching and waiting
 VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a still guest can lose their track
 PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
 PRACTICE_SHORTEN = 60    # a minute of a routine's wait is a second in practice
@@ -130,10 +131,11 @@ class GatewayState:
             return {"state": "unknown", "since_ms": None}
         if self.rested_ms is not None and now_ms - self.rested_ms < RESTING_MS:
             return {"state": "occupied", "since_ms": self.someone_ms, "resting": True}
-        if self.someone_ms is not None and now_ms - self.someone_ms < VACANT_MS:
+        vacant_ms = SHOWN_VACANT_MS if self.kind == "simulator" or self.settings["demo_timer"] else VACANT_MS
+        if self.someone_ms is not None and now_ms - self.someone_ms < vacant_ms:
             return {"state": "occupied", "since_ms": self.someone_ms}
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms)
-        return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= VACANT_MS else {"state": "unknown", "since_ms": None}
+        return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
     def _anchor(self, targets, now_ms):
         if not targets:

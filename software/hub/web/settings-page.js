@@ -28,6 +28,7 @@ const FIELDS = [
   ['set-keeping-wait', 'routines.housekeeping_s', 'minutes'],
   ['set-dnd-on', 'routines.dnd_on', 'check'],
   ['set-dnd-wait', 'routines.dnd_s', 'hours'],
+  ['set-demo', 'demo_timer', 'check'],
   ['set-mismatch-on', 'routines.mismatch_on', 'check'],
   ['set-silent-on', 'routines.silent_on', 'check'],
   ['set-silent-wait', 'routines.silent_s', 'minutes'],

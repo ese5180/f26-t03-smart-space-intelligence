@@ -265,6 +265,28 @@ class RestingTests(unittest.TestCase):
         self.assertEqual(state.occupancy(end + 60_000)["state"], "unknown")
 
 
+class DemoTimerTests(unittest.TestCase):
+    def quiet(self, settings):
+        state = GatewayState("g", "gateway", settings=settings)
+        state.connection(True, 0)
+        for i in range(70):
+            frame = targets(seq=i, frame=i)
+            state.packet({**frame, "targets": frame["targets"] if i < 5 else []}, i * 1000)
+        return state.occupancy(69_100)["state"]
+
+    def test_it_takes_ten_minutes_as_a_rule(self):
+        self.assertEqual(self.quiet(DEFAULTS), "occupied")
+
+    def test_the_demo_timer_takes_half_a_minute(self):
+        self.assertEqual(self.quiet(merged(DEFAULTS, {"demo_timer": True})), "vacant")
+
+    def test_no_frames_is_not_sure_even_so(self):
+        state = GatewayState("g", "gateway", settings=merged(DEFAULTS, {"demo_timer": True}))
+        state.connection(True, 0)
+        state.packet(targets(), 0)
+        self.assertEqual(state.occupancy(60_000)["state"], "unknown")
+
+
 class SleepIsPrivate(unittest.TestCase):
     BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}
 
