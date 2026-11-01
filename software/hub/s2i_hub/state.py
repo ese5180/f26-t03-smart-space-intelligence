@@ -132,6 +132,12 @@ class GatewayState:
         self.build_id = None
         self.info_silent = False
 
+    def new_layout(self, zones, now_ms):
+        """Areas start over, so what the rules were following in the old ones ends with them."""
+        notes = self.zones.no_data(now_ms)
+        self.zones.set_zones(zones)
+        return self._serve(notes, now_ms)
+
     def wants_info(self):
         """Ask once per connection; ask again only while an image that answers is unconfirmed."""
         return self.version is not None and self.confirmed is False

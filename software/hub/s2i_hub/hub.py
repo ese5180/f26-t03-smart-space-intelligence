@@ -375,8 +375,7 @@ class Hub:
         if zones != before:
             now = wall_ms()
             for state in self.states.values():
-                state.zones.set_zones(zones)
-                self._notes(state, [(kind, {"version": layout["version"], "zones": len(zones)})], now)
+                self._notes(state, [*state.new_layout(zones, now), (kind, {"version": layout["version"], "zones": len(zones)})], now)
             self._publish({"type": "layout", "version": layout["version"]})
         return layout
 

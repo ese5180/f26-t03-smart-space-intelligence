@@ -2,14 +2,17 @@
 from datetime import datetime
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.care import CareWatch
+from s2i_hub.hub import Config, Hub
 from s2i_hub.postures import Postures
 from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import GatewayState
+from s2i_hub.store import Timeline
 
 NOON = int(datetime(2026, 11, 2, 12, 0).timestamp() * 1000)
 BATH = {"id": "bath", "name": "Bathroom", "kind": "bathroom", "x0": -1, "y0": 0, "x1": 1, "y1": 3}
@@ -137,6 +140,33 @@ class Heights(unittest.TestCase):
         for i in range(40):
             postures.frame([person(z_mm=-1040)], 1.46, NOON - 60_000 + i * 100)
         self.assertEqual(postures.of(1), "floor")
+
+
+class HubCases(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.hub = Hub(Config(Path(self.folder.name)))
+        self.hub.timeline = Timeline(Path(self.folder.name, "hub.db"))
+        self.addCleanup(self.hub.timeline.close)
+        self.addCleanup(self.hub.recorder.close)
+        self.hub.settings.update({"routines": {"bathroom_on": True}})
+        self.hub.rooms.save([BATH], NOON)
+        self.state = self.hub.states["gw"] = GatewayState("gw", "gateway", zones=[BATH], settings=self.hub.settings)
+        self.hub.on_connection("gw", True, t_ms=NOON)
+
+    def test_a_duplicate_or_a_bad_packet_is_not_a_frame_in_the_days_totals(self):
+        self.hub.on_packet("gw", frame(1, person()), t_ms=NOON)
+        self.hub.on_packet("gw", frame(1, person()), t_ms=NOON + 100)
+        self.hub.on_packet("gw", {"kind": p.TARGETS, "gateway_boot_id": 1, "gateway_seq": 2, "gateway_uptime_ms": 1, "invalid": "Short targets header"}, t_ms=NOON + 200)
+        self.assertEqual(self.hub.insights.today["frames"], 1)
+
+    def test_a_visit_ends_with_the_area_it_was_in(self):
+        for i in range(10):
+            self.hub.on_packet("gw", frame(i + 1, person()), t_ms=NOON + i * 100)
+        self.assertIsNotNone(self.state.routines.visit)
+        self.hub.save_layout([])
+        self.assertIsNone(self.state.routines.visit)
 
 
 if __name__ == "__main__":
