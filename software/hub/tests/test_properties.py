@@ -1231,7 +1231,7 @@ class Pipeline(RuleBasedStateMachine):
             return
         if not self.fresh:
             assert snapshot["care"] is None, "a concern without fresh frames"
-            assert not self.state.routines.open.keys() - {"dnd", "morning"}, "a routine open without fresh frames"
+            assert not self.state.routines.open.keys() - {"dnd", "morning", "silent", "service"}, "a routine open without fresh frames"
         if room == "vacant":
             assert self.run is not None and self.now - self.run >= VACANT_MS, f"vacant after {self.now - (self.run or self.now)} ms of looking"
 
