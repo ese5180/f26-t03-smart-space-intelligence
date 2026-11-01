@@ -126,7 +126,7 @@ class Routines:
     def _night(self, t_ms, minute):
         notes = []
         if self.up_ms is not None:
-            if not self._is_night(minute):
+            if not self._is_night(minute) or not self._on("night_on"):
                 self.up_ms = None
                 notes += self._clear("night")
             else:
