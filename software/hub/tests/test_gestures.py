@@ -27,6 +27,52 @@ def overhead(detector, tops, start_ms=0, track_z_m=-.28, speed=0):
     return [start_ms + i * FRAME_MS for i, frame in enumerate(frames) if detector.frame(frame, speed, start_ms + i * FRAME_MS, track_z_m)]
 
 
+def stroke(detector, tops, start_ms, step=FRAME_MS):
+    """Turns of the hand, with the highest point near the track at these heights from the radar."""
+    speeds = [1.0, 1.0, -1.0, -1.0] * 6
+    fired = []
+    for i, (top, speed) in enumerate(zip(tops, speeds)):
+        frame = {"track": 1, "near": 4, "toward": int(speed < 0) * 2, "away": int(speed > 0) * 2, "mean_m_s": speed, "height_m": -.3, "top_m": top}
+        if detector.frame(frame, 0, start_ms + i * step, -.3, (0, 1)):
+            fired.append(start_ms + i * step)
+    return fired
+
+
+class SizeTests(unittest.TestCase):
+    """At a desk on 11/1 a sitter's track read 0.7 m off the floor, 0.76 under the radar, and a head at 1.15 m looked raised."""
+
+    def test_a_sitters_head_is_not_a_raised_hand(self):
+        self.assertEqual(overhead(WaveDetector(), [-.31] * 40, track_z_m=-.76), [])
+
+    def test_a_hand_held_up_close_by_is_a_wave(self):
+        self.assertTrue(overhead(WaveDetector(), [.5] * 12))
+
+    def test_a_hand_up_for_a_moment_is_not(self):
+        self.assertEqual(overhead(WaveDetector(), [.5] * 5 + [None] * 40), [])
+
+    def test_a_hand_held_up_for_a_moment_far_away_needs_no_height_of_its_own(self):
+        """The grid is 0.3 m at 2.4 m, so a raised hand reads less than it is."""
+        detector = WaveDetector()
+        fired = []
+        for i in range(30):
+            frame = {"track": 1, "near": 3, "toward": 1, "away": 1, "mean_m_s": .4 * (-1) ** i, "height_m": 0, "top_m": .1}
+            if detector.frame(frame, 0, i * FRAME_MS, -.3, (0, 2.4)):
+                fired.append(i)
+        self.assertTrue(fired)
+
+    def test_turning_hands_at_a_keyboard_are_not_a_wave(self):
+        self.assertEqual(stroke(WaveDetector(), [-.1] * 24, 0), [])
+
+    def test_turning_a_raised_hand_is_a_wave(self):
+        self.assertTrue(stroke(WaveDetector(), [.4] * 24, 0))
+
+    def test_small_turns_are_not_a_wave_without_elevation_either(self):
+        detector = WaveDetector()
+        pattern = "f.g.f.g"
+        fired = [i for i, symbol in enumerate(pattern) if detector.frame({**motion(symbol), "toward": int(symbol == "g"), "away": int(symbol == "f")}, 0, i * FRAME_MS)]
+        self.assertEqual(fired, [])
+
+
 def spaced(*gaps):
     """Raised frames this many frames apart."""
     tops = [.6]
