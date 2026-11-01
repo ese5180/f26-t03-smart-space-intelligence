@@ -161,7 +161,7 @@ class Routines:
     def _away(self, t_ms, occupancy):
         state, since_ms = occupancy["state"], occupancy["since_ms"]
         if self.away_since_ms is not None and state == "occupied":
-            away_s = round((t_ms - self.away_since_ms) / 1000)
+            away_s = max(0, round((t_ms - self.away_since_ms) / 1000))  # the clock can be put back while they are out
             self.away_s += away_s
             self.away_since_ms = None
             return [("routine.back", {"away_s": away_s})]
