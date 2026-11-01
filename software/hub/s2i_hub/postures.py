@@ -36,6 +36,15 @@ a fall from sitting down no better than chance, and a drop of 0.6 m within 1.5 s
 people it had not seen. It also fires on 11% of sitting down and 16% of getting into bed, so it is only ever evidence. A
 track that has lost its points keeps its last height for a long time, so a height is not trusted beyond 30 s without them.
 
+Close by, all that was too slow. Someone 186 cm tall at a desk on 11/1 read 1.19 to 1.28 m sitting and 1.4 to 1.6 m
+standing, yet sitting down took 8.7 s to show on the labelled recording and over 30 s at worst that day: the line sat on
+top of the seated reading, stray points at 2 m held up a 5 s mean, and anyone who had walked was standing for 15 s. The
+grid is fine enough there for a short median, which ignores the strays. So within 1.3 m the line is one height, crossed on
+2 s of readings going down and 3 s coming up, with fast points in the last 5 s. Replayed, sitting down shows 2.7 s after
+being asked on the labelled recording, and within 4.7 s every time at the desk on 11/1. The track's own height was tried
+as a second way up and dropped: it stood sitters up, 37 changes in those 14 minutes became 55. All this is fitted to one
+tall person. Someone shorter who gets up close by may keep reading as sitting until they walk.
+
 Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
 track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
 
@@ -67,6 +76,12 @@ SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_FALL = .1875        # and the line under standing falls this much for each metre away, 1.5 elevation steps
 SEAT_MARGIN = .025       # the margin around it, for each metre away
 FAST_NEEDED, FAST_MS = 10, 15_000  # sitting and standing only swap with this many fast points this recently
+NEAR_M = 1.3             # closer than this, sitting and standing are read by the line below
+NEAR_LINE_M = 1.33
+NEAR_DOWN_M, NEAR_DOWN_MS = .04, 2000   # sitting is this far under the line, over this long
+NEAR_UP_M, NEAR_UP_MS = .05, 3000       # standing is this far over it, over this long
+NEAR_FAST_MS = 5000      # and both need the fast points this recently
+WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
 CEILING_M = .95          # higher than this above the radar is a reflection
 LEVEL_MS = 500           # the height of the points is the median of this long
 DROP_M, DROP_MS = .6, 1500   # the points going down this far within this long...
@@ -132,6 +147,21 @@ class Postures:
         line += SEAT_MARGIN * away * (1 if entry.posture == SIT else -1)
         return SIT if mean(top for _, top in entry.tops) < line else STAND
 
+    @staticmethod
+    def _close_by(entry, t_ms):
+        """Stays as it was unless the readings are clear, so a few frames with no points change nothing."""
+        if sum(count for seen_ms, count in entry.fast if t_ms - seen_ms <= NEAR_FAST_MS) < FAST_NEEDED:
+            return entry.posture
+        if entry.walked_ms is not None and t_ms - entry.walked_ms < WALKING_MS:
+            return STAND
+        sitting = entry.posture == SIT
+        tops = [top for seen_ms, top in entry.tops if t_ms - seen_ms <= (NEAR_UP_MS if sitting else NEAR_DOWN_MS)]
+        if len(tops) < TOP_MIN:
+            return entry.posture
+        if sitting:
+            return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M else SIT
+        return SIT if median(tops) < NEAR_LINE_M - NEAR_DOWN_M else STAND
+
     def _read(self, entry, t_ms, radar_height_m, in_bed):
         if t_ms - entry.recent[0][0] < MIN_WINDOW_MS:
             return entry.posture
@@ -140,6 +170,8 @@ class Postures:
             return FLOOR
         if in_bed and height < (OFF_BED_M if entry.posture == LIE else BED_M):
             return LIE
+        if entry.has_motion and entry.posture in UPRIGHT and math.hypot(*entry.last[1:]) <= NEAR_M:
+            return self._close_by(entry, t_ms)
         walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
         wanted = STAND if walked else self._upright(entry, height, radar_height_m)
         moved = sum(count for _, count in entry.fast) >= FAST_NEEDED or (entry.walked_ms is not None and t_ms - entry.walked_ms < FAST_MS)
