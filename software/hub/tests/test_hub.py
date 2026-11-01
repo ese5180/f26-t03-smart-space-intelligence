@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from s2i_hub import protocol as p
 from s2i_hub.api import create_app
 from s2i_hub.hub import Config, Hub
 from s2i_hub.sources.fake_gateway import FakeGateway
+from s2i_hub.sources.gateway import GatewaySource
 from s2i_hub.state import GatewayState
 
 
@@ -221,6 +223,27 @@ class ApiTests(unittest.TestCase):
 
     def test_foreign_host_is_refused(self):
         self.assertEqual(self.client.get("/api/state", headers={"Host": "evil.example"}).status_code, 400)
+
+
+class FaultsInRules(unittest.IsolatedAsyncioTestCase):
+    async def test_one_does_not_end_the_link_for_good(self):
+        server = await asyncio.start_server(lambda reader, writer: None, "127.0.0.1", 0)
+        reasons, sessions = [], []
+        source = GatewaySource("g", "127.0.0.1", server.sockets[0].getsockname()[1], SimpleNamespace(on_connection=lambda g, up, why="": reasons.append(why)))
+
+        async def session(reader, writer):
+            sessions.append(1)
+            if len(sessions) == 1:
+                raise RuntimeError("a rule broke")
+            await asyncio.sleep(30)
+
+        source._session = session
+        task = asyncio.create_task(source.run())
+        with self.assertLogs("s2i_hub.sources.gateway", "ERROR"):
+            await wait_for(lambda: len(sessions) == 2)
+        task.cancel()
+        server.close()
+        self.assertIn("a rule broke", reasons[0])
 
 
 class PrivateAreas(unittest.TestCase):

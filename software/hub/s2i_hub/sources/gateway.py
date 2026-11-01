@@ -1,5 +1,6 @@
 """TCP client for one gateway: the Hub is the gateway's single LAN receiver."""
 import asyncio
+import logging
 import socket
 import time
 
@@ -14,6 +15,7 @@ INFO_PERIOD_S = 2
 SEARCH_PAUSE_S = 3
 FORGET_AFTER = 3         # failed connections before a found address is searched for again
 BUSY = "Gateway closed the connection; another receiver may be connected"
+log = logging.getLogger(__name__)
 
 
 class GatewaySource:
@@ -59,6 +61,9 @@ class GatewaySource:
                 reason = await self._session(reader, writer)
             except (OSError, ValueError) as exc:
                 reason = str(exc)
+            except Exception as exc:  # a fault in a rule must not end the link for good
+                log.exception("Reading from the gateway failed")
+                reason = f"The Hub hit a fault and reconnected: {exc}"
             finally:
                 writer.close()
             self.sink.on_connection(self.gateway_id, False, reason)
