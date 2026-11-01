@@ -64,6 +64,13 @@ class State(unittest.TestCase):
         state.tick(NOON + 6000)
         self.assertIsNone(state.snapshot(NOON + 6000)["care"])
 
+    def test_a_restart_with_no_version_heard_yet_is_not_an_update(self):
+        state = self.state()
+        state.packet({"kind": p.GATEWAY_INFO, "gateway_boot_id": 1, "gateway_seq": 1, "gateway_uptime_ms": 1, "version": "0.2.1", "confirmed": True, "build_id": "00"}, NOON)
+        notes = state.packet(frame(0, boot=2), NOON + 5000)
+        self.assertIn("gateway.restart_done", kinds(notes))
+        self.assertNotIn("gateway.updated", kinds(notes))
+
 
 if __name__ == "__main__":
     unittest.main()

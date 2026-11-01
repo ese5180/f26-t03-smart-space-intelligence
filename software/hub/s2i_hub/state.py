@@ -307,7 +307,7 @@ class GatewayState:
             return []
         record["frame_ms"] = now_ms
         record["version_after"] = self.version
-        record["updated"] = record["version_before"] != self.version
+        record["updated"] = self.version is not None and record["version_before"] != self.version
         return [("gateway.updated" if record["updated"] else "gateway.restart_done", dict(record))]
 
     def _node_status(self, p, now_ms):
