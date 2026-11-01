@@ -4,3 +4,5 @@ websockets==14.1
 httpx==0.28.1
 smpclient[ble]==7.3.0
 pyserial==3.5
+# Optional, only for the Home Assistant link in Settings. The Hub runs without it, and Settings says if it is missing:
+# paho-mqtt==2.1.0
