@@ -9,11 +9,14 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/reboot.h>
 #include "s2i_ble.h"
 #include "ble_receiver.h"
 #include "transport.h"
 
 LOG_MODULE_REGISTER(s2i_ble_rx, LOG_LEVEL_INF);
+
+#define LEFT_BEHIND_TRIES 5
 
 /* These service UUIDs are gateway test fixtures, not changes to the shared ABI.
  * Test mode cannot match either real S2I node service. Characteristic ABI is v1. */
@@ -49,6 +52,7 @@ struct peer {
 	enum phase phase;
 	uint8_t role;
 	int64_t deadline, retry_at;
+	int left_behind;
 	bt_addr_le_t addr;
 	struct bt_gatt_exchange_params exchange;
 	struct bt_gatt_read_params read;
@@ -298,6 +302,18 @@ static void discover_peer(struct peer *p)
 	int err = bt_gatt_dm_start(p->conn, &svc->uuid, &dm_cb, p);
 	if (err) { close_peer(p, err); }
 }
+/* After a phone or computer has used the update service, a node that drops can leave its connection object held inside
+ * the Bluetooth stack, disconnected but never released. The stack then refuses every new connection to that node, so the
+ * radar stays away until a restart. All of this file's references are accounted for, so nothing here can release it. */
+static bool connection_left_behind(const bt_addr_le_t *addr)
+{
+	struct bt_conn *held = bt_conn_lookup_addr_le(BT_ID_DEFAULT, addr);
+	struct bt_conn_info info;
+	bool left = held && bt_conn_get_info(held, &info) == 0 && info.state == BT_CONN_STATE_DISCONNECTED;
+
+	if (held) { bt_conn_unref(held); }
+	return left;
+}
 static void scan_update(void)
 {
 	bool should_scan = atomic_get(&mode) != 0;
@@ -361,6 +377,12 @@ static void handle_event(struct event *e)
 			phase_set(p, IDLE);
 			p->retry_at = k_uptime_get() + 2000;
 			LOG_WRN("role=%u create failed=%d", p->role, err);
+			if (err == -EINVAL && connection_left_behind(&p->addr) && ++p->left_behind >= LEFT_BEHIND_TRIES) {
+				LOG_ERR("role=%u connection left behind; restarting", p->role);
+				sys_reboot(SYS_REBOOT_COLD);
+			}
+		} else {
+			p->left_behind = 0;
 		}
 		return;
 	}
