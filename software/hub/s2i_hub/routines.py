@@ -33,6 +33,7 @@ class Routines:
         self.up_counted = False
         self.seen_up = False     # someone was up and about this morning
         self.morning_done = False
+        self.ticked_ms = None
         self.night_open = False
         self.night = self._new_night()
         self.away_since_ms = None
@@ -146,13 +147,16 @@ class Routines:
 
     def _morning(self, t_ms, minute, occupancy):
         by = clock_minutes(self.settings["routines"]["morning_by"])
-        if minute < MORNING_FROM:
+        slept = self.ticked_ms is not None and self.ticked_ms < t_ms - minute * 60_000  # a computer can sleep through the small hours
+        self.ticked_ms = t_ms
+        notes = []
+        if minute < MORNING_FROM or slept:
             self.seen_up = self.morning_done = False
-            return []
-        if minute < by or self.morning_done or not self._on("morning_on"):
-            return []
+            notes = self._clear("morning", "a new day")
+        if minute < max(MORNING_FROM, by) or self.morning_done or not self._on("morning_on"):
+            return notes
         self.morning_done = True
-        return self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] == "occupied" else []
+        return notes + self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] == "occupied" else notes
 
     def _away(self, t_ms, occupancy):
         state, since_ms = occupancy["state"], occupancy["since_ms"]
