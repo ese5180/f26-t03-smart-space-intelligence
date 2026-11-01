@@ -121,6 +121,9 @@ class UpAtNight(unittest.TestCase):
         self.routines.note(*left("bed"), 0, NIGHT)
         self.assertEqual(run(self.routines, 60, minute=MORNING), [])
 
+    def test_each_trip_goes_on_the_record(self):
+        self.assertEqual(kinds(self.routines.note(*left("bed"), 0, NIGHT)), ["routine.night_trip"])
+
     def test_the_nights_trips_are_counted(self):
         for at in (0, 60):
             self.routines.note(*left("bed"), at * MIN_MS, NIGHT)

@@ -113,6 +113,7 @@ const TIMELINE_TEXT = {
   'routine.raised': (d) => ROUTINE_WORDS[d.what]?.(d) ?? 'Worth a look',
   'routine.cleared': (d) => (d.reason === 'unknown' ? 'Can no longer see the room, so that concern is unresolved' : ROUTINE_ENDED[d.what] ?? 'All well again'),
   'routine.away': () => 'The room is empty. Saving energy (decided, not sent)',
+  'routine.night_trip': () => 'Got up in the night',
   'routine.back': (d) => `Someone is back after ${duration(d.away_s * 1000)}`,
   'routine.housekeeping': () => 'The room is ready for housekeeping',
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
@@ -433,7 +434,7 @@ function standingIn(target, occupied) {
 function practiceActions(g) {
   if (g?.kind !== 'simulator') return [];
   return [{label: 'Play the tour', primary: true, run: () => playTour(act, toast)}, {label: 'Wave by the window', run: act('wave')}, {label: 'Fall down', run: act('fall')},
-    {label: 'Get up', run: act('get_up')}];
+    {label: 'Get up', run: act('get_up')}, {label: 'Go to the bathroom', run: act('bathroom')}, {label: 'Come back', run: act('get_up')}];
 }
 
 function fallbackActions() {

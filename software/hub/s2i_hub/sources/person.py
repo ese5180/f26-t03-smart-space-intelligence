@@ -71,6 +71,14 @@ class Person:
             self._go(*at)
         self.steps.append(("falling", 0))
 
+    def out_of_sight(self, at=None):
+        """Go somewhere the radar cannot see, such as through the bathroom door. The track ends there."""
+        self.down = False
+        self.steps.clear()
+        if at:
+            self._go(*at)
+        self.steps.append(("hidden",))
+
     def get_up(self):
         self.down = False
         self.steps = [("still", 0, 1), ("return",)]
@@ -94,13 +102,15 @@ class Person:
         return target_at(x, y, vx, vy), quiet_motion()
 
     def frame(self):
-        """One radar frame: (target, motion summary)."""
+        """One radar frame: (target, motion summary), or (None, None) while out of the radar's sight."""
         self.clock_s += FRAME_S
         if self.down and not self.steps:
             return target_at(self.x, self.y), quiet_motion()
         if not self.steps:
             return self._follow_loop()
         step = self.steps[0]
+        if step[0] == "hidden":
+            return None, None
         if step[0] == "going":
             arrived, vx, vy = self._walk_to(step[1], step[2])
             if arrived:

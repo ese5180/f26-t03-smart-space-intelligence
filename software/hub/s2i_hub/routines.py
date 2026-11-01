@@ -57,10 +57,12 @@ class Routines:
             self.up_ms = None
             return self._clear("night")
         path = self.settings["night_path"]
+        notes = self._clear("morning")
         if in_hours(minute, clock_minutes(path["from"]), clock_minutes(path["to"])):
             self.up_ms = t_ms
             self.night_trips += 1
-        return self._clear("morning")
+            notes.append(("routine.night_trip", {}))
+        return notes
 
     def _bathroom(self, t_ms, occupancy):
         visit = self.visit

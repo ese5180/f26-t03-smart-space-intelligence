@@ -133,7 +133,7 @@ class SoftwareJob(BaseModel):
 
 
 class Practice(BaseModel):
-    action: Literal["wave", "fall", "get_up"]
+    action: Literal["wave", "fall", "bathroom", "get_up"]
 
 
 class CareAck(BaseModel):

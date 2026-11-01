@@ -121,7 +121,7 @@ class FakeGateway:
             if link == 2:
                 self.frame += 1
                 target, motion = self.person.frame()
-                frame = {"frame": self.frame, "targets": [target], "motion": motion}
+                frame = {"frame": self.frame, "targets": [target] if target else [], "motion": motion}
                 self.send(p.TARGETS, p.encode_targets(frame, seq=self.node_seq & 0xFFFF, source=SYNTHETIC))
                 self.node_seq += 1
                 self.frames_sent += 1

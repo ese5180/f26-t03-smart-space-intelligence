@@ -86,6 +86,21 @@ function drawHours(host, hours) {
   host.replaceChildren(svg, caption);
 }
 
+const times = (count, one) => (count === 1 ? `${one} once` : `${one} ${count} times`);
+
+// What a family member or a carer would ask about. Only what happened is listed, so a quiet day reads as one.
+function dayLines(report) {
+  if (!report.frames) return ['Nothing recorded this day.'];
+  const lines = [];
+  if (report.floor) lines.push(times(report.floor, 'On the floor'));
+  if (report.concerns) lines.push(report.concerns === 1 ? '1 thing was worth a look' : `${report.concerns} things were worth a look`);
+  if (report.night_trips) lines.push(times(report.night_trips, 'Up in the night'));
+  if (report.bathroom_visits) lines.push(report.bathroom_visits === 1 ? '1 bathroom visit' : `${report.bathroom_visits} bathroom visits`);
+  if (report.waves) lines.push(report.waves === 1 ? '1 wave' : `${report.waves} waves`);
+  if (report.away_s) lines.push(`Empty and saving energy for ${spoken(report.away_s)}`);
+  return lines.length ? lines : ['A quiet day. Nothing to report.'];
+}
+
 export class Activity {
   constructor(getRoom) {
     this.getRoom = getRoom;
@@ -116,5 +131,7 @@ export class Activity {
       ? `${spoken(report.watched_s)} watched, ${report.frames.toLocaleString('en-GB')} radar updates, ${held.toFixed(1)}% of what was due. ${report.reconnects} lost connections, ${report.restarts} restarts.`
       : 'Nothing recorded this day.';
     $('activity-used').textContent = report.occupied_s ? `In use for ${spoken(report.occupied_s)}` : '';
+    const lines = dayLines(report);
+    $('day-lines').replaceChildren(...lines.map((line) => element('li', {textContent: line})));
   }
 }

@@ -367,6 +367,22 @@ class InsightsTests(unittest.TestCase):
             report = insights.report(day)
             self.assertLess(report["frames"], report["watched_s"] * report["expected_fps"] * .55)
 
+    def test_the_day_in_short_adds_up_what_happened(self):
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            for kind, detail in (("routine.night_trip", {}), ("routine.night_trip", {}), ("zone.entered", {"kind": "bathroom"}), ("zone.entered", {"kind": "bed"}),
+                                 ("posture.changed", {"posture": "floor"}), ("posture.changed", {"posture": "sit"}), ("routine.raised", {"what": "night"}),
+                                 ("care.check", {}), ("gesture.wave", {}), ("routine.back", {"away_s": 600}), ("routine.back", {"away_s": 300})):
+                insights.event(kind, self.NOON, detail)
+            day = datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d")
+            report = insights.report(day)
+            self.assertEqual((report["night_trips"], report["bathroom_visits"], report["floor"], report["concerns"], report["waves"], report["away_s"]), (2, 1, 1, 2, 1, 900))
+
+    def test_a_day_from_before_these_counts_still_opens(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "2020-01-01.json").write_text('{"day": "2020-01-01", "frames": 5}')
+            self.assertEqual(Insights(Path(folder)).report("2020-01-01")["night_trips"], 0)
+
     def test_a_day_with_nothing_is_empty_not_an_error(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(Insights(Path(folder)).report("2020-01-01")["frames"], 0)

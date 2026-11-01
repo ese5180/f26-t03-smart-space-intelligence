@@ -14,7 +14,8 @@ LINK_GAP_S = 5           # a longer silence is the link being down, not a slow r
 
 
 def blank_day(day):
-    return {"day": day, "cells": {}, "hours": [0.0] * 24, "areas": {}, "watched_s": 0.0, "frames": 0, "restarts": 0, "reconnects": 0}
+    return {"day": day, "cells": {}, "hours": [0.0] * 24, "areas": {}, "watched_s": 0.0, "frames": 0, "restarts": 0, "reconnects": 0,
+            "night_trips": 0, "bathroom_visits": 0, "floor": 0, "concerns": 0, "waves": 0, "away_s": 0}
 
 
 def rebuild(folder: Path, records: Path, read_packets, zones=()):
@@ -84,12 +85,25 @@ class Insights:
         areas = self._day(t_ms)["areas"]
         areas[name] = round(areas.get(name, 0) + seconds, 1)
 
-    def event(self, kind, t_ms):
+    def event(self, kind, t_ms, detail=None):
         today = self._day(t_ms)
+        detail = detail or {}
         if kind == "gateway.rebooted":
             today["restarts"] += 1
         elif kind == "link.lost":
             today["reconnects"] += 1
+        elif kind == "routine.night_trip":
+            today["night_trips"] += 1
+        elif kind == "zone.entered" and detail.get("kind") == "bathroom":
+            today["bathroom_visits"] += 1
+        elif kind == "posture.changed" and detail.get("posture") == "floor":
+            today["floor"] += 1
+        elif kind in ("care.check", "routine.raised"):
+            today["concerns"] += 1
+        elif kind == "gesture.wave":
+            today["waves"] += 1
+        elif kind == "routine.back":
+            today["away_s"] += detail.get("away_s", 0)
 
     def flush(self):
         if self.today is None:

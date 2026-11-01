@@ -106,7 +106,7 @@ class Hub:
             entry = self.timeline.add(state.id, kind, detail, now, persist=state.kind == "gateway")
             self._publish({"type": "timeline", "entry": entry})
             if state.kind == "gateway":
-                self.insights.event(kind, now)
+                self.insights.event(kind, now, detail)
             if kind == "care.alert":
                 self._send_alert(state, detail)
             if kind in ("routine.raised", "routine.housekeeping"):
@@ -282,6 +282,8 @@ class Hub:
             person.wave(self._spot("curtain"))
         elif action == "fall":
             person.fall(self._spot("path"))
+        elif action == "bathroom":
+            person.out_of_sight(self._spot("bathroom"))
         else:
             person.get_up()
 
