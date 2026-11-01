@@ -25,7 +25,7 @@ MAX_NETWORKS = 2          # CONFIG_WIFI_CREDENTIALS_MAX_ENTRIES
 WRITE_TRIES = 2
 SCAN_S, SCAN_DONE = 15, "Scan request done"
 NEARBY_S, NEARBY_DONE = 8, "Nearby done"
-REPORT_S, REPORT_DONE = 30, "Diagnostics upload bytes="
+REPORT_S, REPORT_DONE = 30, ("stack_result=", "no upload attempted")
 REPORT_BYTES = re.compile(r"Diagnostics upload bytes=(-?\d+)")
 SECURITY = {"OPEN": 0, "WPA2-PSK": 1, "WPA2-PSK-SHA256": 2, "WPA3-SAE-HNP": 3, "WPA3-SAE-H2E": 4, "WPA3-SAE-AUTO": 5, "WPA-PSK": 9}
 HIDDEN = {"WPA3-SAE-H2E", "WPA3-SAE-AUTO"}   # the shell lists these without their passwords
@@ -151,7 +151,7 @@ class Shell:
             piece = self.link.read(4096)
             if piece:
                 data, last = data + piece, time.monotonic()
-                if until and until.encode() in data:
+                if until and any(mark.encode() in data for mark in ((until,) if isinstance(until, str) else until)):
                     break
             elif not until and PROMPT.encode() in data and time.monotonic() - last >= QUIET_S:
                 break

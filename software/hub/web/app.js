@@ -145,7 +145,7 @@ const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
-const softwarePage = new SoftwarePage(() => current());
+const softwarePage = new SoftwarePage(() => hub?.gateways.find((g) => g.kind === 'gateway') ?? current());
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -874,8 +874,9 @@ async function loadImages() {
 }
 
 function renderUpdatePanel() {
-  const state = hub?.update ?? {stage: 'idle'};
-  const running = !['idle', 'done', 'failed'].includes(state.stage);
+  const update = hub?.update ?? {stage: 'idle'};
+  const state = update.proof && ['done', 'failed'].includes(update.stage) ? {stage: 'idle'} : update;  // a safety test updated nothing
+  const running = !['idle', 'done', 'failed'].includes(state.stage) || Boolean(hub?.software?.job);
   $('update-panel').hidden = selected === REPLAY_TAB;
   $('update-start').disabled = running || !$('update-image').options.length;
   $('update-image').disabled = running;

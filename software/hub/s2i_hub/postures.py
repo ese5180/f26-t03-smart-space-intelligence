@@ -27,6 +27,9 @@ FLOOR_M = .6             # below this a track is on the floor...
 OFF_FLOOR_M = .75        # ...until it is above this
 SEATED_M = 1.1           # below this it is sitting...
 RISEN_M = 1.25           # ...until it is above this
+MIN_WINDOW_MS = 1000     # less than this is a reading or two, and one frame can jump a whole elevation step
+FORGET_MS = 30_000       # a track back within this is the same person, and keeps what was known about them
+SAME_PLACE_M = 1.0       # so is a new track this close to where one ended
 WINDOW_MS = 3000        # height is the median of this long, because single frames jump by a whole elevation step
 WALKED_M = .5            # going this far within the window is walking
 AFTER_WALK_MS = 15_000
@@ -38,6 +41,7 @@ class Track:
         self.has_height = False
         self.walked_ms = None
         self.posture = None
+        self.last = None         # (t_ms, x, y) when last seen
 
 
 class Postures:
@@ -51,6 +55,8 @@ class Postures:
 
     @staticmethod
     def _read(entry, t_ms):
+        if t_ms - entry.recent[0][0] < MIN_WINDOW_MS:
+            return entry.posture
         height = median(sample[1] for sample in entry.recent)
         if height < (OFF_FLOOR_M if entry.posture == FLOOR else FLOOR_M):
             return FLOOR
@@ -58,17 +64,30 @@ class Postures:
             return STAND
         return SIT if height < (RISEN_M if entry.posture == SIT else SEATED_M) else STAND
 
+    def _new_track(self, track, x, y, t_ms):
+        """Trackers often end a still person's track and begin another on the spot. That is the same person, so the
+        new track starts from what was known, and the margin around each boundary carries over."""
+        here = set(self.tracks)
+        gone = [other for other in here if self.tracks[other].last and self.tracks[other].last[0] < t_ms
+                and math.hypot(self.tracks[other].last[1] - x, self.tracks[other].last[2] - y) <= SAME_PLACE_M]
+        entry = Track()
+        if gone:
+            entry.posture = self.tracks.pop(max(gone, key=lambda other: self.tracks[other].last[0])).posture
+        self.tracks[track] = entry
+        return entry
+
     def frame(self, targets, radar_height_m, t_ms):
         """targets are this frame's tracks. Returns a note for each track whose posture changed."""
         notes = []
         for target in targets:
             track = target["id"]
-            entry = self.tracks.setdefault(track, Track())
+            x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
+            entry = self.tracks.get(track) or self._new_track(track, x, y, t_ms)
+            entry.last = (t_ms, x, y)
             z_m = target.get("z_mm", 0) / 1000
             entry.has_height = entry.has_height or z_m != 0
             if not entry.has_height:
                 continue
-            x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
             entry.recent.append((t_ms, z_m + radar_height_m, x, y))
             while t_ms - entry.recent[0][0] > WINDOW_MS:
                 entry.recent.popleft()
@@ -79,6 +98,5 @@ class Postures:
                 if entry.posture is not None:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))
                 entry.posture = posture
-        here = {target["id"] for target in targets}
-        self.tracks = {track: entry for track, entry in self.tracks.items() if track in here}
+        self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
         return notes

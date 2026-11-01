@@ -22,6 +22,7 @@ ATTEMPTS = 4
 RETRY_S = 3
 RETURN_S = 420           # measured: swap 95 s, watchdog on a hung image 180 s, swap back 95 s, Wi-Fi 15 s
 POLL_S = 1
+NUDGE_S = 60             # a gateway still up this long after being told to restart never got the message
 PRACTICE_BYTES = 810_000
 SIM_CHUNK = 60_000
 SIM_STEP_S = .15
@@ -37,10 +38,6 @@ class LinkLost(Exception):
 
 class Refused(Exception):
     """The gateway or this file said no; trying again will not help."""
-
-
-class Rejected(Refused):
-    """The gateway turned the image down while it was arriving. For a safety test, that is the right answer."""
 
 
 def _tlvs(data, start):
@@ -154,7 +151,7 @@ class BleLink:
             async for offset in self.client.upload(data, upgrade=not allow_older, first_timeout_s=90, subsequent_timeout_s=10):
                 progress(offset)
         except SMPUploadError as refused:
-            raise Rejected(f"The gateway refused the image: {refused}") from refused
+            raise Refused(f"The gateway refused the image: {refused}") from refused
         except self.lost as lost:
             raise LinkLost(str(lost)) from lost
 
@@ -172,8 +169,8 @@ class BleLink:
     async def close(self):
         try:
             await self.client.disconnect()
-        except self.lost:
-            pass
+        except Exception:
+            pass  # Closing a link that never opened raises whatever the transport raises, and there is nothing to do.
 
 
 class SerialLink:
@@ -257,6 +254,7 @@ class Updater:
     def __init__(self):
         self.state = {"stage": IDLE}
         self.task = None
+        self.slot_suspect = False  # a safety test leaves the second slot holding something with a good image's hash
 
     @property
     def busy(self):
@@ -269,10 +267,12 @@ class Updater:
         self.state = {"stage": CHECKING, "name": image["name"], "version": image["version"], "total": len(data), "sent": 0, "error": None, "before": gateway.version}
         self.task = asyncio.create_task(self._run(image, data, gateway, link_factory, allow_older))
 
-    def prove(self, name, data, image_hash, gateway, link_factory):
-        """Offer the gateway something it must not keep, and see that it stays on what it was running."""
+    def prove(self, name, data, image_hash, gateway, link_factory, at_least_s=0):
+        """Offer the gateway something it must not keep, and see that it stays on what it was running. Software that is
+        meant to run and fail has to take at_least_s to come back, or the bootloader refused it and it never ran."""
         self.state = {"stage": CHECKING, "name": name, "version": None, "total": len(data), "sent": 0, "error": None, "before": gateway.version, "proof": True}
-        self.task = asyncio.create_task(self._prove({"name": name, "version": None, "hash": image_hash}, data, gateway, link_factory))
+        self.slot_suspect = True
+        self.task = asyncio.create_task(self._prove({"name": name, "version": None, "hash": image_hash}, data, gateway, link_factory, at_least_s))
 
     async def _attempt(self, image, data, link, allow_older):
         await link.open()
@@ -282,9 +282,10 @@ class Updater:
             raise Refused("The gateway is already running this image")
         if running and not running["confirmed"]:
             raise Refused("The gateway is still trying its last update. Wait for it to finish")
-        if self.state.get("proof") or slots.get(1, {}).get("hash") != image["hash"]:  # a damaged image keeps its hash
+        if self.slot_suspect or slots.get(1, {}).get("hash") != image["hash"]:  # a damaged image keeps its hash
             self._set(SENDING)
             await link.send(data, allow_older, lambda offset: self._set(SENDING, sent=offset))
+            self.slot_suspect = bool(self.state.get("proof"))
         self._set(MARKING, sent=len(data))
         await link.trial(image["hash"])
         await link.restart()
@@ -304,9 +305,6 @@ class Updater:
             try:
                 await self._attempt(image, data, link, allow_older)
                 return True
-            except Rejected as rejected:
-                self._set(DONE) if self.state.get("proof") else self._set(FAILED, error=str(rejected))
-                return False
             except Refused as refused:
                 self._set(FAILED, error=str(refused))
                 return False
@@ -322,32 +320,51 @@ class Updater:
         if await self._deliver(image, data, link_factory, allow_older):
             await self._await_return(image, gateway)
 
-    async def _prove(self, image, data, gateway, link_factory):
+    async def _prove(self, image, data, gateway, link_factory, at_least_s):
         try:
             if await self._deliver(image, data, link_factory, True):
-                await self._await_refusal(gateway)
+                await self._await_refusal(gateway, link_factory, at_least_s)
         except Exception as error:
             self._set(FAILED, error=str(error) or type(error).__name__)
 
-    async def _await_refusal(self, gateway):
-        """Back on the same build and confirmed. Something else running means it got past the bootloader: if it
-        confirms itself, the test has failed; if not, it is on trial and the next restart must bring the old one back."""
+    @staticmethod
+    async def _restart_again(link_factory):
+        """The restart can be lost along with the link, and the image would then wait for whenever the gateway next restarts."""
+        link = link_factory()
+        try:
+            await link.open()
+            await link.restart()
+        except (LinkLost, Refused):
+            pass
+        finally:
+            await link.close()
+
+    async def _await_refusal(self, gateway, link_factory, at_least_s):
+        """Back on the same build and confirmed. If something else confirms itself, the test has failed. If something else
+        is running unconfirmed, it is on trial, and a restart must bring the old software back."""
         self._set(RESTARTING)
         boot, build = gateway.boot_id, gateway.build_id
-        for _ in range(int(RETURN_S / POLL_S)):
+        for poll in range(int(RETURN_S / POLL_S)):
             await asyncio.sleep(POLL_S)
-            if gateway.boot_id == boot or gateway.version is None:
+            if gateway.boot_id == boot:
+                if poll == int(NUDGE_S / POLL_S) and gateway.connected:
+                    await self._restart_again(link_factory)
                 continue
-            if gateway.build_id == build:
+            if gateway.version is None:
+                continue
+            if gateway.build_id != build:
                 if gateway.confirmed:
-                    self._set(DONE)
+                    self._set(FAILED, error=f"The gateway kept {gateway.version}. It should not have.")
                     return
             elif gateway.confirmed:
-                self._set(FAILED, error=f"The gateway kept {gateway.version}. It should not have.")
+                if poll * POLL_S < at_least_s:
+                    self._set(FAILED, error="The bootloader turned it down, so it never ran. Nothing was tested.")
+                else:
+                    self._set(DONE)
                 return
-            else:
-                boot = gateway.boot_id
-        self._set(FAILED, error="The gateway has not come back. Check that it has power.")
+        stuck = gateway.connected and gateway.boot_id == boot
+        self._set(FAILED, error="The gateway did not restart, and the test image is still waiting for its next restart." if stuck
+                  else "The gateway has not come back. Check that it has power.")
 
     async def _await_return(self, image, gateway):
         self._set(RESTARTING)

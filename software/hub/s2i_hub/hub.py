@@ -17,6 +17,7 @@ from .store import Recorder, Timeline
 from .workshop import Workshop
 
 SOURCE = Path(__file__).resolve().parents[3]
+INSTALLED_RADAR_M = 1.46
 TICK_S = 1
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
@@ -237,6 +238,8 @@ class Hub:
         state = self.states[gateway_id]
         if self.updater.busy:
             return "An update is already running"
+        if self.workshop.busy:
+            return "Something is running on the Software page. Wait for it to finish"
         if state.kind == "replay" or not state.connected:
             return "The gateway must be connected first"
         image = next((i for i in self.images(gateway_id) if i["name"] == name), None)
@@ -414,6 +417,8 @@ class Hub:
             check("Radar online", snapshot["radar"]["state"] == "online", "Check the radar and its radio board have power")
             check(f"At least {GOOD_FPS} radar updates a second", state.fps(now) >= GOOD_FPS, "Move the gateway closer to the radar")
             check("No warnings", not state.link_health.active(), "See Devices for what they say")
+        height = self.rooms.radar()["height"]
+        check("Radar height is set", abs(height - INSTALLED_RADAR_M) < .02, f"The room says {height} m and the radar was measured at {INSTALLED_RADAR_M} m. Set it in Room, or standing and sitting will read wrongly")
         check("Space for recordings", shutil.disk_usage(self.config.data_dir.parent if not self.config.data_dir.exists() else self.config.data_dir).free >= MIN_FREE_BYTES,
               "Free up some disk space")
         check("Sensing is not paused", not self.settings["privacy"]["paused"], "Turn it back on in Settings")
@@ -485,7 +490,8 @@ class Hub:
         self.tasks.append(asyncio.create_task(GatewaySource(gateway_id, host, port, self).run()))
 
     async def stop(self):
-        pending = [*self.tasks, *self.sending, *(t for t in (self.replay_task, self.update_task, self.updater.task) if t)]
+        self.workshop.stop()
+        pending = [*self.tasks, *self.sending, *(t for t in (self.replay_task, self.update_task, self.updater.task, self.workshop.task) if t)]
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)

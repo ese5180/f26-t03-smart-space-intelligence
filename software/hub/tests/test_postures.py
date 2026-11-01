@@ -59,6 +59,49 @@ class MarginTests(unittest.TestCase):
         self.assertEqual(self.after(.66), SIT)
 
 
+class ComingBack(unittest.TestCase):
+    """Trackers end a still person's track and begin another on the spot, sometimes with the same number."""
+
+    def test_a_first_reading_is_not_a_posture(self):
+        postures = Postures()
+        postures.frame([target(.42)], RADAR_M, 0)
+        self.assertIsNone(postures.of(1))
+
+    def test_a_track_back_after_a_gap_keeps_its_posture(self):
+        postures = Postures()
+        hold(postures, .42)
+        postures.frame([], RADAR_M, 5000)
+        self.assertEqual(postures.frame([target(.75)], RADAR_M, 6000), [])
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_a_new_track_on_the_spot_carries_on_from_the_old_one(self):
+        postures = Postures()
+        hold(postures, .42)
+        postures.frame([], RADAR_M, 5000)
+        postures.frame([target(.70, track=2)], RADAR_M, 6000)
+        self.assertEqual(postures.of(2), FLOOR)
+
+    def test_the_margin_carries_over_too(self):
+        postures = Postures()
+        hold(postures, .42)
+        postures.frame([], RADAR_M, 5000)
+        hold(postures, .70, start_ms=6000)
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_a_new_track_across_the_room_is_someone_else(self):
+        postures = Postures()
+        hold(postures, .42)
+        postures.frame([], RADAR_M, 5000)
+        postures.frame([target(.42, x=3, track=2)], RADAR_M, 6000)
+        self.assertIsNone(postures.of(2))
+
+    def test_a_person_is_forgotten_after_a_while(self):
+        postures = Postures()
+        hold(postures, .42)
+        postures.frame([], RADAR_M, 40_000)
+        self.assertIsNone(postures.of(1))
+
+
 class PostureTests(unittest.TestCase):
     def test_each_height_reads_as_its_posture(self):
         for height, posture in ((1.03, SIT), (1.3, STAND), (1.18, STAND), (.42, FLOOR)):
@@ -124,11 +167,6 @@ class PostureTests(unittest.TestCase):
         hold(postures, .42, start_ms=3000, y=2.5)
         self.assertEqual(postures.of(1), FLOOR)
 
-    def test_a_track_that_has_gone_is_forgotten(self):
-        postures = Postures()
-        hold(postures, 1.03)
-        postures.frame([], RADAR_M, 4000)
-        self.assertIsNone(postures.of(1))
 
     def test_two_people_are_kept_apart(self):
         postures = Postures()

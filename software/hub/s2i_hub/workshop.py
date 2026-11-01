@@ -18,6 +18,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from . import gateway_wifi, ota
@@ -34,8 +35,10 @@ LOG_LINES = 5
 SECRET = re.compile(r"PROJECT_KEY")
 STEP = re.compile(r"\[(\d+)/(\d+)\]")
 ATTEMPTS = 3
-RETURN_S = 60            # after flashing over USB, Wi-Fi and the Hub's search take about this long
+RETURN_S = 90            # after flashing over USB, Wi-Fi and the Hub's search take up to about this long
 POLL_S = 1
+TOOL_S = 900             # no tool here takes this long; one that does has hung
+FAULTY_RAN_S = 150       # measured 384 s: the swap, the watchdog and the swap back. Quicker means it never ran
 RESULTS_FILE = "software.json"
 NO_SDK = "This needs the nRF Connect SDK v3.4.0 on this computer"
 NOT_LIVE = "This needs the real gateway, connected"
@@ -76,23 +79,61 @@ class Tools:
         return env
 
 
+def toolchain_for(root):
+    """The toolchain the SDK's manager says goes with this version, or failing that the only one there."""
+    try:
+        listed = json.loads((root / "toolchains" / "toolchains.json").read_text())
+        for entry in (item for group in listed for item in group.get("toolchains", [])):
+            if SDK_VERSION in entry.get("ncs_versions", []):
+                return root / "toolchains" / entry["identifier"]["bundle_id"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    found = sorted(root.glob("toolchains/*/environment.json"))
+    return found[0].parent if len(found) == 1 else None
+
+
 def find_tools(roots=ROOTS):
     """The SDK on this computer, or None."""
     for root in roots:
-        if (root / SDK_VERSION / "zephyr").is_dir():
-            for environment in sorted(root.glob("toolchains/*/environment.json")):
-                return Tools(root / SDK_VERSION, environment.parent)
+        toolchain = toolchain_for(root) if (root / SDK_VERSION / "zephyr").is_dir() else None
+        if toolchain and (toolchain / "environment.json").is_file():
+            return Tools(root / SDK_VERSION, toolchain)
     return None
+
+
+RUNNING = set()
+HIDDEN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def stop_tool(process):
+    """A build is a tree of programs, and killing only the top one leaves the rest writing to the build folder."""
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, creationflags=HIDDEN)
+    else:
+        process.kill()
+
+
+def stop_tools():
+    for process in list(RUNNING):
+        stop_tool(process)
 
 
 def run_tool(command, env, cwd, line):
     """Run a tool, handing over its output a line at a time. Returns its exit code."""
-    hidden = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    process = subprocess.Popen([str(part) for part in command], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding="utf-8", errors="replace", creationflags=hidden)
-    for text in process.stdout:
-        line(text.rstrip())
-    return process.wait()
+    process = subprocess.Popen([str(part) for part in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", creationflags=HIDDEN)
+    RUNNING.add(process)
+    limit = threading.Timer(TOOL_S, stop_tool, [process])
+    limit.start()
+    try:
+        for text in process.stdout:
+            line(text.rstrip())
+        return process.wait()
+    finally:
+        limit.cancel()
+        RUNNING.discard(process)
 
 
 def source_version(source):
@@ -125,6 +166,8 @@ def stage_source(source, stage, version):
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists() or target.read_bytes() != data:
             target.write_bytes(data)
+    for path in [path for path in stage.rglob("*") if path.is_file() and path.relative_to(stage) not in files]:
+        path.unlink()  # a file deleted from the repository must stop having an effect
 
 
 def build_command(tools, stage, build, signing, extra=None):
@@ -151,7 +194,7 @@ def uf2_drives():
     """A board in its bootloader shows up as a small drive with this file on it."""
     roots = [Path(f"{letter}:/") for letter in string.ascii_uppercase] if os.name == "nt" else [
         *Path("/Volumes").glob("*"), *Path("/media").glob("*/*"), *Path("/run/media").glob("*/*")]
-    return [root for root in roots if (root / UF2_INFO).exists()]
+    return [root for root in roots if (root / UF2_INFO).exists() and "xiao" in (root / UF2_INFO).read_text(errors="replace").lower()]
 
 
 def code_of(data):
@@ -172,6 +215,20 @@ class Workshop:
         self.state = {"job": None}
         self.task = None
         self.results = self._load()
+        self.secret = self._memfault_key()
+
+    def _memfault_key(self):
+        try:
+            found = re.search(r'"([^"]+)"', (self.private / MEMFAULT_FILE).read_text(encoding="utf-8-sig"))
+        except OSError:
+            return None
+        return found[1] if found else None
+
+    def stop(self):
+        """The Hub is closing. Nothing is left running behind it."""
+        stop_tools()
+        if self.task:
+            self.task.cancel()
 
     def _load(self):
         try:
@@ -218,7 +275,7 @@ class Workshop:
         self.state = {**self.state, "stage": stage}
 
     def _heard(self, text):
-        if text and not SECRET.search(text):
+        if text and not SECRET.search(text) and not (self.secret and self.secret in text):
             log = self.state.get("log", []) + [text[:160]]
             self.state = {**self.state, "log": log[-LOG_LINES:]}
             step = STEP.search(text)
@@ -261,9 +318,12 @@ class Workshop:
         self.results[job] = {"good": good, "words": words, "t_ms": int(time.time() * 1000), **(extra[0] if extra else {})}
         if not good:
             self.results[job]["log"] = self.state.get("log", [])  # the tool's own last words are the useful part
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        (self.data_dir / RESULTS_FILE).write_text(json.dumps(self.results))
         self.state = {"job": None}
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            (self.data_dir / RESULTS_FILE).write_text(json.dumps(self.results))
+        except OSError:
+            pass  # The result still reaches the page and the timeline.
         self.on_done(job, self.results[job])
 
     async def _slots(self, link):
@@ -304,9 +364,11 @@ class Workshop:
                 return image
         raise ValueError("This needs another version to test with. Build one first")
 
-    async def _prove(self, name, data, image_hash, gateway, updater, link, words):
+    async def _prove(self, name, data, image_hash, gateway, updater, link, words, at_least_s=0):
+        if updater.busy:
+            return False, "An update started in the meantime, so the test did not run"
         before = gateway.version
-        updater.prove(name, data, image_hash, gateway, link)
+        updater.prove(name, data, image_hash, gateway, link, at_least_s)
         self.say("Sending it, then watching the gateway restart")
         await updater.task
         if updater.state["stage"] != ota.DONE:
@@ -343,9 +405,13 @@ class Workshop:
                                  "Refused. The gateway is still running {before}")
 
     async def _hanging(self, gateway, updater, link):
-        data = self._faulty().read_bytes()
+        path = self._faulty()
+        data = path.read_bytes()
+        problem = ota.read_image(path, self.keys())["problem"]
+        if problem:
+            return False, f"This gateway would not run the faulty test image, so it would prove nothing: {problem}"
         return await self._prove("Faulty software", data, ota.image_hash(data), gateway, updater, link,
-                                 "It ran, never confirmed itself, and the gateway went back to {before}")
+                                 "It ran, never confirmed itself, and the gateway went back to {before}", FAULTY_RAN_S)
 
     def _key(self, tools, env):
         """The signing key, made here if this computer has none. It never goes into the build folder or to Git."""
@@ -362,6 +428,8 @@ class Workshop:
         env = tools.environment()
         key = self._key(tools, env)
         root = self.private.parent / "build"  # beside the key, on a short path: the build goes deep and Windows has a limit
+        if " " in str(root):
+            raise ValueError("Zephyr cannot build in a folder with a space in its path. Start the Hub with --private somewhere without one")
         stage, build = root / "s2i-gateway", root / "gateway"
         root.mkdir(parents=True, exist_ok=True)
         stage_source(self.source, stage, version)
@@ -427,18 +495,25 @@ class Workshop:
             raise ValueError("That software is not here any more")
         return image
 
+    async def _came_back(self, gateway, boot, version):
+        """A restart is the only proof the new software started: a gateway that never left is still running the old one."""
+        self.say("Waiting for the gateway to come back")
+        for _ in range(int(RETURN_S / POLL_S)):
+            await asyncio.sleep(POLL_S)
+            if gateway.connected and gateway.boot_id != boot and gateway.version == version:
+                return True
+        return False
+
     async def _install(self, gateway, name, whole):
         image = self._image(name)
         folder = Path(image["file"]).parent
         if whole and not (folder / "boot.hex").exists():
             return False, "Only software built by this Hub can be written to a new board"
+        boot = gateway.boot_id
         await asyncio.to_thread(self._install_blocking, folder, whole)
-        self.say("Waiting for the gateway to come back")
-        for _ in range(int(RETURN_S / POLL_S)):
-            await asyncio.sleep(POLL_S)
-            if gateway.connected and gateway.version == image["version"]:
-                return True, f"Installed {image['version']} over USB, and the gateway is running it"
-        return True, f"Installed {image['version']} over USB. The gateway has not come back on Wi-Fi yet"
+        if await self._came_back(gateway, boot, image["version"]):
+            return True, f"Installed {image['version']} over USB, and the gateway is running it"
+        return False, f"Wrote {image['version']} over USB, but the gateway has not been seen running it. If it was signed with another key, tick New board"
 
     def _radar_blocking(self, path):
         """Copying the file is the whole of it: the board writes it and restarts by itself, often before the copy returns."""
@@ -478,6 +553,7 @@ class Workshop:
     async def _recover(self, gateway, name):
         image = self._image(name)
         data = Path(image["file"]).read_bytes()
+        boot = gateway.boot_id
         self.say("Looking for the waiting bootloader")
         link = await ota.SerialLink.find(gateway_wifi.jlink_ports())
         if link is None:
@@ -488,9 +564,6 @@ class Workshop:
             await link.restart()
         finally:
             await link.close()
-        self.say("Waiting for the gateway to come back")
-        for _ in range(int(RETURN_S / POLL_S)):
-            await asyncio.sleep(POLL_S)
-            if gateway.connected and gateway.version == image["version"]:
-                return True, f"Restored {image['version']} through the bootloader, and the gateway is running it"
-        return True, f"Restored {image['version']} through the bootloader. The gateway has not come back on Wi-Fi yet"
+        if await self._came_back(gateway, boot, image["version"]):
+            return True, f"Restored {image['version']} through the bootloader, and the gateway is running it"
+        return False, f"Wrote {image['version']} through the bootloader, but the gateway has not been seen running it. Press RESET and look again"

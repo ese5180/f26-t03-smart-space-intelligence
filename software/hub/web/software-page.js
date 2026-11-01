@@ -88,7 +88,7 @@ export class SoftwarePage {
 
   choices(entry) {
     if (entry.pick.dataset.from === 'radar_images') return this.details.radar_images.map((name) => [name.replace(/\.uf2$/, ''), name]);
-    return this.details.images.map((image) => [image.version, image.name]);
+    return this.details.images.map((image) => [image.name, image.name]);
   }
 
   newest(gateway) {
@@ -106,13 +106,18 @@ export class SoftwarePage {
     const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (!response.ok) {
       const answer = await response.json().catch(() => null);
-      this.say(answer?.detail ?? fallback);
+      this.say(typeof answer?.detail === 'string' ? answer.detail : fallback);
     }
+    return response.ok;
   }
 
-  start(job) {
+  async start(job) {
     const entry = this.rows.get(job);
-    return this.post('/api/software', {gateway: this.gateway()?.id, job, image: entry.pick?.value ?? null, whole: entry.whole?.checked ?? false}, 'That could not start.');
+    const started = await this.post('/api/software', {gateway: this.gateway()?.id, job, image: entry.pick?.value ?? null, whole: entry.whole?.checked ?? false}, 'That could not start.');
+    if (started) {  // the next update of the page is up to a second away, and a second click must not get through
+      this.software = {...this.software, job, stage: 'Starting', log: []};
+      this.render();
+    }
   }
 
   startUpdate() {

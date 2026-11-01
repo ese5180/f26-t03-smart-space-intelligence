@@ -97,6 +97,15 @@ class Versions(Bench):
         self.assertFalse((stage / "build-old").exists())
         self.assertTrue((stage / "shared-interface" / "s2i_ble.h").exists())
 
+    def test_a_file_deleted_from_the_repository_goes_from_the_copy(self):
+        stage = self.root / "stage"
+        extra = self.tree / "firmware/gateway/src/old.c"
+        extra.write_text("int gone;")
+        workshop.stage_source(self.tree, stage, "0.2.9")
+        extra.unlink()
+        workshop.stage_source(self.tree, stage, "0.2.9")
+        self.assertFalse((stage / "src/old.c").exists())
+
     def test_a_file_that_has_not_changed_is_left_alone(self):
         stage = self.root / "stage"
         workshop.stage_source(self.tree, stage, "0.2.9")
@@ -105,7 +114,51 @@ class Versions(Bench):
         self.assertEqual((stage / "src" / "main.c").stat().st_mtime_ns, before)
 
 
+class Stopping(Bench):
+    def test_a_tool_runs_to_the_end_and_hands_over_its_lines(self):
+        lines = []
+        code = workshop.run_tool([sys.executable, "-c", "print('one'); print('two')"], None, None, lines.append)
+        self.assertEqual((code, lines), (0, ["one", "two"]))
+
+    def test_a_tool_that_hangs_is_stopped(self):
+        with mock.patch.object(workshop, "TOOL_S", .3):
+            code = workshop.run_tool([sys.executable, "-c", "import time; print('up', flush=True); time.sleep(60)"], None, None, lambda text: None)
+        self.assertNotEqual(code, 0)
+
+    async def test_closing_the_hub_stops_what_is_running(self):
+        bench = self.workshop()
+        bench.state = {"job": "build"}
+        bench.task = asyncio.create_task(asyncio.sleep(30))
+        bench.stop()
+        await asyncio.sleep(0)
+        self.assertTrue(bench.task.cancelled() or bench.task.cancelling())
+
+    async def test_a_result_that_cannot_be_saved_still_ends_the_job(self):
+        bench = self.workshop()
+        with mock.patch.object(Path, "write_text", side_effect=OSError("disk full")):
+            await self.finish(bench, "slots")
+        self.assertIsNone(bench.state["job"])
+
+    async def test_a_memfault_key_is_hidden_wherever_it_appears(self):
+        (self.private / workshop.MEMFAULT_FILE).write_text('CONFIG_MEMFAULT_NCS_PROJECT_KEY="abcdefghijklmnop1234"\n')
+        bench = self.workshop()
+        bench.state = {"job": "build", "log": []}
+        bench._heard("warning: value abcdefghijklmnop1234 was not applied")
+        self.assertEqual(bench.state["log"], [])
+
+
 class Finding(unittest.TestCase):
+    def test_the_toolchain_is_the_one_listed_for_this_sdk(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / workshop.SDK_VERSION / "zephyr").mkdir(parents=True)
+            for name in ("aaa", "bbb"):
+                (root / "toolchains" / name).mkdir(parents=True)
+                (root / "toolchains" / name / "environment.json").write_text("{}")
+            (root / "toolchains" / "toolchains.json").write_text(json.dumps([{"toolchains": [
+                {"identifier": {"bundle_id": "aaa"}, "ncs_versions": ["v2.9.0"]}, {"identifier": {"bundle_id": "bbb"}, "ncs_versions": [workshop.SDK_VERSION]}]}]))
+            self.assertEqual(workshop.find_tools([root]).toolchain.name, "bbb")
+
     def test_the_sdk_is_found_with_its_toolchain(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -162,6 +215,14 @@ class Refusals(Bench):
         updater.task = asyncio.create_task(asyncio.sleep(1))
         self.addCleanup(updater.task.cancel)
         self.assertIn("Wait", self.workshop().begin("slots", Live(), updater, Link, None))
+
+    async def test_a_faulty_image_this_gateway_would_not_run_proves_nothing(self):
+        folder = self.root / "tests" / "hang"
+        folder.mkdir(parents=True)
+        (folder / "zephyr.signed.bin").write_bytes(signed((0, 2, 4), key="22" * 32))
+        result = await self.finish(self.workshop(test_images=self.root / "tests"), "faulty")
+        self.assertFalse(result["good"])
+        self.assertIn("prove nothing", result["words"])
 
     async def test_without_a_faulty_image_it_says_so(self):
         self.assertIn("faulty", self.workshop().begin("faulty", Live(), ota.Updater(), Link, None))
@@ -335,29 +396,41 @@ class Building(Bench):
 
 
 class Installing(Bench):
-    def board(self, serials):
+    def setUp(self):
+        super().setUp()
+        self.gateway = Live()
+
+    def board(self, serials, restarts=True):
         def run(command, env, cwd, line):
             self.commands.append([str(part) for part in command])
             if "list" in self.commands[-1]:
                 line(json.dumps({"type": "info", "data": {"devices": [{"serialNumber": serial} for serial in serials]}}))
+            if "reset" in self.commands[-1] and restarts:
+                self.gateway.boot_id = 2
             return 0
         return run
 
     async def test_only_the_application_is_written_by_default(self):
         self.image((0, 2, 7))
-        gateway = Live()
-        with mock.patch.object(workshop, "RETURN_S", .01), mock.patch.object(workshop, "POLL_S", .01):
-            result = await self.finish(self.workshop(run=self.board(["1050764645"])), "install", gateway, image="0.2.7")
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(self.workshop(run=self.board(["1050764645"])), "install", self.gateway, image="0.2.7")
         self.assertTrue(result["good"], result)
         written = [command[command.index("--firmware") + 1] for command in self.commands if "--firmware" in command]
         self.assertEqual([Path(path).name for path in written], ["zephyr.signed.hex"])
+
+    async def test_a_gateway_that_never_restarted_is_not_running_the_new_software(self):
+        self.image((0, 2, 7))
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(self.workshop(run=self.board(["1"], restarts=False)), "install", self.gateway, image="0.2.7")
+        self.assertFalse(result["good"])
+        self.assertIn("not been seen", result["words"])
 
     async def test_a_new_board_also_gets_its_bootloader_and_radio_software(self):
         self.image((0, 2, 7))
         for name in ("boot.hex", "radio.hex"):
             (self.images / "0.2.7" / name).write_text("x")
-        with mock.patch.object(workshop, "RETURN_S", .01), mock.patch.object(workshop, "POLL_S", .01):
-            await self.finish(self.workshop(run=self.board(["1050764645"])), "install", image="0.2.7", whole=True)
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            await self.finish(self.workshop(run=self.board(["1050764645"])), "install", self.gateway, image="0.2.7", whole=True)
         written = [Path(command[command.index("--firmware") + 1]).name for command in self.commands if "--firmware" in command]
         self.assertEqual(written, ["radio.hex", "boot.hex", "zephyr.signed.hex"])
 
@@ -434,14 +507,17 @@ class RadarNode(Bench):
 class Recovery(Bench):
     async def test_the_image_goes_through_the_bootloader(self):
         self.image((0, 2, 7))
-        link = mock.Mock(send=mock.AsyncMock(), restart=mock.AsyncMock(), close=mock.AsyncMock())
         gateway = Live()
+
+        async def restarted():
+            gateway.boot_id = 2
+        link = mock.Mock(send=mock.AsyncMock(), restart=restarted, close=mock.AsyncMock())
         with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=link)), mock.patch.object(gateway_wifi, "jlink_ports", lambda: ["COM9"]), \
-                mock.patch.object(workshop, "POLL_S", .01):
+                mock.patch.object(workshop, "POLL_S", .01), mock.patch.object(workshop, "RETURN_S", .05):
             result = await self.finish(self.workshop(), "recover", gateway, image="0.2.7")
         self.assertTrue(result["good"], result)
         self.assertIn("Restored 0.2.7", result["words"])
-        link.restart.assert_awaited_once()
+        self.assertEqual(gateway.boot_id, 2)
 
 
 if __name__ == "__main__":

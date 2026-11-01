@@ -63,6 +63,7 @@ class Gateway:
     build_id = "old"
     version = "0.2.1"
     confirmed = True
+    connected = False
     boot_id = 1
 
 
@@ -158,12 +159,52 @@ class Proof(unittest.IsolatedAsyncioTestCase):
         state, _ = await self.prove(Link(), [on_trial, went_back])
         self.assertEqual(state["stage"], ota.DONE)
 
-    async def test_refusing_it_on_the_way_in_also_counts(self):
-        class Refusing(Link):
+    async def test_an_upload_that_fails_has_proved_nothing(self):
+        """The gateway does not check signatures or hashes while an image arrives, so this is a fault, not a refusal."""
+        class Failing(Link):
             async def send(self, data, allow_older, progress):
-                raise ota.Rejected("no")
-        state, _ = await self.prove(Refusing())
-        self.assertEqual(state["stage"], ota.DONE)
+                raise Refused("flash write failed")
+        state, _ = await self.prove(Failing())
+        self.assertEqual(state["stage"], ota.FAILED)
+        self.assertIn("flash", state["error"])
+
+    async def test_something_meant_to_run_that_comes_straight_back_never_ran(self):
+        updater, gateway = Updater(), Gateway()
+        with mock.patch.object(ota, "RETRY_S", 0), mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .3):
+            updater.prove("Faulty", signed(), read_image_hash(signed()), gateway, Link, at_least_s=.2)
+            await asyncio.sleep(.03)
+            self.back_on_the_same_build(gateway)
+            await updater.task
+        self.assertEqual(updater.state["stage"], ota.FAILED)
+        self.assertIn("never ran", updater.state["error"])
+
+    async def test_a_gateway_that_never_restarted_is_told_again_and_reported(self):
+        made = []
+
+        def link():
+            made.append(Link())
+            return made[-1]
+        gateway = Gateway()
+        gateway.connected = True
+        updater = Updater()
+        with mock.patch.object(ota, "RETRY_S", 0), mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .3), mock.patch.object(ota, "NUDGE_S", .05):
+            updater.prove("Damaged", ota.damaged(signed()), read_image_hash(signed()), gateway, link)
+            await updater.task
+        self.assertEqual(len(made), 2)
+        self.assertIn("did not restart", updater.state["error"])
+
+    async def test_the_next_update_does_not_trust_what_a_test_left_in_the_slot(self):
+        updater, gateway = Updater(), Gateway()
+        link = Link()
+        link.slot1 = read_image_hash(signed())
+        with mock.patch.object(ota, "RETRY_S", 0), mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .1):
+            updater.prove("Damaged", ota.damaged(signed()), read_image_hash(signed()), gateway, lambda: link)
+            await updater.task
+            link.sent_upto = 0
+            updater.start({"name": "0.2.2", "version": "0.2.2", "hash": read_image_hash(signed())}, signed(), gateway, lambda: link)
+            await updater.task
+        self.assertGreaterEqual(link.sent_upto, len(signed()))
+        self.assertFalse(updater.slot_suspect)
 
     async def test_a_gateway_that_never_returns_is_not_a_pass(self):
         state, _ = await self.prove(Link())

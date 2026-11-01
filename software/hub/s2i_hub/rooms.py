@@ -21,7 +21,7 @@ TEMPLATE = [
 ITEM_TYPES = ("bed", "nightstand", "desk", "chair", "armchair", "sofa", "wardrobe", "table", "tv", "plant", "lamp", "rug",
               "bath", "shower", "toilet", "sink")
 OPENING_TYPES = ("door", "window")
-DEFAULT_RADAR = {"x": 0.0, "y": 0.0, "heading": 0.0, "range": 6.2, "fov": 140.0, "height": 1.2}
+DEFAULT_RADAR = {"x": 0.0, "y": 0.0, "heading": 0.0, "range": 6.2, "fov": 140.0, "height": 1.46}
 
 
 def crossing(a, b, c, d):
