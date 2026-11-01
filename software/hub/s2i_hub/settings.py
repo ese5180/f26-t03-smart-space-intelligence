@@ -11,6 +11,7 @@ DEFAULTS = {
     "routines": {"bathroom_on": False, "bathroom_s": 1800, "night_on": False, "night_s": 1800, "morning_on": False, "morning_by": "10:00",
                  "away_on": True, "away_s": 1800, "housekeeping_on": True, "housekeeping_s": 300, "dnd_on": False, "dnd_s": 86400},
     "notify": {"ntfy_url": "", "webhook_url": "", "practice": True},
+    "homeassistant": {"enabled": False, "host": "", "port": 1883, "username": "", "posture": False, "device": ""},
     "privacy": {"paused": False, "record": True, "keep_days": 0},
     "guest": {"do_not_disturb": False, "make_up_room": False},
 }
