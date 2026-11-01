@@ -73,6 +73,7 @@ class GatewayState:
         self.id = gateway_id
         self.radar_pose = radar
         self.outline = outline    # the walls of a room someone has drawn
+        self.tracing = False      # someone is walking the walls, which may not be where they were drawn
         self.anchor = None        # (x, y, t_ms) where someone has been staying
         self.kind = kind          # gateway, simulator or replay
         self.address = address
@@ -249,7 +250,7 @@ class GatewayState:
 
     def _in_the_room(self, targets):
         """Those within the walls, for a room someone has drawn."""
-        if not self.outline:
+        if not self.outline or self.tracing:
             return targets
         spots = [placed(target, self.radar_pose) for target in targets]
         return [target for target, spot in zip(targets, spots) if in_room(self.outline, spot["x_mm"] / 1000, spot["y_mm"] / 1000, WALL_MARGIN_M)]

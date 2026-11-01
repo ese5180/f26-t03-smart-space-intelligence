@@ -130,12 +130,14 @@ Once a room has been drawn, a track more than 0.3 m past its walls is nobody. If
 
 ## Trying it with a person
 
-Green lights show that devices are talking, not that the radar sees anyone. Devices offers two short exercises, which run on Home so they can be followed from across the room.
+Green lights show that devices are talking, not that the radar sees anyone. Devices offers short exercises, which run on Home so they can be followed from across the room.
 
 | Exercise | What it does |
 | --- | --- |
 | Walk the room | Names each area in turn and ticks it after a second inside. Keeps the whole path on the floor, and says how often the radar lost the person |
 | Try waving | Chimes and asks for a wave six times, with stillness between. Scores waves seen when asked, and any seen without being asked |
+| Stand, sit, lie down | Asks for each in turn and measures the height of each |
+| Trace the walls | Someone walks a lap a step from the walls. The Hub offers a rectangle and the radar's heading, and finishes by itself when the lap closes. A wall behind the radar or an alcove has to be drawn in Room. Not yet tried on a real lap |
 
 Each result goes on the timeline. A wave run keeps every time, so it also serves as labelled data for tuning the detector.
 

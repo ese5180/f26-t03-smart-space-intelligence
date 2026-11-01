@@ -65,6 +65,15 @@ class Person:
             self.steps.append(("still", 0, VISIT_S))
         self.steps.append(("return",))
 
+    def lap(self, corners):
+        """Walk from here round these corners and back here, without stopping."""
+        self.down = False
+        self.steps.clear()
+        start = self.x, self.y
+        for corner in [*corners, corners[0], start]:
+            self._go(*corner)
+        self.steps.append(("return",))
+
     def fall(self, at=None):
         self.steps.clear()
         if at:

@@ -1,13 +1,14 @@
 """The Hub: every source feeds one pipeline, and every consumer reads from it."""
 import asyncio
 from dataclasses import dataclass, field
+import math
 from pathlib import Path
 import shutil
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol
 from .insights import Insights
-from .rooms import Rooms
+from .rooms import Rooms, in_room
 from .settings import Settings
 from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
@@ -18,6 +19,7 @@ from .workshop import Workshop
 
 SOURCE = Path(__file__).resolve().parents[3]
 INSTALLED_RADAR_M = 1.46
+PRACTICE_LAP = ((-3.5, .5), (3.5, .5), (3.5, 5.5), (-3.5, 5.5))
 TICK_S = 1
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
@@ -321,10 +323,14 @@ class Hub:
         zones = self.rooms.current()["zones"]
         if kind == "walk" and not zones:
             return "Add an area first"
-        self.drill = drills.Walk(zones, now) if kind == "walk" else drills.WaveTrial(now) if kind == "wave" else drills.PostureTrial(now)
+        self.drill = {"walk": lambda: drills.Walk(zones, now), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now),
+                      "trace": lambda: drills.Trace(self.rooms.radar(), now)}[kind]()
         self.drill_gateway = gateway_id
+        state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
+        if state.kind == "simulator" and kind == "trace":
+            self.fake.person.lap(PRACTICE_LAP)
         self._publish({"type": "state", **self.snapshot()})
         return None
 
@@ -367,8 +373,20 @@ class Hub:
         if after != before:
             self._publish({"type": "state", **self.snapshot()})
 
+    def traced_shape(self):
+        """The room as the last walk round it found it. What was on the old walls stays if it still fits."""
+        room = self.drill.room if self.drill and self.drill.kind == "trace" else None
+        if not room:
+            return None
+        old = self.rooms.shape or {"items": [], "openings": []}
+        lengths = [math.dist(a, b) for a, b in zip(room["outline"], room["outline"][1:] + room["outline"][:1])]
+        return {"outline": room["outline"], "radar": {**self.rooms.radar(), "heading": room["heading"]},
+                "items": [item for item in old["items"] if in_room(room["outline"], item["x"], item["y"])],
+                "openings": [o for o in old["openings"] if o["wall"] < len(lengths) and o["at"] + o["width"] / 2 <= lengths[o["wall"]]]}
+
     def _drill_finished(self):
         state = self.states[self.drill_gateway]
+        state.tracing = False
         self._notes(state, [(f"drill.{self.drill.kind}", self.drill.result())], wall_ms())
 
     def _apply_layout(self, before, layout, kind):

@@ -1,11 +1,13 @@
 """The exercises a person does in front of the radar, on the frames' own clock."""
+import math
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.drills import PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TRIES, VISIT_MS, WAVE_MS, PostureTrial, Walk, WaveTrial
+from s2i_hub import tracing
+from s2i_hub.drills import ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, PostureTrial, Trace, Walk, WaveTrial
 from s2i_hub.hub import Config, Hub
 
 FRAME_MS = 100
@@ -243,6 +245,102 @@ class HubDrills(unittest.IsolatedAsyncioTestCase):
         state.frame_times.clear()
         self.hub.review_drill(self.now())
         self.assertEqual(self.hub.snapshot()["drill"]["stopped"], "lost")
+
+
+def lap(path, corners, step=.1):
+    points = [*corners, corners[0]]
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        for i in range(round(math.dist((ax, ay), (bx, by)) / step)):
+            at = i * step / math.dist((ax, ay), (bx, by))
+            path.add(ax + (bx - ax) * at, ay + (by - ay) * at)
+    path.add(*corners[0])
+
+
+class TraceTests(unittest.TestCase):
+    RADAR = {"x": 0, "y": 0, "heading": 0}
+    CORNERS = ((-2, .5), (2, .5), (2, 3.5), (-2, 3.5))
+
+    def walked(self, corners=CORNERS, radar=RADAR):
+        path = tracing.Path()
+        lap(path, corners)
+        return tracing.room_from_walk(path, radar)
+
+    def test_a_lap_gives_the_room(self):
+        room = self.walked()
+        self.assertEqual((room["width"], room["depth"]), (4.7, 3.9))
+        self.assertEqual(room["heading"], 0)
+
+    def test_the_walls_are_a_step_outside_the_walk(self):
+        xs, ys = zip(*self.walked()["outline"])
+        self.assertEqual((min(xs), max(xs), max(ys)), (-2.35, 2.35, 3.85))
+
+    def test_the_radar_stays_in_the_room(self):
+        self.assertEqual(min(y for _, y in self.walked()["outline"]), 0)
+
+    def test_a_radar_set_at_an_angle_is_found(self):
+        turn = math.radians(-20)
+        tilted = [(x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn)) for x, y in self.CORNERS]
+        room = self.walked(tilted)
+        self.assertEqual(room["heading"], 20)
+        self.assertAlmostEqual(room["width"], 4.7, delta=.1)
+
+    def test_the_new_heading_is_added_to_the_old(self):
+        room = self.walked(radar={"x": 0, "y": 0, "heading": 170})
+        self.assertEqual(room["heading"], 170)
+
+    def test_a_radar_placed_elsewhere_moves_the_walls_with_it(self):
+        corners = [(x + 2.5, y + 1) for x, y in self.CORNERS]
+        xs, ys = zip(*self.walked(corners, {"x": 2.5, "y": 1, "heading": 0})["outline"])
+        self.assertEqual((min(xs), max(xs)), (.15, 4.85))
+
+    def test_a_stray_track_does_not_move_a_wall(self):
+        path = tracing.Path()
+        lap(path, self.CORNERS)
+        last = path.points[-1]
+        path.points.insert(40, (0, 9))
+        path.points[-1] = last
+        self.assertLess(tracing.room_from_walk(path, self.RADAR)["depth"], 4.5)
+
+    def test_a_walk_that_does_not_come_back_gives_nothing(self):
+        path = tracing.Path()
+        for i in range(120):
+            path.add(i * .25, 0)
+        self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
+
+    def test_back_near_the_start_after_part_of_the_way_gives_nothing(self):
+        path = tracing.Path()
+        lap(path, ((-2, .5), (2, .5), (2, 3.5)))
+        for i in range(30):
+            path.add(-2 + i * .1, 3.5)
+        self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
+
+    def test_a_short_walk_gives_nothing(self):
+        path = tracing.Path()
+        lap(path, ((0, 1), (1, 1), (1, 2), (0, 2)))
+        self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
+
+    def test_it_finishes_itself_when_the_lap_closes(self):
+        drill = Trace(self.RADAR, 0)
+        points = [*self.CORNERS, self.CORNERS[0]]
+        t_ms = 0
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            for i in range(40):
+                t_ms += 100
+                drill.frame([{"id": 1, "x_mm": round((ax + (bx - ax) * i / 40) * 1000), "y_mm": round((ay + (by - ay) * i / 40) * 1000)}], None, t_ms)
+        self.assertFalse(drill.running)
+        self.assertEqual(drill.snapshot()["room"]["depth"], 3.9)
+
+    def test_stopping_early_says_there_is_no_room(self):
+        drill = Trace(self.RADAR, 0)
+        drill.frame([{"id": 1, "x_mm": 0, "y_mm": 1000}], None, 100)
+        drill.stop(200, ASKED)
+        self.assertIsNone(drill.snapshot()["room"])
+        self.assertNotIn("width", drill.result())
+
+    def test_time_runs_out(self):
+        drill = Trace(self.RADAR, 0)
+        drill.tick(WALK_LIMIT_MS)
+        self.assertEqual(drill.stopped, TIME_UP)
 
 
 if __name__ == "__main__":

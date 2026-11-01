@@ -37,7 +37,7 @@ class WifiChoice(BaseModel):
 
 class DrillRequest(BaseModel):
     gateway: str
-    kind: Literal["walk", "wave", "posture"]
+    kind: Literal["walk", "wave", "posture", "trace"]
 
 
 class ReplayRequest(BaseModel):
@@ -418,6 +418,13 @@ def create_app(hub):
         if problem:
             raise HTTPException(409, problem)
         return {"accepted": True}
+
+    @app.post("/api/drills/trace/use")
+    async def use_trace():
+        shape = hub.traced_shape()
+        if shape is None:
+            raise HTTPException(409, "No walk has given a room")
+        return {"shape": hub.save_shape(RoomShape(**shape).model_dump())}
 
     @app.delete("/api/drills", status_code=202)
     async def end_drill():

@@ -3,9 +3,12 @@
 Walk: someone visits every area, and each is ticked once the radar has put them there.
 Wave: the Hub asks for waves at set times, so the answer is a score and not an impression.
 Postures: the Hub asks someone to stand, sit and lie down, and measures the height of each.
+Trace: someone walks along the walls and the Hub draws the room from it.
 Results keep every time, so a run doubles as labelled data for tuning the detectors."""
+import math
 from statistics import median
 
+from .tracing import Path, room_from_walk
 from .zones import contains
 
 VISIT_MS = 1000           # this long inside an area is a visit, not a track drifting through
@@ -65,6 +68,46 @@ class Walk:
         missed = [z["name"] for z in self.zones if z["id"] not in self.seen]
         return {"seen": len(self.seen), "areas": len(self.zones), "missed": missed, "breaks": max(0, len(self.tracks) - 1),
                 "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped}
+
+
+class Trace:
+    kind = "trace"
+
+    def __init__(self, radar, t_ms):
+        self.radar = radar
+        self.started_ms = self.last_ms = t_ms
+        self.path = Path()
+        self.room = None
+        self.stopped = None
+        self.running = True
+
+    def frame(self, targets, motion, t_ms):
+        self.last_ms = t_ms
+        spots = [(t["x_mm"] / 1000, t["y_mm"] / 1000) for t in targets]
+        if spots:
+            last = self.path.points[-1] if self.path.points else spots[0]
+            if self.path.add(*min(spots, key=lambda spot: math.dist(spot, last))) and room_from_walk(self.path, self.radar):
+                self.stop(t_ms, None)
+
+    def tick(self, t_ms):
+        if t_ms - self.started_ms >= WALK_LIMIT_MS:
+            self.stop(t_ms, TIME_UP)
+
+    def wave(self, t_ms):
+        pass
+
+    def stop(self, t_ms, reason):
+        self.last_ms = t_ms
+        self.stopped = reason
+        self.running = False
+        self.room = room_from_walk(self.path, self.radar)
+
+    def snapshot(self):
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "walked": round(self.path.walked_m), "room": self.room}
+
+    def result(self):
+        return {"walked_m": round(self.path.walked_m, 1), "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped,
+                **({"width": self.room["width"], "depth": self.room["depth"]} if self.room else {})}
 
 
 class WaveTrial:

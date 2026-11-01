@@ -121,6 +121,7 @@ const TIMELINE_TEXT = {
   'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
   'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
   'drill.posture': () => 'Stood, sat and lay down for the radar',
+  'drill.trace': (d) => (d.width ? `Walked the walls: about ${d.width} by ${d.depth} m` : 'Walked the walls, but not a whole lap'),
   'software.done': (d) => d.words,
   'routine.raised': (d) => ROUTINE_WORDS[d.what]?.(d) ?? 'Worth a look',
   'routine.bathroom_visit': () => 'Bathroom visit',
@@ -407,8 +408,15 @@ function postureWords(drill) {
   return {line: 'Postures measured', note: `Top of the body, from the radar: ${heights}.`, tone: 'good'};
 }
 
+function traceWords(drill) {
+  if (drill.running) return {line: 'Walk along your walls', note: `A step from the wall, all the way round. It finishes when you are back where you began. ${drill.walked} m so far.`, tone: 'wait'};
+  if (!drill.room) return {line: 'That was not a whole lap', note: 'Walk all the way round and finish where you began.', tone: 'warn'};
+  return {line: `About ${drill.room.width} by ${drill.room.depth} m`, note: 'A wall behind the radar or an alcove will need drawing in Room.', tone: 'good'};
+}
+
 function drillWords(drill) {
   if (drill.stopped === 'lost') return {line: 'The radar went quiet', note: 'Check it is working, then try again.', tone: 'bad'};
+  if (drill.kind === 'trace') return traceWords(drill);
   if (drill.stopped === 'time') return {...walkWords(drill), line: 'Out of time'};
   if (drill.kind === 'posture') return postureWords(drill);
   return drill.kind === 'walk' ? walkWords(drill) : waveWords(drill);
@@ -427,13 +435,20 @@ async function startDrill(kind) {
 
 const endDrill = () => fetch('/api/drills', {method: 'DELETE'});
 
+async function useTrace() {
+  await fetch('/api/drills/trace/use', {method: 'POST'});
+  await endDrill();
+  location.hash = 'room';
+}
+
 function drillActions(drill) {
   if (drill.running) return [{label: 'Stop', run: endDrill}];
+  if (drill.room) return [{label: 'Use this shape', primary: true, run: useTrace}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
   return [{label: 'Done', primary: true, run: endDrill}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}];
 }
 
 function renderDrill(drill) {
-  stage.setLongTrail(drill?.kind === 'walk');
+  stage.setLongTrail(drill?.kind === 'walk' || drill?.kind === 'trace');
   const act = drill?.running && (drill.phase === 'wave' || drill.kind === 'posture');
   $('headline').dataset.go = String(Boolean(drill?.running && drill.phase === 'wave'));
   const cue = drill?.running ? `${drill.phase}${drill.try}` : '';
@@ -1144,6 +1159,7 @@ $('check-run').addEventListener('click', runChecks);
 $('drill-walk').addEventListener('click', () => startDrill('walk'));
 $('drill-wave').addEventListener('click', () => startDrill('wave'));
 $('drill-posture').addEventListener('click', () => startDrill('posture'));
+$('drill-trace').addEventListener('click', () => startDrill('trace'));
 $('event-filter').addEventListener('change', renderEvents);
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());
