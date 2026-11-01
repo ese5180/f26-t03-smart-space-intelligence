@@ -15,6 +15,7 @@ MIN_WALKED_M = 8         # shorter than this has not been round a room
 CLOSED_M = 1.2           # ending this close to the start is a lap...
 WHOLE_LAP = .85          # ...if the walk was at least this much of the way round what it found
 MIN_SIDE_M = 1.5
+WHOLE_AREA = .6          # a lap encloses at least this much of the rectangle round it
 TURNS = range(-45, 46)   # degrees, and a turn of 90 is the same rectangle
 
 
@@ -64,19 +65,24 @@ def _fit(points):
     return best[1:]
 
 
+def _enclosed(points):
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))) / 2
+
+
 def room_from_walk(path, radar):
     """path is in room coordinates, as tracks are placed now. Returns the outline and the radar's new heading, or None
-    if this walk cannot give a room. The radar stays where it is in the room, so areas and furniture stay put too."""
+    if this walk cannot give a room. The radar stays where it is in the room, and what is drawn turns with it."""
     if not path.closed:
         return None  # a walk that is not a lap says where someone went, not where the walls are
     from_radar = [(x - radar["x"], y - radar["y"]) for x, y in path.points]
     turn, low_x, high_x, low_y, high_y = _fit(from_radar)
-    if path.walked_m < WHOLE_LAP * 2 * (high_x - low_x + high_y - low_y):
+    width, depth = high_x - low_x, high_y - low_y
+    if path.walked_m < WHOLE_LAP * 2 * (width + depth):
         return None  # back near the start, but only part of the way round
+    if width < MIN_SIDE_M or depth < MIN_SIDE_M or _enclosed(from_radar) < WHOLE_AREA * width * depth:
+        return None  # there and back, or round on the spot, encloses no room
     x0, x1 = min(low_x - WALL_GAP_M, 0) + radar["x"], max(high_x + WALL_GAP_M, 0) + radar["x"]
     y0, y1 = min(low_y - WALL_GAP_M, 0) + radar["y"], max(high_y + WALL_GAP_M, 0) + radar["y"]
-    if x1 - x0 < MIN_SIDE_M or y1 - y0 < MIN_SIDE_M:
-        return None
     x0, y0, x1, y1 = [round(value, 2) for value in (x0, y0, x1, y1)]
-    return {"outline": [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], "heading": (radar["heading"] + turn + 180) % 360 - 180,
+    return {"outline": [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], "heading": (radar["heading"] + turn + 180) % 360 - 180, "turn": turn,
             "width": round(x1 - x0, 1), "depth": round(y1 - y0, 1)}

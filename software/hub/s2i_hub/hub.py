@@ -108,10 +108,23 @@ class Hub:
     def wants_info(self, gateway_id):
         return self.states[gateway_id].wants_info()
 
+    def _agreed(self, kind):
+        """Whether someone has agreed to this kind of area being watched. Bathroom visits and sleep are theirs."""
+        routines = self.settings["routines"]
+        return {"bathroom": routines["bathroom_on"], "bed": routines["night_on"]}.get(kind, True)
+
+    def _kept(self, state, kind, detail):
+        if state.kind != "gateway":
+            return True
+        if kind.startswith("zone."):
+            return self._agreed(detail.get("kind"))
+        return kind != "posture.changed" or "lie" not in (detail["posture"], detail["was"]) or self._agreed("bed")
+
     def _notes(self, state, notes, now):
         for kind, detail in notes:
-            entry = self.timeline.add(state.id, kind, detail, now, persist=state.kind == "gateway")
-            self._publish({"type": "timeline", "entry": entry})
+            if self._kept(state, kind, detail):
+                entry = self.timeline.add(state.id, kind, detail, now, persist=state.kind == "gateway")
+                self._publish({"type": "timeline", "entry": entry})
             if state.kind == "gateway":
                 self.insights.event(kind, now, detail)
             if kind == "care.alert":
@@ -131,8 +144,8 @@ class Hub:
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else ''}Please check on {room}"
-        where = "They look to be on the floor and have" if detail.get("floor") else "They have"
-        message = f"Someone may need help in {room}. {where} not moved for about {minutes} min."
+        where = "They have looked to be on the floor" if detail.get("floor") else "They have not moved"
+        message = f"Someone may need help in {room}. {where} for about {minutes} min."
         self._deliver(state, title, message, urgent=not practice)
 
     def _send_routine(self, state, kind, detail):
@@ -146,7 +159,8 @@ class Hub:
                  "night": f"{room}: up for about {detail.get('minutes')} min and not back in bed. Worth a look.",
                  "morning": f"{room} has not been up yet this morning. Please say good morning.",
                  "dnd": f"{room} has had Do not disturb on for about {detail.get('hours')} hours. {seen} This does not replace your usual check.",
-                 "mismatch": f"{room} is marked rented but has looked empty for over a day. Worth a look." if detail.get("empty") else f"Someone seems to be in {room}, which is marked not rented. Worth a look.",
+                 "mismatch": f"{room} is marked rented but has looked empty for over a day. Knock first." if detail.get("empty") else f"Someone seems to be in {room}, which is marked not rented. Knock first.",
+                 "service": f"{room} has been marked as being cleaned for over two hours. Worth a look.",
                  "silent": f"{room} has not reported for about {detail.get('minutes')} min. It cannot tell you anything until it is back.",
                  "left": f"{room}: someone went to the door in the night and has not been seen since. Worth a look."}
         message = f"{room} looks empty and asked for cleaning. Please knock first." if kind == "routine.housekeeping" else words[detail["what"]]
@@ -401,9 +415,31 @@ class Hub:
             return None
         old = self.rooms.shape or {"items": [], "openings": []}
         lengths = [math.dist(a, b) for a, b in zip(room["outline"], room["outline"][1:] + room["outline"][:1])]
+        items = [{**item, **self._turned(item["x"], item["y"], room["turn"]), "turn": item["turn"] + room["turn"]} for item in old["items"]]
         return {"outline": room["outline"], "radar": {**self.rooms.radar(), "heading": room["heading"]},
-                "items": [item for item in old["items"] if in_room(room["outline"], item["x"], item["y"])],
+                "items": [item for item in items if in_room(room["outline"], item["x"], item["y"])],
                 "openings": [o for o in old["openings"] if o["wall"] < len(lengths) and o["at"] + o["width"] / 2 <= lengths[o["wall"]]]}
+
+    def _turned(self, x, y, degrees):
+        """Turning the radar's heading moves what is drawn round the radar, so it stays where the tracks will be."""
+        radar = self.rooms.radar()
+        across, along = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        away_x, away_y = x - radar["x"], y - radar["y"]
+        return {"x": round(away_x * across - away_y * along + radar["x"], 2), "y": round(away_x * along + away_y * across + radar["y"], 2)}
+
+    def traced_zones(self):
+        turn = self.drill.room["turn"]
+        moved = []
+        for zone in self.rooms.current()["zones"]:
+            centre = self._turned((zone["x0"] + zone["x1"]) / 2, (zone["y0"] + zone["y1"]) / 2, turn)
+            half_x, half_y = (zone["x1"] - zone["x0"]) / 2, (zone["y1"] - zone["y0"]) / 2
+            moved.append({**zone, "x0": round(centre["x"] - half_x, 2), "x1": round(centre["x"] + half_x, 2),
+                          "y0": round(centre["y"] - half_y, 2), "y1": round(centre["y"] + half_y, 2)})
+        return moved
+
+    def use_trace(self, shape, zones):
+        self.save_shape(shape)
+        self.save_layout(zones)
 
     def _drill_finished(self):
         state = self.states[self.drill_gateway]
@@ -485,7 +521,7 @@ class Hub:
 
     def _tally(self, state, now):
         for zone in state.zones.snapshot():
-            if zone["state"] == "occupied":
+            if zone["state"] == "occupied" and self._agreed(zone["kind"]):
                 self.insights.area(zone["name"], TICK_S, now)
         occupancy = state.occupancy(now)
         if occupancy["state"] == "vacant" and self.settings["guest"]["rented"]:

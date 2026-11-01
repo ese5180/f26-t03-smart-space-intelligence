@@ -92,6 +92,9 @@ class Bridge(unittest.IsolatedAsyncioTestCase):
         self.settings.update({"homeassistant": {"enabled": True, "host": "broker.test", **change}})
 
     def frame(self, *targets, advance_ms=100):
+        while advance_ms > 1000:  # a real radar keeps sending, and a long gap is the frames stopping
+            self.frame(*targets, advance_ms=1000)
+            advance_ms -= 1000
         self.seq += 1
         self.now += advance_ms
         self.state.packet({"kind": p.TARGETS, "gateway_boot_id": 1, "gateway_seq": self.seq, "gateway_uptime_ms": self.seq, "source": "live_radar",

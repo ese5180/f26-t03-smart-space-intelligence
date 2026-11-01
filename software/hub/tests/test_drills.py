@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -247,6 +248,15 @@ class HubDrills(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hub.snapshot()["drill"]["stopped"], "lost")
 
 
+class TurningTheRoomTests(unittest.TestCase):
+    def test_areas_and_furniture_turn_with_the_radar(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = Hub(Config(data_dir=Path(folder)))
+            hub.save_layout([{"id": "bed", "name": "Bed", "kind": "bed", "x0": 1, "y0": 3, "x1": 2, "y1": 5}])
+            hub.drill = SimpleNamespace(kind="trace", room={"turn": 90, "heading": 90, "outline": [(-6, -6), (6, -6), (6, 6), (-6, 6)]})
+            self.assertEqual(hub.traced_zones(), [{"id": "bed", "name": "Bed", "kind": "bed", "x0": -4.5, "x1": -3.5, "y0": .5, "y1": 2.5}])
+
+
 class PlacesTests(unittest.TestCase):
     def stay(self, drill, x, y, seconds=3.5, start_ms=0):
         for i in range(int(seconds * 1000 / FRAME_MS)):
@@ -370,6 +380,20 @@ class TraceTests(unittest.TestCase):
         lap(path, ((-2, .5), (2, .5), (2, 3.5)))
         for i in range(30):
             path.add(-2 + i * .1, 3.5)
+        self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
+
+    def test_there_and_back_along_a_wall_gives_nothing(self):
+        path = tracing.Path()
+        for i in range(60):
+            path.add(-3 + i * .1, 1)
+        for i in range(60):
+            path.add(3 - i * .1, 1.05)
+        self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
+
+    def test_round_and_round_on_the_spot_gives_nothing(self):
+        path = tracing.Path()
+        for i in range(400):
+            path.add(1 + .5 * math.cos(i / 5), 2 + .5 * math.sin(i / 5))
         self.assertIsNone(tracing.room_from_walk(path, self.RADAR))
 
     def test_a_short_walk_gives_nothing(self):

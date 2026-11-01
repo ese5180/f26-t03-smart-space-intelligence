@@ -142,7 +142,10 @@ class Insights:
     def week(self, day=None):
         """The seven days up to this one, hour by hour, to see a person's own pattern. Nothing is compared or alerted on:
         routine monitoring is not shown to help anyone, and a week is too little to say what is usual."""
-        end = datetime.strptime(day, "%Y-%m-%d") if day else datetime.now()
+        try:
+            end = datetime.strptime(day, "%Y-%m-%d") if day else datetime.now()
+        except ValueError:
+            end = datetime.now()  # the shape of a date, like 02-31, but no such day
         days = [(end - timedelta(days=back)).strftime("%Y-%m-%d") for back in range(6, -1, -1)]
         loaded = [self.today if self.today and self.today["day"] == d else self._load(d) for d in days]
         return [{"day": data["day"], "hours": [round(h) for h in data["hours"]], "watched": data["frames"] > 0} for data in loaded]

@@ -53,7 +53,7 @@ class ZoneEngine:
             return []
         self.state[zone["id"]] = state
         self.since[zone["id"]] = t_ms
-        return [("zone.state", {"zone": zone["id"], "name": zone["name"], "state": state, "was": was})]
+        return [("zone.state", {"zone": zone["id"], "name": zone["name"], "kind": zone["kind"], "state": state, "was": was})]
 
     def _presence(self, zone, target, t_ms):
         key = (zone["id"], target["id"])

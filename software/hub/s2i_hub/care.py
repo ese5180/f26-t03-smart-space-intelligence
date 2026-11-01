@@ -45,6 +45,7 @@ class Watch:
         self.abrupt = False
         self.floor = False
         self.dropped = False
+        self.adopted = False     # taken over by a new track, which says nothing about how this person is
         self.up_ms = None
         self.moved_ms = None
         self.waved_off = False
@@ -138,20 +139,20 @@ class CareWatch:
             notes.append(("care.alert", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
         return notes
 
-    def _upright(self, track, watch, t_ms):
+    def _upright(self, track, watch, t_ms, reason="upright"):
         """Sitting or standing, however still, is nobody's emergency."""
         if watch.stage != OK:
             watch.up_ms = watch.up_ms or t_ms
             if t_ms - watch.up_ms < UP_MS:
                 return []
-        notes = [("care.cleared", {**self._detail(track, watch), "reason": "upright"})] if watch.stage != OK else []
+        notes = [("care.cleared", {**self._detail(track, watch), "reason": reason})] if watch.stage != OK else []
         self.watches[track] = Watch(watch.x, watch.y, t_ms)
         return notes
 
     @staticmethod
     def _up_nearby(watch, targets, posture, heard):
         """One body can hold two tracks, and the low one is the one that ends. Whoever is up beside a lost track is either
-        that person on their feet or someone there with them."""
+        that person on their feet or someone there with them, and the Hub cannot tell which, so it says only that."""
         return any(posture(target["id"]) in OFF_THE_FLOOR and heard(target["id"])
                    and math.hypot(target.get("x_mm", 0) / 1000 - watch.x, target.get("y_mm", 0) / 1000 - watch.y) <= SAME_PLACE_M
                    for target in targets)
@@ -162,6 +163,7 @@ class CareWatch:
             if watch.lost and math.hypot(x - watch.x, y - watch.y) <= SAME_PLACE_M:
                 del self.watches[old]
                 watch.lost = False
+                watch.adopted = True
                 self.watches[track] = watch
                 return
 
@@ -186,7 +188,7 @@ class CareWatch:
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
             watch.seen_ms = t_ms
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
-                if watch.stage == OK or posture(track) != FLOOR:
+                if watch.stage == OK or (posture(track) != FLOOR and not (watch.floor and watch.adopted)):
                     notes += self._moved(track, watch, x, y, t_ms)
                     continue
                 watch.x, watch.y = x, y
@@ -214,7 +216,7 @@ class CareWatch:
                 if t_ms - watch.seen_ms > RETURN_MS:
                     del self.watches[track]
                 continue
-            if not watch.lost and (leaving(watch.x, watch.y) or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
+            if not watch.lost and ((leaving(watch.x, watch.y) and not watch.floor) or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
                 # Walked out, or a passing track that was never of concern.
                 del self.watches[track]
                 if watch.stage != OK:
@@ -222,7 +224,7 @@ class CareWatch:
                 continue
             watch.lost = True
             if watch.stage != OK and self._up_nearby(watch, targets, posture, heard):
-                notes += self._upright(track, watch, t_ms)
+                notes += self._upright(track, watch, t_ms, "someone_there")
                 continue
             watch.up_ms = None
             notes += self._escalate(track, watch, t_ms)

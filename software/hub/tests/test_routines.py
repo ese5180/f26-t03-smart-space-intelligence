@@ -334,10 +334,12 @@ class Guest(unittest.TestCase):
         return merged(DEFAULTS, {"guest": {"make_up_room": True, **guest}, "routines": {"housekeeping_on": True, "housekeeping_s": 300}})
 
     def test_housekeeping_in_the_room_is_not_the_guest_coming_back(self):
-        values = self.values(in_service=True)
+        values = self.values()
         routines = Routines(values)
-        self.assertEqual(kinds(run(routines, 30, occupancy=SEEN))[:1], ["routine.service"])
-        self.assertNotIn("routine.back", kinds(run(routines, 30, start_min=31, occupancy=SEEN)))
+        run(routines, 40, occupancy=empty(0))
+        values["guest"]["in_service"] = True
+        self.assertEqual(kinds(run(routines, 30, start_min=41, occupancy=SEEN))[:1], ["routine.service"])
+        self.assertNotIn("routine.back", kinds(run(routines, 30, start_min=72, occupancy=SEEN)))
 
     def test_someone_already_cleaning_does_not_get_told_it_is_ready(self):
         routines = Routines(self.values(in_service=True))
@@ -365,6 +367,23 @@ class Guest(unittest.TestCase):
         notes = run(routines, 1500, occupancy=empty(0), step_min=10)
         raised = [detail for kind, detail in notes if kind == "routine.raised"]
         self.assertEqual([(d["what"], d["empty"]) for d in raised], [("mismatch", True)])
+
+    def test_a_hub_restarted_with_housekeeping_in_says_nothing_new(self):
+        self.assertNotIn("routine.service", kinds(run(Routines(self.values(in_service=True)), 5)))
+
+    def test_housekeeping_left_on_for_hours_is_mentioned(self):
+        routines = Routines(self.values(in_service=True))
+        notes = run(routines, 130, step_min=5)
+        self.assertEqual([detail["what"] for kind, detail in notes if kind == "routine.raised"], ["service"])
+
+    def test_someone_passing_through_a_room_marked_not_rented_is_not(self):
+        routines = Routines(self.values(rented=False))
+        notes = run(routines, 12, occupancy=lambda t_ms: {"state": "occupied", "since_ms": 0})
+        self.assertNotIn("routine.raised", kinds(notes))
+
+    def test_someone_last_seen_resting_is_not_someone_in_a_room_they_should_not_be(self):
+        routines = Routines(self.values(rented=False))
+        self.assertNotIn("routine.raised", kinds(run(routines, 30, occupancy=lambda t_ms: {"state": "occupied", "since_ms": t_ms, "resting": True})))
 
     def test_it_clears_when_they_match_again(self):
         values = self.values(rented=False)
@@ -435,6 +454,19 @@ class LeftAtNight(unittest.TestCase):
         routines = self.routines()
         routines.note(*left("door", lost=True), 0, DAY)
         self.assertNotIn("routine.raised", kinds(run(routines, 5, minute=DAY, occupancy=SEEN(-MIN_MS))))
+
+    def test_switching_it_off_ends_it(self):
+        values = settings(left_on=True, left_s=180)
+        routines = Routines(values)
+        routines.note(*left("door", lost=True), 0, NIGHT)
+        values["routines"]["left_on"] = False
+        self.assertNotIn("routine.raised", kinds(run(routines, 5, minute=NIGHT, occupancy=SEEN(-MIN_MS))))
+
+    def test_the_radar_going_down_ends_it(self):
+        routines = self.routines()
+        routines.note(*left("door", lost=True), 0, NIGHT)
+        routines.note("zone.state", {"state": "unknown"}, 1000, NIGHT)
+        self.assertNotIn("routine.raised", kinds(run(routines, 5, minute=NIGHT, occupancy=UNSURE)))
 
     def test_being_seen_again_ends_it(self):
         routines = self.routines()

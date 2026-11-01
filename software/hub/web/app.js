@@ -30,12 +30,13 @@ const ROUTINE_WORDS = {
   night: (d) => `Up for ${d.minutes} min at night`,
   morning: () => 'Has not been up yet. Please say good morning',
   dnd: (d) => `Do not disturb on for ${d.hours} hours`,
-  mismatch: (d) => (d.empty ? 'Marked rented, but has looked empty for over a day' : 'Someone seems to be in, but it is marked not rented'),
+  mismatch: (d) => (d.empty ? 'Marked rented, but has looked empty for over a day. Knock first' : 'Someone seems to be in, but it is marked not rented. Knock first'),
+  service: () => 'Marked as being cleaned for over two hours',
   silent: (d) => `Not reporting for ${d.minutes} min. It can't tell you anything right now`,
   left: () => 'Went to the door in the night and has not been seen since',
 };
 const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', morning: 'Up and about', dnd: 'Do not disturb is off',
-  mismatch: 'Rented and occupied match again', silent: 'Reporting again', left: 'Seen in the room again'};
+  mismatch: 'Rented and occupied match again', service: 'Housekeeping finished', silent: 'Reporting again', left: 'Seen in the room again'};
 
 function nightWords(night) {
   const trips = {0: 'not up', 1: 'up once', 2: 'up twice'}[night.up] ?? `up ${night.up} times`;
@@ -110,7 +111,7 @@ const TIMELINE_TEXT = {
   'gesture.wave': (d) => `Wave seen${d.name ? ` in ${d.name}` : ''}`,
   'care.check': () => 'Someone has not moved for a while. Asking if they are OK',
   'care.alert': () => 'Someone may need help. Staff told',
-  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off'}[d.reason] ?? 'No longer a concern'),
+  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off'}[d.reason] ?? 'No longer a concern'),
   'posture.changed': (d) => ({stand: 'Someone stood up', sit: 'Someone sat down', floor: 'Someone is on the floor', lie: 'Someone lay down'}[d.posture]),
   'care.waved': () => 'They may be waving for attention. The concern stays until someone has looked',
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
@@ -347,11 +348,11 @@ function sentence(g) {
     : {note: g.kind === 'replay' ? 'Played from a recording' : healthy ? 'Everything is working' : 'Connecting', tone: 'good'};
   if (count === 0) {
     if (g.zones.some((z) => z.state === 'unknown')) return {line: 'Checking the room', note: 'This takes about 10 seconds.', tone: 'wait'};
-    const quiet = g.occupancy?.state === 'occupied' ? 'Nobody in view right now' : 'The room looks empty';
+    const quiet = g.occupancy?.state === 'vacant' ? 'The room looks empty' : 'Nobody in view right now';
     if (stage.frame.beyond) return {line: quiet, note: 'The radar sees something past your walls. If someone is there, the room shape needs a look.', tone: 'wait'};
     if (alert || g.kind === 'replay') return {line: quiet, ...health};
-    if (g.occupancy?.resting) return {line: quiet, ...health, note: 'Someone was last seen resting and has not been seen leaving.'};
-    if (g.occupancy?.state === 'occupied') return {line: quiet, ...health, note: 'Someone was here a moment ago. They may be keeping still or out of sight.'};
+    if (g.occupancy?.resting) return {line: quiet, ...health, note: 'Someone has not been seen leaving. They may be keeping still.'};
+    if (g.occupancy?.state === 'occupied') return {line: quiet, ...health, note: 'Someone was here in the last few minutes. They may be keeping still or out of sight.'};
     return {line: quiet, ...health, note: 'Everything is working. Walk in and a figure will follow you.'};
   }
   if (count === 1) {
@@ -447,23 +448,21 @@ async function startDrill(kind) {
 
 const endDrill = () => fetch('/api/drills', {method: 'DELETE'});
 
-async function useTrace() {
-  await fetch('/api/drills/trace/use', {method: 'POST'});
+async function useResult(url, page) {
+  const response = await fetch(url, {method: 'POST'});
+  if (!response.ok) {
+    toast((await response.json().catch(() => null))?.detail ?? 'That could not be used.');
+    return;
+  }
   await endDrill();
-  location.hash = 'room';
-}
-
-async function usePlaces() {
-  await fetch('/api/drills/places/use', {method: 'POST'});
-  await endDrill();
-  location.hash = 'areas';
+  location.hash = page;
 }
 
 function drillActions(drill) {
   if (drill.running && drill.kind === 'places') return [{label: 'Skip this one', run: () => fetch('/api/drills/places/skip', {method: 'POST'})}, {label: 'Stop', run: endDrill}];
   if (drill.running) return [{label: 'Stop', run: endDrill}];
-  if (drill.kind === 'places' && drill.found.length) return [{label: 'Use these areas', primary: true, run: usePlaces}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
-  if (drill.room) return [{label: 'Use this shape', primary: true, run: useTrace}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
+  if (drill.kind === 'places' && drill.found.length) return [{label: 'Use these areas', primary: true, run: () => useResult('/api/drills/places/use', 'areas')}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
+  if (drill.room) return [{label: 'Use this shape', primary: true, run: () => useResult('/api/drills/trace/use', 'room')}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
   return [{label: 'Done', primary: true, run: endDrill}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}];
 }
 
@@ -664,7 +663,7 @@ function renderRoomStatus(g) {
   if (guest.do_not_disturb) advice = 'Guest asked not to be disturbed.';
   else if (g?.care) advice = 'Go and look now.';
   else if (guest.in_service) advice = 'Housekeeping is in the room.';
-  else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Looks empty and asked for cleaning. Knock first.' : g?.routines?.away ? 'Looks empty. Saving energy. Knock first.' : 'Looks empty. Knock first.';
+  else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Looks empty and asked for cleaning. Knock first.' : 'Looks empty. Knock first.';
   else if (guest.make_up_room && occupancy.state === 'occupied') advice = 'Asked for cleaning. Waiting for the guest to go out.';
   const timer = hub?.demo_timer && g?.kind !== 'simulator' ? ' (demo timer)' : '';
   $('room-status-line').replaceChildren(document.createTextNode(`${OCCUPANCY_WORDS[occupancy.state]}${timer}`), Object.assign(document.createElement('span'), {textContent: advice}));

@@ -158,7 +158,9 @@ export class Activity {
     const {outline, zones} = this.getRoom();
     drawHeat($('heat'), report, outline, zones);
     drawHours($('hours'), report.hours);
-    drawWeek($('week'), report.week);
+    const week = report.week ?? [];
+    $('week-title').hidden = $('week').hidden = !week.length;
+    if (week.length) drawWeek($('week'), week);
     const areas = Object.entries(report.areas).sort((a, b) => b[1] - a[1]);
     $('area-times').replaceChildren(...(areas.length ? areas.map(([name, seconds]) => {
       const row = element('li');

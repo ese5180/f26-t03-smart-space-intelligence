@@ -245,11 +245,46 @@ class RestingTests(unittest.TestCase):
         end = self.frames(state, False, 11 * 60, self.frames(state, True, 5))
         self.assertEqual(state.occupancy(end - 100)["state"], "vacant")
 
-    def test_being_seen_again_ends_it(self):
+    def test_getting_up_ends_it(self):
         state = self.state(self.BED)
         end = self.frames(state, False, 60, self.frames(state, True, 5))
         self.assertIsNotNone(state.rested_ms)
-        self.frames(state, True, 1, end)
+        self.frames(state, True, 6, end)
+        self.assertIsNone(state.rested_ms)
+
+    def test_a_blip_in_bed_does_not(self):
+        state = self.state(self.BED)
+        end = self.frames(state, False, 60, self.frames(state, True, 5))
+        self.frames(state, True, .5, end)
+        self.assertIsNotNone(state.rested_ms)
+
+    def test_someone_else_coming_and_going_does_not(self):
+        bed = {**self.BED, "x0": 3, "x1": 4}
+        state = self.state(bed)
+        self.seq = 0
+        for i in range(10):
+            state.packet({**targets(seq=i, frame=i), "targets": [{"id": 1, "x_mm": 3500, "y_mm": 2000}]}, i * 500)
+        end = self.frames(state, False, 60, 5000)
+        self.frames(state, True, 30, end)
+        self.assertIsNotNone(state.rested_ms)
+
+    def test_frames_stopping_with_someone_in_bed_counts_as_them_resting(self):
+        state = self.state(self.BED)
+        end = self.frames(state, True, 5)
+        state.tick(end + 30_000)
+        self.assertIsNotNone(state.rested_ms)
+
+    def test_after_being_blind_it_is_not_sure(self):
+        state = self.state(self.BED)
+        end = self.frames(state, False, 10, self.frames(state, True, 5))
+        state.tick(end + 30_000)
+        end = self.frames(state, False, 5, end + 60_000)
+        self.assertEqual(state.occupancy(end - 100)["state"], "unknown")
+
+    def test_new_areas_start_over(self):
+        state = self.state(self.BED)
+        self.frames(state, False, 10, self.frames(state, True, 5))
+        state.new_layout([], 20_000)
         self.assertIsNone(state.rested_ms)
 
     def test_it_does_not_last_for_ever(self):
@@ -262,6 +297,25 @@ class RestingTests(unittest.TestCase):
         state = self.state(self.BED)
         end = self.frames(state, False, 10, self.frames(state, True, 5))
         self.assertEqual(state.occupancy(end + 60_000)["state"], "unknown")
+
+
+class NotReportingTests(unittest.TestCase):
+    def test_a_room_whose_frames_stop_is_mentioned(self):
+        state = GatewayState("g", "gateway")
+        state.connection(True, 0)
+        for i in range(5):
+            state.packet(targets(seq=i, frame=i), i * 500)
+        notes = []
+        for minute in range(10):
+            notes += state.tick(10_000 + minute * 60_000)
+        self.assertIn("silent", [detail["what"] for kind, detail in notes if kind == "routine.raised"])
+
+    def test_a_hub_that_never_saw_a_frame_says_nothing(self):
+        state = GatewayState("g", "gateway")
+        notes = []
+        for minute in range(10):
+            notes += state.tick(minute * 60_000)
+        self.assertNotIn("routine.raised", kinds(notes))
 
 
 class DemoTimerTests(unittest.TestCase):
@@ -303,8 +357,8 @@ class SleepIsPrivate(unittest.TestCase):
     def test_it_is_with_their_agreement(self):
         self.assertTrue(self.still([self.BED], merged(DEFAULTS, {"routines": {"night_on": True}})).barely_moving(1_999_000))
 
-    def test_keeping_still_anywhere_else_is_counted(self):
-        self.assertTrue(self.still([]).barely_moving(1_999_000))
+    def test_nor_is_keeping_still_anywhere_else(self):
+        self.assertFalse(self.still([]).barely_moving(1_999_000))
 
 
 class WallTests(unittest.TestCase):
@@ -327,6 +381,14 @@ class WallTests(unittest.TestCase):
     def test_someone_standing_at_a_wall_counts(self):
         frame = self.frame(GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE), 2200, 2000)
         self.assertEqual(len(frame["targets"]), 1)
+
+    def test_something_past_the_walls_keeps_a_room_from_looking_empty(self):
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        state.connection(True, 0)
+        for i in range(700):
+            frame = targets(seq=i, frame=i)
+            state.packet({**frame, "targets": [{"id": 1, "x_mm": 0, "y_mm": 5500}]}, i * 1000)
+        self.assertEqual(state.occupancy(699_100)["state"], "unknown")
 
     def test_the_sample_room_filters_nothing(self):
         frame = self.frame(GatewayState("g", "gateway", radar=self.RADAR), 0, 9000)

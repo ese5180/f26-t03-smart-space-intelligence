@@ -28,6 +28,8 @@ REST_KINDS = ("bed", "seat")
 TOO_LOW_TO_REST_M = .55  # a bed reads about 0.74 m, so this low in a bed area is someone on the floor beside it
 BARELY_MOVING_MS = 30 * 60_000  # someone staying this close to one spot this long
 RESTING_MS = 12 * 3_600_000   # how long someone last seen in a bed or chair is taken to still be there
+ROSE_MS = 5000           # a track that began there has to last this long to say they got up
+REST_MARGIN_M = .8       # how far from a bed or chair such a track can begin
 SHOWN_VACANT_MS = 30_000 # the same in practice and on the demo timer, for people watching and waiting
 VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a still guest can lose their track
 PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
@@ -78,6 +80,10 @@ class GatewayState:
         self.tracing = False      # someone is walking the walls, which may not be where they were drawn
         self.anchor = None        # (x, y, t_ms) where someone has been staying
         self.rested_ms = None     # when a track ended in a bed or chair
+        self.rest_zone = None     # and which
+        self.rest_tracks = {}     # track id: when a track began there
+        self.framed = False       # frames have come at some time, so their stopping means something
+        self.beyond_ms = None     # when something was last seen past the walls
         self.kind = kind          # gateway, simulator or replay
         self.address = address
         self.connected = False
@@ -121,7 +127,36 @@ class GatewayState:
 
     def _unobserved(self, now_ms):
         self.watching_since_ms = None
+        self.anchor = None
+        resting = next((z for z in self.zones.zones for zone, _ in self.zones.present if z["id"] == zone and z["kind"] in REST_KINDS), None)
+        if resting:
+            self._rested_in(resting, now_ms)
         return self.zones.no_data(now_ms) + self.care.no_data()
+
+    def _rested_in(self, zone, now_ms):
+        self.rested_ms = now_ms
+        self.rest_zone = zone
+
+    def forget_rest(self):
+        self.rested_ms = self.rest_zone = None
+        self.rest_tracks = {}
+
+    def _got_up(self, targets, now_ms):
+        """Only a track that began where someone was resting says they got up. A blip does not last, and somebody else
+        coming and going says nothing about them."""
+        if self.rested_ms is None:
+            return
+        known, self.rest_tracks = self.rest_tracks, {}
+        for target in targets:
+            began = known.get(target["id"])
+            if began is None and contains(self.rest_zone, target["x_mm"] / 1000, target["y_mm"] / 1000, REST_MARGIN_M):
+                began = now_ms
+            if began is None:
+                continue
+            self.rest_tracks[target["id"]] = began
+            if now_ms - began >= ROSE_MS:
+                self.forget_rest()
+                return
 
     def reporting(self, now_ms):
         """Are frames arriving? Without them nothing can be said about the room, not even that it is empty."""
@@ -134,18 +169,20 @@ class GatewayState:
         if not self.reporting(now_ms):
             return {"state": "unknown", "since_ms": None}
         if self.rested_ms is not None and now_ms - self.rested_ms < RESTING_MS:
+            if self.rested_ms < self.watching_since_ms:
+                return {"state": "unknown", "since_ms": None}  # blind since then, so they may have gone
             return {"state": "occupied", "since_ms": self.someone_ms, "resting": True}
         vacant_ms = SHOWN_VACANT_MS if self.kind == "simulator" or self.settings["demo_timer"] else VACANT_MS
         if self.someone_ms is not None and now_ms - self.someone_ms < vacant_ms:
             return {"state": "occupied", "since_ms": self.someone_ms}
-        quiet_from = max(self.someone_ms or 0, self.watching_since_ms)
+        quiet_from = max(self.someone_ms or 0, self.watching_since_ms, self.beyond_ms or 0)
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
     def _anchor(self, targets, now_ms):
         if not targets:
             return
-        if self._in_bed(targets[0]["id"]) and not self.settings["routines"]["night_on"]:
-            self.anchor = None  # how long someone lay still is sleep, which is not counted unless they have agreed
+        if not self.settings["routines"]["night_on"]:
+            self.anchor = None  # how long someone kept still is mostly sleep, not counted unless they have agreed
             return
         x, y = targets[0]["x_mm"] / 1000, targets[0]["y_mm"] / 1000
         if self.anchor is None or math.hypot(x - self.anchor[0], y - self.anchor[1]) > STILL_M:
@@ -162,6 +199,7 @@ class GatewayState:
         self.info_silent = False
 
     def new_layout(self, zones, now_ms):
+        self.forget_rest()
         """Areas start over, so what the rules were following in the old ones ends with them."""
         notes = self.zones.no_data(now_ms)
         self.zones.set_zones(zones)
@@ -295,12 +333,16 @@ class GatewayState:
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
         self.watching_since_ms = self.watching_since_ms or now_ms
+        self.framed = True
+        if len(inside) < len(p["targets"]):
+            self.beyond_ms = now_ms
         if targets:
             self.someone_ms = now_ms
-            self.rested_ms = None
+        self._got_up(targets, now_ms)
         notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
-        if any(kind == "zone.left" and detail.get("lost") and detail["kind"] in REST_KINDS for kind, detail in notes):
-            self.rested_ms = now_ms
+        for kind, detail in notes:
+            if kind == "zone.left" and detail.get("lost") and detail["kind"] in REST_KINDS:
+                self._rested_in(next(z for z in self.zones.zones if z["id"] == detail["zone"]), now_ms)
         self._anchor(targets, now_ms)
         if self.settings["care"]["enabled"]:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
@@ -411,7 +453,7 @@ class GatewayState:
             self.radar.stale = True
             notes.append(("radar.stale", {}))
         notes += self._review(now_ms) + self.services.tick(now_ms)
-        reporting = self.watching_since_ms is None or self._frame_is_fresh(now_ms)
+        reporting = not self.framed or self._frame_is_fresh(now_ms)
         return self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
 
     def fps(self, now_ms):

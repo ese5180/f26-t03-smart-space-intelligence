@@ -13,6 +13,7 @@ from s2i_hub import protocol as p
 from s2i_hub.api import create_app
 from s2i_hub.hub import Config, Hub
 from s2i_hub.sources.fake_gateway import FakeGateway
+from s2i_hub.state import GatewayState
 
 
 async def wait_for(condition, timeout=8):
@@ -220,6 +221,36 @@ class ApiTests(unittest.TestCase):
 
     def test_foreign_host_is_refused(self):
         self.assertEqual(self.client.get("/api/state", headers={"Host": "evil.example"}).status_code, 400)
+
+
+class PrivateAreas(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.hub = Hub(Config(data_dir=Path(self.folder.name)))
+        self.state = GatewayState("g", "gateway")
+
+    def kept(self, note, **detail):
+        return self.hub._kept(self.state, note, detail)
+
+    def test_a_bathroom_stays_out_of_the_records_until_someone_agrees(self):
+        self.assertFalse(self.kept("zone.entered", kind="bathroom"))
+        self.hub.update_settings({"routines": {"bathroom_on": True}})
+        self.assertTrue(self.kept("zone.entered", kind="bathroom"))
+
+    def test_so_does_a_bed(self):
+        self.assertFalse(self.kept("zone.left", kind="bed"))
+        self.assertFalse(self.kept("posture.changed", posture="lie", was="sit"))
+        self.hub.update_settings({"routines": {"night_on": True}})
+        self.assertTrue(self.kept("zone.left", kind="bed"))
+        self.assertTrue(self.kept("posture.changed", posture="lie", was="sit"))
+
+    def test_other_areas_are_kept(self):
+        self.assertTrue(self.kept("zone.entered", kind="path"))
+        self.assertTrue(self.kept("posture.changed", posture="sit", was="stand"))
+
+    def test_practice_shows_everything(self):
+        self.assertTrue(self.hub._kept(GatewayState("s", "simulator"), "zone.entered", {"kind": "bathroom"}))
 
 
 if __name__ == "__main__":

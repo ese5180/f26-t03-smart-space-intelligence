@@ -352,7 +352,8 @@ def create_app(hub):
 
     @app.get("/api/insights")
     async def insights(day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
-        return {**hub.insights.report(day), "days": hub.insights.days(), "week": hub.insights.week(day)}
+        agreed = any(hub.settings["routines"][key] for key in ("bathroom_on", "night_on", "morning_on"))
+        return {**hub.insights.report(day), "days": hub.insights.days(), "week": hub.insights.week(day) if agreed else []}
 
     @app.get("/api/settings")
     async def get_settings():
@@ -459,7 +460,13 @@ def create_app(hub):
         shape = hub.traced_shape()
         if shape is None:
             raise HTTPException(409, "No walk has given a room")
-        return {"shape": hub.save_shape(RoomShape(**shape).model_dump())}
+        try:
+            checked = RoomShape(**shape).model_dump()
+            zones = [Zone(**zone).model_dump() for zone in hub.traced_zones()]
+        except ValueError:
+            raise HTTPException(409, "That room does not fit. Draw it in Room instead") from None
+        hub.use_trace(checked, zones)
+        return {"shape": checked}
 
     @app.post("/api/drills/places/skip", status_code=202)
     async def skip_place():
@@ -471,8 +478,12 @@ def create_app(hub):
         zones = hub.marked_zones()
         if zones is None:
             raise HTTPException(409, "No places have been marked")
-        hub.save_layout([Zone(**zone).model_dump() for zone in zones])
-        return {"zones": zones}
+        try:
+            checked = [Zone(**zone).model_dump() for zone in zones]
+        except ValueError:
+            raise HTTPException(409, "Those areas do not fit. Draw them in Areas instead") from None
+        hub.save_layout(checked)
+        return {"zones": checked}
 
     @app.delete("/api/drills", status_code=202)
     async def end_drill():
