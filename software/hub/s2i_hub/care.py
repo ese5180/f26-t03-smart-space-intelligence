@@ -12,6 +12,10 @@ vanishes away from the door is worrying, not the end of the concern: its timer k
 seen. On its own that only earns a question, because 5.7 hours of real recordings with no fall in them show that tracks
 also vanish from people sitting at a desk.
 
+Being on the floor gets the short waits only if the points were seen going down. Without that it might be a slow fall,
+which is the kind older people have, or someone looking under the bed, so it waits twice as long. Getting up is what ends
+a concern about the floor: moving about down there says nothing, and a height nobody has heard about lately neither.
+
 The waits come from those recordings: asking at 15 minutes and telling staff at 30 gave 0.17 false alerts an hour with
 no bed or chair marked, against 4.4 at 2 and 5 minutes. A bed or chair area removes most of what remains."""
 import math
@@ -25,6 +29,8 @@ HARD_STOP_MS = 1500      # ...within this long is an abrupt stop
 HAND_ON_FLOOR_M_S = 1.2  # a burst of fast points at a quick stop makes it more likely a fall
 QUICK_M_S = 1.0          # that burst counts only from at least this speed; walking makes bursts of its own
 CLEAR_MS = 1500          # moving again this long ends a concern
+UP_MS = 3000             # sitting or standing this long ends one
+SLOW_FALL = 2            # how much longer the waits are on the floor with no fall seen
 SAME_PLACE_M = 1.0       # a new track this close to a lost one is the same person
 
 OK, CHECK, ALERT = "ok", "check", "alert"
@@ -37,6 +43,8 @@ class Watch:
         self.stage = OK
         self.abrupt = False
         self.floor = False
+        self.dropped = False
+        self.up_ms = None
         self.moved_ms = None
         self.waved_off = False
         self.wave_noted = False
@@ -98,13 +106,17 @@ class CareWatch:
         return {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2)}
 
     def _limits(self, watch):
-        return (self.abrupt_check_ms, self.abrupt_alert_ms) if watch.abrupt or watch.floor else (self.check_ms, self.alert_ms)
+        if watch.abrupt or (watch.floor and watch.dropped):
+            return self.abrupt_check_ms, self.abrupt_alert_ms
+        if watch.floor:
+            return self.abrupt_check_ms * SLOW_FALL, self.abrupt_alert_ms * SLOW_FALL
+        return self.check_ms, self.alert_ms
 
     def _moved(self, track, watch, x, y, t_ms):
         """Returns notes once the track has really moved on; a single jump of the estimate does not count."""
         if watch.stage == OK:
             watch.x, watch.y, watch.still_ms = x, y, t_ms
-            watch.abrupt = watch.floor = watch.waved_off = False
+            watch.abrupt = watch.floor = watch.dropped = watch.waved_off = False
             return []
         watch.moved_ms = watch.moved_ms or t_ms
         if t_ms - watch.moved_ms < CLEAR_MS:
@@ -127,9 +139,21 @@ class CareWatch:
 
     def _upright(self, track, watch, t_ms):
         """Sitting or standing, however still, is nobody's emergency."""
+        if watch.stage != OK:
+            watch.up_ms = watch.up_ms or t_ms
+            if t_ms - watch.up_ms < UP_MS:
+                return []
         notes = [("care.cleared", {**self._detail(track, watch), "reason": "upright"})] if watch.stage != OK else []
         self.watches[track] = Watch(watch.x, watch.y, t_ms)
         return notes
+
+    @staticmethod
+    def _up_nearby(watch, targets, posture, heard):
+        """One body can hold two tracks, and the low one is the one that ends. Whoever is up beside a lost track is either
+        that person on their feet or someone there with them."""
+        return any(posture(target["id"]) in UPRIGHT and heard(target["id"])
+                   and math.hypot(target.get("x_mm", 0) / 1000 - watch.x, target.get("y_mm", 0) / 1000 - watch.y) <= SAME_PLACE_M
+                   for target in targets)
 
     def _adopt(self, track, x, y):
         """A track appearing where one vanished is the same person, with the same concern."""
@@ -140,10 +164,11 @@ class CareWatch:
                 self.watches[track] = watch
                 return
 
-    def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None):
+    def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
+              dropped=lambda track: False, heard=lambda track: True):
         """targets are this frame's tracks. resting(track id) says if a track is somewhere people rest,
-        leaving(x, y) says if a place is next to a way out of the room, and posture(track id) gives a track's posture
-        if it is known."""
+        leaving(x, y) says if a place is next to a way out of the room, posture(track id) gives a track's posture if it
+        is known, dropped(track id) says if it was seen going down, and heard(track id) if its height can be believed."""
         notes = []
         seen = set()
         for target in targets:
@@ -158,21 +183,25 @@ class CareWatch:
                 self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
-                notes += self._moved(track, watch, x, y, t_ms)
-                continue
+                if watch.stage == OK or posture(track) != FLOOR:
+                    notes += self._moved(track, watch, x, y, t_ms)
+                    continue
+                watch.x, watch.y = x, y
             watch.moved_ms = None
             if speed <= STOPPED_M_S and track in self.recent and t_ms - self.recent[track][0] <= HARD_STOP_MS:
                 peak = self.recent[track][1]
                 hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S and peak >= QUICK_M_S
                 watch.abrupt = watch.abrupt or bool(hand) or peak >= 2 * HARD_STOP_M_S
-            if posture(track) in UPRIGHT:
+            if posture(track) in UPRIGHT and heard(track):
                 notes += self._upright(track, watch, t_ms)
                 continue
+            watch.up_ms = None
             if resting(track) or watch.waved_off:
                 if watch.stage == OK:
                     watch.still_ms = t_ms
                 continue
             watch.floor = watch.floor or posture(track) == FLOOR
+            watch.dropped = watch.dropped or dropped(track)
             notes += self._escalate(track, watch, t_ms)
         for track in [t for t, watch in self.watches.items() if t not in seen]:
             watch = self.watches[track]
@@ -184,6 +213,10 @@ class CareWatch:
                     notes.append(("care.cleared", {**self._detail(track, watch), "reason": "left"}))
                 continue
             watch.lost = True
+            if watch.stage != OK and self._up_nearby(watch, targets, posture, heard):
+                notes += self._upright(track, watch, t_ms)
+                continue
+            watch.up_ms = None
             notes += self._escalate(track, watch, t_ms)
         return notes
 

@@ -135,6 +135,84 @@ class HighestPoint(unittest.TestCase):
         self.assertFalse(postures.below(2, .55))
 
 
+class GoingDown(unittest.TestCase):
+    """The mean height of the points near a track, which sees a drop the track itself does not."""
+
+    def run_through(self, postures, levels, start_ms=0, near=5, track=1):
+        for i, level in enumerate(levels):
+            motion = {"track": track, "near": near, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": level - RADAR_M, "top_m": level + .1 - RADAR_M}
+            postures.frame([target(1.0, 0, 1, track)], RADAR_M, start_ms + i * FRAME_MS, motion)
+        return start_ms + len(levels) * FRAME_MS
+
+    def test_a_fast_drop_to_the_floor_is_seen(self):
+        postures = Postures()
+        self.run_through(postures, [1.1] * 20 + [.3] * 20)
+        self.assertTrue(postures.dropped(1))
+
+    def test_it_is_forgotten_after_a_minute(self):
+        postures = Postures()
+        end = self.run_through(postures, [1.1] * 20 + [.3] * 20)
+        self.run_through(postures, [.3] * 10, start_ms=end + 61_000)
+        self.assertFalse(postures.dropped(1))
+
+    def test_a_single_stray_frame_is_not(self):
+        postures = Postures()
+        self.run_through(postures, [1.1] * 10 + [.3] + [1.1] * 10)
+        self.assertFalse(postures.dropped(1))
+
+    def test_lowering_slowly_is_not(self):
+        postures = Postures()
+        self.run_through(postures, [1.1 - i * .01 for i in range(80)])
+        self.assertFalse(postures.dropped(1))
+
+    def test_sitting_down_is_not(self):
+        postures = Postures()
+        self.run_through(postures, [1.3] * 20 + [.8] * 20)
+        self.assertFalse(postures.dropped(1))
+
+    def test_starting_low_is_not(self):
+        postures = Postures()
+        self.run_through(postures, [.3] * 30)
+        self.assertFalse(postures.dropped(1))
+
+    def test_the_track_that_replaces_it_keeps_it(self):
+        postures = Postures()
+        end = self.run_through(postures, [1.1] * 20 + [.3] * 20)
+        self.run_through(postures, [.3] * 5, start_ms=end + 500, track=2)
+        self.assertTrue(postures.dropped(2))
+
+
+class Heard(unittest.TestCase):
+    def test_a_source_that_says_nothing_of_its_points_is_believed(self):
+        postures = Postures()
+        hold(postures, 1.05, seconds=40)
+        self.assertTrue(postures.heard(1))
+
+    def test_a_height_with_points_near_it_is_believed(self):
+        postures = Postures()
+        hold(postures, 1.05, seconds=40, top=1.1)
+        self.assertTrue(postures.heard(1))
+
+    def test_a_height_with_no_points_near_it_goes_stale(self):
+        postures = Postures()
+        hold(postures, 1.05, seconds=2, top=1.1)
+        for i in range(320):
+            postures.frame([target(1.05, 0, 1)], RADAR_M, 2000 + i * FRAME_MS,
+                           {"track": 1, "near": 0, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0})
+        self.assertFalse(postures.heard(1))
+
+    def test_a_summary_about_someone_else_says_nothing_of_this_track(self):
+        postures = Postures()
+        hold(postures, 1.05, seconds=2, top=1.1)
+        for i in range(320):
+            postures.frame([target(1.05, 0, 1)], RADAR_M, 2000 + i * FRAME_MS,
+                           {"track": 2, "near": 3, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0})
+        self.assertTrue(postures.heard(1))
+
+    def test_a_track_nobody_knows_is_not_held_against_anyone(self):
+        self.assertTrue(Postures().heard(7))
+
+
 class ComingBack(unittest.TestCase):
     """Trackers end a still person's track and begin another on the spot, sometimes with the same number."""
 

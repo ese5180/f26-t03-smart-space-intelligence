@@ -50,10 +50,11 @@ class PostureCareTests(unittest.TestCase):
         return CareWatch(check_s=10, alert_s=30, abrupt_check_s=2, abrupt_alert_s=5)
 
     @staticmethod
-    def still(watch, posture, seconds, start_ms=0, resting=lambda track: False):
+    def still(watch, posture, seconds, start_ms=0, resting=lambda track: False, dropped=True, heard=True, x=1, track=1):
         notes = []
         for i in range(int(seconds * 1000 / FRAME_MS)):
-            notes += watch.frame([target(1, 2)], None, resting, start_ms + i * FRAME_MS, posture=lambda track: posture)
+            notes += watch.frame([target(x, 2, track=track)], None, resting, start_ms + i * FRAME_MS, posture=lambda _: posture,
+                                 dropped=lambda _: dropped, heard=lambda _: heard)
         return notes
 
     def test_sitting_still_for_any_length_of_time_asks_nobody(self):
@@ -80,9 +81,70 @@ class PostureCareTests(unittest.TestCase):
     def test_getting_up_ends_the_concern(self):
         watch = self.watch()
         self.still(watch, "floor", 3)
-        notes = self.still(watch, "sit", 1, start_ms=3000)
+        notes = self.still(watch, "sit", 3.5, start_ms=3000)
         self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "upright")])
-        self.assertIsNone(watch.snapshot(4000))
+        self.assertIsNone(watch.snapshot(6500))
+
+    def test_a_moment_upright_does_not_end_the_concern(self):
+        watch = self.watch()
+        self.still(watch, "floor", 3)
+        notes = self.still(watch, "sit", 2, start_ms=3000) + self.still(watch, "floor", .5, start_ms=5000) + self.still(watch, "sit", 2, start_ms=5500)
+        self.assertNotIn("care.cleared", kinds(notes))
+        self.assertIsNotNone(watch.snapshot(7500))
+
+    def test_on_the_floor_with_no_fall_seen_it_waits_longer(self):
+        watch = self.watch()
+        self.assertEqual(self.still(watch, "floor", 3, dropped=False), [])
+        self.assertEqual(kinds(self.still(watch, "floor", 2, start_ms=3000, dropped=False)), ["care.check"])
+        self.assertEqual(kinds(self.still(watch, "floor", 6, start_ms=5000, dropped=False)), ["care.alert"])
+
+    def test_going_down_seen_late_still_shortens_the_wait(self):
+        watch = self.watch()
+        self.still(watch, "floor", 1, dropped=False)
+        self.assertEqual(kinds(self.still(watch, "floor", 1.5, start_ms=1000, dropped=True)), ["care.check"])
+
+    def test_crawling_is_not_getting_up(self):
+        watch = self.watch()
+        self.still(watch, "floor", 3)
+        notes = []
+        for i in range(60):
+            notes += watch.frame([target(1 + i * .05, 2)], None, lambda _: False, 3000 + i * FRAME_MS, posture=lambda _: "floor", dropped=lambda _: True)
+        self.assertEqual(kinds(notes), ["care.alert"])
+        self.assertEqual(watch.snapshot(9000)["x"], 3.95)
+
+    def test_walking_away_ends_it_without_a_height(self):
+        watch = self.watch()
+        self.still(watch, "floor", 3)
+        notes = []
+        for i in range(30):
+            notes += watch.frame([target(1 + i * .1, 2)], None, lambda _: False, 3000 + i * FRAME_MS, posture=lambda _: None)
+        self.assertEqual(kinds(notes)[-1], "care.cleared")
+
+    def test_a_height_nobody_has_heard_about_ends_nothing(self):
+        watch = self.watch()
+        self.still(watch, "floor", 3)
+        self.assertEqual(kinds(self.still(watch, "stand", 30, start_ms=3000, heard=False)), ["care.alert"])
+
+    def test_a_height_nobody_has_heard_about_does_not_say_they_are_fine(self):
+        self.assertEqual(kinds(self.still(self.watch(), "stand", 11, heard=False)), ["care.check"])
+
+    def test_someone_up_beside_a_lost_track_ends_the_concern(self):
+        watch = self.watch()
+        postures = {1: "floor", 2: "sit"}
+        for i in range(30):
+            watch.frame([target(1, 2), target(1.7, 2, track=2)], None, lambda _: False, i * FRAME_MS, posture=postures.get, dropped=lambda _: True)
+        notes = []
+        for i in range(35):
+            notes += watch.frame([target(1.7, 2, track=2)], None, lambda _: False, 3000 + i * FRAME_MS, posture=postures.get)
+        self.assertEqual([detail["reason"] for kind, detail in notes if kind == "care.cleared"], ["upright"])
+        self.assertIsNone(watch.snapshot(6500))
+
+    def test_someone_up_across_the_room_does_not(self):
+        watch = self.watch()
+        self.still(watch, "floor", 3)
+        watch.frame([], None, lambda _: False, 3000)
+        self.assertEqual(kinds(self.still(watch, "sit", 4, start_ms=3100, x=4, track=2)), ["care.alert"])
+        self.assertIsNotNone(watch.snapshot(7100))
 
     def test_an_abrupt_stop_is_no_concern_for_someone_upright(self):
         watch = self.watch()
@@ -182,7 +244,7 @@ class CareTests(unittest.TestCase):
         watch = CareWatch(check_s=900, alert_s=1800)
         floor = lambda track: FLOOR
         for i in range(int(stage_s * 1000 / FRAME_MS)):
-            notes = watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=floor)
+            notes = watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=floor, dropped=lambda track: True)
         return watch
 
     def test_a_wave_from_the_floor_cancels_nothing_and_is_passed_on(self):

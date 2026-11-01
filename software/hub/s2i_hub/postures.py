@@ -29,7 +29,15 @@ agrees: mean over median took standing against sitting from 75% to 85% when put 
 
 The highest point also stops a slumped sitter being called on the floor. Three readings of the track near 0.6 m had their
 highest points at 0.84 to 1.05 m, where a person really on the floor had 0.43 m. All of this was chosen on recordings of
-one person, and nobody has yet been measured sitting 2 m away."""
+one person, and nobody has yet been measured sitting 2 m away.
+
+A fast drop shows in the mean height of the points, not in the track or in Doppler: on mm-ADL at our resolution speed told
+a fall from sitting down no better than chance, and a drop of 0.6 m within 1.5 s to below 0.6 m found 74% of falls on
+people it had not seen. It also fires on 11% of sitting down and 16% of getting into bed, so it is only ever evidence. A
+track that has lost its points keeps its last height for a long time, so a height is not trusted beyond 30 s without them.
+
+Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
+track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening."""
 from collections import deque
 import math
 from statistics import mean, median
@@ -54,6 +62,11 @@ SEAT_FALL = .1875        # and the line under standing falls this much for each 
 SEAT_MARGIN = .025       # the margin around it, for each metre away
 FAST_NEEDED, FAST_MS = 10, 15_000  # sitting and standing only swap with this many fast points this recently
 CEILING_M = .95          # higher than this above the radar is a reflection
+LEVEL_MS = 500           # the height of the points is the median of this long
+DROP_M, DROP_MS = .6, 1500   # the points going down this far within this long...
+DROP_TO_M = .6           # ...to this low is someone going down
+DROP_KEPT_MS = 60_000
+HEARD_MS = 30_000        # how long a track's height stands without any points near it
 
 
 class Track:
@@ -66,11 +79,16 @@ class Track:
         self.tops = deque()      # (t_ms, height of the highest point near this track)
         self.fast = deque()      # (t_ms, fast points near this track)
         self.has_motion = False
+        self.levels = deque()    # (t_ms, mean height of the points near this track)
+        self.smooth = deque()    # (t_ms, median of those)
+        self.dropped_ms = None
+        self.heard_ms = None
 
 
 class Postures:
     def __init__(self):
         self.tracks = {}
+        self.t_ms = 0
 
     def of(self, track):
         """The posture of a track, or None while it is not known."""
@@ -81,6 +99,16 @@ class Postures:
         """Is this track reading lower than this, on what has been seen lately?"""
         entry = self.tracks.get(track)
         return bool(entry and entry.recent) and median(sample[1] for sample in entry.recent) < height_m
+
+    def dropped(self, track):
+        """Did this track's points fall fast, a short while ago?"""
+        entry = self.tracks.get(track)
+        return bool(entry and entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS)
+
+    def heard(self, track):
+        """Is this track's height still worth believing? False once the radar node has gone quiet about it."""
+        entry = self.tracks.get(track)
+        return not (entry and entry.has_motion) or self.t_ms - entry.heard_ms <= HEARD_MS
 
     @staticmethod
     def _on_the_floor(entry, height):
@@ -113,10 +141,27 @@ class Postures:
     def _points(entry, motion, radar_height_m, t_ms):
         """What the radar node said about the points near this track. It only says for one track at a time."""
         entry.has_motion = True
+        if motion["near"]:
+            entry.heard_ms = t_ms
+            entry.levels.append((t_ms, motion["height_m"] + radar_height_m))
+        entry.heard_ms = entry.heard_ms or t_ms
         if motion["near"] and motion["top_m"] <= CEILING_M:
             entry.tops.append((t_ms, motion["top_m"] + radar_height_m))
         if motion["toward"] + motion["away"]:
             entry.fast.append((t_ms, motion["toward"] + motion["away"]))
+
+    @staticmethod
+    def _went_down(entry, t_ms):
+        while entry.levels and t_ms - entry.levels[0][0] > LEVEL_MS:
+            entry.levels.popleft()
+        if not entry.levels:
+            return
+        level = median(height for _, height in entry.levels)
+        entry.smooth.append((t_ms, level))
+        while t_ms - entry.smooth[0][0] > DROP_MS:
+            entry.smooth.popleft()
+        if level <= DROP_TO_M and max(height for _, height in entry.smooth) - level >= DROP_M:
+            entry.dropped_ms = t_ms
 
     @staticmethod
     def _trim(entry, t_ms):
@@ -135,13 +180,15 @@ class Postures:
                 and math.hypot(self.tracks[other].last[1] - x, self.tracks[other].last[2] - y) <= SAME_PLACE_M]
         entry = Track()
         if gone:
-            entry.posture = self.tracks.pop(max(gone, key=lambda other: self.tracks[other].last[0])).posture
+            previous = self.tracks.pop(max(gone, key=lambda other: self.tracks[other].last[0]))
+            entry.posture, entry.dropped_ms = previous.posture, previous.dropped_ms
         self.tracks[track] = entry
         return entry
 
     def frame(self, targets, radar_height_m, t_ms, motion=None):
         """targets are this frame's tracks and motion the radar node's summary, if any. Returns a note for each track
         whose posture changed."""
+        self.t_ms = t_ms
         notes = []
         for target in targets:
             track = target["id"]
@@ -155,6 +202,9 @@ class Postures:
             entry.recent.append((t_ms, z_m + radar_height_m, x, y))
             if motion and motion["track"] == track:
                 self._points(entry, motion, radar_height_m, t_ms)
+                self._went_down(entry, t_ms)
+            elif entry.has_motion and motion:
+                entry.heard_ms = t_ms  # it spoke of someone else, so this says nothing about this track
             self._trim(entry, t_ms)
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= WALKED_M:
                 entry.walked_ms = t_ms

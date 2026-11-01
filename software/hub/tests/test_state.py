@@ -61,13 +61,13 @@ class PostureTests(unittest.TestCase):
         notes = self.hold(self.SEATED, seconds=3600, step_ms=1000)
         self.assertEqual([kind for kind in kinds(notes) if kind.startswith("care.")], [])
 
-    def test_someone_still_on_the_floor_is_asked_after_seconds(self):
-        notes = self.hold(self.ON_FLOOR, seconds=30)
+    def test_someone_still_on_the_floor_is_asked_within_a_minute(self):
+        notes = self.hold(self.ON_FLOOR, seconds=50)
         self.assertIn("care.check", kinds(notes))
 
     def test_on_the_floor_beside_the_bed_is_not_being_in_bed(self):
         self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
-        self.assertIn("care.check", kinds(self.hold(self.ON_FLOOR, seconds=30)))
+        self.assertIn("care.check", kinds(self.hold(self.ON_FLOOR, seconds=50)))
 
     def test_lying_on_the_bed_is_no_concern(self):
         self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])

@@ -261,7 +261,7 @@ class GatewayState:
         if self.settings["care"]["enabled"]:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
                 notes += self.care.waved(detail["track"])
-            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of)
+            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard)
         return notes
 
     def _targets(self, p, now_ms):
