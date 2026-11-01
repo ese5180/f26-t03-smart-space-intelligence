@@ -10,12 +10,14 @@ CELL_M = .25
 FRAME_S = .1
 EXPECTED_FPS = 10
 SAVE_EVERY_S = 60
+EMPTY_LONG_MS = 30 * 60_000   # the wait Lutron and Title 24 use, against our 10 minutes
 LINK_GAP_S = 5           # a longer silence is the link being down, not a slow radar
 
 
 def blank_day(day):
     return {"day": day, "cells": {}, "hours": [0.0] * 24, "areas": {}, "watched_s": 0.0, "frames": 0, "restarts": 0, "reconnects": 0,
-            "night_trips": 0, "bathroom_visits": 0, "floor": 0, "concerns": 0, "waves": 0, "away_s": 0}
+            "night_trips": 0, "bathroom_visits": 0, "floor": 0, "concerns": 0, "waves": 0, "away_s": 0,
+            "empty_s": 0, "empty_long_s": 0, "still_s": 0}
 
 
 def rebuild(folder: Path, records: Path, read_packets, zones=()):
@@ -85,6 +87,15 @@ class Insights:
         areas = self._day(t_ms)["areas"]
         areas[name] = round(areas.get(name, 0) + seconds, 1)
 
+    def empty(self, seconds, quiet_ms, t_ms):
+        """A rented room looking empty. The shorter and longer waits are both kept, since either could run the heating."""
+        today = self._day(t_ms)
+        today["empty_s"] += seconds
+        today["empty_long_s"] += seconds if quiet_ms >= EMPTY_LONG_MS else 0
+
+    def barely_moving(self, seconds, t_ms):
+        self._day(t_ms)["still_s"] += seconds
+
     def event(self, kind, t_ms, detail=None):
         today = self._day(t_ms)
         detail = detail or {}
@@ -102,8 +113,6 @@ class Insights:
             today["concerns"] += 1
         elif kind == "gesture.wave":
             today["waves"] += 1
-        elif kind == "routine.back":
-            today["away_s"] += detail.get("away_s", 0)
 
     def flush(self):
         if self.today is None:

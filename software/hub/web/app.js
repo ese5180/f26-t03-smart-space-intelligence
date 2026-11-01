@@ -30,8 +30,12 @@ const ROUTINE_WORDS = {
   night: (d) => `Up for ${d.minutes} min at night`,
   morning: () => 'Has not been up yet. Please say good morning',
   dnd: (d) => `Do not disturb on for ${d.hours} hours`,
+  mismatch: (d) => (d.empty ? 'Marked rented, but has looked empty for over a day' : 'Someone seems to be in, but it is marked not rented'),
+  silent: (d) => `Not reporting for ${d.minutes} min. It can't tell you anything right now`,
+  left: () => 'Went to the door in the night and has not been seen since',
 };
-const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', morning: 'Up and about', dnd: 'Do not disturb is off'};
+const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', morning: 'Up and about', dnd: 'Do not disturb is off',
+  mismatch: 'Rented and occupied match again', silent: 'Reporting again', left: 'Seen in the room again'};
 
 function nightWords(night) {
   const trips = {0: 'not up', 1: 'up once', 2: 'up twice'}[night.up] ?? `up ${night.up} times`;
@@ -126,6 +130,7 @@ const TIMELINE_TEXT = {
   'routine.night_trip': () => 'Got up in the night',
   'routine.back': (d) => `Someone is back after ${duration(d.away_s * 1000)}`,
   'routine.housekeeping': () => 'Looks empty and asked for cleaning. Knock first',
+  'routine.service': (d) => (d.started ? 'Housekeeping started' : 'Housekeeping finished'),
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
@@ -621,11 +626,15 @@ function renderRoomStatus(g) {
   let advice = occupancy.state === 'occupied' ? 'Someone is in. Come back later.' : "Can't tell. Knock as usual.";
   if (guest.do_not_disturb) advice = 'Guest asked not to be disturbed.';
   else if (g?.care) advice = 'Go and look now.';
+  else if (guest.in_service) advice = 'Housekeeping is in the room.';
   else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Looks empty and asked for cleaning. Knock first.' : g?.routines?.away ? 'Looks empty. Saving energy. Knock first.' : 'Looks empty. Knock first.';
   else if (guest.make_up_room && occupancy.state === 'occupied') advice = 'Asked for cleaning. Waiting for the guest to go out.';
   $('room-status-line').replaceChildren(document.createTextNode(OCCUPANCY_WORDS[occupancy.state]), Object.assign(document.createElement('span'), {textContent: advice}));
   $('guest-dnd').setAttribute('aria-pressed', String(Boolean(guest.do_not_disturb)));
   $('guest-mur').setAttribute('aria-pressed', String(Boolean(guest.make_up_room)));
+  $('guest-service').setAttribute('aria-pressed', String(Boolean(guest.in_service)));
+  $('guest-service').textContent = guest.in_service ? 'Done' : 'In service';
+  $('guest-rented').setAttribute('aria-pressed', String(guest.rented !== false));
 }
 
 function renderWorth(g) {
@@ -643,6 +652,7 @@ function toggleGuest(key) {
   const change = {guest: {[key]: !hub?.guest?.[key]}};
   if (key === 'do_not_disturb' && change.guest[key]) change.guest.make_up_room = false;
   if (key === 'make_up_room' && change.guest[key]) change.guest.do_not_disturb = false;
+  if (key === 'in_service' && !change.guest[key]) change.guest.make_up_room = false;
   return fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)});
 }
 
@@ -1121,6 +1131,8 @@ for (const button of $('views').children) {
 $('back-live').addEventListener('click', backToLive);
 $('guest-dnd').addEventListener('click', () => toggleGuest('do_not_disturb'));
 $('guest-mur').addEventListener('click', () => toggleGuest('make_up_room'));
+$('guest-service').addEventListener('click', () => toggleGuest('in_service'));
+$('guest-rented').addEventListener('click', () => toggleGuest('rented'));
 $('update-start').addEventListener('click', startUpdate);
 $('care-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected})}));
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));

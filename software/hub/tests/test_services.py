@@ -437,6 +437,25 @@ class OccupancyTests(unittest.TestCase):
         self.assertEqual(self.state.occupancy(705_000)["state"], "unknown")
 
 
+class EmptyRoomHours(unittest.TestCase):
+    NOON = 1_700_000_000_000
+
+    def test_both_waits_are_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            insights.empty(1, 11 * 60_000, self.NOON)
+            insights.empty(1, 31 * 60_000, self.NOON)
+            report = insights.report(datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d"))
+        self.assertEqual((report["empty_s"], report["empty_long_s"]), (2, 1))
+
+    def test_barely_moving_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            insights.barely_moving(3, self.NOON)
+            report = insights.report(datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d"))
+        self.assertEqual(report["still_s"], 3)
+
+
 class InsightsTests(unittest.TestCase):
     NOON = 1_793_448_000_000   # some moment; the hour comes from local time
 
@@ -473,11 +492,11 @@ class InsightsTests(unittest.TestCase):
             insights = Insights(Path(folder))
             for kind, detail in (("routine.night_trip", {}), ("routine.night_trip", {}), ("routine.bathroom_visit", {}), ("zone.entered", {"kind": "bathroom"}),
                                  ("posture.changed", {"posture": "floor"}), ("posture.changed", {"posture": "sit"}), ("routine.raised", {"what": "night"}),
-                                 ("care.check", {}), ("gesture.wave", {}), ("routine.back", {"away_s": 600}), ("routine.back", {"away_s": 300})):
+                                 ("care.check", {}), ("gesture.wave", {})):
                 insights.event(kind, self.NOON, detail)
             day = datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d")
             report = insights.report(day)
-            self.assertEqual((report["night_trips"], report["bathroom_visits"], report["floor"], report["concerns"], report["waves"], report["away_s"]), (2, 1, 1, 2, 1, 900))
+            self.assertEqual((report["night_trips"], report["bathroom_visits"], report["floor"], report["concerns"], report["waves"]), (2, 1, 1, 2, 1))
 
     def test_a_day_from_before_these_counts_still_opens(self):
         with tempfile.TemporaryDirectory() as folder:

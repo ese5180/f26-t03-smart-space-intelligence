@@ -106,6 +106,8 @@
         <div class="chips">
           <button type="button" class="button toggle" id="guest-dnd" aria-pressed="false">Do not disturb</button>
           <button type="button" class="button toggle" id="guest-mur" aria-pressed="false">Make up room</button>
+          <button type="button" class="button toggle" id="guest-service" aria-pressed="false">In service</button>
+          <button type="button" class="button toggle" id="guest-rented" aria-pressed="true">Rented</button>
         </div>
       </section>
       <section>
@@ -391,7 +393,7 @@
           <div class="edges">
             <label class="field">Ask after, min <input id="set-care-check" type="number" min="0.5" step="0.5"></label>
             <label class="field">Tell staff after, min <input id="set-care-alert" type="number" min="1" step="0.5"></label>
-            <label class="field">On the floor or after a sudden stop, ask at, s <input id="set-care-fast-check" type="number" min="5"></label>
+            <label class="field">After a sudden drop or stop, ask at, s <input id="set-care-fast-check" type="number" min="5"></label>
             <label class="field">Then tell staff at, s <input id="set-care-fast-alert" type="number" min="5"></label>
           </div>
         </section>
@@ -400,10 +402,12 @@
           <p class="hint">Quiet messages for a carer or family, and a short summary each morning. Turn these on only if the person in the room has agreed. Until then nothing about them is counted. These are for peace of mind, not emergencies, and they are not medical advice.</p>
           <label class="switch"><input type="checkbox" id="set-bathroom-on"> A long time in the bathroom</label>
           <label class="switch"><input type="checkbox" id="set-night-on"> Up at night and not back in bed</label>
+          <label class="switch"><input type="checkbox" id="set-left-on"> Went to the door in the night and not seen since</label>
           <label class="switch"><input type="checkbox" id="set-morning-on"> Not up by the morning</label>
           <div class="edges">
             <label class="field">Bathroom, min <input id="set-bathroom-wait" type="number" min="1" step="1"></label>
             <label class="field">Up at night, min <input id="set-night-wait" type="number" min="1" step="1"></label>
+            <label class="field">Gone from the door, min <input id="set-left-wait" type="number" min="1" step="1"></label>
             <label class="field">Up by <input id="set-morning-by" placeholder="09:00"></label>
           </div>
         </section>
@@ -413,10 +417,13 @@
           <label class="switch"><input type="checkbox" id="set-away-on"> Save energy when the room is empty</label>
           <label class="switch"><input type="checkbox" id="set-keeping-on"> Tell housekeeping when a guest who asked has gone out</label>
           <label class="switch"><input type="checkbox" id="set-dnd-on"> Mention a long Do not disturb to the duty manager</label>
+          <label class="switch"><input type="checkbox" id="set-mismatch-on"> Mention when Rented does not match what the room shows</label>
+          <label class="switch"><input type="checkbox" id="set-silent-on"> Mention when the room stops reporting</label>
           <div class="edges">
             <label class="field">Empty for, min <input id="set-away-wait" type="number" min="1" step="1"></label>
             <label class="field">Out for, min <input id="set-keeping-wait" type="number" min="1" step="1"></label>
             <label class="field">Do not disturb for, hours <input id="set-dnd-wait" type="number" min="1" step="1"></label>
+            <label class="field">Quiet for, min <input id="set-silent-wait" type="number" min="1" step="1"></label>
           </div>
         </section>
         <section class="card">

@@ -139,7 +139,10 @@ class Hub:
         words = {"bathroom": f"{room}: a long time in the bathroom, about {detail.get('minutes')} min. Worth a look.",
                  "night": f"{room}: up for about {detail.get('minutes')} min and not back in bed. Worth a look.",
                  "morning": f"{room} has not been up yet this morning. Please say good morning.",
-                 "dnd": f"{room} has had Do not disturb on for about {detail.get('hours')} hours. {seen} This does not replace your usual check."}
+                 "dnd": f"{room} has had Do not disturb on for about {detail.get('hours')} hours. {seen} This does not replace your usual check.",
+                 "mismatch": f"{room} is marked rented but has looked empty for over a day. Worth a look." if detail.get("empty") else f"Someone seems to be in {room}, which is marked not rented. Worth a look.",
+                 "silent": f"{room} has not reported for about {detail.get('minutes')} min. It cannot tell you anything until it is back.",
+                 "left": f"{room}: someone went to the door in the night and has not been seen since. Worth a look."}
         message = f"{room} looks empty and asked for cleaning. Please knock first." if kind == "routine.housekeeping" else words[detail["what"]]
         title = "Ready for housekeeping" if kind == "routine.housekeeping" else f"Worth a look: {room}"
         self._deliver(state, f"{'Practice: ' if practice else ''}{title}", message, urgent=False)
@@ -437,12 +440,20 @@ class Hub:
                 if state.kind != "replay":
                     self._notes(state, state.tick(now), now)
                 if state.kind == "gateway":
-                    for zone in state.zones.snapshot():
-                        if zone["state"] == "occupied":
-                            self.insights.area(zone["name"], TICK_S, now)
+                    self._tally(state, now)
             if ticks % TIDY_EVERY_S == 0:
                 self.tidy_records()
             self._publish({"type": "state", **self.snapshot()})
+
+    def _tally(self, state, now):
+        for zone in state.zones.snapshot():
+            if zone["state"] == "occupied":
+                self.insights.area(zone["name"], TICK_S, now)
+        occupancy = state.occupancy(now)
+        if occupancy["state"] == "vacant" and self.settings["guest"]["rented"]:
+            self.insights.empty(TICK_S, now - occupancy["since_ms"], now)
+        if state.barely_moving(now):
+            self.insights.barely_moving(TICK_S, now)
 
     def recordings(self):
         folders = [self.recorder.directory, *self.config.recordings]

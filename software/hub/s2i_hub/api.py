@@ -187,6 +187,11 @@ class RoutineSettings(BaseModel):
     housekeeping_s: int = Field(ge=60, le=MAX_WAIT_S)
     dnd_on: bool
     dnd_s: int = Field(ge=3600, le=7 * MAX_WAIT_S)
+    silent_on: bool
+    silent_s: int = Field(ge=60, le=MAX_WAIT_S)
+    mismatch_on: bool
+    left_on: bool
+    left_s: int = Field(ge=60, le=MAX_WAIT_S)
 
 
 class NotifySettings(BaseModel):
@@ -204,6 +209,8 @@ class PrivacySettings(BaseModel):
 class GuestSettings(BaseModel):
     do_not_disturb: bool
     make_up_room: bool
+    in_service: bool
+    rented: bool
 
 
 class AllSettings(BaseModel):

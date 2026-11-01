@@ -11,7 +11,11 @@ empty. So a visit lasts until somebody is seen again, and until then the room do
 
 A track can also end on someone asleep, so a track that ends in the bed area is not someone getting up: they have to be
 seen out of it. Bed alarms have been shown not to prevent falls and do disturb sleep, so a night is summed up in the
-morning, and only a long absence is mentioned at the time. The waits are reasoned, not measured on real residents."""
+morning, and only a long absence is mentioned at the time. The waits are reasoned, not measured on real residents.
+
+Housekeeping in the room is not the guest coming back, so someone says when they start and finish. A room marked not
+rented with someone in it, or rented and empty for a day, is what a front desk calls a skip or a sleeper. The radar going
+quiet is mentioned too: a room that says nothing is not a room that is fine."""
 from .services import in_hours, minutes as clock_minutes
 
 MORNING_FROM = 5 * 60    # activity from here on counts as being up
@@ -19,6 +23,8 @@ SUMMARY_AFTER_MIN = 30   # the night's summary comes this long after the night e
 SETTLED_MS = 10 * 60_000 # in bed this long before getting up counts as a night trip
 TRIP_MS = 60_000         # back within this was not really up
 VISIT_MS = 30_000        # in the bathroom area this long is a visit, not walking past
+UNRENTED_IN_MS = 10 * 60_000       # someone in a room marked not rented for this long
+RENTED_EMPTY_MS = 24 * 3_600_000   # a rented room looking empty for this long
 
 
 class Routines:
@@ -39,6 +45,10 @@ class Routines:
         self.away_s = 0
         self.ready_said = False
         self.dnd_since_ms = None
+        self.in_service = False
+        self.in_since_ms = None  # how long someone other than housekeeping has been in
+        self.silent_ms = None
+        self.door_ms = None      # when someone was last at the door at night
 
     @staticmethod
     def _new_night():
@@ -93,6 +103,8 @@ class Routines:
         if kind not in ("zone.entered", "zone.left"):
             return []
         place, arriving = detail.get("kind"), kind == "zone.entered"
+        if place == "door" and not arriving and self._is_night(minute) and self._on("left_on"):
+            self.door_ms = t_ms
         if place == "bathroom":
             if arriving:
                 self.visit = {"name": detail.get("name"), "since_ms": t_ms, "left_ms": None, "counted": False}
@@ -157,7 +169,47 @@ class Routines:
         self.morning_done = True
         return self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] != "vacant" else []
 
+    def _service(self):
+        """Noticed here rather than where the button is pressed, like every other change of the settings."""
+        now = self.settings["guest"]["in_service"]
+        if now == self.in_service:
+            return []
+        self.in_service = now
+        self.away_since_ms = None
+        self.ready_said = False
+        return [("routine.service", {"started": now})]
+
+    def _mismatch(self, t_ms, occupancy):
+        guest, state = self.settings["guest"], occupancy["state"]
+        self.in_since_ms = (self.in_since_ms or t_ms) if state == "occupied" and not self.in_service else None
+        lingering = self.in_since_ms is not None and not guest["rented"] and t_ms - self.in_since_ms >= UNRENTED_IN_MS / self.shorten
+        deserted = state == "vacant" and guest["rented"] and t_ms - occupancy["since_ms"] >= RENTED_EMPTY_MS / self.shorten
+        if not self._on("mismatch_on") or not (lingering or deserted):
+            return self._clear("mismatch")
+        return [] if "mismatch" in self.open else self._raise("mismatch", t_ms, empty=deserted)
+
+    def _silent(self, t_ms, reporting):
+        if reporting or self.settings["privacy"]["paused"]:
+            self.silent_ms = None
+            return self._clear("silent")
+        self.silent_ms = self.silent_ms or t_ms
+        if self._on("silent_on") and "silent" not in self.open and t_ms - self.silent_ms >= self._wait_ms("silent_s"):
+            return self._raise("silent", t_ms, minutes=round((t_ms - self.silent_ms) / 60_000 * self.shorten))
+        return []
+
+    def _left(self, t_ms, occupancy):
+        if self.door_ms is None:
+            return []
+        if occupancy["state"] == "occupied" and occupancy["since_ms"] > self.door_ms:
+            self.door_ms = None  # seen in the room after the door, so they did not go out
+            return self._clear("left")
+        if "left" not in self.open and t_ms - self.door_ms >= self._wait_ms("left_s"):
+            return self._raise("left", t_ms)
+        return []
+
     def _away(self, t_ms, occupancy):
+        if self.in_service:
+            return []
         state, since_ms = occupancy["state"], occupancy["since_ms"]
         if self.away_since_ms is not None and state == "occupied":
             away_s = round((t_ms - self.away_since_ms) / 1000)
@@ -172,7 +224,7 @@ class Routines:
 
     def _housekeeping(self, t_ms, occupancy):
         guest = self.settings["guest"]
-        if occupancy["state"] == "occupied" or not guest["make_up_room"]:
+        if occupancy["state"] == "occupied" or not guest["make_up_room"] or self.in_service:
             self.ready_said = False
             return []
         if (occupancy["state"] == "vacant" and self._on("housekeeping_on") and not guest["do_not_disturb"] and not self.ready_said
@@ -190,10 +242,12 @@ class Routines:
             return self._raise("dnd", t_ms, hours=round((t_ms - self.dnd_since_ms) / 3_600_000), room=occupancy["state"])
         return []
 
-    def tick(self, t_ms, minute, occupancy):
-        """occupancy is the state's own: occupied, vacant or unknown, and since when."""
-        return (self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute) + self._morning(t_ms, minute, occupancy)
-                + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy))
+    def tick(self, t_ms, minute, occupancy, reporting=True):
+        """occupancy is the state's own: occupied, vacant or unknown, and since when. reporting is False once frames have
+        stopped coming: an unknown room can also be one the radar is watching but has not yet had long enough to call."""
+        return (self._service() + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute) + self._morning(t_ms, minute, occupancy)
+                + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
+                + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
 
     def snapshot(self):
         return {"open": list(self.open.values()), "away": self.away_since_ms is not None, "away_s": self.away_s, "night": self.night}

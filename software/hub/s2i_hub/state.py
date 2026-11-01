@@ -7,7 +7,7 @@ from datetime import datetime
 import math
 
 from . import protocol
-from .care import CareWatch
+from .care import STILL_M, CareWatch
 from .gestures import WaveDetector
 from .health import LinkHealth
 from .people import People
@@ -26,6 +26,7 @@ FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 REST_KINDS = ("bed", "seat")
 TOO_LOW_TO_REST_M = .55  # a bed reads about 0.74 m, so this low in a bed area is someone on the floor beside it
+BARELY_MOVING_MS = 30 * 60_000  # someone staying this close to one spot this long
 VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a still guest can lose their track
 PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
 PRACTICE_SHORTEN = 60    # a minute of a routine's wait is a second in practice
@@ -72,6 +73,7 @@ class GatewayState:
         self.id = gateway_id
         self.radar_pose = radar
         self.outline = outline    # the walls of a room someone has drawn
+        self.anchor = None        # (x, y, t_ms) where someone has been staying
         self.kind = kind          # gateway, simulator or replay
         self.address = address
         self.connected = False
@@ -125,6 +127,17 @@ class GatewayState:
             return {"state": "occupied", "since_ms": self.someone_ms}
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms)
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= VACANT_MS else {"state": "unknown", "since_ms": None}
+
+    def _anchor(self, targets, now_ms):
+        if not targets:
+            return
+        x, y = targets[0]["x_mm"] / 1000, targets[0]["y_mm"] / 1000
+        if self.anchor is None or math.hypot(x - self.anchor[0], y - self.anchor[1]) > STILL_M:
+            self.anchor = (x, y, now_ms)
+
+    def barely_moving(self, now_ms):
+        """In the room for a long while in almost one place, which is where a sensor that needs movement gets it wrong."""
+        return self.anchor is not None and self.occupancy(now_ms)["state"] == "occupied" and now_ms - self.anchor[2] >= BARELY_MOVING_MS
 
     def _reset_info(self):
         self.version = None
@@ -257,6 +270,7 @@ class GatewayState:
         self.watching_since_ms = self.watching_since_ms or now_ms
         if targets:
             self.someone_ms = now_ms
+        self._anchor(targets, now_ms)
         notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
         if self.settings["care"]["enabled"]:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
@@ -367,7 +381,8 @@ class GatewayState:
             self.radar.stale = True
             notes.append(("radar.stale", {}))
         notes += self._review(now_ms) + self.services.tick(now_ms)
-        return self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms))
+        reporting = self.watching_since_ms is None or self._frame_is_fresh(now_ms)
+        return self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
 
     def fps(self, now_ms):
         while self.frame_times and now_ms - self.frame_times[0] > FPS_WINDOW_MS:

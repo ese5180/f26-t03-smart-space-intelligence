@@ -9,10 +9,11 @@ DEFAULTS = {
     "curtain_wave": {"enabled": True, "anywhere": False},
     "care": {"enabled": True, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 20, "abrupt_alert_s": 60},
     "routines": {"bathroom_on": False, "bathroom_s": 1800, "night_on": False, "night_s": 1800, "morning_on": False, "morning_by": "10:00",
-                 "away_on": True, "away_s": 1800, "housekeeping_on": True, "housekeeping_s": 300, "dnd_on": False, "dnd_s": 86400},
+                 "away_on": True, "away_s": 1800, "housekeeping_on": True, "housekeeping_s": 300, "dnd_on": False, "dnd_s": 86400,
+                 "silent_on": True, "silent_s": 300, "mismatch_on": True, "left_on": False, "left_s": 180},
     "notify": {"ntfy_url": "", "webhook_url": "", "practice": True},
     "privacy": {"paused": False, "record": True, "keep_days": 0},
-    "guest": {"do_not_disturb": False, "make_up_room": False},
+    "guest": {"do_not_disturb": False, "make_up_room": False, "in_service": False, "rented": True},
 }
 
 
