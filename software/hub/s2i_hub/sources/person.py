@@ -7,6 +7,7 @@ PATH_PERIOD_S = 28
 WALK_M_S = 1.1
 SETTLE_S = 1.5           # stand still before and after a wave
 VISIT_S = 1.5
+STOP_S = 4
 FRAME_S = .1
 FALL_S = 1
 TRACK_ID = 1
@@ -72,6 +73,15 @@ class Person:
         start = self.x, self.y
         for corner in [*corners, corners[0], start]:
             self._go(*corner)
+        self.steps.append(("return",))
+
+    def stop_at(self, places):
+        """Go to these in this order, staying a few seconds at each."""
+        self.down = False
+        self.steps.clear()
+        for place in places:
+            self._go(*place)
+            self.steps.append(("still", 0, STOP_S))
         self.steps.append(("return",))
 
     def fall(self, at=None):

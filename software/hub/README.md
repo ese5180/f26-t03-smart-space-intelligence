@@ -138,6 +138,7 @@ Green lights show that devices are talking, not that the radar sees anyone. Devi
 | Try waving | Chimes and asks for a wave six times, with stillness between. Scores waves seen when asked, and any seen without being asked |
 | Stand, sit, lie down | Asks for each in turn and measures the height of each |
 | Trace the walls | Someone walks a lap a step from the walls. The Hub offers a rectangle and the radar's heading, and finishes by itself when the lap closes. A wall behind the radar or an alcove has to be drawn in Room. Not yet tried on a real lap |
+| Mark the places | Someone goes to the door, the bed, a chair and the bathroom door and stays a few seconds at each. Each becomes an area where the radar put them, which is where it will put them later. Not yet tried in a real room |
 
 Each result goes on the timeline. A wave run keeps every time, so it also serves as labelled data for tuning the detector.
 

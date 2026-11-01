@@ -121,6 +121,7 @@ const TIMELINE_TEXT = {
   'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
   'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
   'drill.posture': () => 'Stood, sat and lay down for the radar',
+  'drill.places': (d) => (d.found.length ? `Marked ${d.found.length === 1 ? 'a place' : `${d.found.length} places`}` : 'No places were marked'),
   'drill.trace': (d) => (d.width ? `Walked the walls: about ${d.width} by ${d.depth} m` : 'Walked the walls, but not a whole lap'),
   'software.done': (d) => d.words,
   'routine.raised': (d) => ROUTINE_WORDS[d.what]?.(d) ?? 'Worth a look',
@@ -415,9 +416,19 @@ function traceWords(drill) {
   return {line: `About ${drill.room.width} by ${drill.room.depth} m`, note: 'A wall behind the radar or an alcove will need drawing in Room.', tone: 'good'};
 }
 
+const PLACE_ASK = {door: 'Stand in the doorway', bed: 'Lie on the bed', seat: 'Sit in your usual chair', bathroom: 'Stand at the bathroom door'};
+const PLACE_NAME = {door: 'the door', bed: 'the bed', seat: 'the chair', bathroom: 'the bathroom door'};
+
+function placesWords(drill) {
+  if (drill.running) return {line: PLACE_ASK[drill.place], note: `${drill.step} of ${drill.steps}. Stay still for a few seconds. Skip anything this room does not have.`, tone: 'wait'};
+  if (!drill.found.length) return {line: 'No places were marked', note: 'Nobody stayed still long enough in view of the radar.', tone: 'warn'};
+  return {line: `Marked ${drill.found.map((kind) => PLACE_NAME[kind]).join(', ')}`, note: 'These are where the radar sees you, so they may not match the walls exactly.', tone: 'good'};
+}
+
 function drillWords(drill) {
   if (drill.stopped === 'lost') return {line: 'The radar went quiet', note: 'Check it is working, then try again.', tone: 'bad'};
   if (drill.kind === 'trace') return traceWords(drill);
+  if (drill.kind === 'places') return placesWords(drill);
   if (drill.stopped === 'time') return {...walkWords(drill), line: 'Out of time'};
   if (drill.kind === 'posture') return postureWords(drill);
   return drill.kind === 'walk' ? walkWords(drill) : waveWords(drill);
@@ -442,8 +453,16 @@ async function useTrace() {
   location.hash = 'room';
 }
 
+async function usePlaces() {
+  await fetch('/api/drills/places/use', {method: 'POST'});
+  await endDrill();
+  location.hash = 'areas';
+}
+
 function drillActions(drill) {
+  if (drill.running && drill.kind === 'places') return [{label: 'Skip this one', run: () => fetch('/api/drills/places/skip', {method: 'POST'})}, {label: 'Stop', run: endDrill}];
   if (drill.running) return [{label: 'Stop', run: endDrill}];
+  if (drill.kind === 'places' && drill.found.length) return [{label: 'Use these areas', primary: true, run: usePlaces}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
   if (drill.room) return [{label: 'Use this shape', primary: true, run: useTrace}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
   return [{label: 'Done', primary: true, run: endDrill}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}];
 }
@@ -1162,6 +1181,7 @@ $('drill-walk').addEventListener('click', () => startDrill('walk'));
 $('drill-wave').addEventListener('click', () => startDrill('wave'));
 $('drill-posture').addEventListener('click', () => startDrill('posture'));
 $('drill-trace').addEventListener('click', () => startDrill('trace'));
+$('drill-places').addEventListener('click', () => startDrill('places'));
 $('event-filter').addEventListener('change', renderEvents);
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());

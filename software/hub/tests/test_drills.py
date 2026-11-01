@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import tracing
-from s2i_hub.drills import ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, PostureTrial, Trace, Walk, WaveTrial
+from s2i_hub.drills import ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, Places, PostureTrial, Trace, Walk, WaveTrial
 from s2i_hub.hub import Config, Hub
 
 FRAME_MS = 100
@@ -245,6 +245,64 @@ class HubDrills(unittest.IsolatedAsyncioTestCase):
         state.frame_times.clear()
         self.hub.review_drill(self.now())
         self.assertEqual(self.hub.snapshot()["drill"]["stopped"], "lost")
+
+
+class PlacesTests(unittest.TestCase):
+    def stay(self, drill, x, y, seconds=3.5, start_ms=0):
+        for i in range(int(seconds * 1000 / FRAME_MS)):
+            drill.frame([at(x, y)], None, start_ms + i * FRAME_MS)
+        return start_ms + int(seconds * 1000)
+
+    def test_staying_marks_the_place(self):
+        drill = Places(0)
+        self.stay(drill, 2, 1)
+        self.assertEqual(drill.found, {"door": (2, 1)})
+        self.assertEqual(drill.snapshot()["place"], "bed")
+
+    def test_walking_past_does_not(self):
+        drill = Places(0)
+        for i in range(50):
+            drill.frame([at(i * .1, 1)], None, i * FRAME_MS)
+        self.assertEqual(drill.found, {})
+
+    def test_staying_where_the_last_one_was_does_not_mark_the_next(self):
+        drill = Places(0)
+        self.stay(drill, 2, 1, seconds=8)
+        self.assertEqual(list(drill.found), ["door"])
+
+    def test_all_four_ends_it(self):
+        drill = Places(0)
+        end = self.stay(drill, 2, 1)
+        end = self.stay(drill, -1, 4, start_ms=end)
+        end = self.stay(drill, -3, 2, start_ms=end)
+        self.stay(drill, 2, 4, start_ms=end)
+        self.assertFalse(drill.running)
+        self.assertEqual(sorted(z["kind"] for z in drill.zones()), ["bathroom", "bed", "door", "seat"])
+
+    def test_something_the_room_does_not_have_can_be_skipped(self):
+        drill = Places(0)
+        drill.skip()
+        self.assertEqual(drill.snapshot()["place"], "bed")
+        self.assertEqual(drill.snapshot()["step"], 2)
+
+    def test_skipping_them_all_ends_it_with_nothing(self):
+        drill = Places(0)
+        for _ in range(4):
+            drill.skip()
+        self.assertFalse(drill.running)
+        self.assertEqual(drill.zones(), [])
+
+    def test_an_area_is_centred_where_they_stood(self):
+        drill = Places(0)
+        self.stay(drill, 2, 1)
+        self.assertEqual(drill.zones(), [{"id": "door", "name": "Entry", "kind": "door", "x0": 1.4, "y0": .4, "x1": 2.6, "y1": 1.6}])
+
+    def test_nobody_there_starts_the_wait_again(self):
+        drill = Places(0)
+        self.stay(drill, 2, 1, seconds=2)
+        drill.frame([], None, 2000)
+        self.stay(drill, 2, 1, seconds=2, start_ms=2100)
+        self.assertEqual(drill.found, {})
 
 
 def lap(path, corners, step=.1):

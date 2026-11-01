@@ -20,6 +20,7 @@ from .workshop import Workshop
 SOURCE = Path(__file__).resolve().parents[3]
 INSTALLED_RADAR_M = 1.46
 PRACTICE_LAP = ((-3.5, .5), (3.5, .5), (3.5, 5.5), (-3.5, 5.5))
+PRACTICE_PLACES = ((3.2, 1.2), (-1.6, 4.6), (-3, 2), (2.6, 3.8))
 TICK_S = 1
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
@@ -327,13 +328,15 @@ class Hub:
         if kind == "walk" and not zones:
             return "Add an area first"
         self.drill = {"walk": lambda: drills.Walk(zones, now), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now),
-                      "trace": lambda: drills.Trace(self.rooms.radar(), now)}[kind]()
+                      "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now)}[kind]()
         self.drill_gateway = gateway_id
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
         if state.kind == "simulator" and kind == "trace":
             self.fake.person.lap(PRACTICE_LAP)
+        if state.kind == "simulator" and kind == "places":
+            self.fake.person.stop_at(PRACTICE_PLACES)
         self._publish({"type": "state", **self.snapshot()})
         return None
 
@@ -375,6 +378,18 @@ class Hub:
             self.fake.person.wave()
         if after != before:
             self._publish({"type": "state", **self.snapshot()})
+
+    def skip_place(self):
+        if self.drill and self.drill.kind == "places" and self.drill.running:
+            before = self.drill.snapshot()
+            self.drill.skip()
+            self._drill_moved(self.states[self.drill_gateway], before)
+
+    def marked_zones(self):
+        """The areas with those just marked in place of any of the same kind."""
+        made = self.drill.zones() if self.drill and self.drill.kind == "places" else []
+        kept = [z for z in self.rooms.current()["zones"] if z["kind"] not in {m["kind"] for m in made} and z["id"] not in {m["id"] for m in made}]
+        return [*kept, *made] if made else None
 
     def traced_shape(self):
         """The room as the last walk round it found it. What was on the old walls stays if it still fits."""

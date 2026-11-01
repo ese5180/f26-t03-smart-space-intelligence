@@ -4,6 +4,8 @@ Walk: someone visits every area, and each is ticked once the radar has put them 
 Wave: the Hub asks for waves at set times, so the answer is a score and not an impression.
 Postures: the Hub asks someone to stand, sit and lie down, and measures the height of each.
 Trace: someone walks along the walls and the Hub draws the room from it.
+Places: someone goes to the door, the bed, a chair and the bathroom door, and each becomes an area where the radar put them,
+which is where it will put them later, whatever a tape measure says.
 Results keep every time, so a run doubles as labelled data for tuning the detectors."""
 import math
 from statistics import median
@@ -22,6 +24,10 @@ POSES = ("stand", "sit", "lie")
 SETTLE_MS, HOLD_MS = 10_000, 20_000
 POSE_MS = SETTLE_MS + HOLD_MS
 ASKED, LOST, TIME_UP = "asked", "lost", "time"
+PLACES = {"door": ("Entry", 1.2, 1.2), "bed": ("Bed", 1.8, 2.2), "seat": ("Chair", 1.0, 1.0), "bathroom": ("Bathroom door", 1.0, 1.0)}  # name, width, depth
+PLACE_HOLD_MS = 3000      # staying this long marks a place
+PLACE_STEADY_M = .4       # within this of where they stopped
+PLACE_MOVED_M = 1.0       # the next place is this far from the last, or they have not gone there yet
 
 
 class Walk:
@@ -108,6 +114,69 @@ class Trace:
     def result(self):
         return {"walked_m": round(self.path.walked_m, 1), "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped,
                 **({"width": self.room["width"], "depth": self.room["depth"]} if self.room else {})}
+
+
+class Places:
+    kind = "places"
+
+    def __init__(self, t_ms):
+        self.started_ms = self.last_ms = t_ms
+        self.left = list(PLACES)
+        self.found = {}
+        self.stopped_at = None   # (x, y, t_ms) where someone has stopped
+        self.previous = None
+        self.stopped = None
+        self.running = True
+
+    def frame(self, targets, motion, t_ms):
+        self.last_ms = t_ms
+        spots = [(t["x_mm"] / 1000, t["y_mm"] / 1000) for t in targets]
+        spots = [spot for spot in spots if self.previous is None or math.dist(spot, self.previous) >= PLACE_MOVED_M]
+        if not spots:
+            self.stopped_at = None
+            return
+        here = spots[0]
+        if self.stopped_at is None or math.dist(here, self.stopped_at[:2]) > PLACE_STEADY_M:
+            self.stopped_at = (*here, t_ms)
+        elif t_ms - self.stopped_at[2] >= PLACE_HOLD_MS:
+            self.found[self.left[0]] = here
+            self.previous = here
+            self._next()
+
+    def _next(self):
+        self.left.pop(0)
+        self.stopped_at = None
+        self.running = bool(self.left)
+
+    def skip(self):
+        self._next()
+
+    def tick(self, t_ms):
+        if t_ms - self.started_ms >= WALK_LIMIT_MS:
+            self.stop(t_ms, TIME_UP)
+
+    def wave(self, t_ms):
+        pass
+
+    def stop(self, t_ms, reason):
+        self.last_ms = t_ms
+        self.stopped = reason
+        self.running = False
+
+    def zones(self):
+        made = []
+        for kind, (x, y) in self.found.items():
+            name, width, depth = PLACES[kind]
+            made.append({"id": kind, "name": name, "kind": kind, "x0": round(x - width / 2, 2), "y0": round(y - depth / 2, 2),
+                         "x1": round(x + width / 2, 2), "y1": round(y + depth / 2, 2)})
+        return made
+
+    def snapshot(self):
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "place": self.left[0] if self.left else None,
+                "step": len(PLACES) - len(self.left) + 1, "steps": len(PLACES), "found": list(self.found)}
+
+    def result(self):
+        return {"found": list(self.found), "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped}
 
 
 class WaveTrial:
