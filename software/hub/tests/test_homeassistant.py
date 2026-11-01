@@ -63,7 +63,6 @@ class FakeClient:
     def publish(self, topic, payload, qos=0, retain=False):
         self.log.append((topic, payload, qos, retain))
         self.events.append(f"publish {topic}")
-        return SimpleNamespace(wait_for_publish=lambda timeout: None)
 
     def says(self, topic):
         return [payload for logged, payload, _, _ in self.log if logged == topic]
@@ -147,6 +146,12 @@ class StaysOff(Bridge):
         self.assertEqual(status["tone"], "bad")
         self.assertIn("paho-mqtt==2.1.0", status["words"])
 
+    async def test_the_card_says_what_is_missing_before_anyone_turns_it_on(self):
+        self.bridge.make_client = None
+        status = self.bridge.status(self.now)
+        self.assertEqual(status["tone"], "")
+        self.assertIn("paho-mqtt", status["words"])
+
 
 class Connecting(Bridge):
     async def test_the_last_will_says_offline_and_is_retained(self):
@@ -193,11 +198,19 @@ class Connecting(Bridge):
         await self.bridge._close()
         self.assertLess(client.events.index(f"publish {self.bridge.available}"), client.events.index("disconnect"))
 
-    async def test_a_broker_that_goes_mid_goodbye_is_not_an_error(self):
+    async def test_pahos_thread_ending_early_is_not_an_error(self):
         client = await self.occupied()
-        client.publish = mock.Mock(side_effect=None, return_value=SimpleNamespace(wait_for_publish=mock.Mock(side_effect=RuntimeError("gone"))))
+        client.loop_stop = mock.Mock(side_effect=AttributeError("'NoneType' object has no attribute 'join'"))
         await self.bridge._close()
         self.assertIn("disconnect", client.events)
+
+    async def test_an_old_failure_is_not_said_of_a_new_attempt(self):
+        client = await self.connected()
+        await self.bridge._close()
+        client.on_connect_fail(client, None)
+        self.settings.update({"homeassistant": {"host": "other.test"}})
+        await self.step()
+        self.assertEqual(self.bridge.status(self.now)["words"], "Trying to reach other.test.")
 
     async def test_the_device_stays_when_the_room_is_renamed(self):
         client = await self.occupied()

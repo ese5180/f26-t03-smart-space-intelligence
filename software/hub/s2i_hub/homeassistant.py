@@ -1,18 +1,15 @@
 """Show the room in Home Assistant, through a broker the person chose. Nothing connects until Settings names one.
 
-The frame path never comes here. GatewayState keeps the latest values as frames arrive, a task reads them once a second
-and publishes what changed, off the event loop, and paho's own thread does the network with its own back-off. So a slow
-or dead broker costs the radar nothing.
+The frame path never comes here. GatewayState keeps the latest values, a task reads them once a second and publishes what
+changed, off the event loop, and paho's thread does the network with its own back-off. A dead broker costs the radar nothing.
 
-Without fresh frames every entity is unavailable, never off (SRS-03). One availability topic does this and also carries
-the last-will message, so a Hub that died and a radar that went quiet read the same. With fresh frames but no verdict yet,
-as in the first ten minutes, an entity says None, which Home Assistant shows as unknown. States are not retained, so
-nothing about the room stays on the broker once the Hub has gone.
+Without fresh frames every entity is unavailable, never off (SRS-03). One availability topic says so and also carries the
+last-will message, so a Hub that died and a radar gone quiet read the same. With fresh frames but no verdict yet an entity
+says None, which Home Assistant shows as unknown. States are not retained, so nothing about the room outlives the Hub.
 
-A replay is never published, so a recording cannot set off someone's automations. Practice is a device of its own for the
-same reason. Bathroom and bed areas stay home, because their occupancy is a bathroom visit or a night's sleep, and posture
-has its own switch: 72 changes in 3.5 hours would write someone's routine into another system's history. No position
-is ever sent."""
+A replay is never published, so a recording cannot set off an automation, and practice is a device of its own for the same
+reason. Bathroom and bed areas stay home, because their occupancy is a bathroom visit or a night's sleep. Posture has its
+own switch: 72 changes in 3.5 hours would write someone's routine into another system's history. No position is ever sent."""
 import asyncio
 import json
 import secrets
@@ -32,13 +29,10 @@ HA_STATUS = "homeassistant/status"  # says online when Home Assistant starts, an
 CHECK_S = 1
 KEEPALIVE_S = 30         # a Hub that loses power reads unavailable after about 1.5 times this
 RETRY_S = (1, 60)        # the first and the longest wait between attempts; paho doubles it each time
-FAREWELL_S = 2
 ONLINE, OFFLINE = "online", "offline"
 ON, OFF, NOT_SURE = "ON", "OFF", "None"
-ROOM = {"occupied": ON, "vacant": OFF}
-AREA = {"occupied": ON, "empty": OFF}
+READS = {"occupied": ON, "vacant": OFF, "empty": OFF}
 KEPT_HOME = ("bathroom", "bed")
-POSTURES = ("stand", "sit", "floor", "unknown")
 CONNECTED, REFUSED, UNREACHABLE = "connected", "refused", "unreachable"
 
 
@@ -48,24 +42,15 @@ def paho_client(client_id):
 
 class HomeAssistant:
     def __init__(self, settings, states, password_file, make_client=paho_client if Client else None):
-        self.settings, self.states = settings, states
-        self.password_file = password_file
-        self.make_client = make_client
-        self.password = self._saved_password()
-        self.client = None
-        self.using = None        # what the client was made with
+        self.settings, self.states, self.password_file, self.make_client = settings, states, password_file, make_client
+        self.password = password_file.read_text(encoding="utf-8") if password_file.is_file() else ""
+        self.client = self.using = None  # using is what the client was made with
         self.device = self.root = self.available = None
         self.sent = {}           # topic: payload, what the broker has been told
         self.posture_seen = False
         self.link = None         # these three are written on paho's thread
         self.fresh = False       # everything must go out again
         self.strays = set()      # discovery left on the broker for something that has since gone
-
-    def _saved_password(self):
-        try:
-            return self.password_file.read_text(encoding="utf-8")
-        except OSError:
-            return ""
 
     def set_password(self, password):
         """Kept with this computer's other secrets, not in settings.json, which the page reads back."""
@@ -78,8 +63,7 @@ class HomeAssistant:
 
     def _source(self):
         """The real gateway whenever there is one, even while it is away. Practice only if there is not."""
-        kinds = [state for state in self.states.values() if state.kind == "gateway"] or [state for state in self.states.values() if state.kind == "simulator"]
-        return kinds[0] if kinds else None
+        return next((state for kind in ("gateway", "simulator") for state in self.states.values() if state.kind == kind), None)
 
     def _wanted(self):
         ha, state = self.settings["homeassistant"], self._source()
@@ -101,23 +85,18 @@ class HomeAssistant:
             client.username_pw_set(username, password or None)
         client.reconnect_delay_set(*RETRY_S)
         client.connect_async(host, port, KEEPALIVE_S)
+        self.client, self.using, self.link = client, wanted, None
         client.loop_start()
-        self.client, self.using = client, wanted
 
     async def _close(self):
-        client, connected = self.client, self.link == CONNECTED
-        self.client = self.using = self.link = None
+        client, self.client, self.using, self.link = self.client, None, None, None
         self.sent.clear()
         if client:
-            await asyncio.to_thread(self._farewell, client, connected)
+            await asyncio.to_thread(self._farewell, client)
 
-    def _farewell(self, client, connected):
+    def _farewell(self, client):
         """A clean disconnect does not set off the last-will message, so the broker is told first."""
-        try:
-            if connected:
-                client.publish(self.available, OFFLINE, qos=1, retain=True).wait_for_publish(FAREWELL_S)
-        except (RuntimeError, ValueError):
-            pass  # The broker went first. Its last-will message speaks for the Hub.
+        client.publish(self.available, OFFLINE, retain=True)
         client.disconnect()
         try:
             client.loop_stop()
@@ -157,36 +136,35 @@ class HomeAssistant:
                  # No device class: the safety class would show off as Safe, which a radar cannot promise.
                  "help": ("binary_sensor", {"name": "May need help"})}
         if self.settings["homeassistant"]["posture"] and self.posture_seen:
-            found["posture"] = ("sensor", {"name": "Posture", "device_class": "enum", "options": POSTURES})
+            found["posture"] = ("sensor", {"name": "Posture", "device_class": "enum", "options": ["stand", "sit", "floor", "unknown"]})
         for zone in self._areas(state):
             found[f"area-{zone['id']}"] = ("binary_sensor", {"name": zone["name"], "device_class": "occupancy"})
         return found
-
-    def _config(self, key, fields, state):
-        name = f"{self.settings['room_name']}{' (practice)' if state.kind == 'simulator' else ''}"
-        return json.dumps({**fields, "unique_id": f"{self.device}_{key}", "state_topic": f"{self.root}/{key}", "availability_topic": self.available,
-                           "device": {"identifiers": [self.device], "name": name, "manufacturer": "T03 Velo", "model": "S²I Hub"},
-                           "origin": {"name": "S²I Hub"}}, sort_keys=True)
 
     def _readings(self, state, now_ms):
         """What each entity says. Asked only with fresh frames, so None here means not sure, not no data."""
         room = state.occupancy(now_ms)["state"]
         people = state.frame["targets"]
         care = state.care.snapshot(now_ms)
-        return {"occupancy": ROOM.get(room, NOT_SURE),
+        return {"occupancy": READS.get(room, NOT_SURE),
                 # A still person loses their track, so an occupied room with nobody in view still has someone in it.
                 "people": str(max(len(people), 1)) if room == "occupied" else "0" if room == "vacant" else NOT_SURE,
                 # Off says something was watching. With care turned off, or the room not yet read, nothing was.
                 "help": ON if care and care["stage"] == ALERT else NOT_SURE if room == "unknown" or not self.settings["care"]["enabled"] else OFF,
                 "posture": (people[0]["posture"] or "unknown") if len(people) == 1 else "unknown",
-                **{f"area-{zone['id']}": AREA.get(zone["state"], NOT_SURE) for zone in self._areas(state)}}
+                **{f"area-{zone['id']}": READS.get(zone["state"], NOT_SURE) for zone in self._areas(state)}}
 
     def _messages(self, state, now_ms):
         """All the broker should hold, in order: what exists, what it reads, then whether to believe it."""
         reporting = state.reporting(now_ms)
         self.posture_seen = self.posture_seen or (reporting and any(target["posture"] for target in state.frame["targets"]))
         entities = self._entities(state)
-        messages = {f"{DISCOVERY}{platform}/{self.device}/{key}/config": self._config(key, fields, state) for key, (platform, fields) in entities.items()}
+        shared = {"availability_topic": self.available, "origin": {"name": "S²I Hub"},
+                  "device": {"identifiers": [self.device], "name": f"{self.settings['room_name']}{' (practice)' if state.kind == 'simulator' else ''}",
+                             "manufacturer": "T03 Velo", "model": "S²I Hub"}}
+        messages = {f"{DISCOVERY}{platform}/{self.device}/{key}/config":
+                    json.dumps({**fields, **shared, "unique_id": f"{self.device}_{key}", "state_topic": f"{self.root}/{key}"}, sort_keys=True)
+                    for key, (platform, fields) in entities.items()}
         if reporting:
             readings = self._readings(state, now_ms)
             messages.update({f"{self.root}/{key}": readings[key] for key in entities})
@@ -198,10 +176,9 @@ class HomeAssistant:
         if self.fresh:
             self.fresh = False
             self.sent.clear()
-        gone = {topic for topic in self.sent if topic not in messages and topic.startswith(DISCOVERY)}
         while self.strays:
-            gone.add(self.strays.pop())
-        changes = [(topic, "", True) for topic in sorted(gone) if topic not in messages]
+            self.sent.setdefault(self.strays.pop(), "")
+        changes = [(topic, "", True) for topic in self.sent if topic not in messages and topic.startswith(DISCOVERY)]
         self.sent = {topic: payload for topic, payload in self.sent.items() if topic in messages}
         for topic, payload in messages.items():
             if self.sent.get(topic) != payload:
@@ -235,10 +212,9 @@ class HomeAssistant:
             await self._close()
 
     def _words(self, now_ms):
-        ha, state = self.settings["homeassistant"], self._source()
-        host = ha["host"]
+        ha, state, host = self.settings["homeassistant"], self._source(), self.settings["homeassistant"]["host"]
         if not self.make_client:
-            return "bad", f"One piece is missing on this computer: paho-mqtt. Whoever set up S²I can add it with pip install {PIN}, then start S²I again."
+            return "bad" if ha["enabled"] else "", f"One piece is missing on this computer: paho-mqtt. Whoever set up S²I can add it with pip install {PIN}, then start S²I again."
         if not ha["enabled"]:
             return "", "Off. Nothing is shared with Home Assistant."
         if not host:
