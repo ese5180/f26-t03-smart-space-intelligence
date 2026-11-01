@@ -11,12 +11,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.care import CareWatch
 from s2i_hub.hub import Config, Hub
+from s2i_hub.insights import Insights
 from s2i_hub.people import People
 from s2i_hub.postures import Postures
-from s2i_hub.rooms import in_room
+from s2i_hub.rooms import DEFAULT_RADAR, Rooms, in_room
 from s2i_hub.routines import Routines
 from s2i_hub.services import RoomServices
-from s2i_hub.settings import DEFAULTS, merged
+from s2i_hub.settings import DEFAULTS, Settings, merged
 from s2i_hub.sources.replay import ReplaySource
 from s2i_hub.state import GatewayState
 from s2i_hub.store import Timeline
@@ -286,6 +287,56 @@ class StoredFiles(unittest.TestCase):
                     json.dumps({**frame(1), "targets": [{"x_mm": 1}]}), json.dumps({**frame(1), "received_unix_ms": "soon"})):
             state = self.replay(bad, json.dumps({**frame(2, person()), "received_unix_ms": NOON}))
             self.assertEqual((state.frame["frame"], state.invalid, state.seq), (2, 1, 2), bad)
+
+    def test_a_bad_day_file_costs_that_day_and_not_the_hub(self):
+        day = datetime.fromtimestamp(NOON / 1000).strftime("%Y-%m-%d")
+        for stored in ("[]", "3", '{"frames": "many"}', '{"hours": [1]}', '{"cells": 3}', '{"areas": {"Bed": null}}', '{"frames": -5}', '{"frames": NaN}'):
+            (self.folder / f"{day}.json").write_text(stored, encoding="utf-8")
+            insights = Insights(self.folder)
+            insights.frame([{"x_mm": 1, "y_mm": 1}], NOON)
+            insights.area("Bed", 1, NOON)
+            self.assertEqual(insights.report(day)["frames"], 1, stored)
+
+    def test_a_day_file_cannot_say_it_is_some_other_day(self):
+        day = datetime.fromtimestamp(NOON / 1000).strftime("%Y-%m-%d")
+        (self.folder / f"{day}.json").write_text('{"day": "never", "frames": 5}', encoding="utf-8")
+        insights = Insights(self.folder)
+        insights.frame([], NOON)
+        insights.flush()
+        self.assertEqual(insights.report(day)["frames"], 6)
+        self.assertEqual(insights.days(), [day])
+
+    def test_a_settings_file_of_the_wrong_shape_gives_the_defaults(self):
+        path = self.folder / "settings.json"
+        for stored, section, key in (("[]", "care", "check_s"), ('{"care": 3}', "care", "check_s"), ('{"care": {"check_s": "soon"}}', "care", "check_s"),
+                                     ('{"night_path": {"from": "late"}}', "night_path", "from")):
+            path.write_text(stored, encoding="utf-8")
+            self.assertEqual(Settings(path)[section][key], DEFAULTS[section][key], stored)
+
+    def test_a_damaged_layout_is_passed_over(self):
+        rooms = Rooms(self.folder)
+        rooms.save([BATH], NOON)
+        rooms.save([], NOON)
+        for stored in (b'{"room": "defa', b"\x80", b"[]", b'{"version": 2, "zones": [{"id": 1}]}'):
+            (self.folder / "default" / "v0002.json").write_bytes(stored)
+            again = Rooms(self.folder)
+            self.assertEqual(again.current()["zones"], [BATH], stored)
+            self.assertEqual(len(again.versions()), 1)
+
+    def test_a_damaged_room_shape_is_the_sample_room_again(self):
+        rooms = Rooms(self.folder)
+        rooms.save_shape({"outline": [[0, 0], [4, 0], [4, 4]], "radar": DEFAULT_RADAR})
+        for stored in (b'{"outl', b"\x80", b"{}", b'{"outline": 3, "radar": {}}'):
+            (self.folder / "default" / "shape.json").write_bytes(stored)
+            again = Rooms(self.folder)
+            self.assertEqual((again.walls(), again.radar()), (None, DEFAULT_RADAR), stored)
+
+    def test_a_pointer_to_nowhere_is_passed_over(self):
+        rooms = Rooms(self.folder)
+        rooms.save([BATH], NOON)
+        for stored in (b"\x80", "²".encode(), b"7"):
+            (self.folder / "default" / "current.txt").write_bytes(stored)
+            self.assertEqual(Rooms(self.folder).current()["zones"], [BATH], stored)
 
 
 if __name__ == "__main__":
