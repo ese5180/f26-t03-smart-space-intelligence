@@ -126,7 +126,7 @@ The shell shows passwords when it lists networks, and moving one means deleting 
 
 The radar can hold a track on something that is not there, so the Hub decides which tracks are people (`s2i_hub/people.py`). The first track in an empty room counts at once. A track that begins beside someone counts once it has moved 0.8 m, or if it begins near where a person was lost in the last 30 s. Over 226,000 recorded frames this took two or more tracks from 27.9% of frames to 1.7%, and left nobody in 1.6%, some of them the false track alone. A second person who is already sitting still when the Hub starts is not counted until they move. Recordings keep every track.
 
-Once a room has been drawn, a track more than 0.3 m past its walls is nobody. If that leaves the room looking empty, Home says the radar sees something past the walls, because a wall drawn in the wrong place would otherwise hide someone. The sample room filters nothing.
+Once a room has been drawn, a track more than 0.3 m past its walls is nobody. Home says so if that leaves the room in view empty, and the room reads not sure rather than vacant while it lasts, because a wall drawn in the wrong place would otherwise hide someone. Someone past a wrongly drawn wall gets no care either. The sample room filters nothing.
 
 ## Trying it with a person
 
@@ -137,7 +137,7 @@ Green lights show that devices are talking, not that the radar sees anyone. Devi
 | Walk the room | Names each area in turn and ticks it after a second inside. Keeps the whole path on the floor, and says how often the radar lost the person |
 | Try waving | Chimes and asks for a wave six times, with stillness between. Scores waves seen when asked, and any seen without being asked |
 | Stand, sit, lie down | Asks for each in turn and measures the height of each |
-| Trace the walls | Someone walks a lap a step from the walls. The Hub offers a rectangle and the radar's heading, and finishes by itself when the lap closes. A wall behind the radar or an alcove has to be drawn in Room. Not yet tried on a real lap |
+| Trace the walls | Someone walks a lap a step from the walls. The Hub offers a rectangle and the radar's heading, and finishes by itself once the lap closes round enough of the room. Areas and furniture turn with the radar. A wall behind the radar or an alcove has to be drawn in Room. Not yet tried on a real lap |
 | Mark the places | Someone goes to the door, the bed, a chair and the bathroom door and stays a few seconds at each. Each becomes an area where the radar put them, which is where it will put them later. Not yet tried in a real room |
 
 Each result goes on the timeline. A wave run keeps every time, so it also serves as labelled data for tuning the detector.
@@ -164,7 +164,7 @@ Sitting or standing still is no concern, however long it lasts. Someone on the f
 | On the floor with no drop seen | 40 s | 120 s |
 | Otherwise | 15 min | 30 min |
 
-Only getting up ends a concern about the floor: three seconds sitting or standing, with points near them to show it. Moving about on the floor does not, and a wave from the floor is passed on to staff and cancels nothing. A height with no points near it for 30 s is not believed. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person, and someone up beside where it vanished ends the concern.
+Only getting up ends a concern about the floor: three seconds sitting, standing or in bed, with points near them to show it. Moving about on the floor does not, a track lost by a door has not left, and a wave from the floor is passed on to staff and cancels nothing. A height with no points near it for 30 s is not believed. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person. Someone up within a metre of where it vanished ends the concern with the words "Someone is there with them", because the Hub cannot tell if that is the person or a helper.
 
 Nothing here has been tested on a real fall. On 6 tracked hours of real use the only concerns were the two times someone lay on the floor on purpose, but those hours are one person in one room, and a chair 2 m from the radar and a bed have not been measured. Sitting and lying on the floor read the same. Radar software without elevation gives no posture, and the Hub then watches for someone who stopped abruptly and stayed down, or who has not moved for a long time away from a bed or chair.
 
@@ -172,9 +172,9 @@ The long waits come from 5.7 hours of real recordings with no fall in them, with
 
 ## Room status
 
-Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. A track that ends in a bed or chair area does not count towards that: anyone leaving would be seen somewhere else on the way out, so the room stays occupied for up to 12 hours or until someone is seen. This has not been tested on a sleeping person. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
+Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. A track that ends in a bed or chair area does not count towards that: the room stays occupied for up to 12 hours, until a track that begins at that bed or chair lasts five seconds. A blip or someone else coming and going does not end it, and if the radar was blind since then it says not sure. This has not been tested on a sleeping person. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
 
-Staff press In service when they start and Done when they finish, so housekeeping is not read as the guest coming back. Done also ends the cleaning request. Rented says if the room is sold tonight. There is no link to a hotel's booking system, so someone has to set it.
+Staff press In service when they start and Done when they finish, so housekeeping is not read as the guest coming back. Done also ends the cleaning request, and two hours in service is mentioned in case it was forgotten. Rented says if the room is sold tonight. There is no link to a hotel's booking system, so someone has to set it.
 
 ## Practice
 
@@ -198,15 +198,28 @@ Quiet services watch the ordinary day (`s2i_hub/routines.py`). Each has its own 
 | Housekeeping | A guest who asked for it has gone out, unless Do not disturb is on | 5 min | Yes |
 | Long Do not disturb | Do not disturb has been on this long. It does not replace the hotel's own check | 24 h | No |
 | Rented and occupied differ | Someone is in a room marked not rented, or a rented room has looked empty for a day | 10 min, 24 h | Yes |
-| Not reporting | The radar has gone quiet. Not while the guest has paused sensing | 5 min | Yes |
+| Housekeeping left on | In service has stayed on this long | 2 h | Yes |
+| Not reporting | Frames that had been coming have stopped. Not while the guest has paused sensing | 5 min | Yes |
 
-What people do in their room is theirs, so anything about a person's body or sleep is off, and not even counted, until someone turns it on with that person's agreement.
+What people do in their room is theirs, so anything about a person's body or sleep is off until someone turns it on with that person's agreement. Until then visits to a bathroom area and time in a bed area stay out of the timeline and the totals, lying down is shown live but not kept, and how long someone kept still and the week view are not counted or shown.
 
 The radar does not see through a bathroom door, so a track ends there and the room looks empty. A visit therefore lasts until someone is seen after leaving the area, and the room does not count as empty until then. Nothing is claimed while the radar is down.
 
-Room use on the History page gives the day in short: time on the floor, anything worth a look, trips out of bed at night, bathroom visits and how long a rented room looked empty. Empty hours are given for both the 10 minute wait and a 30 minute one, and are marked as an estimate because air conditioning is not connected. It also says how long someone was in but barely moved for half an hour or more, which is where a sensor that needs movement could call a room empty. This week shows the last seven days hour by hour, and a day nothing was watching is left blank rather than shown as empty. It is there to look at: nothing is compared or sent from it. Like the rest of that page, these are totals and no moment can be read back from them.
+Room use on the History page gives the day in short: time on the floor, anything worth a look, trips out of bed at night, bathroom visits and how long a rented room looked empty. Empty hours are given for both the 10 minute wait and a 30 minute one, and are marked as an estimate because air conditioning is not connected. With Up at night turned on it also says how long someone was in but barely moved for half an hour or more, which is where a sensor that needs movement could call a room empty. With any service for a person turned on, This week shows the last seven days hour by hour, and a day nothing was watching is left blank rather than shown as empty. It is there to look at: nothing is compared or sent from it. Like the rest of that page, these are totals and no moment can be read back from them.
 
 These waits are reasoned, not measured: none has been tested on a real resident or guest, and bathroom and bed areas depend on where they are drawn. In Practice, each minute of a wait takes a second.
+
+## Home Assistant
+
+Settings has a Home Assistant card. It is off until you turn it on and give a broker address, and the room then appears in Home Assistant by itself through MQTT discovery. It needs `pip install paho-mqtt==2.1.0`. Without that the Hub runs as normal and the card says what is missing.
+
+It shares room occupancy, each area's occupancy, people seen and may need help. Posture has its own switch and is off by default. Bathroom and bed areas, routines, positions and recordings are never sent. The filter goes by the kind of area, so an Other area named Toilet would still go out.
+
+Without fresh frames every entity is unavailable, never off, and a last-will message does the same if the Hub stops without warning. With fresh frames but no verdict yet, an entity reads unknown. May need help turns on when staff would be told, and it is not a medical device. States are not retained, so nothing about the room stays on the broker. Readings go out on change, and once more five seconds after discovery, because Home Assistant misses those sent before it subscribes.
+
+Replays are never published, and practice appears as a separate device, so neither can set off a real automation. If the broker is down the Hub carries on and retries, waiting from 1 s up to 60 s. The password is kept in `~/.s2i/private`, not in `settings.json`, and the page never gets it back. The link is not encrypted, so keep the broker on a private network.
+
+Tested with Home Assistant 2024.12.5 and amqtt on Windows against the simulator, not yet with a real gateway or Mosquitto.
 
 ## Device states
 
@@ -308,6 +321,8 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 | `s2i_hub/care.py` | Someone who may need help. Pure logic |
 | `s2i_hub/services.py` | Night path and curtain rules. Pure logic |
 | `s2i_hub/routines.py` | Quiet services for carers and for the room. Pure logic |
+| `s2i_hub/tracing.py` | A room drawn from a walk round it. Pure logic |
+| `s2i_hub/homeassistant.py` | The optional link to Home Assistant |
 | `s2i_hub/insights.py` | Daily totals of how the room was used |
 | `s2i_hub/notify.py` | Messages out of the room |
 | `s2i_hub/ota.py` | Image checks and updating the gateway over Bluetooth |
@@ -337,3 +352,5 @@ No hardware needed. The built-in gateway is a real TCP server speaking LAN v1.
 cd software/hub
 python -m unittest discover -s tests
 ```
+
+`tests/test_properties.py` tries the rules on generated sequences with Hypothesis, and skips if that is not installed. `S2I_EXAMPLES` sets how many cases each one tries. `tests/test_found.py` keeps the plain cases those runs found.
