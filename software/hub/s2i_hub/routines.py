@@ -155,7 +155,7 @@ class Routines:
         if minute < by or self.morning_done or not self._on("morning_on"):
             return []
         self.morning_done = True
-        return self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] != "vacant" else []
+        return self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] == "occupied" else []
 
     def _away(self, t_ms, occupancy):
         state, since_ms = occupancy["state"], occupancy["since_ms"]
