@@ -185,6 +185,8 @@ class RoutineSettings(BaseModel):
     away_s: int = Field(ge=60, le=MAX_WAIT_S)
     housekeeping_on: bool
     housekeeping_s: int = Field(ge=60, le=MAX_WAIT_S)
+    dnd_on: bool
+    dnd_s: int = Field(ge=3600, le=7 * MAX_WAIT_S)
 
 
 class NotifySettings(BaseModel):

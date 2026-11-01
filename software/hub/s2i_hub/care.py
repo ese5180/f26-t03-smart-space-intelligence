@@ -39,6 +39,7 @@ class Watch:
         self.floor = False
         self.moved_ms = None
         self.waved_off = False
+        self.wave_noted = False
         self.lost = False
 
 
@@ -72,6 +73,24 @@ class CareWatch:
             watch.waved_off = True
             if watch.lost:
                 del self.watches[track]
+        return notes
+
+    def waved(self, track):
+        """A wave from someone upright says they are fine. From the floor, or once staff have been told, it may be a call
+        for help, so it is passed on and nothing is cancelled. It only ever speaks for the track that waved."""
+        watch = self.watches.get(track)
+        if watch is None:
+            return []
+        if watch.floor or watch.stage == ALERT:
+            if watch.stage == OK or watch.wave_noted:
+                return []
+            watch.wave_noted = True
+            return [("care.waved", self._detail(track, watch))]
+        notes = [("care.cleared", {**self._detail(track, watch), "reason": "waved"})] if watch.stage != OK else []
+        watch.stage = OK
+        watch.waved_off = True
+        if watch.lost:
+            del self.watches[track]
         return notes
 
     @staticmethod

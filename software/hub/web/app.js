@@ -28,9 +28,16 @@ const PAGES = ['home', 'areas', 'room', 'devices', 'software', 'history', 'setti
 const ROUTINE_WORDS = {
   bathroom: (d) => `In the bathroom for ${d.minutes} min`,
   night: (d) => `Up for ${d.minutes} min at night`,
-  morning: () => 'Not up yet this morning',
+  morning: () => 'Has not been up yet. Please say good morning',
+  dnd: (d) => `Do not disturb on for ${d.hours} hours`,
 };
-const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', morning: 'Up and about'};
+const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', morning: 'Up and about', dnd: 'Do not disturb is off'};
+
+function nightWords(night) {
+  const trips = {0: 'not up', 1: 'up once', 2: 'up twice'}[night.up] ?? `up ${night.up} times`;
+  const visits = {0: 'no bathroom visits', 1: 'one bathroom visit'}[night.bathroom] ?? `${night.bathroom} bathroom visits`;
+  return `${trips}, ${visits}${night.longest_min ? `, longest ${night.longest_min} min` : ''}`;
+}
 const TOAST_MS = 3500;
 const PARTLY_SEEN = .95;
 const PASSING_WAVES = .8;
@@ -101,6 +108,7 @@ const TIMELINE_TEXT = {
   'care.alert': () => 'Someone may need help. Staff told',
   'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off'}[d.reason] ?? 'No longer a concern'),
   'posture.changed': (d) => ({stand: 'Someone stood up', sit: 'Someone sat down', floor: 'Someone is on the floor'}[d.posture]),
+  'care.waved': () => 'They may be waving for attention. The concern stays until someone has looked',
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
   'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
   'service.curtain': (d) => ({open: 'Curtains opening', close: 'Curtains closing', stop: 'Curtains stopped', arrived: 'Curtains stopped moving'}[d.action]),
@@ -111,11 +119,13 @@ const TIMELINE_TEXT = {
   'drill.posture': () => 'Stood, sat and lay down for the radar',
   'software.done': (d) => d.words,
   'routine.raised': (d) => ROUTINE_WORDS[d.what]?.(d) ?? 'Worth a look',
+  'routine.bathroom_visit': () => 'Bathroom visit',
+  'routine.night_summary': (d) => `Last night: ${nightWords(d)}`,
   'routine.cleared': (d) => (d.reason === 'unknown' ? 'Can no longer see the room, so that concern is unresolved' : ROUTINE_ENDED[d.what] ?? 'All well again'),
-  'routine.away': () => 'The room is empty. Saving energy (decided, not sent)',
+  'routine.away': () => 'Looks empty. Saving energy (decided, not sent)',
   'routine.night_trip': () => 'Got up in the night',
   'routine.back': (d) => `Someone is back after ${duration(d.away_s * 1000)}`,
-  'routine.housekeeping': () => 'The room is ready for housekeeping',
+  'routine.housekeeping': () => 'Looks empty and asked for cleaning. Knock first',
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
@@ -607,11 +617,11 @@ const OCCUPANCY_WORDS = {occupied: 'Occupied', vacant: 'Vacant', unknown: 'Not s
 function renderRoomStatus(g) {
   const occupancy = g?.occupancy ?? {state: 'unknown'};
   const guest = hub?.guest ?? {};
-  let advice = 'Knock first.';
+  let advice = occupancy.state === 'occupied' ? 'Someone is in. Come back later.' : "Can't tell. Knock as usual.";
   if (guest.do_not_disturb) advice = 'Guest asked not to be disturbed.';
   else if (g?.care) advice = 'Go and look now.';
-  else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Ready for housekeeping.' : g?.routines?.away ? 'Looks empty. Saving energy.' : 'Looks empty. Staff may enter.';
-  else if (guest.make_up_room) advice = 'Guest asked for housekeeping, once they are out.';
+  else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Looks empty and asked for cleaning. Knock first.' : g?.routines?.away ? 'Looks empty. Saving energy. Knock first.' : 'Looks empty. Knock first.';
+  else if (guest.make_up_room && occupancy.state === 'occupied') advice = 'Asked for cleaning. Waiting for the guest to go out.';
   $('room-status-line').replaceChildren(document.createTextNode(OCCUPANCY_WORDS[occupancy.state]), Object.assign(document.createElement('span'), {textContent: advice}));
   $('guest-dnd').setAttribute('aria-pressed', String(Boolean(guest.do_not_disturb)));
   $('guest-mur').setAttribute('aria-pressed', String(Boolean(guest.make_up_room)));

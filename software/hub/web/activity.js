@@ -97,7 +97,7 @@ function dayLines(report) {
   if (report.night_trips) lines.push(times(report.night_trips, 'Up in the night'));
   if (report.bathroom_visits) lines.push(report.bathroom_visits === 1 ? '1 bathroom visit' : `${report.bathroom_visits} bathroom visits`);
   if (report.waves) lines.push(report.waves === 1 ? '1 wave' : `${report.waves} waves`);
-  if (report.away_s) lines.push(`Empty and saving energy for ${spoken(report.away_s)}`);
+  if (report.away_s) lines.push(`Looked empty for ${spoken(report.away_s)}. An estimate, and air conditioning is not connected`);
   return lines.length ? lines : ['A quiet day. Nothing to report.'];
 }
 

@@ -111,6 +111,8 @@ class Hub:
                 self._send_alert(state, detail)
             if kind in ("routine.raised", "routine.housekeeping"):
                 self._send_routine(state, kind, detail)
+            if kind == "care.waved":
+                self._send_wave(state)
             if kind == "gesture.wave" and self.drill and self.drill.running and state.id == self.drill_gateway:
                 self.drill.wave(now)
 
@@ -132,12 +134,22 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        words = {"bathroom": f"Someone has been in the bathroom in {room} for about {detail.get('minutes')} min.",
-                 "night": f"Someone in {room} has been up for about {detail.get('minutes')} min and has not gone back to bed.",
-                 "morning": f"Someone in {room} has not got up yet this morning."}
-        message = "The room looks empty and the guest asked for housekeeping." if kind == "routine.housekeeping" else words[detail["what"]]
+        seen = {"occupied": "Someone has been seen lately.", "vacant": "Nobody has been seen lately."}.get(detail.get("room"), "It cannot tell if anyone is in.")
+        words = {"bathroom": f"{room}: a long time in the bathroom, about {detail.get('minutes')} min. Worth a look.",
+                 "night": f"{room}: up for about {detail.get('minutes')} min and not back in bed. Worth a look.",
+                 "morning": f"{room} has not been up yet this morning. Please say good morning.",
+                 "dnd": f"{room} has had Do not disturb on for about {detail.get('hours')} hours. {seen} This does not replace your usual check."}
+        message = f"{room} looks empty and asked for cleaning. Please knock first." if kind == "routine.housekeeping" else words[detail["what"]]
         title = "Ready for housekeeping" if kind == "routine.housekeeping" else f"Worth a look: {room}"
         self._deliver(state, f"{'Practice: ' if practice else ''}{title}", message, urgent=False)
+
+    def _send_wave(self, state):
+        """A wave from the floor adds to the concern. It is told to whoever is already going to look."""
+        practice = state.kind == "simulator"
+        if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
+            return
+        room = self.settings["room_name"]
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice)
 
     def _deliver(self, state, title, message, urgent):
         task = asyncio.create_task(self._send(state, title, message, urgent))

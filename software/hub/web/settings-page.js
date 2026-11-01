@@ -26,6 +26,8 @@ const FIELDS = [
   ['set-away-wait', 'routines.away_s', 'minutes'],
   ['set-keeping-on', 'routines.housekeeping_on', 'check'],
   ['set-keeping-wait', 'routines.housekeeping_s', 'minutes'],
+  ['set-dnd-on', 'routines.dnd_on', 'check'],
+  ['set-dnd-wait', 'routines.dnd_s', 'hours'],
   ['set-ntfy', 'notify.ntfy_url', 'text'],
   ['set-webhook', 'notify.webhook_url', 'text'],
   ['set-practice', 'notify.practice', 'check'],
@@ -43,12 +45,13 @@ function patch(path, value) {
 
 function show(field, type, value) {
   if (type === 'check') field.checked = value;
-  else field.value = type === 'minutes' ? value / 60 : value;
+  else field.value = type === 'minutes' ? value / 60 : type === 'hours' ? value / 3600 : value;
 }
 
 function take(field, type) {
   if (type === 'check') return field.checked;
   if (type === 'minutes') return Math.round(Number(field.value) * 60);
+  if (type === 'hours') return Math.round(Number(field.value) * 3600);
   return type === 'number' ? Number(field.value) : field.value.trim();
 }
 

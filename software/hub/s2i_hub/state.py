@@ -102,7 +102,7 @@ class GatewayState:
         self.care = CareWatch()
         self.configure_care()
         self.services = RoomServices(settings)
-        self.routines = Routines(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1)
+        self.routines = Routines(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1, practice=kind == "simulator")
         self._reset_info()
 
     def configure_care(self):
@@ -248,8 +248,8 @@ class GatewayState:
             self.someone_ms = now_ms
         notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
         if self.settings["care"]["enabled"]:
-            if any(kind == "gesture.wave" for kind, _ in notes):
-                notes += self.care.acknowledge("waved")
+            for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
+                notes += self.care.waved(detail["track"])
             notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of)
         return notes
 

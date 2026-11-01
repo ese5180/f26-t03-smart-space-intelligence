@@ -5,6 +5,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.rooms import DEFAULT_RADAR
+from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import FRAME_EXPIRY_MS, INFO_WAIT_MS, STALE_MS, GatewayState
 
 
@@ -75,7 +76,8 @@ class RoutineTests(unittest.TestCase):
     ZONES = [{"id": "bath", "name": "Bathroom door", "kind": "bathroom", "x0": -1, "y0": 0, "x1": 1, "y1": 3}]
 
     def setUp(self):
-        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", radar={**DEFAULT_RADAR, "height": 1.46})
+        settings = merged(DEFAULTS, {"routines": {"bathroom_on": True, "away_s": 300}})
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", settings=settings, radar={**DEFAULT_RADAR, "height": 1.46})
         self.s.zones.set_zones(self.ZONES)
         self.s.connection(True, 0)
         self.seq = 0

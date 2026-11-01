@@ -94,7 +94,7 @@ class Insights:
             today["reconnects"] += 1
         elif kind == "routine.night_trip":
             today["night_trips"] += 1
-        elif kind == "zone.entered" and detail.get("kind") == "bathroom":
+        elif kind == "routine.bathroom_visit":
             today["bathroom_visits"] += 1
         elif kind == "posture.changed" and detail.get("posture") == "floor":
             today["floor"] += 1

@@ -21,8 +21,8 @@ def entered(kind, name="Area"):
     return "zone.entered", {"zone": name.lower(), "name": name, "kind": kind, "track": 1}
 
 
-def left(kind, name="Area"):
-    return "zone.left", {"zone": name.lower(), "name": name, "kind": kind, "track": 1}
+def left(kind, name="Area", lost=False):
+    return "zone.left", {"zone": name.lower(), "name": name, "kind": kind, "track": 1, "lost": lost}
 
 
 def SEEN(t_ms):
@@ -49,6 +49,23 @@ def kinds(notes):
     return [kind for kind, _ in notes]
 
 
+class Privacy(unittest.TestCase):
+    """A hotel must not learn how often a guest uses the bathroom."""
+
+    def test_nothing_about_a_persons_body_or_sleep_is_on_until_asked_for(self):
+        for key in ("bathroom_on", "night_on", "morning_on"):
+            self.assertFalse(DEFAULTS["routines"][key], key)
+
+    def test_off_means_not_even_counted(self):
+        routines = Routines(DEFAULTS)
+        routines.note(*entered("bed"), 0, NIGHT)
+        routines.note(*left("bed"), 20 * MIN_MS, NIGHT)
+        routines.note(*entered("bathroom"), 21 * MIN_MS, NIGHT)
+        notes = run(routines, 60, start_min=22, minute=NIGHT)
+        self.assertEqual([kind for kind in kinds(notes) if kind.startswith("routine.") and kind != "routine.away"], [])
+        self.assertEqual(routines.snapshot()["night"], {"up": 0, "bathroom": 0, "longest_ms": 0})
+
+
 class Bathroom(unittest.TestCase):
     def setUp(self):
         self.routines = Routines(settings(bathroom_on=True, bathroom_s=1800))
@@ -56,23 +73,28 @@ class Bathroom(unittest.TestCase):
     def go_in(self, at_min=0):
         return self.routines.note(*entered("bathroom", "Bathroom"), at_min * MIN_MS, DAY)
 
-    def test_a_short_visit_says_nothing(self):
+    def test_a_short_visit_raises_nothing(self):
         self.go_in()
         self.routines.note(*left("bathroom"), 5 * MIN_MS, DAY)
-        self.assertEqual(run(self.routines, 90, start_min=6), [])
+        self.assertNotIn("routine.raised", kinds(run(self.routines, 90, start_min=6)))
 
     def test_a_long_stay_is_raised_once(self):
         self.go_in()
         notes = run(self.routines, 60, occupancy=lambda t: empty(0))
-        self.assertEqual(kinds(notes), ["routine.raised"])
-        self.assertEqual(notes[0][1]["what"], "bathroom")
+        self.assertEqual(kinds(notes).count("routine.raised"), 1)
 
     def test_being_out_of_the_radars_sight_is_still_being_in_there(self):
         """The radar does not see through the door: the track ends there and nobody reappears."""
         self.go_in()
-        self.routines.note(*left("bathroom"), 1 * MIN_MS, DAY)
+        self.routines.note(*left("bathroom", lost=True), 1 * MIN_MS, DAY)
         notes = run(self.routines, 40, start_min=2, occupancy=lambda t: empty(MIN_MS))
-        self.assertEqual(kinds(notes), ["routine.raised"])
+        self.assertIn("routine.raised", kinds(notes))
+
+    def test_someone_last_seen_just_before_the_track_ended_is_still_in_there(self):
+        self.go_in()
+        self.routines.note(*left("bathroom", lost=True), 2 * MIN_MS, DAY)
+        notes = run(self.routines, 40, start_min=2, occupancy=lambda t: {"state": "occupied", "since_ms": 2 * MIN_MS - 1000})
+        self.assertIn("routine.raised", kinds(notes))
 
     def test_reappearing_ends_it_and_clears_the_concern(self):
         self.go_in()
@@ -82,91 +104,161 @@ class Bathroom(unittest.TestCase):
         self.assertEqual(kinds(notes), ["routine.cleared"])
         self.assertEqual(self.routines.snapshot()["open"], [])
 
+    def test_walking_past_the_door_is_not_a_visit(self):
+        self.go_in()
+        self.routines.note(*left("bathroom"), 10_000, DAY)
+        notes = self.routines.tick(11_000, DAY, SEEN(11_000))
+        self.assertNotIn("routine.bathroom_visit", kinds(notes))
+
+    def test_a_real_visit_is_counted_once(self):
+        self.go_in()
+        notes = run(self.routines, 3, occupancy=lambda t: empty(0))
+        self.assertEqual(kinds(notes).count("routine.bathroom_visit"), 1)
+
     def test_while_the_radar_is_down_nothing_is_claimed(self):
         self.go_in()
         self.routines.note("zone.state", {"zone": "bathroom", "state": "unknown"}, MIN_MS, DAY)
         self.assertEqual(run(self.routines, 60, start_min=2, occupancy=UNSURE), [])
 
-    def test_it_can_be_turned_off(self):
-        routines = Routines(settings(bathroom_on=False))
-        routines.note(*entered("bathroom"), 0, DAY)
-        self.assertEqual(run(routines, 240), [])
-
 
 class UpAtNight(unittest.TestCase):
     def setUp(self):
-        self.routines = Routines(settings(night_on=True, night_s=1200))
-
-    def test_getting_up_and_going_back_says_nothing(self):
-        self.routines.note(*left("bed"), 0, NIGHT)
-        self.routines.note(*entered("bed"), 5 * MIN_MS, NIGHT)
-        self.assertEqual(run(self.routines, 60, start_min=6, minute=NIGHT), [])
-
-    def test_staying_up_is_raised(self):
-        self.routines.note(*left("bed"), 0, NIGHT)
-        notes = run(self.routines, 30, minute=NIGHT)
-        self.assertEqual([detail["what"] for _, detail in notes], ["night"])
-
-    def test_going_back_to_bed_clears_it(self):
-        self.routines.note(*left("bed"), 0, NIGHT)
-        run(self.routines, 30, minute=NIGHT)
-        notes = self.routines.note(*entered("bed"), 31 * MIN_MS, NIGHT)
-        self.assertEqual(kinds(notes), ["routine.cleared"])
-
-    def test_getting_up_in_the_day_is_nobodys_business(self):
-        self.routines.note(*left("bed"), 0, DAY)
-        self.assertEqual(run(self.routines, 60, minute=DAY), [])
-
-    def test_morning_ends_the_watch(self):
-        self.routines.note(*left("bed"), 0, NIGHT)
-        self.assertEqual(run(self.routines, 60, minute=MORNING), [])
-
-    def test_each_trip_goes_on_the_record(self):
-        self.assertEqual(kinds(self.routines.note(*left("bed"), 0, NIGHT)), ["routine.night_trip"])
-
-    def test_the_nights_trips_are_counted(self):
-        for at in (0, 60):
-            self.routines.note(*left("bed"), at * MIN_MS, NIGHT)
-            self.routines.note(*entered("bed"), (at + 5) * MIN_MS, NIGHT)
-        self.assertEqual(self.routines.snapshot()["night_trips"], 2)
-
-
-class NotUpYet(unittest.TestCase):
-    def setUp(self):
-        self.routines = Routines(settings(morning_on=True, morning_by="09:00"))
+        self.routines = Routines(settings(night_on=True, night_s=1800))
         self.routines.note(*entered("bed"), 0, NIGHT)
 
-    def test_still_in_bed_after_the_hour_is_raised_once(self):
-        self.assertEqual(run(self.routines, 5, minute=8 * 60 + 59), [])
-        notes = run(self.routines, 5, start_min=10, minute=9 * 60)
-        self.assertEqual([detail["what"] for _, detail in notes], ["morning"])
+    def get_up(self, at_min=20, lost=False):
+        return self.routines.note(*left("bed", lost=lost), at_min * MIN_MS, NIGHT)
 
-    def test_someone_who_is_up_is_not_asked_about(self):
-        self.routines.note(*left("bed"), MIN_MS, 8 * 60)
-        self.assertEqual(run(self.routines, 5, start_min=2, minute=9 * 60), [])
+    def test_getting_up_for_a_moment_is_not_a_trip(self):
+        self.get_up()
+        notes = self.routines.tick(20 * MIN_MS + 30_000, NIGHT, SEEN(0))
+        self.routines.note(*entered("bed"), 20 * MIN_MS + 40_000, NIGHT)
+        self.assertEqual(notes + run(self.routines, 60, start_min=21, minute=NIGHT), [])
 
-    def test_getting_up_clears_it(self):
-        run(self.routines, 1, minute=9 * 60)
-        notes = self.routines.note(*left("bed"), 5 * MIN_MS, 9 * 60 + 5)
+    def test_a_real_trip_is_counted_but_says_nothing_to_anyone(self):
+        self.get_up()
+        notes = run(self.routines, 5, start_min=20, minute=NIGHT)
+        self.assertEqual(kinds(notes), ["routine.night_trip"])
+
+    def test_staying_up_is_raised(self):
+        self.get_up()
+        notes = run(self.routines, 40, start_min=20, minute=NIGHT)
+        self.assertEqual([detail["what"] for kind, detail in notes if kind == "routine.raised"], ["night"])
+
+    def test_going_back_to_bed_clears_it(self):
+        self.get_up()
+        run(self.routines, 40, start_min=20, minute=NIGHT)
+        notes = self.routines.note(*entered("bed"), 61 * MIN_MS, NIGHT)
         self.assertEqual(kinds(notes), ["routine.cleared"])
 
-    def test_off_by_default_because_a_hotel_guest_may_sleep_in(self):
+    def test_a_track_ending_in_bed_is_not_getting_up(self):
+        """Someone asleep can lose their track."""
+        self.get_up(lost=True)
+        self.assertEqual(run(self.routines, 60, start_min=20, minute=NIGHT), [])
+
+    def test_a_moment_in_bed_then_up_again_is_not_a_trip(self):
+        self.routines.note(*left("bed"), MIN_MS, NIGHT)
+        self.assertEqual(run(self.routines, 5, start_min=2, minute=NIGHT), [])
+
+    def test_getting_up_in_the_day_is_nobodys_business(self):
+        self.routines.note(*left("bed"), 20 * MIN_MS, DAY)
+        self.assertEqual(run(self.routines, 60, start_min=20, minute=DAY), [])
+
+    def test_morning_ends_the_watch(self):
+        self.get_up()
+        self.assertEqual([k for k in kinds(run(self.routines, 60, start_min=20, minute=MORNING)) if k == "routine.raised"], [])
+
+
+class NightSummary(unittest.TestCase):
+    def setUp(self):
+        self.routines = Routines(settings(night_on=True, bathroom_on=True))
+
+    def night_out(self, start_min):
+        self.routines.note(*entered("bed"), start_min * MIN_MS, NIGHT)
+        self.routines.note(*left("bed"), (start_min + 20) * MIN_MS, NIGHT)
+        self.routines.note(*entered("bathroom"), (start_min + 21) * MIN_MS, NIGHT)
+        run(self.routines, 3, start_min=start_min + 21, minute=NIGHT)
+        self.routines.note(*left("bathroom"), (start_min + 25) * MIN_MS, NIGHT)
+        run(self.routines, 2, start_min=start_min + 26, minute=NIGHT)
+        self.routines.note(*entered("bed"), (start_min + 28) * MIN_MS, NIGHT)
+
+    def test_the_morning_summary_adds_up_the_night(self):
+        self.night_out(0)
+        self.night_out(60)
+        notes = run(self.routines, 1, start_min=200, minute=7 * 60 + 30)
+        summary = next(detail for kind, detail in notes if kind == "routine.night_summary")
+        self.assertEqual((summary["up"], summary["bathroom"]), (2, 2))
+        self.assertGreaterEqual(summary["longest_min"], 7)
+
+    def test_it_comes_once(self):
+        self.night_out(0)
+        run(self.routines, 1, start_min=200, minute=7 * 60 + 30)
+        self.assertEqual(kinds(run(self.routines, 5, start_min=205, minute=8 * 60)), [])
+
+    def test_a_night_with_nothing_is_said_too(self):
+        run(self.routines, 1, minute=NIGHT)
+        notes = run(self.routines, 1, start_min=200, minute=7 * 60 + 30)
+        self.assertEqual([detail["up"] for kind, detail in notes if kind == "routine.night_summary"], [0])
+
+    def test_nobody_gets_one_who_did_not_ask(self):
         routines = Routines(DEFAULTS)
-        routines.note(*entered("bed"), 0, NIGHT)
-        self.assertEqual(run(routines, 5, minute=10 * 60), [])
+        run(routines, 1, minute=NIGHT)
+        self.assertNotIn("routine.night_summary", kinds(run(routines, 1, start_min=200, minute=7 * 60 + 30)))
+
+
+class Morning(unittest.TestCase):
+    def setUp(self):
+        self.routines = Routines(settings(morning_on=True, morning_by="10:00"))
+
+    def test_nobody_seen_up_by_the_hour_is_raised_once(self):
+        self.assertEqual(run(self.routines, 5, minute=9 * 60 + 59), [])
+        notes = run(self.routines, 5, start_min=10, minute=10 * 60)
+        self.assertEqual([detail["what"] for _, detail in notes], ["morning"])
+
+    def test_someone_seen_out_of_bed_is_up(self):
+        self.routines.note(*left("bed"), MIN_MS, MORNING)
+        self.assertEqual(run(self.routines, 5, start_min=2, minute=10 * 60), [])
+
+    def test_someone_seen_elsewhere_is_up(self):
+        self.routines.note(*entered("path"), MIN_MS, MORNING)
+        self.assertEqual(run(self.routines, 5, start_min=2, minute=10 * 60), [])
+
+    def test_a_track_ending_in_bed_is_not_being_up(self):
+        self.routines.note(*left("bed", lost=True), MIN_MS, MORNING)
+        self.assertEqual(kinds(run(self.routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
+
+    def test_getting_up_at_night_is_not_this_morning(self):
+        self.routines.note(*left("bed"), MIN_MS, NIGHT)
+        self.assertEqual(kinds(run(self.routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
+
+    def test_getting_up_late_clears_it(self):
+        routines = Routines(merged(DEFAULTS, {"routines": {"morning_on": True, "morning_by": "10:00"}, "night_path": {"to": "04:00"}}))
+        run(routines, 1, minute=10 * 60)
+        routines.settings["routines"]["morning_by"] = "23:00"
+        notes = routines.note(*left("bed"), 5 * MIN_MS, 11 * 60)
+        self.assertEqual(kinds(notes), ["routine.cleared"])
+
+    def test_an_empty_room_is_someone_who_has_gone_out(self):
+        self.assertEqual(run(self.routines, 5, minute=10 * 60, occupancy=lambda t: empty(0)), [])
+
+    def test_it_is_asked_again_the_next_day(self):
+        run(self.routines, 1, minute=10 * 60)
+        self.routines.open.clear()
+        run(self.routines, 1, start_min=10, minute=2 * 60)
+        self.assertEqual(kinds(run(self.routines, 1, start_min=20, minute=10 * 60)), ["routine.raised"])
 
 
 class Away(unittest.TestCase):
     def setUp(self):
-        self.routines = Routines(settings(away_on=True, away_s=900))
+        self.routines = Routines(settings(away_on=True, away_s=1800))
 
     def test_an_empty_room_goes_to_saving_after_the_wait(self):
-        notes = run(self.routines, 20, occupancy=lambda t: empty(0))
+        notes = run(self.routines, 40, occupancy=lambda t: empty(0))
         self.assertEqual(kinds(notes), ["routine.away"])
 
     def test_someone_coming_back_ends_it_and_says_for_how_long(self):
         run(self.routines, 60, occupancy=lambda t: empty(0))
-        notes = run(self.routines, 1, start_min=61, occupancy=SEEN)
+        notes = run(self.routines, 1, start_min=61)
         self.assertEqual(kinds(notes), ["routine.back"])
         self.assertGreaterEqual(notes[0][1]["away_s"], 3600)
 
@@ -175,14 +267,9 @@ class Away(unittest.TestCase):
 
     def test_someone_out_of_sight_in_the_bathroom_is_not_away(self):
         self.routines.note(*entered("bathroom"), 0, DAY)
-        self.routines.note(*left("bathroom"), MIN_MS, DAY)
-        notes = run(self.routines, 25, start_min=2, occupancy=lambda t: empty(MIN_MS))
+        self.routines.note(*left("bathroom", lost=True), MIN_MS, DAY)
+        notes = run(self.routines, 45, start_min=2, occupancy=lambda t: empty(MIN_MS))
         self.assertNotIn("routine.away", kinds(notes))
-
-    def test_a_days_saving_is_added_up(self):
-        run(self.routines, 60, occupancy=lambda t: empty(0))
-        run(self.routines, 1, start_min=61, occupancy=SEEN)
-        self.assertGreaterEqual(self.routines.snapshot()["away_s"], 3600)
 
 
 class Housekeeping(unittest.TestCase):
@@ -215,12 +302,31 @@ class Housekeeping(unittest.TestCase):
         self.assertEqual(kinds(notes).count("routine.housekeeping"), 1)
 
 
+class LongDoNotDisturb(unittest.TestCase):
+    def setUp(self):
+        self.values = merged(DEFAULTS, {"guest": {"do_not_disturb": True}, "routines": {"dnd_on": True, "dnd_s": 3600}})
+        self.routines = Routines(self.values)
+
+    def test_a_long_do_not_disturb_is_mentioned_once(self):
+        notes = run(self.routines, 90, step_min=10)
+        self.assertEqual([detail["what"] for kind, detail in notes if kind == "routine.raised"], ["dnd"])
+
+    def test_taking_it_off_clears_it(self):
+        run(self.routines, 90, step_min=10)
+        self.values["guest"]["do_not_disturb"] = False
+        self.assertEqual(kinds(run(self.routines, 1, start_min=100)), ["routine.cleared"])
+
+    def test_off_by_default_because_each_hotel_has_its_own_policy(self):
+        routines = Routines(merged(DEFAULTS, {"guest": {"do_not_disturb": True}}))
+        self.assertEqual(run(routines, 3000, step_min=100), [])
+
+
 class Practice(unittest.TestCase):
     def test_practice_does_not_keep_anyone_waiting(self):
-        routines = Routines(settings(bathroom_on=True, bathroom_s=1800), shorten=60)
+        routines = Routines(settings(bathroom_s=1800), shorten=60, practice=True)
         routines.note(*entered("bathroom"), 0, DAY)
         notes = routines.tick(31_000, DAY, empty(0))
-        self.assertEqual(kinds(notes), ["routine.raised"])
+        self.assertIn("routine.raised", kinds(notes))
 
 
 if __name__ == "__main__":

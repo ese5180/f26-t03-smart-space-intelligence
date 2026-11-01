@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import notify
 from s2i_hub.api import create_app
 from s2i_hub.care import ALERT, CHECK, CareWatch, Watch
+from s2i_hub.postures import FLOOR
 from s2i_hub.hub import Config, Hub
 from s2i_hub.insights import Insights
 from s2i_hub.services import RoomServices, in_hours
@@ -176,6 +177,44 @@ class CareTests(unittest.TestCase):
         still(watch, 12, 0)
         self.assertEqual(kinds(watch.no_data()), ["care.unknown"])
         self.assertIsNone(watch.snapshot(13000))
+
+    def on_the_floor(self, stage_s):
+        watch = CareWatch(check_s=900, alert_s=1800)
+        floor = lambda track: FLOOR
+        for i in range(int(stage_s * 1000 / FRAME_MS)):
+            notes = watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=floor)
+        return watch
+
+    def test_a_wave_from_the_floor_cancels_nothing_and_is_passed_on(self):
+        watch = self.on_the_floor(30)
+        self.assertEqual(kinds(watch.waved(1)), ["care.waved"])
+        self.assertEqual(watch.watches[1].stage, CHECK)
+
+    def test_it_is_passed_on_once(self):
+        watch = self.on_the_floor(30)
+        watch.waved(1)
+        self.assertEqual(watch.waved(1), [])
+
+    def test_a_wave_cannot_undo_telling_staff(self):
+        watch = CareWatch(check_s=1, alert_s=2)
+        for i in range(40):
+            watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS)
+        self.assertEqual(watch.watches[1].stage, ALERT)
+        self.assertEqual(kinds(watch.waved(1)), ["care.waved"])
+        self.assertEqual(watch.watches[1].stage, ALERT)
+
+    def test_a_wave_from_someone_upright_says_they_are_fine(self):
+        watch = CareWatch(check_s=1, alert_s=30)
+        for i in range(20):
+            watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS)
+        self.assertEqual(kinds(watch.waved(1)), ["care.cleared"])
+
+    def test_one_persons_wave_does_not_speak_for_another(self):
+        watch = CareWatch(check_s=1, alert_s=30)
+        for i in range(20):
+            watch.frame([target(1, 2), target(3, 2, track=2)], None, lambda track: False, i * FRAME_MS)
+        watch.waved(1)
+        self.assertEqual(watch.watches[2].stage, CHECK)
 
     def test_an_acknowledged_concern_stays_quiet_until_they_move(self):
         watch = self.watch()
@@ -370,7 +409,7 @@ class InsightsTests(unittest.TestCase):
     def test_the_day_in_short_adds_up_what_happened(self):
         with tempfile.TemporaryDirectory() as folder:
             insights = Insights(Path(folder))
-            for kind, detail in (("routine.night_trip", {}), ("routine.night_trip", {}), ("zone.entered", {"kind": "bathroom"}), ("zone.entered", {"kind": "bed"}),
+            for kind, detail in (("routine.night_trip", {}), ("routine.night_trip", {}), ("routine.bathroom_visit", {}), ("zone.entered", {"kind": "bathroom"}),
                                  ("posture.changed", {"posture": "floor"}), ("posture.changed", {"posture": "sit"}), ("routine.raised", {"what": "night"}),
                                  ("care.check", {}), ("gesture.wave", {}), ("routine.back", {"away_s": 600}), ("routine.back", {"away_s": 300})):
                 insights.event(kind, self.NOON, detail)

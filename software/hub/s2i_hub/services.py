@@ -66,7 +66,8 @@ class RoomServices:
         if is_bed and kind == "zone.entered":
             return self._light_out(t_ms) if self.light["on"] else []
         if is_bed and kind == "zone.left":
-            if in_hours(minute_of_day, minutes(path["from"]), minutes(path["to"])):
+            # A track that ends in the bed is someone asleep and not moving, not someone getting up.
+            if not detail.get("lost") and in_hours(minute_of_day, minutes(path["from"]), minutes(path["to"])):
                 return self._light_on(t_ms, "left the bed")
         elif self.light["on"]:
             self.light_off_ms = t_ms + path["hold_s"] * 1000  # still on the way

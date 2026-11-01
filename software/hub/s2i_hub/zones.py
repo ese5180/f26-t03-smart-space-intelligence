@@ -88,7 +88,9 @@ class ZoneEngine:
                 continue
             del self.present[key]
             zone = next(z for z in self.zones if z["id"] == zone_id)
-            notes.append(("zone.left", {"zone": zone_id, "name": zone["name"], "kind": zone["kind"], "track": track,
+            last = presence.last or {}
+            lost = track not in seen and contains(zone, last.get("x_mm", 0) / 1000, last.get("y_mm", 0) / 1000, MARGIN_M)
+            notes.append(("zone.left", {"zone": zone_id, "name": zone["name"], "kind": zone["kind"], "track": track, "lost": lost,
                                         "heading": heading(presence.last) if presence.last else None}))
         return notes
 
