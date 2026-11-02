@@ -73,6 +73,10 @@ HAND_UP_M = 1.7          # a raised hand is this far off the floor. Above the tr
 BIG_POINTS = 8           # turns count as a wave with this many fast points...
 BIG_EACH_WAY = 2         # ...at least this many of them each way...
 BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames
+ARM_FROM_M = 1.5         # from this far out an arm counts on its own: points well above the body, which only nodes from 11/2 count
+ARM = (5, 3000)          # this many frames with an arm in them within this long...
+ARM_MOVING = 3           # ...with this many of its points moving at all...
+ARM_DRIFT_M = .6         # ...and a body that has not gone further than this
 
 
 class Burst:
@@ -104,6 +108,7 @@ class WaveDetector:
         self.runs = []
         self.fast = deque()      # (t_ms, toward, away) of frames with fast points
         self.body = deque()      # (t_ms, x, y)
+        self.arm = deque()       # (t_ms, arm points moving) of frames with an arm in them
         self.t_ms = 0
 
     def _clear(self):
@@ -112,6 +117,7 @@ class WaveDetector:
         self.overhead.clear()
         self.hand_up.clear()
         self.fast.clear()
+        self.arm.clear()
 
     def reset(self):
         self._clear()
@@ -173,8 +179,17 @@ class WaveDetector:
             return False
         return not self.has_height or range_m >= FAR_M or len(self.hand_up) >= BIG_HAND_FRAMES
 
+    def _arm_waving(self):
+        """An arm held up and moving, frame after frame, by someone staying where they are."""
+        frames, ms = ARM
+        recent = [moving for t_ms, moving in self.arm if self.t_ms - t_ms <= ms]
+        drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
+        return len(recent) >= frames and sum(recent) >= ARM_MOVING and drift < ARM_DRIFT_M
+
     def _waving(self, range_m):
         if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)):
+            return True
+        if range_m >= ARM_FROM_M and self._arm_waving():
             return True
         if range_m >= FAR_M:
             return any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD) and self._steady_far_away()
@@ -189,6 +204,8 @@ class WaveDetector:
             self.hand_up.popleft()
         while self.body and t_ms - self.body[0][0] > SUPPORT_MS:
             self.body.popleft()
+        while self.arm and t_ms - self.arm[0][0] > ARM[1]:
+            self.arm.popleft()
         self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
         self.runs = [run for run in self.runs if t_ms - run.end_ms <= FLIP_WINDOW_MS]
 
@@ -215,11 +232,17 @@ class WaveDetector:
         high = real and lift >= OVERHEAD_M and (up or far)
         self.has_height = self.has_height or bool(motion["near"] and (motion["top_m"] or track_z_m))
         fast = motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S
-        if high or fast:
+        arm = motion.get("raised", 0) > 0   # a raised hand far off reads 2.6 to 3.5 m up, so the ceiling says nothing here
+        # Far off a standing head reads 0.4 m above the track, so raised frames never stop and the next wave never came:
+        # on 11/2 a wave at 2.4 m went unseen. A node that counts the arm says itself when the hand has come down.
+        hand = (arm or fast) if far and "raised" in motion else (high or fast or arm)
+        if hand:
             self.moved_ms = t_ms
         elif self.waiting and t_ms - self.moved_ms >= REARM_MS:
             self.waiting = False
         if not self.waiting:
+            if arm:
+                self.arm.append((t_ms, motion.get("raised_moving", 0)))
             if high:
                 self.overhead.append(t_ms)
             if up:

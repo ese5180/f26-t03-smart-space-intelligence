@@ -199,6 +199,50 @@ class FarAwayTests(unittest.TestCase):
         self.assertEqual(self.go([.6] * 8, drift=.2), [])
 
 
+def arm(detector, raised, start_ms=0, where=(0, 2.3), speed=0):
+    """raised is the arm points the node counted in each frame, the way a node from 11/2 does."""
+    fired = []
+    for i, count in enumerate(raised):
+        frame = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .3 if count else -.2,
+                 "raised": count, "raised_moving": count}
+        if detector.frame(frame, speed, start_ms + i * FRAME_MS, -.4, where):
+            fired.append(start_ms + i * FRAME_MS)
+    return fired
+
+
+class ArmTests(unittest.TestCase):
+    """11/2 Try waving at 2.2-2.4 m with two people nearer: frames with arm points were 6, 4, 17, 10 and 12 in five
+    seconds of waving and at most 3 in five seconds of standing still. The old rules found three of the six."""
+
+    def test_an_arm_up_in_frame_after_frame_is_a_wave(self):
+        self.assertTrue(arm(WaveDetector(), [1, 0] * 10))
+
+    def test_an_arm_now_and_then_is_not(self):
+        self.assertEqual(arm(WaveDetector(), ([1] + [0] * 15) * 3), [])
+
+    def test_points_that_never_move_are_not_an_arm_waving(self):
+        detector = WaveDetector()
+        frames = [{"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .3, "raised": 2, "raised_moving": 0}] * 30
+        self.assertFalse(any(detector.frame(frame, 0, i * FRAME_MS, -.4, (0, 2.3)) for i, frame in enumerate(frames)))
+
+    def test_someone_walking_with_their_arms_is_not(self):
+        self.assertEqual(arm(WaveDetector(), [1, 0] * 10, speed=1.0), [])
+
+    def test_a_head_that_reads_high_does_not_hold_off_the_next_wave(self):
+        """11/2 at 2.4 m: after one wave a head 0.4 m above the track kept the detector waiting through the next."""
+        detector = WaveDetector()
+        self.assertTrue(arm(detector, [1, 0] * 10))
+        head = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .2, "raised": 0, "raised_moving": 0}
+        for i in range(30):
+            detector.frame(head, 0, 2000 + i * FRAME_MS, -.4, (0, 2.3))
+        self.assertTrue(arm(detector, [1, 0] * 10, start_ms=5000))
+
+    def test_older_nodes_count_no_arm_and_nothing_changes(self):
+        detector = WaveDetector()
+        frames = [{"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": -.2}] * 30
+        self.assertFalse(any(detector.frame(frame, 0, i * FRAME_MS, -.4, (0, 2.3)) for i, frame in enumerate(frames)))
+
+
 class TurnTests(unittest.TestCase):
     """A hand going to and fro. Two turns within two seconds, at a modest speed, is a wave at any distance."""
 
