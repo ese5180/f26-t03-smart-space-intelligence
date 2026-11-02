@@ -19,6 +19,7 @@
 #include <zephyr/shell/shell.h>
 #include <memfault/metrics/metrics.h>
 #include <memfault/ports/zephyr/http.h>
+#include <memfault/ports/zephyr/fota.h>
 #include <memfault/core/build_info.h>
 #include <memfault/core/platform/device_info.h>
 #include <memfault/panics/coredump.h>
@@ -473,6 +474,12 @@ static void upload_worker(void *a, void *b, void *c)
 		int stack_err = k_thread_stack_space_get(&upload_thread, &unused);
 		LOG_INF("Diagnostics upload bytes=%d stack_unused=%u stack_result=%d",
 			(int)bytes, (unsigned int)unused, stack_err);
+#ifdef CONFIG_MEMFAULT_ZEPHYR_FOTA_BACKEND_NCS
+		/* 0: nothing newer is deployed to this gateway. 1: one is downloading, and the gateway
+		 * restarts into it as a trial when it is done. */
+		int release = memfault_zephyr_fota_start();
+		LOG_INF("Memfault release check result=%d", release);
+#endif
 		atomic_clear(&upload_busy);
 	}
 }
