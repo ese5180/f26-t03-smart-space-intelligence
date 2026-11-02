@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import discover
@@ -23,6 +24,22 @@ class Networks(unittest.TestCase):
     def test_hosts_leave_out_network_and_broadcast(self):
         hosts = discover.hosts_of([ipaddress.ip_network("10.0.0.0/24")])
         self.assertEqual((len(hosts), hosts[0], hosts[-1]), (254, "10.0.0.1", "10.0.0.254"))
+
+    def test_the_network_with_the_route_out_comes_first(self):
+        """A VPN or a virtual adapter for WSL is searched after the Wi-Fi the gateway is likely on."""
+        found = discover.local_networks(["192.168.1.161", "172.29.80.1", "10.0.0.5"])
+        self.assertEqual(found[0], ipaddress.ip_network("192.168.1.0/24"))
+        self.assertEqual(len(found), 3)
+
+    def test_where_a_gateway_was_found_before_is_tried_first(self):
+        hosts = discover.hosts_of([ipaddress.ip_network("10.0.0.0/24")], first=["10.0.0.77", "192.168.1.5"])
+        self.assertEqual(hosts[:2], ["10.0.0.77", "10.0.0.1"])   # one on a network this computer is not on is left out
+        self.assertEqual((len(hosts), hosts.count("10.0.0.77")), (254, 1))
+
+    def test_an_address_is_reachable_only_on_a_network_this_computer_is_on(self):
+        networks = [ipaddress.ip_network("172.20.10.0/24")]
+        self.assertTrue(discover.reachable("172.20.10.4", networks))
+        self.assertFalse(discover.reachable("192.168.1.70", networks))
 
 
 class Probe(unittest.IsolatedAsyncioTestCase):
@@ -44,6 +61,22 @@ class Probe(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await discover.find_gateways(["127.0.0.1"], port), [])
         server.close()
 
+    async def test_the_first_gateway_to_answer_ends_the_search(self):
+        async def probe(host, port):
+            await asyncio.sleep(.05 if host == "10.0.0.9" else 5)
+            return host == "10.0.0.9"
+        started = asyncio.get_running_loop().time()
+        with mock.patch.object(discover, "_is_gateway", probe):
+            found = await discover.find_first(["10.0.0.9", *(f"10.0.0.{n}" for n in range(10, 200))], 7402)
+        self.assertEqual(found, "10.0.0.9")
+        self.assertLess(asyncio.get_running_loop().time() - started, 1)
+
+    async def test_no_answer_finds_nothing(self):
+        async def probe(host, port):
+            return False
+        with mock.patch.object(discover, "_is_gateway", probe):
+            self.assertIsNone(await discover.find_first(["10.0.0.1", "10.0.0.2"], 7402))
+
     async def test_nothing_listening_is_not_a_gateway(self):
         server = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
@@ -60,7 +93,7 @@ class Search(unittest.IsolatedAsyncioTestCase):
         hub = Hub(Config(Path(folder.name)))
         original = discover.local_networks, discover.hosts_of
         discover.local_networks = lambda: [ipaddress.ip_network("127.0.0.0/30")]
-        discover.hosts_of = lambda networks: ["127.0.0.1"]
+        discover.hosts_of = lambda networks, first=(): ["127.0.0.1"]
         try:
             await hub.start()
             hub._add_gateway("gw-1", "gateway", None, fake.port)
@@ -81,6 +114,33 @@ class Search(unittest.IsolatedAsyncioTestCase):
     def test_fixed_address_never_searches(self):
         source = GatewaySource("gw-1", "192.168.1.70", 7402, None)
         self.assertFalse(source.searching)
+
+    def test_an_address_left_behind_on_another_network_is_let_go_at_once(self):
+        """The computer joined another network: three tries at the old address cost about 12 s for nothing."""
+        source = GatewaySource("gw-1", None, 7402, None)
+        source.host = "192.168.1.70"
+        with mock.patch.object(discover, "local_networks", lambda: [ipaddress.ip_network("172.20.10.0/24")]):
+            source._let_go_if_moved()
+        self.assertIsNone(source.host)
+
+    def test_a_fixed_address_is_kept_whatever_the_network(self):
+        source = GatewaySource("gw-1", "192.168.1.70", 7402, None)
+        with mock.patch.object(discover, "local_networks", lambda: [ipaddress.ip_network("172.20.10.0/24")]):
+            source._let_go_if_moved()
+        self.assertEqual(source.host, "192.168.1.70")
+
+    async def test_a_search_tries_where_the_gateway_was_before(self):
+        asked = []
+
+        async def first(hosts, port):
+            asked.append(hosts)
+            return hosts[0]
+        source = GatewaySource("gw-1", None, 7402, mock.Mock())
+        source.known = ["172.20.10.4"]
+        with mock.patch.object(discover, "local_networks", lambda: [ipaddress.ip_network("172.20.10.0/24")]), \
+                mock.patch.object(discover, "find_first", first):
+            await source._search()
+        self.assertEqual((asked[0][0], source.host), ("172.20.10.4", "172.20.10.4"))
 
 
 if __name__ == "__main__":

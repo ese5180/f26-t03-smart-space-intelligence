@@ -14,6 +14,7 @@ HELLO_PERIOD_S = 10
 INFO_PERIOD_S = 2
 SEARCH_PAUSE_S = 3
 FORGET_AFTER = 3         # failed connections before a found address is searched for again
+KNOWN = 8                # addresses a gateway answered at, tried first: a hotspot or router tends to hand one out again
 BUSY = "Gateway closed the connection; another receiver may be connected"
 log = logging.getLogger(__name__)
 
@@ -27,15 +28,23 @@ class GatewaySource:
         self.searching = host is None
         self.port = port
         self.sink = sink
+        self.known = []          # newest first
+
+    def _let_go_if_moved(self):
+        """A found address on none of this computer's networks cannot answer: after a change of network, three tries at it
+        cost about 12 s before the search began."""
+        if self.searching and self.host is not None and not discover.reachable(self.host):
+            self.host = None
 
     async def _search(self):
         while self.host is None:
             networks = discover.local_networks()
             where = ", ".join(map(str, networks)) or "no local network"
             self.sink.on_connection(self.gateway_id, False, f"Searching for a gateway on {where}")
-            found = await discover.find_gateways(discover.hosts_of(networks), self.port)
+            found = await discover.find_first(discover.hosts_of(networks, first=self.known), self.port)
             if found:
-                self.host = found[0]
+                self.host = found
+                self.known = [found, *(host for host in self.known if host != found)][:KNOWN]
                 self.sink.on_address(self.gateway_id, f"{self.host}:{self.port}")
             else:
                 await asyncio.sleep(SEARCH_PAUSE_S)
@@ -43,6 +52,7 @@ class GatewaySource:
     async def run(self):
         failures = 0
         while True:
+            self._let_go_if_moved()
             await self._search()
             try:
                 reader, writer = await asyncio.wait_for(
