@@ -31,6 +31,12 @@ for 7 frames in 2 s, and turns need 8 fast points both ways with the hand up. Be
 that, so what is said above stands. Replayed, the desk fell from 26 to 3 and the 11 from the two spells of waving stayed;
 the camera's far waves stayed at 2 of 3, and the labelled 10/26 waves went from 13 of 26 to 12.
 
+Raised points could still come with no hand behind them. On the evening of 11/1 most false waves had no fast point at all:
+one point a frame jumping a step on the height grid, often with the track resting on a reflection (one opened the curtain),
+and once a height that stayed at 2.15 m for over a second. So close up a raised frame needs 3 points, those points must not
+all sit at one height, and fast points all going one way are a lean or a reach. Replayed, the two evening sessions fell from
+13 waves to 4, and the 11 from the spells of waving, the camera's 2 of 3 and the labelled 12 of 26 all stayed.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -60,6 +66,8 @@ SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
 NEAR_BURST = (7, 2000)   # close up, raised points as thick as this are a hand beside the head
+RAISED_POINTS = 3        # fewer points than this close up is the height grid jumping, not an arm
+RAISED_SPREAD_M = .1     # a moving hand does not stay at one height. Something that does is held still or is not a hand
 RADAR_M = 1.46           # how high the radar is, where the caller does not say
 HAND_UP_M = 1.7          # a raised hand is this far off the floor. Above the track is not enough: a sitter's track reads low
 BIG_POINTS = 8           # turns count as a wave with this many fast points...
@@ -91,7 +99,7 @@ class WaveDetector:
         self.waiting = False
         self.moved_ms = None
         self.overhead = deque()
-        self.hand_up = deque()   # when the highest point was at the height of a raised hand
+        self.hand_up = deque()   # (t_ms, height) of highest points at the height of a raised hand
         self.has_height = False
         self.runs = []
         self.fast = deque()      # (t_ms, toward, away) of frames with fast points
@@ -144,12 +152,19 @@ class WaveDetector:
         """How far a wave has got, for the page to show. One raised frame alone says nothing: they come by themselves."""
         return min(BURSTS, max(self.strong, self.flips + 1 if self.flips else 0, self._overhead_within(BUILDING_MS) - 1))
 
+    def _one_way(self):
+        toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
+        return max(toward, away) >= ONE_WAY and min(toward, away) == 0
+
     def _steady_far_away(self):
         """Raised points alone happen on their own. From far away they count only with the hand seen moving, and with
         the person staying where they are, because reaching and leaning raise points too."""
-        toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
         drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0) if self.body else 0
-        return self.fast and not (max(toward, away) >= ONE_WAY and min(toward, away) == 0) and drift < DRIFT_M
+        return self.fast and not self._one_way() and drift < DRIFT_M
+
+    def _hand_moving(self):
+        heights = [height for t_ms, height in self.hand_up if self.t_ms - t_ms <= NEAR_BURST[1]]
+        return bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and not self._one_way()
 
     def _big_enough(self, range_m):
         """Turning is not enough: a sitter's hands do it at a keyboard. A wave moves a lot of the arm, both ways, up high."""
@@ -163,14 +178,14 @@ class WaveDetector:
             return True
         if range_m >= FAR_M:
             return any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD) and self._steady_far_away()
-        return self._overhead_within(NEAR_BURST[1]) >= NEAR_BURST[0]
+        return self._overhead_within(NEAR_BURST[1]) >= NEAR_BURST[0] and self._hand_moving()
 
     def _trim(self, t_ms):
         while self.overhead and t_ms - self.overhead[0] > OVERHEAD_KEPT_MS:
             self.overhead.popleft()
         while self.fast and t_ms - self.fast[0][0] > SUPPORT_MS:
             self.fast.popleft()
-        while self.hand_up and t_ms - self.hand_up[0] > SUPPORT_MS:
+        while self.hand_up and t_ms - self.hand_up[0][0] > SUPPORT_MS:
             self.hand_up.popleft()
         while self.body and t_ms - self.body[0][0] > SUPPORT_MS:
             self.body.popleft()
@@ -194,9 +209,10 @@ class WaveDetector:
             return False
         self.body.append((t_ms, *where))
         lift = motion["top_m"] - track_z_m
-        real = motion["near"] and motion["top_m"] <= CEILING_M
+        far = math.hypot(*where) >= FAR_M
+        real = motion["near"] >= (1 if far else RAISED_POINTS) and motion["top_m"] <= CEILING_M
         up = real and motion["top_m"] + radar_m >= HAND_UP_M
-        high = real and lift >= OVERHEAD_M and (up or math.hypot(*where) >= FAR_M)
+        high = real and lift >= OVERHEAD_M and (up or far)
         self.has_height = self.has_height or bool(motion["near"] and (motion["top_m"] or track_z_m))
         fast = motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S
         if high or fast:
@@ -207,7 +223,7 @@ class WaveDetector:
             if high:
                 self.overhead.append(t_ms)
             if up:
-                self.hand_up.append(t_ms)
+                self.hand_up.append((t_ms, motion["top_m"]))
             if fast:
                 self.fast.append((t_ms, motion["toward"], motion["away"]))
                 self._stroke(motion["mean_m_s"], t_ms)

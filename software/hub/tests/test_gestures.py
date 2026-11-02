@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
-from s2i_hub.gestures import COOLDOWN_MS, NEAR_BURST, OVERHEAD, SETTLE_MS, WaveDetector
+from s2i_hub.gestures import COOLDOWN_MS, NEAR_BURST, ONE_WAY, OVERHEAD, RAISED_POINTS, SETTLE_MS, WaveDetector
 
 FRAME_MS = 100
 SPEEDS = {"+": 1.5, "-": -1.5, ".": 0, "f": .8, "g": -.8, "s": .35, "t": -.35}
@@ -21,9 +21,14 @@ def run(detector, pattern, start_ms=0, speed=0):
     return [start_ms + i * FRAME_MS for i, symbol in enumerate(pattern) if detector.frame(motion(symbol), speed, start_ms + i * FRAME_MS)]
 
 
-def overhead(detector, tops, start_ms=0, track_z_m=-.28, speed=0):
+def waving(frames):
+    """Heights from the radar of a hand going to and fro beside the head."""
+    return [.6 if i % 2 else .45 for i in range(frames)]
+
+
+def overhead(detector, tops, start_ms=0, track_z_m=-.28, speed=0, near=3):
     """tops are heights from the radar, one for each frame, or None for a frame with no point near the track."""
-    frames = [{"track": 1, "near": 0 if top is None else 3, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": top or 0} for top in tops]
+    frames = [{"track": 1, "near": 0 if top is None else near, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": top or 0} for top in tops]
     return [start_ms + i * FRAME_MS for i, frame in enumerate(frames) if detector.frame(frame, speed, start_ms + i * FRAME_MS, track_z_m)]
 
 
@@ -44,11 +49,28 @@ class SizeTests(unittest.TestCase):
     def test_a_sitters_head_is_not_a_raised_hand(self):
         self.assertEqual(overhead(WaveDetector(), [-.31] * 40, track_z_m=-.76), [])
 
-    def test_a_hand_held_up_close_by_is_a_wave(self):
-        self.assertTrue(overhead(WaveDetector(), [.5] * 12))
+    def test_a_moving_hand_up_close_by_is_a_wave(self):
+        self.assertTrue(overhead(WaveDetector(), waving(12)))
 
     def test_a_hand_up_for_a_moment_is_not(self):
-        self.assertEqual(overhead(WaveDetector(), [.5] * 5 + [None] * 40), [])
+        self.assertEqual(overhead(WaveDetector(), waving(5) + [None] * 40), [])
+
+    def test_a_height_that_stays_put_is_not_a_hand(self):
+        """11/1: 15 frames at 2.15 m off the floor, no fast point in any of them, from someone sitting down."""
+        self.assertEqual(overhead(WaveDetector(), [.69] * 40), [])
+
+    def test_one_point_jumping_on_the_height_grid_is_not_an_arm(self):
+        self.assertEqual(overhead(WaveDetector(), waving(40), near=RAISED_POINTS - 1), [])
+
+    def test_a_lean_is_not_a_wave(self):
+        """11/1: sitting at a desk, raised points with ten fast points all going away."""
+        detector = WaveDetector()
+        fired = []
+        for i, top in enumerate(waving(30)):
+            frame = {"track": 1, "near": 4, "toward": 0, "away": ONE_WAY, "mean_m_s": .4, "height_m": 0, "top_m": top}
+            if detector.frame(frame, 0, i * FRAME_MS, -.3):
+                fired.append(i)
+        self.assertEqual(fired, [])
 
     def test_a_hand_held_up_for_a_moment_far_away_needs_no_height_of_its_own(self):
         """The grid is 0.3 m at 2.4 m, so a raised hand reads less than it is."""
@@ -88,13 +110,13 @@ class CloseUpTests(unittest.TestCase):
     """Sitting a metre or so away, a hand beside the head shows as raised points in thick bursts."""
 
     def test_a_thick_burst_of_raised_points_is_a_wave(self):
-        self.assertEqual(overhead(WaveDetector(), [.6] * NEAR_BURST[0] + [0] * 20), [(NEAR_BURST[0] - 1) * FRAME_MS])
+        self.assertEqual(overhead(WaveDetector(), waving(NEAR_BURST[0]) + [0] * 20), [(NEAR_BURST[0] - 1) * FRAME_MS])
 
     def test_a_raised_hand_held_still_is_not(self):
         self.assertEqual(overhead(WaveDetector(), [0, -.3] * 30), [])
 
     def test_a_few_stray_points_are_not(self):
-        self.assertEqual(overhead(WaveDetector(), [.6] * (NEAR_BURST[0] - 1) + [0] * 40), [])
+        self.assertEqual(overhead(WaveDetector(), waving(NEAR_BURST[0] - 1) + [0] * 40), [])
 
     def test_the_top_of_a_head_is_not(self):
         self.assertEqual(overhead(WaveDetector(), [.1] * 40, track_z_m=-.17), [])
@@ -109,16 +131,16 @@ class CloseUpTests(unittest.TestCase):
         self.assertEqual(overhead(WaveDetector(), [None] * 60, track_z_m=-1), [])
 
     def test_walking_does_not_count(self):
-        self.assertEqual(overhead(WaveDetector(), [.6] * 40, speed=1.2), [])
+        self.assertEqual(overhead(WaveDetector(), waving(40), speed=1.2), [])
 
     def test_one_long_wave_is_one_wave(self):
-        self.assertEqual(len(overhead(WaveDetector(), [.6] * 120)), 1)
+        self.assertEqual(len(overhead(WaveDetector(), waving(120))), 1)
 
     def test_another_wave_needs_a_rest_first(self):
         detector = WaveDetector()
-        first = overhead(detector, [.6] * 20 + [0] * 60)
+        first = overhead(detector, waving(20) + [0] * 60)
         self.assertEqual(len(first), 1)
-        self.assertEqual(len(overhead(detector, [.6] * 20, start_ms=first[0] + COOLDOWN_MS + 5000)), 1)
+        self.assertEqual(len(overhead(detector, waving(20), start_ms=first[0] + COOLDOWN_MS + 5000)), 1)
 
     def test_the_page_hears_a_wave_begin_at_once(self):
         detector = WaveDetector()
@@ -137,7 +159,7 @@ class CloseUpTests(unittest.TestCase):
 
     def test_the_page_starts_again_after_a_wave(self):
         detector = WaveDetector()
-        self.assertEqual(len(overhead(detector, [.6] * NEAR_BURST[0])), 1)
+        self.assertEqual(len(overhead(detector, waving(NEAR_BURST[0]))), 1)
         self.assertEqual(detector.building, 0)
 
 

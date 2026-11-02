@@ -82,6 +82,7 @@ NEAR_DOWN_M, NEAR_DOWN_MS = .04, 2000   # sitting is this far under the line, ov
 NEAR_UP_M, NEAR_UP_MS = .05, 3000       # standing is this far over it, over this long
 NEAR_FAST_MS = 5000      # and both need the fast points this recently
 WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
+SWAP_MS = 2000           # sitting and standing swap at most this often. Nobody does it faster, and the windows behind them differ
 CEILING_M = .95          # higher than this above the radar is a reflection
 LEVEL_MS = 500           # the height of the points is the median of this long
 DROP_M, DROP_MS = .6, 1500   # the points going down this far within this long...
@@ -96,6 +97,7 @@ class Track:
         self.has_height = False
         self.walked_ms = None
         self.posture = None
+        self.swapped_ms = None
         self.last = None         # (t_ms, x, y) when last seen
         self.tops = deque()      # (t_ms, height of the highest point near this track)
         self.fast = deque()      # (t_ms, fast points near this track)
@@ -225,6 +227,12 @@ class Postures:
         self.tracks[track] = entry
         return entry
 
+    @staticmethod
+    def _too_soon(entry, posture, t_ms):
+        """Only between sitting and standing: going down must always show at once."""
+        return (posture in UPRIGHT and entry.posture in UPRIGHT and entry.swapped_ms is not None
+                and abs(t_ms - entry.swapped_ms) < SWAP_MS)
+
     def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False):
         """targets are this frame's tracks, motion the radar node's summary, if any, and in_bed(track id) says if a track
         is in a bed area. Returns a note for each track whose posture changed."""
@@ -250,9 +258,10 @@ class Postures:
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= WALKED_M:
                 entry.walked_ms = t_ms
             posture = self._read(entry, t_ms, radar_height_m, in_bed(track))
-            if posture != entry.posture:
+            if posture != entry.posture and not self._too_soon(entry, posture, t_ms):
                 if entry.posture is not None:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))
                 entry.posture = posture
+                entry.swapped_ms = t_ms
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
         return notes

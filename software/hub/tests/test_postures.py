@@ -48,6 +48,20 @@ class CloseByTests(unittest.TestCase):
         hold(postures, 1.05, seconds=3, start_ms=8000, top=1.24, fast=2)
         self.assertEqual(postures.of(1), SIT)
 
+    def test_sitting_and_standing_do_not_swap_frame_by_frame(self):
+        """11/1: a high reading left over in the longer window said stand, the shorter one said sit, six swaps in a second."""
+        postures = self.sitting()
+        notes = hold(postures, 1.05, seconds=1, start_ms=12000, top=2.1, fast=2)
+        notes += hold(postures, 1.05, seconds=3, start_ms=13000, top=.95, fast=2)
+        self.assertLessEqual(len(notes), 2)
+
+    def test_going_down_shows_at_once_whatever_just_changed(self):
+        postures = self.standing()
+        hold(postures, 1.05, seconds=3, start_ms=8000, top=1.24, fast=2)
+        self.assertEqual(postures.of(1), SIT)
+        hold(postures, .3, seconds=4, start_ms=11000, top=.4, fast=2)
+        self.assertEqual(postures.of(1), FLOOR)
+
     def test_sitting_down_right_after_walking_up_shows_as_soon(self):
         postures = Postures()
         for i in range(60):
