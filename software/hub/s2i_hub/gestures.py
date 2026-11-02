@@ -37,6 +37,13 @@ and once a height that stayed at 2.15 m for over a second. So close up a raised 
 all sit at one height, and fast points all going one way are a lean or a reach. Replayed, the two evening sessions fell from
 13 waves to 4, and the 11 from the spells of waving, the camera's 2 of 3 and the labelled 12 of 26 all stayed.
 
+With three people standing 0.7 to 1.1 m from the radar in class on 11/2 it fired 57 times in 28 minutes, nearly all on
+raised points. That close the radar sees no higher than about 2.1 m, so a raised hand reads no higher than a standing head,
+and the 11/1 waves had next to no fast points either: neither height nor speed tells them apart. Only how long the points
+stay up does. Asking for 8 frames in 2 s instead of 7 kept 9 of the 11 waves from the 11/1 spells and cut class to 36; 9
+frames kept 5. The radar node only describes the points round the nearest track, so with someone else nearer the radar
+nobody further off can be seen waving at all.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -65,7 +72,7 @@ FAR_M = 2.0              # beyond this the turns are too sparse to count, so rai
 SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
-NEAR_BURST = (7, 2000)   # close up, raised points as thick as this are a hand beside the head
+NEAR_BURST = (8, 2000)   # close up, raised points as thick as this are a hand beside the head
 RAISED_POINTS = 3        # fewer points than this close up is the height grid jumping, not an arm
 RAISED_SPREAD_M = .1     # a moving hand does not stay at one height. Something that does is held still or is not a hand
 RADAR_M = 1.46           # how high the radar is, where the caller does not say
