@@ -4,8 +4,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol
-from s2i_hub.people import (APART_MM, FORGET_MS, HEARD_FRAMES, HEARD_POINTS, HEARD_REACH_MM, MOVED_MM, MOVING_MS, MOVING_POINTS,
-                            RETURN_MS, WOBBLE_MM, People, Steady)
+from s2i_hub.people import (APART_MM, FORGET_MS, FOUND_SINCE_MS, HEARD_FRAMES, HEARD_POINTS, HEARD_REACH_MM, MOVED_MM, MOVING_MS,
+                            MOVING_POINTS, RETURN_MS, WOBBLE_MM, People, Steady)
 from s2i_hub.state import GatewayState
 
 GHOST = (750, 3500)
@@ -181,6 +181,18 @@ class SlidingAlone(unittest.TestCase):
         self.frame(*self.SEAT)
         self.slide()
         self.assertEqual(self.frame(*self.REFLECTION, others=[track(2, -300, 800)]), {2: (-300, 800)})
+
+    def test_someone_already_beside_them_is_not_their_reflection(self):
+        """11/2 in class: three people stood within a metre of each other, and a track that wobbled off its person was
+        handed to a neighbour who had been there all along, so one of the three was not shown for 30% of the frames."""
+        neighbour = track(2, -300, 1500)
+        for _ in range(FOUND_SINCE_MS // PERIOD_MS + 10):
+            self.frame(*self.SEAT, others=[neighbour])
+        for step in range(30):
+            done = step / 29
+            seen = self.frame(round(self.SEAT[0] + done * (self.REFLECTION[0] - self.SEAT[0])),
+                              round(self.SEAT[1] + done * (self.REFLECTION[1] - self.SEAT[1])), others=[neighbour])
+        self.assertEqual(seen, {1: self.SEAT, 2: (-300, 1500)})
 
     def test_they_go_where_that_track_goes(self):
         """Getting up gives a new track, and the reflection left behind must not stay in the seat as a second person."""

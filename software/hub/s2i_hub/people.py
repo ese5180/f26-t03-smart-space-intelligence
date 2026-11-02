@@ -33,7 +33,12 @@ further away than what it reflects, so a track coming nearer is believed at once
 the reflection, so they do not count for waves or postures. Replayed on 11/1, frames with the marker by the window fell 96%
 in the four hours of that afternoon, 97% and 87% in the two evening sittings and 45% in the session from 13:16, and frames reading
 sitting in the first evening sitting rose from 1,327 to 9,741 of 12,213. Marker jumps over 0.3 m went from 2 to 131 in the four
-hours, which the 3D figure glides through."""
+hours, which the 3D figure glides through.
+
+Only a track that turns up after someone is held can be them found again. On 11/2 in class three people stood within a metre
+of each other, and a track that wobbled off its person was handed to a neighbour who had been there all along, so 30% of
+frames lost someone. Together with taking 0.8 m rather than 1.3 m as where that track lands, frames with three tracks that
+showed all three went from 46% to 77% on that recording, and three recordings at home on 11/1 did not change at all."""
 from collections import deque
 import math
 
@@ -44,9 +49,11 @@ FORGET_MS = 1500      # after this the tracker may give the id to something else
 HEARD_FRAMES, HEARD_POINTS = 10, 2   # this many frames with this many points on a track is a body
 HEARD_REACH_MM = 1600 # false tracks further out than this can carry points too
 APART_MM = 1300       # closer to someone than this, it may be the same person
+BESIDE_MM = 800       # a held person's track turning up again lands this close; people standing together are closer than 1.3 m
 WOBBLE_MM = 500       # a body's points wander this far with nobody going anywhere
 SETTLED_MM = 100      # someone held stays held until their track is back this close
 MOVING_POINTS, MOVING_MS = 6, 2000   # this many fast points this recently is someone moving. A sitter fidgets up to about here
+FOUND_SINCE_MS = 2000 # a track that turns up this long before someone is held can still be them; one there longer is someone else
 
 
 def spot(target):
@@ -71,7 +78,9 @@ class Place:
         self.fast = deque()   # (t_ms, fast points)
         self.found = None     # the track that has taken over from this one
         self.held = False     # shown here, wherever the track has got to
+        self.held_ms = None   # since when
         self.seen = spot(target)   # where the track itself last was
+        self.born_ms = 0
         self.last_ms = 0
 
     def settle(self, target):
@@ -102,8 +111,9 @@ class Steady:
     def _begin(self, target, t_ms):
         """The tracker often ends a still person's track and begins again on the reflection. That is still them."""
         place = Place(target)
+        place.born_ms = t_ms
         x_mm, y_mm = spot(target)
-        nearby = [old for old in self.left if math.hypot(x_mm - old.seen[0], y_mm - old.seen[1]) <= APART_MM]
+        nearby = [old for old in self.left if math.hypot(x_mm - old.seen[0], y_mm - old.seen[1]) <= BESIDE_MM]
         if nearby:
             old = max(nearby, key=lambda left: left.last_ms)
             self.left.remove(old)
@@ -132,7 +142,10 @@ class Steady:
             nearer = place.found is None and math.hypot(x_mm, y_mm) < math.hypot(place.x_mm, place.y_mm)
             if place.moving or not place.told or nearer or (not told and place.off(x_mm, y_mm) <= WOBBLE_MM):
                 place.settle(target)  # the node speaks of one track a frame, so silence is no reason to stop following
+            was_held = place.held
             place.held = place.off(x_mm, y_mm) > (SETTLED_MM if place.held else WOBBLE_MM)
+            if place.held and not was_held:
+                place.held_ms = t_ms
             if place.held:
                 held[target["id"]] = place
         steady = []
@@ -150,10 +163,12 @@ class Steady:
         return bool(place and place.held)
 
     def _found(self, place, targets, held):
-        """A track settled beside them is them again, and they go where it goes. One walking past is someone else."""
+        """A track settled beside them is them again, and they go where it goes. One walking past is someone else, and
+        so is one that was beside them before their track wandered off."""
         others = {target["id"]: target for target in targets if target["id"] not in held}
         if place.found not in others:
-            beside = [key for key, target in others.items() if not self.places[key].moving and place.off(*spot(target)) <= APART_MM]
+            beside = [key for key, target in others.items() if not self.places[key].moving
+                      and self.places[key].born_ms >= place.held_ms - FOUND_SINCE_MS and place.off(*spot(target)) <= BESIDE_MM]
             place.found = beside[0] if beside else None
         if place.found is None:
             return False
