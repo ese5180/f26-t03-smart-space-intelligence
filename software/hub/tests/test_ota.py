@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -79,6 +80,30 @@ class Images(unittest.TestCase):
                 Path(folder, name).mkdir()
                 Path(folder, name, "zephyr.signed.bin").write_bytes(signed(version))
             self.assertEqual([image["name"] for image in list_images([folder])], ["new", "old"])
+
+
+class Bootloader(unittest.IsolatedAsyncioTestCase):
+    async def test_a_bootloader_slow_to_list_its_slots_is_still_found(self):
+        """11/2: with an encrypted image in slot 1, MCUboot took 13 s to list the slots, and the Hub gave up after 4."""
+        asked = []
+
+        class Client:
+            async def connect(self):
+                pass
+
+            async def disconnect(self):
+                pass
+
+            async def request(self, request, timeout_s=None):
+                asked.append(timeout_s)
+                return SimpleNamespace(images=[SimpleNamespace(active=None)])
+
+        def made(link, port):
+            link.client = Client()
+        with mock.patch.object(ota.SerialLink, "__init__", made):
+            link = await ota.SerialLink.find(["COM9"])
+        self.assertIsNotNone(link)
+        self.assertGreaterEqual(asked[0], 20)
 
 
 class Gateway:

@@ -188,6 +188,7 @@ class SerialLink:
     """MCUboot's recovery mode over the USB cable. It writes the running slot directly, so no working application is
     needed. It lists what it holds, but knows little else: it has no idea what buffer sizes are, so this says."""
     FIND_S, ANSWER_S, FIRST_S, NEXT_S = 6, 4, 60, 10
+    LIST_S = 30   # MCUboot hashes both slots to list them: 13 s on 11/2 with an encrypted image in slot 1
     PAYLOAD = 512
 
     def __init__(self, port):
@@ -205,7 +206,7 @@ class SerialLink:
             link = cls(port)
             try:
                 await asyncio.wait_for(link.client.connect(), cls.FIND_S)
-                images = (await asyncio.wait_for(link.client.request(ImageStatesRead()), cls.FIND_S)).images
+                images = (await asyncio.wait_for(link.client.request(ImageStatesRead(), timeout_s=cls.LIST_S), cls.LIST_S + 1)).images
                 if not any(image.active for image in images):
                     return link
             except Exception:
