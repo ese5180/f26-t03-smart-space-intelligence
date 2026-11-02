@@ -382,13 +382,19 @@ class Workshop:
         return await self._prove(f"Damaged {image['version']}", data, image["hash"], gateway, updater, link,
                                  "Refused. The gateway is still running {before}")
 
+    @staticmethod
+    def _plain(image):
+        """The build's unencrypted file, or None. MCUboot decrypts only while swapping an update in, so code written
+        straight into the running slot, or signed again here, has to be this one."""
+        file = Path(image["file"])
+        plain = file.parent / "zephyr.signed.bin"
+        return plain if plain.exists() else None
+
     def _sign_with_a_stranger(self, image):
         """Sign the same code with a key made up here and thrown away, so only the signature is wrong."""
         tools = self.tools()
         env = tools.environment()
-        file = Path(image["file"])
-        plain = file.parent / "zephyr.signed.bin"   # encrypted code signed again would be wrong as well as the signature
-        code, header_size = code_of((plain if plain.exists() else file).read_bytes())
+        code, header_size = code_of((self._plain(image) or Path(image["file"])).read_bytes())
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / "code.bin").write_bytes(code)
@@ -562,7 +568,10 @@ class Workshop:
 
     async def _recover(self, gateway, name):
         image = self._image(name)
-        data = Path(image["file"]).read_bytes()
+        plain = self._plain(image)
+        if plain is None:
+            return False, "This build has no unencrypted image, and the bootloader writes code into place as it comes"
+        data = plain.read_bytes()
         boot = gateway.boot_id
         self.say("Looking for the waiting bootloader")
         link = await ota.SerialLink.find(gateway_wifi.jlink_ports())

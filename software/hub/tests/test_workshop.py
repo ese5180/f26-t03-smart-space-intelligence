@@ -560,6 +560,38 @@ class Recovery(Bench):
         self.assertIn("Restored 0.2.7", result["words"])
         self.assertEqual(gateway.boot_id, 2)
 
+    async def recover(self, folder):
+        gateway, sent = Live(), []
+
+        async def restarted():
+            gateway.boot_id = 2
+
+        async def send(data, progress):
+            sent.append(data)
+        link = mock.Mock(send=send, restart=restarted, close=mock.AsyncMock())
+        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=link)), mock.patch.object(gateway_wifi, "jlink_ports", lambda: ["COM9"]), \
+                mock.patch.object(workshop, "POLL_S", .01), mock.patch.object(workshop, "RETURN_S", .05):
+            result = await self.finish(self.workshop(), "recover", gateway, image=folder.name)
+        return result, sent
+
+    async def test_the_bootloader_gets_the_plain_image_of_an_encrypted_build(self):
+        folder = self.images / "0.2.7"
+        folder.mkdir()
+        (folder / "zephyr.signed.bin").write_bytes(signed((0, 2, 7)))
+        (folder / "zephyr.signed.encrypted.bin").write_bytes(signed((0, 2, 7), encrypted=True))
+        result, sent = await self.recover(folder)
+        self.assertTrue(result["good"], result)
+        self.assertEqual(sent, [signed((0, 2, 7))])
+
+    async def test_an_encrypted_image_alone_is_not_written_through_the_bootloader(self):
+        folder = self.images / "0.2.7"
+        folder.mkdir()
+        (folder / "zephyr.signed.encrypted.bin").write_bytes(signed((0, 2, 7), encrypted=True))
+        result, sent = await self.recover(folder)
+        self.assertFalse(result["good"])
+        self.assertIn("unencrypted", result["words"])
+        self.assertEqual(sent, [])
+
 
 if __name__ == "__main__":
     unittest.main()
