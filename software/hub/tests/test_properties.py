@@ -91,7 +91,7 @@ PAYLOADS = st.one_of(st.binary(max_size=40), target_payloads(), sized(p.STATUS.s
 ENVELOPES = st.builds(lambda kind, payload, boot, seq, uptime: p.envelope(kind, payload, boot, seq, uptime),
                       st.sampled_from(KINDS), PAYLOADS, st.sampled_from((1, 2, 0xFFFFFFFF)), st.integers(0, 40) | U32, U32)
 WIRE = st.lists(ENVELOPES, max_size=8).map(b"".join)
-TARGETS = st.lists(st.fixed_dictionaries({"id": st.integers(0, 253), "x_mm": I16, "y_mm": I16, "z_mm": I16, "vx_mm_s": I16, "vy_mm_s": I16, "vz_mm_s": I16}),
+TARGETS = st.lists(st.fixed_dictionaries({"id": st.integers(0, p.MOTION_IDS.start - 1), "x_mm": I16, "y_mm": I16, "z_mm": I16, "vx_mm_s": I16, "vy_mm_s": I16, "vz_mm_s": I16}),
                    max_size=11, unique_by=lambda target: target["id"])
 MOTIONS = st.fixed_dictionaries({"track": st.integers(0, 255), "near": st.integers(0, 255), "toward": st.integers(0, 255), "away": st.integers(0, 255),
                                  "mean_m_s": METRES, "height_m": METRES, "top_m": METRES})

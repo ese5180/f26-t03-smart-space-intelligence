@@ -55,6 +55,8 @@ from collections import deque
 import math
 from statistics import mean, median
 
+from .protocol import by_track
+
 STAND, SIT, FLOOR, LIE = "stand", "sit", "floor", "lie"
 UPRIGHT = (STAND, SIT)
 OFF_THE_FLOOR = (STAND, SIT, LIE)
@@ -234,9 +236,10 @@ class Postures:
                 and abs(t_ms - entry.swapped_ms) < SWAP_MS)
 
     def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False):
-        """targets are this frame's tracks, motion the radar node's summary, if any, and in_bed(track id) says if a track
-        is in a bed area. Returns a note for each track whose posture changed."""
+        """targets are this frame's tracks, motion the radar node's summary of one track or a list with one per track, and
+        in_bed(track id) says if a track is in a bed area. Returns a note for each track whose posture changed."""
         self.t_ms = t_ms
+        told = by_track(motion)
         notes = []
         seen = {target["id"] for target in targets}
         for target in targets:
@@ -249,10 +252,10 @@ class Postures:
             if not entry.has_height:
                 continue
             entry.recent.append((t_ms, z_m + radar_height_m, x, y))
-            if motion and motion["track"] == track:
-                self._points(entry, motion, radar_height_m, t_ms)
+            if track in told:
+                self._points(entry, told[track], radar_height_m, t_ms)
                 self._went_down(entry, t_ms)
-            elif entry.has_motion and motion:
+            elif entry.has_motion and told:
                 entry.heard_ms = t_ms  # it spoke of someone else, so this says nothing about this track
             self._trim(entry, t_ms)
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= WALKED_M:

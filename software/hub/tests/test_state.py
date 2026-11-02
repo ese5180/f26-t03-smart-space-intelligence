@@ -138,6 +138,18 @@ class StateTests(unittest.TestCase):
         self.s.packet(packet(p.HELLO, seq=0), 2)
         self.assertEqual((self.s.gaps, self.s.out_of_order), (0, 0))
 
+    def test_someone_further_from_the_radar_can_wave(self):
+        """11/2 in class: a wave from the back went unseen whenever someone else stood nearer the radar."""
+        still = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.3, "top_m": -.1}
+        heard = []
+        for i in range(30):
+            waver = {"track": 2, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.3, "top_m": .6 if i % 2 else .45}
+            back = {"id": 2, "x_mm": 1200, "y_mm": 1500, "z_mm": -300}
+            frame = ({"targets": [back], "motion": {**waver, "top_m": -.1}} if i < 10 else
+                     {"targets": [{"id": 1, "x_mm": 0, "y_mm": 700, "z_mm": -300}, back], "motion": still, "motions": [still, waver]})
+            heard += self.s.packet({**targets(seq=i + 1, frame=i + 1), **frame}, 1000 + i * 100)
+        self.assertIn(("gesture.wave", 2), [(kind, detail.get("track")) for kind, detail in heard])
+
     def test_unknown_and_invalid_are_counted_not_fatal(self):
         self.s.packet(packet(77, seq=1, unknown=True), 1)
         self.s.packet({**packet(p.GATEWAY_STATUS, seq=2), "invalid": "bad"}, 2)

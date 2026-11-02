@@ -281,6 +281,15 @@ class MotionEntryTests(unittest.TestCase):
     def test_a_frame_without_a_summary_has_none(self):
         self.assertNotIn("motion", p.decode_targets(p.encode_targets({"frame": 1, "targets": []}, seq=0)))
 
+    def test_a_node_can_speak_of_every_track(self):
+        """From 11/2 the node sums up the points round each track, the nearest first, so someone further off can wave."""
+        near = {"track": 3, "near": 40, "toward": 7, "away": 2, "mean_m_s": -1.25, "height_m": .5, "top_m": 1.1}
+        far = {"track": 5, "near": 9, "toward": 1, "away": 3, "mean_m_s": .5, "height_m": .25, "top_m": .75}
+        targets = [{"id": track, "x_mm": 100, "y_mm": y, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0} for track, y in ((3, 1000), (5, 2500))]
+        decoded = p.decode_targets(p.encode_targets({"frame": 9, "targets": targets, "motions": [near, far]}, seq=1))
+        self.assertEqual([t["id"] for t in decoded["targets"]], [3, 5])
+        self.assertEqual((decoded["motion"], decoded["motions"]), (near, [near, far]))
+
 
 if __name__ == "__main__":
     unittest.main()

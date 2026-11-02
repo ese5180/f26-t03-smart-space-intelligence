@@ -42,6 +42,8 @@ showed all three went from 46% to 77% on that recording, and three recordings at
 from collections import deque
 import math
 
+from .protocol import by_track
+
 MOVED_MM = 800        # how far a doubtful track must get from where it began
 RETURN_MM = 1000      # the tracker loses people who keep still, and finds them again about here
 RETURN_MS = 30_000
@@ -186,7 +188,8 @@ class People:
         return alone or any(math.hypot(x_mm - x, y_mm - y) <= RETURN_MM for x, y, _ in self.last_seen.values())
 
     def _heard(self, track, target, targets, motion):
-        if motion and motion.get("track") == target["id"] and motion.get("near", 0) >= HEARD_POINTS:
+        """motion is what the node said of the points round this track this frame, if anything."""
+        if motion and motion.get("near", 0) >= HEARD_POINTS:
             track.heard += 1
         x_mm, y_mm = spot(target)
         counted = [spot(other) for other in targets if other["id"] in self.tracks and self.tracks[other["id"]].person]
@@ -194,7 +197,9 @@ class People:
                 and all(math.hypot(x_mm - x, y_mm - y) > APART_MM for x, y in counted))
 
     def among(self, targets, t_ms, motion=None):
-        """The targets of this frame that are people, in the same form and order."""
+        """The targets of this frame that are people, in the same form and order. motion is the node's summary of one
+        track, or a list of them, one per track."""
+        told = by_track(motion)
         self.tracks = {key: track for key, track in self.tracks.items() if t_ms - track.last_ms <= FORGET_MS}
         self.last_seen = {key: spot for key, spot in self.last_seen.items() if t_ms - spot[2] <= RETURN_MS}
         here = {target["id"] for target in targets}
@@ -205,7 +210,7 @@ class People:
                 track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here))
             track.last_ms = t_ms
             track.person = (track.person or math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM
-                            or self._heard(track, target, targets, motion))
+                            or self._heard(track, target, targets, told.get(target["id"])))
             if track.person:
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
         return [target for target in targets if self.tracks[target["id"]].person]

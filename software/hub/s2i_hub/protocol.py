@@ -21,6 +21,7 @@ ROLES = ("radar", "light")
 LINKS = ("disconnected", "connecting", "subscribed")
 MAX_TARGETS = 12
 MOTION_ID = 254          # a reserved entry in the target list: the node's summary of the points near one track
+MOTION_IDS = range(MOTION_ID - MAX_TARGETS + 1, MOTION_ID + 1)   # one for each track, the nearest at 254 and the next below
 INFO_FORMAT = 1
 INFO_CONFIRMED = 0x01
 
@@ -79,11 +80,23 @@ def decode_targets(data):
                for i in range(count)]
     if len({t["id"] for t in targets}) != count:
         raise ValueError("Duplicate track ID in one frame")
-    result = {"source": SOURCES[source], "seq": seq, "frame": frame, "targets": [t for t in targets if t["id"] != MOTION_ID]}
-    motion = next((t for t in targets if t["id"] == MOTION_ID), None)
-    if motion:
-        result["motion"] = decode_motion(motion)
+    result = {"source": SOURCES[source], "seq": seq, "frame": frame, "targets": [t for t in targets if t["id"] not in MOTION_IDS]}
+    summaries = sorted((t for t in targets if t["id"] in MOTION_IDS), key=lambda t: -t["id"])
+    if summaries:
+        result["motions"] = [decode_motion(t) for t in summaries]
+        if summaries[0]["id"] == MOTION_ID:
+            result["motion"] = result["motions"][0]
     return result
+
+
+def motions_of(packet):
+    """Every track the radar node summed up this frame. Nodes before 11/2 speak of the nearest track only."""
+    return packet.get("motions") or ([packet["motion"]] if packet.get("motion") else [])
+
+
+def by_track(motion):
+    """A frame's summaries by track id, from the one summary of an older node, all of a newer one's, or none."""
+    return {m["track"]: m for m in (motion if isinstance(motion, list) else [motion] if motion else [])}
 
 
 def decode_motion(entry):
@@ -94,15 +107,15 @@ def decode_motion(entry):
             "height_m": height_mm / 1000, "top_m": top_mm / 1000}
 
 
-def motion_entry(motion):
+def motion_entry(motion, index=0):
     fields = MOTION.pack(motion["track"], motion["near"], motion["toward"], motion["away"],
                          round(motion["mean_m_s"] * 1000), round(motion["height_m"] * 1000),
                          round(motion["top_m"] * 1000), 0)
-    return dict(zip(TARGET_FIELDS, (MOTION_ID, *struct.unpack("<6h", fields))))
+    return dict(zip(TARGET_FIELDS, (MOTION_ID - index, *struct.unpack("<6h", fields))))
 
 
 def encode_targets(frame, *, seq, source=2):
-    targets = frame["targets"] + ([motion_entry(frame["motion"])] if frame.get("motion") else [])
+    targets = frame["targets"] + [motion_entry(motion, i) for i, motion in enumerate(motions_of(frame))]
     if source not in SOURCES or len(targets) > MAX_TARGETS:
         raise ValueError("Invalid source or target count")
     data = bytearray(TARGET_HEADER.pack(1, source, seq, frame["frame"], len(targets)))
@@ -122,12 +135,17 @@ def _numbers(packet, fields, types=(int,)):
     return all(type(packet.get(field)) in types and abs(packet[field]) < 2 ** 53 for field in fields)
 
 
+def _good_motion(motion):
+    return (isinstance(motion, dict) and _numbers(motion, ("track", "near", "toward", "away"))
+            and _numbers(motion, ("mean_m_s", "top_m"), (int, float)))
+
+
 def _good_targets(packet):
-    targets, motion = packet.get("targets"), packet.get("motion")
+    targets, motion, motions = packet.get("targets"), packet.get("motion"), packet.get("motions")
     return (isinstance(packet.get("source"), str) and isinstance(targets, list)
             and all(isinstance(t, dict) and _numbers(t, ("id",)) and _numbers(t, [k for k in TARGET_FIELDS[1:] if k in t], (int, float)) for t in targets)
-            and (motion is None or (isinstance(motion, dict) and _numbers(motion, ("track", "near", "toward", "away"))
-                                    and _numbers(motion, ("mean_m_s", "top_m"), (int, float)))))
+            and (motion is None or _good_motion(motion))
+            and (motions is None or (isinstance(motions, list) and all(_good_motion(m) for m in motions))))
 
 
 def well_formed(packet):

@@ -111,7 +111,7 @@ class GatewayState:
         self.light = Node()
         self.link_health = LinkHealth()
         self.zones = ZoneEngine(zones)
-        self.waves = WaveDetector()
+        self.waves = {}          # track id: its own detector, for each track the node speaks of
         self.steady = Steady()
         self.people = People()
         self.postures = Postures()
@@ -367,13 +367,16 @@ class GatewayState:
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
+        motions = protocol.motions_of(p)
+        # Steady holds the nearest person against their track sliding off. Someone further away has fewer fast points
+        # when they walk, so holding them too, untried, could leave them behind.
         inside = self._in_the_room(self.steady.among(p["targets"], now_ms, p.get("motion")), now_ms)
-        if p.get("motion"):
+        if motions:
             self.motion_ms = now_ms
-            if self.steady.holding(p["motion"]["track"]):
-                p = {**p, "motion": None}
-        people = self.people.among(inside, now_ms, p.get("motion"))
-        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"), self._in_bed)
+            motions = [motion for motion in motions if not self.steady.holding(motion["track"])]
+            p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
+        people = self.people.among(inside, now_ms, motions)
+        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
         self.watching_since_ms = self.watching_since_ms or now_ms
@@ -414,19 +417,28 @@ class GatewayState:
             notes += self._finish_restart(now_ms)
         return notes
 
+    @property
+    def wave_building(self):
+        """How far the likeliest wave in the room has got, for the page."""
+        return max((detector.building for detector in self.waves.values()), default=0)
+
     def _wave(self, p, now_ms):
-        motion = p.get("motion")
-        target = next((t for t in self.frame["targets"] if motion and t["id"] == motion["track"]), None)
-        if target is None:
-            self.waves.frame(None, 0, now_ms)
-            return []
-        speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
-        where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
-        if not self.waves.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"]):
-            return []
-        zone = self.zones.holding(motion["track"])
-        return [("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],
-                                  "kind": zone and zone["kind"]})]
+        """Each track the node speaks of has a detector of its own; one it falls silent about starts again."""
+        notes, heard = [], set()
+        for motion in p.get("motions") or []:
+            target = next((t for t in self.frame["targets"] if t["id"] == motion["track"]), None)
+            if target is None:
+                continue
+            heard.add(motion["track"])
+            detector = self.waves.setdefault(motion["track"], WaveDetector())
+            speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
+            where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
+            if detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"]):
+                zone = self.zones.holding(motion["track"])
+                notes.append(("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],
+                                               "kind": zone and zone["kind"]}))
+        self.waves = {track: detector for track, detector in self.waves.items() if track in heard}
+        return notes
 
     def _finish_restart(self, now_ms):
         record = self.restart
