@@ -213,10 +213,17 @@ class Choosing(unittest.TestCase):
         self.assertEqual(len(shell.networks), 2)
 
     def test_a_full_gateway_says_so_and_loses_nothing(self):
-        hub, shell = wifi(HOME, Network("Phone", "WPA2-PSK", "hotspot-pass"))
+        held = [HOME] + [Network(f"Net-{i}", "WPA2-PSK", f"pass-{i}") for i in range(1, gateway_wifi.MAX_NETWORKS)]
+        hub, shell = wifi(*held)
         with self.assertRaises(WifiError):
-            hub.add("Third", "third-pass")
-        self.assertEqual(len(shell.networks), 2)
+            hub.add("One-Too-Many", "too-many-pass")
+        self.assertEqual(len(shell.networks), gateway_wifi.MAX_NETWORKS)
+
+    def test_a_third_network_fits_from_0_3_0(self):
+        """11/2: moving to a new flat, the gateway already held home and the hotspot and turned the third away."""
+        hub, shell = wifi(HOME, Network("Phone", "WPA2-PSK", "hotspot-pass"))
+        hub.add("Third", "third-pass")
+        self.assertEqual(len(shell.networks), 3)
 
     def test_the_last_network_cannot_be_forgotten(self):
         hub, shell = wifi(HOME)

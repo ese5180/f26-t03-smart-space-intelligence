@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
@@ -72,6 +73,24 @@ static const struct bt_data sd[] = {
 #define WIFI_CHECK K_SECONDS(5)
 #define WIFI_LOST_CHECKS 2   /* joined, yet not connected, this many checks running */
 #define WIFI_IDLE_CHECKS 12  /* not joined and nothing under way: longer than one connect's 30 s timeout */
+#define HEARD_MAX 24         /* networks remembered from one scan, strongest kept */
+#define SCAN_WAIT K_SECONDS(12)
+#define BLIND_EVERY 3        /* with no stored network heard, every this many tries one is tried anyway: a hidden one */
+
+static struct net_mgmt_event_callback scan_cb;
+K_SEM_DEFINE(scan_done, 0, 1);
+static struct {
+	char ssid[WIFI_SSID_MAX_LEN];
+	uint8_t len;
+	int8_t rssi;
+} heard[HEARD_MAX];
+static size_t heard_count;
+static unsigned int unheard_tries;
+/* The network last tried that would not let the gateway in: wrong password, or turned away. */
+static char failed_ssid[WIFI_SSID_MAX_LEN];
+static size_t failed_len;
+static char trying_ssid[WIFI_SSID_MAX_LEN];
+static size_t trying_len;
 
 static void advertise(struct k_work *work)
 {
@@ -155,6 +174,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 				atomic_inc(&wifi_reconnects);
 			}
 			atomic_set(&wifi_joined, 1);
+			failed_len = 0;
 			/* The supplicant rejoins by itself in about 4 s. A connect from the timer set on the
 			 * drop would end that link and set the timer again, every 5 s for ever. */
 			k_work_cancel_delayable(&wifi_work);
@@ -168,6 +188,8 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			 * times for one request, which would land back on the same network. */
 			if (atomic_cas(&wifi_trying, 1, 0)) {
 				atomic_inc(&wifi_choice);
+				memcpy(failed_ssid, trying_ssid, trying_len);
+				failed_len = trying_len;
 			}
 			k_work_reschedule(&wifi_work, K_SECONDS(20));
 		}
@@ -186,6 +208,36 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 #endif
 			LOG_INF("Wi-Fi IPv4 ready: %s", net_addr_ntop(AF_INET, addr, text, sizeof(text)));
 		}
+	}
+}
+
+/* Scans started from the shell land here too, which only refreshes what is known to be in range. */
+static void scan_event(struct net_mgmt_event_callback *cb, uint64_t event, struct net_if *iface)
+{
+	ARG_UNUSED(iface);
+	if (event == NET_EVENT_WIFI_SCAN_DONE) {
+		k_sem_give(&scan_done);
+		return;
+	}
+	const struct wifi_scan_result *result = cb->info;
+	if (result == NULL || result->ssid_length == 0 || result->ssid_length > WIFI_SSID_MAX_LEN) {
+		return;
+	}
+	size_t at = 0;
+	while (at < heard_count && (heard[at].len != result->ssid_length ||
+				    memcmp(heard[at].ssid, result->ssid, result->ssid_length))) {
+		at++;
+	}
+	if (at == heard_count) {
+		if (heard_count == HEARD_MAX) {
+			return;
+		}
+		heard_count++;
+		memcpy(heard[at].ssid, result->ssid, result->ssid_length);
+		heard[at].len = result->ssid_length;
+		heard[at].rssi = result->rssi;
+	} else if (result->rssi > heard[at].rssi) {
+		heard[at].rssi = result->rssi;
 	}
 }
 
@@ -211,6 +263,7 @@ struct stored_pick {
 	size_t seen;
 	char ssid[WIFI_SSID_MAX_LEN];
 	size_t ssid_len;
+	int score;   /* of the strongest stored network heard so far, INT_MIN for none */
 };
 
 static void stored_pick_visit(void *arg, const char *ssid, size_t ssid_len)
@@ -223,8 +276,49 @@ static void stored_pick_visit(void *arg, const char *ssid, size_t ssid_len)
 	}
 }
 
+static int heard_rssi(const char *ssid, size_t len)
+{
+	for (size_t at = 0; at < heard_count; at++) {
+		if (heard[at].len == len && !memcmp(heard[at].ssid, ssid, len)) {
+			return heard[at].rssi;
+		}
+	}
+	return INT_MIN;
+}
+
+/* The strongest stored network in range, with the one that just turned the gateway away put last. */
+static void strongest_heard_visit(void *arg, const char *ssid, size_t ssid_len)
+{
+	struct stored_pick *pick = arg;
+	int rssi = heard_rssi(ssid, ssid_len);
+
+	pick->seen++;
+	if (rssi == INT_MIN) {
+		return;
+	}
+	int score = rssi - (failed_len == ssid_len && !memcmp(failed_ssid, ssid, ssid_len) ? 100 : 0);
+	if (score > pick->score) {
+		pick->score = score;
+		memcpy(pick->ssid, ssid, ssid_len);
+		pick->ssid_len = ssid_len;
+	}
+}
+
+static int scan_nearby(struct net_if *iface)
+{
+	heard_count = 0;
+	k_sem_reset(&scan_done);
+	int err = net_mgmt(NET_REQUEST_WIFI_SCAN, iface, NULL, 0);
+	if (err == 0 && k_sem_take(&scan_done, SCAN_WAIT) != 0) {
+		err = -ETIMEDOUT;
+	}
+	return err;
+}
+
 /* Zephyr's stored connect stops at the first network that accepts the request, so a gateway carried
- * to another room would try its old network for ever. Each failure moves on to the next one. */
+ * to another room would try its old network for ever. Trying each in turn instead cost about 50 s for
+ * every stored network not in range. So a scan comes first, and the strongest stored network heard is
+ * joined. A hidden network never shows in a scan, so with none heard one is still tried now and then. */
 static int connect_stored(struct net_if *iface)
 {
 	static struct wifi_credentials_personal creds;
@@ -234,9 +328,25 @@ static int connect_stored(struct net_if *iface)
 	if (pick.seen == 0) {
 		return -ENOENT;
 	}
-	pick.wanted = (size_t)atomic_get(&wifi_choice) % pick.seen;
-	pick.seen = 0;
-	wifi_credentials_for_each_ssid(stored_pick_visit, &pick);
+	size_t stored = pick.seen;
+	bool scanned = scan_nearby(iface) == 0;
+
+	pick = (struct stored_pick){.score = INT_MIN};
+	if (scanned) {
+		wifi_credentials_for_each_ssid(strongest_heard_visit, &pick);
+	}
+	if (pick.score == INT_MIN) {
+		if (scanned && ++unheard_tries % BLIND_EVERY != 0) {
+			LOG_INF("None of the %zu stored networks is in range", stored);
+			return -EAGAIN;
+		}
+		pick = (struct stored_pick){.wanted = (size_t)atomic_get(&wifi_choice) % stored};
+		wifi_credentials_for_each_ssid(stored_pick_visit, &pick);
+	} else {
+		unheard_tries = 0;
+	}
+	memcpy(trying_ssid, pick.ssid, pick.ssid_len);
+	trying_len = pick.ssid_len;
 	int err = wifi_credentials_get_by_ssid_personal_struct(pick.ssid, pick.ssid_len, &creds);
 
 	if (err != 0) {
@@ -258,7 +368,8 @@ static int connect_stored(struct net_if *iface)
 		       (flags & WIFI_CREDENTIALS_FLAG_MFP_REQUIRED) ? WIFI_MFP_REQUIRED : WIFI_MFP_OPTIONAL,
 	};
 
-	LOG_INF("Joining stored network %zu of %zu", pick.wanted + 1, pick.seen);
+	LOG_INF("Joining one of %zu stored networks, %s", stored,
+		pick.score == INT_MIN ? "none heard: trying one in turn" : "the strongest heard");
 	atomic_set(&wifi_trying, 1);
 	return net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
 }
@@ -486,6 +597,8 @@ int s2i_services_start(void)
 	net_mgmt_init_event_callback(&wifi_cb, ip_event,
 		NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
 	net_mgmt_add_event_callback(&wifi_cb);
+	net_mgmt_init_event_callback(&scan_cb, scan_event, NET_EVENT_WIFI_SCAN_RESULT | NET_EVENT_WIFI_SCAN_DONE);
+	net_mgmt_add_event_callback(&scan_cb);
 	err = bt_enable(NULL);
 	if (err != 0) {
 		LOG_ERR("Bluetooth startup failed: %d", err);
