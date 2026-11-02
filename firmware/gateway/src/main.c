@@ -88,10 +88,11 @@ int main(void)
 	if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && flash_ready && services_ready) {
 		err = boot_write_img_confirmed();
 		LOG_INF("Image confirmation result: %d", err);
-	} else if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && !boot_is_img_confirmed()) {
+	} else if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && mcuboot_swap_type() == BOOT_SWAP_TYPE_REVERT) {
 		/* An unhealthy trial that is not hung would feed the watchdog and stay until someone pulled
-		 * the power. Restarting now is what makes MCUboot put the old image back. A confirmed image
-		 * stays up whatever happens: restarting it would only come back to the same image. */
+		 * the power. Restarting now is what makes MCUboot put the old image back. Only a trial
+		 * restarts: any other image would come back to itself, and one written over USB onto blank
+		 * flash never reads as confirmed, so asking that would restart it for ever. */
 		LOG_ERR("Trial image unhealthy flash=%d services=%d; restarting to go back", flash_ready, services_ready);
 		LOG_PANIC();
 		sys_reboot(SYS_REBOOT_COLD);
