@@ -5,7 +5,9 @@
 #include <zephyr/drivers/watchdog.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
 #include <zephyr/storage/flash_map.h>
+#include <zephyr/sys/reboot.h>
 
 LOG_MODULE_REGISTER(s2i_gateway, LOG_LEVEL_INF);
 
@@ -79,9 +81,20 @@ int main(void)
 	services_ready = s2i_services_start() == 0;
 #endif
 	k_sleep(K_SECONDS(10));
+	if (IS_ENABLED(CONFIG_S2I_TEST_HANG)) {
+		LOG_WRN("Test image: hanging on purpose; the watchdog resets it and MCUboot goes back");
+		k_sleep(K_FOREVER);
+	}
 	if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && flash_ready && services_ready) {
 		err = boot_write_img_confirmed();
 		LOG_INF("Image confirmation result: %d", err);
+	} else if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && !boot_is_img_confirmed()) {
+		/* An unhealthy trial that is not hung would feed the watchdog and stay until someone pulled
+		 * the power. Restarting now is what makes MCUboot put the old image back. A confirmed image
+		 * stays up whatever happens: restarting it would only come back to the same image. */
+		LOG_ERR("Trial image unhealthy flash=%d services=%d; restarting to go back", flash_ready, services_ready);
+		LOG_PANIC();
+		sys_reboot(SYS_REBOOT_COLD);
 	}
 	while (true) {
 		LOG_INF("Gateway alive uptime_ms=%lld", (long long)k_uptime_get());

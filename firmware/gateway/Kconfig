@@ -4,6 +4,13 @@ config S2I_CONFIRM_IMAGE
 	bool "Confirm a healthy test image after startup"
 	default y
 
+config S2I_TEST_HANG
+	bool "Test image: stop before confirming and stop feeding the watchdog"
+	default n
+	help
+	  Only for the Hub's "Faulty software goes back" test. The image starts, never confirms itself
+	  and stops feeding the watchdog, which resets it, and MCUboot then puts the old image back.
+
 config S2I_SERVICES
 	bool "Enable the room gateway network services"
 	default n
