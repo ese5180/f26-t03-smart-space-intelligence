@@ -13,6 +13,8 @@
  * than that starts with every command answered Done and no frames. So frameCfg
  * has half the bursts at twice the period, which keeps the velocity resolution
  * and halves the top speed, and trackingCfg and the minor motion chirps follow.
+ * trackingCfg allows 6 tracks: with 3, three people and one false track left
+ * someone out, and 6 tracks with a summary each still fill one BLE frame.
  * stateParam holds a still person for about 30 s, and the boxes reach below
  * the radar so that someone low in the room is not dropped.
  *
@@ -50,7 +52,7 @@ static const char *const radar_cfg_lines[] = {
 	"stateParam 3 3 12 300 5 3000",
 	"allocationParam 6 10 0.1 4 0.5 20",
 	"maxAcceleration 0.4 0.4 0.1",
-	"trackingCfg 1 2 100 3 30.7 191.8 100",
+	"trackingCfg 1 2 100 6 30.7 191.8 100",
 	"presenceBoundaryBox -3 3 0.5 7.5 -0.5 3",
 	"microDopplerCfg 1 0 0.5 0 1 1 12.5 87.5 1",
 	"classifierCfg 1 3 4",
