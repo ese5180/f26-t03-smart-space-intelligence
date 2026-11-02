@@ -32,6 +32,10 @@ class WaitingForWindows(unittest.TestCase):
     def test_a_reload_inside_the_grace_keeps_the_hub(self):
         self.assertEqual(self.wait([1, 0, 0, 1, 0]), 4 + app.CLOSE_GRACE_S)
 
+    def test_reopening_the_window_a_moment_after_closing_keeps_the_hub(self):
+        """11/2: reopened 3 s after closing, the window found the Hub gone and nothing started another."""
+        self.assertEqual(self.wait([1, *[0] * 10, 1, 1]), 13 + app.CLOSE_GRACE_S)
+
     def test_a_window_that_never_connects_does_not_keep_the_hub(self):
         self.assertEqual(self.wait([]), app.OPEN_TIMEOUT_S)
 
