@@ -177,13 +177,16 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	bool via_tcp = client >= 0 && tcp_registered;
 	if (via_tcp) {
 		size_t sent = 0;
+		int err = 0;
 		while (sent < LAN_HEADER + len) {
 			int n = zsock_send(client, packet + sent, LAN_HEADER + len - sent, 0);
-			if (n <= 0) { break; }
+			if (n <= 0) { err = errno; break; }
 			sent += n;
 		}
 		result = sent;
-		if (sent != LAN_HEADER + len) {
+		/* On a phone hotspot the link stalls for a moment about every 100 s (11/1). A frame that could
+		 * not start is dropped and the stream goes on; only half a frame on the wire ends the session. */
+		if (sent != LAN_HEADER + len && !(sent == 0 && (err == EAGAIN || err == EWOULDBLOCK))) {
 			zsock_close(client);
 			client = -1;
 			tcp_registered = false;
@@ -284,7 +287,8 @@ static void accept_client(void)
 	if (accepted < 0) { return; }
 	/* One active receiver. A second connection does not evict its session. */
 	if (client >= 0) { zsock_close(accepted); return; }
-	struct timeval timeout = {.tv_sec = 0, .tv_usec = 50000};
+	/* 50 ms cut the session on the hotspot about every 100 s; a frame is 100 ms apart anyway. */
+	struct timeval timeout = {.tv_sec = 0, .tv_usec = 200000};
 	int nodelay = 1;
 	if (zsock_setsockopt(accepted, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0 ||
 	    zsock_setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) < 0) {
