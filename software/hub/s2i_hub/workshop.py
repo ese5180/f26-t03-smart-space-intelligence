@@ -252,7 +252,7 @@ class Workshop:
         return [image for image in ota.list_images(self.images, self.keys()) if not image["problem"]]
 
     def _faulty(self):
-        found = sorted(self.test_images.glob(ota.IMAGE_GLOB)) if self.test_images and self.test_images.is_dir() else []
+        found = ota.image_files(self.test_images) if self.test_images and self.test_images.is_dir() else []
         return found[0] if found else None
 
     def live(self):
@@ -386,7 +386,9 @@ class Workshop:
         """Sign the same code with a key made up here and thrown away, so only the signature is wrong."""
         tools = self.tools()
         env = tools.environment()
-        code, header_size = code_of(Path(image["file"]).read_bytes())
+        file = Path(image["file"])
+        plain = file.parent / "zephyr.signed.bin"   # encrypted code signed again would be wrong as well as the signature
+        code, header_size = code_of((plain if plain.exists() else file).read_bytes())
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / "code.bin").write_bytes(code)

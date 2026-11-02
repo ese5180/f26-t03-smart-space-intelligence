@@ -227,6 +227,31 @@ class Refusals(Bench):
     async def test_without_a_faulty_image_it_says_so(self):
         self.assertIn("faulty", self.workshop().begin("faulty", Live(), ota.Updater(), Link, None))
 
+    def test_a_faulty_image_goes_encrypted_when_it_was_built_so(self):
+        folder = self.root / "tests" / "0.3.1-hang"
+        folder.mkdir(parents=True)
+        (folder / "zephyr.signed.bin").write_bytes(signed((0, 3, 1)))
+        (folder / "zephyr.signed.encrypted.bin").write_bytes(signed((0, 3, 1), encrypted=True))
+        self.assertEqual(self.workshop(test_images=self.root / "tests")._faulty().name, "zephyr.signed.encrypted.bin")
+
+    def test_a_stranger_signs_the_plain_code_of_an_encrypted_build(self):
+        folder = self.images / "0.3.1"
+        folder.mkdir()
+        (folder / "zephyr.signed.bin").write_bytes(signed((0, 3, 1)))
+        (folder / "zephyr.signed.encrypted.bin").write_bytes(signed((0, 3, 1), encrypted=True))
+        signed_code = []
+
+        def imgtool(command, env, cwd, line):
+            if "sign" in [str(part) for part in command]:
+                signed_code.append((Path(cwd) / "code.bin").read_bytes())
+                (Path(cwd) / "signed.bin").write_bytes(b"by a stranger")
+            return 0
+        bench = self.workshop(run=imgtool)
+        image = bench.usable_images()[0]
+        self.assertEqual(Path(image["file"]).name, "zephyr.signed.encrypted.bin")
+        self.assertEqual(bench._sign_with_a_stranger(image), b"by a stranger")
+        self.assertEqual(signed_code, [workshop.code_of(signed((0, 3, 1)))[0]])
+
 
 class Jobs(Bench):
     async def test_the_slots_are_read_and_described(self):
