@@ -94,7 +94,7 @@ WIRE = st.lists(ENVELOPES, max_size=8).map(b"".join)
 TARGETS = st.lists(st.fixed_dictionaries({"id": st.integers(0, p.MOTION_IDS.start - 1), "x_mm": I16, "y_mm": I16, "z_mm": I16, "vx_mm_s": I16, "vy_mm_s": I16, "vz_mm_s": I16}),
                    max_size=11, unique_by=lambda target: target["id"])
 MOTIONS = st.fixed_dictionaries({"track": st.integers(0, 255), "near": st.integers(0, 255), "toward": st.integers(0, 255), "away": st.integers(0, 255),
-                                 "mean_m_s": METRES, "height_m": METRES, "top_m": METRES})
+                                 "mean_m_s": METRES, "height_m": METRES, "top_m": METRES, "raised": st.integers(0, 255), "raised_moving": st.integers(0, 255)})
 
 
 def split(data, cuts):

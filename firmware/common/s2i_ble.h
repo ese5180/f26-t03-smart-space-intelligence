@@ -79,6 +79,8 @@ struct s2i_motion {
 	int16_t mean_mm_s;  /* mean radial speed of the fast points */
 	int16_t height_mm;  /* mean height of the near points, 0 if not measured */
 	int16_t top_mm;     /* highest near point, 0 if not measured */
+	uint8_t raised;     /* near points well above the others: an arm, not the body. 0 before 11/2 */
+	uint8_t raised_moving; /* of those, moving at all */
 };
 
 /* index 0 is the nearest track's summary. */
@@ -90,7 +92,7 @@ static inline void s2i_motion_to_target(const struct s2i_motion *m, uint8_t inde
 	t->z_mm = m->mean_mm_s;
 	t->vx_mm_s = m->height_mm;
 	t->vy_mm_s = m->top_mm;
-	t->vz_mm_s = 0;
+	t->vz_mm_s = (int16_t)(m->raised | ((uint16_t)m->raised_moving << 8));
 }
 
 struct s2i_targets {

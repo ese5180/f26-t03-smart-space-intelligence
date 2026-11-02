@@ -26,7 +26,7 @@ INFO_FORMAT = 1
 INFO_CONFIRMED = 0x01
 
 TARGET_FIELDS = ("id", "x_mm", "y_mm", "z_mm", "vx_mm_s", "vy_mm_s", "vz_mm_s")
-MOTION = struct.Struct("<BBBBhhhh")
+MOTION = struct.Struct("<BBBBhhhBB")
 STATUS_FIELDS = ("node_boot_id", "node_uptime_ms", "rx_frames", "parse_errors", "uart_errors",
                  "ble_drops", "baud", "range_errors", "resync_bytes")
 HEALTH_FIELDS = ("frames_rx", "frames_rejected", "queue_drops", "wifi_sends", "wifi_errors")
@@ -102,15 +102,15 @@ def by_track(motion):
 def decode_motion(entry):
     """The six i16 fields of a target entry, read as a summary of one track's points."""
     packed = struct.pack("<6h", *(entry[k] for k in TARGET_FIELDS[1:]))
-    track, near, toward, away, mean_mm_s, height_mm, top_mm, _ = MOTION.unpack(packed)
+    track, near, toward, away, mean_mm_s, height_mm, top_mm, raised, raised_moving = MOTION.unpack(packed)
     return {"track": track, "near": near, "toward": toward, "away": away, "mean_m_s": mean_mm_s / 1000,
-            "height_m": height_mm / 1000, "top_m": top_mm / 1000}
+            "height_m": height_mm / 1000, "top_m": top_mm / 1000, "raised": raised, "raised_moving": raised_moving}
 
 
 def motion_entry(motion, index=0):
     fields = MOTION.pack(motion["track"], motion["near"], motion["toward"], motion["away"],
                          round(motion["mean_m_s"] * 1000), round(motion["height_m"] * 1000),
-                         round(motion["top_m"] * 1000), 0)
+                         round(motion["top_m"] * 1000), motion.get("raised", 0), motion.get("raised_moving", 0))
     return dict(zip(TARGET_FIELDS, (MOTION_ID - index, *struct.unpack("<6h", fields))))
 
 

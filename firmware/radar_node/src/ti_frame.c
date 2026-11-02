@@ -197,6 +197,26 @@ static void summarise_track(const uint8_t *tlv, uint32_t length, const struct s2
 	if (toward + away > 0) {
 		motion->mean_mm_s = to_mm(fast_sum / (toward + away), &ignored);
 	}
+
+	float arm_from = height_sum / near + TI_ARM_ABOVE_M;
+	uint32_t raised = 0, raised_moving = 0;
+
+	for (uint32_t i = 0; i < points; i++) {
+		const uint8_t *row = tlv + TI_POINTS_HEADER_LEN + i * TI_POINT_LEN;
+		float dx = get_i16(row) * xyz_unit - track_x;
+		float dy = get_i16(row + 2) * xyz_unit - track_y;
+
+		if (dx * dx + dy * dy >= TI_NEAR_TRACK_M * TI_NEAR_TRACK_M ||
+		    get_i16(row + 4) * xyz_unit < arm_from) {
+			continue;
+		}
+		raised++;
+		if (fabsf(get_i16(row + 6) * doppler_unit) > TI_ARM_MOVING_M_S) {
+			raised_moving++;
+		}
+	}
+	motion->raised = count_u8(raised);
+	motion->raised_moving = count_u8(raised_moving);
 }
 
 /*

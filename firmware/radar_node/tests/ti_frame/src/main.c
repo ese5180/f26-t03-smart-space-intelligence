@@ -120,6 +120,29 @@ ZTEST(ti_frame, test_every_track_gets_a_summary_nearest_first)
 	zassert_within(out.motion[1].mean_mm_s, 3000, 1);
 }
 
+ZTEST(ti_frame, test_an_arm_is_the_few_points_well_above_the_body)
+{
+	static const float tracks[][2] = {{0.0f, 3.0f}};
+	static const struct point points[] = {
+		{0.0f, 3.0f, 0.0f, 0.05f}, /* the body */
+		{0.1f, 3.0f, 0.0f, 0.05f},
+		{0.0f, 3.1f, 0.0f, 0.05f},
+		{0.1f, 3.1f, 0.0f, 0.05f},
+		{0.2f, 3.0f, 1.2f, 0.2f},  /* a hand up, moving sideways */
+		{0.2f, 3.1f, 1.2f, 0.05f}, /* a hand up, held */
+	};
+	struct ti_targets out;
+
+	start_frame();
+	add_points(points, ARRAY_SIZE(points));
+	add_tracks(tracks, ARRAY_SIZE(tracks));
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_equal(out.motion[0].near, 6);
+	zassert_equal(out.motion[0].raised, 2);
+	zassert_equal(out.motion[0].raised_moving, 1);
+}
+
 ZTEST(ti_frame, test_a_frame_without_points_still_names_the_track)
 {
 	static const float tracks[][2] = {{0.0f, 2.0f}};
@@ -152,7 +175,8 @@ ZTEST(ti_frame, test_a_bad_point_length_is_refused)
 ZTEST(ti_frame, test_the_summary_packs_into_a_reserved_target)
 {
 	struct s2i_motion motion = {.track = 3, .near = 40, .toward = 7, .away = 2,
-				    .mean_mm_s = -1250, .height_mm = 500, .top_mm = 1100};
+				    .mean_mm_s = -1250, .height_mm = 500, .top_mm = 1100,
+				    .raised = 3, .raised_moving = 1};
 	struct s2i_target target;
 
 	s2i_motion_to_target(&motion, 0, &target);
@@ -162,7 +186,7 @@ ZTEST(ti_frame, test_the_summary_packs_into_a_reserved_target)
 	zassert_equal(target.z_mm, -1250);
 	zassert_equal(target.vx_mm_s, 500);
 	zassert_equal(target.vy_mm_s, 1100);
-	zassert_equal(target.vz_mm_s, 0);
+	zassert_equal((uint16_t)target.vz_mm_s, 3 | (1 << 8));
 }
 
 ZTEST(ti_frame, test_each_summary_has_its_own_reserved_id)
