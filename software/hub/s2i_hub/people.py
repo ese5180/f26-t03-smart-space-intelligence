@@ -31,7 +31,7 @@ crosses a room that way: 2,153 of 2,323 frames of walking had 6 or more within 1
 were until the radar sees speed, and when a track turns up beside that spot it has found them again. A reflection is always
 further away than what it reflects, so a track coming nearer is believed at once. What a held track's points say is about
 the reflection, so they do not count for waves or postures. Replayed on 11/1, frames with the marker by the window fell 96%
-in the four hours of that afternoon, 97% and 87% in the two evening sittings and 45% in the morning, and frames reading
+in the four hours of that afternoon, 97% and 87% in the two evening sittings and 45% in the session from 13:16, and frames reading
 sitting in the first evening sitting rose from 1,327 to 9,741 of 12,213. Marker jumps over 0.3 m went from 2 to 131 in the four
 hours, which the 3D figure glides through."""
 from collections import deque
