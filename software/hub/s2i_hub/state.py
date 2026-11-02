@@ -23,6 +23,7 @@ WALL_MARGIN_M = .3       # tracks wander a little past a wall someone is standin
 FOLLOWED_M, FOLLOWED_MS = 1.0, 30_000   # a track this close to where someone inside was last seen, this recently, is them
 SAME_TRACK_MS = 2000     # a track number back within this is the same track, wherever the tracker has moved it
 FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
+CLOUD_PARTS_MS = 500     # a frame's point cloud parts come together; one still short of a part by then is let go
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
@@ -47,6 +48,13 @@ def placed(target, radar):
     vx, vy = target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)
     return {**target, "x_mm": round(x * across - y * along + radar["x"] * 1000), "y_mm": round(x * along + y * across + radar["y"] * 1000),
             "vx_mm_s": round(vx * across - vy * along), "vy_mm_s": round(vx * along + vy * across)}
+
+
+def placed_point(point, radar):
+    """A point, as the protocol lists it, in room coordinates. Its height stays the radar's, as a track's does."""
+    x, y, z, speed, snr = point
+    where = placed({"x_mm": x, "y_mm": y}, radar)
+    return [where["x_mm"], where["y_mm"], z, speed, snr]
 HALF_SEQ = 0x80000000
 
 
@@ -103,6 +111,7 @@ class GatewayState:
         self.health = None
         self.light_ack = None
         self.frame = None
+        self.cloud = self.cloud_parts = None   # the last whole point cloud, and the frame's parts so far
         self.source = None
         self.frame_times = deque()
         self.awaiting_frame = False
@@ -299,7 +308,28 @@ class GatewayState:
             notes += self._info(p, now_ms)
         elif kind == protocol.LIGHT_ACK:
             self.light_ack = {"seq": p["command_seq"], "result": p["result"], "t_ms": now_ms}
+        elif kind == protocol.POINTS:
+            self._points(p, now_ms)
         return notes
+
+    def _points(self, p, now_ms):
+        """A frame's point cloud is kept once every part has come, in room coordinates like the tracks. A frame short of
+        a part is never shown, and nothing is kept while watching is paused, as for the tracks."""
+        if self.settings["privacy"]["paused"] and self.kind != "replay":
+            self.cloud = self.cloud_parts = None
+            return
+        if self.cloud and self.cloud["frame"] == p["frame"]:
+            return
+        building = self.cloud_parts
+        if building is None or building["frame"] != p["frame"] or now_ms - building["t_ms"] > CLOUD_PARTS_MS:
+            building = self.cloud_parts = {"frame": p["frame"], "parts": p["parts"], "seen": set(), "points": [], "t_ms": now_ms}
+        if p["part"] in building["seen"] or p["parts"] != building["parts"]:
+            return
+        building["seen"].add(p["part"])
+        building["points"] += p["points"]
+        if len(building["seen"]) == building["parts"]:
+            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": [placed_point(point, self.radar_pose) for point in building["points"]]}
+            self.cloud_parts = None
 
     def _rebooted(self, p, now_ms):
         self.restarts += 1
@@ -308,6 +338,7 @@ class GatewayState:
                         "back_ms": now_ms, "version_before": self.version, "version_after": None,
                         "version_ms": None, "frame_ms": None, "updated": None}
         self.frame = None
+        self.cloud = self.cloud_parts = None
         self.frame_times.clear()
         self.health = None
         self.radar.reset()

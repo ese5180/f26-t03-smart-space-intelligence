@@ -290,6 +290,28 @@ class PrivateAreas(unittest.TestCase):
         self.hub._tally(self.state, 1_700_000_000_000)
         self.assertEqual(self.hub.insights.report(datetime.fromtimestamp(1_700_000_000).strftime("%Y-%m-%d"))["areas"], {})
 
+    def test_points_stay_out_of_the_records_while_watching_is_paused(self):
+        self.assertTrue(self.hub._keeps({"kind": p.POINTS}))
+        self.hub.update_settings({"privacy": {"paused": True}})
+        self.assertFalse(self.hub._keeps({"kind": p.POINTS}))
+        self.assertTrue(self.hub._keeps({"kind": p.NODE_STATUS}))
+
+    def test_a_whole_point_cloud_goes_to_the_page_once(self):
+        self.hub.states["g"] = self.state
+        self.addCleanup(self.hub.recorder.close)   # before the folder goes: Windows will not delete an open file
+        self.state.connection(True, 0)
+        queue = self.hub.subscribe()
+
+        def part(seq, index):
+            return {"kind": p.POINTS, "gateway_boot_id": 1, "gateway_seq": seq, "gateway_uptime_ms": 1, "frame": 9, "part": index, "parts": 2,
+                    "points": [[0, 1000 + index, 0, 0, 8]]}
+        for seq, index in ((1, 0), (2, 1)):
+            self.hub.on_packet("g", part(seq, index), 5000 + seq)
+        sent = []
+        while not queue.empty():
+            sent.append(queue.get_nowait())
+        self.assertEqual([(m["frame"], len(m["points"])) for m in sent if m["type"] == "points"], [(9, 2)])
+
     def test_turning_on_the_lights_from_a_bed_stays_out_of_the_records(self):
         self.assertFalse(self.kept("service.light", cause="left the bed"))
 

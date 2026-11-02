@@ -62,6 +62,22 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.decode(p.envelope(p.LIGHT_ACK, b"\x00\x00\x04"))
 
+    def test_a_point_cloud_part_reads_back_in_mm_and_quarter_db(self):
+        points = [[-500, 2000, 300, -1000, 40], [250, 1500, -200, 500, 255]]
+        got = p.decode(p.envelope(p.POINTS, p.encode_points(77, 1, 3, points)))
+        self.assertEqual((got["frame"], got["part"], got["parts"], got["points"]), (77, 1, 3, points))
+        self.assertTrue(p.well_formed(got))
+        self.assertEqual(p.decode(p.envelope(p.POINTS, p.encode_points(78, 0, 1, [])))["points"], [])
+
+    def test_a_bad_point_cloud_part_is_refused(self):
+        good = p.encode_points(1, 0, 1, [[0, 1000, 0, 0, 8]])
+        for name, data in {"cut short": good[:-1], "part past the last": p.encode_points(1, 4, 4, []),
+                           "too many parts": p.encode_points(1, 0, 5, []), "wrong version": b"\x02" + good[1:],
+                           "too many points": p.POINTS_HEADER.pack(1, 1, 0, 1, 30) + bytes(240)}.items():
+            with self.assertRaises(ValueError, msg=name):
+                p.decode(p.envelope(p.POINTS, data))
+        self.assertFalse(p.well_formed({**p.decode(p.envelope(p.POINTS, good)), "points": [[0, 1, 2]]}))
+
     def test_a_node_status_from_11_2_says_which_radar_profile_and_how_many_points(self):
         status = p.STATUS.pack(1, 0, 17, 1000, 294, 0, 0, 2, 500000, 0, 16) + bytes([1]) + (87).to_bytes(2, "little")
         got = p.decode(p.envelope(p.NODE_STATUS, status))

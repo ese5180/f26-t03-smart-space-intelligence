@@ -26,6 +26,7 @@ class FakeGateway:
         self.frame = 0
         self.rejected = 0
         self.frames_sent = 0
+        self.points_peak = 0
         self.start_time = time.monotonic()
         self.radar_ready_at = self.start_time
         self.task = None
@@ -123,6 +124,7 @@ class FakeGateway:
                 target, motion = self.person.frame()
                 frame = {"frame": self.frame, "targets": [target] if target else [], "motion": motion}
                 self.send(p.TARGETS, p.encode_targets(frame, seq=self.node_seq & 0xFFFF, source=SYNTHETIC))
+                self._points(target)
                 self.node_seq += 1
                 self.frames_sent += 1
             if tick % self.hz == 0:
@@ -133,6 +135,15 @@ class FakeGateway:
                 except OSError:
                     self.drop_client()
 
+    def _points(self, target):
+        """A body's worth of points round the person, from the feet to the head, in parts as a node from 11/2 sends them."""
+        points = [[target["x_mm"] + random.randint(-180, 180), target["y_mm"] + random.randint(-120, 120), random.randint(-1300, 250),
+                   random.choice((0, 0, 50, -50, 400, -400)), random.randint(40, 120)] for _ in range(random.randint(8, 18))] if target else []
+        self.points_peak = max(self.points_peak, len(points))
+        parts = [points[at:at + p.PART_POINTS] for at in range(0, len(points), p.PART_POINTS)] or [[]]
+        for index, part in enumerate(parts):
+            self.send(p.POINTS, p.encode_points(self.frame, index, len(parts), part))
+
     def _second(self, link):
         self.send(p.GATEWAY_STATUS, p.HEALTH.pack(self.frames_sent, self.rejected, 0, self.seq, 0))
         diag = p.BLE_DIAG.pack(1, 0, link, SYNTHETIC if link else 255, 247 if link else 0, 0, 77, 1,
@@ -140,4 +151,6 @@ class FakeGateway:
         self.send(p.BLE_DIAGNOSTICS, diag)
         self.send(p.BLE_DIAGNOSTICS, p.BLE_DIAG.pack(1, 1, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
         if link == 2:
-            self.send(p.NODE_STATUS, p.STATUS.pack(1, SYNTHETIC, 77, 1000, self.frame, 0, 0, 0, 500000, 0, 0))
+            status = p.STATUS.pack(1, SYNTHETIC, 77, 1000, self.frame, 0, 0, 0, 500000, 0, 0)
+            self.send(p.NODE_STATUS, status + bytes([0]) + self.points_peak.to_bytes(2, "little"))
+            self.points_peak = 0

@@ -69,7 +69,7 @@ def at(track, spot, vx=0, vy=0, z=0):
 U32 = st.integers(0, 0xFFFFFFFF)
 I16 = st.integers(-32768, 32767)
 METRES = I16.map(lambda value: value / 1000)
-KINDS = (p.HELLO, p.TARGETS, p.NODE_STATUS, p.GATEWAY_STATUS, p.BLE_DIAGNOSTICS, p.LIGHT_ACK, p.GATEWAY_INFO, p.TEST_INPUT, p.INFO_REQUEST, 77)
+KINDS = (p.HELLO, p.TARGETS, p.NODE_STATUS, p.GATEWAY_STATUS, p.BLE_DIAGNOSTICS, p.LIGHT_ACK, p.GATEWAY_INFO, p.POINTS, p.TEST_INPUT, p.INFO_REQUEST, 77)
 
 
 @st.composite
@@ -80,13 +80,22 @@ def target_payloads(draw):
     return head + draw(st.binary(min_size=size, max_size=size))
 
 
+@st.composite
+def point_payloads(draw):
+    count = draw(st.integers(0, 30))
+    head = p.POINTS_HEADER.pack(draw(st.sampled_from((1, 1, 1, 2))), draw(U32), draw(st.integers(0, 5)), draw(st.integers(0, 5)), count)
+    size = count * p.POINT.size + draw(st.sampled_from((0, 0, 0, 1)))
+    return head + draw(st.binary(min_size=size, max_size=size))
+
+
 def sized(size, *first):
     """Bytes of this size, the leading ones drawn from values the decoder accepts, so it gets to the rest."""
     rest = size - len(first)
     return st.tuples(*(st.sampled_from(byte) for byte in first), st.binary(min_size=rest, max_size=rest)).map(lambda parts: bytes(parts[:-1]) + parts[-1])
 
 
-PAYLOADS = st.one_of(st.binary(max_size=40), target_payloads(), sized(p.STATUS.size, (1, 2), (0, 1, 2, 3)), sized(p.HEALTH.size),
+PAYLOADS = st.one_of(st.binary(max_size=40), target_payloads(), point_payloads(), sized(p.STATUS.size, (1, 2), (0, 1, 2, 3)),
+                     sized(p.STATUS.size + 3, (1, 2), (0, 1, 2, 3)), sized(p.STATUS_MAX, (1,), (0,)), sized(p.HEALTH.size),
                      sized(p.BLE_DIAG.size, (1, 2), (0, 1, 2), (0, 1, 2, 3), (0, 1, 2, 255)), sized(3), sized(p.GATEWAY_INFO_PAYLOAD.size, (1, 2)))
 ENVELOPES = st.builds(lambda kind, payload, boot, seq, uptime: p.envelope(kind, payload, boot, seq, uptime),
                       st.sampled_from(KINDS), PAYLOADS, st.sampled_from((1, 2, 0xFFFFFFFF)), st.integers(0, 40) | U32, U32)

@@ -15,7 +15,7 @@ HEALTH = struct.Struct("!5I")
 GATEWAY_INFO_PAYLOAD = struct.Struct("!5B3x8s")
 
 HELLO, TARGETS, NODE_STATUS, GATEWAY_STATUS = 0, 1, 2, 3
-BLE_DIAGNOSTICS, LIGHT_ACK, GATEWAY_INFO = 4, 5, 6
+BLE_DIAGNOSTICS, LIGHT_ACK, GATEWAY_INFO, POINTS = 4, 5, 6, 7
 TEST_INPUT, INFO_REQUEST = 129, 130
 
 SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
@@ -32,6 +32,13 @@ MOTION = struct.Struct("<BBBBhhhBB")
 STATUS_FIELDS = ("node_boot_id", "node_uptime_ms", "rx_frames", "parse_errors", "uart_errors",
                  "ble_drops", "baud", "range_errors", "resync_bytes")
 HEALTH_FIELDS = ("frames_rx", "frames_rejected", "queue_drops", "wifi_sends", "wifi_errors")
+# A frame's point cloud, from gateway 0.3.2 and nodes from 11/2, in up to 4 parts of up to 29 points. Each point is a
+# list in POINT_FIELDS order, which keeps a recording a third the size of one with names.
+POINTS_HEADER = struct.Struct("<BIBBB")
+POINT = struct.Struct("<hhhbB")
+POINT_FIELDS = ("x_mm", "y_mm", "z_mm", "speed_mm_s", "snr_qdb")   # speed along the beam, away positive; SNR in quarter dB
+POINT_SPEED_MM_S = 50
+POINT_PARTS, PART_POINTS = 4, 29
 DIAG_FIELDS = ("node_boot_id", "link_epoch", "packets_rx", "node_seq_gaps", "node_duplicates",
                "node_out_of_order", "malformed", "queue_drops")
 
@@ -127,6 +134,24 @@ def encode_targets(frame, *, seq, source=2):
     return bytes(data)
 
 
+def decode_points(data):
+    if len(data) < POINTS_HEADER.size:
+        raise ValueError("Short point cloud header")
+    version, frame, part, parts, count = POINTS_HEADER.unpack_from(data)
+    if version != 1 or not part < parts <= POINT_PARTS or count > PART_POINTS:
+        raise ValueError("Invalid point cloud version, part or count")
+    if len(data) != POINTS_HEADER.size + count * POINT.size:
+        raise ValueError("Point cloud length does not match count")
+    points = [[x, y, z, speed * POINT_SPEED_MM_S, snr] for x, y, z, speed, snr in POINT.iter_unpack(data[POINTS_HEADER.size:])]
+    return {"frame": frame, "part": part, "parts": parts, "points": points}
+
+
+def encode_points(frame, part, parts, points):
+    """A part as the gateway sends it, for tests and the simulator; speed goes down to the 50 mm/s step."""
+    return POINTS_HEADER.pack(1, frame, part, parts, len(points)) + b"".join(
+        POINT.pack(x, y, z, round(speed / POINT_SPEED_MM_S), snr) for x, y, z, speed, snr in points)
+
+
 def encode_gateway_info(version, *, confirmed, build_id=bytes(8)):
     major, minor, patch = version
     flags = INFO_CONFIRMED if confirmed else 0
@@ -165,6 +190,11 @@ def well_formed(packet):
         return isinstance(packet.get("version"), str) and isinstance(packet.get("build_id"), str) and isinstance(packet.get("confirmed"), bool)
     if kind == NODE_STATUS and not isinstance(packet.get("source"), str):
         return False
+    if kind == POINTS:
+        points = packet.get("points")
+        return (_numbers(packet, ("frame", "part", "parts")) and isinstance(points, list) and
+                all(isinstance(point, list) and len(point) == len(POINT_FIELDS) and _numbers(dict(zip(POINT_FIELDS, point)), POINT_FIELDS)
+                    for point in points))
     if kind == BLE_DIAGNOSTICS and not (packet.get("role") in ROLES and packet.get("link") in LINKS):
         return False
     return _numbers(packet, {NODE_STATUS: STATUS_FIELDS, GATEWAY_STATUS: HEALTH_FIELDS, BLE_DIAGNOSTICS: ("mtu", *DIAG_FIELDS),
@@ -197,6 +227,8 @@ def decode(data):
         # Nodes from 11/2 add these. A longer status keeps what is known: a later field must not cut the Hub off
         result.update(profile=PROFILES.get(payload[38], "unknown") if len(payload) > 38 else "standard",
                       points_peak=int.from_bytes(payload[39:41], "little") if len(payload) > 40 else None)
+    elif kind == POINTS:
+        result.update(decode_points(payload))
     elif kind == GATEWAY_STATUS:
         if len(payload) != HEALTH.size:
             raise ValueError("Invalid gateway status")

@@ -140,6 +140,31 @@ class StateTests(unittest.TestCase):
         self.s.packet(packet(p.NODE_STATUS, seq=2, **status), 2)   # recorded before 11/2
         self.assertEqual((self.s.radar.status["profile"], self.s.radar.status["points_peak"]), ("standard", None))
 
+    def points(self, seq, frame, part, parts, points):
+        return self.s.packet(packet(p.POINTS, seq=seq, frame=frame, part=part, parts=parts, points=points), 1000 + seq)
+
+    def test_a_point_cloud_is_kept_once_every_part_has_come(self):
+        self.s.radar_pose = {**self.s.radar_pose, "x": 1.0, "y": .5, "heading": 90}
+        self.points(1, 40, 1, 2, [[0, 2000, -300, -1000, 40]])
+        self.assertIsNone(self.s.cloud)
+        self.points(2, 40, 0, 2, [[1000, 0, 100, 0, 8]])
+        self.assertEqual(self.s.cloud["frame"], 40)
+        # turned a quarter: the radar's forward is the room's -x, its right the room's +y
+        self.assertEqual(sorted(map(tuple, self.s.cloud["points"])), [(-1000, 500, -300, -1000, 40), (1000, 1500, 100, 0, 8)])
+
+    def test_a_frame_missing_a_part_is_never_shown(self):
+        self.points(1, 40, 0, 2, [[0, 2000, 0, 0, 8]])
+        self.points(2, 41, 0, 1, [[0, 1000, 0, 0, 8]])
+        self.assertEqual((self.s.cloud["frame"], len(self.s.cloud["points"])), (41, 1))
+        self.points(3, 41, 0, 1, [[0, 1000, 0, 0, 8]])   # the same part again changes nothing
+        self.points(4, 40, 1, 2, [[0, 2000, 0, 0, 8]])   # the rest of a frame already given up on
+        self.assertEqual(self.s.cloud["frame"], 41)
+
+    def test_no_points_are_kept_while_watching_is_paused(self):
+        self.s.settings = {**self.s.settings, "privacy": {**self.s.settings["privacy"], "paused": True}}
+        self.points(1, 40, 0, 1, [[0, 2000, 0, 0, 8]])
+        self.assertIsNone(self.s.cloud)
+
     def test_sequence_wraps(self):
         self.s.packet(packet(p.HELLO, seq=0xFFFFFFFF), 1)
         self.s.packet(packet(p.HELLO, seq=0), 2)

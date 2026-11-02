@@ -88,8 +88,10 @@ class Hub:
         now = wall_ms() if t_ms is None else t_ms
         if state.kind == "gateway" and self._keeps(packet):
             self.recorder.write(gateway_id, {**packet, "received_unix_ms": now})
-        accepted = state.packets
+        accepted, cloud = state.packets, state.cloud
         self._notes(state, state.packet(packet, now), now)
+        if state.cloud is not cloud and state.cloud:
+            self._publish({"type": "points", "gateway": gateway_id, **state.cloud})
         new_frame = packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame
         if new_frame and state.kind == "gateway":
             self.insights.frame(self._countable(state), now)
@@ -101,7 +103,7 @@ class Hub:
 
     def _keeps(self, packet):
         privacy = self.settings["privacy"]
-        return privacy["record"] and not (privacy["paused"] and packet.get("kind") == protocol.TARGETS)
+        return privacy["record"] and not (privacy["paused"] and packet.get("kind") in (protocol.TARGETS, protocol.POINTS))
 
     def on_address(self, gateway_id, address):
         self.states[gateway_id].address = address
