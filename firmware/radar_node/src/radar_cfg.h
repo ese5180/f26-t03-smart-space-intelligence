@@ -18,6 +18,14 @@
  * stateParam holds a still person for about 30 s, and the boxes reach below
  * the radar so that someone low in the room is not dropped.
  *
+ * With CONFIG_S2I_RADAR_FINE the chirp is TI's HighBw slope of 75 MHz/us over
+ * the same 128 samples: range bins of about 10 cm, out to about 5.3 m (TI's
+ * profiles reach about 80% of the last of 64 bins, here 6.66 m). TI's own
+ * HighBw profile drops RX1 to save memory, and RX1 is the only antenna in the
+ * second row, so it would lose height altogether; this keeps all six. The
+ * sweep starts 0.5 GHz lower, which leaves the middle of the sampled part at
+ * 61.08 GHz as before, so trackingCfg's velocities hold. Range stops at 6 m.
+ *
  * sensorStop is sent separately before this list; sensorStart comes last.
  */
 
@@ -27,17 +35,25 @@
 #define RADAR_BOOT_BAUD   115200
 #define RADAR_STREAM_BAUD 500000
 
+#ifdef CONFIG_S2I_RADAR_FINE
+#define RADAR_CHIRP_TIMING "chirpTimingCfg 6 32 0 75 60.0"
+#define RADAR_RANGE_SEL    "rangeSelCfg 0.1 6.0"
+#else
+#define RADAR_CHIRP_TIMING "chirpTimingCfg 6 32 0 40 60.5"
+#define RADAR_RANGE_SEL    "rangeSelCfg 0.1 10.0"
+#endif
+
 static const char *const radar_cfg_lines[] = {
 	"channelCfg 7 3 0",
 	"chirpComnCfg 15 0 0 128 4 28 0",
-	"chirpTimingCfg 6 32 0 40 60.5",
+	RADAR_CHIRP_TIMING,
 	"frameCfg 2 0 400 32 100 0",
 	"antGeometryCfg 0 0 1 1 0 2 0 1 1 2 0 3 2.418 2.418",
 	"guiMonitor 2 3 0 0 0 1 0 0 1 1 1",
 	"sigProcChainCfg 16 16 3 2 8 4 1 0.3",
 	"cfarCfg 2 8 4 3 0 12.0 0 0.5 0 1 1 1",
 	"aoaFovCfg -70 70 -40 40",
-	"rangeSelCfg 0.1 10.0",
+	RADAR_RANGE_SEL,
 	"clutterRemoval 1",
 	"compRangeBiasAndRxChanPhase 0.00 1.00 0.00 -1.00 0.00 1.00 0.00 -1.00 0.00 1.00 0.00 "
 	"-1.00 0.00",

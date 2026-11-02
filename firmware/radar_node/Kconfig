@@ -1,0 +1,12 @@
+config S2I_RADAR_FINE
+	bool "Fine range: bins of about 10 cm, out to about 5 m"
+	help
+	  The chirp sweeps 75 MHz/us instead of 40 over the same 128 samples, so the
+	  radar sees 1.44 GHz instead of 0.77 and each range bin is about 10 cm
+	  instead of 20: a person spans twice as many, and gets about twice the
+	  points. The radar cube is the same size and fits the same memory. The
+	  sweep starts at 60 GHz instead of 60.5, so its middle, and with it the
+	  wavelength and the tracker's velocity scale, stays where it was. The far
+	  end comes in from about 10 m to about 5.3 m.
+
+source "Kconfig.zephyr"
