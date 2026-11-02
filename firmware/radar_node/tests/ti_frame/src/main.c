@@ -2,7 +2,7 @@
 #include <zephyr/ztest.h>
 #include "ti_frame.h"
 
-#define FRAME_SIZE 1024
+#define FRAME_SIZE 2048
 #define UNIT_M     0.01f
 #define UNIT_M_S   0.01f
 
@@ -52,6 +52,7 @@ static void add_tracks(const float tracks[][2], uint32_t count)
 
 struct point {
 	float x, y, z, v;
+	uint8_t snr; /* in TI's units, set to 0.25 dB below */
 };
 
 static void add_points(const struct point *points, uint32_t count)
@@ -61,7 +62,7 @@ static void add_points(const struct point *points, uint32_t count)
 	used += 8;
 	put_f32(used, UNIT_M);
 	put_f32(used + 4, UNIT_M_S);
-	put_f32(used + 8, 1.0f);
+	put_f32(used + 8, 0.25f);
 	put_f32(used + 12, 1.0f);
 	frame[used + 16] = (uint8_t)count;
 	used += TI_POINTS_HEADER_LEN;
@@ -70,6 +71,7 @@ static void add_points(const struct point *points, uint32_t count)
 				  (int16_t)(points[i].z / UNIT_M), (int16_t)(points[i].v / UNIT_M_S)};
 
 		memcpy(&frame[used], row, sizeof(row));
+		frame[used + 8] = points[i].snr;
 		used += TI_POINT_LEN;
 	}
 	tlvs++;
@@ -213,6 +215,65 @@ ZTEST(ti_frame, test_the_points_in_a_frame_are_counted)
 	finish_frame();
 	zassert_ok(ti_frame_parse_targets(frame, used, &out));
 	zassert_equal(out.n_points, 0);
+}
+
+ZTEST(ti_frame, test_the_points_go_on_in_mm_speed_steps_and_quarter_db)
+{
+	static const struct point points[] = {{-0.5f, 2.0f, 0.3f, -1.0f, 40}, {0.25f, 1.5f, -0.2f, 0.5f, 255}};
+	struct ti_targets out;
+
+	start_frame();
+	add_points(points, ARRAY_SIZE(points));
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_equal(out.n_kept, 2);
+	zassert_equal(out.points[0].x_mm, -500);
+	zassert_equal(out.points[0].y_mm, 2000);
+	zassert_equal(out.points[0].z_mm, 300);
+	zassert_equal(out.points[0].speed, -20); /* -1 m/s in 50 mm/s steps */
+	zassert_equal(out.points[0].snr_qdb, 40); /* 10 dB */
+	zassert_equal(out.points[1].speed, 10);
+	zassert_equal(out.points[1].snr_qdb, 255);
+}
+
+ZTEST(ti_frame, test_more_than_a_hundred_points_keep_the_first_hundred)
+{
+	static struct point points[120];
+	struct ti_targets out;
+
+	for (size_t i = 0; i < ARRAY_SIZE(points); i++) {
+		points[i] = (struct point){0.0f, 1.0f + i * 0.01f, 0.0f, 0.0f, 8};
+	}
+	start_frame();
+	add_points(points, ARRAY_SIZE(points));
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_equal(out.n_points, 120);
+	zassert_equal(out.n_kept, S2I_MAX_POINTS);
+	zassert_within(out.points[99].y_mm, 1990, 10); /* the helper rounds down to TI's 1 cm units */
+}
+
+ZTEST(ti_frame, test_points_split_into_parts_that_read_back)
+{
+	struct s2i_points sent = {.frame = 77, .part = 1, .parts = 4, .n = S2I_POINTS_PER_PART};
+	struct s2i_points got;
+	uint8_t buf[S2I_POINTS_MAX_LEN];
+
+	for (uint8_t i = 0; i < sent.n; i++) {
+		sent.p[i] = (struct s2i_point){.x_mm = -i, .y_mm = 1000 + i, .z_mm = i * 10, .speed = -i, .snr_qdb = i};
+	}
+	zassert_equal(s2i_points_encode(&sent, buf, sizeof(buf)), S2I_POINTS_MAX_LEN);
+	zassert_true(s2i_points_decode(buf, S2I_POINTS_MAX_LEN, &got));
+	zassert_equal(got.frame, 77);
+	zassert_equal(got.part, 1);
+	zassert_equal(got.p[28].x_mm, -28);
+	zassert_equal(got.p[28].speed, -28);
+	zassert_false(s2i_points_decode(buf, S2I_POINTS_MAX_LEN - 1, &got));
+
+	buf[5] = 4; /* part 4 of 4 */
+	zassert_false(s2i_points_decode(buf, S2I_POINTS_MAX_LEN, &got));
+	sent.n = S2I_POINTS_PER_PART + 1;
+	zassert_equal(s2i_points_encode(&sent, buf, sizeof(buf)), 0);
 }
 
 ZTEST(ti_frame, test_the_status_carries_the_profile_and_older_lengths_still_read)

@@ -219,6 +219,31 @@ static void summarise_track(const uint8_t *tlv, uint32_t length, const struct s2
 	motion->raised_moving = count_u8(raised_moving);
 }
 
+/* The point cloud as it goes to the Hub: TI's units turned into mm, speed steps and quarter dB. */
+static void keep_points(const uint8_t *tlv, uint32_t length, struct ti_targets *out)
+{
+	float xyz_unit = get_f32(tlv);
+	float doppler_unit = get_f32(tlv + 4);
+	float snr_unit = get_f32(tlv + 8);
+	uint32_t ignored = 0;
+
+	if (!(xyz_unit > 0.0f) || !(doppler_unit > 0.0f) || !(snr_unit > 0.0f)) {
+		return;
+	}
+	out->n_kept = (uint8_t)MIN((length - TI_POINTS_HEADER_LEN) / TI_POINT_LEN, S2I_MAX_POINTS);
+	for (uint8_t i = 0; i < out->n_kept; i++) {
+		const uint8_t *row = tlv + TI_POINTS_HEADER_LEN + i * TI_POINT_LEN;
+		struct s2i_point *p = &out->points[i];
+		float steps = get_i16(row + 6) * doppler_unit * 1000.0f / S2I_POINT_SPEED_MM_S;
+
+		p->x_mm = to_mm(get_i16(row) * xyz_unit, &ignored);
+		p->y_mm = to_mm(get_i16(row + 2) * xyz_unit, &ignored);
+		p->z_mm = to_mm(get_i16(row + 4) * xyz_unit, &ignored);
+		p->speed = (int8_t)CLAMP(lroundf(steps), INT8_MIN, INT8_MAX);
+		p->snr_qdb = (uint8_t)CLAMP(lroundf(row[8] * snr_unit * 4.0f), 0, UINT8_MAX);
+	}
+}
+
 /*
  * Every track gets a summary, the nearest first. Until 11/2 only the nearest
  * did, and with someone else nearer the radar nobody further off could be
@@ -313,5 +338,8 @@ int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *
 	}
 
 	summarise_points(points, points_len, out);
+	if (points != NULL) {
+		keep_points(points, points_len, out);
+	}
 	return 0;
 }

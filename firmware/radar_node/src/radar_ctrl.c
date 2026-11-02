@@ -24,7 +24,7 @@ LOG_MODULE_REGISTER(radar, LOG_LEVEL_INF);
 #define STOP_SETTLE      K_SECONDS(1)
 #define STREAM_STALL_MS  3000
 #define RETRY_DELAY      K_SECONDS(2)
-#define THREAD_STACK     3072
+#define THREAD_STACK     4096 /* a frame's targets and points sit on it, about 1.2 KB */
 #define THREAD_PRIO      5
 
 /* 500000 * 2^32 / 16 MHz, exact; Zephyr only accepts preset rates. */

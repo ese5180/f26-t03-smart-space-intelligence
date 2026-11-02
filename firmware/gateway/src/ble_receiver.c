@@ -26,25 +26,27 @@ static struct bt_uuid_128 test_svc[2] = {
 	BT_UUID_INIT_128(S2I_UUID(0x68d5f001)), BT_UUID_INIT_128(S2I_UUID(0x68d5f101))};
 static struct bt_uuid_128 target_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_TARGETS_VAL);
 static struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_STATUS_VAL);
+static struct bt_uuid_128 points_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_POINTS_VAL);
 static struct bt_uuid_128 ack_uuid = BT_UUID_INIT_128(S2I_UUID_LIGHT_ACK_VAL);
 
 enum event_type { EV_START, EV_STOP, EV_ADV, EV_CONNECT, EV_DISCONNECT,
 	EV_MTU, EV_DISCOVERY, EV_READ, EV_SUB_STATUS, EV_SUB_DATA, EV_ERROR,
-	EV_PAUSE, EV_RESUME, EV_RECONNECT, EV_DATA_OFF };
+	EV_PAUSE, EV_RESUME, EV_RECONNECT, EV_DATA_OFF, EV_SUB_POINTS };
 enum phase { IDLE, CONNECTING, MTU, DISCOVERING, READING, SUB_STATUS, SUB_DATA, READY, CLOSING,
-	PAUSED, PAUSING };
+	PAUSED, PAUSING, SUB_POINTS };
 struct event {
 	enum event_type type;
 	struct bt_conn *conn;
 	bt_addr_le_t addr;
-	uint16_t handles[4];
+	uint16_t handles[6]; /* data, its CCC, status, its CCC, points, its CCC (0 from nodes before 11/2) */
 	int err;
 	uint8_t role;
 };
+enum sub_kind { SUB_KIND_DATA, SUB_KIND_STATUS, SUB_KIND_POINTS };
 struct subscription {
 	struct bt_gatt_subscribe_params params;
 	uint8_t role;
-	bool status;
+	enum sub_kind kind;
 	atomic_t expected_off;
 };
 struct peer {
@@ -56,10 +58,11 @@ struct peer {
 	bt_addr_le_t addr;
 	struct bt_gatt_exchange_params exchange;
 	struct bt_gatt_read_params read;
-	struct subscription status_sub, data_sub;
+	struct subscription status_sub, data_sub, points_sub;
 	uint8_t status_data[S2I_STATUS_MAX_LEN];
 	size_t status_len;
-	uint16_t data_handle, data_ccc, status_handle, status_ccc;
+	uint16_t data_handle, data_ccc, status_handle, status_ccc, points_handle, points_ccc;
+	bool points_on; /* subscribed on this connection; a pause leaves it on */
 };
 static struct peer peers[2];
 static atomic_t mode, scanning, adv_pending, event_overflow;
@@ -102,7 +105,7 @@ static uint8_t notified(struct bt_conn *conn, struct bt_gatt_subscribe_params *p
 {
 	struct subscription *s = CONTAINER_OF(params, struct subscription, params);
 	if (!data) {
-		if (!s->status && s->role == 0 && atomic_get(&s->expected_off)) {
+		if (s->kind == SUB_KIND_DATA && s->role == 0 && atomic_get(&s->expected_off)) {
 			conn_event(EV_DATA_OFF, conn, 0);
 		} else {
 			conn_event(EV_ERROR, conn, -ENOTCONN);
@@ -111,7 +114,8 @@ static uint8_t notified(struct bt_conn *conn, struct bt_gatt_subscribe_params *p
 	}
 	/* Bounded copies only. Decode, sequence accounting, UDP and logging are
 	 * performed by the transport worker, outside the Bluetooth RX thread. */
-	if (s->status) { s2i_transport_ble_status(data, len); }
+	if (s->kind == SUB_KIND_STATUS) { s2i_transport_ble_status(data, len); }
+	else if (s->kind == SUB_KIND_POINTS) { s2i_transport_ble_points(data, len); }
 	else if (s->role == 0) { s2i_transport_ble_targets(data, len); }
 	else { s2i_transport_ble_ack(data, len); }
 	return BT_GATT_ITER_CONTINUE;
@@ -125,7 +129,8 @@ static void subscribed(struct bt_conn *conn, uint8_t err, struct bt_gatt_subscri
 		if (err) { conn_event(EV_ERROR, conn, err); }
 		return;
 	}
-	conn_event(s->status ? EV_SUB_STATUS : EV_SUB_DATA, conn, err);
+	conn_event(s->kind == SUB_KIND_STATUS ? EV_SUB_STATUS : s->kind == SUB_KIND_POINTS ? EV_SUB_POINTS : EV_SUB_DATA,
+		   conn, err);
 }
 
 static uint8_t read_status(struct bt_conn *conn, uint8_t err, struct bt_gatt_read_params *params,
@@ -166,6 +171,8 @@ static void discovered(struct bt_gatt_dm *dm, void *context)
 	struct event e = {.type = EV_DISCOVERY, .conn = bt_gatt_dm_conn_get(dm)};
 	bool ok = handles(dm, p->role ? &ack_uuid.uuid : &target_uuid.uuid, &e.handles[0], &e.handles[1]);
 	if (!p->role) { ok = ok && handles(dm, &status_uuid.uuid, &e.handles[2], &e.handles[3]); }
+	/* Optional: nodes before 11/2 have no point cloud, and the handles stay 0. */
+	if (!p->role) { handles(dm, &points_uuid.uuid, &e.handles[4], &e.handles[5]); }
 	e.err = ok ? 0 : -ENOENT;
 	/* Release the singleton discovery context before another role can start. */
 	bool held = bt_conn_ref(e.conn) != NULL;
@@ -277,21 +284,33 @@ static struct peer *find_peer(struct bt_conn *conn)
 	for (int i = 0; i < 2; ++i) { if (peers[i].conn == conn) { return &peers[i]; } }
 	return NULL;
 }
-static int subscribe(struct peer *p, bool status)
+static int subscribe_to(struct peer *p, enum sub_kind kind)
 {
-	struct subscription *sub = status ? &p->status_sub : &p->data_sub;
+	struct subscription *sub = kind == SUB_KIND_STATUS ? &p->status_sub :
+				   kind == SUB_KIND_POINTS ? &p->points_sub : &p->data_sub;
 	memset(&sub->params, 0, sizeof(sub->params));
 	sub->role = p->role;
-	sub->status = status;
+	sub->kind = kind;
 	atomic_clear(&sub->expected_off);
 	sub->params.notify = notified;
 	sub->params.subscribe = subscribed;
 	sub->params.value = BT_GATT_CCC_NOTIFY;
-	sub->params.value_handle = status ? p->status_handle : p->data_handle;
-	sub->params.ccc_handle = status ? p->status_ccc : p->data_ccc;
+	sub->params.value_handle = kind == SUB_KIND_STATUS ? p->status_handle :
+				   kind == SUB_KIND_POINTS ? p->points_handle : p->data_handle;
+	sub->params.ccc_handle = kind == SUB_KIND_STATUS ? p->status_ccc :
+				 kind == SUB_KIND_POINTS ? p->points_ccc : p->data_ccc;
 	atomic_set_bit(sub->params.flags, BT_GATT_SUBSCRIBE_FLAG_VOLATILE);
-	phase_set(p, status ? SUB_STATUS : SUB_DATA);
+	phase_set(p, kind == SUB_KIND_STATUS ? SUB_STATUS : kind == SUB_KIND_POINTS ? SUB_POINTS : SUB_DATA);
 	return bt_gatt_subscribe(p->conn, &sub->params);
+}
+static int subscribe(struct peer *p, bool status)
+{ return subscribe_to(p, status ? SUB_KIND_STATUS : SUB_KIND_DATA); }
+static void ready(struct peer *p)
+{
+	phase_set(p, READY);
+	if (p->role == 0) { atomic_set(&radar_targets, 1); }
+	s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
+	LOG_INF("role=%u ready MTU=%u points=%u", p->role, bt_gatt_get_mtu(p->conn), p->points_on);
 }
 static void discover_peer(struct peer *p)
 {
@@ -413,6 +432,8 @@ static void handle_event(struct event *e)
 	case EV_DISCOVERY:
 		p->data_handle = e->handles[0]; p->data_ccc = e->handles[1];
 		p->status_handle = e->handles[2]; p->status_ccc = e->handles[3];
+		p->points_handle = e->handles[4]; p->points_ccc = e->handles[5];
+		p->points_on = false;
 		if (p->role) { err = subscribe(p, false); break; }
 		p->status_len = 0;
 		memset(&p->read, 0, sizeof(p->read));
@@ -433,10 +454,13 @@ static void handle_event(struct event *e)
 	}
 	case EV_SUB_STATUS: err = subscribe(p, false); break;
 	case EV_SUB_DATA:
-		phase_set(p, READY);
-		if (p->role == 0) { atomic_set(&radar_targets, 1); }
-		s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
-		LOG_INF("role=%u ready MTU=%u", p->role, bt_gatt_get_mtu(p->conn));
+		/* After a pause only the targets come back; the points were never let go. */
+		if (p->role == 0 && p->points_handle && !p->points_on) { err = subscribe_to(p, SUB_KIND_POINTS); break; }
+		ready(p);
+		break;
+	case EV_SUB_POINTS:
+		p->points_on = true;
+		ready(p);
 		break;
 	case EV_DATA_OFF:
 		atomic_clear(&radar_targets);

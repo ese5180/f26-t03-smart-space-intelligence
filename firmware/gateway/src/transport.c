@@ -28,6 +28,7 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define BLE_DIAGNOSTICS 4
 #define LIGHT_ACK 5
 #define GATEWAY_INFO 6
+#define POINTS 7
 #define LINK_EVENT 240
 #define TEST_INPUT 129
 #define INFO_REQUEST 130
@@ -35,18 +36,21 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define GATEWAY_INFO_BUILD_ID 8
 #define GATEWAY_INFO_BUILD_ID_LEN 8
 
+#define MESSAGE_MAX MAX(S2I_TARGETS_MAX_LEN, S2I_POINTS_MAX_LEN)
+#define QUEUE_CAP 24
+#define POINTS_ROOM 12 /* points wait only while the queue is under half full */
 struct message {
 	uint8_t kind;
 	uint8_t origin;
 	uint16_t len;
-	uint8_t data[S2I_TARGETS_MAX_LEN];
+	uint8_t data[MESSAGE_MAX];
 };
-K_MSGQ_DEFINE(frames, sizeof(struct message), 16, 4);
+K_MSGQ_DEFINE(frames, sizeof(struct message), QUEUE_CAP, 4);
 K_THREAD_STACK_DEFINE(transport_stack, 4096);
 static struct k_thread transport_thread;
 static atomic_t allow_test;
 static atomic_t queue_drops;
-static atomic_t queue_peak, audit_enabled;
+static atomic_t queue_peak, audit_enabled, points_dropped;
 static uint32_t received, rejected, wifi_sends, wifi_errors;
 static uint32_t tcp_sends, tcp_errors;
 static uint32_t gateway_boot, tx_seq;
@@ -69,7 +73,7 @@ void s2i_transport_network_state(int ready)
 
 static int enqueue_from(uint8_t kind, uint8_t origin, const uint8_t *data, size_t len)
 {
-	if (data == NULL || len > S2I_TARGETS_MAX_LEN) {
+	if (data == NULL || len > MESSAGE_MAX) {
 		if (origin > 0 && origin <= 2) { atomic_inc(&ble_oversized[origin - 1]); }
 		return -EMSGSIZE;
 	}
@@ -112,6 +116,16 @@ int s2i_transport_ble_status(const uint8_t *data, size_t len)
 { return enqueue_from(NODE_STATUS, 1, data, len); }
 int s2i_transport_ble_ack(const uint8_t *data, size_t len)
 { return enqueue_from(LIGHT_ACK, 2, data, len); }
+/* Points give way: from half the queue up they are dropped, so the radar's targets always fit, and their drops are
+ * counted apart from the radar link's. */
+int s2i_transport_ble_points(const uint8_t *data, size_t len)
+{
+	if (k_msgq_num_used_get(&frames) >= POINTS_ROOM) {
+		atomic_inc(&points_dropped);
+		return -ENOSPC;
+	}
+	return enqueue_from(POINTS, 1, data, len);
+}
 
 static bool valid_targets(const uint8_t *data, size_t len)
 {
@@ -162,7 +176,7 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	if (!(client >= 0 && tcp_registered) && (!peer_seen || k_uptime_get() - peer_seen > 30000)) {
 		return;
 	}
-	uint8_t packet[LAN_HEADER + S2I_TARGETS_MAX_LEN];
+	uint8_t packet[LAN_HEADER + MESSAGE_MAX];
 	memcpy(packet, "S2IG", 4);
 	packet[4] = 1;
 	packet[5] = kind;
@@ -365,7 +379,7 @@ static void worker(void *a, void *b, void *c)
 				continue;
 			}
 			if (message.origin && atomic_get(&audit_enabled)) {
-				char hex[2 * S2I_TARGETS_MAX_LEN + 1];
+				char hex[2 * MESSAGE_MAX + 1];
 				bin2hex(message.data, message.len, hex, sizeof(hex));
 				LOG_INF("AUDIT origin=%u kind=%u len=%u raw=%s", message.origin, message.kind, message.len, hex);
 			}
@@ -381,6 +395,9 @@ static void worker(void *a, void *b, void *c)
 				struct s2i_radar_status status;
 				valid = s2i_status_decode(message.data, message.len, &status);
 				if (valid && stream) { s2i_rx_boot(stream, status.boot_id, status.source); }
+			} else if (message.kind == POINTS) {
+				struct s2i_points points;
+				valid = s2i_points_decode(message.data, message.len, &points);
 			} else {
 				valid = message.kind == LIGHT_ACK && message.len == 3 && message.data[2] <= 3;
 				if (valid && stream) { stream->packets++; }
@@ -457,8 +474,8 @@ static int stats_command(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc); ARG_UNUSED(argv);
 	k_thread_runtime_stats_t cpu = {0};
 	int err = k_thread_runtime_stats_all_get(&cpu);
-	shell_print(sh, "S2I_STATS uptime=%lld rx=%u rejected=%u queue_used=%u queue_cap=16 queue_peak=%ld queue_drops=%ld tcp_sends=%u tcp_errors=%u cpu_rc=%d cpu_exec=%llu cpu_active=%llu cpu_idle=%llu",
-		k_uptime_get(), received, rejected, k_msgq_num_used_get(&frames), atomic_get(&queue_peak), atomic_get(&queue_drops),
+	shell_print(sh, "S2I_STATS uptime=%lld rx=%u rejected=%u queue_used=%u queue_cap=%d queue_peak=%ld queue_drops=%ld points_dropped=%ld tcp_sends=%u tcp_errors=%u cpu_rc=%d cpu_exec=%llu cpu_active=%llu cpu_idle=%llu",
+		k_uptime_get(), received, rejected, k_msgq_num_used_get(&frames), QUEUE_CAP, atomic_get(&queue_peak), atomic_get(&queue_drops), atomic_get(&points_dropped),
 		tcp_sends, tcp_errors, err, (unsigned long long)cpu.execution_cycles,
 		(unsigned long long)cpu.total_cycles, (unsigned long long)cpu.idle_cycles);
 	return 0;

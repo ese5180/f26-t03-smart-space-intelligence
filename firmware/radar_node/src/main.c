@@ -58,10 +58,10 @@ int main(void)
 
 			radar_ctrl_get_stats(&s);
 			LOG_INF("state=%u baud=%u rx_bytes=%u frames=%u parse_err=%u "
-				"overflow=%u rx_err=%u range_err=%u resync=%u ble_drops=%u",
+				"overflow=%u rx_err=%u range_err=%u resync=%u ble_drops=%u point_drops=%u",
 				s.state, s.baud, s.rx_bytes, s.rx_frames, s.parse_errors,
 				s.ring_overflows, s.rx_stopped, s.range_errors, s.resync_bytes,
-				ble_svc_drops());
+				ble_svc_drops(), ble_svc_point_drops());
 			next_log += LOG_PERIOD_MS;
 		}
 	}

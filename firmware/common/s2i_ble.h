@@ -24,6 +24,7 @@
 #define S2I_UUID_RADAR_SVC_VAL     S2I_UUID(0x68d50001)
 #define S2I_UUID_RADAR_TARGETS_VAL S2I_UUID(0x68d50002) /* notify */
 #define S2I_UUID_RADAR_STATUS_VAL  S2I_UUID(0x68d50003) /* read + notify */
+#define S2I_UUID_RADAR_POINTS_VAL  S2I_UUID(0x68d50004) /* notify, from 11/2 */
 
 /* Light node (peripheral). */
 #define S2I_UUID_LIGHT_SVC_VAL     S2I_UUID(0x68d51001)
@@ -228,6 +229,83 @@ static inline bool s2i_status_decode(const uint8_t *buf, size_t len, struct s2i_
 	s->baud = sys_get_le32(&buf[26]);
 	s->range_errors = sys_get_le32(&buf[30]);
 	s->resync_bytes = sys_get_le32(&buf[34]);
+	return true;
+}
+
+/* ---- points: each frame's point cloud in parts, from 11/2 ----
+ * An 8-byte header (version, TI frame, part, parts, n) and 8 bytes a point, at most 29 points a part so that a part
+ * fits the 247-byte MTU. TI's demo sends at most 100 points a frame, so a frame takes at most 4 parts, and a frame
+ * with none still sends one empty part. A gateway that does not subscribe gets none.
+ */
+
+#define S2I_MAX_POINTS       100
+#define S2I_POINTS_HDR_LEN   8
+#define S2I_POINT_LEN        8
+#define S2I_POINTS_PER_PART  29
+#define S2I_POINTS_MAX_PARTS 4
+#define S2I_POINTS_LEN(n)    (S2I_POINTS_HDR_LEN + (n) * S2I_POINT_LEN)
+#define S2I_POINTS_MAX_LEN   S2I_POINTS_LEN(S2I_POINTS_PER_PART) /* 240 */
+#define S2I_POINT_SPEED_MM_S 50 /* one step of a point's speed */
+
+struct s2i_point {
+	int16_t x_mm;
+	int16_t y_mm;
+	int16_t z_mm;
+	int8_t speed;   /* along the beam in steps of S2I_POINT_SPEED_MM_S, away from the radar positive */
+	uint8_t snr_qdb; /* in quarter dB, as TI sends it */
+};
+
+struct s2i_points {
+	uint32_t frame;
+	uint8_t part;   /* 0 to parts - 1 */
+	uint8_t parts;
+	uint8_t n;
+	struct s2i_point p[S2I_POINTS_PER_PART];
+};
+
+static inline size_t s2i_points_encode(const struct s2i_points *m, uint8_t *buf, size_t size)
+{
+	if (m->n > S2I_POINTS_PER_PART || m->part >= m->parts || m->parts > S2I_POINTS_MAX_PARTS ||
+	    size < S2I_POINTS_LEN(m->n)) {
+		return 0;
+	}
+	buf[0] = S2I_BLE_FORMAT_VERSION;
+	sys_put_le32(m->frame, &buf[1]);
+	buf[5] = m->part;
+	buf[6] = m->parts;
+	buf[7] = m->n;
+	for (uint8_t i = 0; i < m->n; i++) {
+		uint8_t *p = &buf[S2I_POINTS_HDR_LEN + i * S2I_POINT_LEN];
+
+		sys_put_le16((uint16_t)m->p[i].x_mm, &p[0]);
+		sys_put_le16((uint16_t)m->p[i].y_mm, &p[2]);
+		sys_put_le16((uint16_t)m->p[i].z_mm, &p[4]);
+		p[6] = (uint8_t)m->p[i].speed;
+		p[7] = m->p[i].snr_qdb;
+	}
+	return S2I_POINTS_LEN(m->n);
+}
+
+/* Returns false unless the version, part < parts <= 4, n <= 29 and len == 8 + 8 * n all hold. */
+static inline bool s2i_points_decode(const uint8_t *buf, size_t len, struct s2i_points *m)
+{
+	if (len < S2I_POINTS_HDR_LEN || buf[0] != S2I_BLE_FORMAT_VERSION || buf[5] >= buf[6] ||
+	    buf[6] > S2I_POINTS_MAX_PARTS || buf[7] > S2I_POINTS_PER_PART || len != S2I_POINTS_LEN(buf[7])) {
+		return false;
+	}
+	m->frame = sys_get_le32(&buf[1]);
+	m->part = buf[5];
+	m->parts = buf[6];
+	m->n = buf[7];
+	for (uint8_t i = 0; i < m->n; i++) {
+		const uint8_t *p = &buf[S2I_POINTS_HDR_LEN + i * S2I_POINT_LEN];
+
+		m->p[i].x_mm = (int16_t)sys_get_le16(&p[0]);
+		m->p[i].y_mm = (int16_t)sys_get_le16(&p[2]);
+		m->p[i].z_mm = (int16_t)sys_get_le16(&p[4]);
+		m->p[i].speed = (int8_t)p[6];
+		m->p[i].snr_qdb = p[7];
+	}
 	return true;
 }
 

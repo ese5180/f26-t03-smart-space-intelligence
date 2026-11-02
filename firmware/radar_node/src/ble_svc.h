@@ -17,4 +17,7 @@ void ble_svc_send_targets(const struct ti_targets *targets);
 /* Node counters for the status characteristic and the USB log. */
 uint32_t ble_svc_drops(void);
 
+/* Frames whose points did not all go out, for the USB log. */
+uint32_t ble_svc_point_drops(void);
+
 #endif /* BLE_SVC_H_ */

@@ -15,14 +15,17 @@ LOG_MODULE_REGISTER(ble_svc, LOG_LEVEL_INF);
 
 #define TARGETS_ATTR_IDX 2
 #define STATUS_ATTR_IDX  5
+#define POINTS_ATTR_IDX  8
 
 static struct k_spinlock conn_lock;
 static struct bt_conn *current_conn;
 static bool targets_on;
 static bool status_on;
+static bool points_on;
 static uint16_t seq;
 static uint32_t boot_id;
 static atomic_t drops;
+static atomic_t point_drops;
 
 static void advertise_work_handler(struct k_work *work);
 static void status_work_handler(struct k_work *work);
@@ -68,6 +71,13 @@ static void status_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
 	status_on = (value == BT_GATT_CCC_NOTIFY);
 }
 
+static void points_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(attr);
+	points_on = (value == BT_GATT_CCC_NOTIFY);
+	LOG_INF("point notifications %s", points_on ? "on" : "off");
+}
+
 static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
 			   uint16_t len, uint16_t offset)
 {
@@ -86,6 +96,9 @@ BT_GATT_SERVICE_DEFINE(radar_svc,
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_READ,
 			       read_status, NULL, NULL),
 	BT_GATT_CCC(status_ccc_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(S2I_UUID_RADAR_POINTS_VAL),
+			       BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL, NULL),
+	BT_GATT_CCC(points_ccc_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 );
 
 static struct bt_conn *conn_get(void)
@@ -103,9 +116,35 @@ static struct bt_conn *conn_get(void)
  * radar thread only queues frames and drops the oldest one when the queue is
  * full (counted as a BLE drop).
  */
-#define SENDER_STACK 2048
+#define SENDER_STACK 3072
 #define SENDER_PRIO  6
 K_MSGQ_DEFINE(targets_q, sizeof(struct ti_targets), 4, 4);
+
+/* After the frame's targets, so that a slow link loses points before it loses people. */
+static void notify_points(struct bt_conn *conn, const struct ti_targets *targets)
+{
+	struct s2i_points part = {.frame = targets->frame};
+	uint8_t buf[S2I_POINTS_MAX_LEN];
+
+	part.parts = MAX(1, DIV_ROUND_UP(targets->n_kept, S2I_POINTS_PER_PART));
+	if (bt_gatt_get_mtu(conn) < S2I_POINTS_MAX_LEN + 3) {
+		atomic_inc(&point_drops);
+		return;
+	}
+	for (part.part = 0; part.part < part.parts; part.part++) {
+		uint8_t from = part.part * S2I_POINTS_PER_PART;
+
+		part.n = MIN(targets->n_kept - from, S2I_POINTS_PER_PART);
+		memcpy(part.p, &targets->points[from], part.n * sizeof(part.p[0]));
+
+		size_t len = s2i_points_encode(&part, buf, sizeof(buf));
+
+		if (len == 0 || bt_gatt_notify(conn, &radar_svc.attrs[POINTS_ATTR_IDX], buf, len) != 0) {
+			atomic_inc(&point_drops);
+			return;
+		}
+	}
+}
 
 static void notify_targets(const struct ti_targets *targets)
 {
@@ -137,6 +176,9 @@ static void notify_targets(const struct ti_targets *targets)
 	}
 	if (bt_gatt_notify(conn, &radar_svc.attrs[TARGETS_ATTR_IDX], buf, len) == 0) {
 		seq++;
+		if (points_on) {
+			notify_points(conn, targets);
+		}
 	} else {
 		atomic_inc(&drops);
 	}
@@ -180,6 +222,11 @@ void ble_svc_send_targets(const struct ti_targets *targets)
 uint32_t ble_svc_drops(void)
 {
 	return (uint32_t)atomic_get(&drops);
+}
+
+uint32_t ble_svc_point_drops(void)
+{
+	return (uint32_t)atomic_get(&point_drops);
 }
 
 static void status_work_handler(struct k_work *work)
@@ -243,6 +290,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	targets_on = false;
 	status_on = false;
+	points_on = false;
 	radar_ctrl_stop();
 	LOG_INF("disconnected (reason 0x%02x)", reason);
 }

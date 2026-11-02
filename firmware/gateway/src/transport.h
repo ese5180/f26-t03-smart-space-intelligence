@@ -12,5 +12,6 @@ int s2i_transport_ble_link(uint8_t role, uint8_t link, uint16_t mtu);
 int s2i_transport_ble_targets(const uint8_t *data, size_t len);
 int s2i_transport_ble_status(const uint8_t *data, size_t len);
 int s2i_transport_ble_ack(const uint8_t *data, size_t len);
+int s2i_transport_ble_points(const uint8_t *data, size_t len);
 /* A Memfault heartbeat has been taken: the room metrics start again. */
 void s2i_transport_heartbeat_done(void);
