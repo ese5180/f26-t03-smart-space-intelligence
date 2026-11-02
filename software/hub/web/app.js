@@ -371,11 +371,12 @@ const times = (count) => (count === 1 ? 'once' : count === 2 ? 'twice' : `${coun
 function walkWords(drill) {
   const seen = drill.areas.filter((area) => area.seen);
   const next = drill.areas.find((area) => !area.seen);
-  if (drill.running) return {line: `Walk to ${next.name}`, note: `${seen.length} of ${areaCount(drill.areas.length)} seen. Stay there a moment.`, tone: 'wait'};
+  const past = drill.left_out.length ? ` ${drill.left_out.join(', ')} ${drill.left_out.length === 1 ? 'is' : 'are'} past the walls and left out.` : '';
+  if (drill.running) return {line: `Walk to ${next.name}`, note: `${seen.length} of ${areaCount(drill.areas.length)} seen. Stay there a moment.${past}`, tone: 'wait'};
   const held = drill.breaks ? `The radar lost track of you ${times(drill.breaks)}.` : 'The radar kept hold of you all the way.';
-  if (!next) return {line: 'Every area was seen', note: held, tone: 'good'};
+  if (!next) return {line: 'Every area was seen', note: `${held}${past}`, tone: 'good'};
   const missed = drill.areas.filter((area) => !area.seen).map((area) => area.name).join(', ');
-  return {line: `${seen.length} of ${areaCount(drill.areas.length)} seen`, note: `Not seen: ${missed}. Room shows what the radar can reach.`, tone: 'warn'};
+  return {line: `${seen.length} of ${areaCount(drill.areas.length)} seen`, note: `Not seen: ${missed}. Room shows what the radar can reach.${past}`, tone: 'warn'};
 }
 
 function waveWords(drill) {

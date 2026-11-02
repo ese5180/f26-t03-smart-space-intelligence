@@ -10,10 +10,12 @@ Results keep every time, so a run doubles as labelled data for tuning the detect
 import math
 from statistics import median
 
+from .rooms import in_room
 from .tracing import Path, room_from_walk
 from .zones import contains
 
 VISIT_MS = 1000           # this long inside an area is a visit, not a track drifting through
+REACH_M = .3              # a track wanders this far past a wall someone is standing at
 WALK_LIMIT_MS = 300_000
 READY_MS = 5000
 WAVE_MS, STILL_MS = 5000, 5000
@@ -30,11 +32,28 @@ PLACE_STEADY_M = .4       # within this of where they stopped
 PLACE_MOVED_M = 1.0       # the next place is this far from the last, or they have not gone there yet
 
 
+def walkable(zones, outline):
+    """The areas within the walls, and the names of those past them. A layout outlives the room drawn around it,
+    and on 11/1 the sample Entry was still there, 2 m past a wall, so a walk could only wait for it until time ran out."""
+    if not outline:
+        return list(zones), []
+    within, past = [], []
+    for zone in zones:
+        spots = [(x, y) for x in (zone["x0"], zone["x1"]) for y in (zone["y0"], zone["y1"])]
+        spots.append(((zone["x0"] + zone["x1"]) / 2, (zone["y0"] + zone["y1"]) / 2))
+        if any(in_room(outline, x, y, REACH_M) for x, y in spots):
+            within.append(zone)
+        else:
+            past.append(zone["name"])
+    return within, past
+
+
 class Walk:
     kind = "walk"
 
-    def __init__(self, zones, t_ms):
+    def __init__(self, zones, t_ms, left_out=()):
         self.zones = list(zones)
+        self.left_out = list(left_out)
         self.started_ms = t_ms
         self.inside = {}
         self.seen = {}
@@ -67,7 +86,7 @@ class Walk:
         self.running = False
 
     def snapshot(self):
-        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "breaks": max(0, len(self.tracks) - 1),
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "breaks": max(0, len(self.tracks) - 1), "left_out": self.left_out,
                 "areas": [{"id": z["id"], "name": z["name"], "seen": z["id"] in self.seen} for z in self.zones]}
 
     def result(self):

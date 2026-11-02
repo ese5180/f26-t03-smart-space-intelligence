@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import tracing
-from s2i_hub.drills import ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, Places, PostureTrial, Trace, Walk, WaveTrial
+from s2i_hub.drills import ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, Places, PostureTrial, Trace, Walk, WaveTrial, walkable
 from s2i_hub.hub import Config, Hub
 
 FRAME_MS = 100
@@ -118,6 +118,22 @@ class WalkTests(unittest.TestCase):
         t = walk_to(drill, 2, 2, t, 500, track=9)
         walk_to(drill, 2, 2, t, 500, track=12)
         self.assertEqual(drill.snapshot()["breaks"], 2)
+
+    def test_an_area_past_the_walls_is_left_out_and_named(self):
+        """11/1: the sample Entry was still in the layout, 2 m past the drawn wall, so the walk could only ever wait for it."""
+        room = [(-.5, -.5), (2, -.5), (2, 2), (-.5, 2)]
+        zones, left_out = walkable([DOOR, BED], room)
+        drill = Walk(zones, 0, left_out)
+        self.assertEqual(drill.snapshot()["left_out"], ["Door"])
+        walk_to(drill, .5, .5, 0, VISIT_MS + FRAME_MS)
+        self.assertFalse(drill.running)
+
+    def test_an_area_reaching_into_the_room_is_kept(self):
+        room = [(-2, -2), (.2, -2), (.2, 2), (-2, 2)]
+        self.assertEqual(walkable([BED], room), ([BED], []))
+
+    def test_without_walls_every_area_counts(self):
+        self.assertEqual(walkable([BED, DOOR], None), ([BED, DOOR], []))
 
     def test_gives_up_after_five_minutes(self):
         drill = Walk([BED, DOOR], 0)

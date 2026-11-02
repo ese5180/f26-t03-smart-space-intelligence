@@ -353,10 +353,10 @@ class Hub:
             return "Sensing is paused. Turn it back on in Settings"
         if not state.connected or not state.fps(now):
             return "The radar is not reporting yet"
-        zones = self.rooms.current()["zones"]
+        zones, left_out = drills.walkable(self.rooms.current()["zones"], self.rooms.walls())
         if kind == "walk" and not zones:
-            return "Add an area first"
-        self.drill = {"walk": lambda: drills.Walk(zones, now), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now),
+            return "Every area is past the walls. Move one in Room" if left_out else "Add an area first"
+        self.drill = {"walk": lambda: drills.Walk(zones, now, left_out), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now),
                       "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now)}[kind]()
         self.drill_gateway = gateway_id
         state.tracing = kind == "trace"

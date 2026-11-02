@@ -134,7 +134,7 @@ Green lights show that devices are talking, not that the radar sees anyone. Devi
 
 | Exercise | What it does |
 | --- | --- |
-| Walk the room | Names each area in turn and ticks it after a second inside. Keeps the whole path on the floor, and says how often the radar lost the person |
+| Walk the room | Names each area in turn and ticks it after a second inside. Leaves out any area past the walls. Keeps the whole path on the floor, and says how often the radar lost the person |
 | Try waving | Chimes and asks for a wave six times, with stillness between. Scores waves seen when asked, and any seen without being asked |
 | Stand, sit, lie down | Asks for each in turn and measures the height of each |
 | Trace the walls | Someone walks a lap a step from the walls. The Hub offers a rectangle and the radar's heading, and finishes by itself once the lap closes round enough of the room. Areas and furniture turn with the radar. A wall behind the radar or an alcove has to be drawn in Room. Not yet tried on a real lap |
