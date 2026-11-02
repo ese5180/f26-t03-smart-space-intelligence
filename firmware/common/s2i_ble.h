@@ -70,6 +70,7 @@ struct s2i_target {
  * Nodes before 11/2 send the nearest track's summary only.
  */
 #define S2I_MOTION_TARGET_ID 254
+#define S2I_MOTION_TARGET_FIRST (S2I_MOTION_TARGET_ID - S2I_MAX_TARGETS + 1) /* ids from here up are summaries */
 
 struct s2i_motion {
 	uint8_t track;      /* TI track id the points belong to */

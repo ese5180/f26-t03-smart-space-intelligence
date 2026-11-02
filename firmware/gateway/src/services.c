@@ -76,7 +76,10 @@ static const struct bt_data sd[] = {
 #define HEARD_MAX 24         /* networks remembered from one scan, strongest kept */
 #define SCAN_WAIT K_SECONDS(12)
 #define BLIND_EVERY 3        /* with no stored network heard, every this many tries one is tried anyway: a hidden one */
+#define UPLOAD_FIRST K_SECONDS(60)    /* after joining: reboot reasons and any coredump go up soon */
+#define UPLOAD_EVERY K_MINUTES(60)
 
+static struct k_work_delayable upload_work;
 static struct net_mgmt_event_callback scan_cb;
 K_SEM_DEFINE(scan_done, 0, 1);
 static struct {
@@ -207,6 +210,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			s2i_ble_receiver_follow_radar();
 #endif
 			LOG_INF("Wi-Fi IPv4 ready: %s", net_addr_ntop(AF_INET, addr, text, sizeof(text)));
+			k_work_reschedule(&upload_work, UPLOAD_FIRST);
 		}
 	}
 }
@@ -239,6 +243,16 @@ static void scan_event(struct net_mgmt_event_callback *cb, uint64_t event, struc
 	} else if (result->rssi > heard[at].rssi) {
 		heard[at].rssi = result->rssi;
 	}
+}
+
+static void upload_tick(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (atomic_get(&network_ready) && CONFIG_MEMFAULT_NCS_PROJECT_KEY[0] != '\0' &&
+	    strcmp(CONFIG_MEMFAULT_NCS_PROJECT_KEY, "UNCONFIGURED") && atomic_cas(&upload_busy, 0, 1)) {
+		k_sem_give(&upload_requested);
+	}
+	k_work_reschedule(&upload_work, UPLOAD_EVERY);
 }
 
 static void wifi_connect(struct k_work *work)
@@ -450,6 +464,9 @@ static void upload_worker(void *a, void *b, void *c)
 		MEMFAULT_METRIC_SET_UNSIGNED(gateway_uptime_s, uptime_s);
 		MEMFAULT_METRIC_SET_UNSIGNED(gateway_wifi_reconnects, reconnects);
 		memfault_metrics_heartbeat_debug_trigger();
+#ifdef CONFIG_S2I_TRANSPORT
+		s2i_transport_heartbeat_done();
+#endif
 		LOG_INF("Diagnostics sample uptime_s=%u wifi_reconnects=%u", uptime_s, reconnects);
 		ssize_t bytes = memfault_zephyr_port_post_data_return_size();
 		size_t unused = 0;
@@ -599,6 +616,7 @@ int s2i_services_start(void)
 	net_mgmt_add_event_callback(&wifi_cb);
 	net_mgmt_init_event_callback(&scan_cb, scan_event, NET_EVENT_WIFI_SCAN_RESULT | NET_EVENT_WIFI_SCAN_DONE);
 	net_mgmt_add_event_callback(&scan_cb);
+	k_work_init_delayable(&upload_work, upload_tick);
 	err = bt_enable(NULL);
 	if (err != 0) {
 		LOG_ERR("Bluetooth startup failed: %d", err);
@@ -618,7 +636,7 @@ int s2i_services_start(void)
 			upload_worker, NULL, NULL, NULL, 8, 0, K_NO_WAIT);
 	k_thread_name_set(&upload_thread, "s2i_upload");
 	k_work_schedule(&wifi_work, K_SECONDS(5));
-	LOG_INF("Memfault enabled; automatic upload disabled; no room coordinates in metrics");
+	LOG_INF("Memfault enabled; upload a minute after joining and then hourly; no room coordinates in metrics");
 #ifdef CONFIG_S2I_TRANSPORT
 	err = s2i_transport_start();
 	if (err) { return err; }

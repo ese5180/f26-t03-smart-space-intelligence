@@ -129,6 +129,34 @@ static bool valid_targets(const uint8_t *data, size_t len)
 	return true;
 }
 
+static atomic_t tracks_peak;
+
+/* What the cloud learns of the room: how often the radar follows anyone and at most how many tracks
+ * at once, from live frames only. Not positions, and not people: the Hub decides who is a person. */
+static void note_tracks(const uint8_t *data, size_t len)
+{
+	struct s2i_targets decoded;
+	if (!s2i_targets_decode(data, len, &decoded) || decoded.source != S2I_SOURCE_LIVE_RADAR) {
+		return;
+	}
+	atomic_val_t tracks = 0;
+	for (uint8_t i = 0; i < decoded.n; ++i) {
+		tracks += decoded.t[i].id < S2I_MOTION_TARGET_FIRST;
+	}
+	if (tracks) {
+		MEMFAULT_METRIC_ADD(room_frames_with_tracks, 1);
+	}
+	atomic_val_t peak = atomic_get(&tracks_peak);
+	if (tracks > peak && atomic_cas(&tracks_peak, peak, tracks)) {
+		MEMFAULT_METRIC_SET_UNSIGNED(room_tracks_peak, tracks);
+	}
+}
+
+void s2i_transport_heartbeat_done(void)
+{
+	atomic_clear(&tracks_peak);
+}
+
 static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 {
 	if (!(client >= 0 && tcp_registered) && (!peer_seen || k_uptime_get() - peer_seen > 30000)) {
@@ -357,6 +385,7 @@ static void worker(void *a, void *b, void *c)
 				if (message.kind == TARGETS) {
 					received++;
 					MEMFAULT_METRIC_ADD(gateway_frames_rx, 1);
+					note_tracks(message.data, message.len);
 				}
 				send_packet(message.kind, message.data, message.len);
 			} else {
