@@ -324,11 +324,27 @@ class Building(Bench):
             line("[10/40] Building C object")
             line('CONFIG_MEMFAULT_NCS_PROJECT_KEY="secret"')
             build = self.data.parent / "build" / "gateway"
-            for name, data in (("s2i-gateway/zephyr/zephyr.signed.bin", signed((0, 2, 8))), ("s2i-gateway/zephyr/zephyr.signed.hex", b"hex"),
-                               ("mcuboot/zephyr/zephyr.hex", b"boot"), ("hci_ipc/zephyr/zephyr.hex", b"radio")):
+            files = [("s2i-gateway/zephyr/zephyr.signed.bin", signed((0, 2, 8))), ("s2i-gateway/zephyr/zephyr.signed.hex", b"hex"),
+                     ("mcuboot/zephyr/zephyr.hex", b"boot"), ("hci_ipc/zephyr/zephyr.hex", b"radio")]
+            if "ENCRYPTION" in (self.private.parent / "build" / "signing.conf").read_text():
+                files.append(("s2i-gateway/zephyr/zephyr.signed.encrypted.bin", signed((0, 2, 8), encrypted=True)))
+            for name, data in files:
                 (build / name).parent.mkdir(parents=True, exist_ok=True)
                 (build / name).write_bytes(data)
         return 0
+
+    async def test_with_the_bootloader_key_the_build_is_encrypted_and_that_is_what_travels(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        (self.private / workshop.ENCRYPTION_KEY_FILE).write_text("bootloader key")
+        await self.finish(self.workshop(run=self.builds), "build")
+        self.assertIn(workshop.ENCRYPTION_KEY_FILE, (self.private.parent / "build" / "signing.conf").read_text())
+        self.assertEqual([Path(image["file"]).name for image in self.workshop().usable_images()], ["zephyr.signed.encrypted.bin"])
+
+    async def test_without_it_the_plain_image_travels(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        await self.finish(self.workshop(run=self.builds), "build")
+        self.assertNotIn("ENCRYPTION", (self.private.parent / "build" / "signing.conf").read_text())
+        self.assertEqual([Path(image["file"]).name for image in self.workshop().usable_images()], ["zephyr.signed.bin"])
 
     async def test_a_build_lands_where_the_update_list_looks(self):
         (self.private / workshop.KEY_FILE).write_text("key")

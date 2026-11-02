@@ -11,15 +11,18 @@
 
 &flash0 {
 	partitions {
+		/* MCUboot with serial recovery, encryption and downgrade prevention is 59 KB; 0.3.0 gave the
+		 * other 64 KB of its old 128 KB to the application, which had 36 KB left. The storage below
+		 * stays where it was, so the Wi-Fi networks a gateway holds survive the change. */
 		boot_partition: partition@0 {
 			compatible = "zephyr,mapped-partition";
 			label = "mcuboot";
-			reg = <0x00000 0x20000>;
+			reg = <0x00000 0x10000>;
 		};
-		slot0_partition: partition@20000 {
+		slot0_partition: partition@10000 {
 			compatible = "zephyr,mapped-partition";
 			label = "image-0";
-			reg = <0x20000 0xd0000>;
+			reg = <0x10000 0xe0000>;
 		};
 		storage_partition: partition@f0000 {
 			compatible = "zephyr,mapped-partition";
@@ -42,11 +45,11 @@
 		#size-cells = <1>;
 		slot1_partition: partition@0 {
 			label = "image-1";
-			reg = <0x0 0xd0000>;
+			reg = <0x0 0xe0000>;
 		};
-		scratch_partition: partition@d0000 {
+		scratch_partition: partition@e0000 {
 			label = "image-scratch";
-			reg = <0xd0000 0x1000>;
+			reg = <0xe0000 0x1000>;
 		};
 	};
 };

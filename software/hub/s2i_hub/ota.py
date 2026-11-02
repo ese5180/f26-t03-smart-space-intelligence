@@ -15,9 +15,11 @@ TLV_INFO = 0x6907
 TLV_PROTECTED = 0x6908
 TLV_SHA256, TLV_KEY_HASH, TLV_ECDSA = 0x10, 0x01, 0x22
 TEAM_KEY_HASH = "9390542ee39fff617adc66819c2009d6734be1aefe0694372cd30466e88fb544"
-LOAD_ADDRESS = 0x20000
-MAX_IMAGE = 0xD0000 - 0x9F0
+LOAD_ADDRESS = 0x10000   # from 0.3.0, when MCUboot gave the application 64 KB; images for 0x20000 cannot run there
+MAX_IMAGE = 0xE0000 - 0xA00
 IMAGE_GLOB = "*/zephyr.signed.bin"
+ENCRYPTED_GLOB = "*/zephyr.signed.encrypted.bin"   # what goes over the air from 0.3.0
+FLAG_ENCRYPTED = 0x0C    # AES-128 or AES-256
 ATTEMPTS = 4
 RETRY_S = 3
 RETURN_S = 420           # measured: swap 95 s, watchdog on a hung image 180 s, swap back 95 s, Wi-Fi 15 s
@@ -81,7 +83,7 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
     image = {"file": str(path), "name": path.parent.name, "bytes": len(data), "version": None, "hash": None,
              "sha256": hashlib.sha256(data).hexdigest(), "problem": None}
     try:
-        magic, load, header_size, protected, size, _, major, minor, revision, _ = HEADER.unpack_from(data)
+        magic, load, header_size, protected, size, flags, major, minor, revision, _ = HEADER.unpack_from(data)
         if magic != MAGIC:
             raise ValueError("This is not a signed image")
         image["version"] = f"{major}.{minor}.{revision}"
@@ -92,7 +94,8 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
         if TLV_SHA256 not in tlvs or TLV_ECDSA not in tlvs:
             raise ValueError("The file is not signed")
         image["hash"] = tlvs[TLV_SHA256].hex()
-        if hashlib.sha256(data[:end]).hexdigest() != image["hash"]:
+        # An encrypted image carries the hash of its plain code, which only MCUboot can read back.
+        if not flags & FLAG_ENCRYPTED and hashlib.sha256(data[:end]).hexdigest() != image["hash"]:
             raise ValueError("The file is damaged")
         if tlvs.get(TLV_KEY_HASH, b"").hex() not in keys:
             raise ValueError("This image was not signed with the team's key")
@@ -101,8 +104,16 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
     return image
 
 
+def image_files(folder):
+    """One file per build: the encrypted one where the build made it, since that is what should travel."""
+    folder = Path(folder)
+    plain = {path.parent: path for path in folder.glob(IMAGE_GLOB)}
+    plain.update({path.parent: path for path in folder.glob(ENCRYPTED_GLOB)})
+    return sorted(plain.values())
+
+
 def list_images(folders, keys=(TEAM_KEY_HASH,)):
-    found = [read_image(path, keys) for folder in folders if Path(folder).is_dir() for path in sorted(Path(folder).glob(IMAGE_GLOB))]
+    found = [read_image(path, keys) for folder in folders if Path(folder).is_dir() for path in image_files(folder)]
     return sorted(found, key=lambda image: (version_key(image["version"]) if image["version"] else (), image["name"]), reverse=True)
 
 

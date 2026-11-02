@@ -27,9 +27,10 @@ SDK_VERSION = "v3.4.0"
 ROOTS = (Path("C:/ncs"), Path.home() / "ncs", Path("/opt/nordic/ncs"))
 BOARD = "nrf7002dk/nrf5340/cpuapp"
 KEY_FILE = "gateway-signing-p256.pem"
+ENCRYPTION_KEY_FILE = "gateway-encryption-p256.pem"   # MCUboot's own key from 0.3.0; images are encrypted to it
 KEY_HASH_FILE = "gateway-signing-key-hash.txt"
 MEMFAULT_FILE = "memfault.conf"
-SLOT_BYTES = 0xD0000
+SLOT_BYTES = 0xE0000
 PROGRAM = "chip_erase_mode=ERASE_RANGES_TOUCHED_BY_FIRMWARE,verify=VERIFY_READ"
 LOG_LINES = 5
 SECRET = re.compile(r"PROJECT_KEY")
@@ -392,6 +393,7 @@ class Workshop:
             for command in (["keygen", "-k", folder / "stranger.pem", "-t", "ecdsa-p256"],
                             ["sign", "--key", folder / "stranger.pem", "--header-size", hex(header_size), "--pad-header", "--align", "4",
                              "--version", image["version"], "--slot-size", hex(SLOT_BYTES), "--rom-fixed", hex(ota.LOAD_ADDRESS),
+                             "--security-counter", "1",  # so the signature, and nothing else, is what is wrong
                              folder / "code.bin", folder / "signed.bin"]):
                 if self.run_tool([tools.python, tools.imgtool, *command], env, folder, self._heard):
                     raise ValueError("Could not make the test image")
@@ -434,7 +436,11 @@ class Workshop:
         root.mkdir(parents=True, exist_ok=True)
         stage_source(self.source, stage, version)
         signing = root / "signing.conf"
-        signing.write_text(f'SB_CONFIG_BOOT_SIGNATURE_KEY_FILE="{key.as_posix()}"\n')
+        lines = [f'SB_CONFIG_BOOT_SIGNATURE_KEY_FILE="{key.as_posix()}"']
+        encryption = self.private / ENCRYPTION_KEY_FILE
+        if encryption.exists():
+            lines.append(f'SB_CONFIG_BOOT_ENCRYPTION_KEY_FILE="{encryption.as_posix()}"')
+        signing.write_text("\n".join(lines) + "\n")
         memfault = self.private / MEMFAULT_FILE
         self.say(f"Building and signing {version}")
         code = self.run_tool(build_command(tools, stage, build, signing, memfault if memfault.exists() else None), env, tools.sdk, self._heard)
@@ -443,9 +449,11 @@ class Workshop:
         output = self.images[0] / version
         output.mkdir(parents=True, exist_ok=True)
         for origin, name in ((build / "s2i-gateway/zephyr/zephyr.signed.bin", "zephyr.signed.bin"),
+                             (build / "s2i-gateway/zephyr/zephyr.signed.encrypted.bin", "zephyr.signed.encrypted.bin"),
                              (build / "s2i-gateway/zephyr/zephyr.signed.hex", "zephyr.signed.hex"),
                              (build / "mcuboot/zephyr/zephyr.hex", "boot.hex"), (build / "hci_ipc/zephyr/zephyr.hex", "radio.hex")):
-            shutil.copy(origin, output / name)
+            if origin.exists():
+                shutil.copy(origin, output / name)
         data = (output / "zephyr.signed.bin").read_bytes()
         _, _, header_size, _, size, *_ = ota.HEADER.unpack_from(data)
         key_hash = ota._tlvs(data, header_size + size)[ota.TLV_KEY_HASH].hex()

@@ -15,11 +15,13 @@ from s2i_hub.ota import LinkLost, Refused, Updater, list_images, read_image
 BODY = bytes(range(256)) * 8
 
 
-def signed(version=(0, 2, 2), key=ota.TEAM_KEY_HASH, load=ota.LOAD_ADDRESS, magic=ota.MAGIC, body=BODY):
-    header = ota.HEADER.pack(magic, load, 32, 0, len(body), 0x100, *version[:2], version[2], 0)
+def signed(version=(0, 2, 2), key=ota.TEAM_KEY_HASH, load=ota.LOAD_ADDRESS, magic=ota.MAGIC, body=BODY, encrypted=False):
+    header = ota.HEADER.pack(magic, load, 32, 0, len(body), 0x100 | (0x04 if encrypted else 0), *version[:2], version[2], 0)
     digest = hashlib.sha256(header + body).digest()
     entries = b"".join(struct.pack("<BxH", kind, len(value)) + value for kind, value in (
         (ota.TLV_SHA256, digest), (ota.TLV_KEY_HASH, bytes.fromhex(key)), (ota.TLV_ECDSA, bytes(71))))
+    if encrypted:  # the hash stays that of the plain code
+        body = bytes(byte ^ 0x5A for byte in body)
     return header + body + struct.pack("<HH", ota.TLV_INFO, len(entries) + 4) + entries
 
 
@@ -43,6 +45,26 @@ class Images(unittest.TestCase):
                  "foreign key": signed(key="00" * 32), "wrong address": signed(load=0x1000), "wrong magic": signed(magic=1)}
         for name, data in cases.items():
             self.assertIsNotNone(self.check(data)["problem"], name)
+
+    def test_an_encrypted_image_is_accepted_without_reading_its_code(self):
+        data = signed(encrypted=True)
+        image = self.check(data)
+        self.assertIsNone(image["problem"])
+        self.assertNotEqual(hashlib.sha256(data[:32 + len(BODY)]).hexdigest(), image["hash"])  # what it carries is not what was hashed
+        self.assertIsNotNone(self.check(signed(encrypted=True, key="00" * 32))["problem"])
+
+    def test_an_image_for_the_layout_before_0_3_0_is_refused(self):
+        self.assertEqual(self.check(signed(load=0x20000))["problem"], "This image is not for this gateway")
+
+    def test_a_build_with_both_files_is_listed_once_by_its_encrypted_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "0.3.1").mkdir()
+            Path(folder, "0.3.1", "zephyr.signed.bin").write_bytes(signed((0, 3, 1)))
+            Path(folder, "0.3.1", "zephyr.signed.encrypted.bin").write_bytes(signed((0, 3, 1), encrypted=True))
+            Path(folder, "0.3.0").mkdir()
+            Path(folder, "0.3.0", "zephyr.signed.bin").write_bytes(signed((0, 3, 0)))
+            listed = [Path(image["file"]).name for image in list_images([folder])]
+        self.assertEqual(listed, ["zephyr.signed.encrypted.bin", "zephyr.signed.bin"])
 
     def test_a_key_this_computer_trusts_is_accepted(self):
         with tempfile.TemporaryDirectory() as folder:
