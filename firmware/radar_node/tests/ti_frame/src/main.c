@@ -84,10 +84,10 @@ ZTEST(ti_frame, test_no_tracks_means_no_summary)
 	add_points(points, 1);
 	finish_frame();
 	zassert_ok(ti_frame_parse_targets(frame, used, &out));
-	zassert_false(out.has_motion);
+	zassert_equal(out.n_motion, 0);
 }
 
-ZTEST(ti_frame, test_summary_covers_the_points_near_the_nearest_track)
+ZTEST(ti_frame, test_every_track_gets_a_summary_nearest_first)
 {
 	static const float tracks[][2] = {{0.0f, 3.0f}, {0.5f, 1.5f}};
 	static const struct point points[] = {
@@ -104,14 +104,20 @@ ZTEST(ti_frame, test_summary_covers_the_points_near_the_nearest_track)
 	add_tracks(tracks, ARRAY_SIZE(tracks));
 	finish_frame();
 	zassert_ok(ti_frame_parse_targets(frame, used, &out));
-	zassert_true(out.has_motion);
-	zassert_equal(out.motion.track, 6);
-	zassert_equal(out.motion.near, 4);
-	zassert_equal(out.motion.toward, 2);
-	zassert_equal(out.motion.away, 1);
-	zassert_within(out.motion.mean_mm_s, -500, 1);
-	zassert_within(out.motion.height_mm, 300, 2);
-	zassert_within(out.motion.top_mm, 600, 1);
+	zassert_equal(out.n_motion, 2);
+	zassert_equal(out.motion[0].track, 6);
+	zassert_equal(out.motion[0].near, 4);
+	zassert_equal(out.motion[0].toward, 2);
+	zassert_equal(out.motion[0].away, 1);
+	zassert_within(out.motion[0].mean_mm_s, -500, 1);
+	zassert_within(out.motion[0].height_mm, 300, 2);
+	zassert_within(out.motion[0].top_mm, 600, 1);
+	/* 11/2: someone further off has to be heard too, or they cannot be seen waving */
+	zassert_equal(out.motion[1].track, 5);
+	zassert_equal(out.motion[1].near, 1);
+	zassert_equal(out.motion[1].toward, 0);
+	zassert_equal(out.motion[1].away, 1);
+	zassert_within(out.motion[1].mean_mm_s, 3000, 1);
 }
 
 ZTEST(ti_frame, test_a_frame_without_points_still_names_the_track)
@@ -123,9 +129,9 @@ ZTEST(ti_frame, test_a_frame_without_points_still_names_the_track)
 	add_tracks(tracks, 1);
 	finish_frame();
 	zassert_ok(ti_frame_parse_targets(frame, used, &out));
-	zassert_true(out.has_motion);
-	zassert_equal(out.motion.track, 5);
-	zassert_equal(out.motion.near, 0);
+	zassert_equal(out.n_motion, 1);
+	zassert_equal(out.motion[0].track, 5);
+	zassert_equal(out.motion[0].near, 0);
 }
 
 ZTEST(ti_frame, test_a_bad_point_length_is_refused)
@@ -149,7 +155,7 @@ ZTEST(ti_frame, test_the_summary_packs_into_a_reserved_target)
 				    .mean_mm_s = -1250, .height_mm = 500, .top_mm = 1100};
 	struct s2i_target target;
 
-	s2i_motion_to_target(&motion, &target);
+	s2i_motion_to_target(&motion, 0, &target);
 	zassert_equal(target.id, S2I_MOTION_TARGET_ID);
 	zassert_equal((uint16_t)target.x_mm, 3 | (40 << 8));
 	zassert_equal((uint16_t)target.y_mm, 7 | (2 << 8));
@@ -157,6 +163,15 @@ ZTEST(ti_frame, test_the_summary_packs_into_a_reserved_target)
 	zassert_equal(target.vx_mm_s, 500);
 	zassert_equal(target.vy_mm_s, 1100);
 	zassert_equal(target.vz_mm_s, 0);
+}
+
+ZTEST(ti_frame, test_each_summary_has_its_own_reserved_id)
+{
+	struct s2i_motion motion = {.track = 3};
+	struct s2i_target target;
+
+	s2i_motion_to_target(&motion, 2, &target);
+	zassert_equal(target.id, S2I_MOTION_TARGET_ID - 2);
 }
 
 ZTEST_SUITE(ti_frame, NULL, NULL, NULL, NULL, NULL);

@@ -62,10 +62,12 @@ struct s2i_target {
 };
 
 /*
- * A frame may end with one reserved entry instead of a track: the radar node's
- * summary of the points near the nearest track. The gateway checks and forwards
- * the list without looking inside, so adding the summary needs no gateway
- * change. It is left out when twelve real tracks fill the list.
+ * A frame may end with reserved entries instead of tracks: the radar node's
+ * summary of the points near each track, the nearest track's at id 254 and the
+ * next ones at 253, 252 and down. Ids stay unique, which is all the gateway
+ * checks before forwarding the list, so the summaries need no gateway change.
+ * Those that do not fit after the tracks are left out, the furthest first.
+ * Nodes before 11/2 send the nearest track's summary only.
  */
 #define S2I_MOTION_TARGET_ID 254
 
@@ -79,9 +81,10 @@ struct s2i_motion {
 	int16_t top_mm;     /* highest near point, 0 if not measured */
 };
 
-static inline void s2i_motion_to_target(const struct s2i_motion *m, struct s2i_target *t)
+/* index 0 is the nearest track's summary. */
+static inline void s2i_motion_to_target(const struct s2i_motion *m, uint8_t index, struct s2i_target *t)
 {
-	t->id = S2I_MOTION_TARGET_ID;
+	t->id = S2I_MOTION_TARGET_ID - index;
 	t->x_mm = (int16_t)(m->track | ((uint16_t)m->near << 8));
 	t->y_mm = (int16_t)(m->toward | ((uint16_t)m->away << 8));
 	t->z_mm = m->mean_mm_s;

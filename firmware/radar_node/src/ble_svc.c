@@ -123,8 +123,8 @@ static void notify_targets(const struct ti_targets *targets)
 	}
 
 	memcpy(msg.t, targets->t, targets->n * sizeof(targets->t[0]));
-	if (targets->has_motion && msg.n < S2I_MAX_TARGETS) {
-		s2i_motion_to_target(&targets->motion, &msg.t[msg.n++]);
+	for (uint8_t k = 0; k < targets->n_motion && msg.n < S2I_MAX_TARGETS; k++) {
+		s2i_motion_to_target(&targets->motion[k], k, &msg.t[msg.n++]);
 	}
 	len = s2i_targets_encode(&msg, buf, sizeof(buf));
 

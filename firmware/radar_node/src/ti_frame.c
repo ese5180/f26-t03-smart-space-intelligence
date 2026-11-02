@@ -127,37 +127,21 @@ static int16_t to_mm(float metres, uint32_t *range_errors)
 	return (int16_t)lroundf(mm);
 }
 
-static const struct s2i_target *nearest_track(const struct ti_targets *out)
+static int64_t range_mm2(const struct s2i_target *t)
 {
-	const struct s2i_target *best = NULL;
-	int64_t best_mm2 = INT64_MAX;
-
-	for (uint8_t k = 0; k < out->n; k++) {
-		const struct s2i_target *t = &out->t[k];
-		int64_t mm2 = (int64_t)t->x_mm * t->x_mm + (int64_t)t->y_mm * t->y_mm;
-
-		if (mm2 < best_mm2) {
-			best = t;
-			best_mm2 = mm2;
-		}
-	}
-	return best;
+	return (int64_t)t->x_mm * t->x_mm + (int64_t)t->y_mm * t->y_mm;
 }
 
 /*
  * Only this node sees the point cloud, and a hand barely moves the track. The
- * Hub decides what the motion means; this reports how the points near the
- * nearest track are moving.
+ * Hub decides what the motion means; this reports how the points near one
+ * track are moving.
  */
-static void summarise_points(const uint8_t *tlv, uint32_t length, struct ti_targets *out)
+static void summarise_track(const uint8_t *tlv, uint32_t length, const struct s2i_target *track,
+			    struct s2i_motion *motion)
 {
-	const struct s2i_target *track = nearest_track(out);
-
-	if (track == NULL) {
-		return;
-	}
-	out->has_motion = true;
-	out->motion.track = track->id;
+	memset(motion, 0, sizeof(*motion));
+	motion->track = track->id;
 	if (tlv == NULL) {
 		return;
 	}
@@ -205,14 +189,38 @@ static void summarise_points(const uint8_t *tlv, uint32_t length, struct ti_targ
 
 	uint32_t ignored = 0;
 
-	out->motion.near = count_u8(near);
-	out->motion.toward = count_u8(toward);
-	out->motion.away = count_u8(away);
-	out->motion.height_mm = to_mm(height_sum / near, &ignored);
-	out->motion.top_mm = to_mm(top, &ignored);
+	motion->near = count_u8(near);
+	motion->toward = count_u8(toward);
+	motion->away = count_u8(away);
+	motion->height_mm = to_mm(height_sum / near, &ignored);
+	motion->top_mm = to_mm(top, &ignored);
 	if (toward + away > 0) {
-		out->motion.mean_mm_s = to_mm(fast_sum / (toward + away), &ignored);
+		motion->mean_mm_s = to_mm(fast_sum / (toward + away), &ignored);
 	}
+}
+
+/*
+ * Every track gets a summary, the nearest first. Until 11/2 only the nearest
+ * did, and with someone else nearer the radar nobody further off could be
+ * seen waving.
+ */
+static void summarise_points(const uint8_t *tlv, uint32_t length, struct ti_targets *out)
+{
+	uint8_t order[S2I_MAX_TARGETS];
+
+	for (uint8_t k = 0; k < out->n; k++) {
+		uint8_t at = k;
+
+		while (at > 0 && range_mm2(&out->t[order[at - 1]]) > range_mm2(&out->t[k])) {
+			order[at] = order[at - 1];
+			at--;
+		}
+		order[at] = k;
+	}
+	for (uint8_t k = 0; k < out->n; k++) {
+		summarise_track(tlv, length, &out->t[order[k]], &out->motion[k]);
+	}
+	out->n_motion = out->n;
 }
 
 int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *out)
