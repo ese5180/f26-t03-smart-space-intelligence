@@ -176,8 +176,12 @@ static void notify_targets(const struct ti_targets *targets)
 	}
 	if (bt_gatt_notify(conn, &radar_svc.attrs[TARGETS_ATTR_IDX], buf, len) == 0) {
 		seq++;
-		if (points_on) {
+		/* With the next frame already waiting the link is behind: its points would only make the
+		 * targets after them later, and on 11/2 they cost 2% of target frames. */
+		if (points_on && k_msgq_num_used_get(&targets_q) == 0) {
 			notify_points(conn, targets);
+		} else if (points_on) {
+			atomic_inc(&point_drops);
 		}
 	} else {
 		atomic_inc(&drops);
