@@ -5,7 +5,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol
 from s2i_hub.people import (APART_MM, FORGET_MS, FOUND_SINCE_MS, HEARD_FRAMES, HEARD_POINTS, HEARD_REACH_MM, MOVED_MM, MOVING_MS,
-                            MOVING_POINTS, RETURN_MS, WOBBLE_MM, People, Steady)
+                            MOVING_POINTS, RETURN_MS, GHOST_MS, TWIN_FRAMES, WOBBLE_MM, People, Steady)
 from s2i_hub.state import GatewayState
 
 GHOST = (750, 3500)
@@ -231,6 +231,66 @@ class SlidingAlone(unittest.TestCase):
         self.frame(0, 3000, tid=3)
         self.t_ms += PERIOD_MS
         self.assertEqual(self.frame(*self.REFLECTION, tid=2)[2], self.REFLECTION)
+
+
+def summed(*counts):
+    """What a node from 11/2 says of each track: (track id, points round it)."""
+    return [{"track": track_id, "near": near, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0} for track_id, near in counts]
+
+
+class Hollow(unittest.TestCase):
+    """11/2 in class: the radar kept a track for minutes on the seat someone had left, with 0 to 4 points in each 5 s,
+    and the Hub showed it as a person sitting there. Someone really sitting there had 30 to 60 points a second."""
+
+    def run_for(self, people, ms, *placed, start_ms=0):
+        seen = None
+        for t_ms in range(start_ms, start_ms + ms, PERIOD_MS):
+            seen = [t["id"] for t in people.among([track(i, x, y) for i, x, y, _ in placed], t_ms, summed(*((i, n) for i, _, _, n in placed)))]
+        return seen
+
+    def test_a_track_with_no_body_on_it_goes_once_someone_real_is_here(self):
+        self.assertEqual(self.run_for(People(), GHOST_MS + 2000, (1, 0, 1500, 5), (2, -500, 1000, 0)), [1])
+
+    def test_someone_alone_and_still_is_never_hidden(self):
+        """An empty room shown for an occupied one is the worse mistake."""
+        self.assertEqual(self.run_for(People(), GHOST_MS + 5000, (2, -500, 1000, 0)), [2])
+
+    def test_a_track_that_gets_points_again_comes_back(self):
+        people = People()
+        self.run_for(people, GHOST_MS + 2000, (1, 0, 1500, 5), (2, -500, 1000, 0))
+        self.assertEqual(self.run_for(people, 2000, (1, 0, 1500, 5), (2, -500, 1000, 5), start_ms=GHOST_MS + 2000), [1, 2])
+
+    def test_sitting_down_where_the_empty_track_was_shows_one_person(self):
+        """The seat's old track picks up the new sitter's points, so only having been hollow tells it apart."""
+        people = People()
+        self.run_for(people, GHOST_MS + 2000, (1, 0, 3000, 5), (2, -500, 1000, 0))
+        for i in range(20):   # walk to the seat
+            self.run_for(people, PERIOD_MS, (1, -500, 3000 - i * 100, 5), (2, -500, 1000, 0), start_ms=GHOST_MS + 2000 + i * PERIOD_MS)
+        self.assertEqual(self.run_for(people, 3000, (1, -450, 1050, 5), (2, -500, 1000, 5), start_ms=GHOST_MS + 4000), [1])
+
+    def test_two_people_close_together_with_points_both_show(self):
+        self.assertEqual(self.run_for(People(), GHOST_MS + 2000, (1, 0, 2000, 5), (2, 300, 2000, 5)), [1, 2])
+
+    def test_older_nodes_say_nothing_of_the_far_track_and_it_stays(self):
+        people = People()
+        for t_ms in range(0, GHOST_MS + 2000, PERIOD_MS):
+            seen = [t["id"] for t in people.among([track(1, 0, 1500), track(2, -500, 1000)], t_ms, summed((1, 5)))]
+        self.assertEqual(seen, [1, 2])
+
+
+class Twins(unittest.TestCase):
+    def test_when_one_of_them_ends_the_other_carries_on(self):
+        people = People()
+        for i in range(TWIN_FRAMES + 5):
+            ids(people, track(1, 0, 1000), track(2, 250, 1000), t_ms=i * PERIOD_MS)
+        self.assertEqual(ids(people, track(2, 250, 1000), t_ms=(TWIN_FRAMES + 5) * PERIOD_MS), [2])
+
+    def test_two_people_side_by_side_both_show(self):
+        people = People()
+        ids(people, track(1, -350, 2000), t_ms=0)
+        for i in range(1, 30):
+            seen = ids(people, track(1, -350, 2000), track(2, 350, 3000 - min(i, 10) * 100), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [1, 2])
 
 
 class SameTrackAgain(unittest.TestCase):

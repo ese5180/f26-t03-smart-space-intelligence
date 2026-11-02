@@ -56,6 +56,11 @@ WOBBLE_MM = 500       # a body's points wander this far with nobody going anywhe
 SETTLED_MM = 100      # someone held stays held until their track is back this close
 MOVING_POINTS, MOVING_MS = 6, 2000   # this many fast points this recently is someone moving. A sitter fidgets up to about here
 FOUND_SINCE_MS = 2000 # a track that turns up this long before someone is held can still be them; one there longer is someone else
+GHOST_MS, GHOST_POINTS = 10_000, 10   # fewer points than this round a track for this long: nobody is there
+HOLLOW_MEMORY_MS = 60_000             # a track hollow this recently, landing on someone, is still not them
+TWIN_MM = 450         # two people's centres stay further apart than this; two tracks on one person sat 26 cm apart at the median
+TWIN_FRAMES = 10      # that close for this many frames in a row is one person
+TWIN_APART_MM = 700   # and they are two again once this far apart
 
 
 def spot(target):
@@ -68,7 +73,25 @@ class Track:
         self.y_mm = y_mm
         self.person = person
         self.heard = 0
+        self.first_ms = 0
+        self.points = deque()     # (t_ms, points round it) from a node that sums up every track
+        self.hollow_ms = None     # when it last had next to no points for GHOST_MS
         self.last_ms = 0
+
+    def note_points(self, motion, t_ms):
+        if motion is not None:
+            self.points.append((t_ms, motion.get("near", 0)))
+        while self.points and t_ms - self.points[0][0] > GHOST_MS:
+            self.points.popleft()
+        # A node from 11/2 speaks of every track in every frame; an older one only of the nearest, now and then, and a few
+        # frames of that are no reason to call anyone hollow.
+        told_long = (t_ms - self.first_ms >= GHOST_MS and len(self.points) >= GHOST_MS // 100 * .7
+                     and t_ms - self.points[0][0] >= GHOST_MS * .8)
+        if told_long and sum(n for _, n in self.points) < GHOST_POINTS:
+            self.hollow_ms = t_ms
+
+    def solid(self, t_ms):
+        return bool(self.points) and t_ms - self.points[-1][0] <= 1000 and sum(n for _, n in self.points) >= GHOST_POINTS
 
 
 class Place:
@@ -182,10 +205,41 @@ class People:
     def __init__(self):
         self.tracks = {}
         self.last_seen = {}  # id: where a person was, kept a while after their track ends
+        self.close = {}      # (older id, younger id): frames in a row the two have been within TWIN_MM
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
         return alone or any(math.hypot(x_mm - x, y_mm - y) <= RETURN_MM for x, y, _ in self.last_seen.values())
+
+    def _hollow(self, shown, t_ms):
+        """Tracks with no body on them, now or a moment before landing on someone. Only from a node that sums up every
+        track, and only while someone with points is here: an occupied room shown empty is the worse mistake.
+
+        On 11/2 in class the radar kept a track for minutes on a seat someone had left, 0 to 4 points in each 5 s, and
+        when they sat down again its old track took their points and showed as a second person 26 cm away. Someone
+        really sitting there had 30 to 60 points a second; alone at a desk at home on 11/1 it was under 10 points in 5 s
+        for 4 of 266 sitting spells. Two people standing close both have points, so distance alone is never enough: 8%
+        of pairs in class were under 40 cm."""
+        if not any(self.tracks[target["id"]].solid(t_ms) for target in shown):
+            self.close = {}
+            return shown
+        hidden = {target["id"] for target in shown if self.tracks[target["id"]].hollow_ms == t_ms}
+        close = {}
+        for i, a in enumerate(shown):
+            for b in shown[i + 1:]:
+                was = {key: self.tracks[key].hollow_ms for key in (a["id"], b["id"])
+                       if self.tracks[key].hollow_ms is not None and t_ms - self.tracks[key].hollow_ms <= HOLLOW_MEMORY_MS}
+                if not was:
+                    continue
+                pair = (a["id"], b["id"])
+                gap = math.dist(spot(a), spot(b))
+                frames = self.close.get(pair, 0)
+                if gap <= TWIN_MM or (frames >= TWIN_FRAMES and gap <= TWIN_APART_MM):
+                    close[pair] = frames + 1
+                    if close[pair] >= TWIN_FRAMES:
+                        hidden.add(max(was, key=was.get))
+        self.close = close
+        return [target for target in shown if target["id"] not in hidden]
 
     def _heard(self, track, target, targets, motion):
         """motion is what the node said of the points round this track this frame, if anything."""
@@ -208,9 +262,11 @@ class People:
             track = self.tracks.get(target["id"])
             if track is None:
                 track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here))
+                track.first_ms = t_ms
             track.last_ms = t_ms
+            track.note_points(told.get(target["id"]), t_ms)
             track.person = (track.person or math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM
                             or self._heard(track, target, targets, told.get(target["id"])))
             if track.person:
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
-        return [target for target in targets if self.tracks[target["id"]].person]
+        return self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms)
