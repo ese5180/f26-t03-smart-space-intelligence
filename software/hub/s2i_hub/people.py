@@ -1,4 +1,4 @@
-"""Which radar tracks are people.
+"""Which radar tracks are people, and where they really are.
 
 The radar can hold a track on something that is not there. In the test room one sat 3.6 m away for
 minutes at a time, only while someone moved near the radar, and never followed them. Across 226,000
@@ -23,7 +23,18 @@ its walls is nobody. In a box measured from where people had walked, 12,790 targ
 people were outside it. Nothing is filtered for the sample room, which says nothing of the real walls.
 
 Treating far tracks at the radar's own height as doubtful was tried and dropped: mounted at 1.46 m that
-height is a person's head. On the recordings it hid someone for most of four minutes."""
+height is a person's head. On the recordings it hid someone for most of four minutes.
+
+A track also moves without its person. Someone sitting still gives the tracker little to hold, and it slides on to a
+reflection a metre away and back: 91 times beside a desk across the 16x16 recordings, each with at most 2 fast points. Nobody
+crosses a room that way: 2,153 of 2,323 frames of walking had 6 or more within 1.5 s. So Steady leaves someone where they
+were until the radar sees speed, and when a track turns up beside that spot it has found them again. A reflection is always
+further away than what it reflects, so a track coming nearer is believed at once. What a held track's points say is about
+the reflection, so they do not count for waves or postures. Replayed on 11/1, frames with the marker by the window fell 96%
+in the four hours of that afternoon, 97% and 87% in the two evening sittings and 45% in the morning, and frames reading
+sitting in the first evening sitting rose from 1,327 to 9,741 of 12,213. Marker jumps over 0.3 m went from 2 to 131 in the four
+hours, which the 3D figure glides through."""
+from collections import deque
 import math
 
 MOVED_MM = 800        # how far a doubtful track must get from where it began
@@ -33,6 +44,9 @@ FORGET_MS = 1500      # after this the tracker may give the id to something else
 HEARD_FRAMES, HEARD_POINTS = 10, 2   # this many frames with this many points on a track is a body
 HEARD_REACH_MM = 1600 # false tracks further out than this can carry points too
 APART_MM = 1300       # closer to someone than this, it may be the same person
+WOBBLE_MM = 500       # a body's points wander this far with nobody going anywhere
+SETTLED_MM = 100      # someone held stays held until their track is back this close
+MOVING_POINTS, MOVING_MS = 6, 2000   # this many fast points this recently is someone moving. A sitter fidgets up to about here
 
 
 def spot(target):
@@ -46,6 +60,105 @@ class Track:
         self.person = person
         self.heard = 0
         self.last_ms = 0
+
+
+class Place:
+    """Where a track's person is, as far as the radar has shown."""
+
+    def __init__(self, target):
+        self.settle(target)
+        self.told = False     # the radar node has said something about the points near this track
+        self.fast = deque()   # (t_ms, fast points)
+        self.found = None     # the track that has taken over from this one
+        self.held = False     # shown here, wherever the track has got to
+        self.seen = spot(target)   # where the track itself last was
+        self.last_ms = 0
+
+    def settle(self, target):
+        self.x_mm, self.y_mm = spot(target)
+        self.z_mm = target.get("z_mm", 0)
+
+    def note(self, motion, t_ms):
+        if motion:
+            self.told = True
+            if motion.get("toward", 0) + motion.get("away", 0):
+                self.fast.append((t_ms, motion.get("toward", 0) + motion.get("away", 0)))
+        while self.fast and t_ms - self.fast[0][0] > MOVING_MS:
+            self.fast.popleft()
+
+    @property
+    def moving(self):
+        return sum(count for _, count in self.fast) >= MOVING_POINTS
+
+    def off(self, x_mm, y_mm):
+        return math.hypot(x_mm - self.x_mm, y_mm - self.y_mm)
+
+
+class Steady:
+    def __init__(self):
+        self.places = {}
+        self.left = []   # places of tracks that ended
+
+    def _begin(self, target, t_ms):
+        """The tracker often ends a still person's track and begins again on the reflection. That is still them."""
+        place = Place(target)
+        x_mm, y_mm = spot(target)
+        nearby = [old for old in self.left if math.hypot(x_mm - old.seen[0], y_mm - old.seen[1]) <= APART_MM]
+        if nearby:
+            old = max(nearby, key=lambda left: left.last_ms)
+            self.left.remove(old)
+            place.x_mm, place.y_mm, place.z_mm, place.told = old.x_mm, old.y_mm, old.z_mm, True
+        self.places[target["id"]] = place
+        return place
+
+    def _forget(self, t_ms):
+        ended = [key for key, place in self.places.items() if t_ms - place.last_ms > FORGET_MS]
+        self.left += [self.places.pop(key) for key in ended if self.places[key].told]
+        for key in ended:
+            self.places.pop(key, None)
+        self.left = [place for place in self.left if t_ms - place.last_ms <= RETURN_MS]
+
+    def among(self, targets, t_ms, motion=None):
+        """This frame's targets, with anyone only the track has moved put back, and in the same form and order."""
+        self._forget(t_ms)
+        held = {}
+        for target in targets:
+            place = self.places.get(target["id"]) or self._begin(target, t_ms)
+            place.last_ms = t_ms
+            place.seen = spot(target)
+            told = motion and motion.get("track") == target["id"]
+            place.note(motion if told else None, t_ms)
+            x_mm, y_mm = spot(target)
+            nearer = place.found is None and math.hypot(x_mm, y_mm) < math.hypot(place.x_mm, place.y_mm)
+            if place.moving or not place.told or nearer or (not told and place.off(x_mm, y_mm) <= WOBBLE_MM):
+                place.settle(target)  # the node speaks of one track a frame, so silence is no reason to stop following
+            place.held = place.off(x_mm, y_mm) > (SETTLED_MM if place.held else WOBBLE_MM)
+            if place.held:
+                held[target["id"]] = place
+        steady = []
+        for target in targets:
+            place = held.get(target["id"])
+            if place is None:
+                steady.append(target)
+            elif not self._found(place, targets, held):
+                steady.append({**target, "x_mm": place.x_mm, "y_mm": place.y_mm, "z_mm": place.z_mm, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0})
+        return steady
+
+    def holding(self, track):
+        """Is this track somewhere its person is not?"""
+        place = self.places.get(track)
+        return bool(place and place.held)
+
+    def _found(self, place, targets, held):
+        """A track settled beside them is them again, and they go where it goes. One walking past is someone else."""
+        others = {target["id"]: target for target in targets if target["id"] not in held}
+        if place.found not in others:
+            beside = [key for key, target in others.items() if not self.places[key].moving and place.off(*spot(target)) <= APART_MM]
+            place.found = beside[0] if beside else None
+        if place.found is None:
+            return False
+        place.x_mm, place.y_mm = spot(others[place.found])
+        return True
 
 
 class People:

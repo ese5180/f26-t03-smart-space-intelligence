@@ -4,7 +4,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol
-from s2i_hub.people import APART_MM, FORGET_MS, HEARD_FRAMES, HEARD_POINTS, HEARD_REACH_MM, MOVED_MM, RETURN_MS, People
+from s2i_hub.people import (APART_MM, FORGET_MS, HEARD_FRAMES, HEARD_POINTS, HEARD_REACH_MM, MOVED_MM, MOVING_MS, MOVING_POINTS,
+                            RETURN_MS, WOBBLE_MM, People, Steady)
 from s2i_hub.state import GatewayState
 
 GHOST = (750, 3500)
@@ -13,6 +14,10 @@ PERIOD_MS = 100
 
 def track(track_id, x, y):
     return {"id": track_id, "x_mm": x, "y_mm": y}
+
+
+def spot_of(target):
+    return target["x_mm"], target["y_mm"]
 
 
 def ids(people, *targets, t_ms=0):
@@ -92,6 +97,128 @@ class Heard(unittest.TestCase):
         for frame in range(1, 50):
             seen = people.among([track(1, 0, 700), beside], frame * PERIOD_MS, {"track": 2, "near": 6})
         self.assertEqual([target["id"] for target in seen], [1])
+
+
+class SlidingAlone(unittest.TestCase):
+    """11/1, 19:18:43: someone sitting at (-0.2, 0.8), and their track slid to a reflection at (-1.5, 1.4) with no fast point."""
+    SEAT = (-200, 800)
+    REFLECTION = (-1500, 1400)
+
+    def setUp(self):
+        self.steady = Steady()
+        self.t_ms = 0
+
+    def frame(self, x, y, fast=0, tid=1, others=()):
+        """One frame of a track the radar node is talking about."""
+        self.t_ms += PERIOD_MS
+        motion = {"track": tid, "near": 3, "toward": fast, "away": 0}
+        seen = self.steady.among([{**track(tid, x, y), "z_mm": -300}, *others], self.t_ms, motion)
+        return {t["id"]: (t["x_mm"], t["y_mm"]) for t in seen}
+
+    def slide(self, tid=1):
+        for step in range(30):
+            done = step / 29
+            seen = self.frame(round(self.SEAT[0] + done * (self.REFLECTION[0] - self.SEAT[0])), round(self.SEAT[1] + done * (self.REFLECTION[1] - self.SEAT[1])), tid=tid)
+        return seen
+
+    def test_a_track_sliding_off_leaves_the_person_where_they_are(self):
+        self.frame(*self.SEAT)
+        self.assertEqual(self.slide()[1], self.SEAT)
+
+    def test_its_height_stays_behind_too(self):
+        self.frame(*self.SEAT)
+        self.slide()
+        self.t_ms += PERIOD_MS
+        seen = self.steady.among([{**track(1, *self.REFLECTION), "z_mm": 0, "vx_mm_s": 40}], self.t_ms, {"track": 1, "near": 3, "toward": 0, "away": 0})
+        self.assertEqual((seen[0]["z_mm"], seen[0]["vx_mm_s"]), (-300, 0))
+
+    def test_a_track_coming_nearer_is_believed_without_speed(self):
+        """A reflection is always further off than what it reflects."""
+        self.frame(*self.REFLECTION)
+        self.assertEqual(self.frame(*self.SEAT)[1], self.SEAT)
+
+    def test_a_fidget_does_not_settle_them_on_the_reflection(self):
+        self.frame(*self.SEAT)
+        self.slide()
+        self.assertEqual(self.frame(*self.REFLECTION, fast=MOVING_POINTS - 1)[1], self.SEAT)
+
+    def test_a_held_track_is_owned_up_to(self):
+        self.frame(*self.SEAT)
+        self.assertFalse(self.steady.holding(1))
+        self.slide()
+        self.assertTrue(self.steady.holding(1))
+
+    def test_a_small_wobble_still_shows(self):
+        self.frame(*self.SEAT)
+        wobble = (self.SEAT[0] + WOBBLE_MM - 100, self.SEAT[1])
+        self.assertEqual(self.frame(*wobble)[1], wobble)
+
+    def test_someone_walking_is_followed(self):
+        self.frame(0, 800)
+        for step in range(1, 40):
+            seen = self.frame(0, 800 + step * 100, fast=2)
+        self.assertEqual(seen[1], (0, 800 + 39 * 100))
+
+    def test_they_stay_where_they_stopped(self):
+        for step in range(40):
+            self.frame(0, 800 + step * 100, fast=2)
+        for _ in range(MOVING_MS // PERIOD_MS + 1):
+            self.frame(0, 4700)
+        self.assertEqual(self.frame(0, 4700)[1], (0, 4700))
+
+    def test_a_little_speed_is_not_enough_to_call_it_moving(self):
+        self.frame(*self.SEAT)
+        for step in range(30):
+            seen = self.frame(self.SEAT[0] - step * 50, self.SEAT[1], fast=int(step == 3) * (MOVING_POINTS - 1))
+        self.assertEqual(seen[1], self.SEAT)
+
+    def test_a_source_that_says_nothing_of_its_points_is_left_alone(self):
+        steady = Steady()
+        steady.among([track(1, *self.SEAT)], 100)
+        self.assertEqual(steady.among([track(1, *self.REFLECTION)], 200), [track(1, *self.REFLECTION)])
+
+    def test_a_track_beside_them_has_found_them(self):
+        self.frame(*self.SEAT)
+        self.slide()
+        self.assertEqual(self.frame(*self.REFLECTION, others=[track(2, -300, 800)]), {2: (-300, 800)})
+
+    def test_they_go_where_that_track_goes(self):
+        """Getting up gives a new track, and the reflection left behind must not stay in the seat as a second person."""
+        self.frame(*self.SEAT)
+        self.slide()
+        for step in range(40):
+            self.t_ms += PERIOD_MS
+            seen = self.steady.among([track(1, *self.REFLECTION), track(2, -300 + step * 100, 800)], self.t_ms, {"track": 2, "near": 3, "toward": 2, "away": 0})
+        self.assertEqual([t["id"] for t in seen], [2])
+
+    def test_someone_walking_past_does_not_take_their_place(self):
+        self.frame(*self.SEAT)
+        self.slide()
+        for step in range(46):
+            self.t_ms += PERIOD_MS
+            seen = self.steady.among([track(1, *self.REFLECTION), track(2, 2500 - step * 100, 800)], self.t_ms, {"track": 2, "near": 3, "toward": 2, "away": 0})
+        self.assertEqual({t["id"]: spot_of(t) for t in seen}, {1: self.SEAT, 2: (-2000, 800)})
+
+    def test_someone_the_node_is_not_talking_about_is_followed(self):
+        self.frame(2000, 3000)
+        for step in range(1, 30):
+            self.t_ms += PERIOD_MS
+            seen = self.steady.among([track(1, 2000, 3000 - step * 100), track(2, 0, 700)], self.t_ms, {"track": 2, "near": 3, "toward": 0, "away": 0})
+        self.assertEqual(spot_of(seen[0]), (2000, 3000 - 29 * 100))
+
+    def test_a_new_track_on_the_reflection_is_still_them(self):
+        self.frame(*self.SEAT)
+        self.slide()
+        self.t_ms += FORGET_MS + PERIOD_MS
+        self.assertEqual(self.frame(*self.REFLECTION, tid=2), {2: self.SEAT})
+
+    def test_that_memory_runs_out(self):
+        self.frame(*self.SEAT)
+        self.slide()
+        self.t_ms += RETURN_MS + FORGET_MS
+        self.frame(0, 3000, tid=3)
+        self.t_ms += PERIOD_MS
+        self.assertEqual(self.frame(*self.REFLECTION, tid=2)[2], self.REFLECTION)
 
 
 class SameTrackAgain(unittest.TestCase):

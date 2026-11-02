@@ -450,6 +450,27 @@ class WallTests(unittest.TestCase):
         frame = self.walk(state, *self.SLID, [(2, -3200, 2000), (1, -300, 800)])
         self.assertEqual(([t["id"] for t in frame["targets"]], frame["beyond"]), ([1], 1))
 
+    def test_someone_sitting_stays_in_the_room_when_only_their_track_left_it(self):
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        state.connection(True, 0)
+        for i, x in enumerate([-1000] * 5 + list(range(-1000, -3200, -100))):
+            frame = {**targets(seq=i, frame=i), "targets": [{"id": 2, "x_mm": x, "y_mm": 2000}], "motion": {"track": 2, "near": 3, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0}}
+            state.packet(frame, 1000 + i * 100)
+        self.assertEqual([(t["x_mm"], t["y_mm"]) for t in state.frame["targets"]], [(-1000, 2000)])
+
+    def test_points_on_a_reflection_are_not_a_wave(self):
+        """11/1: raised points from a track that had slid to the window opened the curtain."""
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        state.connection(True, 0)
+        heard = []
+        path = [-1000] * 5 + list(range(-1000, -3200, -100)) + [-3200] * 40
+        for i, x in enumerate(path):
+            top = .45 if i % 2 else .6
+            frame = {**targets(seq=i, frame=i), "targets": [{"id": 2, "x_mm": x, "y_mm": 2000, "z_mm": -300}],
+                     "motion": {"track": 2, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": top}}
+            heard += [kind for kind, _ in state.packet(frame, 1000 + i * 100)]
+        self.assertNotIn("gesture.wave", heard)
+
     def test_the_reflection_holds_the_room_again_if_that_track_goes(self):
         state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
         frame = self.walk(state, *self.SLID, [(2, -3200, 2000), (1, -300, 800)], [(2, -3200, 2000)])

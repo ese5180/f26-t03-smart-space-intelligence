@@ -32,6 +32,10 @@ def quiet_motion(hand=0):
             "mean_m_s": hand, "height_m": 0, "top_m": 0}
 
 
+def walking_motion():
+    return {"track": TRACK_ID, "near": 6, "toward": 2, "away": 2, "mean_m_s": 0, "height_m": 0, "top_m": 0}
+
+
 class Person:
     def __init__(self):
         self.clock_s = 0
@@ -118,7 +122,7 @@ class Person:
         x, y = loop_point(self.loop_s)
         vx, vy = (x - self.x) / FRAME_S, (y - self.y) / FRAME_S
         self.x, self.y = x, y
-        return target_at(x, y, vx, vy), quiet_motion()
+        return target_at(x, y, vx, vy), walking_motion()
 
     def frame(self):
         """One radar frame: (target, motion summary), or (None, None) while out of the radar's sight."""
@@ -134,7 +138,7 @@ class Person:
             arrived, vx, vy = self._walk_to(step[1], step[2])
             if arrived:
                 self.steps.pop(0)
-            return target_at(self.x, self.y, vx, vy), quiet_motion()
+            return target_at(self.x, self.y, vx, vy), walking_motion()
         if step[0] == "still":
             left = step[2] - FRAME_S
             self.steps[0] = ("still", step[1], left)
@@ -160,4 +164,4 @@ class Person:
         arrived, vx, vy = self._walk_to(*loop_point(self.loop_s))
         if arrived:
             self.steps.pop(0)
-        return target_at(self.x, self.y, vx, vy), quiet_motion()
+        return target_at(self.x, self.y, vx, vy), walking_motion()

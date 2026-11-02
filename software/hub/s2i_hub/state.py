@@ -10,7 +10,7 @@ from . import protocol
 from .care import STILL_M, CareWatch
 from .gestures import WaveDetector
 from .health import LinkHealth
-from .people import People
+from .people import People, Steady
 from .postures import Postures
 from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
@@ -112,6 +112,7 @@ class GatewayState:
         self.link_health = LinkHealth()
         self.zones = ZoneEngine(zones)
         self.waves = WaveDetector()
+        self.steady = Steady()
         self.people = People()
         self.postures = Postures()
         self.motion_ms = None
@@ -312,6 +313,7 @@ class GatewayState:
         self.radar.reset()
         self.light.reset()
         self.link_health.reset()
+        self.steady = Steady()
         self.people = People()
         self.postures = Postures()
         self._reset_info()
@@ -365,7 +367,11 @@ class GatewayState:
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
     def _observe(self, p, now_ms):
-        inside = self._in_the_room(p["targets"], now_ms)
+        inside = self._in_the_room(self.steady.among(p["targets"], now_ms, p.get("motion")), now_ms)
+        if p.get("motion"):
+            self.motion_ms = now_ms
+            if self.steady.holding(p["motion"]["track"]):
+                p = {**p, "motion": None}
         people = self.people.among(inside, now_ms, p.get("motion"))
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"), self._in_bed)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
@@ -411,8 +417,6 @@ class GatewayState:
     def _wave(self, p, now_ms):
         motion = p.get("motion")
         target = next((t for t in self.frame["targets"] if motion and t["id"] == motion["track"]), None)
-        if motion:
-            self.motion_ms = now_ms
         if target is None:
             self.waves.frame(None, 0, now_ms)
             return []
