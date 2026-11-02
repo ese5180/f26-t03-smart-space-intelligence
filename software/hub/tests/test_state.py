@@ -442,6 +442,19 @@ class WallTests(unittest.TestCase):
         frame = self.walk(state, [(2, -1000, 2000)], [(2, -2000, 2000)], [(2, -2600, 2000)], [(2, -3200, 2000)])
         self.assertEqual((len(frame["targets"]), frame["beyond"]), (1, 0))
 
+    SLID = [(2, -1000, 2000)], [(2, -2000, 2000)], [(2, -2600, 2000)], [(2, -3200, 2000)]
+
+    def test_a_track_past_the_wall_gives_way_to_someone_inside(self):
+        """11/1, 19:19: the reflection held the room while the person it came from sat at the desk under a new track, not shown."""
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        frame = self.walk(state, *self.SLID, [(2, -3200, 2000), (1, -300, 800)])
+        self.assertEqual(([t["id"] for t in frame["targets"]], frame["beyond"]), ([1], 1))
+
+    def test_the_reflection_holds_the_room_again_if_that_track_goes(self):
+        state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
+        frame = self.walk(state, *self.SLID, [(2, -3200, 2000), (1, -300, 800)], [(2, -3200, 2000)])
+        self.assertEqual([t["id"] for t in frame["targets"]], [2])
+
     def test_a_track_that_begins_where_someone_ended_past_a_wall_is_them(self):
         state = GatewayState("g", "gateway", radar=self.RADAR, outline=self.OUTLINE)
         frame = self.walk(state, [(2, -2000, 2000)], [(2, -3000, 2000)], [], [(1, -3300, 2100)])

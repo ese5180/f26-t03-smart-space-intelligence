@@ -323,7 +323,7 @@ class Truth(Bridge):
 
     async def test_two_people_are_counted(self):
         client = await self.occupied()
-        self.state.people.among = lambda targets, t_ms: targets
+        self.state.people.among = lambda targets, t_ms, motion=None: targets
         self.frame(SOMEONE, {"id": 2, "x_mm": -500, "y_mm": 2500})
         await self.step()
         self.assertEqual(client.says(self.topic("people")), ["1", "2"])

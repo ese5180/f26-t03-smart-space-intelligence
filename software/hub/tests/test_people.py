@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol
-from s2i_hub.people import FORGET_MS, MOVED_MM, RETURN_MS, People
+from s2i_hub.people import APART_MM, FORGET_MS, HEARD_FRAMES, HEARD_POINTS, HEARD_REACH_MM, MOVED_MM, RETURN_MS, People
 from s2i_hub.state import GatewayState
 
 GHOST = (750, 3500)
@@ -50,6 +50,48 @@ class SecondTrack(unittest.TestCase):
     def test_the_doubtful_track_does_not_inherit_the_room_when_the_person_is_lost(self):
         ids(self.people, track(1, 0, 700), track(2, *GHOST), t_ms=100)
         self.assertEqual(ids(self.people, track(2, *GHOST), t_ms=200), [])
+
+
+class Heard(unittest.TestCase):
+    """11/1, 17:45: someone at the desk sat at 0.8 m from the radar for 107 s, their track full of points. Another person's track
+    was running when it began, and sitting down is not walking, so the room showed nobody at all once the other track ended."""
+    SEAT = track(2, -300, 800)
+    AWAY = track(1, 2300, 1600)
+
+    def setUp(self):
+        self.people = People()
+        self.people.among([self.AWAY], 0)
+
+    def hear(self, *targets, frames=HEARD_FRAMES, on=2, points=HEARD_POINTS):
+        for frame in range(1, frames + 1):
+            seen = self.people.among(list(targets), frame * PERIOD_MS, {"track": on, "near": points})
+        return [target["id"] for target in seen]
+
+    def test_someone_who_sat_down_counts_once_the_radar_hears_them(self):
+        self.assertEqual(self.hear(self.AWAY, self.SEAT, frames=HEARD_FRAMES - 1), [1])
+        self.assertEqual(self.hear(self.AWAY, self.SEAT, frames=HEARD_FRAMES + 1), [1, 2])
+
+    def test_they_count_when_the_other_track_has_gone(self):
+        self.hear(self.AWAY, self.SEAT, frames=3)
+        self.assertEqual(self.hear(self.SEAT), [2])
+
+    def test_a_point_here_and_there_is_not_a_body(self):
+        self.assertEqual(self.hear(self.AWAY, self.SEAT, points=HEARD_POINTS - 1, frames=50), [1])
+
+    def test_points_on_another_track_say_nothing_of_this_one(self):
+        self.assertEqual(self.hear(self.AWAY, self.SEAT, on=1, frames=50), [1])
+
+    def test_a_false_track_far_from_the_radar_stays_false_however_loud(self):
+        far = track(2, 700, HEARD_REACH_MM)
+        self.assertEqual(self.hear(self.AWAY, far, frames=50), [1])
+
+    def test_one_person_showing_as_two_tracks_stays_one(self):
+        people = People()
+        people.among([track(1, 0, 700)], 0)
+        beside = track(2, APART_MM - 100, 700)
+        for frame in range(1, 50):
+            seen = people.among([track(1, 0, 700), beside], frame * PERIOD_MS, {"track": 2, "near": 6})
+        self.assertEqual([target["id"] for target in seen], [1])
 
 
 class SameTrackAgain(unittest.TestCase):

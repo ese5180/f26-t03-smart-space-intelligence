@@ -333,19 +333,25 @@ class GatewayState:
         """Those within the walls, for a room someone has drawn. Walls only say where a track may begin. Someone sitting
         still near the radar gives it next to no points, and on 11/1 their track slid a metre onto a reflection past the
         wall while they sat there. A walk round the room can miss a corner too. Losing a person is worse than keeping a
-        ghost, so a track that has been inside stays in wherever it goes, as does one that begins where such a track ended."""
+        ghost, so a track that has been inside stays in wherever it goes, as does one that begins where such a track ended.
+        Until someone is inside: at 19:19 that day the reflection held the room while the person sat at the desk under a new
+        track. Someone past a wall the walk missed is lost while another person is inside, which is the smaller mistake."""
         if not self.outline or self.tracing:
             return targets
         tracks = {target["id"] for target in targets}
-        inside = []
+        inside, followed = [], []
         for target in targets:
             spot = placed(target, self.radar_pose)
             x, y = spot["x_mm"] / 1000, spot["y_mm"] / 1000
-            if in_room(self.outline, x, y, WALL_MARGIN_M) or self._followed(target["id"], x, y, now_ms, tracks):
-                self.indoors[target["id"]] = (now_ms, x, y)
-                inside.append(target)
+            if in_room(self.outline, x, y, WALL_MARGIN_M):
+                inside.append((target, x, y))
+            elif self._followed(target["id"], x, y, now_ms, tracks):
+                followed.append((target, x, y))
+        kept = inside or followed
+        for target, x, y in kept:
+            self.indoors[target["id"]] = (now_ms, x, y)
         self.indoors = {track: seen for track, seen in self.indoors.items() if abs(now_ms - seen[0]) <= FOLLOWED_MS}
-        return inside
+        return [target for target, _, _ in kept]
 
     def _resting(self, track):
         zone = self.zones.holding(track)
@@ -360,7 +366,7 @@ class GatewayState:
 
     def _observe(self, p, now_ms):
         inside = self._in_the_room(p["targets"], now_ms)
-        people = self.people.among(inside, now_ms)
+        people = self.people.among(inside, now_ms, p.get("motion"))
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, p.get("motion"), self._in_bed)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
