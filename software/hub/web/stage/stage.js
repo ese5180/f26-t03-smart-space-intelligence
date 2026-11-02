@@ -9,7 +9,7 @@ import {FLOOR_Y, outline, ribbon} from './lines.js';
 import {buildShell} from './shell.js';
 import {DisplayTracks} from './smooth.js';
 
-const INK = {honey: 0xeec88a, cream: 0xfff6e4, clay: 0xc65d35, glow: 0xff8a3c, field: 0xfff2a8};
+const INK = {honey: 0xeec88a, cream: 0xfff6e4, clay: 0xc65d35, glow: 0xff8a3c, field: 0xfff2a8, point: 0x2f6b78};
 const CLOTHES = [0xc65d35, 0x5f8a58, 0xe0a22c, 0x6fa5b0];
 const WOOD = 0xefd4a4;
 const HAIR = 0x7d4c30;
@@ -37,6 +37,11 @@ const POOL_GLOW = .26;
 const FIGURE_SCALE = .86;
 const FIGURE_LIGHTS = 3;
 const FIGURE_LIGHT = 1.3;
+const CLOUD_FRAMES = 6;        // one frame is a handful of points a person; the last few together show their shape
+const CLOUD_POINTS = 100;      // TI sends no more a frame
+const CLOUD_FADE_MS = 700;
+const CLOUD_FAST_MM_S = 300;   // the node's fast points; slower ones are the body standing
+const CLOUD_POINT_M = .08;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Offsets from the middle of an 8 by 6 m room; larger rooms stretch them.
@@ -53,6 +58,18 @@ function plate(text, className, onClick) {
   element.textContent = text;
   element.addEventListener('click', onClick);
   return new CSS2DObject(element);
+}
+
+// A round dot for the radar's points: crisp, so that it reads as a measurement and not as light.
+function dotTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.beginPath();
+  context.arc(32, 32, 27, 0, 2 * Math.PI);
+  context.fill();
+  return new THREE.CanvasTexture(canvas);
 }
 
 // A peg figure: a turned wooden body, a painted coat and a round head.
@@ -194,6 +211,8 @@ export class RoomStage {
     this.deviceLabel = radarLabel;
     this.zones = new THREE.Group();
     scene.add(this.zones);
+    this.clouds = [];
+    this.cloud = this.buildCloud();
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -227,6 +246,50 @@ export class RoomStage {
       this.field.add(mesh);
       return {mesh, offset: index / 3};
     });
+  }
+
+  // The radar's own points, from nodes and gateways that send them.
+  buildCloud() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(CLOUD_FRAMES * CLOUD_POINTS * 3), 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(CLOUD_FRAMES * CLOUD_POINTS * 4), 4));
+    geometry.setDrawRange(0, 0);
+    // three.js scales a point by distance but not by the field of view, so a narrow lens would shrink it to a speck
+    const size = CLOUD_POINT_M / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    // Drawn over everything: the points sit on the person, and the figure standing for them would hide them
+    const cloud = new THREE.Points(geometry, new THREE.PointsMaterial({size, map: dotTexture(), vertexColors: true, transparent: true,
+      alphaTest: .02, depthTest: false, depthWrite: false, toneMapped: false}));
+    cloud.frustumCulled = false;
+    cloud.renderOrder = 10;
+    this.scene.add(cloud);
+    this.fast = new THREE.Color(INK.clay);
+    this.slow = new THREE.Color(INK.point);
+    return cloud;
+  }
+
+  setPoints(cloud) {
+    this.clouds.push({points: cloud.points, at: performance.now()});
+    if (this.clouds.length > CLOUD_FRAMES) this.clouds.shift();
+  }
+
+  updateCloud(now) {
+    const {position, color} = this.cloud.geometry.attributes;
+    const height = this.radar.height ?? SAMPLE_RADAR.height;
+    let n = 0;
+    for (const {points, at} of this.clouds) {
+      const fade = 1 - (now - at) / CLOUD_FADE_MS;
+      if (fade <= 0) continue;
+      for (const [x, y, z, speed, snr] of points) {
+        const tint = Math.abs(speed) >= CLOUD_FAST_MM_S ? this.fast : this.slow;
+        position.setXYZ(n, x / 1000, height + z / 1000, -y / 1000);
+        color.setXYZW(n, tint.r, tint.g, tint.b, fade * Math.min(1, .3 + snr / 160));  // in quarter dB: weak points are fainter
+        n += 1;
+      }
+    }
+    this.cloud.geometry.setDrawRange(0, n);
+    position.needsUpdate = true;
+    color.needsUpdate = true;
+    this.cloud.visible = n > 0 && !this.overlay;
   }
 
   // null brings back the sample room.
@@ -355,6 +418,7 @@ export class RoomStage {
     this.frame = null;
     this.arrived = -Infinity;
     this.display.reset();
+    this.clouds = [];
   }
 
   fresh() {
@@ -538,6 +602,7 @@ export class RoomStage {
     this.updateLight(dt);
     this.model.update(this.camera, dt, now);
     this.updateFigures(now, dt);
+    this.updateCloud(now);
     this.updateZones(dt);
     this.updatePulses(now);
     this.renderer.render(this.scene, this.camera);

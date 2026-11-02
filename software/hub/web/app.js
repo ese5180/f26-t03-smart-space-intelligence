@@ -1141,6 +1141,8 @@ function connect() {
         framesToRun = 0;
         beads.run();
       }
+    } else if (message.type === 'points' && message.gateway === selected) {
+      stage.setPoints(message);
     } else if (message.type === 'timeline' && message.entry.gateway === selected) {
       timeline.push(message.entry);
       if (timeline.length > TIMELINE_LIMIT) timeline.shift();
