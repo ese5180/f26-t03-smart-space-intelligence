@@ -198,4 +198,47 @@ ZTEST(ti_frame, test_each_summary_has_its_own_reserved_id)
 	zassert_equal(target.id, S2I_MOTION_TARGET_ID - 2);
 }
 
+ZTEST(ti_frame, test_the_points_in_a_frame_are_counted)
+{
+	static const struct point points[] = {{0.0f, 1.0f, 0.0f, 1.0f}, {0.1f, 1.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.5f, 0.0f}};
+	struct ti_targets out;
+
+	start_frame();
+	add_points(points, ARRAY_SIZE(points));
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_equal(out.n_points, 3);
+
+	start_frame();
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_equal(out.n_points, 0);
+}
+
+ZTEST(ti_frame, test_the_status_carries_the_profile_and_older_lengths_still_read)
+{
+	struct s2i_radar_status sent = {.source = S2I_SOURCE_LIVE_RADAR, .boot_id = 7, .baud = 500000,
+					.profile = S2I_PROFILE_FINE, .points_peak = 87};
+	struct s2i_radar_status got;
+	uint8_t buf[S2I_STATUS_MAX_LEN + 1] = {0};
+
+	zassert_equal(s2i_status_encode(&sent, buf, sizeof(buf)), S2I_STATUS_LEN);
+	zassert_true(s2i_status_decode(buf, S2I_STATUS_LEN, &got));
+	zassert_equal(got.profile, S2I_PROFILE_FINE);
+	zassert_equal(got.points_peak, 87);
+	zassert_equal(got.baud, 500000);
+
+	/* A node before 11/2 sends 38 bytes: the standard profile, no peak. */
+	zassert_true(s2i_status_decode(buf, S2I_STATUS_MIN_LEN, &got));
+	zassert_equal(got.profile, S2I_PROFILE_STANDARD);
+	zassert_equal(got.points_peak, 0);
+	zassert_equal(got.boot_id, 7);
+
+	/* A later node may send more; what is known still reads. */
+	zassert_true(s2i_status_decode(buf, S2I_STATUS_MAX_LEN, &got));
+	zassert_equal(got.points_peak, 87);
+	zassert_false(s2i_status_decode(buf, S2I_STATUS_MAX_LEN + 1, &got));
+	zassert_false(s2i_status_decode(buf, S2I_STATUS_MIN_LEN - 1, &got));
+}
+
 ZTEST_SUITE(ti_frame, NULL, NULL, NULL, NULL, NULL);

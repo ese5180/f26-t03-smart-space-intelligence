@@ -455,7 +455,7 @@ class GatewayState:
         if self.radar.boot_id is not None and boot != self.radar.boot_id:
             notes.append(("radar.rebooted", {"boot_id": boot}))
         self.radar.boot_id = boot
-        self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS}
+        self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS} | {"profile": p.get("profile", "standard"), "points_peak": p.get("points_peak")}
         self.link_health.drops(p["ble_drops"], boot, now_ms)
         self.radar.last_report_ms = now_ms
         self.source = self.source or p["source"]

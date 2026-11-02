@@ -62,6 +62,17 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.decode(p.envelope(p.LIGHT_ACK, b"\x00\x00\x04"))
 
+    def test_a_node_status_from_11_2_says_which_radar_profile_and_how_many_points(self):
+        status = p.STATUS.pack(1, 0, 17, 1000, 294, 0, 0, 2, 500000, 0, 16) + bytes([1]) + (87).to_bytes(2, "little")
+        got = p.decode(p.envelope(p.NODE_STATUS, status))
+        self.assertEqual((got["profile"], got["points_peak"], got["baud"]), ("fine", 87, 500000))
+        older = p.decode(p.envelope(p.NODE_STATUS, status[:38]))
+        self.assertEqual((older["profile"], older["points_peak"]), ("standard", None))
+        self.assertEqual(p.decode(p.envelope(p.NODE_STATUS, status + bytes(23)))["points_peak"], 87)   # a later node may say more
+        for size in (37, 65):
+            with self.assertRaises(ValueError):
+                p.decode(p.envelope(p.NODE_STATUS, (status + bytes(30))[:size]))
+
 
 if __name__ == "__main__":
     unittest.main()

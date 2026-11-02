@@ -280,6 +280,7 @@ int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *
 			}
 			points = frame + cursor;
 			points_len = length;
+			out->n_points = (uint16_t)MIN((length - TI_POINTS_HEADER_LEN) / TI_POINT_LEN, UINT16_MAX);
 		} else if (type == TI_TLV_TRACKS || type == TI_TLV_TRACKS_ALT) {
 			if (length % TI_TRACK_LEN) {
 				return -EBADMSG;

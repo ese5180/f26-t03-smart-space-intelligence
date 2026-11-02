@@ -45,6 +45,8 @@ static void fill_status(uint8_t *buf)
 	st.baud = rs.baud;
 	st.range_errors = rs.range_errors;
 	st.resync_bytes = rs.resync_bytes;
+	st.profile = RADAR_PROFILE;
+	st.points_peak = radar_ctrl_take_points_peak();
 	s2i_status_encode(&st, buf, S2I_STATUS_LEN);
 }
 

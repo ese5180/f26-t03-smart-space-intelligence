@@ -865,7 +865,9 @@ function deviceDetail(g) {
   const known = (value) => value ?? 'Not sure';
   switch (device) {
     case 'radar': return {title: 'Radar', kind: 'TI IWRL6432BOOST', note: 'Senses movement in the room. It works out positions on the chip and uses no camera.', rows: [['Status', STATE_WORDS[radar?.state] ?? 'Not sure'],
-      ['Updates', radar ? `${radar.fps.toFixed(1)} each second` : 'Not sure'], ['Last update', radar?.frame_age_ms != null ? `${seconds(radar.frame_age_ms)} ago` : 'None yet'], ['Serial speed', known(radar?.status?.baud)]]};
+      ['Updates', radar ? `${radar.fps.toFixed(1)} each second` : 'Not sure'], ['Last update', radar?.frame_age_ms != null ? `${seconds(radar.frame_age_ms)} ago` : 'None yet'], ['Serial speed', known(radar?.status?.baud)],
+      ['Range steps', !radar?.status ? 'Not sure' : radar.status.profile === 'fine' ? 'Fine, about 10 cm, out to 5 m' : 'Standard, about 20 cm'],
+      ['Points, busiest frame', radar?.status?.points_peak == null ? 'Not reported' : `${radar.status.points_peak} of 100`]]};
     case 'radio': return {title: 'Radio board', kind: 'Seeed XIAO nRF52840', note: 'Sits next to the radar and passes what it sees to the gateway over Bluetooth.', rows: [['Lost, last minute', g ? g.link.drops_60s : 'Not sure'], ['Reconnects, last minute', g ? g.link.attempts_60s : 'Not sure'],
       ['Bluetooth MTU', radar?.diag?.mtu || 'Not sure'], ['Sequence gaps', known(radar?.diag?.node_seq_gaps)], ['Parse errors', known(radar?.status?.parse_errors)], ['Serial errors', known(radar?.status?.uart_errors)]]};
     case 'gateway': return {title: 'Gateway', kind: 'nRF7002 DK', note: 'Collects everything over Bluetooth and sends it here over Wi-Fi. From 0.3.0 it sends a health report to Memfault every hour, and whenever one is started by hand.', rows: [['Software', gw?.version ?? (gw?.version_state === 'waiting' ? 'Asking' : 'Not reported')],

@@ -64,6 +64,7 @@ static atomic_t uart_errors;   /* ring overflows + UART RX errors, as reported *
 static atomic_t ring_overflows;
 static atomic_t rx_stopped;
 static atomic_t rx_bytes;
+static atomic_t points_peak;    /* most points in one frame since the status last took it */
 /* Errors are only meaningful while streaming; rate probing produces garbage. */
 static atomic_t count_errors;
 
@@ -445,6 +446,12 @@ static void on_frame(const uint8_t *frame, size_t len, void *user)
 	}
 	k_spin_unlock(&stats_lock, key);
 
+	atomic_val_t peak = atomic_get(&points_peak);
+
+	while (err == 0 && targets.n_points > peak && !atomic_cas(&points_peak, peak, targets.n_points)) {
+		peak = atomic_get(&points_peak);
+	}
+
 	last_frame_ms = k_uptime_get();
 	if (err == 0 && targets_cb != NULL) {
 		targets_cb(&targets);
@@ -583,4 +590,9 @@ void radar_ctrl_get_stats(struct radar_stats *out)
 	out->ring_overflows = (uint32_t)atomic_get(&ring_overflows);
 	out->rx_stopped = (uint32_t)atomic_get(&rx_stopped);
 	out->baud_reg = NRF_UARTE0->BAUDRATE;
+}
+
+uint16_t radar_ctrl_take_points_peak(void)
+{
+	return (uint16_t)atomic_clear(&points_peak);
 }

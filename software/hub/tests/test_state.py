@@ -133,6 +133,13 @@ class StateTests(unittest.TestCase):
         self.assertEqual((self.s.gaps, self.s.duplicates, self.s.out_of_order), (2, 1, 1))
         self.assertEqual(self.s.packets, 2)
 
+    def test_the_radar_says_which_profile_it_runs(self):
+        status = dict(zip(p.STATUS_FIELDS, range(9)), source="live_radar")
+        self.s.packet(packet(p.NODE_STATUS, seq=1, **status, profile="fine", points_peak=87), 1)
+        self.assertEqual((self.s.radar.status["profile"], self.s.radar.status["points_peak"]), ("fine", 87))
+        self.s.packet(packet(p.NODE_STATUS, seq=2, **status), 2)   # recorded before 11/2
+        self.assertEqual((self.s.radar.status["profile"], self.s.radar.status["points_peak"]), ("standard", None))
+
     def test_sequence_wraps(self):
         self.s.packet(packet(p.HELLO, seq=0xFFFFFFFF), 1)
         self.s.packet(packet(p.HELLO, seq=0), 2)

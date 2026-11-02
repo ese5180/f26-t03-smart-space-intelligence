@@ -45,4 +45,9 @@ void radar_ctrl_stop(void);
 
 void radar_ctrl_get_stats(struct radar_stats *stats);
 
+/* The most points in one frame since the last call, which starts the count again. */
+uint16_t radar_ctrl_take_points_peak(void);
+
+#define RADAR_PROFILE (IS_ENABLED(CONFIG_S2I_RADAR_FINE) ? S2I_PROFILE_FINE : S2I_PROFILE_STANDARD)
+
 #endif /* RADAR_CTRL_H_ */

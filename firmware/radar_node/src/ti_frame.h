@@ -57,6 +57,7 @@ struct ti_targets {
 	uint8_t n;          /* targets stored in t[] */
 	uint32_t n_total;   /* targets in the frame, may exceed S2I_MAX_TARGETS */
 	uint32_t range_errors; /* targets dropped, ids above 255, values clamped to i16 */
+	uint16_t n_points;  /* points in the frame's point cloud; TI sends at most 100 */
 	struct s2i_target t[S2I_MAX_TARGETS];
 	uint8_t n_motion;   /* summaries in motion[], one per track */
 	struct s2i_motion motion[S2I_MAX_TARGETS]; /* points near each track, the nearest first */

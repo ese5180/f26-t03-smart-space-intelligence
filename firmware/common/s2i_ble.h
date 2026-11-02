@@ -159,9 +159,19 @@ static inline bool s2i_targets_decode(const uint8_t *buf, size_t len, struct s2i
 	return true;
 }
 
-/* ---- status: 38 bytes, sent once per second and readable ---- */
+/* ---- status: 41 bytes, sent once per second and readable ----
+ * Nodes before 11/2 send the first 38. A reader takes any length from S2I_STATUS_MIN_LEN to S2I_STATUS_MAX_LEN and
+ * leaves what it does not know, so a later field cuts no older reader off. Gateways before 0.3.1 take 38 only.
+ */
 
-#define S2I_STATUS_LEN 38
+#define S2I_STATUS_MIN_LEN 38
+#define S2I_STATUS_LEN     41
+#define S2I_STATUS_MAX_LEN 64
+
+enum s2i_radar_profile {
+	S2I_PROFILE_STANDARD = 0, /* range bins about 20 cm, out to 10 m */
+	S2I_PROFILE_FINE = 1,     /* range bins about 10 cm, out to 5 m */
+};
 
 struct s2i_radar_status {
 	uint8_t source;
@@ -174,6 +184,8 @@ struct s2i_radar_status {
 	uint32_t baud;
 	uint32_t range_errors;  /* id > 255, value outside i16, or more than 12 targets */
 	uint32_t resync_bytes;  /* bytes skipped while searching for a frame header */
+	uint8_t profile;        /* enum s2i_radar_profile; standard from older nodes */
+	uint16_t points_peak;   /* most points in one TI frame since the last status; 0 from older nodes */
 };
 
 static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t *buf,
@@ -182,6 +194,8 @@ static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t
 	if (size < S2I_STATUS_LEN) {
 		return 0;
 	}
+	buf[38] = s->profile;
+	sys_put_le16(s->points_peak, &buf[39]);
 	buf[0] = S2I_BLE_FORMAT_VERSION;
 	buf[1] = s->source;
 	sys_put_le32(s->boot_id, &buf[2]);
@@ -198,10 +212,12 @@ static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t
 
 static inline bool s2i_status_decode(const uint8_t *buf, size_t len, struct s2i_radar_status *s)
 {
-	if (len != S2I_STATUS_LEN || buf[0] != S2I_BLE_FORMAT_VERSION ||
+	if (len < S2I_STATUS_MIN_LEN || len > S2I_STATUS_MAX_LEN || buf[0] != S2I_BLE_FORMAT_VERSION ||
 	    buf[1] > S2I_SOURCE_SYNTHETIC) {
 		return false;
 	}
+	s->profile = len > 38 ? buf[38] : S2I_PROFILE_STANDARD;
+	s->points_peak = len > 40 ? sys_get_le16(&buf[39]) : 0;
 	s->source = buf[1];
 	s->boot_id = sys_get_le32(&buf[2]);
 	s->uptime_ms = sys_get_le32(&buf[6]);

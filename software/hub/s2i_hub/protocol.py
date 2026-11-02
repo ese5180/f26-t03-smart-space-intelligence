@@ -7,7 +7,9 @@ MAX_PAYLOAD = 512
 HEADER = struct.Struct("!4sBBIIIH")
 TARGET_HEADER = struct.Struct("<BBHIB")
 TARGET = struct.Struct("<Bhhhhhh")
-STATUS = struct.Struct("<BB9I")
+STATUS = struct.Struct("<BB9I")   # then, from 11/2, profile u8 and points_peak u16, and up to 64 bytes in all
+STATUS_MAX = 64
+PROFILES = {0: "standard", 1: "fine"}   # range bins of about 20 cm out to 10 m, or 10 cm out to 5 m
 BLE_DIAG = struct.Struct("!4BHH8I")
 HEALTH = struct.Struct("!5I")
 GATEWAY_INFO_PAYLOAD = struct.Struct("!5B3x8s")
@@ -186,12 +188,15 @@ def decode(data):
     if kind in (TARGETS, TEST_INPUT):
         result.update(decode_targets(payload))
     elif kind == NODE_STATUS:
-        if len(payload) != STATUS.size:
-            raise ValueError("Invalid 38-byte node status")
-        values = STATUS.unpack(payload)
+        if not STATUS.size <= len(payload) <= STATUS_MAX:
+            raise ValueError("Invalid node status size")
+        values = STATUS.unpack_from(payload)
         if values[0] != 1 or values[1] not in SOURCES:
             raise ValueError("Invalid node status version/source")
         result.update(source=SOURCES[values[1]], **dict(zip(STATUS_FIELDS, values[2:])))
+        # Nodes from 11/2 add these. A longer status keeps what is known: a later field must not cut the Hub off
+        result.update(profile=PROFILES.get(payload[38], "unknown") if len(payload) > 38 else "standard",
+                      points_peak=int.from_bytes(payload[39:41], "little") if len(payload) > 40 else None)
     elif kind == GATEWAY_STATUS:
         if len(payload) != HEALTH.size:
             raise ValueError("Invalid gateway status")

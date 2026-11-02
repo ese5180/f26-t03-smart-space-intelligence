@@ -57,7 +57,7 @@ struct peer {
 	struct bt_gatt_exchange_params exchange;
 	struct bt_gatt_read_params read;
 	struct subscription status_sub, data_sub;
-	uint8_t status_data[S2I_STATUS_LEN];
+	uint8_t status_data[S2I_STATUS_MAX_LEN];
 	size_t status_len;
 	uint16_t data_handle, data_ccc, status_handle, status_ccc;
 };
@@ -142,7 +142,7 @@ static uint8_t read_status(struct bt_conn *conn, uint8_t err, struct bt_gatt_rea
 		return BT_GATT_ITER_CONTINUE;
 	}
 	/* Enqueue status before targets can be subscribed: boot_id precedes seq. */
-	int result = p->status_len == S2I_STATUS_LEN ?
+	int result = p->status_len >= S2I_STATUS_MIN_LEN ?
 		s2i_transport_ble_status(p->status_data, p->status_len) : -EMSGSIZE;
 	conn_event(EV_READ, conn, result);
 	return BT_GATT_ITER_STOP;
