@@ -368,12 +368,20 @@ static int connect_stored(struct net_if *iface)
 		return err;
 	}
 	uint32_t flags = creds.header.flags;
+	enum wifi_security_type security = creds.header.type;
+
+	/* A scan calls a WPA3 network HNP unless it hears H2E, and on 11/2 a router with a 6 GHz band, where
+	 * only H2E is allowed, timed out every HNP join on 2.4 and 5 GHz. AUTO uses H2E when the access point
+	 * offers it and HNP otherwise. */
+	if (security == WIFI_SECURITY_TYPE_SAE_HNP || security == WIFI_SECURITY_TYPE_SAE_H2E) {
+		security = WIFI_SECURITY_TYPE_SAE_AUTO;
+	}
 	struct wifi_connect_req_params params = {
 		.ssid = (const uint8_t *)creds.header.ssid,
 		.ssid_length = creds.header.ssid_len,
 		.psk = (const uint8_t *)creds.password,
 		.psk_length = creds.password_len,
-		.security = creds.header.type,
+		.security = security,
 		.channel = creds.header.channel ? creds.header.channel : WIFI_CHANNEL_ANY,
 		.timeout = creds.header.timeout ? creds.header.timeout :
 			   CONFIG_WIFI_CREDENTIALS_CONNECT_STORED_CONNECTION_TIMEOUT,
