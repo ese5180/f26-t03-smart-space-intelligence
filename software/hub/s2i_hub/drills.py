@@ -4,6 +4,9 @@ Walk: someone visits every area, and each is ticked once the radar has put them 
 Wave: the Hub asks for waves at set times, so the answer is a score and not an impression. Every other try asks for a
 hand raised and held still instead, which must not be heard as a wave: on 11/3 raising a hand was, and nothing measured it.
 Postures: the Hub asks someone to stand, sit and lie down, and measures the height of each.
+Seat: on a chair, the Hub asks for a hand raised, a wave and a reach while sitting, and for standing up and sitting down,
+and scores what it read each time: on 11/3 a sitter raising an arm was read as standing and as walking about, and nobody
+had written down when they had done what.
 Trace: someone walks along the walls and the Hub draws the room from it.
 Places: someone goes to the door, the bed, a chair and the bathroom door, and each becomes an area where the radar put them,
 which is where it will put them later, whatever a tape measure says.
@@ -31,6 +34,23 @@ PLACES = {"door": ("Entry", 1.2, 1.2), "bed": ("Bed", 1.8, 2.2), "seat": ("Chair
 PLACE_HOLD_MS = 3000      # staying this long marks a place
 PLACE_STEADY_M = .4       # within this of where they stopped
 PLACE_MOVED_M = 1.0       # the next place is this far from the last, or they have not gone there yet
+SIT, STAND = "sit", "stand"
+SEAT_STEPS = (            # name, posture asked for, hand up asked for (None: either), a wave asked for
+    ("sit", SIT, False, False),
+    ("sit_hold", SIT, True, False),
+    ("sit_down", SIT, False, False),
+    ("sit_wave", SIT, True, True),
+    ("sit_down", SIT, False, False),
+    ("sit_reach", SIT, None, False),
+    ("sit_back", SIT, False, False),
+    ("stand", STAND, False, False),
+    ("stand_hold", STAND, True, False),
+    ("stand_down", STAND, False, False),
+    ("sit_again", SIT, False, False),
+    ("stand_again", STAND, False, False),
+    ("sit_again", SIT, False, False),
+)
+STEP_MS, SCORED_FROM_MS = 8000, 3000   # each step, and how long into it someone has had to do it
 
 
 def walkable(zones, outline):
@@ -281,6 +301,98 @@ class WaveTrial:
         return {"seen": len(self.scored), "tries": asked, "unasked": len(self.unasked_ms), "holds": len(self._tries("hold")), "held": len(self.held_ms),
                 "away": asked - len(self.someone), "hands": self.hands, "asks_ms": when("wave"), "holds_ms": when("hold"), "seen_ms": self.seen_ms,
                 "unasked_ms": self.unasked_ms, "held_ms": self.held_ms, "wave_ms": WAVE_MS, "stopped": self.stopped}
+
+
+class SeatTrial:
+    """On a chair: a hand raised, a wave and a reach while sitting, standing up and sitting down. Each step is scored from
+    3 s in, on the person nearest the radar: the posture read, a raised hand drawn or not, how far the figure moved off
+    where it was while sitting, and any wave heard."""
+    kind = "seat"
+
+    def __init__(self, t_ms):
+        self.started_ms = t_ms
+        self.tallies = [{"frames": 0, "posture": 0, "hand_frames": 0, "hand": 0, "waves": 0, "moved_m": 0.0, "seen": 0} for _ in SEAT_STEPS]
+        self.where = [None] * len(SEAT_STEPS)
+        self.reached = ("ready", 0)
+        self.stopped = None
+        self.running = True
+
+    def phase(self, t_ms):
+        since = t_ms - self.started_ms - READY_MS
+        if since < 0:
+            return "ready", 0
+        number = since // STEP_MS
+        return SEAT_STEPS[min(number, len(SEAT_STEPS) - 1)][0], number
+
+    def _scored(self, t_ms):
+        """The step whose scored part this time falls in, or None."""
+        since = t_ms - self.started_ms - READY_MS
+        number = since // STEP_MS
+        if since < 0 or number >= len(SEAT_STEPS) or since % STEP_MS < SCORED_FROM_MS:
+            return None
+        return number
+
+    def tick(self, t_ms):
+        self.reached = self.phase(t_ms)
+        if self.reached[1] >= len(SEAT_STEPS):
+            self.reached = SEAT_STEPS[-1][0], len(SEAT_STEPS) - 1
+            self.running = False
+
+    def frame(self, targets, motion, t_ms, hands=()):
+        self.tick(t_ms)
+        number = self._scored(t_ms) if self.running else None
+        if number is None or not targets:
+            return
+        person = min(targets, key=lambda target: math.hypot(target.get("x_mm", 0), target.get("y_mm", 0)))
+        _, posture, hand, _ = SEAT_STEPS[number]
+        tally = self.tallies[number]
+        tally["frames"] += 1
+        tally["posture"] += person.get("posture") == posture
+        if hand is not None:
+            tally["hand_frames"] += 1
+            tally["hand"] += any(h["track"] == person["id"] for h in hands) == hand
+        spot = (person.get("x_mm", 0) / 1000, person.get("y_mm", 0) / 1000)
+        if posture == SIT:
+            self.where[number] = self.where[number] or spot
+            tally["moved_m"] = max(tally["moved_m"], round(math.dist(spot, self.where[number]), 2))
+
+    def wave(self, t_ms):
+        since = t_ms - self.started_ms - READY_MS
+        number = since // STEP_MS
+        if since < 0 or number >= len(SEAT_STEPS):
+            return
+        if SEAT_STEPS[number][3]:
+            self.tallies[number]["seen"] += 1
+        else:
+            self.tallies[number]["waves"] += 1
+
+    def stop(self, t_ms, reason):
+        self.tick(t_ms)
+        self.stopped = reason
+        self.running = False
+
+    def _share(self, right, of):
+        counted = [(t[right], t[of]) for t in self.tallies if t[of]]
+        return round(sum(r for r, _ in counted) / sum(n for _, n in counted), 2) if counted else None
+
+    def result(self):
+        steps = [{"step": name, "at_ms": self.started_ms + READY_MS + number * STEP_MS, "posture": posture, "hand": hand,
+                  "posture_right": round(t["posture"] / t["frames"], 2) if t["frames"] else None,
+                  "hand_right": round(t["hand"] / t["hand_frames"], 2) if t["hand_frames"] else None,
+                  "moved_m": t["moved_m"] if posture == SIT else None, "waves": t["waves"], "seen": t["seen"]}
+                 for number, ((name, posture, hand, _), t) in enumerate(zip(SEAT_STEPS, self.tallies))]
+        done = [step for step, t in zip(steps, self.tallies) if t["frames"]]
+        return {"steps": done, "posture_right": self._share("posture", "frames"), "hand_right": self._share("hand", "hand_frames"),
+                "moved_m": max((step["moved_m"] or 0 for step in done), default=None), "waves": sum(t["waves"] for t in self.tallies),
+                "wave_seen": any(t["seen"] for t in self.tallies), "step_ms": STEP_MS, "scored_from_ms": SCORED_FROM_MS, "stopped": self.stopped}
+
+    def snapshot(self):
+        kind, number = self.reached
+        result = self.result()
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": kind, "try": number + 1, "tries": len(SEAT_STEPS),
+                "posture_right": result["posture_right"], "hand_right": result["hand_right"], "moved_m": result["moved_m"],
+                "waves": result["waves"], "wave_seen": result["wave_seen"],
+                "wrong": [step["step"] for step in result["steps"] if step["posture_right"] is not None and step["posture_right"] < .5]}
 
 
 class PostureTrial:

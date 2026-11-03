@@ -8,7 +8,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import tracing
-from s2i_hub.drills import ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SETTLE_MS, TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, Places, PostureTrial, Trace, Walk, WaveTrial, walkable
+from s2i_hub.drills import (ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SCORED_FROM_MS, SEAT_STEPS, SETTLE_MS, STEP_MS, TIME_UP, TRIES, VISIT_MS,
+                            WALK_LIMIT_MS, WAVE_MS, Places, PostureTrial, SeatTrial, Trace, Walk, WaveTrial, walkable)
 from s2i_hub.hub import Config, Hub
 
 FRAME_MS = 100
@@ -88,6 +89,65 @@ class Postures(unittest.TestCase):
 def ask(number):
     """When try number (from 0) begins, counted from a trial that started at 0."""
     return READY_MS + number * PERIOD_MS
+
+
+class SeatTests(unittest.TestCase):
+    """On a chair: hand up, wave, reach, stand up, sit down, each step scored from SCORED_FROM_MS in."""
+
+    def run_through(self, read=lambda name, posture, hand: (posture, hand), drift=0.0):
+        """Every step done as asked, and read as read() says."""
+        drill = SeatTrial(0)
+        for number, (name, posture, hand, wave) in enumerate(SEAT_STEPS):
+            start = READY_MS + number * STEP_MS
+            for i, t in enumerate(range(start, start + STEP_MS, FRAME_MS)):
+                shown, up = read(name, posture, hand)
+                person = {**at(drift * (i % 2), 1.2), "posture": shown}
+                drill.frame([person], None, t, [{"track": 1}] if up else [])
+            if wave:
+                drill.wave(start + 4000)
+        drill.tick(READY_MS + len(SEAT_STEPS) * STEP_MS)
+        return drill
+
+    def test_it_asks_for_each_step_in_turn(self):
+        drill = SeatTrial(0)
+        self.assertEqual(drill.snapshot()["phase"], "ready")
+        drill.tick(READY_MS)
+        self.assertEqual((drill.snapshot()["phase"], drill.snapshot()["try"]), ("sit", 1))
+        drill.tick(READY_MS + 7 * STEP_MS)
+        self.assertEqual((drill.snapshot()["phase"], drill.snapshot()["try"]), ("stand", 8))
+        drill.tick(READY_MS + len(SEAT_STEPS) * STEP_MS)
+        self.assertFalse(drill.running)
+
+    def test_all_read_right_scores_full_marks(self):
+        result = self.run_through().result()
+        self.assertEqual((result["posture_right"], result["hand_right"], result["waves"], result["wave_seen"]), (1, 1, 0, True))
+        self.assertEqual(len(result["steps"]), len(SEAT_STEPS))
+
+    def test_a_sitter_read_standing_when_raising_a_hand_shows_in_that_step(self):
+        read = lambda name, posture, hand: ("stand" if name == "sit_hold" else posture, hand)
+        drill = self.run_through(read)
+        step = next(step for step in drill.result()["steps"] if step["step"] == "sit_hold")
+        self.assertEqual(step["posture_right"], 0)
+        self.assertEqual(drill.snapshot()["wrong"], ["sit_hold"])
+
+    def test_the_moments_after_each_chime_are_not_scored(self):
+        drill = SeatTrial(0)
+        drill.frame([{**at(0, 1.2), "posture": "stand"}], None, READY_MS + SCORED_FROM_MS - 100)
+        self.assertIsNone(drill.result()["posture_right"])
+        drill.frame([{**at(0, 1.2), "posture": "sit"}], None, READY_MS + SCORED_FROM_MS + 100)
+        self.assertEqual(drill.result()["posture_right"], 1)
+
+    def test_a_reach_is_not_scored_for_the_hand(self):
+        read = lambda name, posture, hand: (posture, True if name == "sit_reach" else hand)
+        self.assertEqual(self.run_through(read).result()["hand_right"], 1)
+
+    def test_a_wave_not_asked_for_is_counted(self):
+        drill = SeatTrial(0)
+        drill.wave(READY_MS + STEP_MS + 4000)   # holding a hand up
+        self.assertEqual((drill.result()["waves"], drill.snapshot()["waves"]), (1, 1))
+
+    def test_how_far_the_figure_moved_while_sitting(self):
+        self.assertEqual(self.run_through(drift=.3).result()["moved_m"], .3)
 
 
 class WalkTests(unittest.TestCase):

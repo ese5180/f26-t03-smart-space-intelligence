@@ -127,6 +127,8 @@ const TIMELINE_TEXT = {
   'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
   'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}${d.held ? `, ${d.held} with a hand held up` : ''}`,
   'drill.posture': () => 'Stood, sat and lay down for the radar',
+  'drill.seat': (d) => (d.posture_right === null ? 'Sat and raised a hand, but nothing was scored'
+    : `Sat and raised a hand: posture right ${Math.round(d.posture_right * 100)}% of the time${d.waves ? `, ${d.waves} wave${d.waves === 1 ? '' : 's'} not made` : ''}`),
   'drill.places': (d) => (d.found.length ? `Marked ${d.found.length === 1 ? 'a place' : `${d.found.length} places`}` : 'No places were marked'),
   'drill.trace': (d) => (d.width ? `Walked the walls: about ${d.width} by ${d.depth} m` : 'Walked the walls, but not a whole lap'),
   'software.done': (d) => d.words,
@@ -434,12 +436,34 @@ function placesWords(drill) {
   return {line: `Marked ${drill.found.map((kind) => PLACE_NAME[kind]).join(', ')}`, note: 'These are where the radar sees you, so they may not match the walls exactly.', tone: 'good'};
 }
 
+const SEAT_ASK = {
+  sit: 'Sit still', sit_hold: 'Raise a hand and hold it, still sitting', sit_down: 'Hand down, keep sitting',
+  sit_wave: 'Wave, still sitting', sit_reach: 'Lean forward and reach for something, still sitting', sit_back: 'Sit back',
+  stand: 'Stand up and stay where you are', stand_hold: 'Raise a hand and hold it', stand_down: 'Hand down, keep standing',
+  sit_again: 'Sit down', stand_again: 'Stand up again',
+};
+
+function seatWords(drill) {
+  const pct = (share) => (share === null || share === undefined ? '-' : `${Math.round(share * 100)}%`);
+  if (drill.running) {
+    if (drill.phase === 'ready') return {line: 'Sit on a chair', note: 'One to two metres from the radar, facing it. It will chime at each step.', tone: 'wait'};
+    return {line: SEAT_ASK[drill.phase] ?? drill.phase, note: `Step ${drill.try} of ${drill.tries}. Do it at the chime, then keep still.`, tone: 'wait'};
+  }
+  if (drill.posture_right === null) return {line: 'Stopped', note: 'Nothing was tried.', tone: 'wait'};
+  const wrong = drill.wrong.length ? ` Read wrong most of the time in: ${[...new Set(drill.wrong.map((step) => SEAT_ASK[step]))].join('; ')}.` : '';
+  const waves = drill.waves ? ` It heard ${drill.waves} wave${drill.waves === 1 ? '' : 's'} you did not make.` : ' It heard no wave you did not make.';
+  const moved = drill.moved_m !== null ? ` Sitting, the figure moved up to ${drill.moved_m} m.` : '';
+  const good = drill.posture_right >= .9 && (drill.hand_right ?? 1) >= .8 && !drill.waves;
+  return {line: `Posture right ${pct(drill.posture_right)}, raised hand right ${pct(drill.hand_right)}`, note: `${moved}${waves}${wrong}`, tone: good ? 'good' : 'warn'};
+}
+
 function drillWords(drill) {
   if (drill.stopped === 'lost') return {line: 'The radar went quiet', note: 'Check it is working, then try again.', tone: 'bad'};
   if (drill.kind === 'trace') return traceWords(drill);
   if (drill.kind === 'places') return placesWords(drill);
   if (drill.stopped === 'time') return {...walkWords(drill), line: 'Out of time'};
   if (drill.kind === 'posture') return postureWords(drill);
+  if (drill.kind === 'seat') return seatWords(drill);
   return drill.kind === 'walk' ? walkWords(drill) : waveWords(drill);
 }
 
@@ -478,7 +502,7 @@ function drillActions(drill) {
 function renderDrill(drill) {
   stage.setLongTrail(drill?.kind === 'walk' || drill?.kind === 'trace');
   // A wave trial chimes at every step, a hand going up or down included, so that nobody has to watch the screen
-  const act = drill?.running && (drill.kind === 'wave' ? drill.phase !== 'ready' : drill.kind === 'posture');
+  const act = drill?.running && (drill.kind === 'wave' || drill.kind === 'seat' ? drill.phase !== 'ready' : drill.kind === 'posture');
   $('headline').dataset.go = String(Boolean(drill?.running && (drill.phase === 'wave' || (drill.kind === 'wave' && drill.phase === 'hold'))));
   const cue = drill?.running ? `${drill.phase}${drill.try}` : '';
   if (cue !== heardCue && act) chime();
@@ -1218,6 +1242,7 @@ $('check-run').addEventListener('click', runChecks);
 $('drill-walk').addEventListener('click', () => startDrill('walk'));
 $('drill-wave').addEventListener('click', () => startDrill('wave'));
 $('drill-posture').addEventListener('click', () => startDrill('posture'));
+$('drill-seat').addEventListener('click', () => startDrill('seat'));
 $('drill-trace').addEventListener('click', () => startDrill('trace'));
 $('drill-places').addEventListener('click', () => startDrill('places'));
 $('room-trace').addEventListener('click', () => startDrill('trace'));
