@@ -488,7 +488,8 @@ class GatewayState:
             detector.grid, detector.rate = self.postures.grid, self.rate
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
-            if detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"]):
+            seated = self.postures.of(motion["track"]) == "sit"
+            if detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"], seated):
                 zone = self.zones.holding(motion["track"])
                 notes.append(("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],
                                                "kind": zone and zone["kind"]}))

@@ -86,6 +86,16 @@ on, so close up there it takes 1.2 s. On the old profile two asked waves of 11/2
 stopped, so it stays at 1 s on its grid. Replayed over every trial and labelled waving, asked waves heard stayed at 28
 of 31 and hands held up heard went from 2 of 12 to none.
 
+Sitting, a wave was seldom heard. In three seat trials on 11/3, on a chair 1.7 to 1.9 m away, the waving hand read 1.35
+to 1.68 m off the floor, never the 1.7 m a raised hand needs before turns count, and 1 wave in 3 was heard. For
+someone read sitting, from 1.1 m out, the hand counts as up from 1.5 m: over the highest a seated head reads, and over
+the radar's own height, which on the finer grid is where whatever is near it lands, frame after frame at a desk. There
+their fast points must also go each way at least 0.3 times as often as the other, as sitting back after reaching forward
+turned too, 39 one way and 3 the other. Replayed, all three seat trials' waves were heard and nothing else in them, and
+over every trial and labelled waving asked waves heard stayed at 32 of 35, hands held up at none of 16, waves at other
+times went from 46 to 48, both within a spell of arm movement already heard as waving, and in hours with nobody waving
+from 9 to 8.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -123,6 +133,10 @@ RAISED_POINTS = 3        # fewer points than this close up is the height grid ju
 RAISED_SPREAD_M = .1     # a moving hand does not stay at one height. Something that does is held still or is not a hand
 RADAR_M = 1.46           # how high the radar is, where the caller does not say
 HAND_UP_M = 1.7          # a raised hand is this far off the floor. Above the track is not enough: a sitter's track reads low
+SEATED_HAND_M = 1.5      # someone sitting raises it this far, over the highest a seated head reads (SEATED_HEAD_M) and
+SEATED_OVER_RADAR_M = .02   # over the radar's own height, where everything near it lands on the finer grid...
+SEATED_FROM_M = 1.1      # ...from this far out: nearer, at a desk, the head and shoulders read there...
+SEATED_BALANCE = .3      # ...and waving it, their fast points go one way at least this share as often as the other
 BIG_POINTS = 8           # turns count as a wave with this many fast points...
 BIG_EACH_WAY = 2         # ...at least this many of them each way...
 BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames...
@@ -183,6 +197,7 @@ class WaveDetector:
         self.arm = deque()       # t_ms of frames with arm points moving
         self.t_ms = 0
         self.radar_m = RADAR_M
+        self.seated = False
 
     def _clear(self):
         self.bursts = []
@@ -279,6 +294,8 @@ class WaveDetector:
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
         if toward + away < self._n(BIG_POINTS) or min(toward, away) < self._n(BIG_EACH_WAY):
             return False
+        if self.seated and range_m >= SEATED_FROM_M and min(toward, away) < SEATED_BALANCE * max(toward, away):
+            return False
         return (not self.has_height or range_m >= self.far_m
                 or (len(self.hand_up) >= self._n(BIG_HAND_FRAMES) and self._up_while_fast(SUPPORT_MS) >= BIG_UP_FAST))
 
@@ -321,12 +338,13 @@ class WaveDetector:
         self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
         self.runs = [run for run in self.runs if t_ms - run.end_ms <= FLIP_WINDOW_MS]
 
-    def frame(self, motion, track_speed, t_ms, track_z_m=0, where=(0, 0), radar_m=RADAR_M):
+    def frame(self, motion, track_speed, t_ms, track_z_m=0, where=(0, 0), radar_m=RADAR_M, seated=False):
         """motion comes from the radar node, or None without a track, track_z_m is the track's height from the radar,
-        where is its position from the radar and radar_m how high the radar is. Returns True on the frame a wave is
-        recognised."""
+        where is its position from the radar, radar_m how high the radar is and seated whether they are read sitting.
+        Returns True on the frame a wave is recognised."""
         self.t_ms = t_ms
         self.radar_m = radar_m
+        self.seated = seated
         if motion is None:
             self.reset()
             return False
@@ -342,6 +360,8 @@ class WaveDetector:
         far = math.hypot(*where) >= self.far_m
         real = motion["near"] >= (1 if far else RAISED_POINTS) and motion["top_m"] <= CEILING_M
         up = real and motion["top_m"] + radar_m >= HAND_UP_M
+        seated_up = (real and seated and math.hypot(*where) >= SEATED_FROM_M
+                     and motion["top_m"] >= max(SEATED_HAND_M - radar_m, SEATED_OVER_RADAR_M))
         high = real and lift >= OVERHEAD_M and (up or far)
         self.has_height = self.has_height or bool(motion["near"] and (motion["top_m"] or track_z_m))
         fast = motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S
@@ -358,7 +378,7 @@ class WaveDetector:
                 self.arm.append(t_ms)
             if high:
                 self.overhead.append(t_ms)
-            if up:
+            if up or seated_up:
                 self.hand_up.append((t_ms, motion["top_m"]))
             if fast:
                 self.fast.append((t_ms, motion["toward"], motion["away"], motion["mean_m_s"]))

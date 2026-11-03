@@ -400,6 +400,54 @@ class ArmTests(unittest.TestCase):
         self.assertFalse(any(detector.frame(frame, 0, i * FRAME_MS, -.4, (0, 2.3)) for i, frame in enumerate(frames)))
 
 
+class SeatedTests(unittest.TestCase):
+    """11/3, three seat trials on a chair 1.7 to 1.9 m away (32 height steps): waving sitting, the hand read 1.35 to
+    1.68 m off the floor, never the 1.7 m a raised hand needs, and 1 wave in 3 was heard. Sitting back after reaching
+    forward turned too, its fast points 39 one way and 3 the other."""
+    RADAR = 1.46
+
+    def play(self, strokes, seated, hand_m=1.57, away=1.75):
+        """strokes is a pattern of frames: + away from the radar, - toward it, both with the hand at hand_m, . still with the
+        hand down, h still with it up."""
+        detector = WaveDetector()
+        detector.grid = 16
+        heard = []
+        for i, symbol in enumerate(strokes):
+            sign = {"+": 1, "-": -1, ".": 0, "h": 0}[symbol]
+            top = hand_m if symbol != "." else 1.15
+            frame = {"track": 1, "near": 9, "toward": 3 * (sign < 0), "away": 3 * (sign > 0), "mean_m_s": .6 * sign,
+                     "height_m": -.6, "top_m": top - self.RADAR, "raised": 0, "raised_moving": 0}
+            if detector.frame(frame, .2, i * FRAME_MS, -.6, (0, away), self.RADAR, seated):
+                heard.append(i)
+        return heard
+
+    WAVE = "....++..--..++..--..++..--......"
+
+    def test_a_sitter_waving_is_heard(self):
+        self.assertNotEqual(self.play(self.WAVE, seated=True), [])
+
+    def test_the_same_from_someone_standing_is_not(self):
+        """Standing, a hand that high is the head and shoulders."""
+        self.assertEqual(self.play(self.WAVE, seated=False), [])
+
+    def test_sitting_back_after_reaching_forward_is_not(self):
+        self.assertEqual(self.play("..+++++.-.+++++.-.++++++......", seated=True), [])
+
+    def test_a_hand_held_up_sitting_is_not(self):
+        self.assertEqual(self.play("." * 4 + "++" + "h" * 40, seated=True, hand_m=1.6), [])
+
+    def test_a_hand_no_higher_than_a_seated_head_is_not(self):
+        """At a desk a sitter's hands turn at the keyboard, and a seated head reads up to 1.28 m."""
+        self.assertEqual(self.play(self.WAVE, seated=True, hand_m=1.3), [])
+
+    def test_nor_one_at_the_radars_own_height(self):
+        """On the finer grid whatever is near the radar's height reads at it: 1.46 m, in frame after frame at a desk."""
+        self.assertEqual(self.play(self.WAVE, seated=True, hand_m=1.46), [])
+
+    def test_at_a_desk_it_is_left_as_it_was(self):
+        self.assertEqual(self.play(self.WAVE, seated=True, away=.9), [])
+
+
 class TurnTests(unittest.TestCase):
     """A hand going to and fro. Two turns within two seconds, at a modest speed, is a wave at any distance."""
 
