@@ -24,7 +24,8 @@ const SAMPLE_RADAR = {x: 0, y: 0, heading: 0, range: 6.2, fov: 140, height: 1.46
 const WAVE_MS = 2600;
 const DOWN_EASE_S = .35;
 const BED_TOP_M = .45;
-const SEATED_SHRINK = .28;  // the figure has no knees to bend, so sitting shows as being shorter
+const HIP_Y = .55;          // a seated figure bends at the hip and the knee, its thigh level and its shin down to the floor
+const THIGH = .27;
 const WALK_SWING = 1.1;
 const FAINT = .65;             // how much of a figure a hollow track loses
 const FAINT_EASE_S = .8;
@@ -57,7 +58,6 @@ const RIGHT = -1;              // a figure looks along +z, so its right hand is 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const toward = new THREE.Vector3();
-const inFigure = new THREE.Vector3();
 const aim = new THREE.Quaternion();
 const sway = new THREE.Quaternion();
 const rest = new THREE.Quaternion();
@@ -99,20 +99,32 @@ function makeFigure(scene, index) {
   const hair = new THREE.MeshStandardMaterial({color: HAIR, roughness: .6, transparent: true, envMapIntensity: .3});
   const group = new THREE.Group();
   group.scale.setScalar(FIGURE_SCALE);
-  const part = (geometry, material) => {
+  // The body hangs from the hip, and the coat below it is a thigh and a shin, so that a seated figure bends
+  const hips = new THREE.Group();
+  hips.position.y = HIP_Y;
+  const thigh = new THREE.Group();
+  const shin = new THREE.Group();
+  shin.position.y = -THIGH;
+  group.add(hips);
+  hips.add(thigh);
+  thigh.add(shin);
+  const part = (geometry, material, parent = hips) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = true;
-    group.add(mesh);
+    parent.add(mesh);
     return mesh;
   };
-  const turned = (profile, material) => part(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 32), material);
-  turned([[.001, 0], [.25, 0], [.28, .04], [.27, .11], [.2, .52], [.18, .84], [.21, 1.08], [.2, 1.18], [.13, 1.26], [.001, 1.27]], coat);
-  turned([[.001, 1.25], [.1, 1.25], [.09, 1.31], [.001, 1.32]], wood);
+  const turned = (profile, material, parent) => part(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 32), material, parent);
+  // One turned coat from the floor to the neck, cut at the hip (0.55) and the knee (0.28): radius 0.198 and 0.241 there
+  turned([[.001, 0], [.198, 0], [.18, .29], [.21, .53], [.2, .63], [.13, .71], [.001, .72]], coat);
+  turned([[.001, -THIGH], [.241, -THIGH], [.198, 0], [.001, 0]], coat, thigh);
+  turned([[.001, -.28], [.25, -.28], [.28, -.24], [.27, -.17], [.241, 0], [.001, 0]], coat, shin);
+  turned([[.001, .7], [.1, .7], [.09, .76], [.001, .77]], wood);
   const arms = [-1, 1].map((side) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * .235, 1.13, 0);
+    shoulder.position.set(side * .235, 1.13 - HIP_Y, 0);
     shoulder.rotation.z = side * .1;
-    group.add(shoulder);
+    hips.add(shoulder);
     const limb = (geometry, material, y) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.y = y;
@@ -124,13 +136,13 @@ function makeFigure(scene, index) {
     return {shoulder, side, lift: 0, reach: new THREE.Vector3(side * .5, .87, 0)};
   });
   const head = part(new THREE.SphereGeometry(.22, 28, 20), wood);
-  head.position.y = 1.5;
+  head.position.y = 1.5 - HIP_Y;
   const cap = part(new THREE.SphereGeometry(.23, 28, 14, 0, 2 * Math.PI, 0, 1.45), hair);
-  cap.position.y = 1.51;
+  cap.position.y = 1.51 - HIP_Y;
   cap.rotation.x = -.42;
   for (const side of [-1, 1]) {
     const eye = part(new THREE.SphereGeometry(.021, 10, 8), hair);
-    eye.position.set(side * .08, 1.49, .205);
+    eye.position.set(side * .08, 1.49 - HIP_Y, .205);
   }
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({map: glowTexture, color: INK.glow, transparent: true,
     opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
@@ -144,7 +156,7 @@ function makeFigure(scene, index) {
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = FLOOR_Y + .004;
   scene.add(ring);
-  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, inBed: 0, seated: 0, posture: null, practiceDown: false, care: false,
+  return {group, hips, thigh, shin, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, inBed: 0, seated: 0, posture: null, practiceDown: false, care: false,
     handSide: RIGHT, faint: 0};
 }
 
@@ -535,7 +547,9 @@ export class RoomStage {
       figure.down += ((figure.practiceDown || figure.posture === 'floor' || figure.posture === 'lie' ? 1 : 0) - figure.down) * (1 - Math.exp(-dt / DOWN_EASE_S));
       figure.inBed += ((figure.posture === 'lie' ? 1 : 0) - figure.inBed) * (1 - Math.exp(-dt / DOWN_EASE_S));
       figure.seated += ((figure.posture === 'sit' ? 1 : 0) - figure.seated) * (1 - Math.exp(-dt / DOWN_EASE_S));
-      figure.group.scale.y = FIGURE_SCALE * (1 - figure.seated * SEATED_SHRINK);
+      figure.hips.position.y = HIP_Y - figure.seated * THIGH;
+      figure.thigh.rotation.x = -figure.seated * Math.PI / 2;
+      figure.shin.rotation.x = figure.seated * Math.PI / 2;
       figure.group.visible = view.opacity > .01;
       figure.group.position.set(view.x, Math.abs(swing) * view.amp * .1 + figure.down * .3 + figure.inBed * BED_TOP_M, -view.y);
       figure.group.rotation.set(-figure.down * Math.PI / 2, view.yaw, swing * view.amp * .22 * (1 - figure.down), 'YXZ');
@@ -603,9 +617,7 @@ export class RoomStage {
       if (up) arm.reach.lerp(toward, step(REACH_EASE_S)).normalize();
       rest.setFromEuler(restAngles.set(arm.side * walking * WALK_SWING, 0, arm.side * (.1 + figure.down * .3)));
       if (arm.lift > .001) {
-        // A seated figure is squashed upright, so the same reach is longer in its own frame
-        inFigure.copy(arm.reach).setY(arm.reach.y / (1 - figure.seated * SEATED_SHRINK)).normalize();
-        aim.setFromUnitVectors(DOWN, inFigure);
+        aim.setFromUnitVectors(DOWN, arm.reach);
         if (up && waving && !reducedMotion) aim.premultiply(sway.setFromAxisAngle(FORWARD, Math.sin(now / 130) * .4));
         rest.slerp(aim, arm.lift);
       }
