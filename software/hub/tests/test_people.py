@@ -342,6 +342,14 @@ class Split(unittest.TestCase):
         """The arm's track stayed put after the hand came down and they walked to their desk 0.9 m from it."""
         self.assertEqual(self.run_for(high(1, -250, 850, 1.0), high(2, -330, 1740, 2.0)), [1])
 
+    def test_a_track_born_on_the_arm_goes_at_once(self):
+        """In the seat trial at 17:38 a second person showed for 0.9 s when a hand went up."""
+        people = People()
+        for i in range(20):
+            ids(people, high(1, 0, 1900, 1.0), t_ms=i * PERIOD_MS)
+        seen = [ids(people, high(1, 0, 1900, 1.0), high(2, -300, 1850, 1.9), t_ms=(20 + i) * PERIOD_MS) for i in range(5)]
+        self.assertEqual(seen, [[1]] * 5)
+
     def test_two_people_side_by_side_both_show_whatever_their_heights(self):
         self.assertEqual(self.run_for(high(1, 0, 1900, 1.25), high(2, -400, 1900, .8)), [1, 2])
 

@@ -68,6 +68,7 @@ SPLIT_UP_M = 1.6      # a track centred this far off the floor is an arm or a he
 SPLIT_LOWER_M = .4    # ...when another track this much lower is within SPLIT_APART_MM: one person in two tracks
 SPLIT_APART_MM = 1000
 SPLIT_MS = 1000       # a track's height is the median of this long
+SPLIT_YOUNG_MS = 3000  # a track this new, beside an older one, goes at once
 
 
 def spot(target):
@@ -297,7 +298,11 @@ class People:
         them away in a third of the frames that showed all three: for 9 of 28 minutes a track 1.96 m up, 0.45 m from
         someone 1.03 m up. That the radar was at 1.46 m then too, and that nobody's middle sits 1.96 m up, says it was an
         arm or a head as well, which fits the class saying three people were not always all found; but nobody wrote down
-        who was where."""
+        who was where.
+
+        Counting frames let a new track on the arm show for a moment first: in a seat trial on 11/3 at 17:38 a hand going
+        up showed a second person for 0.9 s. A track that begins beside an older one, and is the higher, goes at once.
+        Replayed, that trial's frames showing two went from 0.8% to none."""
         floor_mm = self.radar_m * 1000
         height = {target["id"]: median(z for _, z in self.tracks[target["id"]].heights) + floor_mm for target in shown}
         hidden, split = set(), {}
@@ -307,7 +312,8 @@ class People:
                 if (math.dist(spot(a), spot(b)) <= SPLIT_APART_MM and height[high] >= SPLIT_UP_M * 1000
                         and height[high] - height[low] >= SPLIT_LOWER_M * 1000):
                     split[high, low] = self.split.get((high, low), 0) + 1
-                    if split[high, low] >= frames_at(TWIN_FRAMES, self.rate):
+                    young = t_ms - self.tracks[high].first_ms <= SPLIT_YOUNG_MS and self.tracks[high].first_ms > self.tracks[low].first_ms
+                    if split[high, low] >= frames_at(TWIN_FRAMES, self.rate) or young:
                         hidden.add(high)
         self.split = split
         return [target for target in shown if target["id"] not in hidden]

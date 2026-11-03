@@ -89,6 +89,15 @@ class PostureTests(unittest.TestCase):
         self.hold(-720)
         self.assertEqual(self.s.frame["targets"][0]["posture"], "lie")
 
+    def test_a_seat_area_says_whether_someone_is_in_it(self):
+        self.assertIsNone(self.s._in_seat(1))   # none marked
+        self.s.zones.set_zones([{"id": "sofa", "name": "Sofa", "kind": "seat", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
+        self.hold(self.SEATED)
+        self.assertIs(self.s._in_seat(1), True)
+        self.s.zones.set_zones([{"id": "chair", "name": "Chair", "kind": "seat", "x0": 5, "y0": 5, "x1": 6, "y1": 6}])
+        self.hold(self.SEATED, start_ms=4000)
+        self.assertIs(self.s._in_seat(1), False)
+
     def test_without_elevation_the_old_long_wait_still_protects_them(self):
         notes = self.hold(0, seconds=1000, step_ms=1000)
         self.assertIsNone(self.s.frame["targets"][0]["posture"])

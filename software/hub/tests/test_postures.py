@@ -241,6 +241,41 @@ class StillBody(unittest.TestCase):
         self.assertEqual(postures.of(1), SIT)
 
 
+class SeatArea(unittest.TestCase):
+    """Someone who walks into a seat area and stops is sitting unless their body reads well over the line: a sitter
+    taller than the one the line was set by reads near it. With seat areas marked, someone outside them sits only
+    further under it, so someone shorter standing still is not sat down."""
+
+    def walk_then_stop(self, body, seat, y=1.6):
+        postures = Postures()
+        postures.grid = 16
+        for i in range(30):   # 2 m in 3 s, then still
+            motion = {"track": 1, "near": 6, "toward": 2, "away": 0, "mean_m_s": .6, "height_m": -.4, "top_m": 1.3 - RADAR_M,
+                      "raised": 0, "raised_moving": 0}
+            postures.frame([target(1.0, 0, y + 2 - i / 15)], RADAR_M, i * FRAME_MS, motion, body=lambda track: body,
+                           in_seat=lambda track: seat)
+        for i in range(30, 100):
+            motion = {"track": 1, "near": 6, "toward": 1, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": 1.3 - RADAR_M,
+                      "raised": 0, "raised_moving": 0}
+            postures.frame([target(1.0, 0, y)], RADAR_M, i * FRAME_MS, motion, body=lambda track: body,
+                           in_seat=lambda track: seat)
+        return postures.of(1)
+
+    def test_stopping_in_a_seat_area_is_sitting(self):
+        self.assertEqual(self.walk_then_stop(1.0, True), SIT)
+
+    def test_without_one_the_same_reads_standing(self):
+        self.assertEqual(self.walk_then_stop(1.0, None), STAND)
+
+    def test_well_over_the_line_in_a_seat_area_is_standing(self):
+        self.assertEqual(self.walk_then_stop(1.12, True), STAND)
+
+    def test_outside_seat_areas_sitting_takes_further_under(self):
+        self.assertEqual(self.walk_then_stop(.92, False), STAND)
+        self.assertEqual(self.walk_then_stop(.92, None), SIT)
+        self.assertEqual(self.walk_then_stop(.84, False), SIT)
+
+
 class BodiesTests(unittest.TestCase):
     def test_the_median_of_the_still_points(self):
         bodies = Bodies()

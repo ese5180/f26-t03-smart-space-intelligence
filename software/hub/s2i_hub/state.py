@@ -407,6 +407,13 @@ class GatewayState:
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] == "bed"
 
+    def _in_seat(self, track):
+        """In a seat area, or None when none is marked."""
+        if not any(zone["kind"] == "seat" for zone in self.zones.zones):
+            return None
+        zone = self.zones.holding(track)
+        return zone is not None and zone["kind"] == "seat"
+
     def _by_a_door(self, x, y):
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
@@ -422,7 +429,7 @@ class GatewayState:
         self.people.radar_m = self.radar_pose["height"]
         people = self.people.among(inside, now_ms, motions)
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed, lambda track: track in self.hands.up,
-                                    lambda track: self.bodies.height(track, self.radar_pose["height"]))
+                                    lambda track: self.bodies.height(track, self.radar_pose["height"]), self._in_seat)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms)} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
