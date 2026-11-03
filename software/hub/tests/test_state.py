@@ -195,7 +195,9 @@ class StateTests(unittest.TestCase):
         still = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.3, "top_m": -.1}
         heard = []
         for i in range(30):
-            waver = {"track": 2, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.3, "top_m": .6 if i % 2 else .45}
+            stroke = (0, 1, 0, -1)[i % 4]
+            waver = {"track": 2, "near": 4, "toward": int(stroke < 0), "away": int(stroke > 0), "mean_m_s": .4 * stroke, "height_m": -.3,
+                     "top_m": .6 if i % 2 else .45}
             back = {"id": 2, "x_mm": 1200, "y_mm": 1500, "z_mm": -300}
             frame = ({"targets": [back], "motion": {**waver, "top_m": -.1}} if i < 10 else
                      {"targets": [{"id": 1, "x_mm": 0, "y_mm": 700, "z_mm": -300}, back], "motion": still, "motions": [still, waver]})

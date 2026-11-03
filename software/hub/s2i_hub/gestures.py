@@ -44,6 +44,15 @@ six times in 40 minutes, every time from raised frames alone, and a wave is what
 count only out to there. Every wave a drill has asked for was within 2.4 m, and further out the arm the node counts and
 the turns still work.
 
+Close up, a hand up was still taken for a hand waving. On the morning of 11/3 someone holding a hand out 1.1 to 1.3 m away
+was heard waving six times in 40 s, and then 13 times in 17 minutes sitting at a desk 0.65 m away beside a point that
+never moved. In the two seconds before each the node saw fast points in one frame at most, and never in a frame with the
+hand up. In the asked waves this way heard, four or five of the frames with the hand up had fast points too, and two to
+five in a spell of waving at 1.9 m on 11/1. So close up the hand must be seen moving fast in two of the frames it is up
+in, the size asked for on 11/1. Any two fast frames would not do: walking up to the radar after holding a hand up made two.
+It costs a wave made flat to the radar right in front of it: in a spell of waving at 0.85 m on 11/1 hardly a point moved
+along the beam, and those six are no longer heard.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -72,7 +81,8 @@ FAR_M = 2.0              # beyond this the turns are too sparse to count, so rai
 SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
-NEAR_BURST = (7, 2000)   # close up, raised points as thick as this are a hand beside the head
+NEAR_BURST = (7, 2000)   # close up, raised points as thick as this are a hand beside the head...
+NEAR_MOVING = 2          # ...waving, with fast points in this many of the frames it is up in. Without, it is held up
 RAISED_POINTS = 3        # fewer points than this close up is the height grid jumping, not an arm
 RAISED_SPREAD_M = .1     # a moving hand does not stay at one height. Something that does is held still or is not a hand
 RADAR_M = 1.46           # how high the radar is, where the caller does not say
@@ -165,8 +175,10 @@ class WaveDetector:
 
     @property
     def building(self):
-        """How far a wave has got, for the page to show. One raised frame alone says nothing: they come by themselves."""
-        return min(BURSTS, max(self.strong, self.flips + 1 if self.flips else 0, self._overhead_within(BUILDING_MS) - 1))
+        """How far a wave has got, for the page to show. One raised frame alone says nothing: they come by themselves.
+        Nor do raised frames with nothing seen moving fast: that is a hand held up."""
+        raised = self._overhead_within(BUILDING_MS) - 1 if self.fast else 0
+        return min(BURSTS, max(self.strong, self.flips + 1 if self.flips else 0, raised))
 
     def _one_way(self):
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
@@ -179,8 +191,11 @@ class WaveDetector:
         return self.fast and not self._one_way() and drift < DRIFT_M
 
     def _hand_moving(self):
+        """Up at more than one height, and moving fast while it is up: not held up, and not someone moving off after."""
         heights = [height for t_ms, height in self.hand_up if self.t_ms - t_ms <= NEAR_BURST[1]]
-        return bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and not self._one_way()
+        fast = {row[0] for row in self.fast}
+        moving = sum(self.t_ms - t_ms <= NEAR_BURST[1] and t_ms in fast for t_ms, _ in self.hand_up)
+        return bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and moving >= NEAR_MOVING and not self._one_way()
 
     def _big_enough(self, range_m):
         """Turning is not enough: a sitter's hands do it at a keyboard. A wave moves a lot of the arm, both ways, up high."""
