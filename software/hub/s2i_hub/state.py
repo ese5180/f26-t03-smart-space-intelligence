@@ -334,7 +334,8 @@ class GatewayState:
         if len(building["seen"]) == building["parts"]:
             cloud = [placed_point(point, self.radar_pose) for point in building["points"]]
             people = self.frame["targets"] if self._frame_is_fresh(now_ms) else []
-            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms)}
+            radar = (self.radar_pose["x"] * 1000, self.radar_pose["y"] * 1000)
+            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar)}
             self.cloud_parts = None
 
     def _rebooted(self, p, now_ms):

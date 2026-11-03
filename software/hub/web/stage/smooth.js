@@ -15,6 +15,7 @@ export const DISPLAY = {
   beta: 1.5,          // ... raised by this per m/s of speed (less lag when walking)
   glideS: 0.08,       // render-time easing toward the filtered position between 10 Hz measurements
   radar: [0, 0],      // where the radar stands in the room (m): a new figure faces it until it walks
+  handAheadM: 0.05,   // a raised hand this much nearer the radar than the body, or further, says which way someone faces
 };
 
 // One-Euro filter (Casiez, Roussel, Vogel, CHI 2012) on a 2-D point: the cutoff grows with speed.
@@ -47,7 +48,7 @@ class TrackView {
   constructor(id, o) {
     Object.assign(this, {
       id, o, hits: 0, firstT: null, lastT: null, filt: new OneEuro2(o.minCutoff, o.beta),
-      fx: 0, fy: 0, vx: 0, vy: 0, speed: 0, walking: false,
+      fx: 0, fy: 0, vx: 0, vy: 0, speed: 0, walking: false, backward: false,
       x: null, y: null, yaw: 0, targetYaw: 0, amp: 0, phase: 0,
       state: undefined, pending: undefined, pendingSince: 0, labelT: -1e9, confirmedT: null,
     });
@@ -58,10 +59,13 @@ class TrackView {
     const a = 0.35;  // the TI velocity is already filtered; a light extra smoothing keeps heading calm
     Object.assign(this, { fx, fy, vx: this.vx + a * (k.vx - this.vx), vy: this.vy + a * (k.vy - this.vy) });
     this.speed = Math.hypot(this.vx, this.vy);
-    if (this.walking ? this.speed < this.o.walkOff : this.speed > this.o.walkOn) this.walking = !this.walking;
+    if (this.walking ? this.speed < this.o.walkOff : this.speed > this.o.walkOn) {
+      this.walking = !this.walking;
+      this.backward = false;   // every walk is taken to go forwards until a raised hand says otherwise
+    }
     // scene heading convention (scene.js): yaw = atan2(vx, -vy); a new figure faces the radar until it walks
     if (this.firstT === null) this.targetYaw = Math.atan2(this.o.radar[0] - k.x, k.y - this.o.radar[1]);
-    if (this.walking) this.targetYaw = Math.atan2(this.vx, -this.vy);
+    if (this.walking) this.targetYaw = wrap(Math.atan2(this.vx, -this.vy) + (this.backward ? Math.PI : 0));
     this.hits += 1;
     if (this.firstT === null) this.firstT = t;
     this.lastT = t;
@@ -75,9 +79,20 @@ class TrackView {
     }
   }
 
-  // someone standing with a hand up is taken to face the radar, as people do when they wave at it; returns the way it faces
-  faceRadar() {
-    if (!this.walking && this.firstT !== null) this.targetYaw = Math.atan2(this.o.radar[0] - this.fx, this.fy - this.o.radar[1]);
+  // A raised hand is in front of the body (hands.py): `nearer` (m) nearer the radar than the body, its owner faces the
+  // radar's side; further, the other. Standing, they face the radar or straight away from it. Walking along the beam it
+  // tells forwards from backwards; across the beam the range says nothing about it. Returns the way the figure faces.
+  faceHand(nearer) {
+    if (this.firstT === null || !(Math.abs(nearer) >= this.o.handAheadM)) return this.targetYaw;
+    const toRadar = Math.atan2(this.o.radar[0] - this.fx, this.fy - this.o.radar[1]);
+    if (!this.walking) {
+      this.targetYaw = nearer > 0 ? toRadar : wrap(toRadar + Math.PI);
+      return this.targetYaw;
+    }
+    const along = Math.atan2(this.vx, -this.vy);
+    const radial = Math.cos(wrap(along - toRadar));   // 1 going straight at the radar, -1 straight away, 0 across
+    if (Math.abs(radial) >= 0.5) this.backward = (radial > 0) !== (nearer > 0);
+    this.targetYaw = wrap(along + (this.backward ? Math.PI : 0));
     return this.targetYaw;
   }
 
@@ -129,9 +144,9 @@ export class DisplayTracks {
     this.o.radar = [x, y];
   }
 
-  // a figure standing still turns to the radar; returns the way it will face
-  faceRadar(id) {
-    return this.tracks.get(id)?.faceRadar();
+  // a figure turns to the side its raised hand is on; returns the way it will face
+  faceHand(id, nearer) {
+    return this.tracks.get(id)?.faceHand(nearer);
   }
 
   // one radar frame: targets [{id, x, y, vx, vy}] measured at t (s); states: Map id -> any comparable value

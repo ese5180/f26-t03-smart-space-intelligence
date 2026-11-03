@@ -10,57 +10,78 @@ evening of 11/2, 45% of the frames with raised points and no wave going on had o
 asked to wave.
 
 On the six asked waves of 11/2 at 19:14, 1.6 to 1.8 m away, a raised point came in 12 to 28% of frames while waving and
-0 to 8% in the five still seconds after. One frame is not enough, so a hand is up with two raised frames within 1.5 s,
+0 to 8% in the five still seconds after. One frame is not enough, so a hand goes up with two raised frames within 1.5 s,
 and stays up 0.8 s past that. It was up for 80% of the waving (60 to 100%), and for 4.4% of the time someone was in view
 in 0.6 h that evening with no wave heard within a minute. That time was not labelled: reaching up or touching the head
 can be a hand that really was up, and someone 186 cm tall standing close puts their head near the line.
 
+A hand held up and still is all but gone: on 11/3 it came and went, the user said, and was hardly ever up. Nothing tells
+it from a hand put down, since both leave no raised point, so all there is to choose is how long a hand seen up stays
+up. Once it is up one raised frame keeps it there, and someone standing still keeps it 3 s past the last. Replayed,
+the page showed the hand for 85% of 35 s of waving at 2 m that morning against 65% before, and for 71% of the asked
+waves of 11/2 against 64%. The cost is in the seconds after those waves, the hand down: it stayed up for 39% of them
+against 24%, and at a desk for 5% of the time against 3%.
+
 Which side the hand is on is weaker. Across the beam the raised points sat 0.06 to 0.3 m off the middle of the track on
 average, to the radar's left in one try and its right in five, but most of a try's frames on one side in only four,
 with no camera to say which hand was used. So where the hand is goes out as measured, and the page keeps an arm until
-the hand is clearly on the other side."""
+the hand is clearly on the other side.
+
+How far the hand is from the radar against the body says more, because range is measured far better than angle. A
+waving hand is in front of the body. Waving at the radar 2 m away on 11/3, the hand was more than 5 cm nearer it than the
+body in all of 35 seconds, 0.26 m in the middle, and in the asked waves of 11/2, 1.6 to 1.8 m away, in 30 of 31
+seconds, 0.18 m; never was it as far behind. So each hand goes out with how much nearer the radar it is
+than the body, and the page turns the figure to the side it is on: someone walking backwards does not face the way
+they go."""
 from collections import deque
 import math
-from statistics import fmean
+from statistics import fmean, median
 
 NEAR_M = .8              # the node's: points this close to a track are that person's
 ABOVE_M = .7             # and this far above their mean height is an arm, not the head or the chest
 CEILING_M = .95          # higher than this above the radar is a reflection
 MOVING_MM_S = 100        # the node's raised_moving: slower than this up there is the head or a reflection more often
-FRAMES, WINDOW_MS = 2, 1500   # a hand is up with this many raised frames this recent...
-HOLD_MS = 800            # ...and stays up this long after
+FRAMES, WINDOW_MS = 2, 1500   # a hand goes up with this many raised frames this recent, and one then keeps it up...
+HOLD_MS = 800            # ...until this long after the last...
+STILL_HOLD_MS = 3000     # ...or this long, with the person standing still, which a hand held up mostly is
+STILL_MM_S = 300         # the walking speed at which the page's figure starts to walk
 
 
 class Hands:
     def __init__(self):
-        self.raised = {}     # track id: deque of (t_ms, x, y, z, points) for each frame with raised points, in mm
-        self.up = {}         # track id: (t_ms, x, y, z) when its hand was last up, and where
+        self.raised = {}     # track id: deque of (t_ms, x, y, z, points, nearer) for each frame with raised points, in mm
+        self.up = {}         # track id: (t_ms, x, y, z, nearer) when its hand was last seen up, and where
 
-    def frame(self, targets, points, now_ms):
-        """Raised hands, as {"track", "x_mm", "y_mm", "z_mm"} in the coordinates the tracks and points share."""
+    def frame(self, targets, points, now_ms, radar=(0, 0)):
+        """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
+        the radar's place share. nearer_mm is how much nearer the radar the hand is than the rest of the body."""
         hands = []
         for target in targets:
             track = target["id"]
             recent = self.raised.setdefault(track, deque())
-            spot = self._raised(target, points)
+            spot = self._raised(target, points, radar)
             if spot:
                 recent.append((now_ms, *spot))
             while recent and now_ms - recent[0][0] > WINDOW_MS:
                 recent.popleft()
-            if len(recent) >= FRAMES:
-                weight = sum(entry[4] for entry in recent)
-                self.up[track] = (now_ms, *(sum(entry[i] * entry[4] for entry in recent) / weight for i in (1, 2, 3)))
             seen = self.up.get(track)
-            if seen and now_ms - seen[0] <= HOLD_MS:
-                hands.append({"track": track, "x_mm": round(seen[1]), "y_mm": round(seen[2]), "z_mm": round(seen[3])})
+            hold = STILL_HOLD_MS if math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) < STILL_MM_S else HOLD_MS
+            if spot and (len(recent) >= FRAMES or seen and now_ms - seen[0] <= hold):
+                weight = sum(entry[4] for entry in recent)
+                seen = self.up[track] = (now_ms, *(sum(entry[i] * entry[4] for entry in recent) / weight for i in (1, 2, 3)),
+                                         fmean(entry[5] for entry in recent))
+            if seen and now_ms - seen[0] <= hold:
+                hands.append({"track": track, "x_mm": round(seen[1]), "y_mm": round(seen[2]), "z_mm": round(seen[3]),
+                              "nearer_mm": round(seen[4])})
         tracks = {target["id"] for target in targets}
         self.raised = {track: recent for track, recent in self.raised.items() if track in tracks}
         self.up = {track: seen for track, seen in self.up.items() if track in tracks}
         return hands
 
     @staticmethod
-    def _raised(target, points):
-        """The mean of this frame's raised points round one track, and how many, or None."""
+    def _raised(target, points, radar=(0, 0)):
+        """The mean of this frame's raised points round one track, how many, and how much nearer the radar they are than
+        the rest of that person's points, or None. There is always a rest: the mean is lower than any raised point."""
         x0, y0 = target.get("x_mm", 0), target.get("y_mm", 0)
         near = [point for point in points if math.hypot(point[0] - x0, point[1] - y0) < NEAR_M * 1000]
         if not near:
@@ -69,4 +90,6 @@ class Hands:
         up = [point for point in near if level <= point[2] <= CEILING_M * 1000 and abs(point[3]) >= MOVING_MM_S]
         if not up:
             return None
-        return (*(fmean(point[i] for point in up) for i in range(3)), len(up))
+        body = [point for point in near if point[2] < level]
+        away = lambda point: math.hypot(point[0] - radar[0], point[1] - radar[1])
+        return (*(fmean(point[i] for point in up) for i in range(3)), len(up), median(map(away, body)) - fmean(map(away, up)))

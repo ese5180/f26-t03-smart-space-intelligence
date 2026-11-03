@@ -26,6 +26,11 @@ const DOWN_EASE_S = .35;
 const BED_TOP_M = .45;
 const HIP_Y = .55;          // a seated figure bends at the hip and the knee, its thigh level and its shin down to the floor
 const THIGH = .27;
+const FOOT = [.08, .075, .17];  // a shoe's half width, height and half length...
+const FOOT_X = .1;
+const FOOT_Z = .22;             // ...set forward enough to show under the hem, so that the way a figure faces shows at its feet
+const STRIDE = .2;              // how far a foot steps out per unit of walking swing (0.6 at a full pace)...
+const FOOT_LIFT = .12;          // ...and is lifted on the way
 const WALK_SWING = 1.1;
 const FAINT = .65;             // how much of a figure a hollow track loses
 const FAINT_EASE_S = .8;
@@ -119,6 +124,13 @@ function makeFigure(scene, index) {
   turned([[.001, 0], [.198, 0], [.18, .29], [.21, .53], [.2, .63], [.13, .71], [.001, .72]], coat);
   turned([[.001, -THIGH], [.241, -THIGH], [.198, 0], [.001, 0]], coat, thigh);
   turned([[.001, -.28], [.25, -.28], [.28, -.24], [.27, -.17], [.241, 0], [.001, 0]], coat, shin);
+  // Two shoes, domes flat on the floor, poking out in front of the hem
+  const feet = [-1, 1].map((side) => {
+    const foot = part(new THREE.SphereGeometry(1, 20, 10, 0, 2 * Math.PI, 0, Math.PI / 2), hair, shin);
+    foot.scale.set(...FOOT);
+    foot.position.set(side * FOOT_X, -.28, FOOT_Z);
+    return {foot, side};
+  });
   turned([[.001, .7], [.1, .7], [.09, .76], [.001, .77]], wood);
   const arms = [-1, 1].map((side) => {
     const shoulder = new THREE.Group();
@@ -156,7 +168,7 @@ function makeFigure(scene, index) {
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = FLOOR_Y + .004;
   scene.add(ring);
-  return {group, hips, thigh, shin, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, inBed: 0, seated: 0, posture: null, practiceDown: false, care: false,
+  return {group, hips, thigh, shin, feet, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, inBed: 0, seated: 0, posture: null, practiceDown: false, care: false,
     handSide: RIGHT, faint: 0};
 }
 
@@ -306,7 +318,8 @@ export class RoomStage {
     this.clouds.push({points: cloud.points, at});
     if (this.clouds.length > CLOUD_FRAMES) this.clouds.shift();
     const height = this.radar.height ?? SAMPLE_RADAR.height;
-    this.hands = new Map((cloud.hands ?? []).map((hand) => [hand.track, {x: hand.x_mm / 1000, y: hand.y_mm / 1000, z: height + hand.z_mm / 1000, at}]));
+    this.hands = new Map((cloud.hands ?? []).map((hand) => [hand.track, {x: hand.x_mm / 1000, y: hand.y_mm / 1000, z: height + hand.z_mm / 1000,
+      nearer: hand.nearer_mm == null ? null : hand.nearer_mm / 1000, at}]));
   }
 
   updateCloud(now) {
@@ -561,6 +574,11 @@ export class RoomStage {
       figure.hips.position.y = HIP_Y - figure.seated * THIGH;
       figure.thigh.rotation.x = -figure.seated * Math.PI / 2;
       figure.shin.rotation.x = figure.seated * Math.PI / 2;
+      // Each foot steps out as the arm on its side swings back, and comes forward off the floor
+      for (const {foot, side} of figure.feet) {
+        foot.position.z = FOOT_Z + side * swing * view.amp * STRIDE;
+        foot.position.y = -.28 + Math.max(0, side * Math.cos(view.phase)) * view.amp * FOOT_LIFT;
+      }
       figure.group.visible = view.opacity > .01;
       figure.group.position.set(view.x, Math.abs(swing) * view.amp * .1 + figure.down * .3 + figure.inBed * BED_TOP_M, -view.y);
       figure.group.rotation.set(-figure.down * Math.PI / 2, view.yaw, swing * view.amp * .22 * (1 - figure.down), 'YXZ');
@@ -603,7 +621,8 @@ export class RoomStage {
     const seen = hand && now - hand.at <= HAND_STALE_MS && figure.down < .5;
     const waving = now < figure.waveUntil;
     if (seen) {
-      const facing = (figure.seated < .5 ? this.display.faceRadar(view.id) : null) ?? view.facing;   // nobody turns their chair to wave
+      // The hand is in front of the body, so the figure turns to the side it is on; nobody turns their chair to wave
+      const facing = (figure.seated < .5 ? this.display.faceHand(view.id, hand.nearer) : null) ?? view.facing;
       // The hand in the figure's own frame: across it (+x its left) and ahead of it (+z). Which hand it is goes by the
       // way the figure is turning to, so that it does not swap arms on the way round.
       const dx = hand.x - view.x, dz = -(hand.y - view.y);

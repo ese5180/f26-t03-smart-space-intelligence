@@ -178,7 +178,7 @@ class StateTests(unittest.TestCase):
         self.points(13, 12, 0, 1, body + [[-200, 2000, 550, -200, 50]])
         self.assertEqual(self.s.cloud["hands"], [])
         self.points(14, 13, 0, 1, body + [[-200, 2000, 650, 200, 50]])
-        self.assertEqual(self.s.cloud["hands"], [{"track": 1, "x_mm": -200, "y_mm": 2000, "z_mm": 600}])
+        self.assertEqual(self.s.cloud["hands"], [{"track": 1, "x_mm": -200, "y_mm": 2000, "z_mm": 600, "nearer_mm": -4}])
 
     def test_no_points_are_kept_while_watching_is_paused(self):
         self.s.settings = {**self.s.settings, "privacy": {**self.s.settings["privacy"], "paused": True}}

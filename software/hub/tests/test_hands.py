@@ -3,9 +3,10 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.hands import HOLD_MS, WINDOW_MS, Hands
+from s2i_hub.hands import HOLD_MS, STILL_HOLD_MS, Hands
 
 PERSON = {"id": 3, "x_mm": 0, "y_mm": 2000, "z_mm": -300}
+WALKING = {**PERSON, "vy_mm_s": 800}
 # A standing body as the radar sees it from 1.46 m up: points from the legs to the chest round the track
 BODY = [[50, 2000, -900, 0, 40], [-60, 2100, -500, 50, 40], [0, 1950, -300, -50, 40], [80, 2050, -200, 0, 40]]
 
@@ -27,7 +28,21 @@ class HandTests(unittest.TestCase):
     def test_two_frames_with_a_hand_up_show_where_it_is(self):
         shown = self.frames([BODY + [hand()], BODY, BODY + [hand(x=-200, z=650)]])
         self.assertEqual(shown[0], [])
-        self.assertEqual(shown[2], [{"track": 3, "x_mm": -250, "y_mm": 2000, "z_mm": 600}])
+        self.assertEqual([{key: h[key] for key in ("track", "x_mm", "y_mm", "z_mm")} for h in shown[2]],
+                         [{"track": 3, "x_mm": -250, "y_mm": 2000, "z_mm": 600}])
+
+    def test_a_hand_in_front_is_nearer_the_radar_than_the_body(self):
+        """11/3: waving at the radar 2 m off, the hand was 0.26 m nearer it than the body in the middle."""
+        ahead = self.frames([BODY + [hand(x=0, y=1800)]] * 3)[-1][0]["nearer_mm"]
+        self.assertGreater(ahead, 150)
+        behind = Hands()
+        shown = [behind.frame([PERSON], BODY + [hand(x=0, y=2250)], i * 100) for i in range(3)]
+        self.assertLess(shown[-1][0]["nearer_mm"], -150)
+
+    def test_it_is_measured_from_where_the_radar_is(self):
+        """Seen from the other side of the room, the same hand is behind the body."""
+        shown = [self.hands.frame([PERSON], BODY + [hand(x=0, y=1800)], i * 100, radar=(0, 4000)) for i in range(3)]
+        self.assertLess(shown[-1][0]["nearer_mm"], -150)
 
     def test_one_frame_alone_shows_nothing(self):
         shown = self.frames([BODY + [hand()]] + [BODY] * 20)
@@ -50,10 +65,24 @@ class HandTests(unittest.TestCase):
         self.assertEqual([s for s in shown if s], [])
 
     def test_the_hand_comes_down_a_while_after_the_points_stop(self):
-        shown = self.frames([BODY + [hand()]] * 3 + [BODY] * 40)
+        shown = self.frames([BODY + [hand()]] * 3 + [BODY] * 60)
         last_up = max(i for i, s in enumerate(shown) if s)
-        # the last raised frame is the third; the window lets go of the second, then the hand holds
-        self.assertEqual(last_up * 100, 100 + WINDOW_MS + HOLD_MS)
+        self.assertEqual(last_up * 100, 200 + STILL_HOLD_MS)
+
+    def test_sooner_for_someone_on_the_move(self):
+        shown = self.frames([BODY + [hand()]] * 3 + [BODY] * 60, targets=(WALKING,))
+        last_up = max(i for i, s in enumerate(shown) if s)
+        self.assertEqual(last_up * 100, 200 + HOLD_MS)
+
+    def test_a_hand_held_up_stays_up_on_a_point_now_and_then(self):
+        """11/3: a hand held still showed a raised point every second or two, and came and went."""
+        sparse = ([BODY + [hand()]] + [BODY] * 19) * 6
+        shown = self.frames([BODY + [hand()]] * 2 + sparse)
+        self.assertTrue(all(shown[1:]))
+
+    def test_but_a_point_now_and_then_puts_no_hand_up(self):
+        shown = self.frames(([BODY + [hand()]] + [BODY] * 19) * 6)
+        self.assertEqual([s for s in shown if s], [])
 
     def test_a_track_that_goes_is_forgotten(self):
         self.frames([BODY + [hand()]] * 3)

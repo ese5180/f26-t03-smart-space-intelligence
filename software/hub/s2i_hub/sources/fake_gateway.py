@@ -139,7 +139,7 @@ class FakeGateway:
     def _points(self, target):
         """A body's worth of points round the person, in parts as a node from 11/2 sends them. Most come from the trunk,
         and only the legs and arms move fast. A waving hand puts a point or two over the head, to the person's right as
-        they face the radar."""
+        they face the radar and a little in front, nearer it, as hands.py found real ones."""
         points = []
         for _ in range(random.randint(8, 18) if target else 0):
             z = round(random.triangular(-1300, 150, -300))
@@ -149,9 +149,11 @@ class FakeGateway:
         if target and self.person.hand and random.random() < .6:
             away = math.hypot(target["x_mm"], target["y_mm"]) or 1
             right = (-target["y_mm"] / away, target["x_mm"] / away)   # facing the radar, which stands at 0, 0
+            ahead = (-target["x_mm"] / away, -target["y_mm"] / away)
             for _ in range(random.randint(1, 2)):
-                out = random.randint(220, 380)
-                points.append([round(target["x_mm"] + right[0] * out) + random.randint(-80, 80), round(target["y_mm"] + right[1] * out) + random.randint(-80, 80),
+                out, front = random.randint(220, 380), random.randint(100, 300)
+                points.append([round(target["x_mm"] + right[0] * out + ahead[0] * front) + random.randint(-80, 80),
+                               round(target["y_mm"] + right[1] * out + ahead[1] * front) + random.randint(-80, 80),
                                random.randint(350, 600), round(self.person.hand * random.randint(250, 400) / 50) * 50, random.randint(50, 90)])
         self.points_peak = max(self.points_peak, len(points))
         parts = [points[at:at + p.PART_POINTS] for at in range(0, len(points), p.PART_POINTS)] or [[]]
