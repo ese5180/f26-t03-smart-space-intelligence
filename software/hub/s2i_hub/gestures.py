@@ -73,6 +73,11 @@ of frames at a desk. Replayed over every recording with a trial or labelled wavi
 other use, asked waves heard stayed at 20 of 23, hands held up heard went from 4 of 4 to none, waves nobody asked for from
 79 to 37, and every spell of labelled waving still had one heard, though 3 of the 8 heard in them are gone.
 
+The next trial heard all four waves and none of the hands held up, but lowering one was heard as a wave by the arm rule:
+it turns once, like raising, and the head standing there after counted as arm points moving. So the arm rule's fast
+frames must turn twice within 2.5 s. Replayed as above with that trial too, asked waves heard stayed at 24 of 27, hands
+held up heard went from 1 of 8 to none, and waves nobody asked for from 40 to 35.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -117,6 +122,7 @@ ARM_FROM_M = 1.5         # from this far out an arm counts on its own: points we
 ARM = (6, 3000)          # this many frames with the arm moving within this long...
 ARM_EACH_HALF = 2        # ...this many of them in each half of that time...
 ARM_FAST_MS = 1000       # ...something near it moving fast this recently: a held hand's points still creep...
+ARM_TURNS = 2            # ...the fast frames turning this often within SUPPORT_MS...
 ARM_DRIFT_M = .6         # ...and a body that has not gone further than this
 MOVING_FOR_MS = 1000     # close up, fast frames must have gone on this long...
 MOVING_GAP_MS = 700      # ...with no gap longer than this...
@@ -265,14 +271,17 @@ class WaveDetector:
     def _arm_waving(self):
         """An arm up and moving, frame after frame, by someone staying where they are. Held up, it is up and still.
         Moving in both halves of the time, too: raising it moves it in one. And moving fast lately: held up, its points
-        still creep at 0.1 to 0.3 m/s, which counts as moving here."""
+        still creep at 0.1 to 0.3 m/s, which counts as moving here. And going to and fro: raising a hand and lowering it
+        turn once each, toward the radar and away as the hand passes its height."""
         frames, ms = ARM
         drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
         recent = [t_ms for t_ms in self.arm if self.t_ms - t_ms <= ms]
         older = sum(self.t_ms - t_ms > ms / 2 for t_ms in recent)
         halves = min(older, len(recent) - older) >= self._n(ARM_EACH_HALF)
         lately = any(self.t_ms - row[0] <= ARM_FAST_MS for row in self.fast)
-        return len(recent) >= self._n(frames) and halves and lately and drift < ARM_DRIFT_M
+        signs = [row[3] > 0 for row in self.fast]
+        turning = sum(a != b for a, b in zip(signs, signs[1:])) >= ARM_TURNS
+        return len(recent) >= self._n(frames) and halves and lately and turning and drift < ARM_DRIFT_M
 
     def _waving(self, range_m):
         if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)):

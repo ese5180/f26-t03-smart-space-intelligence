@@ -34,6 +34,19 @@ three in 3%. So at that rate it takes three, as many for the time as two at 10. 
 was still drawn for 95% of the asked waves and 97% of the hands held up in the same trial, and at 10 frames a second
 nothing changes. Shortening the 1.5 s too took the desk to 8% but lost the arm held up at 11:38 on the old profile.
 
+In the wave trial that afternoon, standing 1.9 m off, the hand was drawn through nearly all of every 5 s with the hand
+down. Raised points still came then, in 5% to 10% of frames: mostly the head at 1.6 to 1.75 m, which clears the mean by
+0.7 m once the denser cloud takes in the legs, and each kept the hand up for 3 s more. A hand held up had them in a third
+of its frames, most at zero speed, and waving in a quarter. So once up, a hand now stays up while 8% of the last 3 s
+of frames had them, and goes 0.8 s after the last once they are fewer; a point every second or two no longer keeps it.
+Whether someone is walking no longer matters: the track's speed read over 0.3 m/s while standing still in that trial,
+which brought held hands down after 0.8 s. Replayed against how it was, in the 1.5 s before each next step of the two
+trials of 11/3 the hand was drawn 78% and 73% of the time against 94% and 85%, at the desk 4% and 6% against 6% and 12%,
+for hands held up 91% and 92% against 91% and 98%; on 11/2 in the seconds after the asked waves 21% against 46%, and
+at 2 m on the morning of 11/3 for 78% of the waving against 88%. Leaving out raised points on the body's middle line,
+the head's, or holding a still person's hand for less than 3 s did no better. What is left is mostly the 2 to 3 s
+after a hand comes down, which the radar cannot tell from a hand held still.
+
 Which side the hand is on is weaker. Across the beam the raised points sat 0.06 to 0.3 m off the middle of the track on
 average, to the radar's left in one try and its right in five, but most of a try's frames on one side in only four,
 with no camera to say which hand was used. So where the hand is goes out as measured, and the page keeps an arm until
@@ -58,8 +71,7 @@ MOVING_MM_S = 100        # the node's raised_moving: slower than this up there i
 FRAMES, WINDOW_MS = 2.4, 1500   # a hand goes up with this many raised frames this recent at 10 a second, 2 then and 3 at 12.5,
                                 # and one then keeps it up...
 HOLD_MS = 800            # ...until this long after the last...
-STILL_HOLD_MS = 3000     # ...or this long, with the person standing still, which a hand held up mostly is
-STILL_MM_S = 300         # the walking speed at which the page's figure starts to walk
+SHARE, SHARE_MS = .08, 3000   # ...or while this share of the frames this recent had them, moving or still
 STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed too, until this long after it last moved
 
 
@@ -70,6 +82,7 @@ class Hands:
         self.raised = {}     # track id: deque of (t_ms, x, y, z, points, nearer) for each frame with raised points, in mm
         self.up = {}         # track id: (t_ms, x, y, z, nearer) when its hand was last seen up, and where
         self.moved = {}      # track id: t_ms of the last frame its raised hand was seen moving
+        self.hits = {}       # track id: deque of (t_ms, whether the frame had raised points) over SHARE_MS
 
     def frame(self, targets, points, now_ms, radar=(0, 0)):
         """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
@@ -78,28 +91,36 @@ class Hands:
         for target in targets:
             track = target["id"]
             recent = self.raised.setdefault(track, deque())
+            hits = self.hits.setdefault(track, deque())
             seen = self.up.get(track)
-            hold = STILL_HOLD_MS if math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) < STILL_MM_S else HOLD_MS
             spot = self._raised(target, points, radar)
+            still = None if spot else self._raised(target, points, radar, still=True)
             if spot:
                 self.moved[track] = now_ms
-            elif seen and now_ms - seen[0] <= hold and now_ms - self.moved.get(track, now_ms) <= STILL_KEEP_MS:
-                spot = self._raised(target, points, radar, still=True)
+            elif seen and now_ms - self.moved.get(track, now_ms) <= STILL_KEEP_MS:
+                spot = still
+            hits.append((now_ms, bool(spot or still and now_ms - self.moved.get(track, now_ms) <= STILL_KEEP_MS)))
+            while now_ms - hits[0][0] > SHARE_MS:
+                hits.popleft()
             if spot:
                 recent.append((now_ms, *spot))
             while recent and now_ms - recent[0][0] > WINDOW_MS:
                 recent.popleft()
-            if spot and (len(recent) >= frames_at(FRAMES, self.rate) or seen and now_ms - seen[0] <= hold):
+            if seen and now_ms - seen[0] > HOLD_MS and sum(hit for _, hit in hits) < SHARE * len(hits):
+                del self.up[track]
+                seen = None
+            if spot and (seen or self.moved.get(track) == now_ms and len(recent) >= frames_at(FRAMES, self.rate)):
                 weight = sum(entry[4] for entry in recent)
                 seen = self.up[track] = (now_ms, *(sum(entry[i] * entry[4] for entry in recent) / weight for i in (1, 2, 3)),
                                          fmean(entry[5] for entry in recent))
-            if seen and now_ms - seen[0] <= hold:
+            if seen:
                 hands.append({"track": track, "x_mm": round(seen[1]), "y_mm": round(seen[2]), "z_mm": round(seen[3]),
                               "nearer_mm": round(seen[4])})
         tracks = {target["id"] for target in targets}
         self.raised = {track: recent for track, recent in self.raised.items() if track in tracks}
         self.up = {track: seen for track, seen in self.up.items() if track in tracks}
         self.moved = {track: t_ms for track, t_ms in self.moved.items() if track in tracks}
+        self.hits = {track: frames for track, frames in self.hits.items() if track in tracks}
         return hands
 
     @staticmethod

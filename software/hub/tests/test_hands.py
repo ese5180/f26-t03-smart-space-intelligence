@@ -3,10 +3,9 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.hands import HOLD_MS, STILL_HOLD_MS, STILL_KEEP_MS, Hands
+from s2i_hub.hands import HOLD_MS, SHARE_MS, STILL_KEEP_MS, Hands
 
 PERSON = {"id": 3, "x_mm": 0, "y_mm": 2000, "z_mm": -300}
-WALKING = {**PERSON, "vy_mm_s": 800}
 # A standing body as the radar sees it from 1.46 m up: points from the legs to the chest round the track
 BODY = [[50, 2000, -900, 0, 40], [-60, 2100, -500, 50, 40], [0, 1950, -300, -50, 40], [80, 2050, -200, 0, 40]]
 
@@ -76,18 +75,22 @@ class HandTests(unittest.TestCase):
     def test_the_hand_comes_down_a_while_after_the_points_stop(self):
         shown = self.frames([BODY + [hand()]] * 3 + [BODY] * 60)
         last_up = max(i for i, s in enumerate(shown) if s)
-        self.assertEqual(last_up * 100, 200 + STILL_HOLD_MS)
-
-    def test_sooner_for_someone_on_the_move(self):
-        shown = self.frames([BODY + [hand()]] * 3 + [BODY] * 60, targets=(WALKING,))
-        last_up = max(i for i, s in enumerate(shown) if s)
-        self.assertEqual(last_up * 100, 200 + HOLD_MS)
+        self.assertGreater(last_up * 100, 200 + HOLD_MS)
+        self.assertLessEqual(last_up * 100, 200 + SHARE_MS)
 
     def test_a_hand_held_up_stays_up_on_a_point_now_and_then(self):
-        """11/3: a hand held still showed a raised point every second or two, and came and went."""
-        sparse = ([BODY + [hand()]] + [BODY] * 19) * 6
+        """11/3: a hand held still showed a raised point now and then, and came and went."""
+        sparse = ([BODY + [hand()]] + [BODY] * 7) * 8
         shown = self.frames([BODY + [hand()]] * 2 + sparse)
         self.assertTrue(all(shown[1:]))
+
+    def test_but_a_point_every_two_seconds_does_not_keep_it_up(self):
+        """11/3 on the max profile, standing 1.9 m off with the hand down between the steps of the wave trial: raised
+        points, mostly the head, came in 5% to 10% of frames, and each one kept a hand drawn for 3 s more."""
+        sparse = ([BODY + [hand()]] + [BODY] * 19) * 6
+        shown = self.frames([BODY + [hand()]] * 3 + sparse)
+        last_up = max(i for i, s in enumerate(shown) if s)
+        self.assertLess(last_up * 100, 200 + SHARE_MS + 2000)
 
     def test_once_up_a_hand_is_kept_up_by_points_at_zero_speed(self):
         """The radar's minor-motion pass reports a hand held still at zero speed."""
@@ -97,7 +100,8 @@ class HandTests(unittest.TestCase):
     def test_but_not_for_ever(self):
         shown = self.frames([BODY + [hand()]] * 2 + [BODY + [hand(speed=0)]] * 150)
         last_up = max(i for i, s in enumerate(shown) if s)
-        self.assertEqual(last_up * 100, 100 + STILL_KEEP_MS + STILL_HOLD_MS)
+        self.assertGreater(last_up * 100, 100 + STILL_KEEP_MS)
+        self.assertLessEqual(last_up * 100, 100 + STILL_KEEP_MS + SHARE_MS)
 
     def test_but_a_point_now_and_then_puts_no_hand_up(self):
         shown = self.frames(([BODY + [hand()]] + [BODY] * 19) * 6)

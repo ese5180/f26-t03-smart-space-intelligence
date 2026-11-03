@@ -272,14 +272,19 @@ class FarAwayTests(unittest.TestCase):
         self.assertEqual(self.go([.6] * 8, drift=.2), [])
 
 
-def arm(detector, raised, start_ms=0, where=(0, 2.3), speed=0, moving=None, fast_every=4):
+ARM_AT = (0, 1.7)   # far enough out for the arm rule, near enough that raised frames alone (FAR_M) say nothing
+
+
+def arm(detector, raised, start_ms=0, where=ARM_AT, speed=0, moving=None, fast_every=4):
     """raised is the arm points the node counted in each frame, the way a node from 11/2 does, and moving how many of
-    them moved; all of them unless said. Every fast_every frames a point near the person moves fast, as one did within
-    a second of every arm wave in the 11/2 trials."""
+    them moved; all of them unless said. Every fast_every frames a point near the person moves fast, away and toward in
+    turn, as within a second of every arm wave in the 11/2 trials."""
     fired = []
     for i, count in enumerate(raised):
         fast = bool(fast_every) and i % fast_every == 0
-        frame = {"track": 1, "near": 4, "toward": 0, "away": int(fast), "mean_m_s": .4 * fast, "height_m": -.4, "top_m": .3 if count else -.2,
+        sign = -1 if fast and (i // fast_every) % 2 else 1
+        frame = {"track": 1, "near": 4, "toward": int(fast and sign < 0), "away": int(fast and sign > 0), "mean_m_s": .4 * sign * fast,
+                 "height_m": -.4, "top_m": .3 if count else -.2,
                  "raised": count, "raised_moving": count if moving is None else moving[i]}
         if detector.frame(frame, speed, start_ms + i * FRAME_MS, -.4, where):
             fired.append(start_ms + i * FRAME_MS)
@@ -316,13 +321,29 @@ class ArmTests(unittest.TestCase):
             for i in range(45):
                 count = int(i % 3 == 0 and i // 3 < frames)
                 fast = i % 4 == 0
-                frame = {"track": 1, "near": 4, "toward": 0, "away": int(fast), "mean_m_s": .4 * fast, "height_m": -.4,
+                sign = -1 if (i // 4) % 2 else 1
+                frame = {"track": 1, "near": 4, "toward": int(fast and sign < 0), "away": int(fast and sign > 0), "mean_m_s": .4 * sign * fast, "height_m": -.4,
                          "top_m": .3 if count else -.2, "raised": count, "raised_moving": count}
-                if detector.frame(frame, 0, i * 66, -.4, (0, 2.3)):
+                if detector.frame(frame, 0, i * 66, -.4, ARM_AT):
                     fired.append(i)
             return fired
         self.assertEqual(at_15(8), [])
         self.assertTrue(at_15(9))
+
+    def test_lowering_a_hand_held_up_is_not(self):
+        """11/3 14:57:16-17, 1.8 m off at 12.5 frames a second: lowering a hand that had been held up went toward the radar
+        and then away, once each, and the head standing there after counted as arm points moving."""
+        detector = WaveDetector()
+        detector.rate = 1.25
+        moving = {0, 4, 13, 17, 21, 22, 27, 28, 31}
+        fired = []
+        for i in range(40):
+            sign = -1 if 20 <= i < 24 else 1 if 24 <= i < 27 else 0
+            frame = {"track": 1, "near": 8, "toward": 2 * (sign < 0), "away": 2 * (sign > 0), "mean_m_s": .4 * sign, "height_m": -.4,
+                     "top_m": .5 if i in moving else 0, "raised": int(i in moving), "raised_moving": int(i in moving)}
+            if detector.frame(frame, 0, i * 80, -.4, (0, 1.84)):
+                fired.append(i)
+        self.assertEqual(fired, [])
 
     def test_an_arm_moving_only_while_it_was_raised_is_not(self):
         """11/3 14:19:35-37, 1.9 m off at 12.5 frames a second: raising the hand moved it fast for 0.6 s, and held up its
@@ -348,7 +369,7 @@ class ArmTests(unittest.TestCase):
         self.assertTrue(arm(detector, [1, 0] * 10))
         head = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .2, "raised": 0, "raised_moving": 0}
         for i in range(30):
-            detector.frame(head, 0, 2000 + i * FRAME_MS, -.4, (0, 2.3))
+            detector.frame(head, 0, 2000 + i * FRAME_MS, -.4, ARM_AT)
         self.assertTrue(arm(detector, [1, 0] * 10, start_ms=5000))
 
     def test_older_nodes_count_no_arm_and_nothing_changes(self):
