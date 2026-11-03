@@ -603,7 +603,7 @@ export class RoomStage {
     const seen = hand && now - hand.at <= HAND_STALE_MS && figure.down < .5;
     const waving = now < figure.waveUntil;
     if (seen) {
-      const facing = this.display.faceRadar(view.id) ?? view.facing;
+      const facing = (figure.seated < .5 ? this.display.faceRadar(view.id) : null) ?? view.facing;   // nobody turns their chair to wave
       // The hand in the figure's own frame: across it (+x its left) and ahead of it (+z). Which hand it is goes by the
       // way the figure is turning to, so that it does not swap arms on the way round.
       const dx = hand.x - view.x, dz = -(hand.y - view.y);
