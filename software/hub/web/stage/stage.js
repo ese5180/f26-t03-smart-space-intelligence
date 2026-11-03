@@ -261,7 +261,7 @@ export class RoomStage {
   buildField() {
     for (const child of this.field.children) child.geometry.dispose();
     this.field.clear();
-    const view = radarView(this.outline, this.radar);
+    const view = radarView(this.outline, {...this.radar, range: this.seen});
     const geometry = new THREE.ShapeGeometry(new THREE.Shape(view.map(([x, y]) => new THREE.Vector2(x, y))));
     geometry.rotateX(-Math.PI / 2);
     const fan = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color: this.fieldOpacity > .1 ? INK.field : INK.cream, transparent: true, opacity: this.fieldOpacity ?? .1, depthWrite: false, toneMapped: false,
@@ -342,6 +342,17 @@ export class RoomStage {
     this.deviceLabel.position.set(this.radar.x, .22, -this.radar.y - .12);
     this.buildField();
     this.setView(this.view ?? 'model', REFIT_MS);
+  }
+
+  // How far the radar really sees with the profile it runs, if less than the room says; null for the room's own range.
+  setReach(reach) {
+    if (reach === this.reach) return;
+    this.reach = reach;
+    this.buildField();
+  }
+
+  get seen() {
+    return Math.min(this.radar.range, this.reach ?? Infinity);
   }
 
   // The radar alone moved or turned; the walls are unchanged.
@@ -652,7 +663,7 @@ export class RoomStage {
   updatePulses(now) {
     for (const {mesh, offset} of this.pulses) {
       const phase = reducedMotion ? offset : (now / 1000 / PULSE_S + offset) % 1;
-      mesh.scale.setScalar(.35 + phase * (this.radar.range - .35));
+      mesh.scale.setScalar(.35 + phase * (this.seen - .35));
       mesh.material.opacity = reducedMotion ? .12 : .4 * (1 - phase);
     }
   }

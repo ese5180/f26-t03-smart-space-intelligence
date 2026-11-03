@@ -46,6 +46,10 @@ function nightWords(night) {
 const TOAST_MS = 3500;
 const PARTLY_SEEN = .95;
 const PASSING_WAVES = .8;
+// How far the radar really sees with each profile. Fine stops at 6 m and TI's profiles reach about 80% of their last
+// range bin (radar_cfg.h); on 11/2 someone 5.3 m away had a fifth of the points they had at 1.7 m. Standard reaches past
+// any room, so the room's own range stands.
+const REACH_M = {fine: 5.3};
 const SOURCE_NAMES = {live_radar: 'Live', replay: 'Recording', synthetic: 'Practice'};
 const ZONE_WORDS = {occupied: 'Someone here', empty: 'Empty', unknown: 'Not sure'};
 const ZONE_ICONS = {bed: 'bed', seat: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
@@ -982,6 +986,7 @@ function render() {
   renderWorth(g);
   renderDrill(myDrill());
   stage.setDevices(g?.services);
+  stage.setReach(REACH_M[g?.radar?.status?.profile] ?? null);
   if (hub) $('room-name').textContent = hub.room_name;
   if (page === 'devices') renderDevices(g);
   if (page === 'software') softwarePage.show(hub);
