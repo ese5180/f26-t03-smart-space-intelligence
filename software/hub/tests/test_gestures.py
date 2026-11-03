@@ -82,6 +82,18 @@ class SizeTests(unittest.TestCase):
                 fired.append(i)
         self.assertTrue(fired)
 
+    def test_a_seated_head_far_off_is_not_a_hand_however_the_hands_move(self):
+        """11/2: at a desk 5.3 m away the head read on the radar's own line, 0.7 m over the track, with fast points from
+        typing in many frames. Six waves were heard in 40 minutes."""
+        def typing(detector):
+            fired = []
+            for i in range(60):
+                frame = {"track": 1, "near": 3, "toward": 1, "away": 1, "mean_m_s": .4 * (-1) ** i, "height_m": -.6, "top_m": 0}
+                if detector.frame(frame, 0, i * FRAME_MS, -.7, (-.6, 5.3)):
+                    fired.append(i)
+            return fired
+        self.assertEqual(typing(WaveDetector()), [])
+
     def test_turning_hands_at_a_keyboard_are_not_a_wave(self):
         self.assertEqual(stroke(WaveDetector(), [-.1] * 24, 0), [])
 

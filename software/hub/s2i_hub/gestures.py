@@ -37,6 +37,13 @@ and once a height that stayed at 2.15 m for over a second. So close up a raised 
 all sit at one height, and fast points all going one way are a lean or a reach. Replayed, the two evening sessions fell from
 13 waves to 4, and the 11 from the spells of waving, the camera's 2 of 3 and the labelled 12 of 26 all stayed.
 
+Far enough off, raised frames say nothing at all. Heights land on lines range / 8 apart below the radar, so from
+16 x (1.46 - 1.28) = 2.9 m the line nearest a seated head 1.28 m up is the radar's own, half a metre and more above the
+track, and every frame with a point on the head is raised. On 11/2 someone at a desk 5.1 to 5.3 m away was heard waving
+six times in 40 minutes, every time from raised frames alone, and a wave is what the curtain listens for. So raised frames
+count only out to there. Every wave a drill has asked for was within 2.4 m, and further out the arm the node counts and
+the turns still work.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -77,6 +84,8 @@ ARM_FROM_M = 1.5         # from this far out an arm counts on its own: points we
 ARM = (5, 3000)          # this many frames with an arm in them within this long...
 ARM_MOVING = 3           # ...with this many of its points moving at all...
 ARM_DRIFT_M = .6         # ...and a body that has not gone further than this
+SEATED_HEAD_M = 1.28     # the highest a seated head read on 11/1, someone 186 cm tall at a desk
+GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h)
 
 
 class Burst:
@@ -110,6 +119,7 @@ class WaveDetector:
         self.body = deque()      # (t_ms, x, y)
         self.arm = deque()       # (t_ms, arm points moving) of frames with an arm in them
         self.t_ms = 0
+        self.radar_m = RADAR_M
 
     def _clear(self):
         self.bursts = []
@@ -192,7 +202,8 @@ class WaveDetector:
         if range_m >= ARM_FROM_M and self._arm_waving():
             return True
         if range_m >= FAR_M:
-            return any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD) and self._steady_far_away()
+            seated_head_is_raised = range_m > 2 * GRID * (self.radar_m - SEATED_HEAD_M)
+            return not seated_head_is_raised and any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD) and self._steady_far_away()
         return self._overhead_within(NEAR_BURST[1]) >= NEAR_BURST[0] and self._hand_moving()
 
     def _trim(self, t_ms):
@@ -214,6 +225,7 @@ class WaveDetector:
         where is its position from the radar and radar_m how high the radar is. Returns True on the frame a wave is
         recognised."""
         self.t_ms = t_ms
+        self.radar_m = radar_m
         if motion is None:
             self.reset()
             return False
