@@ -42,6 +42,24 @@ const CLOUD_POINTS = 100;      // TI sends no more a frame
 const CLOUD_FADE_MS = 700;
 const CLOUD_FAST_MM_S = 300;   // the node's fast points; slower ones are the body standing
 const CLOUD_POINT_M = .08;
+// A raised hand the Hub has found in the points (hands.py). The figure is a peg doll, so its arm takes the direction from
+// a person's shoulder to the hand, not the place.
+const HAND_STALE_MS = 1000;    // the Hub speaks of a raised hand with every frame; one it stops speaking of comes down
+const HAND_SIDE_M = .12;       // a hand this far to one side of the body is on that side; nearer, the arm that is up stays up
+const SHOULDER_M = 1.42;       // where a standing person's shoulder is...
+const SEATED_SHOULDER_M = 1.0; // ...and a seated person's
+const ARM_M = .65;
+const LIFT_EASE_S = .16;
+const REACH_EASE_S = .22;
+const RIGHT = -1;              // a figure looks along +z, so its right hand is on -x; most people wave with that one
+const DOWN = new THREE.Vector3(0, -1, 0);
+const FORWARD = new THREE.Vector3(0, 0, 1);
+const toward = new THREE.Vector3();
+const inFigure = new THREE.Vector3();
+const aim = new THREE.Quaternion();
+const sway = new THREE.Quaternion();
+const rest = new THREE.Quaternion();
+const restAngles = new THREE.Euler();
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Offsets from the middle of an 8 by 6 m room; larger rooms stretch them.
@@ -101,7 +119,7 @@ function makeFigure(scene, index) {
     };
     limb(new THREE.CapsuleGeometry(.062, .34, 6, 14), coat, -.2);
     limb(new THREE.SphereGeometry(.078, 18, 14), wood, -.45);
-    return {shoulder, side};
+    return {shoulder, side, lift: 0, reach: new THREE.Vector3(side * .5, .87, 0)};
   });
   const head = part(new THREE.SphereGeometry(.22, 28, 20), wood);
   head.position.y = 1.5;
@@ -124,7 +142,8 @@ function makeFigure(scene, index) {
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = FLOOR_Y + .004;
   scene.add(ring);
-  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, inBed: 0, seated: 0, posture: null, practiceDown: false, care: false};
+  return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, inBed: 0, seated: 0, posture: null, practiceDown: false, care: false,
+    handSide: RIGHT};
 }
 
 export class RoomStage {
@@ -213,6 +232,7 @@ export class RoomStage {
     scene.add(this.zones);
     this.clouds = [];
     this.cloud = this.buildCloud();
+    this.hands = new Map();
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -268,8 +288,11 @@ export class RoomStage {
   }
 
   setPoints(cloud) {
-    this.clouds.push({points: cloud.points, at: performance.now()});
+    const at = performance.now();
+    this.clouds.push({points: cloud.points, at});
     if (this.clouds.length > CLOUD_FRAMES) this.clouds.shift();
+    const height = this.radar.height ?? SAMPLE_RADAR.height;
+    this.hands = new Map((cloud.hands ?? []).map((hand) => [hand.track, {x: hand.x_mm / 1000, y: hand.y_mm / 1000, z: height + hand.z_mm / 1000, at}]));
   }
 
   updateCloud(now) {
@@ -301,6 +324,7 @@ export class RoomStage {
     this.fit = {center: [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2], scale: Math.max((box.x1 - box.x0) / 8, (box.y1 - box.y0) / 6, .7)};
     this.model = shape ? buildShell(this.scene, shape, box) : buildRoom(this.scene);
     this.model.showGrid(this.gridShown ?? false);
+    this.display.placeRadar(this.radar.x, this.radar.y);
     this.deviceLabel.position.set(this.radar.x, .22, -this.radar.y - .12);
     this.buildField();
     this.setView(this.view ?? 'model', REFIT_MS);
@@ -309,6 +333,7 @@ export class RoomStage {
   // The radar alone moved or turned; the walls are unchanged.
   setRadar(radar) {
     this.radar = radar;
+    this.display.placeRadar(radar.x, radar.y);
     this.deviceLabel.position.set(radar.x, .22, -radar.y - .12);
     this.buildField();
   }
@@ -419,6 +444,7 @@ export class RoomStage {
     this.arrived = -Infinity;
     this.display.reset();
     this.clouds = [];
+    this.hands.clear();
   }
 
   fresh() {
@@ -511,7 +537,7 @@ export class RoomStage {
       figure.group.visible = view.opacity > .01;
       figure.group.position.set(view.x, Math.abs(swing) * view.amp * .1 + figure.down * .3 + figure.inBed * BED_TOP_M, -view.y);
       figure.group.rotation.set(-figure.down * Math.PI / 2, view.yaw, swing * view.amp * .22 * (1 - figure.down), 'YXZ');
-      this.moveArms(figure, swing * view.amp, now);
+      this.moveArms(figure, view, swing * view.amp, now, dt);
       figure.ring.visible = figure.care;
       if (figure.care) {
         figure.ring.position.x = view.x;
@@ -541,12 +567,44 @@ export class RoomStage {
     }
   }
 
-  moveArms(figure, walking, now) {
+  // An arm goes up toward a raised hand while the Hub sees one, and waves once a wave is heard.
+  moveArms(figure, view, walking, now, dt) {
+    const hand = this.hands.get(view.id);
+    const seen = hand && now - hand.at <= HAND_STALE_MS && figure.down < .5;
     const waving = now < figure.waveUntil;
-    for (const {shoulder, side} of figure.arms) {
-      const raised = waving && side > 0;
-      shoulder.rotation.x = raised ? 0 : side * walking * WALK_SWING;
-      shoulder.rotation.z = raised ? 2.7 + Math.sin(now / 130) * .4 : side * (.1 + figure.down * .3);
+    if (seen) {
+      const facing = this.display.faceRadar(view.id) ?? view.facing;
+      // The hand in the figure's own frame: across it (+x its left) and ahead of it (+z). Which hand it is goes by the
+      // way the figure is turning to, so that it does not swap arms on the way round.
+      const dx = hand.x - view.x, dz = -(hand.y - view.y);
+      const side = Math.cos(facing) * dx - Math.sin(facing) * dz;
+      if (Math.abs(side) >= HAND_SIDE_M) figure.handSide = Math.sign(side);
+      const across = Math.cos(view.yaw) * dx - Math.sin(view.yaw) * dz;
+      const ahead = Math.sin(view.yaw) * dx + Math.cos(view.yaw) * dz;
+      const shoulder = SHOULDER_M + (SEATED_SHOULDER_M - SHOULDER_M) * figure.seated;
+      const rise = THREE.MathUtils.clamp((hand.z - shoulder) / ARM_M, -.9, .98);
+      const out = Math.max(0, figure.handSide * across - .2);   // an arm never reaches across the body
+      const flat = Math.hypot(out, ahead);
+      const level = Math.sqrt(1 - rise * rise);
+      if (flat < .05) toward.set(figure.handSide * level, rise, 0);
+      else toward.set(figure.handSide * out / flat * level, rise, ahead / flat * level);
+    } else if (waving) {
+      toward.set(figure.handSide * .5, .87, 0);
+    }
+    const step = (ease) => reducedMotion ? 1 : 1 - Math.exp(-dt / ease);
+    for (const arm of figure.arms) {
+      const up = (seen || waving) && arm.side === figure.handSide;
+      arm.lift += ((up ? 1 : 0) - arm.lift) * step(LIFT_EASE_S);
+      if (up) arm.reach.lerp(toward, step(REACH_EASE_S)).normalize();
+      rest.setFromEuler(restAngles.set(arm.side * walking * WALK_SWING, 0, arm.side * (.1 + figure.down * .3)));
+      if (arm.lift > .001) {
+        // A seated figure is squashed upright, so the same reach is longer in its own frame
+        inFigure.copy(arm.reach).setY(arm.reach.y / (1 - figure.seated * SEATED_SHRINK)).normalize();
+        aim.setFromUnitVectors(DOWN, inFigure);
+        if (up && waving && !reducedMotion) aim.premultiply(sway.setFromAxisAngle(FORWARD, Math.sin(now / 130) * .4));
+        rest.slerp(aim, arm.lift);
+      }
+      arm.shoulder.quaternion.copy(rest);
     }
   }
 

@@ -9,6 +9,7 @@ import math
 from . import protocol
 from .care import STILL_M, CareWatch
 from .gestures import WaveDetector
+from .hands import Hands
 from .health import LinkHealth
 from .people import People, Steady
 from .postures import Postures
@@ -112,6 +113,7 @@ class GatewayState:
         self.light_ack = None
         self.frame = None
         self.cloud = self.cloud_parts = None   # the last whole point cloud, and the frame's parts so far
+        self.hands = Hands()
         self.source = None
         self.frame_times = deque()
         self.awaiting_frame = False
@@ -314,8 +316,9 @@ class GatewayState:
         return notes
 
     def _points(self, p, now_ms):
-        """A frame's point cloud is kept once every part has come, in room coordinates like the tracks. A frame short of
-        a part is never shown, and nothing is kept while watching is paused, as for the tracks."""
+        """A frame's point cloud is kept once every part has come, in room coordinates like the tracks, with any raised
+        hand of those shown. A frame short of a part is never shown, and nothing is kept while watching is paused, as for
+        the tracks."""
         if self.settings["privacy"]["paused"] and self.kind != "replay":
             self.cloud = self.cloud_parts = None
             return
@@ -329,7 +332,9 @@ class GatewayState:
         building["seen"].add(p["part"])
         building["points"] += p["points"]
         if len(building["seen"]) == building["parts"]:
-            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": [placed_point(point, self.radar_pose) for point in building["points"]]}
+            cloud = [placed_point(point, self.radar_pose) for point in building["points"]]
+            people = self.frame["targets"] if self._frame_is_fresh(now_ms) else []
+            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms)}
             self.cloud_parts = None
 
     def _rebooted(self, p, now_ms):
@@ -349,6 +354,7 @@ class GatewayState:
         self.steady = Steady()
         self.people = People()
         self.postures = Postures()
+        self.hands = Hands()
         self._reset_info()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]

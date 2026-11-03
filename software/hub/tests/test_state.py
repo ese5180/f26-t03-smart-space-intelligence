@@ -160,6 +160,15 @@ class StateTests(unittest.TestCase):
         self.points(4, 40, 1, 2, [[0, 2000, 0, 0, 8]])   # the rest of a frame already given up on
         self.assertEqual(self.s.cloud["frame"], 41)
 
+    def test_a_raised_hand_goes_out_with_the_cloud(self):
+        for i in range(12):
+            self.s.packet(targets(seq=i + 1, frame=i + 1), 1000 + i * 100)
+        body = [[150, 2000, -900, 0, 40], [40, 2100, -500, 50, 40], [100, 1950, -300, -50, 40]]
+        self.points(13, 12, 0, 1, body + [[-200, 2000, 550, -200, 50]])
+        self.assertEqual(self.s.cloud["hands"], [])
+        self.points(14, 13, 0, 1, body + [[-200, 2000, 650, 200, 50]])
+        self.assertEqual(self.s.cloud["hands"], [{"track": 1, "x_mm": -200, "y_mm": 2000, "z_mm": 600}])
+
     def test_no_points_are_kept_while_watching_is_paused(self):
         self.s.settings = {**self.s.settings, "privacy": {**self.s.settings["privacy"], "paused": True}}
         self.points(1, 40, 0, 1, [[0, 2000, 0, 0, 8]])

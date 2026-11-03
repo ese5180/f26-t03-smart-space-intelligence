@@ -43,6 +43,8 @@ class Person:
         self.loop_s = 0
         self.steps = []
         self.down = False
+        self.hand = 0          # waving: how the hand moves along the beam this frame, + away from the radar
+        self.walking = False
 
     @property
     def state(self):
@@ -127,6 +129,12 @@ class Person:
     def frame(self):
         """One radar frame: (target, motion summary), or (None, None) while out of the radar's sight."""
         self.clock_s += FRAME_S
+        self.hand = 0
+        target, motion = self._frame()
+        self.walking = bool(target and (target["vx_mm_s"] or target["vy_mm_s"]))
+        return target, motion
+
+    def _frame(self):
         if self.down and not self.steps:
             return target_at(self.x, self.y), quiet_motion()
         if not self.steps:
@@ -151,6 +159,7 @@ class Person:
                 self.steps[0] = ("wave", step[1] + 1)
             else:
                 self.steps.pop(0)
+            self.hand = 1 if symbol == "+" else -1 if symbol == "-" else .3
             return target_at(self.x, self.y), quiet_motion(HAND_M_S[symbol])
         if step[0] == "falling":
             done = step[1] + FRAME_S

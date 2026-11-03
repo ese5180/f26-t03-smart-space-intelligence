@@ -1,5 +1,6 @@
 """A LAN v1 gateway on localhost, for tests and --simulate. All its data is tagged synthetic."""
 import asyncio
+import math
 import random
 import time
 
@@ -136,9 +137,22 @@ class FakeGateway:
                     self.drop_client()
 
     def _points(self, target):
-        """A body's worth of points round the person, from the feet to the head, in parts as a node from 11/2 sends them."""
-        points = [[target["x_mm"] + random.randint(-180, 180), target["y_mm"] + random.randint(-120, 120), random.randint(-1300, 250),
-                   random.choice((0, 0, 50, -50, 400, -400)), random.randint(40, 120)] for _ in range(random.randint(8, 18))] if target else []
+        """A body's worth of points round the person, in parts as a node from 11/2 sends them. Most come from the trunk,
+        and only the legs and arms move fast. A waving hand puts a point or two over the head, to the person's right as
+        they face the radar."""
+        points = []
+        for _ in range(random.randint(8, 18) if target else 0):
+            z = round(random.triangular(-1300, 150, -300))
+            fast = self.person.walking and z < -500
+            points.append([target["x_mm"] + random.randint(-180, 180), target["y_mm"] + random.randint(-120, 120), z,
+                           random.choice((400, -400, 50, -50)) if fast else random.choice((0, 0, 50, -50)), random.randint(40, 120)])
+        if target and self.person.hand and random.random() < .6:
+            away = math.hypot(target["x_mm"], target["y_mm"]) or 1
+            right = (-target["y_mm"] / away, target["x_mm"] / away)   # facing the radar, which stands at 0, 0
+            for _ in range(random.randint(1, 2)):
+                out = random.randint(220, 380)
+                points.append([round(target["x_mm"] + right[0] * out) + random.randint(-80, 80), round(target["y_mm"] + right[1] * out) + random.randint(-80, 80),
+                               random.randint(350, 600), round(self.person.hand * random.randint(250, 400) / 50) * 50, random.randint(50, 90)])
         self.points_peak = max(self.points_peak, len(points))
         parts = [points[at:at + p.PART_POINTS] for at in range(0, len(points), p.PART_POINTS)] or [[]]
         for index, part in enumerate(parts):

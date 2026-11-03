@@ -14,6 +14,7 @@ export const DISPLAY = {
   minCutoff: 0.6,     // One-Euro filter on positions: Hz at rest ...
   beta: 1.5,          // ... raised by this per m/s of speed (less lag when walking)
   glideS: 0.08,       // render-time easing toward the filtered position between 10 Hz measurements
+  radar: [0, 0],      // where the radar stands in the room (m): a new figure faces it until it walks
 };
 
 // One-Euro filter (Casiez, Roussel, Vogel, CHI 2012) on a 2-D point: the cutoff grows with speed.
@@ -59,7 +60,7 @@ class TrackView {
     this.speed = Math.hypot(this.vx, this.vy);
     if (this.walking ? this.speed < this.o.walkOff : this.speed > this.o.walkOn) this.walking = !this.walking;
     // scene heading convention (scene.js): yaw = atan2(vx, -vy); a new figure faces the radar until it walks
-    if (this.firstT === null) this.targetYaw = Math.atan2(-k.x, k.y);
+    if (this.firstT === null) this.targetYaw = Math.atan2(this.o.radar[0] - k.x, k.y - this.o.radar[1]);
     if (this.walking) this.targetYaw = Math.atan2(this.vx, -this.vy);
     this.hits += 1;
     if (this.firstT === null) this.firstT = t;
@@ -72,6 +73,12 @@ class TrackView {
     } else if (state !== this.state && t - this.pendingSince >= this.o.stateHoldS) {
       this.state = state;
     }
+  }
+
+  // someone standing with a hand up is taken to face the radar, as people do when they wave at it; returns the way it faces
+  faceRadar() {
+    if (!this.walking && this.firstT !== null) this.targetYaw = Math.atan2(this.o.radar[0] - this.fx, this.fy - this.o.radar[1]);
+    return this.targetYaw;
   }
 
   // advance drawing state to time `now` (s); returns null while hidden
@@ -102,7 +109,7 @@ class TrackView {
     const fadeOut = Math.min(1, Math.max(0, (o.holdS - missing) / o.fadeS));
     const labelDue = now - this.labelT >= 1 / o.labelHz;
     if (labelDue) this.labelT = now;
-    return { id: this.id, x: this.x, y: this.y, yaw: this.yaw, amp: this.amp, phase: this.phase,
+    return { id: this.id, x: this.x, y: this.y, yaw: this.yaw, facing: this.targetYaw, amp: this.amp, phase: this.phase,
       opacity: Math.min(fadeIn, fadeOut), state: this.state, labelDue, missing: missing > 0.15 };
   }
 }
@@ -115,6 +122,16 @@ export class DisplayTracks {
 
   reset() {
     this.tracks.clear();
+  }
+
+  // the radar moved: figures that appear from now on face it there
+  placeRadar(x, y) {
+    this.o.radar = [x, y];
+  }
+
+  // a figure standing still turns to the radar; returns the way it will face
+  faceRadar(id) {
+    return this.tracks.get(id)?.faceRadar();
   }
 
   // one radar frame: targets [{id, x, y, vx, vy}] measured at t (s); states: Map id -> any comparable value
