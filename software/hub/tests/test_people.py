@@ -255,6 +255,16 @@ class Hollow(unittest.TestCase):
         """An empty room shown for an occupied one is the worse mistake."""
         self.assertEqual(self.run_for(People(), GHOST_MS + 5000, (2, -500, 1000, 0)), [2])
 
+    def test_such_a_track_is_said_to_be_hollow_until_points_come(self):
+        people = People()
+        self.run_for(people, GHOST_MS - 1000, (2, -500, 1000, 0))
+        self.assertFalse(people.hollow(2, GHOST_MS - 1100))
+        self.run_for(people, 3000, (2, -500, 1000, 0), start_ms=GHOST_MS - 1000)
+        self.assertTrue(people.hollow(2, GHOST_MS + 1900))
+        self.run_for(people, 1000, (2, -500, 1000, 5), start_ms=GHOST_MS + 2000)
+        self.assertFalse(people.hollow(2, GHOST_MS + 2900))
+        self.assertFalse(people.hollow(7, GHOST_MS + 2900))
+
     def test_a_track_that_gets_points_again_comes_back(self):
         people = People()
         self.run_for(people, GHOST_MS + 2000, (1, 0, 1500, 5), (2, -500, 1000, 0))

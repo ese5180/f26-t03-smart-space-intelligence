@@ -241,6 +241,14 @@ class People:
         self.close = close
         return [target for target in shown if target["id"] not in hidden]
 
+    def hollow(self, track, t_ms):
+        """Has this track had next to no points for a while? Such a track is still shown while nobody with points is
+        here, and is very likely nobody: on 11/2 at 19:23 and 19:52 the radar held a track 40 s where someone had walked
+        to, with no point anywhere in the room, while someone really sitting has under 10 points in 5 s in 4 of 266
+        spells. The page draws it faint."""
+        entry = self.tracks.get(track)
+        return bool(entry and entry.hollow_ms == t_ms)
+
     def _heard(self, track, target, targets, motion):
         """motion is what the node said of the points round this track this frame, if anything."""
         if motion and motion.get("near", 0) >= HEARD_POINTS:

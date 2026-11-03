@@ -26,6 +26,8 @@ const DOWN_EASE_S = .35;
 const BED_TOP_M = .45;
 const SEATED_SHRINK = .28;  // the figure has no knees to bend, so sitting shows as being shorter
 const WALK_SWING = 1.1;
+const FAINT = .65;             // how much of a figure a hollow track loses
+const FAINT_EASE_S = .8;
 const CARE_RING_S = 1.6;
 const TRAIL_DOTS = 18;
 const LONG_TRAIL_DOTS = 240;
@@ -143,7 +145,7 @@ function makeFigure(scene, index) {
   ring.position.y = FLOOR_Y + .004;
   scene.add(ring);
   return {group, paints: [coat, wood, hair], pool, dots, trail: [], last: null, arms, ring, waveUntil: 0, down: 0, inBed: 0, seated: 0, posture: null, practiceDown: false, care: false,
-    handSide: RIGHT};
+    handSide: RIGHT, faint: 0};
 }
 
 export class RoomStage {
@@ -436,7 +438,7 @@ export class RoomStage {
       if (figure) figure.posture = t.posture;
     }
     this.display.update(this.arrived / 1000, frame.targets.map((t) => ({id: t.id, x: t.x_mm / 1000, y: t.y_mm / 1000,
-      vx: (t.vx_mm_s ?? 0) / 1000, vy: (t.vy_mm_s ?? 0) / 1000})));
+      vx: (t.vx_mm_s ?? 0) / 1000, vy: (t.vy_mm_s ?? 0) / 1000})), new Map(frame.targets.map((t) => [t.id, Boolean(t.hollow)])));
   }
 
   clear() {
@@ -546,13 +548,16 @@ export class RoomStage {
         figure.ring.scale.setScalar(1 + beat * .8);
         figure.ring.material.opacity = .9 * (1 - beat);
       }
-      for (const material of figure.paints) material.opacity = view.opacity;
+      // A track the radar has heard nothing from for a while is very likely nobody: it stays, but faint
+      figure.faint += ((view.state ? 1 : 0) - figure.faint) * (reducedMotion ? 1 : 1 - Math.exp(-dt / FAINT_EASE_S));
+      const opacity = view.opacity * (1 - FAINT * figure.faint);
+      for (const material of figure.paints) material.opacity = opacity;
       figure.pool.visible = true;
       figure.pool.position.x = view.x;
       figure.pool.position.z = -view.y;
-      figure.pool.material.opacity = POOL_GLOW * view.opacity;
+      figure.pool.material.opacity = POOL_GLOW * opacity * (1 - figure.faint);
       light?.position.set(view.x, 1.5, -view.y);
-      if (light) light.intensity = FIGURE_LIGHT * view.opacity;
+      if (light) light.intensity = FIGURE_LIGHT * opacity * (1 - figure.faint);
       this.layTrail(figure, view);
     }
     for (const light of this.lights.slice(shown.size)) light.intensity = 0;

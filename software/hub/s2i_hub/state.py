@@ -416,7 +416,8 @@ class GatewayState:
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         people = self.people.among(inside, now_ms, motions)
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed)
-        targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"])} for target in people]
+        targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
+                    "hollow": self.people.hollow(target["id"], now_ms)} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
         self.watching_since_ms = self.watching_since_ms or now_ms
         self.framed = True
