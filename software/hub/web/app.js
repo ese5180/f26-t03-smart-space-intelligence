@@ -877,12 +877,12 @@ function heightReach(radarM, grid) {
 }
 
 // The radar's own account of its frame (TI's stats): chirping, then working the frame out, then sending it, all within
-// the frame's 100 ms. What is left over says how much faster frames could come.
-const CHIRPS_MS = 12.8;
+// the frame. What is left over says how much faster frames could come.
+const CHIRPS_MS = 12.8;   // 32 bursts 400 us apart
 function radarTime(status) {
   if (!status?.processing_us) return 'Not reported';
   const working = status.processing_us / 1000, sending = status.sending_us / 1000;
-  return `${CHIRPS_MS} ms sensing, ${working.toFixed(1)} ms working out, ${sending.toFixed(1)} ms sending, of 100`;
+  return `${CHIRPS_MS} ms sensing, ${working.toFixed(1)} ms working out, ${sending.toFixed(1)} ms sending, of ${status.frame_ms ?? 100}`;
 }
 
 function deviceDetail(g) {

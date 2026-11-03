@@ -60,6 +60,19 @@ config S2I_RADAR_BURST_US
 	  0.38 m/s a step instead of 0.19, so the tracker is told both
 	  (S2I_RADAR_TRACKING_SPEEDS).
 
+config S2I_RADAR_CHIRPS_ACCUM
+	int "Chirps the front end adds up into one (frameCfg NumOfChirpsAccum)"
+	default 0
+	help
+	  TI: added up before the ADC data goes out, which raises SNR without
+	  more chirps to process, so it costs neither memory nor processing.
+	  The burst must still hold them: about 31 us a chirp, two to a burst.
+	  At a desk 0.75 m off on 11/3, a person's points a frame were 6.6 with
+	  none added up and 16 x 16 angles, 3.2 at 15 frames a second with the
+	  bursts 200 us apart (3 dB less), and 7.2 with four added up at 10
+	  frames, 7.3 at 12.5 (max.conf), with no frame left empty. Two added
+	  up in 200 us bursts gave no frames at all.
+
 config S2I_RADAR_TRACKING_SPEEDS
 	string "trackingCfg's top speed (in 0.1 m/s) and speed step (mm/s)"
 	default "30.7 191.8"
