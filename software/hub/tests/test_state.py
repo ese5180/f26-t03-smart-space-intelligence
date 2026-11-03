@@ -65,6 +65,17 @@ class PostureTests(unittest.TestCase):
         notes = self.hold(self.ON_FLOOR, seconds=50)
         self.assertIn("care.check", kinds(notes))
 
+    def test_someone_sitting_far_off_is_not_asked_whether_they_are_down(self):
+        """11/2 18:45 to 19:07: a desk 5.2 m away read like the floor, and the Hub asked three times and told staff once."""
+        notes = []
+        for i in range(900):
+            self.seq += 1
+            frame = targets(seq=self.seq, frame=self.seq)
+            frame["targets"][0].update(x_mm=-700, y_mm=5200, z_mm=-900)
+            notes += self.s.packet(frame, i * 100)
+        self.assertEqual([kind for kind in kinds(notes) if kind.startswith("care.")], [])
+        self.assertIsNone(self.s.frame["targets"][0]["posture"])
+
     def test_on_the_floor_beside_the_bed_is_not_being_in_bed(self):
         self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
         self.assertIn("care.check", kinds(self.hold(self.ON_FLOOR, seconds=50)))

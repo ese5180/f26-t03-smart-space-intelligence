@@ -50,7 +50,18 @@ track up high. It was tried and dropped: seated people showed the same thing, an
 
 Lying on a bed needs a bed area, because height alone cannot tell it from sitting: on mm-ADL a bed read 0.74 m. Inside a
 bed area a reading from the floor line to 0.85 m is lying down. No bed has been measured with our radar, and hotel beds
-are higher than the sofas in that set."""
+are higher than the sofas in that set.
+
+Far off the grid cannot tell the floor from a chair at all. Readings land on lines r/8 apart below the radar, and the
+highest point keeps a sitter off the floor only while it reads above 0.8 m. Mounted at 1.46 m, from 8 x 0.66 = 5.3 m away
+even the first line under the radar is lower than that, so a seated head reads like someone on the floor. On 11/2
+someone sitting at a desk 5.0 to 5.4 m away read on the floor in 15% of 38 minutes, their highest points at 0.79 m, and
+the Hub asked three times whether they were all right and told staff once. The floor was only ever measured out to
+2.8 m. So once that line is less than 0.1 m above 0.8 m, from 4.5 m at this height, a track has no posture, as without
+elevation, and the long waits look after someone who really is down there. Taking the cut at 3.4 m, where the second
+line goes under the floor line, was tried first: someone who walked out through a door 3.9 m away at 19:23 then lost
+their standing posture and got an abrupt-stop alert. A track gets its posture back 0.2 m nearer, so that someone
+standing at the line does not keep losing it."""
 from collections import deque
 import math
 from statistics import mean, median
@@ -91,6 +102,10 @@ DROP_M, DROP_MS = .6, 1500   # the points going down this far within this long..
 DROP_TO_M = .6           # ...to this low is someone going down
 DROP_KEPT_MS = 60_000
 HEARD_MS = 30_000        # how long a track's height stands without any points near it
+GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h)
+LINE_MARGIN_M = .1       # no posture once the first line under the radar is less than this above FLOOR_TOP_M...
+BACK_M = .2              # ...until the track is this much nearer again
+FLOOR_MEASURED_M = 2.8   # but never nearer than the floor has been measured
 
 
 class Track:
@@ -241,6 +256,7 @@ class Postures:
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []
+        reach = max(GRID * (radar_height_m - FLOOR_TOP_M - LINE_MARGIN_M), FLOOR_MEASURED_M)
         seen = {target["id"] for target in targets}
         for target in targets:
             track = target["id"]
@@ -260,9 +276,10 @@ class Postures:
             self._trim(entry, t_ms)
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= WALKED_M:
                 entry.walked_ms = t_ms
-            posture = self._read(entry, t_ms, radar_height_m, in_bed(track))
+            far = math.hypot(x, y) > reach - (BACK_M if entry.posture is None else 0)
+            posture = None if far else self._read(entry, t_ms, radar_height_m, in_bed(track))
             if posture != entry.posture and not self._too_soon(entry, posture, t_ms):
-                if entry.posture is not None:
+                if entry.posture is not None and posture is not None:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))
                 entry.posture = posture
                 entry.swapped_ms = t_ms

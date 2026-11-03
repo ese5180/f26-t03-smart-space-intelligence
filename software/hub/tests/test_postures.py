@@ -228,6 +228,41 @@ class HighestPoint(unittest.TestCase):
         self.assertFalse(postures.below(2, .55))
 
 
+class FarOff(unittest.TestCase):
+    """11/2: someone at a desk 5.0 to 5.4 m away read 0.56 to 0.81 m, highest points 0.79 m, on the grid line there."""
+
+    def test_someone_sitting_far_off_is_never_on_the_floor(self):
+        postures = Postures()
+        notes = hold(postures, .56, seconds=60, x=-.7, y=5.2, top=.79)
+        self.assertIsNone(postures.of(1))
+        self.assertEqual(notes, [])
+
+    def test_the_floor_is_still_seen_within_reach(self):
+        postures = Postures()
+        hold(postures, .42, seconds=8, y=2.8, top=.43)
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_someone_walking_out_of_a_door_closer_in_keeps_standing(self):
+        """19:23 that evening, 3.9 m away: without a posture the walk out became an abrupt stop."""
+        postures = Postures()
+        hold(postures, 1.2, seconds=8, x=-2.3, y=3.1, top=1.46, fast=2)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_walking_out_of_reach_loses_the_posture_and_back_in_finds_it(self):
+        """At 1.46 m up the reach is 8 x (1.46 - 0.8 - 0.1) = 4.48 m, and the posture comes back within 4.28 m."""
+        postures = Postures()
+        hold(postures, 1.05, seconds=8, y=4.0, top=1.2, fast=2)
+        self.assertEqual(postures.of(1), STAND)
+        hold(postures, 1.05, seconds=1, start_ms=8000, y=4.4, top=1.2, fast=2)
+        self.assertEqual(postures.of(1), STAND)
+        hold(postures, 1.05, seconds=1, start_ms=9000, y=4.6, top=1.2, fast=2)
+        self.assertIsNone(postures.of(1))
+        hold(postures, 1.05, seconds=1, start_ms=10000, y=4.4, top=1.2, fast=2)
+        self.assertIsNone(postures.of(1))
+        hold(postures, 1.05, seconds=4, start_ms=11000, y=4.2, top=1.2, fast=2)
+        self.assertEqual(postures.of(1), STAND)
+
+
 class InBed(unittest.TestCase):
     def still(self, height_m, in_bed, postures=None, start_ms=0):
         postures = postures or Postures()
