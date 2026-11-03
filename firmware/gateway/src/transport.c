@@ -39,6 +39,7 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define MESSAGE_MAX MAX(S2I_TARGETS_MAX_LEN, S2I_POINTS_MAX_LEN)
 #define QUEUE_CAP 24
 #define POINTS_ROOM 12 /* points wait only while the queue is under half full */
+#define TCP_BATCH 1400 /* one TCP segment on a 1500-byte link */
 struct message {
 	uint8_t kind;
 	uint8_t origin;
@@ -176,12 +177,62 @@ void s2i_transport_heartbeat_done(void)
 	atomic_clear(&tracks_peak);
 }
 
+static void tally(bool via_tcp, bool sent, uint32_t messages)
+{
+	if (sent) {
+		if (via_tcp) { tcp_sends += messages; }
+		wifi_sends += messages;
+		MEMFAULT_METRIC_ADD(gateway_wifi_sends, messages);
+	} else {
+		if (via_tcp) { tcp_errors += messages; }
+		wifi_errors += messages;
+		MEMFAULT_METRIC_ADD(gateway_wifi_errors, messages);
+	}
+}
+
+/* With points a frame is a targets message and up to four point parts, about 50 messages a second, and each
+ * one sent alone was a TCP segment of its own: on 11/2 the eight packets and the send pool ran out whenever
+ * acknowledgements were slow, and every small frame costs Wi-Fi its full overhead. What one round of the
+ * worker takes from the queue now goes out together, flushed at the end of the round. */
+static uint8_t batch[TCP_BATCH];
+static size_t batch_len;
+static uint32_t batch_messages;
+
+static void flush_tcp(void)
+{
+	if (batch_len == 0) { return; }
+	size_t sent = 0;
+	int err = 0;
+	while (client >= 0 && sent < batch_len) {
+		int n = zsock_send(client, batch + sent, batch_len - sent, 0);
+		if (n <= 0) { err = errno; break; }
+		sent += n;
+	}
+	/* On a phone hotspot the link stalls for a moment about every 100 s (11/1). A batch that could not
+	 * start is dropped and the stream goes on; only part of one on the wire ends the session. */
+	if (client >= 0 && sent != batch_len && !(sent == 0 && (err == EAGAIN || err == EWOULDBLOCK))) {
+		zsock_close(client);
+		client = -1;
+		tcp_registered = false;
+		tcp_used = 0;
+	}
+	tally(true, sent == batch_len, batch_messages);
+	batch_len = 0;
+	batch_messages = 0;
+}
+
 static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 {
 	if (!(client >= 0 && tcp_registered) && (!peer_seen || k_uptime_get() - peer_seen > 30000)) {
 		return;
 	}
-	uint8_t packet[LAN_HEADER + MESSAGE_MAX];
+	bool via_tcp = client >= 0 && tcp_registered;
+	if (via_tcp && batch_len + LAN_HEADER + len > sizeof(batch)) {
+		flush_tcp();
+		via_tcp = client >= 0 && tcp_registered;
+	}
+	uint8_t single[LAN_HEADER + MESSAGE_MAX];
+	uint8_t *packet = via_tcp ? &batch[batch_len] : single;
 	memcpy(packet, "S2IG", 4);
 	packet[4] = 1;
 	packet[5] = kind;
@@ -192,38 +243,13 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	if (len) {
 		memcpy(&packet[LAN_HEADER], data, len);
 	}
-	int result;
-	bool via_tcp = client >= 0 && tcp_registered;
 	if (via_tcp) {
-		size_t sent = 0;
-		int err = 0;
-		while (sent < LAN_HEADER + len) {
-			int n = zsock_send(client, packet + sent, LAN_HEADER + len - sent, 0);
-			if (n <= 0) { err = errno; break; }
-			sent += n;
-		}
-		result = sent;
-		/* On a phone hotspot the link stalls for a moment about every 100 s (11/1). A frame that could
-		 * not start is dropped and the stream goes on; only half a frame on the wire ends the session. */
-		if (sent != LAN_HEADER + len && !(sent == 0 && (err == EAGAIN || err == EWOULDBLOCK))) {
-			zsock_close(client);
-			client = -1;
-			tcp_registered = false;
-			tcp_used = 0;
-		}
-	} else {
-		result = zsock_sendto(fd, packet, LAN_HEADER + len, 0,
-				     (struct sockaddr *)&peer, sizeof(peer));
+		batch_len += LAN_HEADER + len;
+		batch_messages++;
+		return;
 	}
-	if (result == LAN_HEADER + len) {
-		if (via_tcp) { tcp_sends++; }
-		wifi_sends++;
-		MEMFAULT_METRIC_ADD(gateway_wifi_sends, 1);
-	} else {
-		if (via_tcp) { tcp_errors++; }
-		wifi_errors++;
-		MEMFAULT_METRIC_ADD(gateway_wifi_errors, 1);
-	}
+	int result = zsock_sendto(fd, packet, LAN_HEADER + len, 0, (struct sockaddr *)&peer, sizeof(peer));
+	tally(false, result == LAN_HEADER + len, 1);
 }
 
 /* Sent only on request: a receiver that never asks sees the original LAN stream. */
@@ -283,6 +309,8 @@ static void close_client(void)
 	client = -1;
 	tcp_registered = false;
 	tcp_used = 0;
+	batch_len = 0;
+	batch_messages = 0;
 }
 
 static int open_listener(void)
@@ -318,6 +346,8 @@ static void accept_client(void)
 	client = accepted;
 	tcp_used = 0;
 	tcp_registered = false;
+	batch_len = 0;
+	batch_messages = 0;
 	LOG_INF("TCP receiver connected port=%u", TCP_PORT);
 }
 
@@ -444,6 +474,7 @@ static void worker(void *a, void *b, void *c)
 			}
 			next_health = k_uptime_get() + 1000;
 		}
+		flush_tcp();
 	}
 }
 
