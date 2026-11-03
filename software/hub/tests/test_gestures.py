@@ -238,12 +238,13 @@ class FarAwayTests(unittest.TestCase):
         self.assertEqual(self.go([.6] * 8, drift=.2), [])
 
 
-def arm(detector, raised, start_ms=0, where=(0, 2.3), speed=0):
-    """raised is the arm points the node counted in each frame, the way a node from 11/2 does."""
+def arm(detector, raised, start_ms=0, where=(0, 2.3), speed=0, moving=None):
+    """raised is the arm points the node counted in each frame, the way a node from 11/2 does, and moving how many of
+    them moved; all of them unless said."""
     fired = []
     for i, count in enumerate(raised):
         frame = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .3 if count else -.2,
-                 "raised": count, "raised_moving": count}
+                 "raised": count, "raised_moving": count if moving is None else moving[i]}
         if detector.frame(frame, speed, start_ms + i * FRAME_MS, -.4, where):
             fired.append(start_ms + i * FRAME_MS)
     return fired
@@ -263,6 +264,12 @@ class ArmTests(unittest.TestCase):
         detector = WaveDetector()
         frames = [{"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .3, "raised": 2, "raised_moving": 0}] * 30
         self.assertFalse(any(detector.frame(frame, 0, i * FRAME_MS, -.4, (0, 2.3)) for i, frame in enumerate(frames)))
+
+    def test_an_arm_raised_and_held_is_not(self):
+        """11/3 11:38:37-11:38:48, 1.7 m off: arm points came in frame after frame, the radar's minor-motion pass reporting
+        them at zero speed, and moving ones only in the frames below. The arm rule as it was heard a wave in it."""
+        moved = {0, 21, 33, 87, 90, 91, 100, 106}
+        self.assertEqual(arm(WaveDetector(), [1, 0] * 55, moving=[int(i in moved) for i in range(110)]), [])
 
     def test_someone_walking_with_their_arms_is_not(self):
         self.assertEqual(arm(WaveDetector(), [1, 0] * 10, speed=1.0), [])

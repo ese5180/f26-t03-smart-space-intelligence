@@ -53,6 +53,14 @@ in, the size asked for on 11/1. Any two fast frames would not do: walking up to 
 It costs a wave made flat to the radar right in front of it: in a spell of waving at 0.85 m on 11/1 hardly a point moved
 along the beam, and those six are no longer heard.
 
+Further off the arm rule had the same fault. At 1.5 to 1.9 m on 11/3 raising a hand was heard as a wave, seven times out
+of eight from the arm rule, which counted every frame with arm points. A hand held up gives them still: the radar's
+minor-motion pass (sigProcChainCfg mode 3) finds points that barely move over eight frames and reports them at zero
+speed; in 11:38:37 to 11:38:43 of that try, 1.7 m off, raised points came every second and nearly all of them at zero
+speed. So only frames with the arm moving
+count now, six in 3 s. That kept all 17 asked waves and the six at 2 m that morning, and took that try from eight waves
+to three; which of the eight were waves was not written down, so the wave trial now asks for hands held up as well.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -91,8 +99,7 @@ BIG_POINTS = 8           # turns count as a wave with this many fast points...
 BIG_EACH_WAY = 2         # ...at least this many of them each way...
 BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames
 ARM_FROM_M = 1.5         # from this far out an arm counts on its own: points well above the body, which only nodes from 11/2 count
-ARM = (5, 3000)          # this many frames with an arm in them within this long...
-ARM_MOVING = 3           # ...with this many of its points moving at all...
+ARM = (6, 3000)          # this many frames with the arm moving within this long...
 ARM_DRIFT_M = .6         # ...and a body that has not gone further than this
 SEATED_HEAD_M = 1.28     # the highest a seated head read on 11/1, someone 186 cm tall at a desk
 GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h)
@@ -127,7 +134,7 @@ class WaveDetector:
         self.runs = []
         self.fast = deque()      # (t_ms, toward, away) of frames with fast points
         self.body = deque()      # (t_ms, x, y)
-        self.arm = deque()       # (t_ms, arm points moving) of frames with an arm in them
+        self.arm = deque()       # t_ms of frames with arm points moving
         self.t_ms = 0
         self.radar_m = RADAR_M
 
@@ -205,11 +212,10 @@ class WaveDetector:
         return not self.has_height or range_m >= FAR_M or len(self.hand_up) >= BIG_HAND_FRAMES
 
     def _arm_waving(self):
-        """An arm held up and moving, frame after frame, by someone staying where they are."""
+        """An arm up and moving, frame after frame, by someone staying where they are. Held up, it is up and still."""
         frames, ms = ARM
-        recent = [moving for t_ms, moving in self.arm if self.t_ms - t_ms <= ms]
         drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
-        return len(recent) >= frames and sum(recent) >= ARM_MOVING and drift < ARM_DRIFT_M
+        return sum(self.t_ms - t_ms <= ms for t_ms in self.arm) >= frames and drift < ARM_DRIFT_M
 
     def _waving(self, range_m):
         if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)):
@@ -230,7 +236,7 @@ class WaveDetector:
             self.hand_up.popleft()
         while self.body and t_ms - self.body[0][0] > SUPPORT_MS:
             self.body.popleft()
-        while self.arm and t_ms - self.arm[0][0] > ARM[1]:
+        while self.arm and t_ms - self.arm[0] > ARM[1]:
             self.arm.popleft()
         self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
         self.runs = [run for run in self.runs if t_ms - run.end_ms <= FLIP_WINDOW_MS]
@@ -268,8 +274,8 @@ class WaveDetector:
         elif self.waiting and t_ms - self.moved_ms >= REARM_MS:
             self.waiting = False
         if not self.waiting:
-            if arm:
-                self.arm.append((t_ms, motion.get("raised_moving", 0)))
+            if arm and motion.get("raised_moving", 0):
+                self.arm.append(t_ms)
             if high:
                 self.overhead.append(t_ms)
             if up:

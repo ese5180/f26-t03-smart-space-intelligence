@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.hands import HOLD_MS, STILL_HOLD_MS, Hands
+from s2i_hub.hands import HOLD_MS, STILL_HOLD_MS, STILL_KEEP_MS, Hands
 
 PERSON = {"id": 3, "x_mm": 0, "y_mm": 2000, "z_mm": -300}
 WALKING = {**PERSON, "vy_mm_s": 800}
@@ -79,6 +79,16 @@ class HandTests(unittest.TestCase):
         sparse = ([BODY + [hand()]] + [BODY] * 19) * 6
         shown = self.frames([BODY + [hand()]] * 2 + sparse)
         self.assertTrue(all(shown[1:]))
+
+    def test_once_up_a_hand_is_kept_up_by_points_at_zero_speed(self):
+        """The radar's minor-motion pass reports a hand held still at zero speed."""
+        shown = self.frames([BODY + [hand()]] * 2 + [BODY + [hand(speed=0)]] * 60)
+        self.assertTrue(all(shown[1:]))
+
+    def test_but_not_for_ever(self):
+        shown = self.frames([BODY + [hand()]] * 2 + [BODY + [hand(speed=0)]] * 150)
+        last_up = max(i for i, s in enumerate(shown) if s)
+        self.assertEqual(last_up * 100, 100 + STILL_KEEP_MS + STILL_HOLD_MS)
 
     def test_but_a_point_now_and_then_puts_no_hand_up(self):
         shown = self.frames(([BODY + [hand()]] + [BODY] * 19) * 6)

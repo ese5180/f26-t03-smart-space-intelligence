@@ -22,6 +22,12 @@ the page showed the hand for 85% of 35 s of waving at 2 m that morning against 6
 waves of 11/2 against 64%. The cost is in the seconds after those waves, the hand down: it stayed up for 39% of them
 against 24%, and at a desk for 5% of the time against 3%.
 
+The radar does see a hand held still, now and then: its minor-motion pass (sigProcChainCfg mode 3) looks for points that
+barely move over eight frames and reports them at zero speed. Those cannot put a hand up, since heads and reflections
+give them too, but once a hand is up they keep it there, for up to 10 s after it last moved. In 11:38:37 to 11:38:44 on
+11/3, an arm up 1.7 m away, the hand was drawn for 61% of the time against 40%, and for 96% of the waving at 2 m that
+morning against 85%; in the seconds after the asked waves of 11/2, the hand down, 42% against 39%.
+
 Which side the hand is on is weaker. Across the beam the raised points sat 0.06 to 0.3 m off the middle of the track on
 average, to the radar's left in one try and its right in five, but most of a try's frames on one side in only four,
 with no camera to say which hand was used. So where the hand is goes out as measured, and the page keeps an arm until
@@ -45,12 +51,14 @@ FRAMES, WINDOW_MS = 2, 1500   # a hand goes up with this many raised frames this
 HOLD_MS = 800            # ...until this long after the last...
 STILL_HOLD_MS = 3000     # ...or this long, with the person standing still, which a hand held up mostly is
 STILL_MM_S = 300         # the walking speed at which the page's figure starts to walk
+STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed too, until this long after it last moved
 
 
 class Hands:
     def __init__(self):
         self.raised = {}     # track id: deque of (t_ms, x, y, z, points, nearer) for each frame with raised points, in mm
         self.up = {}         # track id: (t_ms, x, y, z, nearer) when its hand was last seen up, and where
+        self.moved = {}      # track id: t_ms of the last frame its raised hand was seen moving
 
     def frame(self, targets, points, now_ms, radar=(0, 0)):
         """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
@@ -59,13 +67,17 @@ class Hands:
         for target in targets:
             track = target["id"]
             recent = self.raised.setdefault(track, deque())
+            seen = self.up.get(track)
+            hold = STILL_HOLD_MS if math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) < STILL_MM_S else HOLD_MS
             spot = self._raised(target, points, radar)
+            if spot:
+                self.moved[track] = now_ms
+            elif seen and now_ms - seen[0] <= hold and now_ms - self.moved.get(track, now_ms) <= STILL_KEEP_MS:
+                spot = self._raised(target, points, radar, still=True)
             if spot:
                 recent.append((now_ms, *spot))
             while recent and now_ms - recent[0][0] > WINDOW_MS:
                 recent.popleft()
-            seen = self.up.get(track)
-            hold = STILL_HOLD_MS if math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) < STILL_MM_S else HOLD_MS
             if spot and (len(recent) >= FRAMES or seen and now_ms - seen[0] <= hold):
                 weight = sum(entry[4] for entry in recent)
                 seen = self.up[track] = (now_ms, *(sum(entry[i] * entry[4] for entry in recent) / weight for i in (1, 2, 3)),
@@ -76,18 +88,20 @@ class Hands:
         tracks = {target["id"] for target in targets}
         self.raised = {track: recent for track, recent in self.raised.items() if track in tracks}
         self.up = {track: seen for track, seen in self.up.items() if track in tracks}
+        self.moved = {track: t_ms for track, t_ms in self.moved.items() if track in tracks}
         return hands
 
     @staticmethod
-    def _raised(target, points, radar=(0, 0)):
+    def _raised(target, points, radar=(0, 0), still=False):
         """The mean of this frame's raised points round one track, how many, and how much nearer the radar they are than
-        the rest of that person's points, or None. There is always a rest: the mean is lower than any raised point."""
+        the rest of that person's points, or None. There is always a rest: the mean is lower than any raised point.
+        Only moving points count, or with still, those at zero speed as well."""
         x0, y0 = target.get("x_mm", 0), target.get("y_mm", 0)
         near = [point for point in points if math.hypot(point[0] - x0, point[1] - y0) < NEAR_M * 1000]
         if not near:
             return None
         level = fmean(point[2] for point in near) + ABOVE_M * 1000
-        up = [point for point in near if level <= point[2] <= CEILING_M * 1000 and abs(point[3]) >= MOVING_MM_S]
+        up = [point for point in near if level <= point[2] <= CEILING_M * 1000 and (still or abs(point[3]) >= MOVING_MM_S)]
         if not up:
             return None
         body = [point for point in near if point[2] < level]

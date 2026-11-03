@@ -1,7 +1,8 @@
 """Short exercises with a real person, because a green status light cannot prove the sensing works.
 
 Walk: someone visits every area, and each is ticked once the radar has put them there.
-Wave: the Hub asks for waves at set times, so the answer is a score and not an impression.
+Wave: the Hub asks for waves at set times, so the answer is a score and not an impression. Every other try asks for a
+hand raised and held still instead, which must not be heard as a wave: on 11/3 raising a hand was, and nothing measured it.
 Postures: the Hub asks someone to stand, sit and lie down, and measures the height of each.
 Trace: someone walks along the walls and the Hub draws the room from it.
 Places: someone goes to the door, the bed, a chair and the bathroom door, and each becomes an area where the radar put them,
@@ -21,7 +22,7 @@ READY_MS = 5000
 WAVE_MS, STILL_MS = 5000, 5000
 PERIOD_MS = WAVE_MS + STILL_MS
 LATE_MS = 1500            # the detector answers after the wave has started to end
-TRIES = 6
+TRIES = 8                 # four waves and four hands held up, in turn
 POSES = ("stand", "sit", "lie")
 SETTLE_MS, HOLD_MS = 10_000, 20_000
 POSE_MS = SETTLE_MS + HOLD_MS
@@ -198,6 +199,11 @@ class Places:
         return {"found": list(self.found), "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped}
 
 
+def asks(number):
+    """What try number (from 0) of a wave trial asks for: a wave, or a hand held up and still."""
+    return "hold" if number % 2 else "wave"
+
+
 class WaveTrial:
     kind = "wave"
 
@@ -206,6 +212,7 @@ class WaveTrial:
         self.scored = set()
         self.seen_ms = []
         self.unasked_ms = []
+        self.held_ms = []        # waves heard while a hand was held up
         self.someone = set()
         self.hands = False
         self.stopped = None
@@ -217,7 +224,7 @@ class WaveTrial:
         if since < 0:
             return "ready", 0
         number = since // PERIOD_MS
-        return ("wave" if since % PERIOD_MS < WAVE_MS else "still"), number
+        return (asks(number) if since % PERIOD_MS < WAVE_MS else "still"), number
 
     def _advance(self, t_ms):
         self.reached = self.phase(t_ms)
@@ -240,8 +247,10 @@ class WaveTrial:
         if number >= TRIES:
             return
         since = (t_ms - self.started_ms - READY_MS) % PERIOD_MS
-        if kind == "wave" or (kind == "still" and since < WAVE_MS + LATE_MS):
-            if number not in self.scored:
+        if kind != "ready" and (kind != "still" or since < WAVE_MS + LATE_MS):
+            if asks(number) == "hold":
+                self.held_ms.append(t_ms)
+            elif number not in self.scored:
                 self.scored.add(number)
                 self.seen_ms.append(t_ms)
         else:
@@ -252,20 +261,26 @@ class WaveTrial:
         self.stopped = reason
         self.running = False
 
-    def _asked(self):
+    def _tries(self, what):
+        """The tries of this kind begun so far."""
         kind, number = self.reached
-        return 0 if kind == "ready" else min(number + 1, TRIES)
+        return [n for n in range(0 if kind == "ready" else min(number + 1, TRIES)) if asks(n) == what]
+
+    def _asked(self):
+        return len(self._tries("wave"))
 
     def snapshot(self):
         kind, number = self.reached
         return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": kind, "try": min(number + 1, TRIES), "tries": TRIES, "asked": self._asked(),
-                "seen": len(self.scored), "unasked": len(self.unasked_ms), "away": self._asked() - len(self.someone), "hands": self.hands}
+                "seen": len(self.scored), "unasked": len(self.unasked_ms), "holds": len(self._tries("hold")), "held": len(self.held_ms),
+                "away": self._asked() - len(self.someone), "hands": self.hands}
 
     def result(self):
         asked = self._asked()
-        return {"seen": len(self.scored), "tries": asked, "unasked": len(self.unasked_ms), "away": asked - len(self.someone), "hands": self.hands,
-                "asks_ms": [self.started_ms + READY_MS + n * PERIOD_MS for n in range(asked)], "seen_ms": self.seen_ms, "unasked_ms": self.unasked_ms,
-                "wave_ms": WAVE_MS, "stopped": self.stopped}
+        when = lambda what: [self.started_ms + READY_MS + n * PERIOD_MS for n in self._tries(what)]
+        return {"seen": len(self.scored), "tries": asked, "unasked": len(self.unasked_ms), "holds": len(self._tries("hold")), "held": len(self.held_ms),
+                "away": asked - len(self.someone), "hands": self.hands, "asks_ms": when("wave"), "holds_ms": when("hold"), "seen_ms": self.seen_ms,
+                "unasked_ms": self.unasked_ms, "held_ms": self.held_ms, "wave_ms": WAVE_MS, "stopped": self.stopped}
 
 
 class PostureTrial:

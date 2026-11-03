@@ -125,7 +125,7 @@ const TIMELINE_TEXT = {
   'notify.sent': (d) => `Message sent by ${d.channel}`,
   'notify.failed': (d) => `Could not send a message by ${d.channel}`,
   'drill.walk': (d) => `Walked the room: ${d.seen} of ${areaCount(d.areas)} seen`,
-  'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}`,
+  'drill.wave': (d) => `Tried waving: ${d.seen} of ${d.tries} seen${d.unasked ? `, ${d.unasked} without being asked` : ''}${d.held ? `, ${d.held} with a hand held up` : ''}`,
   'drill.posture': () => 'Stood, sat and lay down for the radar',
   'drill.places': (d) => (d.found.length ? `Marked ${d.found.length === 1 ? 'a place' : `${d.found.length} places`}` : 'No places were marked'),
   'drill.trace': (d) => (d.width ? `Walked the walls: about ${d.width} by ${d.depth} m` : 'Walked the walls, but not a whole lap'),
@@ -385,10 +385,11 @@ function walkWords(drill) {
 }
 
 function waveWords(drill) {
-  const progress = `Try ${drill.try} of ${drill.tries}. ${drill.seen} seen so far.`;
+  const progress = `Try ${drill.try} of ${drill.tries}. ${drill.seen} of ${drill.asked} waves seen so far.`;
   if (drill.running) {
     if (drill.phase === 'wave') return {line: 'Wave now', note: `${progress} Big, fast waves.`, tone: 'wait'};
-    return {line: 'Stand still', note: drill.phase === 'ready' ? 'Face the radar, about 2 metres away. It will chime when it is time to wave.' : progress, tone: 'wait'};
+    if (drill.phase === 'hold') return {line: 'Raise a hand and hold it still', note: `${progress} Do not wave. This must not be taken for a wave.`, tone: 'wait'};
+    return {line: drill.phase === 'ready' ? 'Stand still' : 'Hand down, stand still', note: drill.phase === 'ready' ? 'Face the radar, about 2 metres away. It will chime at each step.' : progress, tone: 'wait'};
   }
   if (!drill.asked) return {line: 'Stopped', note: 'Nothing was tried.', tone: 'wait'};
   if (drill.away === drill.asked) return {line: 'Nobody was in view', note: 'Stand facing the radar, about 2 metres away, and try again.', tone: 'warn'};
@@ -396,8 +397,9 @@ function waveWords(drill) {
   const waves = drill.asked === 1 ? 'wave' : 'waves';
   const asked = drill.seen === drill.asked ? `All ${drill.asked} ${waves} seen` : `${drill.seen} of ${drill.asked} ${waves} seen`;
   const stray = drill.unasked ? `It also saw ${drill.unasked} when you had not been asked.` : 'It saw none when you had not been asked.';
+  const held = drill.holds ? ` It took a raised hand for a wave ${drill.held ? times(drill.held) : 'not once'} in ${drill.holds} tries.` : '';
   const away = drill.away ? ` Nobody was in view for ${drill.away} of the tries.` : '';
-  return {line: asked, note: `${stray}${away}`, tone: drill.seen / drill.asked >= PASSING_WAVES && !drill.unasked ? 'good' : 'warn'};
+  return {line: asked, note: `${stray}${held}${away}`, tone: drill.seen / drill.asked >= PASSING_WAVES && !drill.unasked && !drill.held ? 'good' : 'warn'};
 }
 
 const POSE_ASK = {stand: 'Stand up', sit: 'Sit down', lie: 'Lie down'};
@@ -475,8 +477,9 @@ function drillActions(drill) {
 
 function renderDrill(drill) {
   stage.setLongTrail(drill?.kind === 'walk' || drill?.kind === 'trace');
-  const act = drill?.running && (drill.phase === 'wave' || drill.kind === 'posture');
-  $('headline').dataset.go = String(Boolean(drill?.running && drill.phase === 'wave'));
+  // A wave trial chimes at every step, a hand going up or down included, so that nobody has to watch the screen
+  const act = drill?.running && (drill.kind === 'wave' ? drill.phase !== 'ready' : drill.kind === 'posture');
+  $('headline').dataset.go = String(Boolean(drill?.running && (drill.phase === 'wave' || (drill.kind === 'wave' && drill.phase === 'hold'))));
   const cue = drill?.running ? `${drill.phase}${drill.try}` : '';
   if (cue !== heardCue && act) chime();
   heardCue = cue;

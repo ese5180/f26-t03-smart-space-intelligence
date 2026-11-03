@@ -157,7 +157,7 @@ class WaveTrialTests(unittest.TestCase):
         self.assertEqual(drill.phase(ask(0) - 1), ("ready", 0))
         self.assertEqual(drill.phase(ask(0)), ("wave", 0))
         self.assertEqual(drill.phase(ask(0) + WAVE_MS), ("still", 0))
-        self.assertEqual(drill.phase(ask(1)), ("wave", 1))
+        self.assertEqual(drill.phase(ask(1)), ("hold", 1))
 
     def test_ends_after_the_last_try(self):
         drill = self.play(())
@@ -166,11 +166,11 @@ class WaveTrialTests(unittest.TestCase):
         self.assertFalse(drill.running)
 
     def test_a_wave_when_asked_scores(self):
-        result = self.play({ask(0) + 2500, ask(3) + 3000}).result()
-        self.assertEqual((result["seen"], result["unasked"], result["tries"]), (2, 0, TRIES))
+        result = self.play({ask(0) + 2500, ask(2) + 3000}).result()
+        self.assertEqual((result["seen"], result["unasked"], result["held"], result["tries"], result["holds"]), (2, 0, 0, TRIES // 2, TRIES // 2))
 
     def test_a_wave_just_after_the_end_of_the_try_still_counts_for_it(self):
-        result = self.play({ask(1) + WAVE_MS + 800}).result()
+        result = self.play({ask(2) + WAVE_MS + 800}).result()
         self.assertEqual((result["seen"], result["unasked"]), (1, 0))
 
     def test_a_wave_nobody_asked_for_is_counted_against_it(self):
@@ -190,7 +190,7 @@ class WaveTrialTests(unittest.TestCase):
         drill = WaveTrial(0)
         drill.frame([at(1, 1)], HANDS, ask(1) + 100)
         drill.stop(ask(1) + 200, "asked")
-        self.assertEqual(drill.snapshot()["asked"], 2)
+        self.assertEqual((drill.snapshot()["asked"], drill.snapshot()["holds"]), (1, 1))
         self.assertEqual(WaveTrial(0).snapshot()["asked"], 0)
 
     def test_a_try_with_nobody_in_view_is_named(self):
@@ -206,7 +206,7 @@ class WaveTrialTests(unittest.TestCase):
 
     def test_keeps_every_time_so_the_run_can_be_used_as_labels(self):
         result = self.play({ask(0) + 2500}).result()
-        self.assertEqual(result["asks_ms"][:2], [ask(0), ask(1)])
+        self.assertEqual((result["asks_ms"][:2], result["holds_ms"][:2]), ([ask(0), ask(2)], [ask(1), ask(3)]))
         self.assertEqual(result["seen_ms"], [ask(0) + 2500])
 
 
