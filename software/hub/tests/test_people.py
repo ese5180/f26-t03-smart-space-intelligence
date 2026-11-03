@@ -358,6 +358,32 @@ class Split(unittest.TestCase):
         self.assertEqual(self.run_for(track(1, 0, 1900), track(2, -300, 1850)), [1, 2])
 
 
+class ArmUp(unittest.TestCase):
+    """11/3 at 16:51: someone on a chair 1.1 m away raised an arm and their track was pulled 0.77 m along it."""
+
+    def run_for(self, armed):
+        steady, out = Steady(), None
+        for i in range(30):   # sitting still
+            steady.among([track(1, 0, 1100)], i * PERIOD_MS, {"track": 1, "near": 6, "toward": 0, "away": 0})
+        for i in range(30):   # the arm goes up, with fast points, and the track follows it
+            out = steady.among([track(1, 550, 650)], 3000 + i * PERIOD_MS, {"track": 1, "near": 8, "toward": 4, "away": 4}, armed)
+        return spot_of(out[0])
+
+    def test_with_a_hand_up_they_stay_where_they_sat(self):
+        self.assertEqual(self.run_for({1}), (0, 1100))
+
+    def test_otherwise_the_track_is_followed(self):
+        self.assertEqual(self.run_for(set()), (550, 650))
+
+    def test_going_further_than_an_arm_reaches_is_walking(self):
+        steady, out = Steady(), None
+        for i in range(30):
+            steady.among([track(1, 0, 1100)], i * PERIOD_MS, {"track": 1, "near": 6, "toward": 0, "away": 0})
+        for i in range(30):
+            out = steady.among([track(1, 0, 2300)], 3000 + i * PERIOD_MS, {"track": 1, "near": 8, "toward": 4, "away": 4}, {1})
+        self.assertEqual(spot_of(out[0]), (0, 2300))
+
+
 class SameTrackAgain(unittest.TestCase):
     def test_someone_the_tracker_lost_is_known_when_found_nearby(self):
         people = People()

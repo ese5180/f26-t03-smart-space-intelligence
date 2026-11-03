@@ -54,6 +54,18 @@ radar; the lean-in had 11%, and three other changes on 11/3 that nobody wrote do
 needs 15%. Replayed, the labelled recording and the desk on 11/1 gave the same results as before, and the lean-in stayed
 seated. Nobody has been labelled standing up close by on the max profile yet.
 
+Further off it was the same on that profile. Someone sitting on a chair 1.1 to 1.5 m away and raising an arm now and
+then was stood up 13 times in 84 s. Their highest point averaged 1.26 to 1.41 m over 5 s with no arm up, on the line or
+over it, while standing 1.3 to 2.1 m away it averaged 1.38 to 1.79. What told them apart was the head: more than 0.1 m
+above the radar in a median 0 to 3% of frames sitting, at any distance that day, and 27 to 44% standing. So the line
+stands someone up only with the head up too, wherever heights land on lines no more than 0.14 m apart (to 2.2 m with
+32 height steps; on 16 the far rule is as it was). Frames with an arm up are left out of it, those in which the node
+counts arm points or a raised hand is drawn, and if they are most of the frames nothing changes until the arm comes
+down: an arm raised high lifted the body's mean with it and slipped past both. The close-by rule also holds until the
+track is 0.25 m past its edge, since a sitter's track there wandered across it and the rules took turns. Replayed, that
+sitting went from 13 changes to 1 (sitting down), raising an arm high from 2 to 0, and standing in three wave trials
+stayed standing throughout.
+
 Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
 track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
 
@@ -98,12 +110,15 @@ SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
 FAST_NEEDED, FAST_MS = 10, 15_000  # sitting and standing only swap with this many fast points this recently
-NEAR_M = 1.3             # closer than this, sitting and standing are read by the line below
+NEAR_M = 1.3             # closer than this, sitting and standing are read by the line below...
+NEAR_BACK_M = .25        # ...until this much further off again
 NEAR_LINE_M = 1.33
 NEAR_DOWN_M, NEAR_DOWN_MS = .04, 2000   # sitting is this far under the line, over this long
 NEAR_UP_M, NEAR_UP_MS = .05, 3000       # standing is this far over it, over this long
 NEAR_FAST_MS = 5000      # and both need the fast points this recently
-HEAD_ABOVE_M, HEAD_SHARE = .1, .15   # and standing needs the highest point this far above the radar in this share of frames
+HEAD_ABOVE_M, HEAD_SHARE = .1, .15   # and standing needs the highest point this far above the radar in this share of frames,
+HEAD_STEP_M = .14        # close by, and further off where heights land on lines no further apart than this,
+ARMLESS_SHARE = .6       # in frames with no arm up, which must be this share of them
 WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
 SWAP_MS = 2000           # sitting and standing swap at most this often. Nobody does it faster, and the windows behind them differ
 CEILING_M = .95          # higher than this above the radar is a reflection
@@ -127,6 +142,8 @@ class Track:
         self.swapped_ms = None
         self.last = None         # (t_ms, x, y) when last seen
         self.tops = deque()      # (t_ms, height of the highest point near this track)
+        self.armless = deque()   # the same, from frames with no arm up: none counted by the node, no raised hand drawn
+        self.near = False        # read by the close-by rule
         self.fast = deque()      # (t_ms, fast points near this track)
         self.has_motion = False
         self.levels = deque()    # (t_ms, mean height of the points near this track)
@@ -175,7 +192,18 @@ class Postures:
         away = math.hypot(*entry.last[1:])
         line = max(SEAT_LINE_M, radar_height_m - SEAT_STEPS / self.grid * away)
         line += SEAT_MARGIN * away * (1 if entry.posture == SIT else -1)
-        return SIT if mean(top for _, top in entry.tops) < line else STAND
+        if mean(top for _, top in entry.tops) < line:
+            return SIT
+        fine = away / self.grid <= HEAD_STEP_M
+        return SIT if entry.posture == SIT and fine and not self._head_up(entry, entry.last[0], radar_height_m, TOP_MS) else STAND
+
+    def _head_up(self, entry, t_ms, radar_height_m, ms):
+        """Has the head shown above the radar in enough of these frames, those with an arm up left out?"""
+        tops = [top for seen_ms, top in entry.armless if t_ms - seen_ms <= ms]
+        every = sum(t_ms - seen_ms <= ms for seen_ms, _ in entry.tops)
+        if len(tops) < max(frames_at(TOP_MIN, self.rate), ARMLESS_SHARE * every):
+            return False   # an arm up most of the time: nothing to tell by
+        return sum(top > radar_height_m + HEAD_ABOVE_M for top in tops) >= HEAD_SHARE * len(tops)
 
     def _close_by(self, entry, t_ms, radar_height_m):
         """Stays as it was unless the readings are clear, so a few frames with no points change nothing."""
@@ -188,7 +216,7 @@ class Postures:
         if len(tops) < frames_at(TOP_MIN, self.rate):
             return entry.posture
         if sitting:
-            head = sum(top > radar_height_m + HEAD_ABOVE_M for top in tops) >= HEAD_SHARE * len(tops)
+            head = self._head_up(entry, t_ms, radar_height_m, NEAR_UP_MS)
             return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M and head else SIT
         return SIT if median(tops) < NEAR_LINE_M - NEAR_DOWN_M else STAND
 
@@ -200,7 +228,9 @@ class Postures:
             return FLOOR
         if in_bed and height < (OFF_BED_M if entry.posture == LIE else BED_M):
             return LIE
-        if entry.has_motion and entry.posture in UPRIGHT and math.hypot(*entry.last[1:]) <= NEAR_M:
+        away = math.hypot(*entry.last[1:])
+        entry.near = away <= NEAR_M or (entry.near and away <= NEAR_M + NEAR_BACK_M)
+        if entry.has_motion and entry.posture in UPRIGHT and entry.near:
             return self._close_by(entry, t_ms, radar_height_m)
         walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
         wanted = STAND if walked else self._upright(entry, height, radar_height_m)
@@ -208,7 +238,7 @@ class Postures:
         return entry.posture if entry.has_motion and entry.posture in UPRIGHT and not moved else wanted
 
     @staticmethod
-    def _points(entry, motion, radar_height_m, t_ms):
+    def _points(entry, motion, radar_height_m, t_ms, hand_up=False):
         """What the radar node said about the points near this track. It only says for one track at a time."""
         entry.has_motion = True
         if motion["near"]:
@@ -217,6 +247,8 @@ class Postures:
         entry.heard_ms = entry.heard_ms or t_ms
         if motion["near"] and motion["top_m"] <= CEILING_M:
             entry.tops.append((t_ms, motion["top_m"] + radar_height_m))
+            if not motion.get("raised", 0) and not hand_up:
+                entry.armless.append((t_ms, motion["top_m"] + radar_height_m))
         if motion["toward"] + motion["away"]:
             entry.fast.append((t_ms, motion["toward"] + motion["away"]))
 
@@ -239,6 +271,8 @@ class Postures:
             entry.recent.popleft()
         while entry.tops and abs(t_ms - entry.tops[0][0]) > TOP_MS:
             entry.tops.popleft()
+        while entry.armless and abs(t_ms - entry.armless[0][0]) > TOP_MS:
+            entry.armless.popleft()
         while entry.fast and abs(t_ms - entry.fast[0][0]) > FAST_MS:
             entry.fast.popleft()
 
@@ -261,9 +295,10 @@ class Postures:
         return (posture in UPRIGHT and entry.posture in UPRIGHT and entry.swapped_ms is not None
                 and abs(t_ms - entry.swapped_ms) < SWAP_MS)
 
-    def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False):
+    def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False, hand_up=lambda track: False):
         """targets are this frame's tracks, motion the radar node's summary of one track or a list with one per track, and
-        in_bed(track id) says if a track is in a bed area. Returns a note for each track whose posture changed."""
+        in_bed(track id) says if a track is in a bed area, and hand_up(track id) if a raised hand is drawn for it. Returns a
+        note for each track whose posture changed."""
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []
@@ -280,7 +315,7 @@ class Postures:
                 continue
             entry.recent.append((t_ms, z_m + radar_height_m, x, y))
             if track in told:
-                self._points(entry, told[track], radar_height_m, t_ms)
+                self._points(entry, told[track], radar_height_m, t_ms, hand_up(track))
                 self._went_down(entry, t_ms)
             elif entry.has_motion and told:
                 entry.heard_ms = t_ms  # it spoke of someone else, so this says nothing about this track

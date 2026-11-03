@@ -411,14 +411,14 @@ class GatewayState:
         motions = protocol.motions_of(p)
         # Steady holds the nearest person against their track sliding off. Someone further away has fewer fast points
         # when they walk, so holding them too, untried, could leave them behind.
-        inside = self._in_the_room(self.steady.among(p["targets"], now_ms, p.get("motion")), now_ms)
+        inside = self._in_the_room(self.steady.among(p["targets"], now_ms, p.get("motion"), set(self.hands.up)), now_ms)
         if motions:
             self.motion_ms = now_ms
             motions = [motion for motion in motions if not self.steady.holding(motion["track"])]
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self.radar_pose["height"]
         people = self.people.among(inside, now_ms, motions)
-        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed)
+        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed, lambda track: track in self.hands.up)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms)} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}

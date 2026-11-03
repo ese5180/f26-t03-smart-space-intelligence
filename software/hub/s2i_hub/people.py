@@ -55,6 +55,7 @@ APART_MM = 1300       # closer to someone than this, it may be the same person
 BESIDE_MM = 800       # a held person's track turning up again lands this close; people standing together are closer than 1.3 m
 WOBBLE_MM = 500       # a body's points wander this far with nobody going anywhere
 SETTLED_MM = 100      # someone held stays held until their track is back this close
+ARM_REACH_MM = 1000   # a raised arm pulls a track no further than this from its person
 MOVING_POINTS, MOVING_MS = 6, 2000   # this many fast points this recently is someone moving. A sitter fidgets up to about here
 FOUND_SINCE_MS = 2000 # a track that turns up this long before someone is held can still be them; one there longer is someone else
 GHOST_MS, GHOST_POINTS = 10_000, 10   # fewer points than this round a track for this long: nobody is there
@@ -169,10 +170,16 @@ class Steady:
             self.places.pop(key, None)
         self.left = [place for place in self.left if t_ms - place.last_ms <= RETURN_MS]
 
-    def among(self, targets, t_ms, motion=None):
-        """This frame's targets, with anyone only the track has moved put back, and in the same form and order."""
+    def among(self, targets, t_ms, motion=None, armed=()):
+        """This frame's targets, with anyone only the track has moved put back, and in the same form and order. armed
+        holds the tracks a raised hand is drawn for.
+
+        A raised arm moves the track too. Clutter removal leaves a still body few points and the moving arm many, and on
+        11/3 at 16:51 someone sitting on a chair 1.1 m away who raised an arm had their track pulled 0.77 m along it and
+        up to 1.6 m off the floor: the page walked them over and read them standing. So while a hand is up the person
+        stays where they were, until the track is further off than an arm reaches."""
         self._forget(t_ms)
-        held = {}
+        held, pinned = {}, {}
         for target in targets:
             place = self.places.get(target["id"]) or self._begin(target, t_ms)
             place.last_ms = t_ms
@@ -180,19 +187,25 @@ class Steady:
             told = motion and motion.get("track") == target["id"]
             place.note(motion if told else None, t_ms)
             x_mm, y_mm = spot(target)
+            arm = target["id"] in armed and place.told and place.off(x_mm, y_mm) <= ARM_REACH_MM
             nearer = place.found is None and math.hypot(x_mm, y_mm) < math.hypot(place.x_mm, place.y_mm)
-            if place.moving or not place.told or nearer or (not told and place.off(x_mm, y_mm) <= WOBBLE_MM):
+            if not arm and (place.moving or not place.told or nearer or (not told and place.off(x_mm, y_mm) <= WOBBLE_MM)):
                 place.settle(target)  # the node speaks of one track a frame, so silence is no reason to stop following
             was_held = place.held
-            place.held = place.off(x_mm, y_mm) > (SETTLED_MM if place.held else WOBBLE_MM)
+            place.held = not arm and place.off(x_mm, y_mm) > (SETTLED_MM if place.held else WOBBLE_MM)
             if place.held and not was_held:
                 place.held_ms = t_ms
             if place.held:
                 held[target["id"]] = place
+            elif arm and place.off(x_mm, y_mm) > SETTLED_MM:
+                pinned[target["id"]] = place
         steady = []
         for target in targets:
             place = held.get(target["id"])
-            if place is None:
+            if target["id"] in pinned:
+                place = pinned[target["id"]]
+                steady.append({**target, "x_mm": place.x_mm, "y_mm": place.y_mm, "z_mm": place.z_mm, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0})
+            elif place is None:
                 steady.append(target)
             elif not self._found(place, targets, held):
                 steady.append({**target, "x_mm": place.x_mm, "y_mm": place.y_mm, "z_mm": place.z_mm, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0})

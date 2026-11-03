@@ -16,6 +16,8 @@ export const DISPLAY = {
   glideS: 0.08,       // render-time easing toward the filtered position between 10 Hz measurements
   radar: [0, 0],      // where the radar stands in the room (m): a new figure faces it until it walks
   handAheadM: 0.05,   // a raised hand this much nearer the radar than the body, or further, says which way someone faces
+  seatSlackM: 0.45,   // someone sitting or lying stays put until their filtered place is this far off: on 11/3 a sitter's
+                      // track wandered 0.38 m (90th percentile) over a minute and a half on a chair 1.1 to 1.5 m away
 };
 
 // One-Euro filter (Casiez, Roussel, Vogel, CHI 2012) on a 2-D point: the cutoff grows with speed.
@@ -48,16 +50,24 @@ class TrackView {
   constructor(id, o) {
     Object.assign(this, {
       id, o, hits: 0, firstT: null, lastT: null, filt: new OneEuro2(o.minCutoff, o.beta),
-      fx: 0, fy: 0, vx: 0, vy: 0, speed: 0, walking: false, backward: false,
+      fx: 0, fy: 0, vx: 0, vy: 0, speed: 0, walking: false, backward: false, seat: null,
       x: null, y: null, yaw: 0, targetYaw: 0, amp: 0, phase: 0,
       state: undefined, pending: undefined, pendingSince: 0, labelT: -1e9, confirmedT: null,
     });
   }
 
   measure(k, t, state) {
-    const [fx, fy] = this.filt.filter(k.x, k.y, t);
+    let [fx, fy] = this.filt.filter(k.x, k.y, t);
     const a = 0.35;  // the TI velocity is already filtered; a light extra smoothing keeps heading calm
-    Object.assign(this, { fx, fy, vx: this.vx + a * (k.vx - this.vx), vy: this.vy + a * (k.vy - this.vy) });
+    let vx = this.vx + a * (k.vx - this.vx), vy = this.vy + a * (k.vy - this.vy);
+    if (k.seated) {  // a seated figure does not wander or walk with its track
+      if (this.seat === null || Math.hypot(fx - this.seat[0], fy - this.seat[1]) > this.o.seatSlackM) this.seat = [fx, fy];
+      [fx, fy] = this.seat;
+      vx = vy = 0;
+    } else {
+      this.seat = null;
+    }
+    Object.assign(this, { fx, fy, vx, vy });
     this.speed = Math.hypot(this.vx, this.vy);
     if (this.walking ? this.speed < this.o.walkOff : this.speed > this.o.walkOn) {
       this.walking = !this.walking;
@@ -149,7 +159,7 @@ export class DisplayTracks {
     return this.tracks.get(id)?.faceHand(nearer);
   }
 
-  // one radar frame: targets [{id, x, y, vx, vy}] measured at t (s); states: Map id -> any comparable value
+  // one radar frame: targets [{id, x, y, vx, vy, seated}] measured at t (s); states: Map id -> any comparable value
   update(t, targets, states = new Map()) {
     for (const k of targets) {
       if (!this.tracks.has(k.id)) this.tracks.set(k.id, new TrackView(k.id, this.o));

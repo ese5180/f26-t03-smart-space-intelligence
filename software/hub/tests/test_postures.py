@@ -126,6 +126,57 @@ class CloseByTests(unittest.TestCase):
         self.assertEqual(postures.of(1), STAND)
 
 
+class OnAChair(unittest.TestCase):
+    """11/3 on the max profile (32 height steps): someone on a chair 1.1 to 1.5 m away, raising an arm now and then, was
+    stood up 13 times in 84 s. Sitting, their highest point sat on the line; standing, the head shows above the radar."""
+
+    def frames(self, postures, seconds, start_ms, top, y=1.45, head=None, arm=None, fast=2):
+        for i in range(int(seconds * 1000 / FRAME_MS)):
+            highest = head if head is not None and i % 4 == 0 else arm if arm is not None and i % 3 == 0 else top
+            motion = {"track": 1, "near": 6, "toward": fast, "away": 0, "mean_m_s": 0, "height_m": -.4,
+                      "top_m": highest - RADAR_M, "raised": int(arm is not None and i % 3 == 0)}
+            postures.frame([target(1.05, 0, y)], RADAR_M, start_ms + i * FRAME_MS, motion)
+
+    def sitting(self):
+        postures = Postures()
+        postures.grid = 16
+        self.frames(postures, 6, 0, 1.15)
+        self.assertEqual(postures.of(1), SIT)
+        return postures
+
+    def test_a_sitter_reading_on_the_line_stays_sitting(self):
+        postures = self.sitting()
+        self.frames(postures, 10, 6000, 1.40)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_standing_up_shows_the_head(self):
+        postures = self.sitting()
+        self.frames(postures, 10, 6000, 1.40, head=1.75)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_an_arm_raised_is_not_the_head(self):
+        postures = self.sitting()
+        self.frames(postures, 10, 6000, 1.40, arm=2.05)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_nor_when_the_node_misses_the_arm_but_a_hand_is_drawn(self):
+        postures = Postures()
+        postures.grid = 16
+        self.frames(postures, 6, 0, 1.15)
+        for i in range(100):
+            motion = {"track": 1, "near": 6, "toward": 2, "away": 0, "mean_m_s": 0, "height_m": -.2,
+                      "top_m": (1.9 if i % 2 else 1.4) - RADAR_M, "raised": 0}
+            postures.frame([target(1.05, 0, 1.45)], RADAR_M, 6000 + i * FRAME_MS, motion, hand_up=lambda track: True)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_on_the_old_grid_further_off_it_is_as_it_was(self):
+        """16 height steps put lines 0.18 m apart at 1.45 m, too coarse to see the head by."""
+        postures = Postures()
+        self.frames(postures, 6, 0, 1.0)
+        self.frames(postures, 10, 6000, 1.40)
+        self.assertEqual(postures.of(1), STAND)
+
+
 class MarginTests(unittest.TestCase):
     """A height near a boundary stays on the side it came from. Without this, someone sitting at a desk on the evening of
     10/31 read as sitting, standing and on the floor by turns, and was once reported as still on the floor."""
