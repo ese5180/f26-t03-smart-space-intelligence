@@ -2,8 +2,8 @@
 of a bad link raises the same alerts at any replay speed."""
 from collections import deque
 
-EXPECTED_FPS = 10        # frameCfg in the radar configuration
-LOW_FPS, RECOVERED_FPS = 8, 9
+EXPECTED_FPS = 10        # frameCfg in the radar configuration, until its status says otherwise
+LOW, RECOVERED = .8, .9  # of that
 FRAME_WINDOW_MS = 10_000
 EVENT_WINDOW_MS = 60_000
 SETTLE_MS = 15_000       # subscribing to the first frame takes about 5.5 s, then the window fills
@@ -20,6 +20,7 @@ LEVELS = {"gateway_lost": "bad", "gateway_flapping": "bad", "radar_stale": "bad"
 
 class LinkHealth:
     def __init__(self):
+        self.expected_fps = EXPECTED_FPS
         self.alerts = {}
         self.next_review_ms = 0
         self.reset()
@@ -61,7 +62,7 @@ class LinkHealth:
 
     def summary(self, now_ms):
         self._trim(now_ms)
-        return {"fps_10s": self.rate(), "expected_fps": EXPECTED_FPS,
+        return {"fps_10s": self.rate(), "expected_fps": self.expected_fps,
                 "drops_60s": sum(count for _, count in self.drop_events),
                 "attempts_60s": sum(count for _, count in self.attempt_events)}
 
@@ -87,9 +88,9 @@ class LinkHealth:
         if summary["drops_60s"] >= DROP_LIMIT:
             wanted["frames_dropped"] = {"drops": summary["drops_60s"]}
         if self.subscribed_ms and not stale and now_ms - self.subscribed_ms >= SETTLE_MS:
-            limit = RECOVERED_FPS if "frames_low" in self.alerts else LOW_FPS
+            limit = self.expected_fps * (RECOVERED if "frames_low" in self.alerts else LOW)
             if summary["fps_10s"] < limit:
-                wanted["frames_low"] = {"fps": summary["fps_10s"], "expected_fps": EXPECTED_FPS}
+                wanted["frames_low"] = {"fps": summary["fps_10s"], "expected_fps": self.expected_fps}
         return wanted
 
     def review(self, now_ms, *, connected, link, stale, last_packet_ms):

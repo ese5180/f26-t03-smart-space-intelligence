@@ -66,6 +66,8 @@ were chosen on the same recordings they are quoted from."""
 from collections import deque
 import math
 
+from .protocol import frames_at
+
 WALK_M_S = .7            # a track faster than this is walking, and walking swings the arms
 SETTLE_MS = 1000         # stay quiet this long after walking
 FAST_M_S = .3
@@ -122,6 +124,10 @@ class Run:
 
 class WaveDetector:
     grid = GRID   # the radar's own, which the caller says
+    rate = 1.0    # frames a second over 10: counts of frames, and of points over frames, were tuned at 10
+
+    def _n(self, count):
+        return frames_at(count, self.rate)
 
     def __init__(self):
         self.bursts = []
@@ -191,7 +197,7 @@ class WaveDetector:
 
     def _one_way(self):
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
-        return max(toward, away) >= ONE_WAY and min(toward, away) == 0
+        return max(toward, away) >= self._n(ONE_WAY) and min(toward, away) == 0
 
     def _steady_far_away(self):
         """Raised points alone happen on their own. From far away they count only with the hand seen moving, and with
@@ -204,20 +210,20 @@ class WaveDetector:
         heights = [height for t_ms, height in self.hand_up if self.t_ms - t_ms <= NEAR_BURST[1]]
         fast = {row[0] for row in self.fast}
         moving = sum(self.t_ms - t_ms <= NEAR_BURST[1] and t_ms in fast for t_ms, _ in self.hand_up)
-        return bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and moving >= NEAR_MOVING and not self._one_way()
+        return bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and moving >= self._n(NEAR_MOVING) and not self._one_way()
 
     def _big_enough(self, range_m):
         """Turning is not enough: a sitter's hands do it at a keyboard. A wave moves a lot of the arm, both ways, up high."""
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
-        if toward + away < BIG_POINTS or min(toward, away) < BIG_EACH_WAY:
+        if toward + away < self._n(BIG_POINTS) or min(toward, away) < self._n(BIG_EACH_WAY):
             return False
-        return not self.has_height or range_m >= FAR_M or len(self.hand_up) >= BIG_HAND_FRAMES
+        return not self.has_height or range_m >= FAR_M or len(self.hand_up) >= self._n(BIG_HAND_FRAMES)
 
     def _arm_waving(self):
         """An arm up and moving, frame after frame, by someone staying where they are. Held up, it is up and still."""
         frames, ms = ARM
         drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
-        return sum(self.t_ms - t_ms <= ms for t_ms in self.arm) >= frames and drift < ARM_DRIFT_M
+        return sum(self.t_ms - t_ms <= ms for t_ms in self.arm) >= self._n(frames) and drift < ARM_DRIFT_M
 
     def _waving(self, range_m):
         if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)):
@@ -226,8 +232,8 @@ class WaveDetector:
             return True
         if range_m >= FAR_M:
             seated_head_is_raised = range_m > 2 * self.grid * (self.radar_m - SEATED_HEAD_M)
-            return not seated_head_is_raised and any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD) and self._steady_far_away()
-        return self._overhead_within(NEAR_BURST[1]) >= NEAR_BURST[0] and self._hand_moving()
+            return not seated_head_is_raised and any(self._overhead_within(ms) >= self._n(frames) for frames, ms in OVERHEAD) and self._steady_far_away()
+        return self._overhead_within(NEAR_BURST[1]) >= self._n(NEAR_BURST[0]) and self._hand_moving()
 
     def _trim(self, t_ms):
         while self.overhead and t_ms - self.overhead[0] > OVERHEAD_KEPT_MS:

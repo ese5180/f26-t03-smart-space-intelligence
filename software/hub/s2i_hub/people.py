@@ -42,7 +42,7 @@ showed all three went from 46% to 77% on that recording, and three recordings at
 from collections import deque
 import math
 
-from .protocol import by_track
+from .protocol import by_track, frames_at
 
 MOVED_MM = 800        # how far a doubtful track must get from where it began
 RETURN_MM = 1000      # the tracker loses people who keep still, and finds them again about here
@@ -68,7 +68,8 @@ def spot(target):
 
 
 class Track:
-    def __init__(self, x_mm, y_mm, person):
+    def __init__(self, x_mm, y_mm, person, owner):
+        self.owner = owner        # the People it belongs to, whose rate counts of frames go by
         self.x_mm = x_mm
         self.y_mm = y_mm
         self.person = person
@@ -85,19 +86,20 @@ class Track:
             self.points.popleft()
         # A node from 11/2 speaks of every track in every frame; an older one only of the nearest, now and then, and a few
         # frames of that are no reason to call anyone hollow.
-        told_long = (t_ms - self.first_ms >= GHOST_MS and len(self.points) >= GHOST_MS // 100 * .7
+        told_long = (t_ms - self.first_ms >= GHOST_MS and len(self.points) >= GHOST_MS // 100 * .7 * self.owner.rate
                      and t_ms - self.points[0][0] >= GHOST_MS * .8)
-        if told_long and sum(n for _, n in self.points) < GHOST_POINTS:
+        if told_long and sum(n for _, n in self.points) < frames_at(GHOST_POINTS, self.owner.rate):
             self.hollow_ms = t_ms
 
     def solid(self, t_ms):
-        return bool(self.points) and t_ms - self.points[-1][0] <= 1000 and sum(n for _, n in self.points) >= GHOST_POINTS
+        return bool(self.points) and t_ms - self.points[-1][0] <= 1000 and sum(n for _, n in self.points) >= frames_at(GHOST_POINTS, self.owner.rate)
 
 
 class Place:
     """Where a track's person is, as far as the radar has shown."""
 
-    def __init__(self, target):
+    def __init__(self, target, owner):
+        self.owner = owner    # the Steady it belongs to, whose rate counts of points go by
         self.settle(target)
         self.told = False     # the radar node has said something about the points near this track
         self.fast = deque()   # (t_ms, fast points)
@@ -122,20 +124,22 @@ class Place:
 
     @property
     def moving(self):
-        return sum(count for _, count in self.fast) >= MOVING_POINTS
+        return sum(count for _, count in self.fast) >= frames_at(MOVING_POINTS, self.owner.rate)
 
     def off(self, x_mm, y_mm):
         return math.hypot(x_mm - self.x_mm, y_mm - self.y_mm)
 
 
 class Steady:
+    rate = 1.0   # frames a second over 10; the counts here were tuned at 10
+
     def __init__(self):
         self.places = {}
         self.left = []   # places of tracks that ended
 
     def _begin(self, target, t_ms):
         """The tracker often ends a still person's track and begins again on the reflection. That is still them."""
-        place = Place(target)
+        place = Place(target, self)
         place.born_ms = t_ms
         x_mm, y_mm = spot(target)
         nearby = [old for old in self.left if math.hypot(x_mm - old.seen[0], y_mm - old.seen[1]) <= BESIDE_MM]
@@ -202,6 +206,8 @@ class Steady:
 
 
 class People:
+    rate = 1.0   # frames a second over 10; the counts here were tuned at 10
+
     def __init__(self):
         self.tracks = {}
         self.last_seen = {}  # id: where a person was, kept a while after their track ends
@@ -234,9 +240,9 @@ class People:
                 pair = (a["id"], b["id"])
                 gap = math.dist(spot(a), spot(b))
                 frames = self.close.get(pair, 0)
-                if gap <= TWIN_MM or (frames >= TWIN_FRAMES and gap <= TWIN_APART_MM):
+                if gap <= TWIN_MM or (frames >= frames_at(TWIN_FRAMES, self.rate) and gap <= TWIN_APART_MM):
                     close[pair] = frames + 1
-                    if close[pair] >= TWIN_FRAMES:
+                    if close[pair] >= frames_at(TWIN_FRAMES, self.rate):
                         hidden.add(max(was, key=was.get))
         self.close = close
         return [target for target in shown if target["id"] not in hidden]
@@ -255,7 +261,7 @@ class People:
             track.heard += 1
         x_mm, y_mm = spot(target)
         counted = [spot(other) for other in targets if other["id"] in self.tracks and self.tracks[other["id"]].person]
-        return (track.heard >= HEARD_FRAMES and math.hypot(x_mm, y_mm) <= HEARD_REACH_MM
+        return (track.heard >= frames_at(HEARD_FRAMES, self.rate) and math.hypot(x_mm, y_mm) <= HEARD_REACH_MM
                 and all(math.hypot(x_mm - x, y_mm - y) > APART_MM for x, y in counted))
 
     def among(self, targets, t_ms, motion=None):
@@ -269,7 +275,7 @@ class People:
             x_mm, y_mm = spot(target)
             track = self.tracks.get(target["id"])
             if track is None:
-                track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here))
+                track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here), self)
                 track.first_ms = t_ms
             track.last_ms = t_ms
             track.note_points(told.get(target["id"]), t_ms)

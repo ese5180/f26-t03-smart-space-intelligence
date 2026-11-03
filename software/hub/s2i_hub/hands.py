@@ -43,6 +43,8 @@ from collections import deque
 import math
 from statistics import fmean, median
 
+from .protocol import frames_at
+
 NEAR_M = .8              # the node's: points this close to a track are that person's
 ABOVE_M = .7             # and this far above their mean height is an arm, not the head or the chest
 CEILING_M = .95          # higher than this above the radar is a reflection
@@ -55,6 +57,8 @@ STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed t
 
 
 class Hands:
+    rate = 1.0   # frames a second over 10; FRAMES was tuned at 10
+
     def __init__(self):
         self.raised = {}     # track id: deque of (t_ms, x, y, z, points, nearer) for each frame with raised points, in mm
         self.up = {}         # track id: (t_ms, x, y, z, nearer) when its hand was last seen up, and where
@@ -78,7 +82,7 @@ class Hands:
                 recent.append((now_ms, *spot))
             while recent and now_ms - recent[0][0] > WINDOW_MS:
                 recent.popleft()
-            if spot and (len(recent) >= FRAMES or seen and now_ms - seen[0] <= hold):
+            if spot and (len(recent) >= frames_at(FRAMES, self.rate) or seen and now_ms - seen[0] <= hold):
                 weight = sum(entry[4] for entry in recent)
                 seen = self.up[track] = (now_ms, *(sum(entry[i] * entry[4] for entry in recent) / weight for i in (1, 2, 3)),
                                          fmean(entry[5] for entry in recent))

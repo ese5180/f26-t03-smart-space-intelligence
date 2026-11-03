@@ -54,11 +54,20 @@
 #define RADAR_GUI_MONITOR  "guiMonitor 2 3 0 0 0 1 0 0 1 1 1"
 #endif
 
+/* Kconfig S2I_RADAR_LITE says why */
+#ifdef CONFIG_S2I_RADAR_LITE
+#define RADAR_MICRO_DOPPLER "microDopplerCfg 0 0 0.5 0 1 1 12.5 87.5 1"
+#define RADAR_CLASSIFIER    "classifierCfg 0 3 4"
+#else
+#define RADAR_MICRO_DOPPLER "microDopplerCfg 1 0 0.5 0 1 1 12.5 87.5 1"
+#define RADAR_CLASSIFIER    "classifierCfg 1 3 4"
+#endif
+
 static const char *const radar_cfg_lines[] = {
 	"channelCfg 7 3 0",
 	"chirpComnCfg 15 0 0 128 4 28 0",
 	RADAR_CHIRP_TIMING,
-	"frameCfg 2 0 400 32 100 0",
+	"frameCfg 2 0 " STRINGIFY(CONFIG_S2I_RADAR_BURST_US) " 32 " STRINGIFY(CONFIG_S2I_RADAR_FRAME_MS) " 0",
 	"antGeometryCfg 0 0 1 1 0 2 0 1 1 2 0 3 2.418 2.418",
 	RADAR_GUI_MONITOR,
 	RADAR_SIG_PROC,
@@ -76,13 +85,13 @@ static const char *const radar_cfg_lines[] = {
 	"sensorPosition 0 0 1.46 0 0",
 	"staticBoundaryBox -3 3 0.5 7.5 -0.5 3",
 	"gatingParam 3 2 2 2 4",
-	"stateParam 3 3 12 300 5 3000",
+	"stateParam " CONFIG_S2I_RADAR_STATE_PARAM,
 	"allocationParam 6 10 0.1 4 0.5 20",
 	"maxAcceleration 0.4 0.4 0.1",
-	"trackingCfg 1 2 100 6 30.7 191.8 100",
+	"trackingCfg 1 2 100 6 " CONFIG_S2I_RADAR_TRACKING_SPEEDS " " STRINGIFY(CONFIG_S2I_RADAR_FRAME_MS),
 	"presenceBoundaryBox -3 3 0.5 7.5 -0.5 3",
-	"microDopplerCfg 1 0 0.5 0 1 1 12.5 87.5 1",
-	"classifierCfg 1 3 4",
+	RADAR_MICRO_DOPPLER,
+	RADAR_CLASSIFIER,
 };
 
 #define RADAR_CFG_BAUD_LINE "baudRate 500000"

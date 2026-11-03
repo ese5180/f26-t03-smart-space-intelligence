@@ -271,6 +271,22 @@ class ArmTests(unittest.TestCase):
         moved = {0, 21, 33, 87, 90, 91, 100, 106}
         self.assertEqual(arm(WaveDetector(), [1, 0] * 55, moving=[int(i in moved) for i in range(110)]), [])
 
+    def test_at_15_frames_a_second_it_takes_the_same_time_of_arm(self):
+        """Six moving frames in 3 s at 10 frames a second are nine at 15: frames 66 ms apart."""
+        def at_15(frames):
+            detector = WaveDetector()
+            detector.rate = 100 / 66
+            fired = []
+            for i in range(45):
+                count = int(i < frames)
+                frame = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .3 if count else -.2,
+                         "raised": count, "raised_moving": count}
+                if detector.frame(frame, 0, i * 66, -.4, (0, 2.3)):
+                    fired.append(i)
+            return fired
+        self.assertEqual(at_15(8), [])
+        self.assertEqual(at_15(9), [8])
+
     def test_someone_walking_with_their_arms_is_not(self):
         self.assertEqual(arm(WaveDetector(), [1, 0] * 10, speed=1.0), [])
 

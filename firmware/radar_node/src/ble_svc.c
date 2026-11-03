@@ -51,6 +51,7 @@ static void fill_status(uint8_t *buf)
 	st.profile = RADAR_PROFILE;
 	st.points_peak = radar_ctrl_take_points_peak();
 	radar_ctrl_take_timing(&st.processing_us, &st.sending_us);
+	st.frame_ms = CONFIG_S2I_RADAR_FRAME_MS;
 	s2i_status_encode(&st, buf, S2I_STATUS_LEN);
 }
 

@@ -96,6 +96,16 @@ class ProtocolTests(unittest.TestCase):
         older = p.decode(p.envelope(p.NODE_STATUS, status[:41]))
         self.assertEqual((older["profile"], older["processing_us"], older["sending_us"]), ("fine-tall", None, None))
 
+    def test_and_its_frame_period(self):
+        status = p.STATUS.pack(1, 0, 17, 1000, 294, 0, 0, 2, 500000, 0, 16) + bytes([2]) + (40).to_bytes(2, "little") \
+            + p.STATUS_TIMING.pack(42600, 7700) + (66).to_bytes(2, "little")
+        self.assertEqual(p.decode(p.envelope(p.NODE_STATUS, status))["frame_ms"], 66)
+        self.assertEqual(p.decode(p.envelope(p.NODE_STATUS, status[:49]))["frame_ms"], 100)
+
+    def test_counts_of_frames_keep_their_time(self):
+        self.assertEqual([p.frames_at(count, 100 / 66) for count in (1, 2, 6, 10)], [2, 3, 9, 15])
+        self.assertEqual([p.frames_at(count, 1.0) for count in (1, 2, 6, 10)], [1, 2, 6, 10])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -66,7 +66,7 @@ from collections import deque
 import math
 from statistics import mean, median
 
-from .protocol import by_track
+from .protocol import by_track, frames_at
 
 STAND, SIT, FLOOR, LIE = "stand", "sit", "floor", "lie"
 UPRIGHT = (STAND, SIT)
@@ -86,7 +86,7 @@ AFTER_WALK_MS = 15_000
 TOP_MS, TOP_MIN = 5000, 5   # the highest point is averaged over this long, from at least this many frames with points
 FLOOR_TOP_M = .8         # with its highest points above this, a track is not on the floor
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
-SEAT_FALL = .1875        # and the line under standing falls this much for each metre away, 1.5 elevation steps
+SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
 FAST_NEEDED, FAST_MS = 10, 15_000  # sitting and standing only swap with this many fast points this recently
 NEAR_M = 1.3             # closer than this, sitting and standing are read by the line below
@@ -127,6 +127,7 @@ class Track:
 
 class Postures:
     grid = GRID   # the radar's own, which its status says
+    rate = 1.0    # frames a second over 10; the counts of frames and fast points were tuned at 10
 
     def __init__(self):
         self.tracks = {}
@@ -152,32 +153,29 @@ class Postures:
         entry = self.tracks.get(track)
         return not (entry and entry.has_motion) or self.t_ms - entry.heard_ms <= HEARD_MS
 
-    @staticmethod
-    def _on_the_floor(entry, height, in_bed):
+    def _on_the_floor(self, entry, height, in_bed):
         if entry.posture == FLOOR and not in_bed:
             return height < OFF_FLOOR_M
-        return height < FLOOR_M and not (len(entry.tops) >= TOP_MIN and median(top for _, top in entry.tops) > FLOOR_TOP_M)
+        return height < FLOOR_M and not (len(entry.tops) >= frames_at(TOP_MIN, self.rate) and median(top for _, top in entry.tops) > FLOOR_TOP_M)
 
-    @staticmethod
-    def _upright(entry, height, radar_height_m):
+    def _upright(self, entry, height, radar_height_m):
         """What the track looks to be, by its highest points if there are enough, or else by its own height."""
-        if len(entry.tops) < TOP_MIN:
+        if len(entry.tops) < frames_at(TOP_MIN, self.rate):
             return SIT if height < (RISEN_M if entry.posture == SIT else SEATED_M) else STAND
         away = math.hypot(*entry.last[1:])
-        line = max(SEAT_LINE_M, radar_height_m - SEAT_FALL * away)
+        line = max(SEAT_LINE_M, radar_height_m - SEAT_STEPS / self.grid * away)
         line += SEAT_MARGIN * away * (1 if entry.posture == SIT else -1)
         return SIT if mean(top for _, top in entry.tops) < line else STAND
 
-    @staticmethod
-    def _close_by(entry, t_ms):
+    def _close_by(self, entry, t_ms):
         """Stays as it was unless the readings are clear, so a few frames with no points change nothing."""
-        if sum(count for seen_ms, count in entry.fast if t_ms - seen_ms <= NEAR_FAST_MS) < FAST_NEEDED:
+        if sum(count for seen_ms, count in entry.fast if t_ms - seen_ms <= NEAR_FAST_MS) < frames_at(FAST_NEEDED, self.rate):
             return entry.posture
         if entry.walked_ms is not None and t_ms - entry.walked_ms < WALKING_MS:
             return STAND
         sitting = entry.posture == SIT
         tops = [top for seen_ms, top in entry.tops if t_ms - seen_ms <= (NEAR_UP_MS if sitting else NEAR_DOWN_MS)]
-        if len(tops) < TOP_MIN:
+        if len(tops) < frames_at(TOP_MIN, self.rate):
             return entry.posture
         if sitting:
             return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M else SIT
@@ -195,7 +193,7 @@ class Postures:
             return self._close_by(entry, t_ms)
         walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
         wanted = STAND if walked else self._upright(entry, height, radar_height_m)
-        moved = sum(count for _, count in entry.fast) >= FAST_NEEDED or (entry.walked_ms is not None and t_ms - entry.walked_ms < FAST_MS)
+        moved = sum(count for _, count in entry.fast) >= frames_at(FAST_NEEDED, self.rate) or (entry.walked_ms is not None and t_ms - entry.walked_ms < FAST_MS)
         return entry.posture if entry.has_motion and entry.posture in UPRIGHT and not moved else wanted
 
     @staticmethod

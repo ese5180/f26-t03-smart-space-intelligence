@@ -124,6 +124,7 @@ class GatewayState:
         self.link_health = LinkHealth()
         self.zones = ZoneEngine(zones)
         self.waves = {}          # track id: its own detector, for each track the node speaks of
+        self.rate = 1.0          # frames a second over 10, from the radar's frame period; counts of frames scale with it
         self.steady = Steady()
         self.people = People()
         self.postures = Postures()
@@ -472,7 +473,7 @@ class GatewayState:
                 continue
             heard.add(motion["track"])
             detector = self.waves.setdefault(motion["track"], WaveDetector())
-            detector.grid = self.postures.grid
+            detector.grid, detector.rate = self.postures.grid, self.rate
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
             if detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"]):
@@ -500,8 +501,11 @@ class GatewayState:
             notes.append(("radar.rebooted", {"boot_id": boot}))
         self.radar.boot_id = boot
         self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS} | {key: p.get(key) for key in ("points_peak", "processing_us", "sending_us")} \
-            | {"profile": p.get("profile", "standard")}
+            | {"profile": p.get("profile", "standard"), "frame_ms": p.get("frame_ms") or protocol.FRAME_MS}
         self.postures.grid = protocol.HEIGHT_GRID.get(self.radar.status["profile"], Postures.grid)
+        self.rate = protocol.FRAME_MS / self.radar.status["frame_ms"]
+        self.postures.rate = self.people.rate = self.steady.rate = self.hands.rate = self.rate
+        self.link_health.expected_fps = round(1000 / self.radar.status["frame_ms"], 1)
         self.link_health.drops(p["ble_drops"], boot, now_ms)
         self.radar.last_report_ms = now_ms
         self.source = self.source or p["source"]

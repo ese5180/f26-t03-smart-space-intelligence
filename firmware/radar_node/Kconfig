@@ -35,4 +35,42 @@ config S2I_RADAR_CFAR_DB
 	  Each point costs the radar time to work out its angles; with the tall
 	  profile on 11/3 a frame took 64 of its 100 ms with 9 points at most.
 
+config S2I_RADAR_LITE
+	bool "Skip the micro-Doppler and classifier processing"
+	help
+	  The radar works out micro-Doppler features and a person-or-not class
+	  for every track (microDopplerCfg, classifierCfg), which nothing here
+	  reads and which take time out of every frame.
+
+config S2I_RADAR_FRAME_MS
+	int "Frame period in ms"
+	default 100
+	help
+	  TI's docs give 100 ms as the shortest, but mmw_cli.c checks no bound:
+	  what limits it is the frame itself, chirps (12.8 ms), the radar's
+	  processing and sending all in turn. The tracker is told the period
+	  (trackingCfg), and its counts of frames are kept to the same times.
+
+config S2I_RADAR_BURST_US
+	int "Time between the 32 bursts of a frame, in us"
+	default 400
+	help
+	  The 32 bursts take 32 times this out of every frame, 12.8 ms at 400.
+	  Half the time gives twice the top speed and half the speed resolution,
+	  0.38 m/s a step instead of 0.19, so the tracker is told both
+	  (S2I_RADAR_TRACKING_SPEEDS).
+
+config S2I_RADAR_TRACKING_SPEEDS
+	string "trackingCfg's top speed (in 0.1 m/s) and speed step (mm/s)"
+	default "30.7 191.8"
+
+config S2I_RADAR_STATE_PARAM
+	string "The tracker's stateParam, in frames"
+	default "3 3 12 300 5 3000"
+	help
+	  Hits to confirm a track and misses to drop one, then misses before a
+	  moving, a still and an outgoing track is dropped, and the longest a
+	  still one lives: at 100 ms, 1.2 s, 30 s, 0.5 s and 5 minutes. Keep the
+	  times when the frame period changes.
+
 source "Kconfig.zephyr"

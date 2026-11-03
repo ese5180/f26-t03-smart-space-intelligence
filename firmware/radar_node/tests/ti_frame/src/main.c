@@ -305,7 +305,7 @@ ZTEST(ti_frame, test_the_status_carries_the_profile_and_older_lengths_still_read
 ZTEST(ti_frame, test_the_status_carries_the_radars_own_timing_and_a_node_of_11_2_reads_without)
 {
 	struct s2i_radar_status sent = {.source = S2I_SOURCE_LIVE_RADAR, .profile = S2I_PROFILE_FINE_TALL, .points_peak = 40,
-					.processing_us = 30834, .sending_us = 23100};
+					.processing_us = 30834, .sending_us = 23100, .frame_ms = 66};
 	struct s2i_radar_status got;
 	uint8_t buf[S2I_STATUS_MAX_LEN] = {0};
 
@@ -314,12 +314,14 @@ ZTEST(ti_frame, test_the_status_carries_the_radars_own_timing_and_a_node_of_11_2
 	zassert_equal(got.profile, S2I_PROFILE_FINE_TALL);
 	zassert_equal(got.processing_us, 30834);
 	zassert_equal(got.sending_us, 23100);
+	zassert_equal(got.frame_ms, 66);
 
-	/* A node of 11/2 sends 41 bytes: a profile and a peak, no timing. */
+	/* A node of 11/2 sends 41 bytes: a profile and a peak, no timing, and frames 100 ms apart. */
 	zassert_true(s2i_status_decode(buf, 41, &got));
 	zassert_equal(got.points_peak, 40);
 	zassert_equal(got.processing_us, 0);
 	zassert_equal(got.sending_us, 0);
+	zassert_equal(got.frame_ms, 100);
 }
 
 ZTEST(ti_frame, test_the_radars_stats_give_its_timing)

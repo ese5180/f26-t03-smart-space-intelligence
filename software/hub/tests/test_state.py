@@ -160,6 +160,15 @@ class StateTests(unittest.TestCase):
         self.s.packet(packet(p.NODE_STATUS, seq=2, **status, profile="fine"), 2)
         self.assertEqual(self.s.postures.grid, 8)
 
+    def test_a_radar_at_15_frames_a_second_counts_frames_to_the_same_times(self):
+        status = dict(zip(p.STATUS_FIELDS, range(9)), source="live_radar")
+        self.s.packet(packet(p.NODE_STATUS, seq=1, **status, profile="fine-tall", frame_ms=66), 1)
+        self.assertAlmostEqual(self.s.rate, 100 / 66)
+        self.assertEqual({self.s.postures.rate, self.s.people.rate, self.s.steady.rate, self.s.hands.rate}, {self.s.rate})
+        self.assertEqual(self.s.link_health.expected_fps, 15.2)
+        self.s.packet(packet(p.NODE_STATUS, seq=2, **status, profile="fine-tall"), 2)   # a node that does not say
+        self.assertEqual((self.s.rate, self.s.link_health.expected_fps), (1.0, 10.0))
+
     def points(self, seq, frame, part, parts, points):
         return self.s.packet(packet(p.POINTS, seq=seq, frame=frame, part=part, parts=parts, points=points), 1000 + seq)
 
