@@ -20,6 +20,7 @@
 #include <memfault/metrics/metrics.h>
 #include <memfault/ports/zephyr/http.h>
 #include <memfault/ports/zephyr/fota.h>
+#include <memfault/core/reboot_tracking.h>
 #include <memfault/core/build_info.h>
 #include <memfault/core/platform/device_info.h>
 #include <memfault/panics/coredump.h>
@@ -81,6 +82,7 @@ static const struct bt_data sd[] = {
 #define UPLOAD_EVERY K_MINUTES(60)
 
 static struct k_work_delayable upload_work;
+static bool first_check = true;   /* the first Memfault release check since this boot */
 static struct net_mgmt_event_callback scan_cb;
 K_SEM_DEFINE(scan_done, 0, 1);
 static struct {
@@ -484,9 +486,20 @@ static void upload_worker(void *a, void *b, void *c)
 			(int)bytes, (unsigned int)unused, stack_err);
 #ifdef CONFIG_MEMFAULT_ZEPHYR_FOTA_BACKEND_NCS
 		/* 0: nothing newer is deployed to this gateway. 1: one is downloading, and the gateway
-		 * restarts into it as a trial when it is done. */
-		int release = memfault_zephyr_fota_start();
-		LOG_INF("Memfault release check result=%d", release);
+		 * restarts into it as a trial when it is done. On 11/2 a download that crashed the gateway
+		 * started again a minute after each restart, every 80 s; after an unexpected restart the
+		 * first check is left to the hourly one, so a release that cannot install costs an hour. */
+		bool unexpected = false;
+		bool wait = first_check && memfault_reboot_tracking_get_unexpected_reboot_occurred(&unexpected) == 0 &&
+			    unexpected;
+
+		first_check = false;
+		if (wait) {
+			LOG_WRN("Memfault release check waits an hour: the last restart was unexpected");
+		} else {
+			int release = memfault_zephyr_fota_start();
+			LOG_INF("Memfault release check result=%d", release);
+		}
 #endif
 		atomic_clear(&upload_busy);
 	}
