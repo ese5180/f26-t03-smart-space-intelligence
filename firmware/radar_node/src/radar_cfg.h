@@ -32,6 +32,8 @@
 #ifndef RADAR_CFG_H_
 #define RADAR_CFG_H_
 
+#include <zephyr/toolchain.h>
+
 #define RADAR_BOOT_BAUD   115200
 #define RADAR_STREAM_BAUD 500000
 
@@ -60,7 +62,7 @@ static const char *const radar_cfg_lines[] = {
 	"antGeometryCfg 0 0 1 1 0 2 0 1 1 2 0 3 2.418 2.418",
 	RADAR_GUI_MONITOR,
 	RADAR_SIG_PROC,
-	"cfarCfg 2 8 4 3 0 12.0 0 0.5 0 1 1 1",
+	"cfarCfg 2 8 4 3 0 " STRINGIFY(CONFIG_S2I_RADAR_CFAR_DB) ".0 0 0.5 0 1 1 1",
 	"aoaFovCfg -70 70 -40 40",
 	RADAR_RANGE_SEL,
 	"clutterRemoval 1",

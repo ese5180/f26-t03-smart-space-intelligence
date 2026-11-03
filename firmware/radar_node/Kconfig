@@ -25,4 +25,14 @@ config S2I_RADAR_TALL
 	  features and the classifier's output, about 790 bytes a frame that
 	  nothing here reads, which at 500 kbaud is about 16 ms of every frame.
 
+config S2I_RADAR_CFAR_DB
+	int "How far above the noise a point must stand, in dB"
+	default 12
+	help
+	  CFAR's threshold (cfarCfg). Lower gives more points on a person, so a
+	  better shape and height, and more stray points. A stray point alone
+	  starts no track: the tracker wants four together (allocationParam).
+	  Each point costs the radar time to work out its angles; with the tall
+	  profile on 11/3 a frame took 64 of its 100 ms with 9 points at most.
+
 source "Kconfig.zephyr"
