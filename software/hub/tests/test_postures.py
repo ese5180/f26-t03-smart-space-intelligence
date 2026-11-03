@@ -242,6 +242,13 @@ class FarOff(unittest.TestCase):
         hold(postures, .42, seconds=8, y=2.8, top=.43)
         self.assertEqual(postures.of(1), FLOOR)
 
+    def test_with_heights_in_32_steps_the_reach_doubles(self):
+        """The tall profile puts the lines range / 16 apart: 16 x (1.46 - 0.8 - 0.1) = 8.96 m, past the room."""
+        postures = Postures()
+        postures.grid = 16
+        hold(postures, .56, seconds=8, x=-.7, y=5.2, top=.79)
+        self.assertIsNotNone(postures.of(1))
+
     def test_someone_walking_out_of_a_door_closer_in_keeps_standing(self):
         """19:23 that evening, 3.9 m away: without a posture the walk out became an abrupt stop."""
         postures = Postures()

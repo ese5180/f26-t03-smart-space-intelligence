@@ -43,14 +43,23 @@
 #define RADAR_RANGE_SEL    "rangeSelCfg 0.1 10.0"
 #endif
 
+/* Kconfig S2I_RADAR_TALL says why */
+#ifdef CONFIG_S2I_RADAR_TALL
+#define RADAR_SIG_PROC     "sigProcChainCfg 8 32 3 2 8 4 1 0.3"
+#define RADAR_GUI_MONITOR  "guiMonitor 2 0 0 0 0 1 0 0 1 0 0"
+#else
+#define RADAR_SIG_PROC     "sigProcChainCfg 16 16 3 2 8 4 1 0.3"
+#define RADAR_GUI_MONITOR  "guiMonitor 2 3 0 0 0 1 0 0 1 1 1"
+#endif
+
 static const char *const radar_cfg_lines[] = {
 	"channelCfg 7 3 0",
 	"chirpComnCfg 15 0 0 128 4 28 0",
 	RADAR_CHIRP_TIMING,
 	"frameCfg 2 0 400 32 100 0",
 	"antGeometryCfg 0 0 1 1 0 2 0 1 1 2 0 3 2.418 2.418",
-	"guiMonitor 2 3 0 0 0 1 0 0 1 1 1",
-	"sigProcChainCfg 16 16 3 2 8 4 1 0.3",
+	RADAR_GUI_MONITOR,
+	RADAR_SIG_PROC,
 	"cfarCfg 2 8 4 3 0 12.0 0 0.5 0 1 1 1",
 	"aoaFovCfg -70 70 -40 40",
 	RADAR_RANGE_SEL,

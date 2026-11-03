@@ -472,6 +472,7 @@ class GatewayState:
                 continue
             heard.add(motion["track"])
             detector = self.waves.setdefault(motion["track"], WaveDetector())
+            detector.grid = self.postures.grid
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
             if detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"]):
@@ -498,7 +499,9 @@ class GatewayState:
         if self.radar.boot_id is not None and boot != self.radar.boot_id:
             notes.append(("radar.rebooted", {"boot_id": boot}))
         self.radar.boot_id = boot
-        self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS} | {"profile": p.get("profile", "standard"), "points_peak": p.get("points_peak")}
+        self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS} | {key: p.get(key) for key in ("points_peak", "processing_us", "sending_us")} \
+            | {"profile": p.get("profile", "standard")}
+        self.postures.grid = protocol.HEIGHT_GRID.get(self.radar.status["profile"], Postures.grid)
         self.link_health.drops(p["ble_drops"], boot, now_ms)
         self.radar.last_report_ms = now_ms
         self.source = self.source or p["source"]

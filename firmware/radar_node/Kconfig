@@ -9,4 +9,20 @@ config S2I_RADAR_FINE
 	  wavelength and the tracker's velocity scale, stays where it was. The far
 	  end comes in from about 10 m to about 5.3 m.
 
+config S2I_RADAR_TALL
+	bool "Heights in 32 steps instead of 16"
+	depends on S2I_RADAR_FINE
+	help
+	  An elevation FFT of N points puts heights on lines about range * 2 / N
+	  apart, so 16 leaves 0.25 m between them at 2 m and 0.66 m at 5.3 m, and
+	  a seated head far off read as the floor on 11/2. The accelerator holds
+	  Doppler * azimuth * elevation * 4 bytes in two 16 KB banks, so 32
+	  elevation points have to come out of one of the others. Doppler stays at
+	  32, since the waves are read from it; azimuth goes from 16 to 8, as TI's
+	  CFAR interpolates between azimuth bins (cfarCfg) and there are only four
+	  columns of antennas to resolve anyway. Elevation is not interpolated.
+	  The radar also stops sending the two range profiles, the micro-Doppler
+	  features and the classifier's output, about 790 bytes a frame that
+	  nothing here reads, which at 500 kbaud is about 16 ms of every frame.
+
 source "Kconfig.zephyr"

@@ -8,8 +8,11 @@ HEADER = struct.Struct("!4sBBIIIH")
 TARGET_HEADER = struct.Struct("<BBHIB")
 TARGET = struct.Struct("<Bhhhhhh")
 STATUS = struct.Struct("<BB9I")   # then, from 11/2, profile u8 and points_peak u16, and up to 64 bytes in all
+STATUS_TIMING = struct.Struct("<II")   # from 11/3, after those: the radar's own processing and sending time, in us
 STATUS_MAX = 64
-PROFILES = {0: "standard", 1: "fine"}   # range bins of about 20 cm out to 10 m, or 10 cm out to 5 m
+# range bins of about 20 cm out to 10 m, or 10 cm out to 5 m; the last with heights in 32 steps instead of 16
+PROFILES = {0: "standard", 1: "fine", 2: "fine-tall"}
+HEIGHT_GRID = {"fine-tall": 16}   # heights land on lines range / this apart: half the elevation FFT; 8 for the others
 BLE_DIAG = struct.Struct("!4BHH8I")
 HEALTH = struct.Struct("!5I")
 GATEWAY_INFO_PAYLOAD = struct.Struct("!5B3x8s")
@@ -227,6 +230,8 @@ def decode(data):
         # Nodes from 11/2 add these. A longer status keeps what is known: a later field must not cut the Hub off
         result.update(profile=PROFILES.get(payload[38], "unknown") if len(payload) > 38 else "standard",
                       points_peak=int.from_bytes(payload[39:41], "little") if len(payload) > 40 else None)
+        timing = STATUS_TIMING.unpack_from(payload, 41) if len(payload) >= 41 + STATUS_TIMING.size else (None, None)
+        result.update(processing_us=timing[0], sending_us=timing[1])   # 0 from a radar that sends no stats
     elif kind == POINTS:
         result.update(decode_points(payload))
     elif kind == GATEWAY_STATUS:

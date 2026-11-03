@@ -89,6 +89,13 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.decode(p.envelope(p.NODE_STATUS, (status + bytes(30))[:size]))
 
+    def test_a_node_status_from_11_3_carries_the_radars_own_timing(self):
+        status = p.STATUS.pack(1, 0, 17, 1000, 294, 0, 0, 2, 500000, 0, 16) + bytes([2]) + (40).to_bytes(2, "little") + p.STATUS_TIMING.pack(30834, 23100)
+        got = p.decode(p.envelope(p.NODE_STATUS, status))
+        self.assertEqual((got["profile"], got["processing_us"], got["sending_us"]), ("fine-tall", 30834, 23100))
+        older = p.decode(p.envelope(p.NODE_STATUS, status[:41]))
+        self.assertEqual((older["profile"], older["processing_us"], older["sending_us"]), ("fine-tall", None, None))
+
 
 if __name__ == "__main__":
     unittest.main()

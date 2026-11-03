@@ -34,6 +34,8 @@
 #define TI_TLV_TRACKS     308
 #define TI_TLV_TRACKS_ALT 1010
 #define TI_TRACK_LEN      112 /* u32 id + 27 floats */
+#define TI_TLV_STATS      306 /* u32 processing and sending time in us, then power and temperature (motion_detect.h) */
+#define TI_STATS_LEN      8   /* the two times */
 
 struct ti_framer {
 	uint8_t buf[TI_FRAME_MAX_LEN];
@@ -58,6 +60,8 @@ struct ti_targets {
 	uint32_t n_total;   /* targets in the frame, may exceed S2I_MAX_TARGETS */
 	uint32_t range_errors; /* targets dropped, ids above 255, values clamped to i16 */
 	uint16_t n_points;  /* points in the frame's point cloud; TI sends at most 100 */
+	uint32_t processing_us; /* the radar's own time between frames processing, 0 without its stats */
+	uint32_t sending_us;    /* and sending the frame before, which with the chirps must fit in a frame */
 	uint8_t n_kept;     /* of those, in points[] */
 	struct s2i_point points[S2I_MAX_POINTS];
 	struct s2i_target t[S2I_MAX_TARGETS];

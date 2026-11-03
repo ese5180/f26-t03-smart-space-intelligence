@@ -333,6 +333,9 @@ int ti_frame_parse_targets(const uint8_t *frame, size_t len, struct ti_targets *
 				t->vy_mm_s = to_mm(get_f32(row + 20), errs);
 				t->vz_mm_s = to_mm(get_f32(row + 24), errs);
 			}
+		} else if (type == TI_TLV_STATS && length >= TI_STATS_LEN) {
+			out->processing_us = get_u32(frame + cursor);
+			out->sending_us = get_u32(frame + cursor + 4);
 		}
 		cursor += length;
 	}

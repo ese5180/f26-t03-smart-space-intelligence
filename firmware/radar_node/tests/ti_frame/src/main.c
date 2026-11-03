@@ -302,4 +302,50 @@ ZTEST(ti_frame, test_the_status_carries_the_profile_and_older_lengths_still_read
 	zassert_false(s2i_status_decode(buf, S2I_STATUS_MIN_LEN - 1, &got));
 }
 
+ZTEST(ti_frame, test_the_status_carries_the_radars_own_timing_and_a_node_of_11_2_reads_without)
+{
+	struct s2i_radar_status sent = {.source = S2I_SOURCE_LIVE_RADAR, .profile = S2I_PROFILE_FINE_TALL, .points_peak = 40,
+					.processing_us = 30834, .sending_us = 23100};
+	struct s2i_radar_status got;
+	uint8_t buf[S2I_STATUS_MAX_LEN] = {0};
+
+	zassert_equal(s2i_status_encode(&sent, buf, sizeof(buf)), S2I_STATUS_LEN);
+	zassert_true(s2i_status_decode(buf, S2I_STATUS_LEN, &got));
+	zassert_equal(got.profile, S2I_PROFILE_FINE_TALL);
+	zassert_equal(got.processing_us, 30834);
+	zassert_equal(got.sending_us, 23100);
+
+	/* A node of 11/2 sends 41 bytes: a profile and a peak, no timing. */
+	zassert_true(s2i_status_decode(buf, 41, &got));
+	zassert_equal(got.points_peak, 40);
+	zassert_equal(got.processing_us, 0);
+	zassert_equal(got.sending_us, 0);
+}
+
+ZTEST(ti_frame, test_the_radars_stats_give_its_timing)
+{
+	const float track[][2] = {{0.0f, 2.0f}};
+	struct ti_targets out;
+
+	start_frame();
+	add_tracks(track, 1);
+	put_u32(used, TI_TLV_STATS);
+	put_u32(used + 4, 24);
+	put_u32(used + 8, 30834);
+	put_u32(used + 12, 23100);
+	used += 8 + 24;
+	tlvs++;
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_equal(out.processing_us, 30834);
+	zassert_equal(out.sending_us, 23100);
+	zassert_equal(out.n, 1);
+
+	start_frame();
+	add_tracks(track, 1);
+	finish_frame();
+	zassert_ok(ti_frame_parse_targets(frame, used, &out));
+	zassert_equal(out.processing_us, 0);
+}
+
 ZTEST_SUITE(ti_frame, NULL, NULL, NULL, NULL, NULL);

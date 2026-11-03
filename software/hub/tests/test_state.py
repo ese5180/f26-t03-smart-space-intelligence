@@ -151,6 +151,15 @@ class StateTests(unittest.TestCase):
         self.s.packet(packet(p.NODE_STATUS, seq=2, **status), 2)   # recorded before 11/2
         self.assertEqual((self.s.radar.status["profile"], self.s.radar.status["points_peak"]), ("standard", None))
 
+    def test_a_radar_with_heights_in_32_steps_reads_them_on_its_own_grid(self):
+        status = dict(zip(p.STATUS_FIELDS, range(9)), source="live_radar")
+        self.assertEqual(self.s.postures.grid, 8)
+        self.s.packet(packet(p.NODE_STATUS, seq=1, **status, profile="fine-tall", processing_us=30834, sending_us=8000), 1)
+        self.assertEqual(self.s.postures.grid, 16)
+        self.assertEqual(self.s.radar.status["processing_us"], 30834)
+        self.s.packet(packet(p.NODE_STATUS, seq=2, **status, profile="fine"), 2)
+        self.assertEqual(self.s.postures.grid, 8)
+
     def points(self, seq, frame, part, parts, points):
         return self.s.packet(packet(p.POINTS, seq=seq, frame=frame, part=part, parts=parts, points=points), 1000 + seq)
 

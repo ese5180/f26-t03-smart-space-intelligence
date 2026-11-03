@@ -160,18 +160,20 @@ static inline bool s2i_targets_decode(const uint8_t *buf, size_t len, struct s2i
 	return true;
 }
 
-/* ---- status: 41 bytes, sent once per second and readable ----
- * Nodes before 11/2 send the first 38. A reader takes any length from S2I_STATUS_MIN_LEN to S2I_STATUS_MAX_LEN and
- * leaves what it does not know, so a later field cuts no older reader off. Gateways before 0.3.1 take 38 only.
+/* ---- status: 49 bytes, sent once per second and readable ----
+ * Nodes before 11/2 send the first 38, and before 11/3 the first 41. A reader takes any length from S2I_STATUS_MIN_LEN
+ * to S2I_STATUS_MAX_LEN and leaves what it does not know, so a later field cuts no older reader off. Gateways before
+ * 0.3.1 take 38 only.
  */
 
 #define S2I_STATUS_MIN_LEN 38
-#define S2I_STATUS_LEN     41
+#define S2I_STATUS_LEN     49
 #define S2I_STATUS_MAX_LEN 64
 
 enum s2i_radar_profile {
-	S2I_PROFILE_STANDARD = 0, /* range bins about 20 cm, out to 10 m */
-	S2I_PROFILE_FINE = 1,     /* range bins about 10 cm, out to 5 m */
+	S2I_PROFILE_STANDARD = 0,  /* range bins about 20 cm, out to 10 m */
+	S2I_PROFILE_FINE = 1,      /* range bins about 10 cm, out to 5 m */
+	S2I_PROFILE_FINE_TALL = 2, /* the same, with heights in 32 steps instead of 16 */
 };
 
 struct s2i_radar_status {
@@ -187,6 +189,8 @@ struct s2i_radar_status {
 	uint32_t resync_bytes;  /* bytes skipped while searching for a frame header */
 	uint8_t profile;        /* enum s2i_radar_profile; standard from older nodes */
 	uint16_t points_peak;   /* most points in one TI frame since the last status; 0 from older nodes */
+	uint32_t processing_us; /* the radar's own longest processing between frames since the last status, and... */
+	uint32_t sending_us;    /* ...its longest sending of a frame; with 12.8 ms of chirps they fill the frame. 0 from older nodes */
 };
 
 static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t *buf,
@@ -197,6 +201,8 @@ static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t
 	}
 	buf[38] = s->profile;
 	sys_put_le16(s->points_peak, &buf[39]);
+	sys_put_le32(s->processing_us, &buf[41]);
+	sys_put_le32(s->sending_us, &buf[45]);
 	buf[0] = S2I_BLE_FORMAT_VERSION;
 	buf[1] = s->source;
 	sys_put_le32(s->boot_id, &buf[2]);
@@ -219,6 +225,8 @@ static inline bool s2i_status_decode(const uint8_t *buf, size_t len, struct s2i_
 	}
 	s->profile = len > 38 ? buf[38] : S2I_PROFILE_STANDARD;
 	s->points_peak = len > 40 ? sys_get_le16(&buf[39]) : 0;
+	s->processing_us = len > 48 ? sys_get_le32(&buf[41]) : 0;
+	s->sending_us = len > 48 ? sys_get_le32(&buf[45]) : 0;
 	s->source = buf[1];
 	s->boot_id = sys_get_le32(&buf[2]);
 	s->uptime_ms = sys_get_le32(&buf[6]);

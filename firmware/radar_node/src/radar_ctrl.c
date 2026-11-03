@@ -65,6 +65,8 @@ static atomic_t ring_overflows;
 static atomic_t rx_stopped;
 static atomic_t rx_bytes;
 static atomic_t points_peak;    /* most points in one frame since the status last took it */
+static atomic_t processing_peak; /* and the radar's longest processing between frames, in us */
+static atomic_t sending_peak;    /* and its longest sending of a frame, in us */
 /* Errors are only meaningful while streaming; rate probing produces garbage. */
 static atomic_t count_errors;
 
@@ -431,6 +433,16 @@ static int radar_stop(void)
 	return -EIO;
 }
 
+/* Raise a peak to this value if it is higher; the status thread takes it at any moment. */
+static void raise_peak(atomic_t *peak, atomic_val_t value)
+{
+	atomic_val_t now = atomic_get(peak);
+
+	while (value > now && !atomic_cas(peak, now, value)) {
+		now = atomic_get(peak);
+	}
+}
+
 static void on_frame(const uint8_t *frame, size_t len, void *user)
 {
 	ARG_UNUSED(user);
@@ -446,10 +458,10 @@ static void on_frame(const uint8_t *frame, size_t len, void *user)
 	}
 	k_spin_unlock(&stats_lock, key);
 
-	atomic_val_t peak = atomic_get(&points_peak);
-
-	while (err == 0 && targets.n_points > peak && !atomic_cas(&points_peak, peak, targets.n_points)) {
-		peak = atomic_get(&points_peak);
+	if (err == 0) {
+		raise_peak(&points_peak, targets.n_points);
+		raise_peak(&processing_peak, (atomic_val_t)MIN(targets.processing_us, INT32_MAX));
+		raise_peak(&sending_peak, (atomic_val_t)MIN(targets.sending_us, INT32_MAX));
 	}
 
 	last_frame_ms = k_uptime_get();
@@ -595,4 +607,10 @@ void radar_ctrl_get_stats(struct radar_stats *out)
 uint16_t radar_ctrl_take_points_peak(void)
 {
 	return (uint16_t)atomic_clear(&points_peak);
+}
+
+void radar_ctrl_take_timing(uint32_t *processing_us, uint32_t *sending_us)
+{
+	*processing_us = (uint32_t)atomic_clear(&processing_peak);
+	*sending_us = (uint32_t)atomic_clear(&sending_peak);
 }

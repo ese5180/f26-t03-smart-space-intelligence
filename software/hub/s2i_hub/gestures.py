@@ -102,7 +102,7 @@ ARM_FROM_M = 1.5         # from this far out an arm counts on its own: points we
 ARM = (6, 3000)          # this many frames with the arm moving within this long...
 ARM_DRIFT_M = .6         # ...and a body that has not gone further than this
 SEATED_HEAD_M = 1.28     # the highest a seated head read on 11/1, someone 186 cm tall at a desk
-GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h)
+GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h), 32 and 16 with the tall profile
 
 
 class Burst:
@@ -121,6 +121,8 @@ class Run:
 
 
 class WaveDetector:
+    grid = GRID   # the radar's own, which the caller says
+
     def __init__(self):
         self.bursts = []
         self.track = None
@@ -223,7 +225,7 @@ class WaveDetector:
         if range_m >= ARM_FROM_M and self._arm_waving():
             return True
         if range_m >= FAR_M:
-            seated_head_is_raised = range_m > 2 * GRID * (self.radar_m - SEATED_HEAD_M)
+            seated_head_is_raised = range_m > 2 * self.grid * (self.radar_m - SEATED_HEAD_M)
             return not seated_head_is_raised and any(self._overhead_within(ms) >= frames for frames, ms in OVERHEAD) and self._steady_far_away()
         return self._overhead_within(NEAR_BURST[1]) >= NEAR_BURST[0] and self._hand_moving()
 

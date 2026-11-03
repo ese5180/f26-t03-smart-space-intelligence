@@ -102,7 +102,7 @@ DROP_M, DROP_MS = .6, 1500   # the points going down this far within this long..
 DROP_TO_M = .6           # ...to this low is someone going down
 DROP_KEPT_MS = 60_000
 HEARD_MS = 30_000        # how long a track's height stands without any points near it
-GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h)
+GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h), 32 and 16 with the tall profile
 LINE_MARGIN_M = .1       # no posture once the first line under the radar is less than this above FLOOR_TOP_M...
 BACK_M = .2              # ...until the track is this much nearer again
 FLOOR_MEASURED_M = 2.8   # but never nearer than the floor has been measured
@@ -126,6 +126,8 @@ class Track:
 
 
 class Postures:
+    grid = GRID   # the radar's own, which its status says
+
     def __init__(self):
         self.tracks = {}
         self.t_ms = 0
@@ -256,7 +258,7 @@ class Postures:
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []
-        reach = max(GRID * (radar_height_m - FLOOR_TOP_M - LINE_MARGIN_M), FLOOR_MEASURED_M)
+        reach = max(self.grid * (radar_height_m - FLOOR_TOP_M - LINE_MARGIN_M), FLOOR_MEASURED_M)
         seen = {target["id"] for target in targets}
         for target in targets:
             track = target["id"]
