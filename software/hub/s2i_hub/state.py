@@ -12,7 +12,7 @@ from .gestures import WaveDetector
 from .hands import Hands
 from .health import LinkHealth
 from .people import People, Steady
-from .postures import Postures
+from .postures import Bodies, Postures
 from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
@@ -114,6 +114,7 @@ class GatewayState:
         self.frame = None
         self.cloud = self.cloud_parts = None   # the last whole point cloud, and the frame's parts so far
         self.hands = Hands()
+        self.bodies = Bodies()
         self.source = None
         self.frame_times = deque()
         self.awaiting_frame = False
@@ -337,6 +338,7 @@ class GatewayState:
             people = self.frame["targets"] if self._frame_is_fresh(now_ms) else []
             radar = (self.radar_pose["x"] * 1000, self.radar_pose["y"] * 1000)
             self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar)}
+            self.bodies.frame(people, cloud, now_ms)
             self.cloud_parts = None
 
     def _rebooted(self, p, now_ms):
@@ -357,6 +359,7 @@ class GatewayState:
         self.people = People()
         self.postures = Postures()
         self.hands = Hands()
+        self.bodies = Bodies()
         self._reset_info()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
@@ -418,7 +421,8 @@ class GatewayState:
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self.radar_pose["height"]
         people = self.people.among(inside, now_ms, motions)
-        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed, lambda track: track in self.hands.up)
+        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed, lambda track: track in self.hands.up,
+                                    lambda track: self.bodies.height(track, self.radar_pose["height"]))
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms)} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}

@@ -66,6 +66,21 @@ track is 0.25 m past its edge, since a sitter's track there wandered across it a
 sitting went from 13 changes to 1 (sitting down), raising an arm high from 2 to 0, and standing in three wave trials
 stayed standing throughout.
 
+That still did not do. A seat trial on 11/3 (drills.py), on a chair 1.6 m away, found standing up read as sitting in
+nearly every step that asked for it: standing in front of the chair 1.3 m away the highest point read 1.25 to 1.30 m,
+under both lines, and the head showed above the radar in 3% to 8% of frames, no more than sitting. A sitter's raised arm
+lifted every height these rules had, the track's and the points' mean included, to 1.05 to 1.22 m, where standing read
+1.09 to 1.14. What held was the body's still points (Bodies): the arm moves, the body sitting or standing still is what
+the radar's minor-motion pass reports at zero speed, and their median read 0.80 to 0.93 m in every sitting step, a hand
+held up, a wave and a reach included, against 1.11 to 1.12 standing. Nearer the radar it reads higher, 1.02 m sitting
+at a desk 0.75 m away and 1.08 standing 1.9 m away, so the line falls with distance, 1.15 m less 0.1 m a metre. On the
+32-step grid from 1.1 m out, someone sitting stands up 0.05 m over it and someone standing sits 0.04 m under it; a
+moment with too few still points changes nothing for 5 s, and after a walk being under the line at all is sitting. At
+the desk it read too near the line to use, so nearer in nothing changed. Waving standing moves the body too and leaves
+the legs still, which read as sitting in a wave trial, so someone standing stays so for 1.5 s after an arm was seen
+moving. Replayed, the seat trial went from 50% of its steps' frames read right to 91%; four wave trials standing 1.9 m
+away were read standing 96% to 100% of the time against 99% to 100%, and four spells at a desk sitting throughout.
+
 Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
 track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
 
@@ -119,6 +134,14 @@ NEAR_FAST_MS = 5000      # and both need the fast points this recently
 HEAD_ABOVE_M, HEAD_SHARE = .1, .15   # and standing needs the highest point this far above the radar in this share of frames,
 HEAD_STEP_M = .14        # close by, and further off where heights land on lines no further apart than this,
 ARMLESS_SHARE = .6       # in frames with no arm up, which must be this share of them
+BODY_MS, BODY_LEAST = 2000, 20   # the body's height is the median of its still points over this long, from this many
+BODY_STILL_MM_S = 100    # still: slower than this, as the arm waving is not and the radar's minor-motion pass reports
+BODY_NEAR_MM = 800       # the node's: points this close to a track are that person's
+BODY_LINE_M, BODY_SLOPE = 1.15, .10   # sitting is under BODY_LINE_M - BODY_SLOPE * metres away, standing over it
+BODY_UP_M, BODY_DOWN_M = .05, .04     # by this much over it to stand someone up, under it to sit them down
+BODY_FROM_M = 1.1        # nearer than this the line is too close to a sitter: someone at a desk 0.75 m away read 1.02 m
+BODY_HELD_MS = 5000      # with too few still points a moment, what they last told stands this long
+BODY_ARM_MS = 1500       # and someone standing stays standing this soon after an arm was seen up and moving
 WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
 SWAP_MS = 2000           # sitting and standing swap at most this often. Nobody does it faster, and the windows behind them differ
 CEILING_M = .95          # higher than this above the radar is a reflection
@@ -144,6 +167,9 @@ class Track:
         self.tops = deque()      # (t_ms, height of the highest point near this track)
         self.armless = deque()   # the same, from frames with no arm up: none counted by the node, no raised hand drawn
         self.near = False        # read by the close-by rule
+        self.body = None         # median height of the still points round this track, off the floor, or None
+        self.body_ms = None      # when it was last known
+        self.arm_ms = None       # when an arm was last seen moving up there, or a raised hand drawn
         self.fast = deque()      # (t_ms, fast points near this track)
         self.has_motion = False
         self.levels = deque()    # (t_ms, mean height of the points near this track)
@@ -190,12 +216,43 @@ class Postures:
         if len(entry.tops) < frames_at(TOP_MIN, self.rate):
             return SIT if height < (RISEN_M if entry.posture == SIT else SEATED_M) else STAND
         away = math.hypot(*entry.last[1:])
+        by_body = self._by_body(entry, away)
+        if by_body:
+            return by_body
         line = max(SEAT_LINE_M, radar_height_m - SEAT_STEPS / self.grid * away)
         line += SEAT_MARGIN * away * (1 if entry.posture == SIT else -1)
         if mean(top for _, top in entry.tops) < line:
             return SIT
         fine = away / self.grid <= HEAD_STEP_M
         return SIT if entry.posture == SIT and fine and not self._head_up(entry, entry.last[0], radar_height_m, TOP_MS) else STAND
+
+    def _by_body(self, entry, away):
+        """Sitting or standing by the body's still points, where they can tell (_body_over), or None. A sitter stands up
+        once well over the line, and someone standing sits once well under it."""
+        over = self._body_over(entry, away)
+        if over is not None and entry.arm_ms is not None and entry.last[0] - entry.arm_ms <= BODY_ARM_MS and entry.posture == STAND:
+            return STAND   # waving moves the body too, and what is left still is the legs. Standing up moves points up
+            # there as well, so this only keeps someone standing: a sitter's arm leaves their body reading sitting
+        if over is None:
+            # too few still points a moment, an arm moving or someone turning: the highest points read standing 1.3 m off
+            # as sitting, so where the body tells, what it last told stands
+            held = entry.body_ms is not None and entry.last[0] - entry.body_ms <= BODY_HELD_MS
+            return entry.posture if held and self._body_reads(away) and entry.posture in UPRIGHT else None
+        if entry.posture == SIT:
+            return STAND if over > BODY_UP_M else SIT
+        if entry.posture == STAND:
+            return SIT if over < -BODY_DOWN_M else STAND
+        return STAND if over > 0 else SIT
+
+    def _body_reads(self, away):
+        """Can the body's still points tell sitting from standing here? On a grid fine enough, and far enough off."""
+        return self.grid > GRID and away >= BODY_FROM_M
+
+    def _body_over(self, entry, away):
+        """How far the body's still points sit over the line between sitting and standing, where they can tell, or None."""
+        if entry.body is None or not self._body_reads(away):
+            return None
+        return entry.body - (BODY_LINE_M - BODY_SLOPE * away)
 
     def _head_up(self, entry, t_ms, radar_height_m, ms):
         """Has the head shown above the radar in enough of these frames, those with an arm up left out?"""
@@ -215,6 +272,9 @@ class Postures:
         tops = [top for seen_ms, top in entry.tops if t_ms - seen_ms <= (NEAR_UP_MS if sitting else NEAR_DOWN_MS)]
         if len(tops) < frames_at(TOP_MIN, self.rate):
             return entry.posture
+        by_body = self._by_body(entry, math.hypot(*entry.last[1:]))
+        if by_body:
+            return by_body
         if sitting:
             head = self._head_up(entry, t_ms, radar_height_m, NEAR_UP_MS)
             return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M and head else SIT
@@ -232,7 +292,8 @@ class Postures:
         entry.near = away <= NEAR_M or (entry.near and away <= NEAR_M + NEAR_BACK_M)
         if entry.has_motion and entry.posture in UPRIGHT and entry.near:
             return self._close_by(entry, t_ms, radar_height_m)
-        walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
+        over = self._body_over(entry, away)
+        walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS and not (over is not None and over < 0)
         wanted = STAND if walked else self._upright(entry, height, radar_height_m)
         moved = sum(count for _, count in entry.fast) >= frames_at(FAST_NEEDED, self.rate) or (entry.walked_ms is not None and t_ms - entry.walked_ms < FAST_MS)
         return entry.posture if entry.has_motion and entry.posture in UPRIGHT and not moved else wanted
@@ -247,6 +308,8 @@ class Postures:
         entry.heard_ms = entry.heard_ms or t_ms
         if motion["near"] and motion["top_m"] <= CEILING_M:
             entry.tops.append((t_ms, motion["top_m"] + radar_height_m))
+            if motion.get("raised_moving", 0) or hand_up:
+                entry.arm_ms = t_ms
             if not motion.get("raised", 0) and not hand_up:
                 entry.armless.append((t_ms, motion["top_m"] + radar_height_m))
         if motion["toward"] + motion["away"]:
@@ -295,10 +358,11 @@ class Postures:
         return (posture in UPRIGHT and entry.posture in UPRIGHT and entry.swapped_ms is not None
                 and abs(t_ms - entry.swapped_ms) < SWAP_MS)
 
-    def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False, hand_up=lambda track: False):
+    def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False, hand_up=lambda track: False,
+              body=lambda track: None):
         """targets are this frame's tracks, motion the radar node's summary of one track or a list with one per track, and
-        in_bed(track id) says if a track is in a bed area, and hand_up(track id) if a raised hand is drawn for it. Returns a
-        note for each track whose posture changed."""
+        in_bed(track id) says if a track is in a bed area, hand_up(track id) if a raised hand is drawn for it, and
+        body(track id) the median height of its still points (Bodies). Returns a note for each track whose posture changed."""
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []
@@ -309,6 +373,8 @@ class Postures:
             x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
             entry = self.tracks.get(track) or self._new_track(track, x, y, t_ms, seen)
             entry.last = (t_ms, x, y)
+            entry.body = body(track)
+            entry.body_ms = t_ms if entry.body is not None else entry.body_ms
             z_m = target.get("z_mm", 0) / 1000
             entry.has_height = entry.has_height or z_m != 0
             if not entry.has_height:
@@ -331,3 +397,32 @@ class Postures:
                 entry.swapped_ms = t_ms
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
         return notes
+
+
+class Bodies:
+    """The height of each person's body from the Hub's point cloud: the median of their still points over BODY_MS.
+
+    A raised or waving arm lifts the highest point, the mean height and the radar's own track, so all three read a sitter
+    with an arm up as high as someone standing. The arm moves, and the body sitting or standing still is what the radar's
+    minor-motion pass reports at zero speed. In a trial on a chair 1.6 m away on 11/3, the still points' median read 0.80
+    to 0.93 m sitting, a hand held up, waving and reaching included, and 1.11 to 1.12 m standing 1.3 m away."""
+
+    def __init__(self):
+        self.still = {}   # track id: deque of (t_ms, [heights of still points from the radar, in mm])
+
+    def frame(self, targets, points, t_ms):
+        for target in targets:
+            x0, y0 = target.get("x_mm", 0), target.get("y_mm", 0)
+            heights = [point[2] for point in points
+                       if math.hypot(point[0] - x0, point[1] - y0) < BODY_NEAR_MM and abs(point[3]) < BODY_STILL_MM_S]
+            kept = self.still.setdefault(target["id"], deque())
+            kept.append((t_ms, heights))
+            while t_ms - kept[0][0] > BODY_MS:
+                kept.popleft()
+        tracks = {target["id"] for target in targets}
+        self.still = {track: kept for track, kept in self.still.items() if track in tracks}
+
+    def height(self, track, radar_height_m, ceiling_m=CEILING_M):
+        """Off the floor, or None with too few still points."""
+        heights = sorted(h for _, frame in self.still.get(track, ()) for h in frame if h <= ceiling_m * 1000)
+        return heights[len(heights) // 2] / 1000 + radar_height_m if len(heights) >= BODY_LEAST else None

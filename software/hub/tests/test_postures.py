@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.postures import AFTER_WALK_MS, FLOOR, LIE, Postures, SIT, STAND, WINDOW_MS
+from s2i_hub.postures import AFTER_WALK_MS, BODY_LEAST, FLOOR, LIE, Bodies, Postures, SIT, STAND, WINDOW_MS
 
 FRAME_MS = 100
 RADAR_M = 1.46
@@ -175,6 +175,89 @@ class OnAChair(unittest.TestCase):
         self.frames(postures, 6, 0, 1.0)
         self.frames(postures, 10, 6000, 1.40)
         self.assertEqual(postures.of(1), STAND)
+
+
+class StillBody(unittest.TestCase):
+    """11/3, a trial on a chair 1.6 m away (max profile): the still points' median read 0.80 to 0.93 m sitting, an arm up,
+    waving and reaching included, and 1.11 to 1.12 m standing 1.3 m away, where the highest point read sitting."""
+
+    def play(self, postures, seconds, start_ms, body, y, top=1.25, raised_moving=0, fast=2, hand=False):
+        for i in range(int(seconds * 1000 / FRAME_MS)):
+            motion = {"track": 1, "near": 6, "toward": fast, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": top - RADAR_M,
+                      "raised": int(bool(raised_moving)), "raised_moving": raised_moving}
+            postures.frame([target(1.0, 0, y)], RADAR_M, start_ms + i * FRAME_MS, motion, hand_up=lambda track: hand,
+                           body=lambda track: body)
+
+    def seated(self):
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 6, 0, .86, 1.6, top=1.15)
+        self.assertEqual(postures.of(1), SIT)
+        return postures
+
+    def test_standing_up_in_front_of_the_chair_shows(self):
+        """The highest point read 1.25 to 1.30 m, under both lines that read it."""
+        postures = self.seated()
+        self.play(postures, 4, 6000, 1.12, 1.3)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_an_arm_up_sitting_leaves_them_sitting(self):
+        postures = self.seated()
+        self.play(postures, 8, 6000, .90, 1.6, top=1.55, raised_moving=2, hand=True)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_sitting_down_again_shows(self):
+        postures = self.seated()
+        self.play(postures, 4, 6000, 1.12, 1.3)
+        self.play(postures, 6, 10_000, .84, 1.6)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_waving_standing_does_not_sit_them_down(self):
+        """Waving moves the body too, and what is left still is the legs: 0.84 to 0.91 m standing 1.9 m away."""
+        postures = self.seated()
+        self.play(postures, 4, 6000, 1.12, 1.3)
+        self.play(postures, 6, 10_000, .85, 1.9, raised_moving=3)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_a_moment_without_still_points_changes_nothing(self):
+        postures = self.seated()
+        self.play(postures, 4, 6000, 1.12, 1.3)
+        self.play(postures, 3, 10_000, None, 1.3, top=1.20)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_without_a_point_cloud_the_highest_points_decide(self):
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 6, 0, None, 1.6, top=1.15)
+        self.play(postures, 8, 6000, None, 1.6, top=1.80)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_close_to_the_radar_it_is_left_to_the_highest_points(self):
+        """At a desk 0.75 m away a sitter read 1.02 m, too near the line."""
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 6, 0, None, .8, top=1.15)
+        self.play(postures, 10, 6000, 1.12, .8, top=1.15)
+        self.assertEqual(postures.of(1), SIT)
+
+
+class BodiesTests(unittest.TestCase):
+    def test_the_median_of_the_still_points(self):
+        bodies = Bodies()
+        still = [[0, 1300, -600 + 10 * i, 0, 40] for i in range(30)]
+        moving = [[0, 1300, 500, 300, 40]] * 30
+        bodies.frame([target(1.0, 0, 1.3)], still + moving, 0)
+        self.assertAlmostEqual(bodies.height(1, RADAR_M), RADAR_M - .45, places=2)
+
+    def test_too_few_say_nothing(self):
+        bodies = Bodies()
+        bodies.frame([target(1.0, 0, 1.3)], [[0, 1300, -600, 0, 40]] * (BODY_LEAST - 1), 0)
+        self.assertIsNone(bodies.height(1, RADAR_M))
+
+    def test_points_by_someone_else_are_not_theirs(self):
+        bodies = Bodies()
+        bodies.frame([target(1.0, 0, 1.3)], [[2000, 1300, -600, 0, 40]] * 40, 0)
+        self.assertIsNone(bodies.height(1, RADAR_M))
 
 
 class MarginTests(unittest.TestCase):
