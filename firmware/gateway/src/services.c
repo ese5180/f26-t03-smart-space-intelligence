@@ -479,6 +479,12 @@ static void upload_worker(void *a, void *b, void *c)
 		s2i_transport_heartbeat_done();
 #endif
 		LOG_INF("Diagnostics sample uptime_s=%u wifi_reconnects=%u", uptime_s, reconnects);
+#ifdef CONFIG_S2I_TRANSPORT
+		/* The upload's TLS records and the Hub's stream share one send pool. On 11/2, with points, the
+		 * first upload after joining starved it, TCP could not retransmit, and the Hub lost the room for
+		 * 30 s. Targets keep going; the points wait the few seconds the upload and the check take. */
+		s2i_transport_points_hold(true);
+#endif
 		ssize_t bytes = memfault_zephyr_port_post_data_return_size();
 		size_t unused = 0;
 		int stack_err = k_thread_stack_space_get(&upload_thread, &unused);
@@ -500,6 +506,9 @@ static void upload_worker(void *a, void *b, void *c)
 			int release = memfault_zephyr_fota_start();
 			LOG_INF("Memfault release check result=%d", release);
 		}
+#endif
+#ifdef CONFIG_S2I_TRANSPORT
+		s2i_transport_points_hold(false);
 #endif
 		atomic_clear(&upload_busy);
 	}

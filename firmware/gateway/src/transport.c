@@ -50,7 +50,7 @@ K_THREAD_STACK_DEFINE(transport_stack, 4096);
 static struct k_thread transport_thread;
 static atomic_t allow_test;
 static atomic_t queue_drops;
-static atomic_t queue_peak, audit_enabled, points_dropped;
+static atomic_t queue_peak, audit_enabled, points_dropped, points_held;
 static uint32_t received, rejected, wifi_sends, wifi_errors;
 static uint32_t tcp_sends, tcp_errors;
 static uint32_t gateway_boot, tx_seq;
@@ -118,9 +118,14 @@ int s2i_transport_ble_ack(const uint8_t *data, size_t len)
 { return enqueue_from(LIGHT_ACK, 2, data, len); }
 /* Points give way: from half the queue up they are dropped, so the radar's targets always fit, and their drops are
  * counted apart from the radar link's. */
+void s2i_transport_points_hold(bool hold)
+{
+	atomic_set(&points_held, hold);
+}
+
 int s2i_transport_ble_points(const uint8_t *data, size_t len)
 {
-	if (k_msgq_num_used_get(&frames) >= POINTS_ROOM) {
+	if (atomic_get(&points_held) || k_msgq_num_used_get(&frames) >= POINTS_ROOM) {
 		atomic_inc(&points_dropped);
 		return -ENOSPC;
 	}
