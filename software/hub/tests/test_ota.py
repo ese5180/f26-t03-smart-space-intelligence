@@ -85,9 +85,28 @@ class Images(unittest.TestCase):
 class Bootloader(unittest.IsolatedAsyncioTestCase):
     async def test_a_bootloader_slow_to_list_its_slots_is_still_found(self):
         """11/2: with an encrypted image in slot 1, MCUboot took 13 s to list the slots, and the Hub gave up after 4."""
-        asked = []
+        asked = {}
+        with mock.patch.object(ota.SerialLink, "__init__", self.made(asked)):
+            link = await ota.SerialLink.find(["COM9"])
+        self.assertIsNotNone(link)
+        self.assertGreaterEqual(asked[("COM9", "ImageStatesRead")], 20)
 
+    async def test_a_port_that_answers_nothing_is_passed_over_quickly(self):
+        """COM10 is the network core's and silent: waiting 30 s for slots it will never list made recovery 34 s slower."""
+        asked = {}
+        with mock.patch.object(ota.SerialLink, "__init__", self.made(asked, silent="COM10")):
+            link = await ota.SerialLink.find(["COM10", "COM9"])
+        self.assertEqual(link.client.port, "COM9")
+        self.assertEqual([name for port, name in asked if port == "COM10"], ["MCUMgrParametersRead"])
+        self.assertLessEqual(asked[("COM10", "MCUMgrParametersRead")], 5)
+
+    @staticmethod
+    def made(asked, silent=None):
+        """Stands in for SMP over a serial port, as MCUboot's recovery mode answers it."""
         class Client:
+            def __init__(self, port):
+                self.port = port
+
             async def connect(self):
                 pass
 
@@ -95,15 +114,14 @@ class Bootloader(unittest.IsolatedAsyncioTestCase):
                 pass
 
             async def request(self, request, timeout_s=None):
-                asked.append(timeout_s)
+                asked[(self.port, type(request).__name__)] = timeout_s
+                if self.port == silent:
+                    raise TimeoutError("nothing on this port")
                 return SimpleNamespace(images=[SimpleNamespace(active=None)])
 
-        def made(link, port):
-            link.client = Client()
-        with mock.patch.object(ota.SerialLink, "__init__", made):
-            link = await ota.SerialLink.find(["COM9"])
-        self.assertIsNotNone(link)
-        self.assertGreaterEqual(asked[0], 20)
+        def init(link, port):
+            link.client = Client(port)
+        return init
 
 
 class Gateway:

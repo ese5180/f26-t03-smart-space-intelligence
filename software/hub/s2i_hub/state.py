@@ -116,6 +116,7 @@ class GatewayState:
         self.frame_times = deque()
         self.awaiting_frame = False
         self.restart = None
+        self.settled = None       # the last version seen confirmed, which a trial goes back to
         self.radar = Node()
         self.light = Node()
         self.link_health = LinkHealth()
@@ -336,6 +337,7 @@ class GatewayState:
         self.seq = None
         self.restart = {"lost_ms": self.last_packet_ms, "booted_ms": now_ms - p["gateway_uptime_ms"],
                         "back_ms": now_ms, "version_before": self.version, "version_after": None,
+                        "confirmed_before": self.confirmed, "settled_before": self.settled,
                         "version_ms": None, "frame_ms": None, "updated": None}
         self.frame = None
         self.cloud = self.cloud_parts = None
@@ -478,7 +480,9 @@ class GatewayState:
         record["frame_ms"] = now_ms
         record["version_after"] = self.version
         record["updated"] = self.version is not None and record["version_before"] != self.version
-        return [("gateway.updated" if record["updated"] else "gateway.restart_done", dict(record))]
+        # A trial that never confirmed itself, followed by the version that ran before it, is MCUboot taking it back
+        went_back = record["updated"] and record["confirmed_before"] is False and self.version == record["settled_before"]
+        return [("gateway.went_back" if went_back else "gateway.updated" if record["updated"] else "gateway.restart_done", dict(record))]
 
     def _node_status(self, p, now_ms):
         notes = []
@@ -523,6 +527,8 @@ class GatewayState:
         elif p["confirmed"] and self.confirmed is False:
             notes.append(("gateway.confirmed", {"version": p["version"]}))
         self.version, self.confirmed, self.build_id = p["version"], p["confirmed"], p["build_id"]
+        if p["confirmed"]:
+            self.settled = p["version"]
         self.info_silent = False
         return notes
 

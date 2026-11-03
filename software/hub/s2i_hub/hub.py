@@ -31,7 +31,7 @@ DAY_S = 86_400
 MIN_FREE_BYTES = 2 * 1024 ** 3
 GOOD_FPS = 9
 AUTO = "auto"
-HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gateway.restart_done")
+HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gateway.went_back", "gateway.restart_done")
 
 
 def wall_ms():

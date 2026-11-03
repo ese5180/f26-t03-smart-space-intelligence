@@ -50,7 +50,7 @@ const SOURCE_NAMES = {live_radar: 'Live', replay: 'Recording', synthetic: 'Pract
 const ZONE_WORDS = {occupied: 'Someone here', empty: 'Empty', unknown: 'Not sure'};
 const ZONE_ICONS = {bed: 'bed', seat: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
 const PLACES = {bed: 'by the bed', seat: 'in a chair', bathroom: 'by the bathroom', door: 'at the door', path: 'in the walkway', curtain: 'by the window'};
-const HISTORY_EVENTS = new Set(['gateway.version', 'gateway.confirmed', 'gateway.updated', 'gateway.restart_done']);
+const HISTORY_EVENTS = new Set(['gateway.version', 'gateway.confirmed', 'gateway.updated', 'gateway.went_back', 'gateway.restart_done']);
 const QUIET_EVENTS = new Set(['radar.link', 'light.link', 'alert.cleared', 'zone.state', 'zone.left', 'service.curtain']);
 const TONE_ICONS = {good: 'check', warn: 'alert', bad: 'alert', wait: 'wait'};
 
@@ -96,6 +96,7 @@ const TIMELINE_TEXT = {
   'gateway.confirmed': (d) => `Gateway software ${d.version} is now permanent`,
   'gateway.version_unreported': () => 'Gateway did not report its software version',
   'gateway.updated': (d) => `Update finished in ${duration(d.frame_ms - d.lost_ms)}`,
+  'gateway.went_back': (d) => `Went back to ${d.version_after}: ${d.version_before} never confirmed itself`,
   'gateway.restart_done': (d) => `Back after a restart in ${duration(d.frame_ms - d.lost_ms)}`,
   'radar.link': (d) => `Radar link ${d.link}`,
   'light.link': (d) => `Light strip link ${d.link}`,
@@ -757,7 +758,7 @@ function renderUpdate(g) {
   if (silent) {
     setUpdateCard('silent', () => {
       const count = Object.assign(document.createElement('span'), {className: 'count', id: 'silent-count'});
-      return [updateHead('Waiting for the gateway', [count]), Object.assign(document.createElement('p'), {textContent: 'If it is updating, this takes about 90 seconds.'})];
+      return [updateHead('Waiting for the gateway', [count]), Object.assign(document.createElement('p'), {textContent: 'If it is updating, this takes about 2½ minutes.'})];
     });
     $('silent-count').textContent = clock(quietFor);
     return;
@@ -912,7 +913,7 @@ function renderDevices(g) {
 }
 
 const UPDATE_WORDS = {checking: 'Checking the file', connecting: 'Reaching the gateway by Bluetooth', sending: 'Sending', marking: 'Asking it to try the new software',
-  restarting: 'Restarting. The room is unseen for about 90 seconds', done: 'Updated', failed: 'Not updated'};
+  restarting: 'Restarting. The room is unseen for about 2½ minutes', done: 'Updated', failed: 'Not updated'};
 
 async function loadImages() {
   const asked = selected;
@@ -921,7 +922,8 @@ async function loadImages() {
   if (!response.ok || asked !== selected) return;
   const images = await response.json();
   const usable = images.filter((image) => !image.problem);
-  $('update-image').replaceChildren(...usable.map((image) => new Option(`${image.version}, ${image.name}, ${(image.bytes / 1e6).toFixed(2)} MB`, image.name)));
+  $('update-image').replaceChildren(...usable.map((image) => new Option(
+    `${image.version}${image.name === image.version ? '' : `, ${image.name}`}, ${(image.bytes / 1e6).toFixed(2)} MB`, image.name)));
   renderUpdatePanel();
 }
 

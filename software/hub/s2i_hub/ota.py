@@ -202,10 +202,14 @@ class SerialLink:
         """The port with a bootloader waiting on it, or None. An application answers these requests too, so only a list
         with nothing running marks the bootloader."""
         from smpclient.requests.image_management import ImageStatesRead
+        from smpclient.requests.os_management import MCUMgrParametersRead
         for port in ports:
             link = cls(port)
             try:
                 await asyncio.wait_for(link.client.connect(), cls.FIND_S)
+                # MCUboot answers this at once, if only to say it does not know it: a port with nothing on it is left
+                # before the long wait for a list of slots
+                await asyncio.wait_for(link.client.request(MCUMgrParametersRead(), timeout_s=cls.ANSWER_S), cls.ANSWER_S + 1)
                 images = (await asyncio.wait_for(link.client.request(ImageStatesRead(), timeout_s=cls.LIST_S), cls.LIST_S + 1)).images
                 if not any(image.active for image in images):
                     return link

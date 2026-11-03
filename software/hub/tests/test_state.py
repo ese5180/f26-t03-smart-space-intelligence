@@ -220,6 +220,28 @@ class StateTests(unittest.TestCase):
         self.assertIn("gateway.restart_done", kinds(notes))
         self.assertFalse(self.s.restart["updated"])
 
+    def test_a_trial_that_came_back_on_the_old_version_went_back(self):
+        """11/2: the faulty software test showed in the history as two updates."""
+        self.s.packet(info("0.3.5"), 100)
+        self.s.packet(packet(p.HELLO, boot=2), 5000)
+        self.s.packet(info("0.3.99", False, boot=2, seq=1), 5100)
+        self.assertIn("gateway.updated", kinds(self.s.packet(targets(boot=2, seq=2), 6000)))
+        self.s.packet(packet(p.HELLO, boot=3), 9000)
+        self.s.packet(info("0.3.5", boot=3, seq=1), 9100)
+        notes = kinds(self.s.packet(targets(boot=3, seq=2), 10000))
+        self.assertIn("gateway.went_back", notes)
+        self.assertNotIn("gateway.updated", notes)
+        self.assertEqual((self.s.restart["version_before"], self.s.restart["version_after"]), ("0.3.99", "0.3.5"))
+
+    def test_a_trial_updated_to_a_third_version_is_an_update(self):
+        self.s.packet(info("0.3.5"), 100)
+        self.s.packet(packet(p.HELLO, boot=2), 5000)
+        self.s.packet(info("0.3.6", False, boot=2, seq=1), 5100)
+        self.s.packet(targets(boot=2, seq=2), 6000)
+        self.s.packet(packet(p.HELLO, boot=3), 9000)
+        self.s.packet(info("0.3.7", False, boot=3, seq=1), 9100)
+        self.assertIn("gateway.updated", kinds(self.s.packet(targets(boot=3, seq=2), 10000)))
+
     def test_test_image_confirmation_is_noted(self):
         self.s.packet(info("0.2.1", False), 100)
         self.assertTrue(self.s.wants_info())
