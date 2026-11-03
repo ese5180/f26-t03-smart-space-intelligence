@@ -48,6 +48,15 @@ class HandTests(unittest.TestCase):
         shown = self.frames([BODY + [hand()]] + [BODY] * 20)
         self.assertEqual([s for s in shown if s], [])
 
+    def test_at_12_5_frames_a_second_it_takes_three(self):
+        """11/3 on the max profile: two moving raised frames in 1.5 s came in 9% of the time at a desk, three in 3%."""
+        def shown(raised):
+            hands = Hands()
+            hands.rate = 1.25
+            return [bool(hands.frame([PERSON], BODY + [hand()] if i in raised else BODY, i * 80)) for i in range(15)]
+        self.assertFalse(any(shown({0, 5})))
+        self.assertTrue(shown({0, 5, 10})[10])
+
     def test_a_point_up_there_with_no_doppler_is_not_a_hand(self):
         shown = self.frames([BODY + [hand(speed=0)]] * 5)
         self.assertEqual([s for s in shown if s], [])

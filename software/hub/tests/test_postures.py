@@ -14,12 +14,14 @@ def target(height_m, x=0.0, y=1.0, track=1):
     return {"id": track, "x_mm": int(x * 1000), "y_mm": int(y * 1000), "z_mm": round((height_m - RADAR_M) * 1000)}
 
 
-def hold(postures, height_m, seconds=4, start_ms=0, x=0.0, y=1.0, top=None, fast=0, track=1):
+def hold(postures, height_m, seconds=4, start_ms=0, x=0.0, y=1.0, top=None, fast=0, track=1, head=None):
     """top is the highest point near the track, above the floor, and fast the fast points each frame. Leave top out for a
-    source that says nothing about its points."""
+    source that says nothing about its points. head, if given, is the highest point in every fourth frame instead: standing
+    close by, the head shows above the radar now and then."""
     notes = []
     for i in range(int(seconds * 1000 / FRAME_MS)):
-        motion = None if top is None else {"track": track, "near": 5, "toward": fast, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": top - RADAR_M}
+        highest = head if head is not None and i % 4 == 0 else top
+        motion = None if top is None else {"track": track, "near": 5, "toward": fast, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": highest - RADAR_M}
         notes += postures.frame([target(height_m, x, y, track)], RADAR_M, start_ms + i * FRAME_MS, motion)
     return notes
 
@@ -71,8 +73,15 @@ class CloseByTests(unittest.TestCase):
 
     def test_getting_up_shows_within_four_seconds(self):
         postures = self.sitting()
-        hold(postures, 1.3, seconds=4, start_ms=12_000, top=1.5, fast=2)
+        hold(postures, 1.3, seconds=4, start_ms=12_000, top=1.5, fast=2, head=1.75)
         self.assertEqual(postures.of(1), STAND)
+
+    def test_leaning_in_does_not_stand_a_sitter_up(self):
+        """11/3 on the max profile, 0.75 m away: leaning in to reach for something put the highest point at 1.43 to 1.49 m,
+        the radar's own height, and they were stood up for 4 s."""
+        postures = self.sitting()
+        hold(postures, 1.3, seconds=6, start_ms=12_000, top=1.46, fast=2)
+        self.assertEqual(postures.of(1), SIT)
 
     def test_stray_high_points_do_not_stand_a_sitter_up(self):
         postures = self.sitting()
@@ -167,7 +176,7 @@ class MovingFirst(unittest.TestCase):
     def test_getting_up_takes_fast_points_and_then_shows(self):
         postures = Postures()
         hold(postures, 1.03, top=1.05)
-        hold(postures, 1.3, seconds=10, start_ms=4000, top=1.5, fast=2)
+        hold(postures, 1.3, seconds=10, start_ms=4000, top=1.5, fast=2, head=1.75)
         self.assertEqual(postures.of(1), STAND)
 
     def test_sitting_down_takes_them_too(self):

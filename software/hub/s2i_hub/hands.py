@@ -28,6 +28,12 @@ give them too, but once a hand is up they keep it there, for up to 10 s after it
 11/3, an arm up 1.7 m away, the hand was drawn for 61% of the time against 40%, and for 96% of the waving at 2 m that
 morning against 85%; in the seconds after the asked waves of 11/2, the hand down, 42% against 39%.
 
+The max profile of 11/3 (12.5 frames a second, four chirps added up) gives more stray points up there: someone at a
+desk 0.8 m away for 17 minutes had a hand drawn 23% of the time, with two moving raised frames in 9% of 1.5 s spans and
+three in 3%. So at that rate it takes three, as many for the time as two at 10. Replayed, the desk fell to 12%, the hand
+was still drawn for 95% of the asked waves and 97% of the hands held up in the same trial, and at 10 frames a second
+nothing changes. Shortening the 1.5 s too took the desk to 8% but lost the arm held up at 11:38 on the old profile.
+
 Which side the hand is on is weaker. Across the beam the raised points sat 0.06 to 0.3 m off the middle of the track on
 average, to the radar's left in one try and its right in five, but most of a try's frames on one side in only four,
 with no camera to say which hand was used. So where the hand is goes out as measured, and the page keeps an arm until
@@ -49,7 +55,8 @@ NEAR_M = .8              # the node's: points this close to a track are that per
 ABOVE_M = .7             # and this far above their mean height is an arm, not the head or the chest
 CEILING_M = .95          # higher than this above the radar is a reflection
 MOVING_MM_S = 100        # the node's raised_moving: slower than this up there is the head or a reflection more often
-FRAMES, WINDOW_MS = 2, 1500   # a hand goes up with this many raised frames this recent, and one then keeps it up...
+FRAMES, WINDOW_MS = 2.4, 1500   # a hand goes up with this many raised frames this recent at 10 a second, 2 then and 3 at 12.5,
+                                # and one then keeps it up...
 HOLD_MS = 800            # ...until this long after the last...
 STILL_HOLD_MS = 3000     # ...or this long, with the person standing still, which a hand held up mostly is
 STILL_MM_S = 300         # the walking speed at which the page's figure starts to walk
@@ -57,7 +64,7 @@ STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed t
 
 
 class Hands:
-    rate = 1.0   # frames a second over 10; FRAMES was tuned at 10
+    rate = 1.0   # frames a second over 10; FRAMES is counted at 10
 
     def __init__(self):
         self.raised = {}     # track id: deque of (t_ms, x, y, z, points, nearer) for each frame with raised points, in mm

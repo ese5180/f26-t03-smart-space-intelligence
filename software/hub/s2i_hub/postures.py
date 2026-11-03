@@ -45,6 +45,15 @@ being asked on the labelled recording, and within 4.7 s every time at the desk o
 as a second way up and dropped: it stood sitters up, 37 changes in those 14 minutes became 55. All this is fitted to one
 tall person. Someone shorter who gets up close by may keep reading as sitting until they walk.
 
+On the max profile of 11/3 (32 height steps, four chirps added up) someone at a desk 0.75 m away who leaned in to reach
+for something was stood up for 4 s: their highest point read 1.43 to 1.49 m, the radar's own height, where it reads 1.0 to
+1.3 m sitting back. This radar measures height from two rows of antennas, and up close whatever is nearest its own height
+pulls the reading there. Standing up puts the head above it now and then. Each time this rule stood someone up on the
+labelled recording and at the desk on 11/1, 13% to 43% of the last 3 s of highest points were more than 0.1 m above the
+radar; the lean-in had 11%, and three other changes on 11/3 that nobody wrote down had 3% to 8%. So standing up close by
+needs 15%. Replayed, the labelled recording and the desk on 11/1 gave the same results as before, and the lean-in stayed
+seated. Nobody has been labelled standing up close by on the max profile yet.
+
 Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
 track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
 
@@ -94,6 +103,7 @@ NEAR_LINE_M = 1.33
 NEAR_DOWN_M, NEAR_DOWN_MS = .04, 2000   # sitting is this far under the line, over this long
 NEAR_UP_M, NEAR_UP_MS = .05, 3000       # standing is this far over it, over this long
 NEAR_FAST_MS = 5000      # and both need the fast points this recently
+HEAD_ABOVE_M, HEAD_SHARE = .1, .15   # and standing needs the highest point this far above the radar in this share of frames
 WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
 SWAP_MS = 2000           # sitting and standing swap at most this often. Nobody does it faster, and the windows behind them differ
 CEILING_M = .95          # higher than this above the radar is a reflection
@@ -167,7 +177,7 @@ class Postures:
         line += SEAT_MARGIN * away * (1 if entry.posture == SIT else -1)
         return SIT if mean(top for _, top in entry.tops) < line else STAND
 
-    def _close_by(self, entry, t_ms):
+    def _close_by(self, entry, t_ms, radar_height_m):
         """Stays as it was unless the readings are clear, so a few frames with no points change nothing."""
         if sum(count for seen_ms, count in entry.fast if t_ms - seen_ms <= NEAR_FAST_MS) < frames_at(FAST_NEEDED, self.rate):
             return entry.posture
@@ -178,7 +188,8 @@ class Postures:
         if len(tops) < frames_at(TOP_MIN, self.rate):
             return entry.posture
         if sitting:
-            return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M else SIT
+            head = sum(top > radar_height_m + HEAD_ABOVE_M for top in tops) >= HEAD_SHARE * len(tops)
+            return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M and head else SIT
         return SIT if median(tops) < NEAR_LINE_M - NEAR_DOWN_M else STAND
 
     def _read(self, entry, t_ms, radar_height_m, in_bed):
@@ -190,7 +201,7 @@ class Postures:
         if in_bed and height < (OFF_BED_M if entry.posture == LIE else BED_M):
             return LIE
         if entry.has_motion and entry.posture in UPRIGHT and math.hypot(*entry.last[1:]) <= NEAR_M:
-            return self._close_by(entry, t_ms)
+            return self._close_by(entry, t_ms, radar_height_m)
         walked = entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
         wanted = STAND if walked else self._upright(entry, height, radar_height_m)
         moved = sum(count for _, count in entry.fast) >= frames_at(FAST_NEEDED, self.rate) or (entry.walked_ms is not None and t_ms - entry.walked_ms < FAST_MS)

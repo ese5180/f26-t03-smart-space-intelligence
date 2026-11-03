@@ -61,6 +61,18 @@ speed. So only frames with the arm moving
 count now, six in 3 s. That kept all 17 asked waves and the six at 2 m that morning, and took that try from eight waves
 to three; which of the eight were waves was not written down, so the wave trial now asks for hands held up as well.
 
+On the max profile that afternoon (12.5 frames a second, four chirps added up) the trial heard all four asked waves and
+all four hands held up as waves too. Raising a hand moves it fast for 0.3 to 0.85 s, toward the radar and then away as it
+passes the radar's height; held up, the denser cloud has raised points in frame after frame, and arm points that creep at
+0.1 to 0.3 m/s. Each rule that let that through now needs something a wave has and a raised hand has not. Close up, the
+fast frames must have gone on for a second with no gap over 0.7 s, and still be going: the asked waves there had gone on
+1.1 to 1.5 s when heard, the hands raised 0.3 to 0.85 s. The arm rule needs its frames in both halves of its 3 s and
+something fast in the last second. Far off, the fast frames must go both ways, as lowering a hand goes one way after raised
+frames enough. Turns close up need the hand up in a frame that moves fast, since a point 2 m up came by itself in 3% to 9%
+of frames at a desk. Replayed over every recording with a trial or labelled waving since 10/31 and about 4.5 hours of
+other use, asked waves heard stayed at 20 of 23, hands held up heard went from 4 of 4 to none, waves nobody asked for from
+79 to 37, and every spell of labelled waving still had one heard, though 3 of the 8 heard in them are gone.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -99,10 +111,16 @@ RADAR_M = 1.46           # how high the radar is, where the caller does not say
 HAND_UP_M = 1.7          # a raised hand is this far off the floor. Above the track is not enough: a sitter's track reads low
 BIG_POINTS = 8           # turns count as a wave with this many fast points...
 BIG_EACH_WAY = 2         # ...at least this many of them each way...
-BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames
+BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames...
+BIG_UP_FAST = 1          # ...this many of them with fast points too
 ARM_FROM_M = 1.5         # from this far out an arm counts on its own: points well above the body, which only nodes from 11/2 count
 ARM = (6, 3000)          # this many frames with the arm moving within this long...
+ARM_EACH_HALF = 2        # ...this many of them in each half of that time...
+ARM_FAST_MS = 1000       # ...something near it moving fast this recently: a held hand's points still creep...
 ARM_DRIFT_M = .6         # ...and a body that has not gone further than this
+MOVING_FOR_MS = 1000     # close up, fast frames must have gone on this long...
+MOVING_GAP_MS = 700      # ...with no gap longer than this...
+STILL_AFTER_MS = 400     # ...up to this long ago
 SEATED_HEAD_M = 1.28     # the highest a seated head read on 11/1, someone 186 cm tall at a desk
 GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h), 32 and 16 with the tall profile
 
@@ -203,27 +221,58 @@ class WaveDetector:
         """Raised points alone happen on their own. From far away they count only with the hand seen moving, and with
         the person staying where they are, because reaching and leaning raise points too."""
         drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0) if self.body else 0
-        return self.fast and not self._one_way() and drift < DRIFT_M
+        return self.fast and not self._one_way() and self._to_and_fro() and drift < DRIFT_M
+
+    def _to_and_fro(self):
+        """Fast frames going both ways. Lowering a hand that was held up goes one way, and the raised frames the hand
+        left behind are still counted then."""
+        return any(row[3] < 0 for row in self.fast) and any(row[3] > 0 for row in self.fast)
+
+    def _moving_for(self):
+        """How long the fast frames have gone on without a break, up to now, or 0 if they have stopped. Raising a hand
+        is over within a second and the hand then stays still; a wave goes on."""
+        times = [row[0] for row in self.fast]
+        if not times or self.t_ms - times[-1] > STILL_AFTER_MS:
+            return 0
+        start = times[-1]
+        for earlier, later in zip(reversed(times[:-1]), reversed(times[1:])):
+            if later - earlier > MOVING_GAP_MS:
+                break
+            start = earlier
+        return times[-1] - start
 
     def _hand_moving(self):
-        """Up at more than one height, and moving fast while it is up: not held up, and not someone moving off after."""
+        """Up at more than one height, and moving fast while it is up: not held up, and not someone moving off after.
+        And moving for a while: raising the hand is moving it fast while it is up, for under a second."""
         heights = [height for t_ms, height in self.hand_up if self.t_ms - t_ms <= NEAR_BURST[1]]
+        return (bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and self._up_while_fast(NEAR_BURST[1]) >= self._n(NEAR_MOVING)
+                and not self._one_way() and self._moving_for() >= MOVING_FOR_MS)
+
+    def _up_while_fast(self, ms):
+        """Frames this recent with the hand up and something near it moving fast."""
         fast = {row[0] for row in self.fast}
-        moving = sum(self.t_ms - t_ms <= NEAR_BURST[1] and t_ms in fast for t_ms, _ in self.hand_up)
-        return bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and moving >= self._n(NEAR_MOVING) and not self._one_way()
+        return sum(self.t_ms - t_ms <= ms and t_ms in fast for t_ms, _ in self.hand_up)
 
     def _big_enough(self, range_m):
-        """Turning is not enough: a sitter's hands do it at a keyboard. A wave moves a lot of the arm, both ways, up high."""
+        """Turning is not enough: a sitter's hands do it at a keyboard. A wave moves a lot of the arm, both ways, up high,
+        and up while it moves: a point up high now and then comes by itself."""
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
         if toward + away < self._n(BIG_POINTS) or min(toward, away) < self._n(BIG_EACH_WAY):
             return False
-        return not self.has_height or range_m >= FAR_M or len(self.hand_up) >= self._n(BIG_HAND_FRAMES)
+        return (not self.has_height or range_m >= FAR_M
+                or (len(self.hand_up) >= self._n(BIG_HAND_FRAMES) and self._up_while_fast(SUPPORT_MS) >= BIG_UP_FAST))
 
     def _arm_waving(self):
-        """An arm up and moving, frame after frame, by someone staying where they are. Held up, it is up and still."""
+        """An arm up and moving, frame after frame, by someone staying where they are. Held up, it is up and still.
+        Moving in both halves of the time, too: raising it moves it in one. And moving fast lately: held up, its points
+        still creep at 0.1 to 0.3 m/s, which counts as moving here."""
         frames, ms = ARM
         drift = max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
-        return sum(self.t_ms - t_ms <= ms for t_ms in self.arm) >= self._n(frames) and drift < ARM_DRIFT_M
+        recent = [t_ms for t_ms in self.arm if self.t_ms - t_ms <= ms]
+        older = sum(self.t_ms - t_ms > ms / 2 for t_ms in recent)
+        halves = min(older, len(recent) - older) >= self._n(ARM_EACH_HALF)
+        lately = any(self.t_ms - row[0] <= ARM_FAST_MS for row in self.fast)
+        return len(recent) >= self._n(frames) and halves and lately and drift < ARM_DRIFT_M
 
     def _waving(self, range_m):
         if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)):
@@ -289,7 +338,7 @@ class WaveDetector:
             if up:
                 self.hand_up.append((t_ms, motion["top_m"]))
             if fast:
-                self.fast.append((t_ms, motion["toward"], motion["away"]))
+                self.fast.append((t_ms, motion["toward"], motion["away"], motion["mean_m_s"]))
                 self._stroke(motion["mean_m_s"], t_ms)
                 if not high:
                     self._note(motion["mean_m_s"], t_ms)

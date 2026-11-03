@@ -58,7 +58,20 @@ class SizeTests(unittest.TestCase):
         self.assertEqual(overhead(WaveDetector(), [-.31] * 40, track_z_m=-.76), [])
 
     def test_a_moving_hand_up_close_by_is_a_wave(self):
-        self.assertTrue(overhead(WaveDetector(), waving(12), fast_every=MOVING))
+        self.assertTrue(overhead(WaveDetector(), waving(15), fast_every=MOVING))
+
+    def test_a_hand_raised_and_then_held_up_is_not_a_wave(self):
+        """11/3, 1.9 m off at 12.5 frames a second: raising a hand moved it fast for under a second, toward the radar and
+        then away as it passed the radar's height, and then it was held with points up in frame after frame. All four
+        hands held up in the wave trial were heard as waves."""
+        detector, fired = WaveDetector(), []
+        detector.rate = 1.25
+        for i, top in enumerate(waving(60)):
+            sign = -1 if i < 4 else 1 if i < 8 else 0
+            frame = {"track": 1, "near": 4, "toward": 2 * (sign < 0), "away": 2 * (sign > 0), "mean_m_s": .6 * sign, "height_m": 0, "top_m": top}
+            if detector.frame(frame, 0, i * 80, -.28, (0, 1.9)):
+                fired.append(i)
+        self.assertEqual(fired, [])
 
     def test_a_hand_up_for_a_moment_is_not(self):
         self.assertEqual(overhead(WaveDetector(), waving(5) + [None] * 40, fast_every=MOVING), [])
@@ -127,6 +140,18 @@ class SizeTests(unittest.TestCase):
     def test_turning_a_raised_hand_is_a_wave(self):
         self.assertTrue(stroke(WaveDetector(), [.4] * 24, 0))
 
+    def test_turning_hands_with_a_stray_point_up_high_are_not_a_wave(self):
+        """11/3 on the max profile: someone at a desk 0.8 m away reached for something with both hands turning, and two
+        frames in which nothing moved had a point 2 m up. Such points came in 3% to 9% of frames sitting there."""
+        detector, fired = WaveDetector(), []
+        speeds = [1.0, 1.0, -1.0, -1.0, 0] * 5
+        for i, speed in enumerate(speeds):
+            top = .55 if speed == 0 and i in (9, 19) else -.1
+            frame = {"track": 1, "near": 4, "toward": int(speed < 0) * 2, "away": int(speed > 0) * 2, "mean_m_s": speed, "height_m": -.3, "top_m": top}
+            if detector.frame(frame, 0, i * FRAME_MS, -.3, (0, .8)):
+                fired.append(i)
+        self.assertEqual(fired, [])
+
     def test_small_turns_are_not_a_wave_without_elevation_either(self):
         detector = WaveDetector()
         pattern = "f.g.f.g"
@@ -149,7 +174,8 @@ class CloseUpTests(unittest.TestCase):
     """Sitting a metre or so away, a hand beside the head shows as raised points in thick bursts."""
 
     def test_a_thick_burst_of_raised_points_is_a_wave(self):
-        self.assertEqual(overhead(WaveDetector(), waving(NEAR_BURST[0]) + [0] * 20, fast_every=MOVING), [(NEAR_BURST[0] - 1) * FRAME_MS])
+        """Once the hand has been seen moving for a second: fast frames every third frame, the fifth 1.2 s after the first."""
+        self.assertEqual(overhead(WaveDetector(), waving(13) + [0] * 20, fast_every=MOVING), [1200])
 
     def test_a_raised_hand_held_still_is_not(self):
         self.assertEqual(overhead(WaveDetector(), [0, -.3] * 30), [])
@@ -198,18 +224,21 @@ class CloseUpTests(unittest.TestCase):
 
     def test_the_page_starts_again_after_a_wave(self):
         detector = WaveDetector()
-        self.assertEqual(len(overhead(detector, waving(NEAR_BURST[0]), fast_every=MOVING)), 1)
+        self.assertEqual(len(overhead(detector, waving(13), fast_every=MOVING)), 1)
         self.assertEqual(detector.building, 0)
 
 
 class FarAwayTests(unittest.TestCase):
     """2.4 m from the radar a hand makes few fast points, and raised points come by themselves even with the hand still."""
 
-    def go(self, tops, fast_at=(0,), speed_m_s=.6, drift=0):
+    def go(self, tops, fast_at=(0, 2), speed_m_s=.6, drift=0, both_ways=True):
+        """The hand is seen moving fast in the frames fast_at, away and back in turn unless both_ways is False."""
         detector, events = WaveDetector(), []
         for i, top in enumerate(tops):
             moving = i in fast_at
-            frame = {"track": 1, "near": 3, "toward": 0, "away": 2 if moving else 0, "mean_m_s": speed_m_s if moving else 0, "height_m": 0, "top_m": top}
+            sign = -1 if both_ways and sum(j < i for j in fast_at) % 2 else 1
+            frame = {"track": 1, "near": 3, "toward": 2 if moving and sign < 0 else 0, "away": 2 if moving and sign > 0 else 0,
+                     "mean_m_s": sign * speed_m_s if moving else 0, "height_m": 0, "top_m": top}
             if detector.frame(frame, 0, i * FRAME_MS, -.28, (0, 2.4 + i * drift)):
                 events.append(i * FRAME_MS)
         return events
@@ -221,10 +250,10 @@ class FarAwayTests(unittest.TestCase):
         self.assertEqual(self.go([.6] * 20, fast_at=()), [])
 
     def test_a_steadier_wave_takes_longer(self):
-        self.assertEqual(self.go(spaced(3, 3, 3, 3, 3) + [0] * 20), [1500])
+        self.assertEqual(self.go(spaced(3, 3, 3, 3, 3) + [0] * 20, fast_at=(0, 3)), [1500])
 
     def test_a_slow_wave_still_gets_there(self):
-        self.assertEqual(self.go(spaced(4, 4, 5, 4, 4, 5, 4) + [0] * 20, fast_at=(0, 20)), [3000])
+        self.assertEqual(self.go(spaced(4, 4, 5, 4, 4, 5, 4) + [0] * 20, fast_at=(8, 21)), [3000])
 
     def test_they_have_to_come_close_together(self):
         frames, within = OVERHEAD[-1]
@@ -232,18 +261,25 @@ class FarAwayTests(unittest.TestCase):
         self.assertEqual(self.go(([.6] + [0] * gap) * 12), [])
 
     def test_leaning_in_one_direction_is_not(self):
-        self.assertEqual(self.go([.6] * 8, fast_at=range(4)), [])
+        self.assertEqual(self.go([.6] * 8, fast_at=range(4), both_ways=False), [])
+
+    def test_lowering_a_hand_held_up_is_not(self):
+        """11/3 at 2 m: a hand held up left raised points in frame after frame, and lowering it went away from the radar
+        in two or three frames. Both hands lowered that far off were heard as waves."""
+        self.assertEqual(self.go([.6] * 20 + [0] * 10, fast_at=(20, 21), both_ways=False), [])
 
     def test_someone_on_the_move_is_not(self):
         self.assertEqual(self.go([.6] * 8, drift=.2), [])
 
 
-def arm(detector, raised, start_ms=0, where=(0, 2.3), speed=0, moving=None):
+def arm(detector, raised, start_ms=0, where=(0, 2.3), speed=0, moving=None, fast_every=4):
     """raised is the arm points the node counted in each frame, the way a node from 11/2 does, and moving how many of
-    them moved; all of them unless said."""
+    them moved; all of them unless said. Every fast_every frames a point near the person moves fast, as one did within
+    a second of every arm wave in the 11/2 trials."""
     fired = []
     for i, count in enumerate(raised):
-        frame = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .3 if count else -.2,
+        fast = bool(fast_every) and i % fast_every == 0
+        frame = {"track": 1, "near": 4, "toward": 0, "away": int(fast), "mean_m_s": .4 * fast, "height_m": -.4, "top_m": .3 if count else -.2,
                  "raised": count, "raised_moving": count if moving is None else moving[i]}
         if detector.frame(frame, speed, start_ms + i * FRAME_MS, -.4, where):
             fired.append(start_ms + i * FRAME_MS)
@@ -272,20 +308,36 @@ class ArmTests(unittest.TestCase):
         self.assertEqual(arm(WaveDetector(), [1, 0] * 55, moving=[int(i in moved) for i in range(110)]), [])
 
     def test_at_15_frames_a_second_it_takes_the_same_time_of_arm(self):
-        """Six moving frames in 3 s at 10 frames a second are nine at 15: frames 66 ms apart."""
+        """Six moving frames in 3 s at 10 frames a second are nine at 15: frames 66 ms apart, the arm in every third."""
         def at_15(frames):
             detector = WaveDetector()
             detector.rate = 100 / 66
             fired = []
             for i in range(45):
-                count = int(i < frames)
-                frame = {"track": 1, "near": 4, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": -.4, "top_m": .3 if count else -.2,
-                         "raised": count, "raised_moving": count}
+                count = int(i % 3 == 0 and i // 3 < frames)
+                fast = i % 4 == 0
+                frame = {"track": 1, "near": 4, "toward": 0, "away": int(fast), "mean_m_s": .4 * fast, "height_m": -.4,
+                         "top_m": .3 if count else -.2, "raised": count, "raised_moving": count}
                 if detector.frame(frame, 0, i * 66, -.4, (0, 2.3)):
                     fired.append(i)
             return fired
         self.assertEqual(at_15(8), [])
-        self.assertEqual(at_15(9), [8])
+        self.assertTrue(at_15(9))
+
+    def test_an_arm_moving_only_while_it_was_raised_is_not(self):
+        """11/3 14:19:35-37, 1.9 m off at 12.5 frames a second: raising the hand moved it fast for 0.6 s, and held up its
+        points crept at 0.1 to 0.3 m/s, which counts as moving, with nothing fast. Heard as a wave by the arm rule."""
+        detector = WaveDetector()
+        detector.rate = 1.25
+        moving = {2, 4, 5, 6, 7, 8, 9, 10, 18, 20, 21, 30, 31, 40}
+        fired = []
+        for i in range(50):
+            sign = -1 if i < 3 else 1 if 4 <= i < 8 else 0
+            frame = {"track": 1, "near": 12, "toward": 2 * (sign < 0), "away": 2 * (sign > 0), "mean_m_s": .7 * sign, "height_m": -.4,
+                     "top_m": .6 if i >= 2 else 0, "raised": int(i >= 2), "raised_moving": int(i in moving)}
+            if detector.frame(frame, 0, i * 80, -.4, (0, 1.9)):
+                fired.append(i)
+        self.assertEqual(fired, [])
 
     def test_someone_walking_with_their_arms_is_not(self):
         self.assertEqual(arm(WaveDetector(), [1, 0] * 10, speed=1.0), [])
