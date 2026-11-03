@@ -47,6 +47,11 @@ at 2 m on the morning of 11/3 for 78% of the waving against 88%. Leaving out rai
 the head's, or holding a still person's hand for less than 3 s did no better. What is left is mostly the 2 to 3 s
 after a hand comes down, which the radar cannot tell from a hand held still.
 
+When the radar hands a person to a new track, the hand they had up goes with them: a track turning up within 0.8 m
+of one that went in the last 1.5 s takes on its raised hand. On 11/3 at 15:36 raising a hand split one person into two
+tracks and which of them was shown changed, which brought the hand down each time; hands held up were drawn 63% of the
+time instead of 53%.
+
 Which side the hand is on is weaker. Across the beam the raised points sat 0.06 to 0.3 m off the middle of the track on
 average, to the radar's left in one try and its right in five, but most of a try's frames on one side in only four,
 with no camera to say which hand was used. So where the hand is goes out as measured, and the page keeps an arm until
@@ -64,6 +69,10 @@ from statistics import fmean, median
 
 from .protocol import frames_at
 
+
+def spot_of(target):
+    return target.get("x_mm", 0), target.get("y_mm", 0)
+
 NEAR_M = .8              # the node's: points this close to a track are that person's
 ABOVE_M = .7             # and this far above their mean height is an arm, not the head or the chest
 CEILING_M = .95          # higher than this above the radar is a reflection
@@ -73,6 +82,7 @@ FRAMES, WINDOW_MS = 2.4, 1500   # a hand goes up with this many raised frames th
 HOLD_MS = 800            # ...until this long after the last...
 SHARE, SHARE_MS = .08, 3000   # ...or while this share of the frames this recent had them, moving or still
 STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed too, until this long after it last moved
+TAKE_OVER_MS = 1500      # a track turning up this soon within NEAR_M of one that went takes on its hand
 
 
 class Hands:
@@ -83,6 +93,8 @@ class Hands:
         self.up = {}         # track id: (t_ms, x, y, z, nearer) when its hand was last seen up, and where
         self.moved = {}      # track id: t_ms of the last frame its raised hand was seen moving
         self.hits = {}       # track id: deque of (t_ms, whether the frame had raised points) over SHARE_MS
+        self.where = {}      # track id: (x, y) of the track in the last frame
+        self.gone = []       # (t_ms, x, y, raised, up, moved, hits) of tracks that went, for one turning up there to take on
 
     def frame(self, targets, points, now_ms, radar=(0, 0)):
         """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
@@ -90,6 +102,8 @@ class Hands:
         hands = []
         for target in targets:
             track = target["id"]
+            if track not in self.hits:
+                self._take_over(target, now_ms)
             recent = self.raised.setdefault(track, deque())
             hits = self.hits.setdefault(track, deque())
             seen = self.up.get(track)
@@ -117,11 +131,35 @@ class Hands:
                 hands.append({"track": track, "x_mm": round(seen[1]), "y_mm": round(seen[2]), "z_mm": round(seen[3]),
                               "nearer_mm": round(seen[4])})
         tracks = {target["id"] for target in targets}
+        self.gone = [entry for entry in self.gone if now_ms - entry[0] <= TAKE_OVER_MS]
+        self.gone += [(now_ms, *self.where[track], self.raised.get(track), self.up.get(track), self.moved.get(track), self.hits[track])
+                      for track in self.hits if track not in tracks and track in self.where]
+        self.where = {target["id"]: spot_of(target) for target in targets}
         self.raised = {track: recent for track, recent in self.raised.items() if track in tracks}
         self.up = {track: seen for track, seen in self.up.items() if track in tracks}
         self.moved = {track: t_ms for track, t_ms in self.moved.items() if track in tracks}
         self.hits = {track: frames for track, frames in self.hits.items() if track in tracks}
         return hands
+
+    def _take_over(self, target, now_ms):
+        """A track that turns up where one has just gone is the same person, raised hand and all: the radar often hands a
+        still person to a new track, and on 11/3 one person raising a hand was held as two, one going and the other
+        staying."""
+        x, y = spot_of(target)
+        near = [entry for entry in self.gone if now_ms - entry[0] <= TAKE_OVER_MS and math.hypot(entry[1] - x, entry[2] - y) <= NEAR_M * 1000]
+        if not near:
+            return
+        entry = max(near, key=lambda gone: gone[0])
+        self.gone.remove(entry)
+        track = target["id"]
+        _, _, _, raised, up, moved, hits = entry
+        if raised is not None:
+            self.raised[track] = raised
+        if up is not None:
+            self.up[track] = up
+        if moved is not None:
+            self.moved[track] = moved
+        self.hits[track] = hits
 
     @staticmethod
     def _raised(target, points, radar=(0, 0), still=False):

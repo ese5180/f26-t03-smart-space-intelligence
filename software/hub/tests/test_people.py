@@ -5,7 +5,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol
 from s2i_hub.people import (APART_MM, FORGET_MS, FOUND_SINCE_MS, HEARD_FRAMES, HEARD_POINTS, HEARD_REACH_MM, MOVED_MM, MOVING_MS,
-                            MOVING_POINTS, RETURN_MS, GHOST_MS, TWIN_FRAMES, WOBBLE_MM, People, Steady)
+                            MOVING_POINTS, QUIET_MS, RETURN_MS, GHOST_MS, TWIN_FRAMES, WOBBLE_MM, People, Steady)
 from s2i_hub.state import GatewayState
 
 GHOST = (750, 3500)
@@ -281,6 +281,17 @@ class Hollow(unittest.TestCase):
     def test_two_people_close_together_with_points_both_show(self):
         self.assertEqual(self.run_for(People(), GHOST_MS + 2000, (1, 0, 2000, 5), (2, 300, 2000, 5)), [1, 2])
 
+    def test_a_track_quiet_for_three_seconds_goes_as_well(self):
+        """11/3 at 15:35: the track of someone who had walked to their desk stayed 20 s where they had stood."""
+        people = People()
+        self.assertEqual(self.run_for(people, 2000, (1, 0, 600, 8), (2, 1300, 900, 8)), [1, 2])
+        self.assertEqual(self.run_for(people, QUIET_MS + 500, (1, 0, 600, 8), (2, 1300, 900, 0), start_ms=2000), [1])
+
+    def test_two_quiet_people_both_stay(self):
+        people = People()
+        self.run_for(people, 2000, (1, 0, 600, 8), (2, 1300, 900, 8))
+        self.assertEqual(self.run_for(people, QUIET_MS + 500, (1, 0, 600, 0), (2, 1300, 900, 0), start_ms=2000), [1, 2])
+
     def test_older_nodes_say_nothing_of_the_far_track_and_it_stays(self):
         people = People()
         for t_ms in range(0, GHOST_MS + 2000, PERIOD_MS):
@@ -301,6 +312,50 @@ class Twins(unittest.TestCase):
         for i in range(1, 30):
             seen = ids(people, track(1, -350, 2000), track(2, 350, 3000 - min(i, 10) * 100), t_ms=i * PERIOD_MS)
         self.assertEqual(seen, [1, 2])
+
+
+def high(track_id, x, y, up_m):
+    """A track centred up_m off the floor, with the radar 1.46 m up."""
+    return {**track(track_id, x, y), "z_mm": round((up_m - 1.46) * 1000)}
+
+
+class Split(unittest.TestCase):
+    """11/3 at 15:36: raising a hand 1.9 m away pulled a second track onto the arm, 0.2 to 0.4 m from the first and 1.7 to
+    2.0 m off the floor, and one person was shown as two."""
+
+    def run_for(self, *placed, frames=20):
+        people = People()
+        for i in range(frames):
+            seen = ids(people, *placed, t_ms=i * PERIOD_MS)
+        return seen
+
+    def test_a_track_on_the_arm_is_the_same_person(self):
+        self.assertEqual(self.run_for(high(1, 0, 1900, 1.0), high(2, -300, 1850, 1.9)), [1])
+
+    def test_whichever_of_the_two_it_is(self):
+        self.assertEqual(self.run_for(high(1, 0, 1900, 1.9), high(2, -300, 1850, 1.0)), [2])
+
+    def test_it_takes_a_moment(self):
+        self.assertEqual(self.run_for(high(1, 0, 1900, 1.0), high(2, -300, 1850, 1.9), frames=TWIN_FRAMES - 1), [1, 2])
+
+    def test_or_from_where_they_walked_after(self):
+        """The arm's track stayed put after the hand came down and they walked to their desk 0.9 m from it."""
+        self.assertEqual(self.run_for(high(1, -250, 850, 1.0), high(2, -330, 1740, 2.0)), [1])
+
+    def test_two_people_side_by_side_both_show_whatever_their_heights(self):
+        self.assertEqual(self.run_for(high(1, 0, 1900, 1.25), high(2, -400, 1900, .8)), [1, 2])
+
+    def test_someone_further_off_is_someone_else(self):
+        people = People()
+        for i in range(30):   # the second walks in and stops 1.2 m from the first
+            seen = ids(people, high(1, 0, 1000, 1.0), high(2, 0, 3500 - min(i, 13) * 100, 1.9), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [1, 2])
+
+    def test_a_high_track_alone_still_shows(self):
+        self.assertEqual(self.run_for(high(1, 0, 1900, 1.9)), [1])
+
+    def test_without_heights_nothing_changes(self):
+        self.assertEqual(self.run_for(track(1, 0, 1900), track(2, -300, 1850)), [1, 2])
 
 
 class SameTrackAgain(unittest.TestCase):

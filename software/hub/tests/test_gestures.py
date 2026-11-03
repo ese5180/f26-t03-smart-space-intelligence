@@ -60,6 +60,28 @@ class SizeTests(unittest.TestCase):
     def test_a_moving_hand_up_close_by_is_a_wave(self):
         self.assertTrue(overhead(WaveDetector(), waving(15), fast_every=MOVING))
 
+    def test_nor_raised_slowly_on_the_max_profile(self):
+        """11/3 15:37:16, 1.9 m off: a hand raised slowly moved fast for 1.04 s, toward the radar and then away, and was
+        heard as a wave. On the finer grid of that profile a wave's fast frames go on longer before it is heard."""
+        def raised(grid):
+            detector, fired = WaveDetector(), []
+            detector.rate, detector.grid = 1.25, grid
+            for i, top in enumerate(waving(60)):
+                sign = -1 if i < 7 else 1 if i < 14 else 0
+                frame = {"track": 1, "near": 4, "toward": 2 * (sign < 0), "away": 2 * (sign > 0), "mean_m_s": .6 * sign, "height_m": 0, "top_m": top}
+                if detector.frame(frame, 0, i * 80, -.28, (0, 1.9)):
+                    fired.append(i)
+            return fired
+        self.assertEqual(raised(16), [])
+
+    def test_a_finer_grid_keeps_the_close_up_rules_further_out(self):
+        """At 2.04 m on 11/3 a hand raised and held was heard as a wave by the rule for raised points far off, which is
+        for a grid too coarse there to tell a hand's height; with heights in 32 steps it is fine out to twice as far."""
+        detector = WaveDetector()
+        self.assertEqual(detector.far_m, 2.0)
+        detector.grid = 16
+        self.assertEqual(detector.far_m, 4.0)
+
     def test_a_hand_raised_and_then_held_up_is_not_a_wave(self):
         """11/3, 1.9 m off at 12.5 frames a second: raising a hand moved it fast for under a second, toward the radar and
         then away as it passed the radar's height, and then it was held with points up in frame after frame. All four

@@ -41,6 +41,7 @@ frames lost someone. Together with taking 0.8 m rather than 1.3 m as where that 
 showed all three went from 46% to 77% on that recording, and three recordings at home on 11/1 did not change at all."""
 from collections import deque
 import math
+from statistics import median
 
 from .protocol import by_track, frames_at
 
@@ -57,10 +58,15 @@ SETTLED_MM = 100      # someone held stays held until their track is back this c
 MOVING_POINTS, MOVING_MS = 6, 2000   # this many fast points this recently is someone moving. A sitter fidgets up to about here
 FOUND_SINCE_MS = 2000 # a track that turns up this long before someone is held can still be them; one there longer is someone else
 GHOST_MS, GHOST_POINTS = 10_000, 10   # fewer points than this round a track for this long: nobody is there
+QUIET_MS, QUIET_POINTS = 3000, 2      # nor with this few for this long, once the node has said so frame after frame
 HOLLOW_MEMORY_MS = 60_000             # a track hollow this recently, landing on someone, is still not them
 TWIN_MM = 450         # two people's centres stay further apart than this; two tracks on one person sat 26 cm apart at the median
 TWIN_FRAMES = 10      # that close for this many frames in a row is one person
 TWIN_APART_MM = 700   # and they are two again once this far apart
+SPLIT_UP_M = 1.6      # a track centred this far off the floor is an arm or a head, not the middle of a body...
+SPLIT_LOWER_M = .4    # ...when another track this much lower is within SPLIT_APART_MM: one person in two tracks
+SPLIT_APART_MM = 1000
+SPLIT_MS = 1000       # a track's height is the median of this long
 
 
 def spot(target):
@@ -78,6 +84,8 @@ class Track:
         self.points = deque()     # (t_ms, points round it) from a node that sums up every track
         self.hollow_ms = None     # when it last had next to no points for GHOST_MS
         self.last_ms = 0
+        self.heights = deque()    # (t_ms, z_mm from the radar) over SPLIT_MS
+        self.quiet_ms = None      # when it last had next to no points for QUIET_MS
 
     def note_points(self, motion, t_ms):
         if motion is not None:
@@ -90,6 +98,10 @@ class Track:
                      and t_ms - self.points[0][0] >= GHOST_MS * .8)
         if told_long and sum(n for _, n in self.points) < frames_at(GHOST_POINTS, self.owner.rate):
             self.hollow_ms = t_ms
+        quiet = [n for seen_ms, n in self.points if t_ms - seen_ms <= QUIET_MS]
+        if (t_ms - self.first_ms >= QUIET_MS and len(quiet) >= QUIET_MS // 100 * .7 * self.owner.rate
+                and sum(quiet) <= frames_at(QUIET_POINTS, self.owner.rate)):
+            self.quiet_ms = t_ms
 
     def solid(self, t_ms):
         return bool(self.points) and t_ms - self.points[-1][0] <= 1000 and sum(n for _, n in self.points) >= frames_at(GHOST_POINTS, self.owner.rate)
@@ -206,12 +218,14 @@ class Steady:
 
 
 class People:
-    rate = 1.0   # frames a second over 10; the counts here were tuned at 10
+    rate = 1.0       # frames a second over 10; the counts here were tuned at 10
+    radar_m = 1.46   # how high the radar is, which the caller says
 
     def __init__(self):
         self.tracks = {}
         self.last_seen = {}  # id: where a person was, kept a while after their track ends
         self.close = {}      # (older id, younger id): frames in a row the two have been within TWIN_MM
+        self.split = {}      # (higher id, lower id): frames in a row the two have looked like one person split in two
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -225,11 +239,19 @@ class People:
         when they sat down again its old track took their points and showed as a second person 26 cm away. Someone
         really sitting there had 30 to 60 points a second; alone at a desk at home on 11/1 it was under 10 points in 5 s
         for 4 of 266 sitting spells. Two people standing close both have points, so distance alone is never enough: 8%
-        of pairs in class were under 40 cm."""
-        if not any(self.tracks[target["id"]].solid(t_ms) for target in shown):
+        of pairs in class were under 40 cm.
+
+        Ten seconds is long to wait. On 11/3 at 15:35 the radar kept the track of someone who had walked 1.1 m to their desk
+        for 20 s, and two people were shown all that while; the track had 6 to 17 points in each 3 s, against 290 to 380
+        on the person, and then none. So a track with at most 2 points in the last 3 s goes too, while someone else with
+        points is here and not that quiet. Allowing 16 caught that track sooner, but on 11/2 at 13:14, three people
+        about, frames showing only one of them went from 11% to 21%, so it stays at 2.
+        Replayed, someone alone at a desk on the evening of 11/2 was shown exactly as before."""
+        empty = {target["id"] for target in shown if t_ms in (self.tracks[target["id"]].hollow_ms, self.tracks[target["id"]].quiet_ms)}
+        if not any(self.tracks[target["id"]].solid(t_ms) and target["id"] not in empty for target in shown):
             self.close = {}
             return shown
-        hidden = {target["id"] for target in shown if self.tracks[target["id"]].hollow_ms == t_ms}
+        hidden = set(empty)
         close = {}
         for i, a in enumerate(shown):
             for b in shown[i + 1:]:
@@ -245,6 +267,36 @@ class People:
                     if close[pair] >= frames_at(TWIN_FRAMES, self.rate):
                         hidden.add(max(was, key=was.get))
         self.close = close
+        return [target for target in shown if target["id"] not in hidden]
+
+    def _split(self, shown, t_ms):
+        """One person held as two tracks, one of them on a raised arm or the head.
+
+        On 11/3 at 15:36, one person in a wave trial 1.9 m away was shown as two for most of the minute: raising a hand
+        pulled a second track onto the arm, 0.2 to 0.4 m from the first and 1.7 to 2.0 m off the floor, and it stayed
+        there, still, after the hand came down and they walked back to their desk 0.9 m from it. The middle of a body is
+        lower: in about four hours of one person standing, sitting and waving at home on 11/2 and 11/3, a track shown as
+        a person sat 1.6 m or more up for 0.1% to 1.4% of its seconds, and wherever it did with another track within
+        0.7 m, the other was 0.4 m or more lower and the higher one mostly did not move at all. Replayed, that trial's
+        frames showing two people went from 38% to 4%.
+
+        In class on 11/2, three people in the room, the radar held three tracks in most frames, and this takes one of
+        them away in a third of the frames that showed all three: for 9 of 28 minutes a track 1.96 m up, 0.45 m from
+        someone 1.03 m up. That the radar was at 1.46 m then too, and that nobody's middle sits 1.96 m up, says it was an
+        arm or a head as well, which fits the class saying three people were not always all found; but nobody wrote down
+        who was where."""
+        floor_mm = self.radar_m * 1000
+        height = {target["id"]: median(z for _, z in self.tracks[target["id"]].heights) + floor_mm for target in shown}
+        hidden, split = set(), {}
+        for i, a in enumerate(shown):
+            for b in shown[i + 1:]:
+                high, low = (a["id"], b["id"]) if height[a["id"]] >= height[b["id"]] else (b["id"], a["id"])
+                if (math.dist(spot(a), spot(b)) <= SPLIT_APART_MM and height[high] >= SPLIT_UP_M * 1000
+                        and height[high] - height[low] >= SPLIT_LOWER_M * 1000):
+                    split[high, low] = self.split.get((high, low), 0) + 1
+                    if split[high, low] >= frames_at(TWIN_FRAMES, self.rate):
+                        hidden.add(high)
+        self.split = split
         return [target for target in shown if target["id"] not in hidden]
 
     def hollow(self, track, t_ms):
@@ -278,9 +330,12 @@ class People:
                 track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here), self)
                 track.first_ms = t_ms
             track.last_ms = t_ms
+            track.heights.append((t_ms, target.get("z_mm", 0)))
+            while t_ms - track.heights[0][0] > SPLIT_MS:
+                track.heights.popleft()
             track.note_points(told.get(target["id"]), t_ms)
             track.person = (track.person or math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM
                             or self._heard(track, target, targets, told.get(target["id"])))
             if track.person:
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
-        return self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms)
+        return self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms)

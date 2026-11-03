@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.hands import HOLD_MS, SHARE_MS, STILL_KEEP_MS, Hands
+from s2i_hub.hands import HOLD_MS, SHARE_MS, STILL_KEEP_MS, TAKE_OVER_MS, Hands
 
 PERSON = {"id": 3, "x_mm": 0, "y_mm": 2000, "z_mm": -300}
 # A standing body as the radar sees it from 1.46 m up: points from the legs to the chest round the track
@@ -110,7 +110,13 @@ class HandTests(unittest.TestCase):
     def test_a_track_that_goes_is_forgotten(self):
         self.frames([BODY + [hand()]] * 3)
         self.assertEqual(self.hands.frame([], BODY, 400), [])
-        self.assertEqual(self.hands.frame([PERSON], BODY, 500), [])
+        self.assertEqual(self.hands.frame([PERSON], BODY, 400 + TAKE_OVER_MS + 100), [])
+
+    def test_one_turning_up_where_it_went_takes_its_hand_on(self):
+        """11/3: raising a hand, one person was held as two tracks, and which one was shown changed."""
+        self.frames([BODY + [hand()]] * 3)
+        self.hands.frame([], BODY, 300)
+        self.assertEqual([h["track"] for h in self.hands.frame([{**PERSON, "id": 9}], BODY, 400)], [9])
 
     def test_no_points_round_a_track_say_nothing(self):
         self.assertEqual(self.frames([[]] * 5), [[]] * 5)

@@ -78,6 +78,14 @@ it turns once, like raising, and the head standing there after counted as arm po
 frames must turn twice within 2.5 s. Replayed as above with that trial too, asked waves heard stayed at 24 of 27, hands
 held up heard went from 1 of 8 to none, and waves nobody asked for from 40 to 35.
 
+In the third trial two hands held up were heard. One was 2.04 m off, where the rule for raised points far off took it:
+raising a hand goes both ways, and held up the hand leaves raised points in every frame. That rule is for a grid too
+coarse to tell a hand's height, and with heights in 32 steps the close-up rules hold out to twice as far, 4 m. The
+other was raised slowly, fast for 1.04 s; on that profile the asked waves had gone on 1.1 to 1.5 s when heard and went
+on, so close up there it takes 1.2 s. On the old profile two asked waves of 11/2 were heard at 1.0 and 1.1 s and then
+stopped, so it stays at 1 s on its grid. Replayed over every trial and labelled waving, asked waves heard stayed at 28
+of 31 and hands held up heard went from 2 of 12 to none.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -104,7 +112,8 @@ FLIP_WINDOW_MS = 2000    # ...within this long is a wave
 FLIP_GAP_MS = 900        # a turn takes no longer than this
 RUN_JOIN_MS = 300        # fast frames the same way this close are one stroke
 CEILING_M = .95          # a point this far above the radar is 2.4 m up: a reflection, not a hand
-FAR_M = 2.0              # beyond this the turns are too sparse to count, so raised points have to do
+FAR_M = 2.0              # beyond this the turns are too sparse to count, so raised points have to do; on the grid of GRID,
+                         # and as much further as a finer grid is fine
 SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
@@ -124,7 +133,8 @@ ARM_EACH_HALF = 2        # ...this many of them in each half of that time...
 ARM_FAST_MS = 1000       # ...something near it moving fast this recently: a held hand's points still creep...
 ARM_TURNS = 2            # ...the fast frames turning this often within SUPPORT_MS...
 ARM_DRIFT_M = .6         # ...and a body that has not gone further than this
-MOVING_FOR_MS = 1000     # close up, fast frames must have gone on this long...
+MOVING_FOR_MS = 1000     # close up, fast frames must have gone on this long, on the grid of GRID...
+MOVING_FOR_FINE_MS = 1200   # ...and this long on a finer one, whose denser cloud keeps a wave's run of them unbroken...
 MOVING_GAP_MS = 700      # ...with no gap longer than this...
 STILL_AFTER_MS = 400     # ...up to this long ago
 SEATED_HEAD_M = 1.28     # the highest a seated head read on 11/1, someone 186 cm tall at a desk
@@ -152,6 +162,10 @@ class WaveDetector:
 
     def _n(self, count):
         return frames_at(count, self.rate)
+
+    @property
+    def far_m(self):
+        return FAR_M * self.grid / GRID
 
     def __init__(self):
         self.bursts = []
@@ -252,7 +266,7 @@ class WaveDetector:
         And moving for a while: raising the hand is moving it fast while it is up, for under a second."""
         heights = [height for t_ms, height in self.hand_up if self.t_ms - t_ms <= NEAR_BURST[1]]
         return (bool(heights) and max(heights) - min(heights) >= RAISED_SPREAD_M and self._up_while_fast(NEAR_BURST[1]) >= self._n(NEAR_MOVING)
-                and not self._one_way() and self._moving_for() >= MOVING_FOR_MS)
+                and not self._one_way() and self._moving_for() >= (MOVING_FOR_MS if self.grid <= GRID else MOVING_FOR_FINE_MS))
 
     def _up_while_fast(self, ms):
         """Frames this recent with the hand up and something near it moving fast."""
@@ -265,7 +279,7 @@ class WaveDetector:
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
         if toward + away < self._n(BIG_POINTS) or min(toward, away) < self._n(BIG_EACH_WAY):
             return False
-        return (not self.has_height or range_m >= FAR_M
+        return (not self.has_height or range_m >= self.far_m
                 or (len(self.hand_up) >= self._n(BIG_HAND_FRAMES) and self._up_while_fast(SUPPORT_MS) >= BIG_UP_FAST))
 
     def _arm_waving(self):
@@ -288,7 +302,7 @@ class WaveDetector:
             return True
         if range_m >= ARM_FROM_M and self._arm_waving():
             return True
-        if range_m >= FAR_M:
+        if range_m >= self.far_m:
             seated_head_is_raised = range_m > 2 * self.grid * (self.radar_m - SEATED_HEAD_M)
             return not seated_head_is_raised and any(self._overhead_within(ms) >= self._n(frames) for frames, ms in OVERHEAD) and self._steady_far_away()
         return self._overhead_within(NEAR_BURST[1]) >= self._n(NEAR_BURST[0]) and self._hand_moving()
@@ -325,7 +339,7 @@ class WaveDetector:
             return False
         self.body.append((t_ms, *where))
         lift = motion["top_m"] - track_z_m
-        far = math.hypot(*where) >= FAR_M
+        far = math.hypot(*where) >= self.far_m
         real = motion["near"] >= (1 if far else RAISED_POINTS) and motion["top_m"] <= CEILING_M
         up = real and motion["top_m"] + radar_m >= HAND_UP_M
         high = real and lift >= OVERHEAD_M and (up or far)
