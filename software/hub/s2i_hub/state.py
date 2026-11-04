@@ -9,7 +9,7 @@ import math
 from . import protocol
 from .care import STILL_M, CareWatch
 from .gestures import WaveDetector
-from .hands import Hands
+from .hands import SEATED_HEAD, Hands
 from .health import LinkHealth
 from .people import People, Steady
 from .parts import parts as body_parts
@@ -344,7 +344,7 @@ class GatewayState:
             cloud = [placed_point(point, self.radar_pose) for point in building["points"]]
             people = self.frame["targets"] if self._frame_is_fresh(now_ms) else []
             radar = (self.radar_pose["x"] * 1000, self.radar_pose["y"] * 1000)
-            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar),
+            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar, self._head_mm),
                           "parts": self._parts(people, cloud, radar)}
             self.bodies.frame(people, cloud, now_ms)
             self.facing.frame(people, cloud, now_ms, self._rules_m(), radar)
@@ -425,6 +425,11 @@ class GatewayState:
                                    "track_m": round(sorted(r[1] for r in entry.recent)[len(entry.recent) // 2] + RULES_LOW_M, 2) if entry.recent else None,
                                    "highest_m": round(sorted(tops)[len(tops) // 2] + RULES_LOW_M, 2) if tops else None}
         return out
+
+    def _head_mm(self, track):
+        """How high this person's head is, in mm from the radar, as their posture puts it for the height set, or None."""
+        share = {"stand": 1.0, "sit": SEATED_HEAD}.get(self.postures.of(track))
+        return None if share is None else (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
 
     def _rules_m(self):
         """How high the radar is as the height rules take it (RULES_LOW_M)."""

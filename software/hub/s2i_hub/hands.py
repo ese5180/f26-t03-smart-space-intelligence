@@ -47,6 +47,14 @@ at 2 m on the morning of 11/3 for 78% of the waving against 88%. Leaving out rai
 the head's, or holding a still person's hand for less than 3 s did no better. What is left is mostly the 2 to 3 s
 after a hand comes down, which the radar cannot tell from a hand held still.
 
+On the 6.5 cm profile of 11/4 the head reads where it is. Someone 1.85 m tall standing still 2 m off for a fall
+rehearsal had their highest points at 1.77 to 1.91 m, never raised a hand, and was drawn with one up the whole time. So
+a raised point must also be over the head, as standing or sitting puts it for someone of the height set for the room,
+by HEAD_CLEAR_M; with no posture to go by, the mean alone says. Replayed, that stretch went from a hand drawn in all 125
+frames to 16; sitting at the desk before it stayed at 1% of frames; three seat trials of 11/3 on the older profile
+scored raised hands right 80%, 75% and 77% of the time, against 80%, 75% and 76%. Clearing the head by 0.15 m did no
+better on the stretch and missed a hand held up standing in one trial; by 0.05 m it drew the hand 27% of the stretch.
+
 When the radar hands a person to a new track, the hand they had up goes with them: a track turning up within 0.8 m
 of one that went in the last 1.5 s takes on its raised hand. On 11/3 at 15:36 raising a hand split one person into two
 tracks and which of them was shown changed, which brought the hand down each time; hands held up were drawn 63% of the
@@ -76,6 +84,8 @@ def spot_of(target):
 NEAR_M = .8              # the node's: points this close to a track are that person's
 ABOVE_M = .7             # and this far above their mean height is an arm, not the head or the chest
 CEILING_M = .95          # higher than this above the radar is a reflection
+HEAD_CLEAR_M = .10       # and a hand is this far over the head at least
+SEATED_HEAD = .77        # sitting, the head is this share of someone's height off the floor: 1.42 m for 1.85 m
 MOVING_MM_S = 100        # the node's raised_moving: slower than this up there is the head or a reflection more often
 FRAMES, WINDOW_MS = 2.4, 1500   # a hand goes up with this many raised frames this recent at 10 a second, 2 then and 3 at 12.5,
                                 # and one then keeps it up...
@@ -96,9 +106,10 @@ class Hands:
         self.where = {}      # track id: (x, y) of the track in the last frame
         self.gone = []       # (t_ms, x, y, raised, up, moved, hits) of tracks that went, for one turning up there to take on
 
-    def frame(self, targets, points, now_ms, radar=(0, 0)):
+    def frame(self, targets, points, now_ms, radar=(0, 0), head=lambda track: None):
         """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
-        the radar's place share. nearer_mm is how much nearer the radar the hand is than the rest of the body."""
+        the radar's place share. nearer_mm is how much nearer the radar the hand is than the rest of the body. head(track
+        id) is how high that person's head is, in mm from the radar as the points' heights are, or None."""
         hands = []
         for target in targets:
             track = target["id"]
@@ -107,8 +118,9 @@ class Hands:
             recent = self.raised.setdefault(track, deque())
             hits = self.hits.setdefault(track, deque())
             seen = self.up.get(track)
-            spot = self._raised(target, points, radar)
-            still = None if spot else self._raised(target, points, radar, still=True)
+            top = head(track)
+            spot = self._raised(target, points, radar, head_mm=top)
+            still = None if spot else self._raised(target, points, radar, still=True, head_mm=top)
             if spot:
                 self.moved[track] = now_ms
             elif seen and now_ms - self.moved.get(track, now_ms) <= STILL_KEEP_MS:
@@ -162,7 +174,7 @@ class Hands:
         self.hits[track] = hits
 
     @staticmethod
-    def _raised(target, points, radar=(0, 0), still=False):
+    def _raised(target, points, radar=(0, 0), still=False, head_mm=None):
         """The mean of this frame's raised points round one track, how many, and how much nearer the radar they are than
         the rest of that person's points, or None. There is always a rest: the mean is lower than any raised point.
         Only moving points count, or with still, those at zero speed as well."""
@@ -171,6 +183,8 @@ class Hands:
         if not near:
             return None
         level = fmean(point[2] for point in near) + ABOVE_M * 1000
+        if head_mm is not None:
+            level = max(level, head_mm + HEAD_CLEAR_M * 1000)
         up = [point for point in near if level <= point[2] <= CEILING_M * 1000 and (still or abs(point[3]) >= MOVING_MM_S)]
         if not up:
             return None
