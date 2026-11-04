@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Body view</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root {
+  --cream: #fff6e4; --oat: #fbeed8; --line: #ecd6b2; --walnut: #3f2a1d; --walnut-soft: #6a4a35;
+  --clay: #b24e2a; --sage: #4f7d49; --mustard: #c58e20; --slate: #3f6f96; --muted: #8a6a52;
+  --head: var(--clay); --torso: var(--sage); --arm: var(--mustard); --leg: var(--slate);
+  --text: Candara, "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  --display: "Cooper Black", "Sitka Heading", Georgia, serif;
+  font: 400 16px/1.4 var(--text); font-variant-numeric: tabular-nums; color: var(--walnut);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--cream); }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; }
+h1 { font: 400 26px/1.1 var(--display); margin: 0; }
+.where { font-size: 30px; font-weight: 700; }
+.where small { font-size: 17px; font-weight: 400; color: var(--walnut-soft); }
+.posture { font-size: 20px; font-weight: 700; padding: 2px 12px; border-radius: 999px; background: var(--oat); border: 1px solid var(--line); }
+.status { margin-left: auto; color: var(--muted); font-size: 14px; }
+.views { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+figure { margin: 0; background: #fffaf0; border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 4px; }
+figcaption { font-size: 14px; color: var(--walnut-soft); padding: 0 4px 4px; display: flex; justify-content: space-between; }
+canvas { width: 100%; height: auto; display: block; }
+.camera img { width: 100%; display: block; border-radius: 8px; background: #2b211a; min-height: 120px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 15px; }
+.legend span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+.legend .moving::before { background: transparent; border: 2px solid var(--walnut-soft); width: 7px; height: 7px; }
+.reads { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.reads div { background: var(--oat); border-radius: 10px; padding: 8px 12px; }
+.reads b { display: block; font-size: 20px; }
+.reads span { font-size: 13px; color: var(--walnut-soft); }
+.flags { display: grid; gap: 8px; }
+.flags .line { display: flex; flex-wrap: wrap; gap: 8px; }
+button { font: 700 16px var(--text); color: var(--walnut); background: var(--oat); border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; cursor: pointer; min-height: 40px; }
+button:hover { background: #f7e2bf; }
+button:focus-visible { outline: 3px solid var(--mustard); outline-offset: 2px; }
+.flags .primary { background: var(--clay); border-color: var(--clay); color: #fff; }
+#flag-said { color: var(--sage); font-size: 15px; min-height: 1.4em; }
+@media (prefers-color-scheme: dark) {
+  :root { --cream: #1f1813; --oat: #2b221b; --line: #46372b; --walnut: #f4e6d0; --walnut-soft: #cdb79c; --muted: #a8917a;
+          --head: #e07a55; --torso: #8cc07f; --arm: #e8b44a; --leg: #7fb0dc; }
+  figure { background: #241c16; }
+  button:hover { background: #3a2e24; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Body view</h1>
+    <div class="where" id="where">–</div>
+    <div class="posture" id="posture">no one</div>
+    <div class="status" id="status">connecting…</div>
+  </header>
+  <div class="legend" aria-label="Colours">
+    <span style="--c: var(--head)">head</span><span style="--c: var(--torso)">torso</span>
+    <span style="--c: var(--arm)">arm</span><span style="--c: var(--leg)">leg</span><span class="moving">ring: moving</span>
+  </div>
+  <section class="views">
+    <figure><figcaption><span>From the side</span><span>radar on the left</span></figcaption><canvas id="side" width="640" height="480"></canvas></figure>
+    <figure><figcaption><span>As the radar sees it</span><span>your right on the left</span></figcaption><canvas id="front" width="640" height="480"></canvas></figure>
+    <figure class="camera" id="camera" hidden><figcaption><span>Camera</span><span id="camera-says"></span></figcaption><img id="camera-img" alt="Camera view with the pose it reads"></figure>
+  </section>
+  <section class="reads" aria-label="What the posture rules read">
+    <div><b id="r-body">–</b><span>body's still points, median</span></div>
+    <div><b id="r-track">–</b><span>track centre</span></div>
+    <div><b id="r-top">–</b><span>highest points</span></div>
+    <div><b id="r-head">–</b><span>head top, from the points</span></div>
+    <div><b id="r-count">–</b><span>points: head · torso · arm · leg</span></div>
+    <div><b id="r-people">–</b><span>people shown</span></div>
+  </section>
+  <section class="flags" aria-label="Say it is wrong">
+    <h2 style="margin:0;font-size:18px">Not right just now?</h2>
+    <div class="line">
+      <button type="button" class="primary" data-what="posture">Posture is wrong</button>
+      <button type="button" data-what="parts">Body parts are wrong</button>
+      <button type="button" data-what="place">Distance or place is wrong</button>
+      <button type="button" data-what="people">Extra or missing person</button>
+      <button type="button" data-what="wave">Wave missed or wrong</button>
+      <button type="button" data-what="other">Something else</button>
+    </div>
+    <div id="flag-said" role="status"></div>
+  </section>
+</main>
+<script type="module" src="body.js"></script>
+</body>
+</html>

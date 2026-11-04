@@ -141,6 +141,12 @@ class CareAck(BaseModel):
     gateway: str
 
 
+class FlagRequest(BaseModel):
+    gateway: str
+    what: str = Field(pattern=r"^(posture|parts|place|people|wave|other)$")
+    note: str = Field("", max_length=200)
+
+
 class BrokerPassword(BaseModel):
     password: str
 
@@ -497,6 +503,12 @@ def create_app(hub):
             raise HTTPException(404, "No such gateway")
         hub.acknowledge_care(request.gateway)
         return {"accepted": True}
+
+    @app.post("/api/flags", status_code=202)
+    async def flag(request: FlagRequest):
+        if request.gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        return hub.flag(request.gateway, request.what, request.note)
 
     @app.post("/api/notify/test", status_code=202)
     async def test_notification():

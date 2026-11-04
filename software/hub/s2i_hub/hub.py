@@ -372,6 +372,18 @@ class Hub:
         self._publish({"type": "state", **self.snapshot()})
         return None
 
+    def flag(self, gateway_id, what, note=""):
+        """Someone watching the body view says it is wrong just now. What was shown then is kept with it, so the rules
+        can be checked against the recording at that moment."""
+        state = self.states[gateway_id]
+        now = self._clock(state, wall_ms())
+        shown = {track: {key: value for key, value in person.items() if key != "points"}
+                 for track, person in ((state.cloud or {}).get("parts") or {}).items()}
+        detail = {"what": what, "note": note, "targets": (state.frame or {}).get("targets", []), "parts": shown}
+        entry = self.timeline.add(state.id, "flag", detail, now, persist=state.kind == "gateway")
+        self._publish({"type": "timeline", "entry": entry})
+        return entry
+
     def end_drill(self):
         """The first press stops it and leaves the result up. The next one clears it."""
         if self.drill and self.drill.running:

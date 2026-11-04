@@ -12,6 +12,7 @@ from .gestures import WaveDetector
 from .hands import Hands
 from .health import LinkHealth
 from .people import People, Steady
+from .parts import parts as body_parts
 from .postures import Bodies, Facing, Postures
 from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
@@ -338,7 +339,8 @@ class GatewayState:
             cloud = [placed_point(point, self.radar_pose) for point in building["points"]]
             people = self.frame["targets"] if self._frame_is_fresh(now_ms) else []
             radar = (self.radar_pose["x"] * 1000, self.radar_pose["y"] * 1000)
-            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar)}
+            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar),
+                          "parts": self._parts(people, cloud, radar)}
             self.bodies.frame(people, cloud, now_ms)
             self.facing.frame(people, cloud, now_ms, self.radar_pose["height"], radar)
             self.cloud_parts = None
@@ -409,6 +411,18 @@ class GatewayState:
     def _in_bed(self, track):
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] == "bed"
+
+    def _parts(self, people, cloud, radar):
+        """Each person's points as head, torso, arms and legs, and what the posture rules read, for the body view."""
+        out = body_parts(people, cloud, radar, self.radar_pose["height"], self.postures.of)
+        for track, person in out.items():
+            entry = self.postures.tracks.get(int(track)) if track.lstrip("-").isdigit() else None
+            if entry is not None:
+                tops = [t for _, t in entry.tops]
+                person["reads"] = {"body_m": entry.body and round(entry.body, 2),
+                                   "track_m": round(sorted(r[1] for r in entry.recent)[len(entry.recent) // 2], 2) if entry.recent else None,
+                                   "highest_m": round(sorted(tops)[len(tops) // 2], 2) if tops else None}
+        return out
 
     def _facing(self, track):
         """Which way someone sitting faces, from their knees, as a unit vector in the room, or None."""
