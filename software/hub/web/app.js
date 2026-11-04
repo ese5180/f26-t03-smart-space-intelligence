@@ -917,7 +917,7 @@ function deviceDetail(g) {
   switch (device) {
     case 'radar': return {title: 'Radar', kind: 'TI IWRL6432BOOST', note: 'Senses movement in the room. It works out positions on the chip and uses no camera.', rows: [['Status', STATE_WORDS[radar?.state] ?? 'Not sure'],
       ['Updates', radar ? `${radar.fps.toFixed(1)} each second` : 'Not sure'], ['Last update', radar?.frame_age_ms != null ? `${seconds(radar.frame_age_ms)} ago` : 'None yet'], ['Serial speed', known(radar?.status?.baud)],
-      ['Range steps', !radar?.status ? 'Not sure' : radar.status.profile === 'near-tall' ? 'Near, about 4.6 cm, out to 4 m'
+      ['Range steps', !radar?.status ? 'Not sure' : radar.status.profile === 'near-tall' ? 'Near, about 6.5 cm, out to 4 m'
         : radar.status.profile?.startsWith('fine') ? 'Fine, about 10 cm, out to 5 m' : 'Standard, about 20 cm'],
       ['Height steps', !radar?.status ? 'Not sure' : HEIGHT_GRID[radar.status.profile] === 16 ? '32, the finest it can' : '16'],
       ['Points, busiest frame', radar?.status?.points_peak == null ? 'Not reported' : `${radar.status.points_peak} of 100`],

@@ -39,8 +39,8 @@
 
 /* Kconfig S2I_RADAR_NEAR says why */
 #if defined(CONFIG_S2I_RADAR_NEAR)
-#define RADAR_CHIRP_COMN   "chirpComnCfg 8 0 0 256 4 28 0"
-#define RADAR_CHIRP_TIMING "chirpTimingCfg 28 63 0 160 58.64"
+#define RADAR_CHIRP_COMN   "chirpComnCfg 15 0 0 128 4 28 0"
+#define RADAR_CHIRP_TIMING "chirpTimingCfg 6 32 0 120 59.35"
 #define RADAR_RANGE_SEL    "rangeSelCfg 0.1 4.0"
 #elif defined(CONFIG_S2I_RADAR_FINE)
 #define RADAR_CHIRP_COMN   "chirpComnCfg 15 0 0 128 4 28 0"
@@ -93,7 +93,7 @@ static const char *const radar_cfg_lines[] = {
 	"staticBoundaryBox -3 3 0.5 7.5 -0.5 3",
 	"gatingParam 3 2 2 2 4",
 	"stateParam " CONFIG_S2I_RADAR_STATE_PARAM,
-	"allocationParam 6 10 0.1 4 0.5 20",
+	"allocationParam 6 10 0.1 " STRINGIFY(CONFIG_S2I_RADAR_ALLOC_POINTS) " 0.5 20",
 	"maxAcceleration 0.4 0.4 0.1",
 	"trackingCfg 1 2 100 6 " CONFIG_S2I_RADAR_TRACKING_SPEEDS " " STRINGIFY(CONFIG_S2I_RADAR_FRAME_MS),
 	"presenceBoundaryBox -3 3 0.5 7.5 -0.5 3",

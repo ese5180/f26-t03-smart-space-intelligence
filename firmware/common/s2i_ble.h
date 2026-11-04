@@ -174,7 +174,7 @@ enum s2i_radar_profile {
 	S2I_PROFILE_STANDARD = 0,  /* range bins about 20 cm, out to 10 m */
 	S2I_PROFILE_FINE = 1,      /* range bins about 10 cm, out to 5 m */
 	S2I_PROFILE_FINE_TALL = 2, /* the same, with heights in 32 steps instead of 16 */
-	S2I_PROFILE_NEAR_TALL = 3, /* range bins about 4.6 cm, out to 4 m, heights in 32 steps */
+	S2I_PROFILE_NEAR_TALL = 3, /* range bins about 6.5 cm, out to 4 m, heights in 32 steps */
 };
 
 struct s2i_radar_status {

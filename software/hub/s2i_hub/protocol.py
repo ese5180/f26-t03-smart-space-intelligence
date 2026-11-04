@@ -11,7 +11,7 @@ STATUS = struct.Struct("<BB9I")   # then, from 11/2, profile u8 and points_peak 
 STATUS_TIMING = struct.Struct("<II")   # from 11/3, after those: the radar's own processing and sending time, in us
 STATUS_MAX = 64
 # range bins of about 20 cm out to 10 m, or 10 cm out to 5 m; the last with heights in 32 steps instead of 16, and from
-# 11/4 bins of about 4.6 cm out to 4 m with those heights
+# 11/4 bins of about 6.5 cm out to 4 m with those heights
 PROFILES = {0: "standard", 1: "fine", 2: "fine-tall", 3: "near-tall"}
 HEIGHT_GRID = {"fine-tall": 16, "near-tall": 16}   # heights land on lines range / this apart: half the elevation FFT; 8 for the others
 FRAME_MS = 100                    # the frame period every radar ran at before 11/3, and every count of frames was tuned at
