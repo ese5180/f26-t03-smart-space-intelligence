@@ -76,6 +76,8 @@ class TrackView {
     // scene heading convention (scene.js): yaw = atan2(vx, -vy); a new figure faces the radar until it walks
     if (this.firstT === null) this.targetYaw = Math.atan2(this.o.radar[0] - k.x, k.y - this.o.radar[1]);
     if (this.walking) this.targetYaw = wrap(Math.atan2(this.vx, -this.vy) + (this.backward ? Math.PI : 0));
+    // sitting, the Hub can tell which way they face from where their knees are (postures.py, Facing)
+    if (k.seated && Array.isArray(k.facing)) this.targetYaw = Math.atan2(k.facing[0], -k.facing[1]);
     this.hits += 1;
     if (this.firstT === null) this.firstT = t;
     this.lastT = t;
@@ -159,7 +161,8 @@ export class DisplayTracks {
     return this.tracks.get(id)?.faceHand(nearer);
   }
 
-  // one radar frame: targets [{id, x, y, vx, vy, seated}] measured at t (s); states: Map id -> any comparable value
+  // one radar frame: targets [{id, x, y, vx, vy, seated, facing}] measured at t (s), facing a unit vector in the room
+  // or null; states: Map id -> any comparable value
   update(t, targets, states = new Map()) {
     for (const k of targets) {
       if (!this.tracks.has(k.id)) this.tracks.set(k.id, new TrackView(k.id, this.o));

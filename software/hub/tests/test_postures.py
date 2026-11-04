@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.postures import AFTER_WALK_MS, BODY_LEAST, FLOOR, LIE, Bodies, Postures, SIT, STAND, WINDOW_MS
+from s2i_hub.postures import AFTER_WALK_MS, BODY_LEAST, FLOOR, LIE, Bodies, Facing, Postures, SIT, STAND, WINDOW_MS
 
 FRAME_MS = 100
 RADAR_M = 1.46
@@ -274,6 +274,34 @@ class SeatArea(unittest.TestCase):
         self.assertEqual(self.walk_then_stop(.92, False), STAND)
         self.assertEqual(self.walk_then_stop(.92, None), SIT)
         self.assertEqual(self.walk_then_stop(.84, False), SIT)
+
+
+class FacingTests(unittest.TestCase):
+    """Sitting facing the radar 1.6 to 1.9 m away, points 0.4 to 0.7 m off the floor clustered 0.3 to 0.6 m nearer the
+    radar than the body. Points further than the body are as likely its own reflection."""
+
+    def knees_at(self, x_mm, y_mm, frames=20):
+        facing = Facing()
+        for i in range(frames):
+            body = [[dx, 1700 + dy, round((h - RADAR_M) * 1000), 0, 40] for dx, dy, h in ((-60, 0, .95), (40, 30, 1.1), (0, -20, 1.25), (20, 10, 1.0))]
+            knees = [[x_mm + 30 * (i % 3 - 1), y_mm, round((.5 - RADAR_M) * 1000), 0, 40], [x_mm, y_mm + 40, round((.55 - RADAR_M) * 1000), 0, 40]]
+            facing.frame([target(1.0, 0, 1.7)], body + knees, i * FRAME_MS, RADAR_M, (0, 0))
+        return facing.toward(1)
+
+    def test_knees_nearer_the_radar_face_it(self):
+        x, y = self.knees_at(0, 1300)
+        self.assertAlmostEqual(x, 0, delta=.15)
+        self.assertLess(y, -.95)
+
+    def test_knees_off_to_one_side_face_that_way(self):
+        x, y = self.knees_at(450, 1700)
+        self.assertGreater(x, .9)
+
+    def test_points_further_than_the_body_say_nothing(self):
+        self.assertIsNone(self.knees_at(0, 2150))
+
+    def test_too_few_say_nothing(self):
+        self.assertIsNone(self.knees_at(0, 1300, frames=3))
 
 
 class BodiesTests(unittest.TestCase):

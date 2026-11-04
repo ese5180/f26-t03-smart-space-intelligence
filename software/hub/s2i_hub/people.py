@@ -69,6 +69,9 @@ SPLIT_LOWER_M = .4    # ...when another track this much lower is within SPLIT_AP
 SPLIT_APART_MM = 1000
 SPLIT_MS = 1000       # a track's height is the median of this long
 SPLIT_YOUNG_MS = 3000  # a track this new, beside an older one, goes at once
+MIRROR_BEARING_DEG = 15     # a track this close in bearing to someone...
+MIRROR_RANGE = (1.8, 3.4)   # ...this many times as far off...
+MIRROR_SHARE, MIRROR_MS = .25, 3000   # ...with no more than this share of their points over this long is their reflection
 
 
 def spot(target):
@@ -104,6 +107,11 @@ class Track:
         if (t_ms - self.first_ms >= QUIET_MS and len(quiet) >= QUIET_MS // 100 * .7 * self.owner.rate
                 and sum(quiet) <= frames_at(QUIET_POINTS, self.owner.rate)):
             self.quiet_ms = t_ms
+
+    def lately(self, t_ms):
+        """Points round it over the last MIRROR_MS, or None unless the node said frame after frame."""
+        points = [n for seen_ms, n in self.points if t_ms - seen_ms <= MIRROR_MS]
+        return sum(points) if len(points) >= MIRROR_MS // 100 * .7 * self.owner.rate else None
 
     def solid(self, t_ms):
         return bool(self.points) and t_ms - self.points[-1][0] <= 1000 and sum(n for _, n in self.points) >= frames_at(GHOST_POINTS, self.owner.rate)
@@ -318,6 +326,30 @@ class People:
         self.split = split
         return [target for target in shown if target["id"] not in hidden]
 
+    def _mirrored(self, shown, t_ms):
+        """Someone's reflection: a track straight behind them, about twice as far, with few points.
+
+        On 11/3 from 18:51 one person alone at home, sitting 1.7 m from the radar, was shown as two in a fifth of the
+        frames for ten minutes: a track 3.8 to 4.3 m off, 0.3 to 0.7 m up, in their bearing, with 0 to 3 points a frame
+        against their 10 or so, the radar's signal off them and a wall behind the radar and back. Behind someone, against
+        that person: its points were a median 6% of theirs (90th percentile 37%), its range 2.1 to 3.1 times theirs and
+        its bearing within 15 degrees in nine frames of ten. In class on 11/2, three people about, other people read a
+        median 55% of the busiest one's points and 24 degrees or more off their bearing in nine pairs of ten. The walls
+        did not help: none was drawn, and the track began inside them, 2.85 m off, before it slid out."""
+        polar = {target["id"]: (math.hypot(*spot(target)), math.degrees(math.atan2(*spot(target)))) for target in shown}
+        lately = {target["id"]: self.tracks[target["id"]].lately(t_ms) for target in shown}
+        hidden = set()
+        for a in shown:
+            ra, ba = polar[a["id"]]
+            if not lately[a["id"]] or ra <= 0:
+                continue
+            for b in shown:
+                rb, bb = polar[b["id"]]
+                if (b is not a and lately[b["id"]] is not None and MIRROR_RANGE[0] <= rb / ra <= MIRROR_RANGE[1]
+                        and abs((bb - ba + 180) % 360 - 180) <= MIRROR_BEARING_DEG and lately[b["id"]] <= MIRROR_SHARE * lately[a["id"]]):
+                    hidden.add(b["id"])
+        return [target for target in shown if target["id"] not in hidden]
+
     def hollow(self, track, t_ms):
         """Has this track had next to no points for a while? Such a track is still shown while nobody with points is
         here, and is very likely nobody: on 11/2 at 19:23 and 19:52 the radar held a track 40 s where someone had walked
@@ -357,4 +389,4 @@ class People:
                             or self._heard(track, target, targets, told.get(target["id"])))
             if track.person:
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
-        return self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms)
+        return self._mirrored(self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms)

@@ -96,6 +96,12 @@ over every trial and labelled waving asked waves heard stayed at 32 of 35, hands
 times went from 46 to 48, both within a spell of arm movement already heard as waving, and in hours with nobody waving
 from 9 to 8.
 
+In a fourth seat trial that evening the waving hand read only 0.72 to 1.36 m, and turned up to 8 times within 2 s, both
+ways alike. Over the four, the steps asking for a wave turned like that up to 1, 2, 4 and 8 times, and no step without a
+wave more than twice, so a sitter turning 4 times so, from 1.1 m out, is waving however low the hand reads. Replayed,
+all four trials' waves were heard and nothing else in them; asked waves heard stayed at 32 of 35, hands held up at none,
+and waves at other times went from 48 to 49.
+
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
@@ -136,7 +142,8 @@ HAND_UP_M = 1.7          # a raised hand is this far off the floor. Above the tr
 SEATED_HAND_M = 1.5      # someone sitting raises it this far, over the highest a seated head reads (SEATED_HEAD_M) and
 SEATED_OVER_RADAR_M = .02   # over the radar's own height, where everything near it lands on the finer grid...
 SEATED_FROM_M = 1.1      # ...from this far out: nearer, at a desk, the head and shoulders read there...
-SEATED_BALANCE = .3      # ...and waving it, their fast points go one way at least this share as often as the other
+SEATED_BALANCE = .3      # ...and waving it, their fast points go one way at least this share as often as the other.
+SEATED_TURNS = 4         # Turning this often, both ways like that, a sitter is waving however low the hand reads
 BIG_POINTS = 8           # turns count as a wave with this many fast points...
 BIG_EACH_WAY = 2         # ...at least this many of them each way...
 BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames...
@@ -294,10 +301,23 @@ class WaveDetector:
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
         if toward + away < self._n(BIG_POINTS) or min(toward, away) < self._n(BIG_EACH_WAY):
             return False
-        if self.seated and range_m >= SEATED_FROM_M and min(toward, away) < SEATED_BALANCE * max(toward, away):
+        if self.seated and range_m >= SEATED_FROM_M and not self._both_ways():
             return False
         return (not self.has_height or range_m >= self.far_m
                 or (len(self.hand_up) >= self._n(BIG_HAND_FRAMES) and self._up_while_fast(SUPPORT_MS) >= BIG_UP_FAST))
+
+    def _both_ways(self):
+        """Fast points one way at least SEATED_BALANCE as often as the other: sitting back after reaching forward goes
+        mostly one way."""
+        toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
+        return min(toward, away) >= SEATED_BALANCE * max(toward, away)
+
+    def _seated_waving(self, range_m):
+        """A sitter turning again and again, both ways: in four seat trials the waves turned up to 1 to 8 times within 2 s,
+        and nothing else sitting more than twice, with the hand read anywhere from 0.7 to 1.7 m."""
+        toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
+        return (self.seated and range_m >= SEATED_FROM_M and self.flips >= SEATED_TURNS and toward + away >= self._n(BIG_POINTS)
+                and min(toward, away) >= self._n(BIG_EACH_WAY) and self._both_ways())
 
     def _arm_waving(self):
         """An arm up and moving, frame after frame, by someone staying where they are. Held up, it is up and still.
@@ -315,7 +335,7 @@ class WaveDetector:
         return len(recent) >= self._n(frames) and halves and lately and turning and drift < ARM_DRIFT_M
 
     def _waving(self, range_m):
-        if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)):
+        if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)) or self._seated_waving(range_m):
             return True
         if range_m >= ARM_FROM_M and self._arm_waving():
             return True

@@ -148,6 +148,11 @@ ARMLESS_SHARE = .6       # in frames with no arm up, which must be this share of
 BODY_MS, BODY_LEAST = 2000, 20   # the body's height is the median of its still points over this long, from this many
 BODY_STILL_MM_S = 100    # still: slower than this, as the arm waving is not and the radar's minor-motion pass reports
 BODY_NEAR_MM = 800       # the node's: points this close to a track are that person's
+KNEE_M, TORSO_M = .7, (.85, 1.4)   # a seated person's knees are under this, off the floor, and their body between these
+KNEE_OUT_M = (.25, .8)   # knees stick out of the body this far,
+KNEE_BEHIND_M = .05      # and no further behind it, seen from the radar, than this: what is, is as likely the body's own reflection
+FACING_MS, FACING_LEAST = 8000, 8   # which way they face, from their knees' points over this long, at least this many,
+FACING_TOGETHER = .5     # pointing the same way: the mean of their directions at least this long
 BODY_LINE_M, BODY_SLOPE = 1.15, .10   # sitting is under BODY_LINE_M - BODY_SLOPE * metres away, standing over it
 BODY_UP_M, BODY_DOWN_M = .05, .04     # by this much over it to stand someone up, under it to sit them down
 BODY_FROM_M = 1.1        # nearer than this the line is too close to a sitter: someone at a desk 0.75 m away read 1.02 m
@@ -449,3 +454,50 @@ class Bodies:
         """Off the floor, or None with too few still points."""
         heights = sorted(h for _, frame in self.still.get(track, ()) for h in frame if h <= ceiling_m * 1000)
         return heights[len(heights) // 2] / 1000 + radar_height_m if len(heights) >= BODY_LEAST else None
+
+
+class Facing:
+    """Which way a seated person faces, from their knees: sitting, the thighs stick out of the body, and their points are
+    the low ones out in front.
+
+    In four seat trials on 11/3, sitting on a chair 1.6 to 1.9 m away facing the radar, points 0.4 to 0.7 m off the
+    floor clustered 0.3 to 0.6 m nearer the radar than the body above them in three of the four, and standing there were
+    none. The low points right under the body, the hips and the seat, are as far as the body, so those out from it by
+    0.25 to 0.8 m are taken, and their directions from the body, over 8 s, give the way the person faces when they
+    agree."""
+
+    def __init__(self):
+        self.knees = {}   # track id: deque of (t_ms, [unit vectors from the body to the knees' points])
+
+    def frame(self, targets, points, t_ms, radar_height_m=1.46, radar=(0, 0)):
+        """radar is where the radar is in the room, in mm, as the points and targets are."""
+        knee_mm, low_mm, high_mm = ((h - radar_height_m) * 1000 for h in (KNEE_M, *TORSO_M))
+        for target in targets:
+            x0, y0 = target.get("x_mm", 0), target.get("y_mm", 0)
+            near = [point for point in points if math.hypot(point[0] - x0, point[1] - y0) < BODY_NEAR_MM + KNEE_OUT_M[1] * 500]
+            body = [point for point in near if low_mm <= point[2] <= high_mm]
+            out = []
+            if len(body) >= 3:
+                cx, cy = median(point[0] for point in body), median(point[1] for point in body)
+                r = math.hypot(radar[0] - cx, radar[1] - cy) or 1
+                ux, uy = (radar[0] - cx) / r, (radar[1] - cy) / r   # from the body toward the radar
+                for point in near:
+                    away = math.hypot(point[0] - cx, point[1] - cy)
+                    ahead = (point[0] - cx) * ux + (point[1] - cy) * uy
+                    if point[2] < knee_mm and KNEE_OUT_M[0] * 1000 <= away <= KNEE_OUT_M[1] * 1000 and ahead >= -KNEE_BEHIND_M * 1000:
+                        out.append(((point[0] - cx) / away, (point[1] - cy) / away))
+            kept = self.knees.setdefault(target["id"], deque())
+            kept.append((t_ms, out))
+            while t_ms - kept[0][0] > FACING_MS:
+                kept.popleft()
+        tracks = {target["id"] for target in targets}
+        self.knees = {track: kept for track, kept in self.knees.items() if track in tracks}
+
+    def toward(self, track):
+        """The way this track faces in the room, as a unit vector, or None."""
+        ways = [way for _, frame in self.knees.get(track, ()) for way in frame]
+        if len(ways) < FACING_LEAST:
+            return None
+        x, y = sum(w[0] for w in ways) / len(ways), sum(w[1] for w in ways) / len(ways)
+        together = math.hypot(x, y)
+        return (x / together, y / together) if together >= FACING_TOGETHER else None

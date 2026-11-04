@@ -12,7 +12,7 @@ from .gestures import WaveDetector
 from .hands import Hands
 from .health import LinkHealth
 from .people import People, Steady
-from .postures import Bodies, Postures
+from .postures import Bodies, Facing, Postures
 from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
@@ -115,6 +115,7 @@ class GatewayState:
         self.cloud = self.cloud_parts = None   # the last whole point cloud, and the frame's parts so far
         self.hands = Hands()
         self.bodies = Bodies()
+        self.facing = Facing()
         self.source = None
         self.frame_times = deque()
         self.awaiting_frame = False
@@ -339,6 +340,7 @@ class GatewayState:
             radar = (self.radar_pose["x"] * 1000, self.radar_pose["y"] * 1000)
             self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar)}
             self.bodies.frame(people, cloud, now_ms)
+            self.facing.frame(people, cloud, now_ms, self.radar_pose["height"], radar)
             self.cloud_parts = None
 
     def _rebooted(self, p, now_ms):
@@ -360,6 +362,7 @@ class GatewayState:
         self.postures = Postures()
         self.hands = Hands()
         self.bodies = Bodies()
+        self.facing = Facing()
         self._reset_info()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
@@ -407,6 +410,11 @@ class GatewayState:
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] == "bed"
 
+    def _facing(self, track):
+        """Which way someone sitting faces, from their knees, as a unit vector in the room, or None."""
+        way = self.facing.toward(track) if self.postures.of(track) == "sit" else None
+        return way and [round(way[0], 2), round(way[1], 2)]
+
     def _in_seat(self, track):
         """In a seat area, or None when none is marked."""
         if not any(zone["kind"] == "seat" for zone in self.zones.zones):
@@ -431,7 +439,7 @@ class GatewayState:
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed, lambda track: track in self.hands.up,
                                     lambda track: self.bodies.height(track, self.radar_pose["height"]), self._in_seat)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
-                    "hollow": self.people.hollow(target["id"], now_ms)} for target in people]
+                    "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
         self.watching_since_ms = self.watching_since_ms or now_ms
         self.framed = True

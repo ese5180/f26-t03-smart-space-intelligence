@@ -238,6 +238,32 @@ def summed(*counts):
     return [{"track": track_id, "near": near, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0} for track_id, near in counts]
 
 
+class Mirror(unittest.TestCase):
+    """11/3 from 18:51, alone at home: a track 3.8 to 4.3 m off in the bearing of someone sitting 1.7 m away, with 0 to 3
+    points a frame against their 10 or so, showed as a second person in a fifth of the frames."""
+
+    def run_for(self, far_at, far_points, told=True):
+        """The second track walks in to far_at and stays there, the first sits 1.7 m out."""
+        people, seen = People(), None
+        for i in range(60):
+            x, y = (far_at[0] * min(i, 20) / 20, far_at[1] - 1000 + 1000 * min(i, 20) / 20)
+            counts = ((1, 10), (2, far_points)) if told else ((1, 10),)
+            seen = [t["id"] for t in people.among([track(1, 0, 1700), track(2, round(x), round(y))], i * PERIOD_MS, summed(*counts))]
+        return seen
+
+    def test_a_track_twice_as_far_behind_someone_with_few_points_goes(self):
+        self.assertEqual(self.run_for((0, 3800), 2), [1])
+
+    def test_with_as_many_points_it_is_someone_else(self):
+        self.assertEqual(self.run_for((0, 3800), 10), [1, 2])
+
+    def test_off_to_one_side_it_is_someone_else(self):
+        self.assertEqual(self.run_for((2400, 2950), 2), [1, 2])
+
+    def test_without_the_node_saying_of_every_track_nothing_changes(self):
+        self.assertEqual(self.run_for((0, 3800), 2, told=False), [1, 2])
+
+
 class Hollow(unittest.TestCase):
     """11/2 in class: the radar kept a track for minutes on the seat someone had left, with 0 to 4 points in each 5 s,
     and the Hub showed it as a person sitting there. Someone really sitting there had 30 to 60 points a second."""

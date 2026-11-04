@@ -421,7 +421,7 @@ class SeatedTests(unittest.TestCase):
                 heard.append(i)
         return heard
 
-    WAVE = "....++..--..++..--..++..--......"
+    WAVE = "....++..--..++......"   # turning twice: heard by the hand's height
 
     def test_a_sitter_waving_is_heard(self):
         self.assertNotEqual(self.play(self.WAVE, seated=True), [])
@@ -446,6 +446,16 @@ class SeatedTests(unittest.TestCase):
 
     def test_at_a_desk_it_is_left_as_it_was(self):
         self.assertEqual(self.play(self.WAVE, seated=True, away=.9), [])
+
+    def test_turning_again_and_again_is_a_wave_however_low_the_hand(self):
+        """The fourth trial's wave read 0.72 to 1.36 m and turned up to 8 times within 2 s."""
+        self.assertNotEqual(self.play("..+-+-+-+-......", seated=True, hand_m=1.2), [])
+
+    def test_but_not_turning_that_often(self):
+        self.assertEqual(self.play("..++..--..++......", seated=True, hand_m=1.2), [])
+
+    def test_nor_from_someone_standing(self):
+        self.assertEqual(self.play("..+-+-+-+-......", seated=False, hand_m=1.2), [])
 
 
 class TurnTests(unittest.TestCase):
