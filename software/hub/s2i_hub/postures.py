@@ -99,6 +99,11 @@ the track or the body after it where standing or sitting puts them (_stood_up, _
 trials changed posture exactly the four times it asked for, 4 to 6 s after each chime, and never otherwise; standing in
 the wave trials went from 97% to 100% of the time, and sitting at a desk and on a chair close by read as before.
 
+Where the move is clear sooner, it is taken sooner: from 1 s after the burst, over the last second, the highest points
+at 1.25 m standing up (no reach read over 1.2), or 0.45 m back with them at 1.1 m or under sitting down (waving standing
+kept them at 1.34). Replayed, the eight trials still changed exactly four times each, now a median 2.6 s after the chime
+standing up and 2.9 s sitting down, against 5.
+
 Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
 track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
 
@@ -170,6 +175,9 @@ BODY_ARM_MS = 1500       # and someone standing stays standing this soon after a
 MOVE_BURST, MOVE_WITHIN_MS = 25, 6000   # standing up or sitting down: a second with this many fast points, this recently,
 MOVE_AFTER_MS = 2500     # read from this long after it, once the move is over,
 MOVE_READ_MS = 1000      # over at least this long,
+MOVE_EARLY_MS = 1000      # or, from this long after it, the last MOVE_READ_MS where it is already clear:
+STOOD_EARLY_TOP_M = 1.25   # the highest points this high standing up (a reach never read over 1.2 m),
+SAT_EARLY_MOVED_M, SAT_EARLY_TOP_M = .45, 1.1   # and sitting down this far back, the highest points this low
 MOVE_SETTLED_MS = 1000   # in the posture this long before it: walking up to a chair on 11/3 was read sitting 2.7 s, then stood up
 MOVE_LEVEL_MS = 12_000   # against the level since the last change, over at most this long and up to a second before it
 STOOD_MOVED_M = .25     # standing up the track goes this far as the body leaves the seat,
@@ -294,8 +302,7 @@ class Postures:
             return STAND if over > BODY_UP_M else SIT
         down = SEATLESS_DOWN_M if entry.seat is False else BODY_DOWN_M
         t_ms = entry.last[0]
-        just_sat = entry.posture == SIT and entry.swapped_ms is not None and entry.walked_ms - entry.swapped_ms < WINDOW_MS + 500             if entry.walked_ms is not None else False   # what the walk left in the window, after sitting down at the end of it
-        if entry.walked_ms is not None and t_ms - entry.walked_ms < SETTLED_MS and not just_sat:
+        if entry.walked_ms is not None and t_ms - entry.walked_ms < SETTLED_MS:
             return STAND   # on the move
         # waving moves the body too, and what is left still is the legs: someone standing is not sat down by the line
         # just then. Standing up moves points up there as well, so this only keeps someone standing
@@ -332,17 +339,19 @@ class Postures:
         MOVE_AFTER_MS after it. Along the beam, as a hand waving drags the track 0.2 to 0.4 m any way, but along the
         beam no more than 0.22 m; all the trials faced the radar, and someone facing across it stands up unseen here."""
         for t0, x0, y0 in reversed(entry.bursts):
-            if t_ms - t0 < MOVE_AFTER_MS:
+            early = t_ms - t0 < MOVE_AFTER_MS + MOVE_READ_MS
+            if t_ms - t0 < MOVE_EARLY_MS:
                 continue
             r0 = math.hypot(x0, y0)
             ranges = [math.hypot(x, y) for seen_ms, x, y, *_ in entry.moves if t0 <= seen_ms <= t0 + MOVE_AFTER_MS + 500]
             went = (r0 - min(ranges), max(ranges) - r0) if ranges else (0, 0)   # nearer the radar, and further
             since = max((entry.swapped_ms or 0) + 1000, t0 - 1000 - MOVE_LEVEL_MS)
             before = [row for row in entry.moves if since <= row[0] <= t0 - 1000]
-            after = [row for row in entry.moves if row[0] >= t0 + MOVE_AFTER_MS]
+            # a second of it: one frame can read anything. Until the move is over, the last second
+            after = [row for row in entry.moves if row[0] >= (t_ms - MOVE_READ_MS if early else t0 + MOVE_AFTER_MS)]
             settled = before and before[-1][0] - before[0][0] >= MOVE_SETTLED_MS   # sitting or standing a while before it
-            if settled and after and t_ms - t0 >= MOVE_AFTER_MS + MOVE_READ_MS:   # a second of it: one frame can read anything
-                yield went, before, after
+            if settled and after:
+                yield went, before, after, early
 
     @staticmethod
     def _level(rows, i):
@@ -358,9 +367,9 @@ class Postures:
         the line as over it, and rose from sitting by anything from 0.02 to 0.38 m. Reaching forward sitting moved the
         track as far, 0.33 to 0.70 m, but its highest points stayed at 0.94 to 1.15 m; raising or waving a hand lifted them
         as high but moved the track no more than 0.22 m."""
-        for went, before, after in self._move(entry, t_ms):
+        for went, before, after, early in self._move(entry, t_ms):
             top, was = self._level(after, 5), self._level(before, 5)
-            if top is None or was is None or top < STOOD_TOP_M or top - was < STOOD_TOP_RISE_M:
+            if top is None or was is None or top < (STOOD_EARLY_TOP_M if early else STOOD_TOP_M) or top - was < STOOD_TOP_RISE_M:
                 continue
             if went[0] >= STOOD_MOVED_M:
                 return True
@@ -371,9 +380,11 @@ class Postures:
         the track 0.51 to 0.87 m off as the body went back into the seat, and the track 0.20 to 0.53 m and the body's
         still points 0.26 to 0.58 m lower than standing, the highest points at 0.83 to 1.22 m. Lowering a hand standing
         made no burst, and waving standing dragged the track as far but kept the highest points at 1.34 m."""
-        for went, before, after in self._move(entry, t_ms):
+        for went, before, after, early in self._move(entry, t_ms):
             drops = [b - a for a, b in ((self._level(after, i), self._level(before, i)) for i in (3, 4)) if a is not None and b is not None]
             top = self._level(after, 5)
+            if early and (went[1] < SAT_EARLY_MOVED_M or top is None or top > SAT_EARLY_TOP_M):
+                continue
             if went[1] >= SAT_MOVED_M and drops and max(drops) >= SAT_DROP_M and top is not None and top < SAT_TOP_M:
                 return True
         return False
@@ -544,7 +555,11 @@ class Postures:
                 entry.heard_ms = t_ms  # it spoke of someone else, so this says nothing about this track
             self._trim(entry, t_ms)
             seated = entry.posture == SIT and self._body_reads(math.hypot(x, y))
-            if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= (SEATED_WALKED_M if seated else WALKED_M):
+            # just after sitting down or standing up the window still holds the move, or the walk that ended in the seat:
+            # on 11/3 the step forwards standing up read as a walk into the seat area, and sat them down again
+            just = (entry.posture in UPRIGHT and entry.swapped_ms is not None and t_ms - entry.swapped_ms < WINDOW_MS + 500
+                    and self._body_reads(math.hypot(x, y)))
+            if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= (SEATED_WALKED_M if seated else WALKED_M) and not just:
                 entry.walked_ms, entry.stood_ms = t_ms, None
             self._moves(entry, t_ms, x, y, math.hypot(x, y))
             far = math.hypot(x, y) > reach - (BACK_M if entry.posture is None else 0)

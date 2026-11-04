@@ -337,6 +337,27 @@ class StoodUp(unittest.TestCase):
         self.play(postures, 5, 20_000, .55, .62, 1.95, .85)
         self.assertEqual(postures.of(1), SIT)
 
+    def test_a_clear_stand_up_shows_within_two_seconds(self):
+        """In the eighth trial the highest points were at 1.3 m or more 1.5 to 2.5 s after the burst."""
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, 1.3, fast=4)
+        self.play(postures, 1, 11_000, .95, .79, 1.5, 1.32)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_but_a_reach_not_so_high_waits_and_stays_sitting(self):
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, 1.2, fast=4)
+        self.play(postures, 1, 11_000, .8, .75, 1.5, 1.2)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_a_clear_sit_down_shows_within_two_seconds(self):
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, 1.0, fast=4)
+        self.play(postures, 8, 11_000, .95, .79, 1.5, 1.3)
+        self.play(postures, 1, 19_000, .8, .7, lambda i: 1.5 + i * .05, 1.0, fast=4)
+        self.play(postures, 1, 20_000, .55, .62, 1.98, .9)
+        self.assertEqual(postures.of(1), SIT)
+
     def test_lowering_a_hand_standing_leaves_them_standing(self):
         """No burst, and the body's still points read low: 0.79 m standing 1.3 m away."""
         postures = self.seated()
