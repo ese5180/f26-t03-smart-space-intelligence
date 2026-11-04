@@ -338,6 +338,36 @@ class StoodUp(unittest.TestCase):
         self.play(postures, 5, 11_000, .7, .7, 1.9, 1.45)
         self.assertEqual(postures.of(1), SIT)
 
+    def far_seated(self, y=3.2):
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 10, 0, .5, .55, y, .84, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+        return postures
+
+    def test_far_off_a_stand_up_has_fewer_fast_points_and_reads_lower(self):
+        """11/3 3.2 m off: 24 and 25 fast points a second at 12.5 frames a second, the highest points at 1.08 m."""
+        postures = self.far_seated()
+        self.play(postures, 1, 10_000, .55, .58, lambda i: 3.2 - i * .03, 1.0, fast=2)
+        self.play(postures, 4, 11_000, .75, .7, 2.9, 1.08)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_far_off_a_seated_wave_is_too_few_fast_points(self):
+        postures = self.far_seated()
+        self.play(postures, 5, 10_000, .55, .58, 3.2, 1.25, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_close_by_standing_up_after_holding_a_hand_up(self):
+        """11/3 1.3 m off: a hand held up and waved for 16 s read as high as standing, then they stood up."""
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 10, 0, .55, .62, 1.38, 1.05, fast=1)        # sitting
+        self.play(postures, 14, 10_000, .55, .62, 1.38, 1.38, fast=1)   # a hand up and waving
+        self.assertEqual(postures.of(1), SIT)
+        self.play(postures, 1, 24_000, .6, .62, lambda i: 1.38 - i * .03, 1.1, fast=4)
+        self.play(postures, 4, 25_000, .85, .8, 1.15, 1.24)
+        self.assertEqual(postures.of(1), STAND)
+
     def test_without_the_burst_nothing_changes(self):
         postures = self.seated()
         self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, 1.0, fast=1)

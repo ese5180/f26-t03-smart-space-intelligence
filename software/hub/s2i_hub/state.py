@@ -14,6 +14,8 @@ from .health import LinkHealth
 from .people import People, Steady
 from .parts import parts as body_parts
 from .postures import Bodies, Facing, Postures
+WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting down: the arms move getting up, and on 11/3
+# one was heard 2 s after a stand-up was read
 from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
@@ -512,7 +514,8 @@ class GatewayState:
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
             seated = self.postures.of(motion["track"]) == "sit"
-            if detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"], seated):
+            heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"], seated)
+            if heard_wave and not self.postures.just_swapped(motion["track"], now_ms, WAVE_AFTER_SWAP_MS):
                 zone = self.zones.holding(motion["track"])
                 notes.append(("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],
                                                "kind": zone and zone["kind"]}))
