@@ -139,12 +139,12 @@ class Care(unittest.TestCase):
         self.assertEqual(self.care.watches, {})
 
     def test_a_wave_for_help_is_passed_on_in_each_new_concern(self):
-        self.still(12, NOON, "floor")   # with no fall seen, the long wait
+        self.still(6, NOON, "floor")
         self.assertEqual(kinds(self.care.waved(1)), ["care.waved"])
         self.care.acknowledge()
-        self.still(1, NOON + 12_000, x_mm=3000)
-        self.still(1, NOON + 13_000)
-        self.still(12, NOON + 14_000, "floor")
+        self.still(1, NOON + 6000, x_mm=3000)
+        self.still(1, NOON + 7000)
+        self.still(6, NOON + 8000, "floor")
         self.assertEqual(kinds(self.care.waved(1)), ["care.waved"])
 
 

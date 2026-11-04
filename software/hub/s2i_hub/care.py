@@ -12,10 +12,12 @@ vanishes away from the door is worrying, not the end of the concern: its timer k
 seen. On its own that only earns a question, because 5.7 hours of real recordings with no fall in them show that tracks
 also vanish from people sitting at a desk.
 
-Only a sudden fall raises the alarm (11/4): being on the floor gets the short waits only if the points were seen going
-down fast. Going down slowly, as someone sitting on the floor or lying down to stretch does, is not a fall, and gets the
-long waits of anyone who stays still. Nowhere in a bed or sofa area raises anything. Getting up is what ends a concern
-about the floor: moving about down there says nothing, and a height nobody has heard about lately neither.
+Every concern is asked about first, and staff are told only if nobody answers: getting up, moving on or someone saying
+they are fine (acknowledge) ends it. Nowhere in a bed or sofa area raises anything (11/4). Elsewhere, being on the floor
+gets the short waits if the points were seen going down fast. Going down slowly is a concern too, as it may be a slow
+fall, the kind older people have, but it may also be someone sitting on the floor or looking under the bed, so the Hub
+waits twice as long to ask and to tell. Moving about down there says nothing, and a height nobody has heard about lately
+neither.
 
 The waits come from those recordings: asking at 15 minutes and telling staff at 30 gave 0.17 false alerts an hour with
 no bed or chair marked, against 4.4 at 2 and 5 minutes. A bed or chair area removes most of what remains."""
@@ -28,6 +30,7 @@ HARD_STOP_M_S = .7       # moving at least this fast...
 STOPPED_M_S = .2         # ...then this slow...
 HARD_STOP_MS = 1500      # ...within this long is an abrupt stop
 HAND_ON_FLOOR_M_S = 1.2  # a burst of fast points at a quick stop makes it more likely a fall
+SLOW_FALL = 2            # how much longer the waits are on the floor with no fall seen
 QUICK_M_S = 1.0          # that burst counts only from at least this speed; walking makes bursts of its own
 CLEAR_MS = 1500          # moving again this long ends a concern
 UP_MS = 3000             # sitting or standing this long ends one
@@ -110,6 +113,8 @@ class CareWatch:
     def _limits(self, watch):
         if watch.abrupt or (watch.floor and watch.dropped):
             return self.abrupt_check_ms, self.abrupt_alert_ms
+        if watch.floor:
+            return self.abrupt_check_ms * SLOW_FALL, self.abrupt_alert_ms * SLOW_FALL
         return self.check_ms, self.alert_ms
 
     def _moved(self, track, watch, x, y, t_ms):

@@ -62,10 +62,10 @@ class PostureTests(unittest.TestCase):
         notes = self.hold(self.SEATED, seconds=3600, step_ms=1000)
         self.assertEqual([kind for kind in kinds(notes) if kind.startswith("care.")], [])
 
-    def test_someone_found_on_the_floor_with_no_fall_seen_is_not_asked_within_a_minute(self):
-        """11/4: only a sudden fall raises the alarm; going down slowly gets the long wait of any stillness."""
+    def test_someone_still_on_the_floor_is_asked_within_a_minute(self):
+        """With no fall seen it waits twice as long, but asks all the same where nobody lies down."""
         notes = self.hold(self.ON_FLOOR, seconds=50)
-        self.assertNotIn("care.check", kinds(notes))
+        self.assertIn("care.check", kinds(notes))
 
     def test_someone_sitting_far_off_is_not_asked_whether_they_are_down(self):
         """11/2 18:45 to 19:07: a desk 5.2 m away read like the floor, and the Hub asked three times and told staff once."""
