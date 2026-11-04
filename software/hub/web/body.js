@@ -88,8 +88,9 @@ function compare(target, person) {
   versus('head', metres(h.head), metres(fig && fig.top), near(h.head, fig && fig.top));
   versus('hip', metres(h.hip), metres(fig && fig.hip), near(h.hip, fig && fig.hip));
   // a hand up, measured on both sides: the camera's wrist, the radar's highest arm point lately over the shoulders
-  const camReach = cam.hand_up && cam.hand_up.some(Boolean) ? h.hand : null;
-  versus('reach', metres(camReach) ?? (cameraNow.seen ? 'down' : null), metres(reach), near(camReach, reach));
+  const camUp = Boolean(cam.hand_up && cam.hand_up.some(Boolean));
+  const camReach = camUp ? h.hand : null;   // no height without the feet in view
+  versus('reach', camUp ? (metres(camReach) ?? 'up') : (cameraNow.seen ? 'down' : null), metres(reach), near(camReach, reach));
   if (person && person.stature_m) $('stature').textContent = `${person.stature_m.toFixed(2)} m`;
 }
 let reach = null;   // the radar's highest arm point over the figure's shoulders, in the points drawn
