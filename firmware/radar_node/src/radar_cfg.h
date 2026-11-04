@@ -37,10 +37,17 @@
 #define RADAR_BOOT_BAUD   115200
 #define RADAR_STREAM_BAUD 500000
 
-#ifdef CONFIG_S2I_RADAR_FINE
+/* Kconfig S2I_RADAR_NEAR says why */
+#if defined(CONFIG_S2I_RADAR_NEAR)
+#define RADAR_CHIRP_COMN   "chirpComnCfg 8 0 0 256 4 28 0"
+#define RADAR_CHIRP_TIMING "chirpTimingCfg 28 63 0 160 58.64"
+#define RADAR_RANGE_SEL    "rangeSelCfg 0.1 4.0"
+#elif defined(CONFIG_S2I_RADAR_FINE)
+#define RADAR_CHIRP_COMN   "chirpComnCfg 15 0 0 128 4 28 0"
 #define RADAR_CHIRP_TIMING "chirpTimingCfg 6 32 0 75 60.0"
 #define RADAR_RANGE_SEL    "rangeSelCfg 0.1 6.0"
 #else
+#define RADAR_CHIRP_COMN   "chirpComnCfg 15 0 0 128 4 28 0"
 #define RADAR_CHIRP_TIMING "chirpTimingCfg 6 32 0 40 60.5"
 #define RADAR_RANGE_SEL    "rangeSelCfg 0.1 10.0"
 #endif
@@ -65,7 +72,7 @@
 
 static const char *const radar_cfg_lines[] = {
 	"channelCfg 7 3 0",
-	"chirpComnCfg 15 0 0 128 4 28 0",
+	RADAR_CHIRP_COMN,
 	RADAR_CHIRP_TIMING,
 	"frameCfg 2 " STRINGIFY(CONFIG_S2I_RADAR_CHIRPS_ACCUM) " " STRINGIFY(CONFIG_S2I_RADAR_BURST_US) " 32 " STRINGIFY(CONFIG_S2I_RADAR_FRAME_MS) " 0",
 	"antGeometryCfg 0 0 1 1 0 2 0 1 1 2 0 3 2.418 2.418",

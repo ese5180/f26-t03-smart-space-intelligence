@@ -95,6 +95,9 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual((got["profile"], got["processing_us"], got["sending_us"]), ("fine-tall", 30834, 23100))
         older = p.decode(p.envelope(p.NODE_STATUS, status[:41]))
         self.assertEqual((older["profile"], older["processing_us"], older["sending_us"]), ("fine-tall", None, None))
+        near = status[:38] + bytes([3]) + status[39:]
+        self.assertEqual(p.decode(p.envelope(p.NODE_STATUS, near))["profile"], "near-tall")
+        self.assertEqual(p.HEIGHT_GRID["near-tall"], p.HEIGHT_GRID["fine-tall"])
 
     def test_and_its_frame_period(self):
         status = p.STATUS.pack(1, 0, 17, 1000, 294, 0, 0, 2, 500000, 0, 16) + bytes([2]) + (40).to_bytes(2, "little") \

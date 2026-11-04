@@ -25,6 +25,29 @@ config S2I_RADAR_TALL
 	  features and the classifier's output, about 790 bytes a frame that
 	  nothing here reads, which at 500 kbaud is about 16 ms of every frame.
 
+config S2I_RADAR_NEAR
+	bool "Near range: bins of about 4.6 cm, out to 4 m"
+	depends on S2I_RADAR_TALL
+	help
+	  The slope and sampling of TI's parking_5m profile for this chip
+	  (mmwave_demo): 160 MHz/us over 256 samples at 12.5 MHz, so the radar
+	  sees 3.28 GHz and each range bin is about 4.6 cm. A person 2 m off
+	  spans about ten bins instead of four. The 128 bins reach about 5.9 m;
+	  rangeSelCfg keeps only the points to 4 m, but every bin is worked on,
+	  twice the fine profile's. On 11/4 a frame took 84.6 ms to work out and
+	  8.9 ms to send after its 12.8 ms of chirps, so at 100 ms no frame ever
+	  came, and at 200 ms they all did: near.conf has 125 ms. The radar cube
+	  doubles to 96 KB, the size of TI's TrackingClassification_MidBw, and
+	  fits.
+	  parking_5m skips 37 samples behind a 1.4 MHz high-pass filter, which at
+	  this slope is anything nearer than about 1.3 m, so this keeps the low
+	  filter and the 63 samples and 28 us ramp of TI's 256-sample motion
+	  profiles. It keeps parking_5m's 28 us between chirps for the wider
+	  sweep, so a chirp takes 56 us and four fit in a 400 us burst: two added
+	  up, not four (CONFIG_S2I_RADAR_CHIRPS_ACCUM). The sweep starts at
+	  58.64 GHz, which leaves the middle of the sampled part at 61.08 GHz, so
+	  trackingCfg's velocities hold, and ends at 63.12 GHz.
+
 config S2I_RADAR_CFAR_DB
 	int "How far above the noise a point must stand, in dB"
 	default 12

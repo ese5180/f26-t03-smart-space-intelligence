@@ -51,7 +51,8 @@ uint16_t radar_ctrl_take_points_peak(void);
 /* The radar's own longest processing between frames and sending of a frame since the last call, in us. */
 void radar_ctrl_take_timing(uint32_t *processing_us, uint32_t *sending_us);
 
-#define RADAR_PROFILE (IS_ENABLED(CONFIG_S2I_RADAR_TALL) ? S2I_PROFILE_FINE_TALL : \
+#define RADAR_PROFILE (IS_ENABLED(CONFIG_S2I_RADAR_NEAR) ? S2I_PROFILE_NEAR_TALL : \
+		       IS_ENABLED(CONFIG_S2I_RADAR_TALL) ? S2I_PROFILE_FINE_TALL : \
 		       IS_ENABLED(CONFIG_S2I_RADAR_FINE) ? S2I_PROFILE_FINE : S2I_PROFILE_STANDARD)
 
 #endif /* RADAR_CTRL_H_ */
