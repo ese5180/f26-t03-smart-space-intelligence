@@ -181,6 +181,8 @@ SAT_EARLY_MOVED_M, SAT_EARLY_TOP_M = .45, 1.1   # and sitting down this far back
 MOVE_SETTLED_MS = 1000   # in the posture this long before it: walking up to a chair on 11/3 was read sitting 2.7 s, then stood up
 MOVE_LEVEL_MS = 12_000   # against the level since the last change, over at most this long and up to a second before it
 STOOD_MOVED_M = .25     # standing up the track goes this far as the body leaves the seat,
+STOOD_SHORT_M, STOOD_STAYED_M = .15, .15   # or only this far, getting up where the feet were, but stays this much
+                                            # nearer once the move is over (_stood_up)
 STOOD_TOP_M, STOOD_TOP_RISE_M = 1.18, .1   # and the highest points read this high, and this much over sitting
 SAT_MOVED_M = .4       # sitting down it goes this far,
 SAT_TOP_M = 1.25         # with the highest points under this: 0.83 to 1.22 m after each, and 1.34 waving standing
@@ -366,14 +368,26 @@ class Postures:
         at 1.21 to 1.55 m, 0.13 to 0.57 m over sitting. The body's still points standing read 0.79 to 1.20 m, as often under
         the line as over it, and rose from sitting by anything from 0.02 to 0.38 m. Reaching forward sitting moved the
         track as far, 0.33 to 0.70 m, but its highest points stayed at 0.94 to 1.15 m; raising or waving a hand lifted them
-        as high but moved the track no more than 0.22 m."""
+        as high but moved the track no more than 0.22 m.
+
+        Coached on 11/3 at 23:25, 2 m from the radar, someone stood up with the track only 0.20 m nearer at most, and
+        missed. It stayed 0.24 m nearer from 2.5 s after the burst, as they stood where they had sat. A hand up or waving
+        that dragged the track 0.15 m or more nearer, 0.22 m twice in the seat trials, left it 0.03 m nearer and 0.07 m
+        further by then. So a shorter move counts once it is over, if the track stayed nearer."""
         for went, before, after, early in self._move(entry, t_ms):
             top, was = self._level(after, 5), self._level(before, 5)
             if top is None or was is None or top < (STOOD_EARLY_TOP_M if early else STOOD_TOP_M) or top - was < STOOD_TOP_RISE_M:
                 continue
             if went[0] >= STOOD_MOVED_M:
                 return True
+            if not early and went[0] >= STOOD_SHORT_M and self._stayed_nearer(before, after) >= STOOD_STAYED_M:
+                return True
         return False
+
+    @staticmethod
+    def _stayed_nearer(before, after):
+        """How much nearer the radar the track is after a move than before it, by the medians."""
+        return median(math.hypot(row[1], row[2]) for row in before) - median(math.hypot(row[1], row[2]) for row in after)
 
     def _sat_down(self, entry, t_ms):
         """Have they just been seen sitting down? In the same trials each of the 14 sit-downs was a burst of fast points,

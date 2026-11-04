@@ -322,6 +322,22 @@ class StoodUp(unittest.TestCase):
         self.play(postures, 4, 11_000, .7, .7, 1.8, 1.45)
         self.assertEqual(postures.of(1), SIT)
 
+    def test_standing_up_where_they_sat_shows_once_the_move_is_over(self):
+        """11/3 23:25: the track came 0.20 m nearer and stayed there."""
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .02, 1.0, fast=4)
+        self.play(postures, 1, 11_000, .95, .79, 1.7, 1.24)
+        self.assertEqual(postures.of(1), SIT)   # too short a move to tell at once
+        self.play(postures, 3, 12_000, .95, .79, 1.7, 1.24)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_a_hand_dragging_the_track_and_letting_go_leaves_them_sitting(self):
+        """Waving and holding a hand up dragged the track 0.22 m nearer and it came back."""
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .022, 1.3, fast=4)
+        self.play(postures, 5, 11_000, .7, .7, 1.9, 1.45)
+        self.assertEqual(postures.of(1), SIT)
+
     def test_without_the_burst_nothing_changes(self):
         postures = self.seated()
         self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, 1.0, fast=1)
