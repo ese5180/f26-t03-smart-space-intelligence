@@ -20,7 +20,7 @@ from .workshop import Workshop
 from .zones import contains
 
 SOURCE = Path(__file__).resolve().parents[3]
-INSTALLED_RADAR_M = 1.46
+INSTALLED_RADAR_M = 1.63   # measured 11/4 with a phone and a ruler
 PRACTICE_LAP = ((-3.5, .5), (3.5, .5), (3.5, 5.5), (-3.5, 5.5))
 PRACTICE_PLACES = ((3.2, 1.2), (-1.6, 4.6), (-3, 2), (2.6, 3.8))
 TICK_S = 1

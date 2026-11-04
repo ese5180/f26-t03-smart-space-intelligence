@@ -32,11 +32,12 @@ def kinds(notes):
 
 
 class PostureTests(unittest.TestCase):
-    """Heights as a radar 1.46 m up reports them: from the radar, not from the floor."""
+    """Heights as the radar reports them, from the radar and not from the floor: it is 1.63 m up, which the rules take as
+    1.46 m, the height they were tuned at (RULES_LOW_M)."""
     SEATED, ON_FLOOR = -420, -1040
 
     def setUp(self):
-        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", radar={**DEFAULT_RADAR, "height": 1.46})
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", radar={**DEFAULT_RADAR, "height": 1.63})
         self.s.connection(True, 0)
         self.seq = 0
 
@@ -84,6 +85,12 @@ class PostureTests(unittest.TestCase):
         self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
         self.assertNotIn("care.check", kinds(self.hold(-720, seconds=300, step_ms=1000)))
 
+    def test_the_rules_take_the_radar_as_high_as_they_were_tuned_at(self):
+        """Measured 1.63 m on 11/4; the rules were tuned taking it as 1.46 m, and someone on the floor stays on it."""
+        self.assertAlmostEqual(self.s._rules_m(), 1.46)
+        self.hold(self.ON_FLOOR)
+        self.assertEqual(self.s.frame["targets"][0]["posture"], "floor")
+
     def test_a_bed_area_tells_lying_from_sitting(self):
         self.s.zones.set_zones([{"id": "bed", "name": "Bed", "kind": "bed", "x0": -3, "y0": 0, "x1": 3, "y1": 6}])
         self.hold(-720)
@@ -110,7 +117,7 @@ class RoutineTests(unittest.TestCase):
 
     def setUp(self):
         settings = merged(DEFAULTS, {"routines": {"bathroom_on": True, "away_s": 300}})
-        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", settings=settings, radar={**DEFAULT_RADAR, "height": 1.46})
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402", settings=settings, radar={**DEFAULT_RADAR, "height": 1.63})
         self.s.zones.set_zones(self.ZONES)
         self.s.connection(True, 0)
         self.seq = 0

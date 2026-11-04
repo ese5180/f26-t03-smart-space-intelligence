@@ -42,6 +42,10 @@ VACANT_MS = 600_000      # ten quiet minutes before a room counts as vacant; a s
 PRACTICE_ASK_S, PRACTICE_TELL_S = 6, 15   # practice is watched by people waiting for it
 PRACTICE_SHORTEN = 60    # a minute of a routine's wait is a second in practice
 DOOR_MARGIN_M = .6
+RULES_LOW_M = .17        # the height rules were tuned taking the radar to be 1.46 m up, as measured on 10/31. On 11/4 it
+                         # measured 1.63 m, and a sitter's track height near the desk shows no step since 10/31, so it
+                         # was that high all along. The rules are handed the radar this much lower, which reads heights
+                         # as they were tuned on, until they are tuned again on true heights. What is shown is true.
 
 
 def placed(target, radar):
@@ -344,7 +348,7 @@ class GatewayState:
             self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar),
                           "parts": self._parts(people, cloud, radar)}
             self.bodies.frame(people, cloud, now_ms)
-            self.facing.frame(people, cloud, now_ms, self.radar_pose["height"], radar)
+            self.facing.frame(people, cloud, now_ms, self._rules_m(), radar)
             self.cloud_parts = None
 
     def _rebooted(self, p, now_ms):
@@ -422,10 +426,14 @@ class GatewayState:
             entry = self.postures.tracks.get(int(track)) if track.lstrip("-").isdigit() else None
             if entry is not None:
                 tops = [t for _, t in entry.tops]
-                person["reads"] = {"body_m": entry.body and round(entry.body, 2),
-                                   "track_m": round(sorted(r[1] for r in entry.recent)[len(entry.recent) // 2], 2) if entry.recent else None,
-                                   "highest_m": round(sorted(tops)[len(tops) // 2], 2) if tops else None}
+                person["reads"] = {"body_m": entry.body and round(entry.body + RULES_LOW_M, 2),
+                                   "track_m": round(sorted(r[1] for r in entry.recent)[len(entry.recent) // 2] + RULES_LOW_M, 2) if entry.recent else None,
+                                   "highest_m": round(sorted(tops)[len(tops) // 2] + RULES_LOW_M, 2) if tops else None}
         return out
+
+    def _rules_m(self):
+        """How high the radar is as the height rules take it (RULES_LOW_M)."""
+        return self.radar_pose["height"] - RULES_LOW_M
 
     def _facing(self, track):
         """Which way someone sitting faces, from their knees, as a unit vector in the room, or None."""
@@ -452,10 +460,10 @@ class GatewayState:
             self.motion_ms = now_ms
             motions = [motion for motion in motions if not self.steady.holding(motion["track"])]
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
-        self.people.radar_m = self.radar_pose["height"]
+        self.people.radar_m = self._rules_m()
         people = self.people.among(inside, now_ms, told)
-        notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed, lambda track: track in self.hands.up,
-                                    lambda track: self.bodies.height(track, self.radar_pose["height"]), self._in_seat)
+        notes = self.postures.frame(people, self._rules_m(), now_ms, motions, self._in_bed, lambda track: track in self.hands.up,
+                                    lambda track: self.bodies.height(track, self._rules_m()), self._in_seat)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
@@ -515,7 +523,7 @@ class GatewayState:
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
             seated = self.postures.of(motion["track"]) == "sit"
-            heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self.radar_pose["height"], seated)
+            heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self._rules_m(), seated)
             if heard_wave and not self.postures.just_swapped(motion["track"], now_ms, WAVE_AFTER_SWAP_MS):
                 zone = self.zones.holding(motion["track"])
                 notes.append(("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],

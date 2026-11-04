@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 let gateway = null;           // the one whose points came last, a real gateway before the simulator
 let frame = null;             // its latest targets
 const pool = [];              // {t, track, person}
-let radarHeight = 1.46;
+let radarHeight = 1.63;       // measured 11/4, until the room says
 
 function choose(id) {
   if (gateway === id) return true;

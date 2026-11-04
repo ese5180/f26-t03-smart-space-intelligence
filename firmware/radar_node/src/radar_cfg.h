@@ -89,7 +89,7 @@ static const char *const radar_cfg_lines[] = {
 	"lowPowerCfg 0",
 	"factoryCalibCfg 1 0 40 0 0x1ff000",
 	"boundaryBox -3.5 3.5 0 9 -0.5 3",
-	"sensorPosition 0 0 1.46 0 0",
+	"sensorPosition 0 0 " CONFIG_S2I_RADAR_HEIGHT_M " 0 0",
 	"staticBoundaryBox -3 3 0.5 7.5 -0.5 3",
 	"gatingParam 3 2 2 2 4",
 	"stateParam " CONFIG_S2I_RADAR_STATE_PARAM,

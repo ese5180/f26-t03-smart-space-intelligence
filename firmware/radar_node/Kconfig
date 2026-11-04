@@ -62,6 +62,14 @@ config S2I_RADAR_ALLOC_POINTS
 	  start a second one: the 4.6 cm trial on 11/4 split one person into
 	  two or three. near.conf asks for 5.
 
+config S2I_RADAR_HEIGHT_M
+	string "How high the radar is, in m (sensorPosition)"
+	default "1.63"
+	help
+	  Measured 1.63 m on 11/4 with a phone and a ruler. It was taken as
+	  1.46 m from 10/31, but a sitter's track height near the desk shows no
+	  step since then. The tracker's boxes are in heights off the floor.
+
 config S2I_RADAR_CFAR_DB
 	int "How far above the noise a point must stand, in dB"
 	default 12
