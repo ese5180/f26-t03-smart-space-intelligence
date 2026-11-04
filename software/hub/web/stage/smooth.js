@@ -16,8 +16,9 @@ export const DISPLAY = {
   glideS: 0.08,       // render-time easing toward the filtered position between 10 Hz measurements
   radar: [0, 0],      // where the radar stands in the room (m): a new figure faces it until it walks
   handAheadM: 0.05,   // a raised hand this much nearer the radar than the body, or further, says which way someone faces
-  seatSlackM: 0.45,   // someone sitting or lying stays put until their filtered place is this far off: on 11/3 a sitter's
-                      // track wandered 0.38 m (90th percentile) over a minute and a half on a chair 1.1 to 1.5 m away
+  seatSlackM: 0.8,    // someone sitting or lying stays put until their filtered place is this far off: in seven seat trials
+                      // on 11/3 an arm raised, waved or reached dragged a sitter's track up to 0.60 m (90th percentile of a
+                      // step), and the figure jumped. Standing up shows by the posture, not by the track leaving the seat
 };
 
 // One-Euro filter (Casiez, Roussel, Vogel, CHI 2012) on a 2-D point: the cutoff grows with speed.
