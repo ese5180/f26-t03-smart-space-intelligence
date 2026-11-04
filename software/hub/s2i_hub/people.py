@@ -72,6 +72,8 @@ SPLIT_YOUNG_MS = 3000  # a track this new, beside an older one, goes at once
 MIRROR_BEARING_DEG = 15     # a track this close in bearing to someone...
 MIRROR_RANGE = (1.8, 3.4)   # ...this many times as far off...
 MIRROR_SHARE, MIRROR_MS = .25, 3000   # ...with no more than this share of their points over this long is their reflection
+MIRROR_CLOSE_M = .75        # and close to the radar, whatever its points, at 1.8 to 2.6 times as far...
+MIRROR_CLOSE_DEG = 30       # ...within this of their bearing
 
 
 def spot(target):
@@ -335,7 +337,12 @@ class People:
         that person: its points were a median 6% of theirs (90th percentile 37%), its range 2.1 to 3.1 times theirs and
         its bearing within 15 degrees in nine frames of ten. In class on 11/2, three people about, other people read a
         median 55% of the busiest one's points and 24 degrees or more off their bearing in nine pairs of ten. The walls
-        did not help: none was drawn, and the track began inside them, 2.85 m off, before it slid out."""
+        did not help: none was drawn, and the track began inside them, 2.85 m off, before it slid out.
+
+        Close to the radar the reflection is as strong as the person. At a desk 0.56 m away that evening a track 1.2 m
+        off, 2.1 times as far and 24 degrees round, had as many points as them, 170 to 320 in 3 s, and showed a second
+        person in 3.7% of 40 minutes. Within 0.75 m of the radar, a track 1.8 to 2.6 times as far within 30 degrees goes
+        whatever its points: in the recordings with two and three people there was such a pair in 29 frames of 24,000."""
         polar = {target["id"]: (math.hypot(*spot(target)), math.degrees(math.atan2(*spot(target)))) for target in shown}
         lately = {target["id"]: self.tracks[target["id"]].lately(t_ms) for target in shown}
         hidden = set()
@@ -345,8 +352,13 @@ class People:
                 continue
             for b in shown:
                 rb, bb = polar[b["id"]]
-                if (b is not a and lately[b["id"]] is not None and MIRROR_RANGE[0] <= rb / ra <= MIRROR_RANGE[1]
-                        and abs((bb - ba + 180) % 360 - 180) <= MIRROR_BEARING_DEG and lately[b["id"]] <= MIRROR_SHARE * lately[a["id"]]):
+                if b is a:
+                    continue
+                turn = abs((bb - ba + 180) % 360 - 180)
+                faint = (lately[b["id"]] is not None and MIRROR_RANGE[0] <= rb / ra <= MIRROR_RANGE[1] and turn <= MIRROR_BEARING_DEG
+                         and lately[b["id"]] <= MIRROR_SHARE * lately[a["id"]])
+                close = ra <= MIRROR_CLOSE_M * 1000 and 1.8 <= rb / ra <= 2.6 and turn <= MIRROR_CLOSE_DEG
+                if faint or close:
                     hidden.add(b["id"])
         return [target for target in shown if target["id"] not in hidden]
 

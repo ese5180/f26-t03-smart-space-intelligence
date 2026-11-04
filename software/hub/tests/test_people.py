@@ -263,6 +263,22 @@ class Mirror(unittest.TestCase):
     def test_without_the_node_saying_of_every_track_nothing_changes(self):
         self.assertEqual(self.run_for((0, 3800), 2, told=False), [1, 2])
 
+    def close_by(self, far_at, far_points=10):
+        """Someone at a desk 0.56 m from the radar, and a second track walking in to far_at."""
+        people, seen = People(), None
+        for i in range(60):
+            x, y = (far_at[0] * min(i, 20) / 20, far_at[1] + 1000 - 1000 * min(i, 20) / 20)
+            seen = [t["id"] for t in people.among([track(1, -280, 490), track(2, round(x), round(y))], i * PERIOD_MS,
+                                                  summed((1, 10), (2, far_points)))]
+        return seen
+
+    def test_close_to_the_radar_the_reflection_goes_whatever_its_points(self):
+        """11/3 at 19:38: 1.2 m off, 2.1 times as far and 24 degrees round, with as many points as the person."""
+        self.assertEqual(self.close_by((-130, 1210)), [1])
+
+    def test_someone_further_back_but_well_round_is_someone_else(self):
+        self.assertEqual(self.close_by((900, 900)), [1, 2])
+
 
 class Hollow(unittest.TestCase):
     """11/2 in class: the radar kept a track for minutes on the seat someone had left, with 0 to 4 points in each 5 s,
