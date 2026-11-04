@@ -276,6 +276,75 @@ class SeatArea(unittest.TestCase):
         self.assertEqual(self.walk_then_stop(.84, False), SIT)
 
 
+class StoodUp(unittest.TestCase):
+    """11/3, six seat trials 1.7 to 1.9 m away: every stand-up was a burst of fast points with the track 0.3 to 0.5 m nearer
+    the radar, then the track and the body's still points higher than sitting, and in the last three the body standing
+    read 0.93 to 1.05 m, under the line, so two were missed."""
+
+    def play(self, postures, seconds, start_ms, height, body, y, fast=0, seat=True):
+        for i in range(int(seconds * 1000 / FRAME_MS)):
+            motion = {"track": 1, "near": 8, "toward": fast, "away": 0, "mean_m_s": -.5 if fast else 0, "height_m": height - .1 - RADAR_M,
+                      "top_m": height + .2 - RADAR_M, "raised": 0, "raised_moving": 0}
+            postures.frame([target(height, 0, y if not callable(y) else y(i))], RADAR_M, start_ms + i * FRAME_MS, motion,
+                           body=lambda track: body, in_seat=lambda track: seat)
+
+    def seated(self):
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 10, 0, .55, .62, 1.9, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+        return postures
+
+    def test_standing_up_shows_though_the_body_reads_under_the_line(self):
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, fast=4)   # up and forwards
+        self.play(postures, 4, 11_000, .95, .93, 1.5)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_an_arm_moving_the_track_leaves_them_sitting(self):
+        """The arm pulls the track nearer and up, but the body's still points stay where they were."""
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, fast=4)
+        self.play(postures, 4, 11_000, .95, .64, 1.5)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_without_the_burst_nothing_changes(self):
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, fast=1)
+        self.play(postures, 4, 11_000, .95, .93, 1.5)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_sitting_down_again_shows_once_the_body_is_back_down(self):
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, fast=4)
+        self.play(postures, 4, 11_000, .95, .93, 1.5)
+        self.play(postures, 4, 15_000, .95, .93, 1.5, fast=1)
+        self.assertEqual(postures.of(1), STAND)
+        self.play(postures, 4, 19_000, .55, .66, 1.9, fast=2)
+        self.assertEqual(postures.of(1), SIT)
+
+
+class SeatFloor(unittest.TestCase):
+    """11/3: sitting 1.9 m away on a chair in a seat area read 0.57 m with the highest points at 0.81, and was read on the
+    floor three times; lying on the floor on 10/31 read 0.41 and 0.43."""
+
+    def read(self, height, top, seat):
+        postures = Postures()
+        for i in range(60):
+            motion = {"track": 1, "near": 6, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": height - RADAR_M, "top_m": top - RADAR_M}
+            postures.frame([target(height, 0, 1.9)], RADAR_M, i * FRAME_MS, motion, in_seat=lambda track: seat)
+        return postures.of(1)
+
+    def test_low_in_a_seat_area_is_sitting(self):
+        self.assertNotEqual(self.read(.57, .79, True), FLOOR)
+
+    def test_the_same_elsewhere_is_the_floor(self):
+        self.assertEqual(self.read(.57, .79, False), FLOOR)
+
+    def test_lying_on_the_floor_in_a_seat_area_is_still_the_floor(self):
+        self.assertEqual(self.read(.41, .45, True), FLOOR)
+
+
 class FacingTests(unittest.TestCase):
     """Sitting facing the radar 1.6 to 1.9 m away, points 0.4 to 0.7 m off the floor clustered 0.3 to 0.6 m nearer the
     radar than the body. Points further than the body are as likely its own reflection."""

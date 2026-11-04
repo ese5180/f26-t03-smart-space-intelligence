@@ -457,6 +457,10 @@ class SeatedTests(unittest.TestCase):
     def test_nor_from_someone_standing(self):
         self.assertEqual(self.play("..+-+-+-+-......", seated=False, hand_m=1.2), [])
 
+    def test_sitting_down_quickly_is_not(self):
+        """11/3 at 20:01: turning twice, the hand read up high once, with 15 fast points against a wave's 34 to 62."""
+        self.assertEqual(self.play("..++..-..++.......", seated=True), [])
+
 
 class TurnTests(unittest.TestCase):
     """A hand going to and fro. Two turns within two seconds, at a modest speed, is a wave at any distance."""

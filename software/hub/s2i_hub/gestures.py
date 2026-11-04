@@ -143,7 +143,8 @@ SEATED_HAND_M = 1.5      # someone sitting raises it this far, over the highest 
 SEATED_OVER_RADAR_M = .02   # over the radar's own height, where everything near it lands on the finer grid...
 SEATED_FROM_M = 1.1      # ...from this far out: nearer, at a desk, the head and shoulders read there...
 SEATED_BALANCE = .3      # ...and waving it, their fast points go one way at least this share as often as the other.
-SEATED_TURNS = 4         # Turning this often, both ways like that, a sitter is waving however low the hand reads
+SEATED_TURNS = 4         # Turning this often, both ways like that, a sitter is waving however low the hand reads.
+SEATED_POINTS = 16       # Turning less, the hand up, they must have this many fast points: sitting down quickly has fewer
 BIG_POINTS = 8           # turns count as a wave with this many fast points...
 BIG_EACH_WAY = 2         # ...at least this many of them each way...
 BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames...
@@ -301,7 +302,7 @@ class WaveDetector:
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
         if toward + away < self._n(BIG_POINTS) or min(toward, away) < self._n(BIG_EACH_WAY):
             return False
-        if self.seated and range_m >= SEATED_FROM_M and not self._both_ways():
+        if self.seated and range_m >= SEATED_FROM_M and (not self._both_ways() or toward + away < self._n(SEATED_POINTS)):
             return False
         return (not self.has_height or range_m >= self.far_m
                 or (len(self.hand_up) >= self._n(BIG_HAND_FRAMES) and self._up_while_fast(SUPPORT_MS) >= BIG_UP_FAST))

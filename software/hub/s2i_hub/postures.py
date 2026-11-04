@@ -132,6 +132,8 @@ WALKED_M = .8            # going this far within the window is walking
 AFTER_WALK_MS = 15_000
 TOP_MS, TOP_MIN = 5000, 5   # the highest point is averaged over this long, from at least this many frames with points
 FLOOR_TOP_M = .8         # with its highest points above this, a track is not on the floor
+SEAT_FLOOR_M, SEAT_OFF_FLOOR_M, SEAT_FLOOR_TOP_M = .5, .65, .65   # nor in a seat area unless lower than these: on 11/3 a
+# sitter 1.9 m away on a chair read 0.57 m with the highest points at 0.81, and lying on the floor on 10/31 read 0.41 and 0.43
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -158,6 +160,11 @@ BODY_UP_M, BODY_DOWN_M = .05, .04     # by this much over it to stand someone up
 BODY_FROM_M = 1.1        # nearer than this the line is too close to a sitter: someone at a desk 0.75 m away read 1.02 m
 BODY_HELD_MS = 5000      # with too few still points a moment, what they last told stands this long
 BODY_ARM_MS = 1500       # and someone standing stays standing this soon after an arm was seen up and moving
+STOOD_BURST, STOOD_WITHIN_MS = 25, 6000   # standing up: a second with this many fast points, this recently,
+STOOD_NEARER_M = .25     # the track this much nearer the radar than just before it, as the body leaves the seat forwards,
+STOOD_RISE_M, STOOD_BODY_M = .2, .15   # and the track this much higher than while sitting, the body's still points this much
+STOOD_LEVEL_MS = 12_000  # (the sitting level is the median over this long, up to a second before the burst)
+STOOD_BACK_M = .12       # stood up so, they sit again once the body is back within this of the level they sat at
 SEATLESS_DOWN_M = .1     # with seat areas marked, someone outside them sits only this far under the line
 SETTLED_MS = 1000        # someone who walked into a seat area is sitting once stopped this long, unless well over it
 WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
@@ -189,6 +196,10 @@ class Track:
         self.body_ms = None      # when it was last known
         self.arm_ms = None       # when an arm was last seen moving up there, or a raised hand drawn
         self.seat = None         # in a seat area, True or False, or None with none marked
+        self.ranges = deque()    # (t_ms, metres from the radar) over the last few seconds
+        self.sitting = deque()   # (t_ms, track height over WINDOW_MS, body) over STOOD_LEVEL_MS and STOOD_WITHIN_MS
+        self.bursts = []         # (t_ms the second began, furthest range in the second before) of bursts of fast points
+        self.stood = None        # the body's level sitting, after standing up was seen
         self.fast = deque()      # (t_ms, fast points near this track)
         self.has_motion = False
         self.levels = deque()    # (t_ms, mean height of the points near this track)
@@ -226,9 +237,11 @@ class Postures:
         return not (entry and entry.has_motion) or self.t_ms - entry.heard_ms <= HEARD_MS
 
     def _on_the_floor(self, entry, height, in_bed):
+        seat = bool(entry.seat)
         if entry.posture == FLOOR and not in_bed:
-            return height < OFF_FLOOR_M
-        return height < FLOOR_M and not (len(entry.tops) >= frames_at(TOP_MIN, self.rate) and median(top for _, top in entry.tops) > FLOOR_TOP_M)
+            return height < (SEAT_OFF_FLOOR_M if seat else OFF_FLOOR_M)
+        top = SEAT_FLOOR_TOP_M if seat else FLOOR_TOP_M
+        return height < (SEAT_FLOOR_M if seat else FLOOR_M) and not (len(entry.tops) >= frames_at(TOP_MIN, self.rate) and median(t for _, t in entry.tops) > top)
 
     def _upright(self, entry, height, radar_height_m):
         """What the track looks to be, by its highest points if there are enough, or else by its own height."""
@@ -262,11 +275,51 @@ class Postures:
         if entry.seat and (entry.posture is None or (entry.posture == STAND and walked_in)):
             return STAND if over > BODY_UP_M else SIT
         if entry.posture == SIT:
-            return STAND if over > BODY_UP_M else SIT
+            entry.stood = self._stood_up(entry, entry.last[0])
+            return STAND if over > BODY_UP_M or entry.stood is not None else SIT
+        if entry.posture == STAND and entry.stood is not None:
+            return SIT if entry.body <= entry.stood + STOOD_BACK_M else STAND
         down = SEATLESS_DOWN_M if entry.seat is False else BODY_DOWN_M
         if entry.posture == STAND:
             return SIT if over < -down else STAND
         return STAND if over > -down else SIT
+
+    def _stood_up(self, entry, t_ms):
+        """The body's level sitting if they have just been seen standing up, or None.
+
+        In six seat trials on 11/3 every stand-up asked for went the same way, 1 to 2 s after the chime: 26 to 52 fast
+        points in a second, the track 0.3 to 0.5 m nearer the radar as the body left the seat forwards, and then over 2
+        to 3 s the track 0.3 to 0.45 m higher and the body's still points 0.25 to 0.35 m higher than while sitting. In the
+        last three the body standing read only 0.93 to 1.05 m, under the line, and two stand-ups were missed outright.
+        Raising, waving or reaching an arm moves the track and lifts it too, but leaves the body's still points where
+        they were. Replayed, the rule held for 11 of the 12 stand-ups 3.6 to 5.6 s after the chime, and in the sitting
+        steps for 1.4 s of one reach."""
+        for t0, before in reversed(entry.bursts):
+            if t_ms - t0 > STOOD_WITHIN_MS:
+                break
+            after = min(r for t1, r in entry.ranges if t1 >= t0) if any(t1 >= t0 for t1, _ in entry.ranges) else None
+            since = max((entry.swapped_ms or 0) + 1000, t0 - 1000 - STOOD_LEVEL_MS)   # since they sat, up to a second before
+            level = [h for t1, h, _ in entry.sitting if since <= t1 <= t0 - 1000]
+            body = [b for t1, _, b in entry.sitting if since <= t1 <= t0 - 1000 and b is not None]
+            if (after is None or not level or not body or entry.body is None or before - after < STOOD_NEARER_M
+                    or entry.sitting[-1][1] - median(level) < STOOD_RISE_M or entry.body - median(body) < STOOD_BODY_M):
+                continue
+            return median(body)
+        return None
+
+    def _moves(self, entry, t_ms, away):
+        """Keeps what _stood_up reads."""
+        entry.ranges.append((t_ms, away))
+        while abs(t_ms - entry.ranges[0][0]) > STOOD_WITHIN_MS + 1000:   # abs: a clock put back
+            entry.ranges.popleft()
+        entry.sitting.append((t_ms, median(sample[1] for sample in entry.recent), entry.body))
+        while abs(t_ms - entry.sitting[0][0]) > STOOD_LEVEL_MS + STOOD_WITHIN_MS:
+            entry.sitting.popleft()
+        burst = sum(count for seen_ms, count in entry.fast if t_ms - seen_ms < 1000)
+        t0 = t_ms - 1000
+        if burst >= frames_at(STOOD_BURST, self.rate) and not (entry.bursts and t0 - entry.bursts[-1][0] <= 1000):
+            entry.bursts.append((t0, max((r for t1, r in entry.ranges if t0 - 1000 <= t1 <= t0 + 100), default=away)))
+        entry.bursts = [burst for burst in entry.bursts if t_ms - burst[0] <= STOOD_WITHIN_MS]
 
     def _body_reads(self, away):
         """Can the body's still points tell sitting from standing here? On a grid fine enough, and far enough off."""
@@ -416,6 +469,8 @@ class Postures:
             self._trim(entry, t_ms)
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= WALKED_M:
                 entry.walked_ms = t_ms
+                entry.stood = None
+            self._moves(entry, t_ms, math.hypot(x, y))
             far = math.hypot(x, y) > reach - (BACK_M if entry.posture is None else 0)
             posture = None if far else self._read(entry, t_ms, radar_height_m, in_bed(track))
             if posture != entry.posture and not self._too_soon(entry, posture, t_ms):
@@ -423,6 +478,8 @@ class Postures:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))
                 entry.posture = posture
                 entry.swapped_ms = t_ms
+                if posture != STAND:
+                    entry.stood = None
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
         return notes
 
