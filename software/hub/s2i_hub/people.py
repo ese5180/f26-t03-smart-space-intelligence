@@ -38,7 +38,18 @@ hours, which the 3D figure glides through.
 Only a track that turns up after someone is held can be them found again. On 11/2 in class three people stood within a metre
 of each other, and a track that wobbled off its person was handed to a neighbour who had been there all along, so 30% of
 frames lost someone. Together with taking 0.8 m rather than 1.3 m as where that track lands, frames with three tracks that
-showed all three went from 46% to 77% on that recording, and three recordings at home on 11/1 did not change at all."""
+showed all three went from 46% to 77% on that recording, and three recordings at home on 11/1 did not change at all.
+
+On finer range bins one body can hold two tracks with points on both. On 11/4 the 6.5 cm profile split one person at a desk
+into two tracks 0.37 to 0.77 m apart, 0.53 m at the median, for minutes, and both counted, each beside the other. That close,
+two tracks with points look the same whether they are one person or two standing together, and the user wants one person
+shown as one: a room showing two where one is alone is wrong. So a track that begins within 1 m of someone already counted
+is the same body, after the rules above have had their say, until it has been more than 1 m from them for 3 s; from
+then on it is someone else. Someone who walks up beside another person began further off and still counts, and when the
+first track ends the second carries on. Replayed, the two recordings of the split went from two people in 93% and 19% of
+frames to none; three single-person evenings on the older profiles from up to 7.4% to up to 0.9%, with no frame more showing
+nobody. The cost is close company: in the two class recordings of 11/2, where three people stood within a metre, frames
+showing all three went from 18.5% to 13.7% and 6.4% to 5.7%, and frames showing one from 11.5% to 14.5% and 23.1% to 32.3%."""
 from collections import deque
 import math
 from statistics import median
@@ -64,6 +75,8 @@ HOLLOW_MEMORY_MS = 60_000             # a track hollow this recently, landing on
 TWIN_MM = 450         # two people's centres stay further apart than this; two tracks on one person sat 26 cm apart at the median
 TWIN_FRAMES = 10      # that close for this many frames in a row is one person
 TWIN_APART_MM = 700   # and they are two again once this far apart
+SAME_BODY_MM = 1000   # a track that began this close to someone counted is them until it is further off than this...
+CLEAR_MS = 3000       # ...for this long: the two tracks of one body wander past it now and then
 SPLIT_UP_M = 1.6      # a track centred this far off the floor is an arm or a head, not the middle of a body...
 SPLIT_LOWER_M = .4    # ...when another track this much lower is within SPLIT_APART_MM: one person in two tracks
 SPLIT_APART_MM = 1000
@@ -93,6 +106,8 @@ class Track:
         self.last_ms = 0
         self.heights = deque()    # (t_ms, z_mm from the radar) over SPLIT_MS
         self.quiet_ms = None      # when it last had next to no points for QUIET_MS
+        self.beside = None        # the counted track it began beside, while it has not got clear of them
+        self.clear_ms = None      # since when it has been further off than SAME_BODY_MM
 
     def note_points(self, motion, t_ms):
         if motion is not None:
@@ -392,6 +407,9 @@ class People:
             if track is None:
                 track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here), self)
                 track.first_ms = t_ms
+                track.beside = self._began_beside(target, targets)
+            elif track.beside is not None and track.beside not in self.tracks:
+                track.beside = None   # the body it began beside has gone, and its number may go to another
             track.last_ms = t_ms
             track.heights.append((t_ms, target.get("z_mm", 0)))
             while t_ms - track.heights[0][0] > SPLIT_MS:
@@ -401,4 +419,29 @@ class People:
                             or self._heard(track, target, targets, told.get(target["id"])))
             if track.person:
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
-        return self._mirrored(self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms)
+        return self._one_body(self._mirrored(self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms), t_ms)
+
+    def _began_beside(self, target, targets):
+        """The nearest counted track within SAME_BODY_MM of a new one, or None."""
+        near = [(math.dist(spot(target), spot(other)), other["id"]) for other in targets
+                if other["id"] != target["id"] and other["id"] in self.tracks and self.tracks[other["id"]].person]
+        near = [(gap, key) for gap, key in near if gap <= SAME_BODY_MM]
+        return min(near)[1] if near else None
+
+    def _one_body(self, shown, t_ms):
+        """Hides a track that began beside someone still shown and has not got clear of them."""
+        where = {target["id"]: spot(target) for target in shown}
+        kept = []
+        for target in shown:
+            track = self.tracks[target["id"]]
+            other = where.get(track.beside)
+            if other is not None and math.dist(spot(target), other) > SAME_BODY_MM:
+                track.clear_ms = track.clear_ms or t_ms
+                if t_ms - track.clear_ms >= CLEAR_MS:
+                    track.beside = None   # got clear: someone else
+            elif other is not None:
+                track.clear_ms = None
+            if track.beside is not None and other is not None:
+                continue
+            kept.append(target)
+        return kept

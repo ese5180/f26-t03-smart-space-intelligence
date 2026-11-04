@@ -310,7 +310,8 @@ class Hollow(unittest.TestCase):
     def test_a_track_that_gets_points_again_comes_back(self):
         people = People()
         self.run_for(people, GHOST_MS + 2000, (1, 0, 1500, 5), (2, -500, 1000, 0))
-        self.assertEqual(self.run_for(people, 2000, (1, 0, 1500, 5), (2, -500, 1000, 5), start_ms=GHOST_MS + 2000), [1, 2])
+        # the two began 0.7 m apart, so they are one body (OneBody): the track that got its points back is the one shown
+        self.assertEqual(self.run_for(people, 2000, (1, 0, 1500, 5), (2, -500, 1000, 5), start_ms=GHOST_MS + 2000), [2])
 
     def test_sitting_down_where_the_empty_track_was_shows_one_person(self):
         """The seat's old track picks up the new sitter's points, so only having been hollow tells it apart."""
@@ -320,8 +321,9 @@ class Hollow(unittest.TestCase):
             self.run_for(people, PERIOD_MS, (1, -500, 3000 - i * 100, 5), (2, -500, 1000, 0), start_ms=GHOST_MS + 2000 + i * PERIOD_MS)
         self.assertEqual(self.run_for(people, 3000, (1, -450, 1050, 5), (2, -500, 1000, 5), start_ms=GHOST_MS + 4000), [1])
 
-    def test_two_people_close_together_with_points_both_show(self):
-        self.assertEqual(self.run_for(People(), GHOST_MS + 2000, (1, 0, 2000, 5), (2, 300, 2000, 5)), [1, 2])
+    def test_two_tracks_close_together_from_the_start_are_one_person(self):
+        """11/4: one body on the 6.5 cm profile held two tracks with points 0.53 m apart; the room shows one."""
+        self.assertEqual(self.run_for(People(), GHOST_MS + 2000, (1, 0, 2000, 5), (2, 300, 2000, 5)), [1])
 
     def test_a_track_quiet_for_three_seconds_goes_as_well(self):
         """11/3 at 15:35: the track of someone who had walked to their desk stayed 20 s where they had stood."""
@@ -338,7 +340,7 @@ class Hollow(unittest.TestCase):
         people = People()
         for t_ms in range(0, GHOST_MS + 2000, PERIOD_MS):
             seen = [t["id"] for t in people.among([track(1, 0, 1500), track(2, -500, 1000)], t_ms, summed((1, 5)))]
-        self.assertEqual(seen, [1, 2])
+        self.assertEqual(seen, [2])   # kept, though nothing was said of its points; 0.7 m apart from the start they are one body
 
 
 class Twins(unittest.TestCase):
@@ -377,8 +379,8 @@ class Split(unittest.TestCase):
     def test_whichever_of_the_two_it_is(self):
         self.assertEqual(self.run_for(high(1, 0, 1900, 1.9), high(2, -300, 1850, 1.0)), [2])
 
-    def test_it_takes_a_moment(self):
-        self.assertEqual(self.run_for(high(1, 0, 1900, 1.0), high(2, -300, 1850, 1.9), frames=TWIN_FRAMES - 1), [1, 2])
+    def test_only_one_shows_while_it_takes_a_moment(self):
+        self.assertEqual(len(self.run_for(high(1, 0, 1900, 1.0), high(2, -300, 1850, 1.9), frames=TWIN_FRAMES - 1)), 1)
 
     def test_or_from_where_they_walked_after(self):
         """The arm's track stayed put after the hand came down and they walked to their desk 0.9 m from it."""
@@ -392,8 +394,8 @@ class Split(unittest.TestCase):
         seen = [ids(people, high(1, 0, 1900, 1.0), high(2, -300, 1850, 1.9), t_ms=(20 + i) * PERIOD_MS) for i in range(5)]
         self.assertEqual(seen, [[1]] * 5)
 
-    def test_two_people_side_by_side_both_show_whatever_their_heights(self):
-        self.assertEqual(self.run_for(high(1, 0, 1900, 1.25), high(2, -400, 1900, .8)), [1, 2])
+    def test_two_tracks_side_by_side_from_the_start_are_one_person_whatever_their_heights(self):
+        self.assertEqual(self.run_for(high(1, 0, 1900, 1.25), high(2, -400, 1900, .8)), [1])
 
     def test_someone_further_off_is_someone_else(self):
         people = People()
@@ -404,8 +406,8 @@ class Split(unittest.TestCase):
     def test_a_high_track_alone_still_shows(self):
         self.assertEqual(self.run_for(high(1, 0, 1900, 1.9)), [1])
 
-    def test_without_heights_nothing_changes(self):
-        self.assertEqual(self.run_for(track(1, 0, 1900), track(2, -300, 1850)), [1, 2])
+    def test_without_heights_one_body_is_still_one_person(self):
+        self.assertEqual(len(self.run_for(track(1, 0, 1900), track(2, -300, 1850))), 1)
 
 
 class ArmUp(unittest.TestCase):
@@ -486,3 +488,40 @@ class InTheState(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OneBody(unittest.TestCase):
+    """11/4: on the 6.5 cm profile one person at a desk held two tracks 0.37 to 0.77 m apart for minutes, both with points."""
+
+    def test_a_track_that_begins_beside_someone_is_them(self):
+        people = People()
+        ids(people, track(1, 0, 1000), t_ms=0)
+        for i in range(1, 50):
+            seen = ids(people, track(1, 0, 1000), track(2, 300 + (i % 5) * 60, 1300), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [1])
+
+    def test_once_clear_of_them_for_a_while_it_is_someone_else(self):
+        people = People()
+        ids(people, track(1, 0, 1000), t_ms=0)
+        for i in range(1, 10):
+            ids(people, track(1, 0, 1000), track(2, 400, 1300), t_ms=i * PERIOD_MS)
+        for i in range(10, 60):   # walks off to 2 m away and stays
+            seen = ids(people, track(1, 0, 1000), track(2, 400 + min(i - 10, 16) * 100, 1300), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [1, 2])
+
+    def test_wandering_past_the_line_a_moment_is_not_getting_clear(self):
+        people = People()
+        ids(people, track(1, 0, 1000), t_ms=0)
+        for i in range(1, 60):
+            x = 1100 if i % 10 == 0 else 500   # out past 1 m for one frame in ten
+            seen = ids(people, track(1, 0, 1000), track(2, x, 1000), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [1])
+
+    def test_when_the_first_ends_the_second_carries_on(self):
+        people = People()
+        ids(people, track(1, 0, 1000), t_ms=0)
+        for i in range(1, 10):
+            ids(people, track(1, 0, 1000), track(2, 400, 1300), t_ms=i * PERIOD_MS)
+        for i in range(10, 40):
+            seen = ids(people, track(2, 400, 1300), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [2])

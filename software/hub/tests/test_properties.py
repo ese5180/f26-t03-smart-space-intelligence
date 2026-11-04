@@ -413,7 +413,8 @@ class Tracks(unittest.TestCase):
     @unittest.expectedFailure
     @given(st.integers(-1000, 1000), st.integers(-1000, 1000), st.integers(2, 50), st.booleans())
     def test_a_track_that_begins_within_a_metre_of_someone_has_to_walk_too(self, dx, dy, frames, new_id_is_lower):
-        """The docstring of people.py says so, but see test_found.py for why it was left."""
+        """The docstring of people.py says so; see test_found.py. Shown, not counted: hypothesis is not installed here, so
+        this has not been run since the one-body rule of 11/4."""
         assume(1 <= math.hypot(dx, dy) <= RETURN_MM)
         self.beside(dx, dy, frames, new_id_is_lower)
 

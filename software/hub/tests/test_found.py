@@ -255,11 +255,10 @@ class Days(unittest.TestCase):
 
 
 class Rest(unittest.TestCase):
-    @unittest.expectedFailure
     def test_a_track_that_begins_within_a_metre_of_someone_has_to_walk_too(self):
-        """People's own docstring says it must, but last_seen holds people still being tracked too. Left as it is: leaving
-        them out of the check took frames with two or more people from 3.77% to 2.73% of 449,407 recorded frames, and frames
-        with nobody from 2.43% to 3.33%, and calling an occupied room empty is the worse mistake."""
+        """People's own docstring says it must. It counts at first, as last_seen holds people still being tracked too, and
+        leaving them out of that check left rooms empty more often; from 11/4 it is the same body (OneBody in test_people)
+        until it gets more than a metre from them, so it is not shown."""
         people = People()
         people.among([person()], NOON)
         self.assertEqual(len(people.among([person(), person(track=2, x_mm=500)], NOON + 100)), 1)
