@@ -447,12 +447,13 @@ class GatewayState:
         # Steady holds the nearest person against their track sliding off. Someone further away has fewer fast points
         # when they walk, so holding them too, untried, could leave them behind.
         inside = self._in_the_room(self.steady.among(p["targets"], now_ms, p.get("motion"), set(self.hands.up)), now_ms)
+        told = motions   # every track's points, held or not: one held where it was, with none, is nobody (People._hollow)
         if motions:
             self.motion_ms = now_ms
             motions = [motion for motion in motions if not self.steady.holding(motion["track"])]
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self.radar_pose["height"]
-        people = self.people.among(inside, now_ms, motions)
+        people = self.people.among(inside, now_ms, told)
         notes = self.postures.frame(people, self.radar_pose["height"], now_ms, motions, self._in_bed, lambda track: track in self.hands.up,
                                     lambda track: self.bodies.height(track, self.radar_pose["height"]), self._in_seat)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
