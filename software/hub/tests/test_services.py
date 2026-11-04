@@ -92,11 +92,12 @@ class PostureCareTests(unittest.TestCase):
         self.assertNotIn("care.cleared", kinds(notes))
         self.assertIsNotNone(watch.snapshot(7500))
 
-    def test_on_the_floor_with_no_fall_seen_it_waits_longer(self):
+    def test_on_the_floor_with_no_fall_seen_it_is_no_fall(self):
+        """11/4: only a sudden fall raises the alarm; down there with no fall seen is the long wait of any stillness."""
         watch = self.watch()
-        self.assertEqual(self.still(watch, "floor", 3, dropped=False), [])
-        self.assertEqual(kinds(self.still(watch, "floor", 2, start_ms=3000, dropped=False)), ["care.check"])
-        self.assertEqual(kinds(self.still(watch, "floor", 6, start_ms=5000, dropped=False)), ["care.alert"])
+        self.assertEqual(self.still(watch, "floor", 9.5, dropped=False), [])
+        self.assertEqual(kinds(self.still(watch, "floor", 1, start_ms=9500, dropped=False)), ["care.check"])
+        self.assertEqual(kinds(self.still(watch, "floor", 20.5, start_ms=10500, dropped=False)), ["care.alert"])
 
     def test_going_down_seen_late_still_shortens_the_wait(self):
         watch = self.watch()

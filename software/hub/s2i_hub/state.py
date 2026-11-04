@@ -32,7 +32,6 @@ INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 REST_KINDS = ("bed", "seat")
-TOO_LOW_TO_REST_M = .55  # a bed reads about 0.74 m, so this low in a bed area is someone on the floor beside it
 BARELY_MOVING_MS = 30 * 60_000  # someone staying this close to one spot this long
 RESTING_MS = 12 * 3_600_000   # how long someone last seen in a bed or chair is taken to still be there
 ROSE_MS = 5000           # a track that began there has to last this long to say they got up
@@ -412,11 +411,7 @@ class GatewayState:
 
     def _resting(self, track):
         zone = self.zones.holding(track)
-        return zone is not None and zone["kind"] in REST_KINDS and not self.postures.below(track, TOO_LOW_TO_REST_M)
-
-    def _in_bed(self, track):
-        zone = self.zones.holding(track)
-        return zone is not None and zone["kind"] == "bed"
+        return zone is not None and zone["kind"] in REST_KINDS
 
     def _parts(self, people, cloud, radar):
         """Each person's points as head, torso, arms and legs, and what the posture rules read, for the body view."""
@@ -440,13 +435,6 @@ class GatewayState:
         way = self.facing.toward(track) if self.postures.of(track) == "sit" else None
         return way and [round(way[0], 2), round(way[1], 2)]
 
-    def _in_seat(self, track):
-        """In a seat area, or None when none is marked."""
-        if not any(zone["kind"] == "seat" for zone in self.zones.zones):
-            return None
-        zone = self.zones.holding(track)
-        return zone is not None and zone["kind"] == "seat"
-
     def _by_a_door(self, x, y):
         return any(z["kind"] == "door" and contains(z, x, y, DOOR_MARGIN_M) for z in self.zones.zones)
 
@@ -462,8 +450,8 @@ class GatewayState:
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self._rules_m()
         people = self.people.among(inside, now_ms, told)
-        notes = self.postures.frame(people, self._rules_m(), now_ms, motions, self._in_bed, lambda track: track in self.hands.up,
-                                    lambda track: self.bodies.height(track, self._rules_m()), self._in_seat)
+        notes = self.postures.frame(people, self._rules_m(), now_ms, motions, lambda track: track in self.hands.up,
+                                    lambda track: self.bodies.height(track, self._rules_m()))
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}

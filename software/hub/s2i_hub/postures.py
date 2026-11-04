@@ -86,11 +86,10 @@ height scaled, it read a sitter 10% shorter right 95% and 89% of the time, one 8
 sitter reads near it, and 15% either way 48% to 76%. Measuring each person against their own level was tried three ways
 on 11/3, and each did worse on the recordings: sitting still the reading swung as far as sitting differs from standing,
 0.64 to 1.01 m within a minute on the chair, so a change from the last few seconds fired on it, and a level learned from
-what had been read sitting or standing learned the misreadings too. A seat area marked on the room says it instead:
-someone who walks into one and stops is sitting unless well over the line, and with seat areas marked, someone outside
-them sits only 0.1 m under it, as someone shorter standing still reads under it. Replayed with the chair marked, the seat
-trials read right 94% and 91% of the time, 95% and 93% scaled 10% shorter, and 69% and 82% scaled 8% taller; standing
-in the wave trials, sitting at a desk and sitting on a chair with an arm up read as before.
+what had been read sitting or standing learned the misreadings too. A seat area marked on the room said it for a day:
+someone who walked into one and stopped was sitting. On 11/4 areas were taken out of reading postures altogether, so
+standing, sitting and the floor read the same anywhere in the room: someone standing on a mat inside a chair area 1.87 m
+off in a fall rehearsal read sitting 29% of the time.
 
 A seventh trial still stood a sitter up reaching forward, and sat someone standing down as they lowered a hand, as the
 body's still points standing read as low as 0.79 m. So from 1.5 m out a sitter stands up and someone standing sits down
@@ -107,9 +106,8 @@ standing up and 2.9 s sitting down, against 5.
 Calling it the floor when the highest points are low, whatever the track says, would catch a slow slide that leaves the
 track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
 
-Lying on a bed needs a bed area, because height alone cannot tell it from sitting: on mm-ADL a bed read 0.74 m. Inside a
-bed area a reading from the floor line to 0.85 m is lying down. No bed has been measured with our radar, and hotel beds
-are higher than the sofas in that set.
+Height alone cannot tell lying on a bed from sitting: on mm-ADL a bed read 0.74 m. With no areas in it, someone on a bed
+reads as sitting; a bed or sofa area only keeps the care watch quiet there (state.py).
 
 Far off the grid cannot tell the floor from a chair at all. Readings land on lines r/8 apart below the radar, and the
 highest point keeps a sitter off the floor only while it reads above 0.8 m. Mounted at 1.46 m, from 8 x 0.66 = 5.3 m away
@@ -133,7 +131,6 @@ OFF_THE_FLOOR = (STAND, SIT, LIE)
 
 FLOOR_M = .6             # below this a track is on the floor...
 OFF_FLOOR_M = .75        # ...until it is above this
-BED_M, OFF_BED_M = .85, .95   # in a bed area, lying down below this, and until above this
 SEATED_M = 1.1           # below this it is sitting...
 RISEN_M = 1.25           # ...until it is above this
 MIN_WINDOW_MS = 1000     # less than this is a reading or two, and one frame can jump a whole elevation step
@@ -144,8 +141,6 @@ WALKED_M = .8            # going this far within the window is walking
 AFTER_WALK_MS = 15_000
 TOP_MS, TOP_MIN = 5000, 5   # the highest point is averaged over this long, from at least this many frames with points
 FLOOR_TOP_M = .8         # with its highest points above this, a track is not on the floor
-SEAT_FLOOR_M, SEAT_OFF_FLOOR_M, SEAT_FLOOR_TOP_M = .5, .65, .65   # nor in a seat area unless lower than these: on 11/3 a
-# sitter 1.9 m away on a chair read 0.57 m with the highest points at 0.81, and lying on the floor on 10/31 read 0.41 and 0.43
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -207,8 +202,7 @@ MOVE_BASE_MS = 30_000    # sitting, the highest points are the lower quarter of 
 SITTING_SHARE = .25      # standing, and someone may hold one up or wave a while before getting up
 STOOD_KEPT_MS = 60_000   # seen standing up, close by they sit again only when seen sitting down, for this long
 SEATED_WALKED_M = 1.2    # and a sitter walks only going this far within WINDOW_MS: an arm drags the track 0.74 m
-SEATLESS_DOWN_M = .1     # with seat areas marked, someone outside them sits only this far under the line
-SETTLED_MS = 1000        # someone who walked into a seat area is sitting once stopped this long, unless well over it
+SETTLED_MS = 1000        # this soon after a walk someone is still on their feet
 WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
 SWAP_MS = 2000           # sitting and standing swap at most this often. Nobody does it faster, and the windows behind them differ
 CEILING_M = .95          # higher than this above the radar is a reflection
@@ -250,7 +244,6 @@ class Track:
         self.body = None         # median height of the still points round this track, off the floor, or None
         self.body_ms = None      # when it was last known
         self.arm_ms = None       # when an arm was last seen moving up there, or a raised hand drawn
-        self.seat = None         # in a seat area, True or False, or None with none marked
         self.moves = deque()     # (t_ms, x, y, track height over WINDOW_MS, body, highest point or None) over MOVE_LEVEL_MS and MOVE_WITHIN_MS
         self.bursts = []         # (t_ms the second began, x, y where the track was then) of bursts of fast points
         self.overs = deque()     # (t_ms, how far the body is over the line) over LINE_FOR_MS
@@ -296,12 +289,10 @@ class Postures:
         entry = self.tracks.get(track)
         return not (entry and entry.has_motion) or self.t_ms - entry.heard_ms <= HEARD_MS
 
-    def _on_the_floor(self, entry, height, in_bed):
-        seat = bool(entry.seat)
-        if entry.posture == FLOOR and not in_bed:
-            return height < (SEAT_OFF_FLOOR_M if seat else OFF_FLOOR_M)
-        top = SEAT_FLOOR_TOP_M if seat else FLOOR_TOP_M
-        return height < (SEAT_FLOOR_M if seat else FLOOR_M) and not (len(entry.tops) >= frames_at(TOP_MIN, self.rate) and median(t for _, t in entry.tops) > top)
+    def _on_the_floor(self, entry, height):
+        if entry.posture == FLOOR:
+            return height < OFF_FLOOR_M
+        return height < FLOOR_M and not (len(entry.tops) >= frames_at(TOP_MIN, self.rate) and median(t for _, t in entry.tops) > FLOOR_TOP_M)
 
     def _upright(self, entry, height, radar_height_m):
         """What the track looks to be, by its highest points if there are enough, or else by its own height."""
@@ -319,8 +310,8 @@ class Postures:
         return SIT if entry.posture == SIT and fine and not self._head_up(entry, entry.last[0], radar_height_m, TOP_MS) else STAND
 
     def _by_body(self, entry, away):
-        """Sitting or standing by the body's still points, where they can tell (_body_over), or None. Someone who walked
-        into a seat area and stopped is sitting unless well over the line; elsewhere, just after a walk, the line says.
+        """Sitting or standing by the body's still points, where they can tell (_body_over), or None. Just after a walk,
+        the line says.
         From there, sitting 1.5 m out or more, they stand up and sit down when they are seen doing it (_stood_up,
         _sat_down), and the line changes them only when far off it, every reading for 2 s, with the highest points
         agreeing. Nearer in, the line changes them as before."""
@@ -331,9 +322,7 @@ class Postures:
             held = entry.body_ms is not None and entry.last[0] - entry.body_ms <= BODY_HELD_MS
             return entry.posture if held and self._body_reads(away) and entry.posture in UPRIGHT else None
         walked_in = entry.walked_ms is not None and (entry.swapped_ms is None or entry.swapped_ms <= entry.walked_ms)
-        if entry.seat and (entry.posture is None or (entry.posture == STAND and walked_in)):
-            return STAND if over > BODY_UP_M else SIT
-        down = SEATLESS_DOWN_M if entry.seat is False else BODY_DOWN_M
+        down = BODY_DOWN_M
         t_ms = entry.last[0]
         if entry.walked_ms is not None and t_ms - entry.walked_ms < SETTLED_MS:
             return STAND   # on the move
@@ -511,14 +500,12 @@ class Postures:
             return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M and head else SIT
         return SIT if median(tops) < NEAR_LINE_M - NEAR_DOWN_M else STAND
 
-    def _read(self, entry, t_ms, radar_height_m, in_bed):
+    def _read(self, entry, t_ms, radar_height_m):
         if t_ms - entry.recent[0][0] < MIN_WINDOW_MS:
             return entry.posture
         height = median(sample[1] for sample in entry.recent)
-        if self._on_the_floor(entry, height, in_bed):
+        if self._on_the_floor(entry, height):
             return FLOOR
-        if in_bed and height < (OFF_BED_M if entry.posture == LIE else BED_M):
-            return LIE
         away = math.hypot(*entry.last[1:])
         entry.near = away <= NEAR_M or (entry.near and away <= NEAR_M + NEAR_BACK_M)
         if entry.has_motion and entry.posture in UPRIGHT and entry.near:
@@ -589,12 +576,10 @@ class Postures:
         return (posture in UPRIGHT and entry.posture in UPRIGHT and entry.swapped_ms is not None
                 and abs(t_ms - entry.swapped_ms) < SWAP_MS)
 
-    def frame(self, targets, radar_height_m, t_ms, motion=None, in_bed=lambda track: False, hand_up=lambda track: False,
-              body=lambda track: None, in_seat=lambda track: None):
-        """targets are this frame's tracks, motion the radar node's summary of one track or a list with one per track, and
-        in_bed(track id) says if a track is in a bed area, hand_up(track id) if a raised hand is drawn for it, body(track
-        id) the median height of its still points (Bodies), and in_seat(track id) if it is in a seat area, or None with
-        none marked. Returns a note for each track whose posture changed."""
+    def frame(self, targets, radar_height_m, t_ms, motion=None, hand_up=lambda track: False, body=lambda track: None):
+        """targets are this frame's tracks, motion the radar node's summary of one track or a list with one per track,
+        hand_up(track id) says if a raised hand is drawn for it and body(track id) the median height of its still points
+        (Bodies). Areas play no part. Returns a note for each track whose posture changed."""
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []
@@ -607,7 +592,6 @@ class Postures:
             entry.last = (t_ms, x, y)
             entry.body = body(track)
             entry.body_ms = t_ms if entry.body is not None else entry.body_ms
-            entry.seat = in_seat(track)
             z_m = target.get("z_mm", 0) / 1000
             entry.has_height = entry.has_height or z_m != 0
             if not entry.has_height:
@@ -628,7 +612,7 @@ class Postures:
                 entry.walked_ms, entry.stood_ms = t_ms, None
             self._moves(entry, t_ms, x, y, math.hypot(x, y))
             far = math.hypot(x, y) > reach - (BACK_M if entry.posture is None else 0)
-            posture = None if far else self._read(entry, t_ms, radar_height_m, in_bed(track))
+            posture = None if far else self._read(entry, t_ms, radar_height_m)
             if posture != entry.posture and not self._too_soon(entry, posture, t_ms):
                 if entry.posture is not None and posture is not None:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))
