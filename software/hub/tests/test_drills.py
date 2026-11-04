@@ -8,8 +8,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import tracing
-from s2i_hub.drills import (ASKED, PERIOD_MS, POSE_MS, POSES, READY_MS, SCORED_FROM_MS, SEAT_STEPS, SETTLE_MS, STEP_MS, TIME_UP, TRIES, VISIT_MS,
-                            WALK_LIMIT_MS, WAVE_MS, Places, PostureTrial, SeatTrial, Trace, Walk, WaveTrial, walkable)
+from s2i_hub.drills import (ASKED, FALL_READY_MS, FALL_STEPS, PERIOD_MS, POSE_MS, POSES, READY_MS, SCORED_FROM_MS, SEAT_STEPS, SETTLE_MS, STEP_MS,
+                            TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, FallTrial, Places, PostureTrial, SeatTrial, Trace, Walk, WaveTrial,
+                            walkable)
 from s2i_hub.hub import Config, Hub
 
 FRAME_MS = 100
@@ -150,6 +151,80 @@ class SeatTests(unittest.TestCase):
         self.assertEqual(self.run_through(drift=.3).result()["moved_m"], .3)
 
 
+class FallTests(unittest.TestCase):
+    """On a mat: stand, go down at the chime, lie still, get up, scored on what the Hub showed and what its care watch said."""
+
+    @staticmethod
+    def starts():
+        out, t = {}, FALL_READY_MS
+        for name, length in FALL_STEPS:
+            out[name] = t
+            t += length
+        return out, t
+
+    def run_through(self, floor_after_ms=2000, gone=(), asked_ms=20_000, alerted_ms=60_000, stranger=None):
+        """Read on the floor floor_after_ms after the chime to go down until 3 s after the one to get up; gone holds the
+        stretches of lying, from its start, with no track; stranger is a second track somewhere."""
+        drill = FallTrial(0)
+        starts, end = self.starts()
+        for t in range(0, end + FRAME_MS, FRAME_MS):
+            down = starts["down"] + floor_after_ms <= t < starts["up"] + 3000
+            people = [] if any(a <= t - starts["lie"] < b for a, b in gone) else [{**at(0, 2.2), "posture": "floor" if down else "stand"}]
+            if stranger:
+                people.append({**at(*stranger, track=7), "posture": "floor"})
+            drill.frame(people, None, t)
+            if asked_ms is not None and t == starts["down"] + asked_ms:
+                drill.care("care.check", t)
+            if alerted_ms is not None and t == starts["down"] + alerted_ms:
+                drill.care("care.alert", t)
+            if t == starts["up"] + 4000:
+                drill.care("care.cleared", t)
+        return drill
+
+    def test_it_asks_for_each_step_in_turn(self):
+        drill = FallTrial(0)
+        starts, end = self.starts()
+        self.assertEqual(drill.snapshot()["phase"], "ready")
+        for number, (name, _) in enumerate(FALL_STEPS, 1):
+            drill.tick(starts[name] + 500)
+            self.assertEqual((drill.snapshot()["phase"], drill.snapshot()["try"]), (name, number))
+        drill.tick(end)
+        self.assertFalse(drill.running)
+
+    def test_a_fall_read_and_raised_is_timed_from_the_chime(self):
+        result = self.run_through().result()
+        self.assertEqual((result["floor_after_s"], result["asked_after_s"], result["alerted_after_s"]), (2.0, 20.0, 60.0))
+        self.assertEqual((result["floor_share"], result["lie_seen"], result["lost_s"], result["extra_share"]), (1.0, 1.0, 0, 0))
+        self.assertEqual((result["up_after_s"], result["cleared_after_s"], result["stood_right"], result["range_m"]), (3.0, 4.0, 1.0, 2.2))
+
+    def test_a_track_gone_while_they_lie_is_timed(self):
+        result = self.run_through(gone=((10_000, 40_000), (50_000, 55_000))).result()
+        self.assertEqual((result["lost_s"], result["longest_lost_s"]), (35.0, 30.0))
+        self.assertAlmostEqual(result["lie_seen"], 55 / 90, places=2)
+
+    def test_lying_on_until_the_end_is_counted_as_gone_to_the_last(self):
+        lie = dict(FALL_STEPS)["lie"]
+        result = self.run_through(gone=((lie - 10_000, lie + 1),)).result()
+        self.assertEqual(result["longest_lost_s"], 10.0)
+
+    def test_nobody_asked_or_told_says_so(self):
+        result = self.run_through(asked_ms=None, alerted_ms=None).result()
+        self.assertEqual((result["asked_after_s"], result["alerted_after_s"]), (None, None))
+
+    def test_a_question_before_going_down_is_not_theirs(self):
+        drill = FallTrial(0)
+        starts, _ = self.starts()
+        drill.care("care.check", starts["stand"] + 1000)
+        self.assertIsNone(drill.result()["asked_after_s"])
+
+    def test_someone_else_on_the_floor_far_off_is_not_them_but_shows(self):
+        result = self.run_through(stranger=(-2, 4)).result()
+        self.assertEqual(result["floor_share"], 1.0)
+        self.assertEqual(result["extra_share"], 1.0)
+        never = self.run_through(floor_after_ms=10**9, stranger=(-2, 4)).result()
+        self.assertIsNone(never["floor_after_s"])
+
+
 class WalkTests(unittest.TestCase):
     def test_a_track_passing_through_is_not_a_visit(self):
         drill = Walk([BED, DOOR], 0)
@@ -288,6 +363,15 @@ class HubDrills(unittest.IsolatedAsyncioTestCase):
     def test_a_recording_cannot_be_rehearsed(self):
         self.hub.states["replay"] = type(self.hub.states["sim"])("replay", "replay")
         self.assertIn("live", self.hub.start_drill("replay", "walk"))
+
+    def test_a_fall_trial_hears_the_care_watch(self):
+        self.hub.states["sim"].frame_times.append(self.now())
+        self.assertIsNone(self.hub.start_drill("sim", "fall"))
+        self.hub.drill.reached = ("lie", 3)
+        starts, _ = self.hub.drill._starts()
+        self.hub._notes(self.hub.states["sim"], [("care.check", {"track": 1, "abrupt": False, "floor": True, "lost": False, "x": 0, "y": 2})],
+                        starts["down"] + 20_000)
+        self.assertEqual(self.hub.drill.result()["asked_after_s"], 20.0)
 
     def test_only_one_at_a_time(self):
         self.hub.states["sim"].frame_times.append(self.now())

@@ -7,6 +7,9 @@ Postures: the Hub asks someone to stand, sit and lie down, and measures the heig
 Seat: on a chair, the Hub asks for a hand raised, a wave and a reach while sitting, and for standing up and sitting down,
 and scores what it read each time: on 11/3 a sitter raising an arm was read as standing and as walking about, and nobody
 had written down when they had done what.
+Fall: someone stands on a mat, goes down to the floor at the chime, lies still a minute and a half and gets up, and the
+Hub scores the whole alarm: how soon they read on the floor, whether their track held while they lay still, and when it
+asked and when it told staff. On 11/4 someone lying still 2 m off gave the 6.5 cm profile almost no points.
 Trace: someone walks along the walls and the Hub draws the room from it.
 Places: someone goes to the door, the bed, a chair and the bathroom door, and each becomes an area where the radar put them,
 which is where it will put them later, whatever a tape measure says.
@@ -51,6 +54,9 @@ SEAT_STEPS = (            # name, posture asked for, hand up asked for (None: ei
     ("sit_again", SIT, False, False),
 )
 STEP_MS, SCORED_FROM_MS = 8000, 3000   # each step, and how long into it someone has had to do it
+FALL_STEPS = (("stand", 10_000), ("down", 6000), ("lie", 90_000), ("up", 15_000))   # lying outlasts the 60 s to an alert
+FALL_READY_MS = 8000     # to get onto the mat
+FALL_NEAR_M = 1.5        # a track this close to where they stood is them
 
 
 def walkable(zones, outline):
@@ -446,3 +452,139 @@ class PostureTrial:
         kind, number = self.reached
         return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": kind, "pose": POSES[number],
                 "try": number + 1, "tries": len(POSES), "heights": {pose: self.result()["poses"][pose]["top_m"] for pose in POSES}}
+
+
+class FallTrial:
+    """On a mat: stand still, go down to the floor at the chime, lie still, get up. Times count from the chime that asked.
+    The person is the track nearest the radar within FALL_NEAR_M of where they stood, whatever its number, because the
+    tracker may drop someone lying still and start them again."""
+    kind = "fall"
+
+    def __init__(self, t_ms):
+        self.started_ms = t_ms
+        self.reached = ("ready", 0)
+        self.stood = []           # where they stood, frame by frame, in the stand step
+        self.counts = {name: {"frames": 0, "posture": 0, "seen": 0} for name, _ in FALL_STEPS}
+        self.floor_ms = self.up_ms = None
+        self.asked_ms = self.alerted_ms = self.cleared_ms = None
+        self.lost_ms = self.longest_lost_ms = 0
+        self.gap_from = None
+        self.frames = self.extra = 0
+        self.now_ms = t_ms
+        self.stopped = None
+        self.running = True
+
+    def _starts(self):
+        start, starts = self.started_ms + FALL_READY_MS, {}
+        for name, length in FALL_STEPS:
+            starts[name] = start
+            start += length
+        return starts, start
+
+    def phase(self, t_ms):
+        starts, _ = self._starts()
+        if t_ms < starts["stand"]:
+            return "ready", 0
+        for number, (name, length) in enumerate(FALL_STEPS):
+            if t_ms < starts[name] + length:
+                return name, number + 1
+        return FALL_STEPS[-1][0], len(FALL_STEPS) + 1
+
+    def tick(self, t_ms):
+        self.now_ms = t_ms
+        self.reached = self.phase(t_ms)
+        if self.reached[1] > len(FALL_STEPS):
+            self.reached = FALL_STEPS[-1][0], len(FALL_STEPS)
+            if self.running:
+                self._gap_ends(self._starts()[0]["up"])
+            self.running = False
+
+    def _spot(self):
+        return (median(x for x, _ in self.stood), median(y for _, y in self.stood)) if self.stood else None
+
+    def _gap_ends(self, t_ms):
+        if self.gap_from is not None:
+            gap = max(0, t_ms - self.gap_from)
+            self.lost_ms += gap
+            self.longest_lost_ms = max(self.longest_lost_ms, gap)
+            self.gap_from = None
+
+    def frame(self, targets, motion, t_ms):
+        self.tick(t_ms)
+        name, _ = self.reached
+        if not self.running or name == "ready":
+            return
+        self.frames += 1
+        self.extra += len(targets) >= 2
+        starts, _ = self._starts()
+        spot = None if name == "stand" else self._spot()
+        near = [t for t in targets if spot is None or math.dist((t.get("x_mm", 0) / 1000, t.get("y_mm", 0) / 1000), spot) <= FALL_NEAR_M]
+        person = min(near, key=lambda t: math.hypot(t.get("x_mm", 0), t.get("y_mm", 0))) if near else None
+        tally = self.counts[name]
+        tally["frames"] += 1
+        if name == "lie" and person is None:
+            self.gap_from = t_ms if self.gap_from is None else self.gap_from
+        else:
+            self._gap_ends(t_ms)
+        if person is None:
+            return
+        tally["seen"] += 1
+        posture = person.get("posture")
+        if name == "stand":
+            self.stood.append((person.get("x_mm", 0) / 1000, person.get("y_mm", 0) / 1000))
+            tally["posture"] += posture == "stand"
+        elif name in ("down", "lie"):
+            if posture == "floor" and self.floor_ms is None:
+                self.floor_ms = t_ms - starts["down"]
+            tally["posture"] += posture == "floor"
+        else:
+            if posture == "stand" and self.up_ms is None:
+                self.up_ms = t_ms - starts["up"]
+            tally["posture"] += posture == "stand"
+
+    def care(self, kind, t_ms):
+        """What the care watch said, as the timeline got it."""
+        if not self.running:
+            return
+        starts, _ = self._starts()
+        if kind == "care.check" and self.asked_ms is None and t_ms >= starts["down"]:
+            self.asked_ms = t_ms - starts["down"]
+        elif kind == "care.alert" and self.alerted_ms is None and t_ms >= starts["down"]:
+            self.alerted_ms = t_ms - starts["down"]
+        elif kind == "care.cleared" and self.cleared_ms is None and t_ms >= starts["up"]:
+            self.cleared_ms = t_ms - starts["up"]
+
+    def wave(self, t_ms):
+        pass
+
+    def stop(self, t_ms, reason):
+        self.tick(t_ms)
+        self._gap_ends(t_ms)
+        self.stopped = reason
+        self.running = False
+
+    def result(self):
+        seconds = lambda ms: None if ms is None else round(ms / 1000, 1)
+        share = lambda name: round(self.counts[name]["posture"] / self.counts[name]["seen"], 2) if self.counts[name]["seen"] else None
+        lie = self.counts["lie"]
+        spot = self._spot()
+        return {"spot": spot and [round(spot[0], 2), round(spot[1], 2)], "range_m": spot and round(math.hypot(*spot), 2),
+                "stood_right": share("stand"), "floor_after_s": seconds(self.floor_ms), "floor_share": share("lie"),
+                "lie_seen": round(lie["seen"] / lie["frames"], 2) if lie["frames"] else None,
+                "lost_s": seconds(self.lost_ms), "longest_lost_s": seconds(self.longest_lost_ms),
+                "asked_after_s": seconds(self.asked_ms), "alerted_after_s": seconds(self.alerted_ms),
+                "up_after_s": seconds(self.up_ms), "cleared_after_s": seconds(self.cleared_ms),
+                "extra_share": round(self.extra / self.frames, 2) if self.frames else None,
+                "steps": [[name, length] for name, length in FALL_STEPS], "ready_ms": FALL_READY_MS, "stopped": self.stopped}
+
+    def snapshot(self):
+        name, number = self.reached
+        starts, _ = self._starts()
+        left = None
+        if self.running and name != "ready":
+            left = max(0, round((starts[name] + dict(FALL_STEPS)[name] - self.now_ms) / 1000))
+        result = self.result()
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": name, "try": number, "tries": len(FALL_STEPS),
+                "left_s": left, "on_floor": self.floor_ms is not None, "asked": self.asked_ms is not None, "alerted": self.alerted_ms is not None,
+                **{key: result[key] for key in ("floor_after_s", "floor_share", "lie_seen", "lost_s", "longest_lost_s", "asked_after_s",
+                                                "alerted_after_s", "up_after_s", "cleared_after_s", "extra_share", "range_m", "stood_right")}}
