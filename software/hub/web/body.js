@@ -30,16 +30,62 @@ function connect() {
     if (m.type === 'frame' && choose(m.gateway)) frame = m;
     if (m.type === 'points' && m.parts && choose(m.gateway)) {
       const now = performance.now();
+      handsUp = new Set((m.hands || []).map((h) => String(h.track)));
       for (const [track, person] of Object.entries(m.parts)) pool.push({t: now, track, person});
     }
     if (m.type === 'state' && m.room && m.room.radar && m.room.radar.height) radarHeight = m.room.radar.height;
+    if (m.type === 'coach') coach(m);
   };
 }
 
-function nearest() {
+// The person shown: the one picked, or else the one with the most points lately. The nearest track is not always the
+// person: on 11/3, alone 2 m away, the Hub showed three, the nearest a reflection 0.2 m from the radar with no points.
+let picked = null;
+function chosen() {
   const targets = frame ? frame.targets || [] : [];
   if (!targets.length) return null;
-  return targets.reduce((a, b) => (Math.hypot(a.x_mm, a.y_mm) <= Math.hypot(b.x_mm, b.y_mm) ? a : b));
+  const counts = new Map();
+  for (const row of pool) counts.set(row.track, (counts.get(row.track) || 0) + row.person.points.length);
+  const list = $('people');
+  list.replaceChildren(...targets.map((t) => {
+    const button = document.createElement('button');
+    const r = Math.hypot(t.x_mm, t.y_mm) / 1000;
+    button.type = 'button';
+    button.textContent = `#${t.id} · ${r.toFixed(1)} m · ${counts.get(String(t.id)) || 0} pts`;
+    button.setAttribute('aria-pressed', String(picked === String(t.id)));
+    button.onclick = () => { picked = picked === String(t.id) ? null : String(t.id); };
+    return button;
+  }));
+  const pin = targets.find((t) => String(t.id) === picked);
+  if (pin) return pin;
+  picked = null;
+  return targets.reduce((a, b) => ((counts.get(String(a.id)) || 0) >= (counts.get(String(b.id)) || 0) ? a : b));
+}
+let cameraNow = {};
+let handsUp = new Set();   // tracks with a raised hand drawn, from the Hub's last cloud
+
+// the camera against the radar, row by row: same, or not, or nothing to tell by
+function versus(id, camera, radar, same) {
+  $(`v-cam-${id}`).textContent = camera ?? '–';
+  $(`v-radar-${id}`).textContent = radar ?? '–';
+  const mark = $(`v-${id}`);
+  mark.textContent = same == null ? '' : same ? '✓ same' : '✗ differ';
+  mark.className = same == null ? '' : same ? 'ok' : 'bad';
+}
+const NAME = {sit: 'sitting', stand: 'standing', lie: 'lying', floor: 'on the floor'};
+function compare(target, person) {
+  const cam = cameraNow.seen ? cameraNow : {};
+  const camPosture = cam.posture ? NAME[cam.posture] : (cameraNow.seen ? 'not sure' : 'no one');
+  const radarPosture = target ? (NAME[target.posture] || 'not known') : 'no one';
+  versus('posture', camPosture, radarPosture, cam.posture && target ? cam.posture === target.posture : null);
+  const camHand = cam.hand_up ? (cam.hand_up.some(Boolean) ? 'yes' : 'no') : null;
+  const radarHand = target ? (handsUp.has(String(target.id)) ? 'yes' : 'no') : null;
+  versus('hand', camHand, radarHand, camHand && radarHand ? camHand === radarHand : null);
+  const h = cam.heights || {};
+  const metres = (v) => (v == null ? null : `${v.toFixed(2)} m`);
+  const near = (a, b) => (a == null || b == null ? null : Math.abs(a - b) <= 0.15);
+  versus('head', metres(h.head), metres(person && person.top_m), near(h.head, person && person.top_m));
+  versus('hip', metres(h.hip), metres(person && person.hip_m), near(h.hip, person && person.hip_m));
 }
 
 function setup(canvas) {
@@ -98,12 +144,13 @@ function dots(view, rows, at) {
 function draw() {
   const now = performance.now();
   while (pool.length && now - pool[0].t > KEEP_MS) pool.shift();
-  const target = nearest();
+  const target = chosen();
   const track = target ? String(target.id) : null;
   const mine = pool.filter((row) => row.track === track);
   const person = mine.length ? mine[mine.length - 1].person : null;
   const targets = frame ? frame.targets || [] : [];
   $('r-people').textContent = String(targets.length);
+  compare(target, person);
   if (!target || !person) {
     $('where').textContent = '–'; $('posture').textContent = target ? 'no points yet' : 'no one';
     setup($('side')); setup($('front'));
@@ -129,6 +176,7 @@ function draw() {
   if (person.top_m) dashed(s, sa.X(r - 0.6), sa.Y(person.top_m), sa.X(r + 0.6), sa.Y(person.top_m), colour('--head'), 'head');
   dashed(s, sa.X(r - 0.6), sa.Y(person.hip_m), sa.X(r + 0.6), sa.Y(person.hip_m), colour('--leg'), 'hip');
   dashed(s, sa.X(r), sa.Y(0), sa.X(r), sa.Y(H_MAX), colour('--line'));
+  truth(s, (y) => [sa.X(r - 0.75), sa.Y(y), sa.X(r + 0.75)]);
   dots(s, rows, (p) => [sa.X(r - p[0]), sa.Y(p[2])]);
 
   // as the radar sees it: across the beam, height up
@@ -137,8 +185,25 @@ function draw() {
   dashed(f, fa.X(person.middle_m), fa.Y(0), fa.X(person.middle_m), fa.Y(H_MAX), colour('--torso'), 'middle');
   if (person.top_m) dashed(f, fa.X(-1.1), fa.Y(person.top_m), fa.X(1.1), fa.Y(person.top_m), colour('--head'));
   dashed(f, fa.X(-1.1), fa.Y(person.hip_m), fa.X(1.1), fa.Y(person.hip_m), colour('--leg'));
+  truth(f, (y) => [fa.X(-1.1), fa.Y(y), fa.X(1.1)]);
   dots(f, rows, (p) => [fa.X(p[1]), fa.Y(p[2])]);
   requestAnimationFrame(draw);
+}
+
+// what the camera measures of the body, off the floor from the person's own feet: where the parts really are
+function truth(view, at) {
+  const heights = cameraNow.heights;
+  if (!heights) return;
+  const {g} = view;
+  g.save();
+  g.setLineDash([2, 4]); g.lineWidth = 1.5; g.strokeStyle = colour('--walnut'); g.fillStyle = colour('--walnut');
+  for (const [name, y] of Object.entries(heights)) {
+    if (y == null || y > H_MAX) continue;
+    const [x0, yy, x1] = at(y);
+    g.beginPath(); g.moveTo(x0, yy); g.lineTo(x1, yy); g.stroke();
+    g.fillText(`camera ${name}`, x0 + 4, yy - 4);
+  }
+  g.restore();
 }
 
 document.querySelectorAll('[data-what]').forEach((button) => button.addEventListener('click', async () => {
@@ -161,10 +226,35 @@ function camera() {
   img.onerror = () => { $('camera').hidden = true; setTimeout(camera, 5000); };
   img.src = `${CAMERA}/stream?${Date.now()}`;
   fetch(`${CAMERA}/now`).then((r) => r.json()).then(function says(now) {
-    $('camera-says').textContent = now.posture ? `camera: ${now.posture}${now.hand_up ? ', hand up' : ''}` : '';
+    cameraNow = now;
+    const hand = (now.hand_up || []).some(Boolean) ? ', hand up' : '';
+    $('camera-says').textContent = now.seen ? `camera: ${now.posture || 'not sure'}${hand}` : 'camera: no one';
     setTimeout(() => fetch(`${CAMERA}/now`).then((r) => r.json()).then(says).catch(() => {}), 500);
   }).catch(() => {});
 }
+
+// what to do next, sent while tuning the rules with someone in the room (POST /api/coach), with a countdown
+let coachTimer = null;
+let coachShown = null;   // t_ms of the instruction on show
+function coach(m) {
+  if (m.t_ms === coachShown) return;
+  coachShown = m.t_ms;
+  clearInterval(coachTimer);
+  const box = $('coach');
+  box.hidden = !m.text;
+  box.classList.remove('done');
+  $('coach-text').textContent = m.text || '';
+  const end = (m.t_ms || Date.now()) + (m.seconds || 0) * 1000;   // the same PC's clock
+  const tick = () => {
+    const left = Math.ceil((end - Date.now()) / 1000);
+    $('coach-count').textContent = m.seconds ? String(Math.max(0, left)) : '';
+    if (m.seconds && left <= 0) { box.classList.add('done'); clearInterval(coachTimer); }
+  };
+  tick();
+  if (m.seconds) coachTimer = setInterval(tick, 250);
+}
+// pushed on the socket, and asked for every second as well: a message missed while reconnecting is not lost
+setInterval(() => fetch('/api/coach').then((r) => r.json()).then((m) => { if (m.t_ms) coach(m); }).catch(() => {}), 1000);
 
 connect();
 camera();

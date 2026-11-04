@@ -372,6 +372,9 @@ class Hub:
         self._publish({"type": "state", **self.snapshot()})
         return None
 
+    def publish(self, message):
+        self._publish(message)
+
     def flag(self, gateway_id, what, note=""):
         """Someone watching the body view says it is wrong just now. What was shown then is kept with it, so the rules
         can be checked against the recording at that moment."""

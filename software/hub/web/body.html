@@ -31,6 +31,21 @@ canvas { width: 100%; height: auto; display: block; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 15px; }
 .legend span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; background: var(--c); }
 .legend .moving::before { background: transparent; border: 2px solid var(--walnut-soft); width: 7px; height: 7px; }
+.coach { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 24px; background: var(--clay); color: #fff;
+         border-radius: 0 0 18px 18px; padding: 20px 28px; margin: -16px -16px 0; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+.coach p { margin: 0; font-size: clamp(30px, 4.6vw, 64px); font-weight: 700; line-height: 1.2; flex: 1; }
+.coach b { font: 400 clamp(56px, 9vw, 120px)/1 var(--display); min-width: 2ch; text-align: right; }
+.coach.done { background: var(--sage); }
+.coach[hidden] { display: none; }
+.versus { display: grid; grid-template-columns: auto 1fr 1fr auto; gap: 6px 18px; align-items: baseline; background: var(--oat);
+          border-radius: 14px; padding: 12px 18px; font-size: 20px; }
+.versus .h { font-size: 14px; color: var(--walnut-soft); font-weight: 700; }
+.versus b { font-size: 22px; }
+.versus .ok { color: var(--sage); font-weight: 700; }
+.versus .bad { color: var(--clay); font-weight: 700; }
+.people { display: flex; flex-wrap: wrap; gap: 6px; }
+.people button { min-height: 32px; padding: 4px 12px; font-size: 14px; font-weight: 400; }
+.people button[aria-pressed="true"] { background: var(--walnut); color: var(--cream); border-color: var(--walnut); }
 .reads { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .reads div { background: var(--oat); border-radius: 10px; padding: 8px 12px; }
 .reads b { display: block; font-size: 20px; }
@@ -52,12 +67,21 @@ button:focus-visible { outline: 3px solid var(--mustard); outline-offset: 2px; }
 </head>
 <body>
 <main>
+  <section class="coach" id="coach" hidden aria-live="assertive"><p id="coach-text"></p><b id="coach-count"></b></section>
   <header>
     <h1>Body view</h1>
     <div class="where" id="where">–</div>
     <div class="posture" id="posture">no one</div>
     <div class="status" id="status">connecting…</div>
   </header>
+  <section class="versus" aria-label="What the camera sees against what the radar reads">
+    <span class="h"></span><span class="h">camera sees</span><span class="h">radar reads</span><span class="h"></span>
+    <span>Posture</span><b id="v-cam-posture">–</b><b id="v-radar-posture">–</b><span id="v-posture"></span>
+    <span>Hand up</span><b id="v-cam-hand">–</b><b id="v-radar-hand">–</b><span id="v-hand"></span>
+    <span>Head</span><b id="v-cam-head">–</b><b id="v-radar-head">–</b><span id="v-head"></span>
+    <span>Hip</span><b id="v-cam-hip">–</b><b id="v-radar-hip">–</b><span id="v-hip"></span>
+  </section>
+  <div class="people" id="people" aria-label="Tracks: the busiest is shown, or the one picked"></div>
   <div class="legend" aria-label="Colours">
     <span style="--c: var(--head)">head</span><span style="--c: var(--torso)">torso</span>
     <span style="--c: var(--arm)">arm</span><span style="--c: var(--leg)">leg</span><span class="moving">ring: moving</span>

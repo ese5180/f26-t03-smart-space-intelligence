@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 import re
+import time
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -139,6 +140,11 @@ class Practice(BaseModel):
 
 class CareAck(BaseModel):
     gateway: str
+
+
+class CoachRequest(BaseModel):
+    text: str = Field("", max_length=300)
+    seconds: int = Field(0, ge=0, le=600)
 
 
 class FlagRequest(BaseModel):
@@ -503,6 +509,17 @@ def create_app(hub):
             raise HTTPException(404, "No such gateway")
         hub.acknowledge_care(request.gateway)
         return {"accepted": True}
+
+    @app.post("/api/coach", status_code=202)
+    async def coach(request: CoachRequest):
+        """What to do next, for the body view to show, with a countdown: for tuning the rules with someone in the room."""
+        hub.coach = {"text": request.text, "seconds": request.seconds, "t_ms": int(time.time() * 1000)}
+        hub.publish({"type": "coach", **hub.coach})
+        return hub.coach
+
+    @app.get("/api/coach")
+    async def coach_now():
+        return getattr(hub, "coach", None) or {}
 
     @app.post("/api/flags", status_code=202)
     async def flag(request: FlagRequest):
