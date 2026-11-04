@@ -414,7 +414,8 @@ class GatewayState:
 
     def _parts(self, people, cloud, radar):
         """Each person's points as head, torso, arms and legs, and what the posture rules read, for the body view."""
-        out = body_parts(people, cloud, radar, self.radar_pose["height"], self.postures.of)
+        out = body_parts(people, cloud, radar, self.radar_pose["height"], self.postures.of, self.settings["person"]["height_m"],
+                         self._facing)
         for track, person in out.items():
             entry = self.postures.tracks.get(int(track)) if track.lstrip("-").isdigit() else None
             if entry is not None:

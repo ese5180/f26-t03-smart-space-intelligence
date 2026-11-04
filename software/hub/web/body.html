@@ -27,10 +27,11 @@ h1 { font: 400 26px/1.1 var(--display); margin: 0; }
 figure { margin: 0; background: #fffaf0; border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 4px; }
 figcaption { font-size: 14px; color: var(--walnut-soft); padding: 0 4px 4px; display: flex; justify-content: space-between; }
 canvas { width: 100%; height: auto; display: block; }
-.camera img { width: 100%; display: block; border-radius: 8px; background: #2b211a; min-height: 120px; }
+.camera img { width: 100%; max-height: 70vh; object-fit: contain; display: block; border-radius: 8px; background: #2b211a; min-height: 120px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 15px; }
 .legend span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; background: var(--c); }
 .legend .moving::before { background: transparent; border: 2px solid var(--walnut-soft); width: 7px; height: 7px; }
+.legend .figure::before { background: transparent; border: 2px solid var(--walnut); border-radius: 3px; width: 7px; height: 11px; opacity: .6; }
 .coach { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 24px; background: var(--clay); color: #fff;
          border-radius: 0 0 18px 18px; padding: 20px 28px; margin: -16px -16px 0; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
 .coach p { margin: 0; font-size: clamp(30px, 4.6vw, 64px); font-weight: 700; line-height: 1.2; flex: 1; }
@@ -41,6 +42,7 @@ canvas { width: 100%; height: auto; display: block; }
           border-radius: 14px; padding: 12px 18px; font-size: 20px; }
 .versus .h { font-size: 14px; color: var(--walnut-soft); font-weight: 700; }
 .versus b { font-size: 22px; }
+.versus .note { grid-column: 1 / -1; font-size: 14px; color: var(--walnut-soft); }
 .versus .ok { color: var(--sage); font-weight: 700; }
 .versus .bad { color: var(--clay); font-weight: 700; }
 .people { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -78,13 +80,16 @@ button:focus-visible { outline: 3px solid var(--mustard); outline-offset: 2px; }
     <span class="h"></span><span class="h">camera sees</span><span class="h">radar reads</span><span class="h"></span>
     <span>Posture</span><b id="v-cam-posture">–</b><b id="v-radar-posture">–</b><span id="v-posture"></span>
     <span>Hand up</span><b id="v-cam-hand">–</b><b id="v-radar-hand">–</b><span id="v-hand"></span>
-    <span>Head</span><b id="v-cam-head">–</b><b id="v-radar-head">–</b><span id="v-head"></span>
+    <span>Head top</span><b id="v-cam-head">–</b><b id="v-radar-head">–</b><span id="v-head"></span>
     <span>Hip</span><b id="v-cam-hip">–</b><b id="v-radar-hip">–</b><span id="v-hip"></span>
+    <span>Raised hand</span><b id="v-cam-reach">–</b><b id="v-radar-reach">–</b><span id="v-reach"></span>
+    <span class="note">Head top and hip on the radar side are the figure: <span id="stature">your height</span> in the posture the radar reads. The raised hand is measured on both sides.</span>
   </section>
   <div class="people" id="people" aria-label="Tracks: the busiest is shown, or the one picked"></div>
   <div class="legend" aria-label="Colours">
     <span style="--c: var(--head)">head</span><span style="--c: var(--torso)">torso</span>
     <span style="--c: var(--arm)">arm</span><span style="--c: var(--leg)">leg</span><span class="moving">ring: moving</span>
+    <span class="figure">outline: you, as the radar reads you</span>
   </div>
   <section class="views">
     <figure><figcaption><span>From the side</span><span>radar on the left</span></figcaption><canvas id="side" width="640" height="480"></canvas></figure>
@@ -95,7 +100,7 @@ button:focus-visible { outline: 3px solid var(--mustard); outline-offset: 2px; }
     <div><b id="r-body">–</b><span>body's still points, median</span></div>
     <div><b id="r-track">–</b><span>track centre</span></div>
     <div><b id="r-top">–</b><span>highest points</span></div>
-    <div><b id="r-head">–</b><span>head top, from the points</span></div>
+    <div><b id="r-head">–</b><span>top of the still points down the middle</span></div>
     <div><b id="r-count">–</b><span>points: head · torso · arm · leg</span></div>
     <div><b id="r-people">–</b><span>people shown</span></div>
   </section>

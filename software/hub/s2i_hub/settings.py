@@ -18,6 +18,7 @@ DEFAULTS = {
     "privacy": {"paused": False, "record": True, "keep_days": 0},
     "demo_timer": False,
     "guest": {"do_not_disturb": False, "make_up_room": False, "in_service": False, "rented": True},
+    "person": {"height_m": 1.7},   # how tall whoever lives here is, for drawing them at their height
 }
 
 

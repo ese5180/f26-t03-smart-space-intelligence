@@ -252,6 +252,10 @@ class GuestSettings(BaseModel):
     rented: bool
 
 
+class PersonSettings(BaseModel):
+    height_m: float = Field(ge=1.0, le=2.3)
+
+
 class AllSettings(BaseModel):
     room_name: str = Field(min_length=1, max_length=40)
     night_path: NightPathSettings
@@ -262,6 +266,7 @@ class AllSettings(BaseModel):
     homeassistant: HomeAssistantSettings
     privacy: PrivacySettings
     guest: GuestSettings
+    person: PersonSettings
     demo_timer: bool
 
 

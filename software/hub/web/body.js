@@ -84,9 +84,15 @@ function compare(target, person) {
   const h = cam.heights || {};
   const metres = (v) => (v == null ? null : `${v.toFixed(2)} m`);
   const near = (a, b) => (a == null || b == null ? null : Math.abs(a - b) <= 0.15);
-  versus('head', metres(h.head), metres(person && person.top_m), near(h.head, person && person.top_m));
-  versus('hip', metres(h.hip), metres(person && person.hip_m), near(h.hip, person && person.hip_m));
+  const fig = person && person.figure;
+  versus('head', metres(h.head), metres(fig && fig.top), near(h.head, fig && fig.top));
+  versus('hip', metres(h.hip), metres(fig && fig.hip), near(h.hip, fig && fig.hip));
+  // a hand up, measured on both sides: the camera's wrist, the radar's highest arm point lately over the shoulders
+  const camReach = cam.hand_up && cam.hand_up.some(Boolean) ? h.hand : null;
+  versus('reach', metres(camReach) ?? (cameraNow.seen ? 'down' : null), metres(reach), near(camReach, reach));
+  if (person && person.stature_m) $('stature').textContent = `${person.stature_m.toFixed(2)} m`;
 }
+let reach = null;   // the radar's highest arm point over the figure's shoulders, in the points drawn
 
 function setup(canvas) {
   const scale = window.devicePixelRatio || 1;
@@ -167,15 +173,19 @@ function draw() {
   const c = person.counts || {};
   $('r-count').textContent = `${c.head ?? 0} · ${c.torso ?? 0} · ${c.arm ?? 0} · ${c.leg ?? 0}`;
   const rows = mine.map((row) => ({age: now - row.t, points: row.person.points}));
+  const fig = person.figure;
+  const shoulders = fig ? fig.shoulder : 1.4;
+  const arms = rows.flatMap((row) => row.points).filter((p) => p[3] === 2 && p[2] > shoulders).map((p) => p[2]);
+  reach = arms.length ? Math.max(...arms) : null;
+  const toward = person.facing ? person.facing[0] : 1;   // sitting, how much of the way they face is toward the radar
 
   // from the side: distance from the radar across, height up; the radar is off to the left
   const r = person.range_m;
   const s = setup($('side'));
   const sa = axes(s, Math.max(0, r - 1.3), r + 0.9, (x) => `${x.toFixed(1)} m`);
   dashed(s, sa.X(Math.max(0, r - 1.3)), sa.Y(radarHeight), sa.X(r + 0.9), sa.Y(radarHeight), colour('--muted'), 'radar height');
-  if (person.top_m) dashed(s, sa.X(r - 0.6), sa.Y(person.top_m), sa.X(r + 0.6), sa.Y(person.top_m), colour('--head'), 'head');
-  dashed(s, sa.X(r - 0.6), sa.Y(person.hip_m), sa.X(r + 0.6), sa.Y(person.hip_m), colour('--leg'), 'hip');
   dashed(s, sa.X(r), sa.Y(0), sa.X(r), sa.Y(H_MAX), colour('--line'));
+  if (fig) outline(s, sideFigure(fig, r, toward), sa);
   truth(s, (y) => [sa.X(r - 0.75), sa.Y(y), sa.X(r + 0.75)]);
   dots(s, rows, (p) => [sa.X(r - p[0]), sa.Y(p[2])]);
 
@@ -183,11 +193,40 @@ function draw() {
   const f = setup($('front'));
   const fa = axes(f, -1.1, 1.1, (x) => `${x > 0 ? '+' : ''}${x.toFixed(1)}`);
   dashed(f, fa.X(person.middle_m), fa.Y(0), fa.X(person.middle_m), fa.Y(H_MAX), colour('--torso'), 'middle');
-  if (person.top_m) dashed(f, fa.X(-1.1), fa.Y(person.top_m), fa.X(1.1), fa.Y(person.top_m), colour('--head'));
-  dashed(f, fa.X(-1.1), fa.Y(person.hip_m), fa.X(1.1), fa.Y(person.hip_m), colour('--leg'));
+  if (fig) outline(f, frontFigure(fig, person.middle_m), fa);
   truth(f, (y) => [fa.X(-1.1), fa.Y(y), fa.X(1.1)]);
   dots(f, rows, (p) => [fa.X(p[1]), fa.Y(p[2])]);
   requestAnimationFrame(draw);
+}
+
+// The person at their height in the posture the radar reads (parts.py figure): bones as [x0, y0, x1, y1] in metres,
+// x along the view's own axis, and the head as a circle. From the side x is the distance from the radar; sitting, the
+// knees reach toward where they face.
+const HEAD_R = 0.11;
+function sideFigure(fig, r, toward) {
+  const knee = r - fig.knee_ahead * Math.max(-1, Math.min(1, toward));
+  return {head: [r, fig.top - HEAD_R], bones: [[r, fig.top - 2 * HEAD_R, r, fig.shoulder], [r, fig.shoulder, r, fig.hip],
+    [r, fig.hip, knee, fig.knee], [knee, fig.knee, knee, 0], [r, fig.shoulder, r - 0.05, fig.hip - 0.05]]};
+}
+function frontFigure(fig, middle) {
+  const sh = 0.2, hip = 0.11, hand = fig.hip - 0.05;
+  return {head: [middle, fig.top - HEAD_R], bones: [[middle, fig.top - 2 * HEAD_R, middle, fig.shoulder],
+    [middle - sh, fig.shoulder, middle + sh, fig.shoulder], [middle - sh, fig.shoulder, middle - hip, fig.hip],
+    [middle + sh, fig.shoulder, middle + hip, fig.hip], [middle - hip, fig.hip, middle + hip, fig.hip],
+    [middle - sh, fig.shoulder, middle - sh - 0.04, hand], [middle + sh, fig.shoulder, middle + sh + 0.04, hand],
+    [middle - hip, fig.hip, middle - hip, fig.knee], [middle + hip, fig.hip, middle + hip, fig.knee],
+    [middle - hip, fig.knee, middle - hip, 0], [middle + hip, fig.knee, middle + hip, 0]]};
+}
+function outline(view, shape, axes) {
+  const {g} = view;
+  const {X, Y} = axes;
+  const px = Math.abs(Y(0) - Y(HEAD_R));
+  g.save();
+  g.globalAlpha = 0.35; g.strokeStyle = colour('--walnut'); g.lineCap = 'round'; g.lineWidth = Math.max(6, px * 0.9);
+  for (const [x0, y0, x1, y1] of shape.bones) { g.beginPath(); g.moveTo(X(x0), Y(y0)); g.lineTo(X(x1), Y(y1)); g.stroke(); }
+  g.lineWidth = 2.5;
+  g.beginPath(); g.arc(X(shape.head[0]), Y(shape.head[1]), px, 0, Math.PI * 2); g.stroke();
+  g.restore();
 }
 
 // what the camera measures of the body, off the floor from the person's own feet: where the parts really are

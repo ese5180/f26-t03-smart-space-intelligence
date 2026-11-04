@@ -46,6 +46,26 @@ class Parts(unittest.TestCase):
         person = self.standing([point(1.5, 2.0, 1.2)])
         self.assertEqual(len(person["points"]), 10)
 
+    def test_the_figure_is_their_height_standing_and_lower_sitting(self):
+        target = {"id": 1, "x_mm": 0, "y_mm": 2000}
+        body = [point(0, 2.0, h) for h in (.6, .9, 1.2)]
+        standing = parts([target], body, (0, 0), RADAR_M, lambda track: "stand", 1.85)["1"]["figure"]
+        self.assertEqual(standing["top"], 1.85)
+        self.assertTrue(0 < standing["knee"] < standing["hip"] < standing["shoulder"] < standing["top"])
+        self.assertEqual(standing["knee_ahead"], 0)
+        sitting = parts([target], body, (0, 0), RADAR_M, lambda track: "sit", 1.85)["1"]["figure"]
+        self.assertTrue(1.3 < sitting["top"] < 1.5)
+        self.assertGreater(sitting["knee_ahead"], .3)
+        self.assertIsNone(parts([target], body, (0, 0), RADAR_M, lambda track: "lie", 1.85)["1"]["figure"])
+        self.assertIsNone(parts([target], body, (0, 0), RADAR_M, lambda track: "stand")["1"]["figure"])
+
+    def test_facing_the_radar_is_toward_it(self):
+        target = {"id": 1, "x_mm": 0, "y_mm": 2000}
+        person = parts([target], [point(0, 2.0, 1.0)], (0, 0), RADAR_M, lambda track: "sit", 1.85, lambda track: [0, -1])["1"]
+        self.assertEqual(person["facing"], [1, 0])
+        person = parts([target], [point(0, 2.0, 1.0)], (0, 0), RADAR_M, lambda track: "sit", 1.85, lambda track: [1, 0])["1"]
+        self.assertEqual(person["facing"], [0, 1])
+
 
 if __name__ == "__main__":
     unittest.main()
