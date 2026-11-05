@@ -10,6 +10,8 @@ had written down when they had done what.
 Fall: someone stands on a mat, goes down to the floor at the chime, lies still a minute and a half and gets up, and the
 Hub scores the whole alarm: how soon they read on the floor, whether their track held while they lay still, and when it
 asked and when it told staff. On 11/4 someone lying still 2 m off gave the 6.5 cm profile almost no points.
+Full: all of that in turn beside a chair and a mat, with a hand up standing and sitting, struggling on the floor and a
+wave for help from it, so one run scores postures, raised hands and the alarm together.
 Trace: someone walks along the walls and the Hub draws the room from it.
 Places: someone goes to the door, the bed, a chair and the bathroom door, and each becomes an area where the radar put them,
 which is where it will put them later, whatever a tape measure says.
@@ -57,6 +59,22 @@ STEP_MS, SCORED_FROM_MS = 8000, 3000   # each step, and how long into it someone
 FALL_STEPS = (("stand", 10_000), ("down", 6000), ("lie", 90_000), ("up", 15_000))   # lying outlasts the 60 s to an alert
 FALL_READY_MS = 8000     # to get onto the mat
 FALL_NEAR_M = 1.5        # a track this close to where they stood is them
+FULL_STEPS = (           # name, posture asked for, hand up asked for (None: either), how long
+    ("stand", STAND, False, 8000),
+    ("stand_hand", STAND, True, 8000),
+    ("stand_lower", STAND, False, 6000),
+    ("sit", SIT, False, 10_000),
+    ("sit_hand", SIT, True, 8000),
+    ("sit_lower", SIT, False, 6000),
+    ("stand_up", STAND, False, 8000),
+    ("fall", "floor", None, 6000),
+    ("lie", "floor", False, 35_000),
+    ("struggle", "floor", None, 15_000),
+    ("floor_wave", "floor", None, 12_000),   # down 68 s in all, past the 60 s to an alert after a fall
+    ("get_up", STAND, False, 12_000),
+)
+FULL_DOWN, FULL_UP = 7, 11   # the steps that go down to the floor and get up from it
+FULL_READY_MS, FULL_SCORED_FROM_MS = 8000, 3000
 
 
 def walkable(zones, outline):
@@ -588,3 +606,124 @@ class FallTrial:
                 "left_s": left, "on_floor": self.floor_ms is not None, "asked": self.asked_ms is not None, "alerted": self.alerted_ms is not None,
                 **{key: result[key] for key in ("floor_after_s", "floor_share", "lie_seen", "lost_s", "longest_lost_s", "asked_after_s",
                                                 "alerted_after_s", "up_after_s", "cleared_after_s", "extra_share", "range_m", "stood_right")}}
+
+
+class FullTrial:
+    """Everything in one go beside a chair and a mat: standing, a hand up standing, sitting, a hand up sitting, standing
+    up, going down to the floor, lying still, struggling down there, waving for help from the floor and getting up. Each
+    step is scored from FULL_SCORED_FROM_MS in, on the person nearest the radar: the posture read and, where one was asked
+    for, the raised hand drawn or not. The care watch is scored from the chime to go down: when it asked and when it told
+    staff, whether anything on the floor ended the concern, which it must not, whether the wave from the floor was passed
+    on, and how soon getting up ended it. Waves heard where none was made are counted."""
+    kind = "full"
+
+    def __init__(self, t_ms):
+        self.started_ms = t_ms
+        self.tallies = [{"frames": 0, "posture": 0, "hand_frames": 0, "hand": 0, "extra": 0, "waves": 0} for _ in FULL_STEPS]
+        self.reached = ("ready", 0)
+        self.asked_ms = self.alerted_ms = self.up_cleared_ms = None
+        self.cleared_down = []    # steps on the floor in which the concern ended
+        self.passed_on = 0        # waves from the floor passed on as a call for help
+        self.stopped = None
+        self.running = True
+
+    def _starts(self):
+        start, starts = self.started_ms + FULL_READY_MS, []
+        for _, _, _, length in FULL_STEPS:
+            starts.append(start)
+            start += length
+        return starts, start
+
+    def _step(self, t_ms):
+        """The number of the step this time falls in, or None before the first and after the last."""
+        starts, end = self._starts()
+        if t_ms < starts[0] or t_ms >= end:
+            return None
+        return max(number for number, start in enumerate(starts) if start <= t_ms)
+
+    def phase(self, t_ms):
+        number = self._step(t_ms)
+        if number is None:
+            return ("ready", 0) if t_ms < self._starts()[0][0] else (FULL_STEPS[-1][0], len(FULL_STEPS) + 1)
+        return FULL_STEPS[number][0], number + 1
+
+    def tick(self, t_ms):
+        self.reached = self.phase(t_ms)
+        if self.reached[1] > len(FULL_STEPS):
+            self.reached = FULL_STEPS[-1][0], len(FULL_STEPS)
+            self.running = False
+
+    def frame(self, targets, motion, t_ms, hands=()):
+        self.tick(t_ms)
+        number = self._step(t_ms) if self.running else None
+        if number is None or t_ms - self._starts()[0][number] < FULL_SCORED_FROM_MS:
+            return
+        tally = self.tallies[number]
+        tally["frames"] += 1
+        tally["extra"] += len(targets) >= 2
+        if not targets:
+            return
+        person = min(targets, key=lambda target: math.hypot(target.get("x_mm", 0), target.get("y_mm", 0)))
+        _, posture, hand, _ = FULL_STEPS[number]
+        tally["posture"] += person.get("posture") == posture
+        if hand is not None:
+            tally["hand_frames"] += 1
+            tally["hand"] += any(h["track"] == person["id"] for h in hands) == hand
+
+    def care(self, kind, t_ms):
+        if not self.running:
+            return
+        starts, _ = self._starts()
+        down, up = starts[FULL_DOWN], starts[FULL_UP]
+        number = self._step(t_ms)
+        if kind == "care.check" and self.asked_ms is None and t_ms >= down:
+            self.asked_ms = t_ms - down
+        elif kind == "care.alert" and self.alerted_ms is None and t_ms >= down:
+            self.alerted_ms = t_ms - down
+        elif kind == "care.waved" and number is not None and FULL_STEPS[number][0] == "floor_wave":
+            self.passed_on += 1
+        elif kind == "care.cleared" and number is not None:
+            if down <= t_ms < up and t_ms - down >= FULL_SCORED_FROM_MS:
+                self.cleared_down.append(FULL_STEPS[number][0])
+            elif t_ms >= up and self.up_cleared_ms is None:
+                self.up_cleared_ms = t_ms - up
+
+    def wave(self, t_ms):
+        number = self._step(t_ms)
+        if number is not None and FULL_STEPS[number][0] != "floor_wave":
+            self.tallies[number]["waves"] += 1
+
+    def stop(self, t_ms, reason):
+        self.tick(t_ms)
+        self.stopped = reason
+        self.running = False
+
+    def _share(self, right, of, names=None):
+        counted = [(t[right], t[of]) for (name, *_), t in zip(FULL_STEPS, self.tallies) if t[of] and (names is None or name in names)]
+        return round(sum(r for r, _ in counted) / sum(n for _, n in counted), 2) if counted else None
+
+    def result(self):
+        seconds = lambda ms: None if ms is None else round(ms / 1000, 1)
+        starts, _ = self._starts()
+        steps = [{"step": name, "at_ms": start, "posture": posture, "hand": hand,
+                  "posture_right": round(t["posture"] / t["frames"], 2) if t["frames"] else None,
+                  "hand_right": round(t["hand"] / t["hand_frames"], 2) if t["hand_frames"] else None,
+                  "extra": round(t["extra"] / t["frames"], 2) if t["frames"] else None, "waves": t["waves"]}
+                 for (name, posture, hand, _), t, start in zip(FULL_STEPS, self.tallies, starts)]
+        floor = [name for name, posture, *_ in FULL_STEPS if posture == "floor"]
+        return {"steps": [step for step, t in zip(steps, self.tallies) if t["frames"]],
+                "posture_right": self._share("posture", "frames"), "floor_right": self._share("posture", "frames", floor),
+                "hand_right": self._share("hand", "hand_frames"), "extra_share": self._share("extra", "frames"),
+                "asked_after_s": seconds(self.asked_ms), "alerted_after_s": seconds(self.alerted_ms),
+                "cleared_down": self.cleared_down, "passed_on": self.passed_on, "up_cleared_after_s": seconds(self.up_cleared_ms),
+                "waves": sum(t["waves"] for t in self.tallies), "scored_from_ms": FULL_SCORED_FROM_MS, "stopped": self.stopped}
+
+    def snapshot(self):
+        name, number = self.reached
+        result = self.result()
+        starts, _ = self._starts()
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": name, "try": number, "tries": len(FULL_STEPS),
+                "asked": self.asked_ms is not None, "alerted": self.alerted_ms is not None,
+                "wrong": [step["step"] for step in result["steps"] if step["posture_right"] is not None and step["posture_right"] < .5],
+                **{key: result[key] for key in ("posture_right", "floor_right", "hand_right", "extra_share", "asked_after_s", "alerted_after_s",
+                                                "cleared_down", "passed_on", "up_cleared_after_s", "waves")}}

@@ -39,7 +39,7 @@ class WifiChoice(BaseModel):
 
 class DrillRequest(BaseModel):
     gateway: str
-    kind: Literal["walk", "wave", "posture", "seat", "fall", "trace", "places"]
+    kind: Literal["walk", "wave", "posture", "seat", "fall", "full", "trace", "places"]
 
 
 class ReplayRequest(BaseModel):

@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import tracing
-from s2i_hub.drills import (ASKED, FALL_READY_MS, FALL_STEPS, PERIOD_MS, POSE_MS, POSES, READY_MS, SCORED_FROM_MS, SEAT_STEPS, SETTLE_MS, STEP_MS,
+from s2i_hub.drills import (ASKED, FALL_READY_MS, FALL_STEPS, FULL_DOWN, FULL_READY_MS, FULL_SCORED_FROM_MS, FULL_STEPS, FULL_UP, FullTrial, PERIOD_MS, POSE_MS, POSES, READY_MS, SCORED_FROM_MS, SEAT_STEPS, SETTLE_MS, STEP_MS,
                             TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, FallTrial, Places, PostureTrial, SeatTrial, Trace, Walk, WaveTrial,
                             walkable)
 from s2i_hub.hub import Config, Hub
@@ -223,6 +223,76 @@ class FallTests(unittest.TestCase):
         self.assertEqual(result["extra_share"], 1.0)
         never = self.run_through(floor_after_ms=10**9, stranger=(-2, 4)).result()
         self.assertIsNone(never["floor_after_s"])
+
+
+class FullTests(unittest.TestCase):
+    """Everything in turn: standing, hands up, sitting, the floor, struggling, a wave for help, getting up."""
+
+    @staticmethod
+    def starts():
+        out, t = [], FULL_READY_MS
+        for *_, length in FULL_STEPS:
+            out.append(t)
+            t += length
+        return out, t
+
+    def run_through(self, read=lambda name, posture, hand: (posture, bool(hand)), care=(), waves=()):
+        """Every step done as asked and read as read() says; care is (kind, ms after the step began, step name)."""
+        drill = FullTrial(0)
+        starts, end = self.starts()
+        for number, (name, posture, hand, length) in enumerate(FULL_STEPS):
+            for t in range(starts[number], starts[number] + length, FRAME_MS):
+                shown, up = read(name, posture, hand)
+                drill.frame([{**at(0, 2.2), "posture": shown}], None, t, [{"track": 1}] if up else [])
+        for kind, after_ms, step in care:
+            drill.care(kind, starts[[s[0] for s in FULL_STEPS].index(step)] + after_ms)
+        for after_ms, step in waves:
+            drill.wave(starts[[s[0] for s in FULL_STEPS].index(step)] + after_ms)
+        drill.tick(end)
+        return drill
+
+    def test_the_steps_come_in_turn_and_it_ends(self):
+        drill = FullTrial(0)
+        starts, end = self.starts()
+        self.assertEqual(drill.snapshot()["phase"], "ready")
+        for number, (name, *_) in enumerate(FULL_STEPS):
+            drill.tick(starts[number] + 100)
+            self.assertEqual((drill.snapshot()["phase"], drill.snapshot()["try"]), (name, number + 1))
+        drill.tick(end)
+        self.assertFalse(drill.running)
+        self.assertEqual((FULL_STEPS[FULL_DOWN][0], FULL_STEPS[FULL_UP][0]), ("fall", "get_up"))
+
+    def test_all_read_right_with_the_alarm_on_time_scores_full_marks(self):
+        care = (("care.check", 23_000, "lie"), ("care.alert", 5000, "floor_wave"), ("care.waved", 6000, "floor_wave"),
+                ("care.cleared", 4000, "get_up"))
+        drill = self.run_through(care=care)
+        result = drill.result()
+        self.assertEqual((result["posture_right"], result["floor_right"], result["hand_right"], result["extra_share"]), (1, 1, 1, 0))
+        self.assertEqual((result["asked_after_s"], result["alerted_after_s"], result["passed_on"], result["up_cleared_after_s"]), (29.0, 61.0, 1, 4.0))
+        self.assertEqual((result["cleared_down"], result["waves"]), ([], 0))
+
+    def test_struggling_read_as_getting_up_and_ending_the_concern_shows(self):
+        read = lambda name, posture, hand: ("sit" if name == "struggle" else posture, bool(hand))
+        drill = self.run_through(read, care=(("care.check", 20_000, "lie"), ("care.cleared", 5000, "struggle")))
+        result = drill.result()
+        self.assertEqual(result["cleared_down"], ["struggle"])
+        self.assertEqual(drill.snapshot()["wrong"], ["struggle"])
+        self.assertLess(result["floor_right"], 1)
+
+    def test_a_head_read_as_a_raised_hand_costs_the_hand_score(self):
+        read = lambda name, posture, hand: (posture, True if name == "stand" else bool(hand))
+        step = next(s for s in self.run_through(read).result()["steps"] if s["step"] == "stand")
+        self.assertEqual(step["hand_right"], 0)
+
+    def test_a_wave_heard_outside_the_wave_for_help_counts_against_it(self):
+        drill = self.run_through(waves=((4000, "sit_hand"), (4000, "floor_wave")))
+        self.assertEqual(drill.result()["waves"], 1)
+
+    def test_the_moments_after_each_chime_are_not_scored(self):
+        drill = FullTrial(0)
+        starts, _ = self.starts()
+        drill.frame([{**at(0, 2.2), "posture": "sit"}], None, starts[0] + FULL_SCORED_FROM_MS - 100)
+        self.assertIsNone(drill.result()["posture_right"])
 
 
 class WalkTests(unittest.TestCase):

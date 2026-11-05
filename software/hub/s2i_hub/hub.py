@@ -149,7 +149,7 @@ class Hub:
                 self._send_wave(state)
             if kind == "gesture.wave" and self.drill and self.drill.running and state.id == self.drill_gateway:
                 self.drill.wave(now)
-            if kind.startswith("care.") and self.drill and self.drill.kind == "fall" and state.id == self.drill_gateway:
+            if kind.startswith("care.") and self.drill and self.drill.kind in ("fall", "full") and state.id == self.drill_gateway:
                 self.drill.care(kind, now)
 
     def _send_alert(self, state, detail):
@@ -361,7 +361,7 @@ class Hub:
         if kind == "walk" and not zones:
             return "Every area is past the walls. Move one in Room" if left_out else "Add an area first"
         self.drill = {"walk": lambda: drills.Walk(zones, now, left_out), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now),
-                      "seat": lambda: drills.SeatTrial(now), "fall": lambda: drills.FallTrial(now),
+                      "seat": lambda: drills.SeatTrial(now), "fall": lambda: drills.FallTrial(now), "full": lambda: drills.FullTrial(now),
                       "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now)}[kind]()
         self.drill_gateway = gateway_id
         state.tracing = kind == "trace"
@@ -403,7 +403,7 @@ class Hub:
         if not drill or not drill.running:
             return
         before = drill.snapshot()
-        if drill.kind == "seat":   # it scores the raised hand drawn too
+        if drill.kind in ("seat", "full"):   # these score the raised hand drawn too
             drill.frame(state.frame["targets"], packet.get("motion"), now, (state.cloud or {}).get("hands", ()))
         else:
             drill.frame(state.frame["targets"], packet.get("motion"), now)
