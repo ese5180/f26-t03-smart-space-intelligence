@@ -262,17 +262,30 @@ document.querySelectorAll('[data-what]').forEach((button) => button.addEventList
 }));
 
 // the camera, when its development service runs (radar-camera-lab truth_cam.py)
+// It is restarted now and then: the picture ends without an error and a failed reading ended the readings for good, so
+// both are taken up again once it answers.
 function camera() {
   const img = $('camera-img');
+  let down = false;       // the last reading failed
+  let asked = 0;          // when the picture was last asked for
+  const stream = () => { asked = Date.now(); img.src = `${CAMERA}/stream?${asked}`; };
   img.onload = () => { $('camera').hidden = false; };
-  img.onerror = () => { $('camera').hidden = true; setTimeout(camera, 5000); };
-  img.src = `${CAMERA}/stream?${Date.now()}`;
-  fetch(`${CAMERA}/now`).then((r) => r.json()).then(function says(now) {
-    cameraNow = now;
-    const hand = (now.hand_up || []).some(Boolean) ? ', hand up' : '';
-    $('camera-says').textContent = now.seen ? `camera: ${now.posture || 'not sure'}${hand}` : 'camera: no one';
-    setTimeout(() => fetch(`${CAMERA}/now`).then((r) => r.json()).then(says).catch(() => {}), 500);
-  }).catch(() => {});
+  img.onerror = () => { $('camera').hidden = true; };
+  stream();
+  (function poll() {
+    fetch(`${CAMERA}/now`).then((r) => r.json()).then((now) => {
+      if (down || ($('camera').hidden && Date.now() - asked > 3000)) stream();
+      down = false;
+      cameraNow = now;
+      const hand = (now.hand_up || []).some(Boolean) ? ', hand up' : '';
+      const wave = now.wave ? ', waving' : '';
+      $('camera-says').textContent = now.seen ? `camera: ${now.posture || 'not sure'}${hand}${wave}` : 'camera: no one';
+    }).catch(() => {
+      down = true;
+      cameraNow = {};
+      $('camera').hidden = true;
+    }).finally(() => setTimeout(poll, 500));
+  })();
 }
 
 // what to do next, sent while tuning the rules with someone in the room (POST /api/coach), with a countdown
