@@ -18,7 +18,8 @@ export const DISPLAY = {
   handAheadM: 0.05,   // a raised hand this much nearer the radar than the body, or further, says which way someone faces
   seatSlackM: 0.8,    // someone sitting or lying stays put until their filtered place is this far off: in seven seat trials
                       // on 11/3 an arm raised, waved or reached dragged a sitter's track up to 0.60 m (90th percentile of a
-                      // step), and the figure jumped. Standing up shows by the posture, not by the track leaving the seat
+                      // step), and the figure jumped. Standing up shows by the posture, not by the track leaving the seat.
+                      // On the floor too: struggling there drags the track every way, and the figure spun as if walking
 };
 
 // One-Euro filter (Casiez, Roussel, Vogel, CHI 2012) on a 2-D point: the cutoff grows with speed.
@@ -61,7 +62,7 @@ class TrackView {
     let [fx, fy] = this.filt.filter(k.x, k.y, t);
     const a = 0.35;  // the TI velocity is already filtered; a light extra smoothing keeps heading calm
     let vx = this.vx + a * (k.vx - this.vx), vy = this.vy + a * (k.vy - this.vy);
-    if (k.seated) {  // a seated figure does not wander or walk with its track
+    if (k.seated || k.down) {  // a seated figure, or one on the floor, does not wander or walk with its track
       if (this.seat === null || Math.hypot(fx - this.seat[0], fy - this.seat[1]) > this.o.seatSlackM) this.seat = [fx, fy];
       [fx, fy] = this.seat;
       vx = vy = 0;
@@ -77,7 +78,8 @@ class TrackView {
     // scene heading convention (scene.js): yaw = atan2(vx, -vy); a new figure faces the radar until it walks
     if (this.firstT === null) this.targetYaw = Math.atan2(this.o.radar[0] - k.x, k.y - this.o.radar[1]);
     if (this.walking) this.targetYaw = wrap(Math.atan2(this.vx, -this.vy) + (this.backward ? Math.PI : 0));
-    // sitting, the Hub can tell which way they face from where their knees are (postures.py, Facing)
+    // sitting, the Hub can tell which way they face from where their knees are (postures.py, Facing). On the floor the
+    // figure keeps the way it lay down
     if (k.seated && Array.isArray(k.facing)) this.targetYaw = Math.atan2(k.facing[0], -k.facing[1]);
     this.hits += 1;
     if (this.firstT === null) this.firstT = t;
@@ -162,7 +164,8 @@ export class DisplayTracks {
     return this.tracks.get(id)?.faceHand(nearer);
   }
 
-  // one radar frame: targets [{id, x, y, vx, vy, seated, facing}] measured at t (s), facing a unit vector in the room
+  // one radar frame: targets [{id, x, y, vx, vy, seated, down, facing}] measured at t (s), down for someone on the
+  // floor, facing a unit vector in the room
   // or null; states: Map id -> any comparable value
   update(t, targets, states = new Map()) {
     for (const k of targets) {

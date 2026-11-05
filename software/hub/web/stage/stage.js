@@ -475,7 +475,7 @@ export class RoomStage {
     }
     this.display.update(this.arrived / 1000, frame.targets.map((t) => ({id: t.id, x: t.x_mm / 1000, y: t.y_mm / 1000,
       vx: (t.vx_mm_s ?? 0) / 1000, vy: (t.vy_mm_s ?? 0) / 1000, seated: t.posture === 'sit' || t.posture === 'lie',
-      facing: t.facing ?? null})),
+      down: t.posture === 'floor', facing: t.facing ?? null})),
       new Map(frame.targets.map((t) => [t.id, Boolean(t.hollow)])));
   }
 
