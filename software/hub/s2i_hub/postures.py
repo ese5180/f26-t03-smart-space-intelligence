@@ -333,7 +333,7 @@ class Postures:
         # just then. Standing up moves points up there as well, so this only keeps someone standing
         armed = entry.arm_ms is not None and t_ms - entry.arm_ms <= BODY_ARM_MS
         top = median(t for _, t in entry.tops) if entry.tops else 0
-        if walked_in and t_ms - entry.walked_ms < AFTER_WALK_MS and entry.posture in (STAND, None):
+        if walked_in and t_ms - entry.walked_ms < AFTER_WALK_MS:
             # just walked here: by the line, as nothing else tells yet
             return SIT if over < -down and not armed and top < LINE_TOP_M else STAND
         lately = [o for seen_ms, o in entry.overs if t_ms - seen_ms <= LINE_FOR_MS]
@@ -593,10 +593,16 @@ class Postures:
         return (posture in UPRIGHT and entry.posture in UPRIGHT and entry.swapped_ms is not None
                 and abs(t_ms - entry.swapped_ms) < SWAP_MS)
 
-    def frame(self, targets, radar_height_m, t_ms, motion=None, hand_up=lambda track: False, body=lambda track: None):
+    def frame(self, targets, radar_height_m, t_ms, motion=None, hand_up=lambda track: False, body=lambda track: None,
+              walked=lambda track: None):
         """targets are this frame's tracks, motion the radar node's summary of one track or a list with one per track,
-        hand_up(track id) says if a raised hand is drawn for it and body(track id) the median height of its still points
-        (Bodies). Areas play no part. Returns a note for each track whose posture changed."""
+        hand_up(track id) says if a raised hand is drawn for it, body(track id) the median height of its still points
+        (Bodies) and walked(track id) when the track walked off upright from where it began (People), or None. Areas play
+        no part. Returns a note for each track whose posture changed.
+
+        On 11/4 someone got up from a desk and walked 1.3 m to a mat in a track begun at the desk, which took on the
+        sitting posture there and walked too little in its first 3 s for a sitter's 1.2 m: read sitting 20 s, standing.
+        So a walk People has seen counts here too, and after a walk the line says, whatever the posture was."""
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []
@@ -627,6 +633,9 @@ class Postures:
                     and self._body_reads(math.hypot(x, y)))
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= (SEATED_WALKED_M if seated else WALKED_M) and not just:
                 entry.walked_ms, entry.stood_ms = t_ms, None
+            went = walked(track)
+            if went is not None and t_ms - went < AFTER_WALK_MS and (entry.walked_ms is None or went > entry.walked_ms):
+                entry.walked_ms, entry.stood_ms = went, None
             self._moves(entry, t_ms, x, y, math.hypot(x, y))
             far = math.hypot(x, y) > reach - (BACK_M if entry.posture is None else 0)
             posture = None if far else self._read(entry, t_ms, radar_height_m)

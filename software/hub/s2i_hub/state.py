@@ -456,7 +456,7 @@ class GatewayState:
         self.people.radar_m = self._rules_m()
         people = self.people.among(inside, now_ms, told)
         notes = self.postures.frame(people, self._rules_m(), now_ms, motions, lambda track: track in self.hands.up,
-                                    lambda track: self.bodies.height(track, self._rules_m()))
+                                    lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}

@@ -552,3 +552,23 @@ class OneBody(unittest.TestCase):
         for i in range(20, 80):   # down on the floor, the two ends of the body 1.3 m apart
             seen = ids(people, high(1, 0, 2000, .3), high(2, 1300, 2000, .3), t_ms=i * PERIOD_MS)
         self.assertEqual(seen, [1])
+
+    def test_getting_up_and_walking_off_leaves_the_old_track_behind(self):
+        """11/4: up from a desk and 1.3 m to a mat in a track begun beside the old one, which stayed put, without points,
+        for over 90 s and was shown sitting at the desk."""
+        people = People()
+        for i in range(10):
+            people.among([high(1, 0, 1000, 1.0)], i * PERIOD_MS, summed((1, 5)))
+        for i in range(10, 120):   # the new track walks off upright; the old one stays where it was, with no points
+            y = min(2300, 1100 + (i - 10) * 60)
+            seen = [t["id"] for t in people.among([high(1, 0, 1000, 1.0), high(2, 0, y, 1.2)], i * PERIOD_MS, summed((1, 0), (2, 5)))]
+        self.assertEqual(seen, [2])
+
+    def test_someone_standing_still_with_points_is_not_left_behind(self):
+        people = People()
+        for i in range(10):
+            people.among([high(1, 0, 1000, 1.2)], i * PERIOD_MS, summed((1, 5)))
+        for i in range(10, 120):
+            y = min(2300, 1100 + (i - 10) * 60)
+            seen = [t["id"] for t in people.among([high(1, 0, 1000, 1.2), high(2, 0, y, 1.2)], i * PERIOD_MS, summed((1, 5), (2, 5)))]
+        self.assertEqual(seen, [1, 2])

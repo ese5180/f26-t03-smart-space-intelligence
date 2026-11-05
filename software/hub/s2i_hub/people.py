@@ -58,6 +58,15 @@ has to walk upright to count, its middle UPRIGHT_M or more off the floor, as any
 was tried first, and could not tell one body from two: the middles of the upper-body points round the two tracks of one
 person were over 0.35 m apart in 18% to 71% of frames, at five to ten points a frame.
 
+It can be the other way round. In a rehearsal later on 11/4 someone got up from a desk and walked 1.3 m to a mat; the
+tracker started a track beside them for that, and kept the one at the desk, unmoving, for over 90 s. Taken for part of
+the person, the track that walked was hidden and the empty desk shown, sitting; once points from the person fell within
+reach of it, as two. So when a track that began beside someone walks off upright MOVED_MM, to more than SAME_BODY_MM from
+theirs, while theirs stays within LEFT_STILL_MM of where it was and is quiet (QUIET_POINTS in QUIET_MS), the walker is them
+and the one left behind is nobody until it moves itself, or the walker's track ends. A person standing still among others
+has points of their own, breathing, and is never left behind: without that, frames showing all three in the class
+recording fell to 10.8%, and with the walker's end not handing back, a desk recording showed nobody 88% of the time.
+
 In a group the tracker drops people standing still and starts them again beside someone else, so a new track nearer to
 where someone lost was than to anyone shown is them found again, once, and a track hidden as part of someone is nobody
 to find again later.
@@ -95,6 +104,7 @@ SAME_BODY_MM = 1000   # a track that began this close to someone counted is them
 CLEAR_MS = 3000       # ...for this long: the two tracks of one body wander past it now and then
 LYING_MM, LYING_M = 1600, .6           # someone lying down is this long: with either track this low, SAME_BODY_MM grows to it
 UPRIGHT_M = .8        # a doubtful track counts once it has walked with its middle this high, as people walk in upright
+LEFT_STILL_MM = 300   # a track that has stayed this close to where it was while one beside it walked off was left behind
 SPLIT_UP_M = 1.6      # a track centred this far off the floor is an arm or a head, not the middle of a body...
 SPLIT_LOWER_M = .4    # ...when another track this much lower is within SPLIT_APART_MM: one person in two tracks
 SPLIT_APART_MM = 1000
@@ -125,6 +135,11 @@ class Track:
         self.heights = deque()    # (t_ms, z_mm from the radar) over SPLIT_MS
         self.quiet_ms = None      # when it last had next to no points for QUIET_MS
         self.beside = None        # the counted track it began beside, while it has not got clear of them
+        self.beside_at = None     # where that track was when this one began
+        self.now = (x_mm, y_mm)   # where it is in the latest frame
+        self.left = None          # where it was left behind by its person walking off, or None
+        self.left_by = None       # the track that walked off from it
+        self.walked_ms = None     # when it first got MOVED_MM from where it began, upright
         self.clear_ms = None      # since when it has been further off than SAME_BODY_MM
 
     def note_points(self, motion, t_ms):
@@ -426,16 +441,22 @@ class People:
                 track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here), self)
                 track.first_ms = t_ms
                 track.beside = self._began_beside(target, targets)
+                track.beside_at = self.tracks[track.beside].now if track.beside is not None else None
             elif track.beside is not None and track.beside not in self.tracks:
                 track.beside = None   # the body it began beside has gone, and its number may go to another
             track.last_ms = t_ms
+            track.now = (x_mm, y_mm)
+            if track.walked_ms is None and math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM and self._upright_track(track):
+                track.walked_ms = t_ms
+            if track.left is not None and math.hypot(x_mm - track.left[0], y_mm - track.left[1]) >= MOVED_MM:
+                track.left = None   # it moved itself, so something is there after all
             track.heights.append((t_ms, target.get("z_mm", 0)))
             while t_ms - track.heights[0][0] > SPLIT_MS:
                 track.heights.popleft()
             track.note_points(told.get(target["id"]), t_ms)
             track.person = (track.person or (math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM and self._upright(target["id"]))
                             or self._heard(track, target, targets, told.get(target["id"])))
-            if track.person and track.beside is None:   # part of someone else is nobody to find again
+            if track.person and track.beside is None and track.left is None:   # part of someone, or left behind, is nobody to find
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
         return self._one_body(self._mirrored(self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms), t_ms)
 
@@ -445,7 +466,8 @@ class People:
         that is beside someone else."""
         here = {other["id"] for other in targets}
         near = [(math.dist(spot(target), spot(other)), other["id"]) for other in targets
-                if other["id"] != target["id"] and other["id"] in self.tracks and self.tracks[other["id"]].person]
+                if other["id"] != target["id"] and other["id"] in self.tracks and self.tracks[other["id"]].person
+                and self.tracks[other["id"]].left is None]
         near = [(gap, key) for gap, key in near if gap <= SAME_BODY_MM]
         if not near:
             return None
@@ -456,9 +478,17 @@ class People:
             return None
         return key
 
+    def walked(self, key):
+        """When this track first walked MOVED_MM upright from where it began, or None."""
+        track = self.tracks.get(key)
+        return track and track.walked_ms
+
     def _upright(self, key):
         """Is this track's middle as high as someone walking? Without heights it is taken to be."""
-        heights = self.tracks[key].heights
+        return self._upright_track(self.tracks[key])
+
+    def _upright_track(self, track):
+        heights = track.heights
         return not heights or median(z for _, z in heights) + self.radar_m * 1000 >= UPRIGHT_M * 1000
 
     def _lying(self, key):
@@ -467,7 +497,18 @@ class People:
         return bool(heights) and median(z for _, z in heights) + self.radar_m * 1000 < LYING_M * 1000
 
     def _one_body(self, shown, t_ms):
-        """Hides a track that began beside someone still shown and has not got clear of them."""
+        """Hides a track that began beside someone still shown and has not got clear of them, and one left behind."""
+        for key, track in self.tracks.items():
+            other = self.tracks.get(track.beside)
+            if (other is not None and track.beside_at is not None and math.dist(track.now, (track.x_mm, track.y_mm)) >= MOVED_MM
+                    and math.dist(track.now, other.now) > SAME_BODY_MM and math.dist(other.now, track.beside_at) <= LEFT_STILL_MM
+                    and other.quiet_ms is not None and t_ms - other.quiet_ms <= QUIET_MS and self._upright_track(track)):
+                other.left, other.left_by = other.now, key   # its person walked off in the other track
+                track.beside = None
+        for track in self.tracks.values():
+            if track.left is not None and track.left_by not in self.tracks:
+                track.left = None   # the walker's track has ended: this may be them again
+        shown = [target for target in shown if self.tracks[target["id"]].left is None]
         where = {target["id"]: spot(target) for target in shown}
         kept = []
         for target in shown:
