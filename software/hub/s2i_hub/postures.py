@@ -301,7 +301,15 @@ class Postures:
     def _on_the_floor(self, entry, height):
         if entry.posture == FLOOR:
             return height < OFF_FLOOR_M
-        return height < FLOOR_M and not (len(entry.tops) >= frames_at(TOP_MIN, self.rate) and median(t for _, t in entry.tops) > FLOOR_TOP_M)
+        heard = len(entry.tops) >= frames_at(TOP_MIN, self.rate)
+        if entry.has_motion and entry.posture in UPRIGHT and not heard and not (
+                entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS):
+            # someone upright goes down with points, falling or lowering themselves: with next to none, and no drop seen,
+            # the track's height is the tracker's guess. On 11/5 someone walked from a desk to 2.5 m away, their track was
+            # left 2.1 m off with them gone on, its height 0.22 m and 3 or 4 frames of points in 5 s, and it read on the
+            # floor for 24 s
+            return False
+        return height < FLOOR_M and not (heard and median(t for _, t in entry.tops) > FLOOR_TOP_M)
 
     def _upright(self, entry, height, radar_height_m):
         """What the track looks to be, by its highest points if there are enough, or else by its own height."""

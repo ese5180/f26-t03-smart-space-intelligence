@@ -693,6 +693,30 @@ class GoingDown(unittest.TestCase):
         self.run_through(postures, [1.1] * 20 + [.3] * 20)
         self.assertTrue(postures.dropped(1))
 
+    def quiet(self, postures, height_m, start_ms, frames, y=2.1):
+        for i in range(frames):
+            postures.frame([target(height_m, 0, y)], RADAR_M, start_ms + i * FRAME_MS,
+                           {"track": 1, "near": 0, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0})
+
+    def test_an_upright_track_with_no_points_on_it_does_not_go_to_the_floor(self):
+        """11/5: a track left 2.1 m off as its person walked on stayed 0.22 m up with 3 or 4 frames of points in 5 s,
+        and read on the floor for 24 s."""
+        postures = Postures()
+        hold(postures, 1.3, seconds=8, y=2.1, top=1.6)
+        self.assertEqual(postures.of(1), STAND)
+        self.quiet(postures, .3, 8000, 300)
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_with_a_drop_seen_it_goes_to_the_floor_all_the_same(self):
+        """Lying still on the 6.5 cm profile there are next to no points, but going down there were."""
+        postures = Postures()
+        hold(postures, 1.3, seconds=8, y=2.1, top=1.6)
+        for i, level in enumerate([1.1] * 10 + [.3] * 10):
+            postures.frame([target(.3, 0, 2.1)], RADAR_M, 8000 + i * FRAME_MS, {"track": 1, "near": 5, "toward": 0, "away": 0,
+                           "mean_m_s": 0, "height_m": level - RADAR_M, "top_m": level + .1 - RADAR_M})
+        self.quiet(postures, .3, 10_000, 300)
+        self.assertEqual(postures.of(1), FLOOR)
+
     def test_it_is_forgotten_after_a_minute(self):
         postures = Postures()
         end = self.run_through(postures, [1.1] * 20 + [.3] * 20)
