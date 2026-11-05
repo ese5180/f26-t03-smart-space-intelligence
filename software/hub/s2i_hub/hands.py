@@ -103,8 +103,8 @@ RADAR_CLEAR_M = .3       # and points this close to the radar across the floor a
                          # desk 0.7 m off was drawn a hand up half the time by points 0.1 m in front of it, at its height
 HEAD_CLEAR_M = .10       # and a hand is this far over the head at least
 SEATED_HEAD = .77        # sitting, the head is this share of someone's height off the floor: 1.42 m for 1.85 m
-SEATED_SIDE_M = .22      # and the points over it this far to the side of the body: right over it is the head of someone
-                         # who stood up (_raised)
+SEATED_SIDE_M = .22      # and the points over it, once this much over the line, this far to the side of the body: high
+SEATED_HIGH_M = .06      # up right over it is the head of someone who stood up (_raised)
 MOVING_MM_S = 100        # the node's raised_moving: slower than this up there is the head or a reflection more often
 FRAMES, WINDOW_MS = 2.4, 1500   # a hand goes up with this many raised frames this recent at 10 a second, 2 then and 3 at 12.5,
                                 # and one then keeps it up...
@@ -225,9 +225,11 @@ class Hands:
     def _raised(target, points, radar=(0, 0), still=False, head_mm=None, by_head=False, side_mm=None):
         """The mean of this frame's raised points round one track, how many, and how much nearer the radar they are than
         the rest of that person's points, or None. There is always a rest: the mean is lower than any raised point.
-        Only moving points count, or with still, those at zero speed as well. With side_mm, raised points whose mean is
-        nearer than that across the floor to the middle of the rest are not a hand: an arm goes up from the shoulder and
-        out to the side, and what rises right over the body is the body."""
+        Only moving points count, or with still, those at zero speed as well. With side_mm, raised points well over the
+        line (SEATED_HIGH_M) whose mean is nearer than that across the floor to the middle of the rest are not a hand.
+        At a desk 1 m from the radar on 11/5, standing up the points over the seated line were a median 1.69 to 1.79 m
+        off the floor and 0.10 to 0.26 m from the middle of the body; a hand held up or waving sitting, 1.55 to 1.59 m,
+        often out to the side, but held straight up as little as 0.11 m from it."""
         x0, y0 = target.get("x_mm", 0), target.get("y_mm", 0)
         near = [point for point in points if math.hypot(point[0] - x0, point[1] - y0) < NEAR_M * 1000
                 and math.hypot(point[0] - radar[0], point[1] - radar[1]) >= RADAR_CLEAR_M * 1000]
@@ -240,7 +242,7 @@ class Hands:
         if not up:
             return None
         body = [point for point in near if point[2] < level]
-        if side_mm is not None and body:
+        if side_mm is not None and body and fmean(point[2] for point in up) >= level + SEATED_HIGH_M * 1000:
             middle = (median(point[0] for point in body), median(point[1] for point in body))
             if math.hypot(fmean(point[0] for point in up) - middle[0], fmean(point[1] for point in up) - middle[1]) < side_mm:
                 return None
