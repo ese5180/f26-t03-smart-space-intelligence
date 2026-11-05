@@ -77,7 +77,9 @@ function compare(target, person) {
   const cam = cameraNow.seen ? cameraNow : {};
   const camPosture = cam.posture ? NAME[cam.posture] : (cameraNow.seen ? 'not sure' : 'no one');
   const radarPosture = target ? (NAME[target.posture] || 'not known') : 'no one';
-  versus('posture', camPosture, radarPosture, cam.posture && target ? cam.posture === target.posture : null);
+  // the camera says lying wherever it is; the radar says on the floor for that, as for sitting on the floor
+  const same = cam.posture === target?.posture || (cam.posture === 'lie' && target?.posture === 'floor');
+  versus('posture', camPosture, radarPosture, cam.posture && target ? same : null);
   const camHand = cam.hand_up ? (cam.hand_up.some(Boolean) ? 'yes' : 'no') : null;
   const radarHand = target ? (handsUp.has(String(target.id)) ? 'yes' : 'no') : null;
   versus('hand', camHand, radarHand, camHand && radarHand ? camHand === radarHand : null);
