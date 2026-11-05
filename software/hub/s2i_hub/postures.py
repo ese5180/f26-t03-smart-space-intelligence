@@ -272,6 +272,12 @@ class Postures:
         entry = self.tracks.get(track)
         return entry.posture if entry else None
 
+    def just_up(self, track):
+        """Is this track reading sitting just up off the floor, where it only passes on the way up (OFF_FLOOR_MS)?"""
+        entry = self.tracks.get(track)
+        return bool(entry and entry.posture == SIT and entry.off_floor_ms is not None and entry.last
+                    and entry.last[0] - entry.off_floor_ms < OFF_FLOOR_MS)
+
     def just_swapped(self, track, t_ms, ms):
         """Did this track stand up or sit down, as read, within ms?"""
         entry = self.tracks.get(track)
@@ -365,7 +371,7 @@ class Postures:
 
     def _move(self, entry, t_ms):
         """For each recent burst of fast points, now that the move is over: how much nearer the radar the track came and
-        how much further it went, the frames since the last change up to a second before the burst, and the frames since
+        how much further it went, the frames from the last change up to a second before the burst, and the frames since
         MOVE_AFTER_MS after it. Along the beam, as a hand waving drags the track 0.2 to 0.4 m any way, but along the
         beam no more than 0.22 m; all the trials faced the radar, and someone facing across it stands up unseen here."""
         for t0, x0, y0 in reversed(entry.bursts):
@@ -375,7 +381,9 @@ class Postures:
             r0 = math.hypot(x0, y0)
             ranges = [math.hypot(x, y) for seen_ms, x, y, *_ in entry.moves if t0 <= seen_ms <= t0 + MOVE_AFTER_MS + 500]
             went = (r0 - min(ranges), max(ranges) - r0) if ranges else (0, 0)   # nearer the radar, and further
-            since = max((entry.swapped_ms or 0) + 1000, t0 - 1000 - MOVE_LEVEL_MS)
+            # from the change itself: on 11/4 someone sat down, then stood up as the next burst began 1.3 s later. With
+            # the first second after the change left out there was 0.3 s before it, and the stand-up was missed for 10 s
+            since = max(entry.swapped_ms or 0, t0 - 1000 - MOVE_LEVEL_MS)
             before = [row for row in entry.moves if since <= row[0] <= t0 - 1000]
             # a second of it: one frame can read anything. Until the move is over, the last second
             after = [row for row in entry.moves if row[0] >= (t_ms - MOVE_READ_MS if early else t0 + MOVE_AFTER_MS)]
@@ -434,7 +442,7 @@ class Postures:
         """The highest points sitting before a move at t0: the lower quarter since sitting down, over MOVE_BASE_MS. On 11/3
         someone held a hand up and waved sitting for 16 s just before standing up; the median read 1.38 m, as high as
         standing, and the node had marked an arm up in under 2% of those frames."""
-        since = max((entry.swapped_ms or 0) + 1000, t0 - 1000 - MOVE_BASE_MS)
+        since = max(entry.swapped_ms or 0, t0 - 1000 - MOVE_BASE_MS)
         tops = sorted(row[5] for row in entry.moves if since <= row[0] <= t0 - 1000 and row[5] is not None)
         return tops[int(SITTING_SHARE * (len(tops) - 1))] if tops else None
 

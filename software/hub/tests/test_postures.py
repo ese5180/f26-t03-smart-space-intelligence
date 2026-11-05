@@ -386,6 +386,18 @@ class StoodUp(unittest.TestCase):
         self.play(postures, 5, 20_000, .55, .62, 1.95, .85)
         self.assertEqual(postures.of(1), SIT)
 
+    def test_standing_up_soon_after_sitting_down_shows(self):
+        """11/4: sat down, then stood up as the next burst began 1.3 s later, and was read sitting 10 s more."""
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, 1.0, fast=4)
+        self.play(postures, 8, 11_000, .95, .79, 1.5, 1.3)
+        self.play(postures, 1, 19_000, .8, .7, lambda i: 1.5 + i * .05, 1.0, fast=4)   # back and down
+        self.play(postures, 3, 20_000, .55, .62, 1.98, .9)
+        self.assertEqual(postures.of(1), SIT)
+        self.play(postures, 1, 23_000, .6, .62, lambda i: 1.98 - i * .04, 1.0, fast=4)   # and straight up again
+        self.play(postures, 4, 24_000, .95, .79, 1.6, 1.3)
+        self.assertEqual(postures.of(1), STAND)
+
     def test_a_clear_stand_up_shows_within_two_seconds(self):
         """In the eighth trial the highest points were at 1.3 m or more 1.5 to 2.5 s after the burst."""
         postures = self.seated()
@@ -513,6 +525,17 @@ class MarginTests(unittest.TestCase):
 
     def test_someone_who_gets_up_from_the_floor_onto_a_chair_is_sitting(self):
         self.assertEqual(self.after(.42, 1.03), SIT)
+
+    def test_sitting_just_up_off_the_floor_is_only_passing(self):
+        """Raised hands take the head as standing then (state._head_mm), not over the seated line."""
+        postures = Postures()
+        hold(postures, .42, seconds=8)
+        hold(postures, 1.03, seconds=3, start_ms=8000)
+        self.assertEqual(postures.of(1), SIT)
+        self.assertTrue(postures.just_up(1))
+        hold(postures, 1.03, seconds=8, start_ms=11_000)
+        self.assertEqual(postures.of(1), SIT)
+        self.assertFalse(postures.just_up(1))
 
     def test_someone_first_seen_slumped_is_sitting(self):
         self.assertEqual(self.after(.66), SIT)

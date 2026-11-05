@@ -427,8 +427,11 @@ class GatewayState:
         return out
 
     def _head_mm(self, track):
-        """How high this person's head is, in mm from the radar, as their posture puts it for the height set, or None."""
-        share = {"stand": 1.0, "sit": SEATED_HEAD}.get(self.postures.of(track))
+        """How high this person's head is, in mm from the radar, as their posture puts it for the height set, or None.
+        Just up off the floor sitting is where they pass on the way up: on 11/4 someone getting up read sitting 2 s while
+        standing, and their head over the seated line drew a hand held up for 3 s. So then the head is taken as standing."""
+        posture = "stand" if self.postures.just_up(track) else self.postures.of(track)
+        share = {"stand": 1.0, "sit": SEATED_HEAD}.get(posture)
         return None if share is None else (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
 
     def _rules_m(self):

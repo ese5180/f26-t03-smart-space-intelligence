@@ -104,6 +104,17 @@ class PostureTests(unittest.TestCase):
         self.hold(-720, start_ms=4000)
         self.assertEqual(self.s.frame["targets"][0]["posture"], anywhere)
 
+    def test_just_up_off_the_floor_the_head_is_taken_as_standing(self):
+        """11/4: getting up read sitting 2 s while standing, and a head over the seated line drew a hand held up."""
+        height_m = self.s.settings["person"]["height_m"]
+        self.hold(self.ON_FLOOR, seconds=8)
+        self.hold(self.SEATED, seconds=3, start_ms=8000)
+        self.assertEqual(self.s.frame["targets"][0]["posture"], "sit")
+        self.assertAlmostEqual(self.s._head_mm(1), (height_m - 1.63) * 1000)
+        self.hold(self.SEATED, seconds=8, start_ms=11_000)
+        self.assertEqual(self.s.frame["targets"][0]["posture"], "sit")
+        self.assertLess(self.s._head_mm(1), (height_m - 1.63) * 1000)
+
     def test_without_elevation_the_old_long_wait_still_protects_them(self):
         notes = self.hold(0, seconds=1000, step_ms=1000)
         self.assertIsNone(self.s.frame["targets"][0]["posture"])
