@@ -55,6 +55,14 @@ frames to 16; sitting at the desk before it stayed at 1% of frames; three seat t
 scored raised hands right 80%, 75% and 77% of the time, against 80%, 75% and 76%. Clearing the head by 0.15 m did no
 better on the stretch and missed a hand held up standing in one trial; by 0.05 m it drew the hand 27% of the stretch.
 
+That was not yet enough. In a rehearsal of everything in turn later that evening, standing still drew a hand 59% of the
+time, from stray points 2.1 to 3.4 m up, one to three a second, and a hand raised sitting was never drawn: it reached
+only 1.63 to 1.76 m, under the mean's 0.7 m, and was raised with hardly a fast point. With the head known, its line is
+all that counts, moving or still, and a hand is up while points over it came in at least OVER_SHARE of the last
+OVER_MS of frames. The hand held up came in all of them standing and sitting alike; standing still, sitting, the hand
+lowered, a fall rehearsal standing still and ten minutes at the desk in at most 30%, but for 5% of three minutes at the
+desk at 18:43. At 40% the hand up sitting dropped to 94%.
+
 When the radar hands a person to a new track, the hand they had up goes with them: a track turning up within 0.8 m
 of one that went in the last 1.5 s takes on its raised hand. On 11/3 at 15:36 raising a hand split one person into two
 tracks and which of them was shown changed, which brought the hand down each time; hands held up were drawn 63% of the
@@ -93,6 +101,7 @@ HOLD_MS = 800            # ...until this long after the last...
 SHARE, SHARE_MS = .08, 3000   # ...or while this share of the frames this recent had them, moving or still
 STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed too, until this long after it last moved
 TAKE_OVER_MS = 1500      # a track turning up this soon within NEAR_M of one that went takes on its hand
+OVER_MS, OVER_SHARE = 1500, .3   # with the head known: up while this share of this long's frames had points over it
 
 
 class Hands:
@@ -105,6 +114,7 @@ class Hands:
         self.hits = {}       # track id: deque of (t_ms, whether the frame had raised points) over SHARE_MS
         self.where = {}      # track id: (x, y) of the track in the last frame
         self.gone = []       # (t_ms, x, y, raised, up, moved, hits) of tracks that went, for one turning up there to take on
+        self.over = {}       # track id: deque of (t_ms, points over the head this frame, or None) over OVER_MS
 
     def frame(self, targets, points, now_ms, radar=(0, 0), head=lambda track: None):
         """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
@@ -119,6 +129,12 @@ class Hands:
             hits = self.hits.setdefault(track, deque())
             seen = self.up.get(track)
             top = head(track)
+            if top is not None:
+                if self._over_head(target, points, radar, top, now_ms):
+                    seen = self.up[track]
+                    hands.append({"track": track, "x_mm": round(seen[1]), "y_mm": round(seen[2]), "z_mm": round(seen[3]),
+                                  "nearer_mm": round(seen[4])})
+                continue
             spot = self._raised(target, points, radar, head_mm=top)
             still = None if spot else self._raised(target, points, radar, still=True, head_mm=top)
             if spot:
@@ -151,7 +167,23 @@ class Hands:
         self.up = {track: seen for track, seen in self.up.items() if track in tracks}
         self.moved = {track: t_ms for track, t_ms in self.moved.items() if track in tracks}
         self.hits = {track: frames for track, frames in self.hits.items() if track in tracks}
+        self.over = {track: frames for track, frames in self.over.items() if track in tracks}
         return hands
+
+    def _over_head(self, target, points, radar, head_mm, now_ms):
+        """Is this person's hand up, by points over their head in the last OVER_MS? Sets or clears up[track]."""
+        track = target["id"]
+        frames = self.over.setdefault(track, deque())
+        frames.append((now_ms, self._raised(target, points, radar, still=True, head_mm=head_mm, by_head=True)))
+        while now_ms - frames[0][0] > OVER_MS:
+            frames.popleft()
+        spots = [spot for _, spot in frames if spot]
+        if len(spots) < OVER_SHARE * len(frames) or not spots:
+            self.up.pop(track, None)
+            return False
+        weight = sum(spot[3] for spot in spots)
+        self.up[track] = (now_ms, *(sum(spot[i] * spot[3] for spot in spots) / weight for i in (0, 1, 2)), fmean(spot[4] for spot in spots))
+        return True
 
     def _take_over(self, target, now_ms):
         """A track that turns up where one has just gone is the same person, raised hand and all: the radar often hands a
@@ -174,7 +206,7 @@ class Hands:
         self.hits[track] = hits
 
     @staticmethod
-    def _raised(target, points, radar=(0, 0), still=False, head_mm=None):
+    def _raised(target, points, radar=(0, 0), still=False, head_mm=None, by_head=False):
         """The mean of this frame's raised points round one track, how many, and how much nearer the radar they are than
         the rest of that person's points, or None. There is always a rest: the mean is lower than any raised point.
         Only moving points count, or with still, those at zero speed as well."""
@@ -184,10 +216,11 @@ class Hands:
             return None
         level = fmean(point[2] for point in near) + ABOVE_M * 1000
         if head_mm is not None:
-            level = max(level, head_mm + HEAD_CLEAR_M * 1000)
+            level = head_mm + HEAD_CLEAR_M * 1000 if by_head else max(level, head_mm + HEAD_CLEAR_M * 1000)
         up = [point for point in near if level <= point[2] <= CEILING_M * 1000 and (still or abs(point[3]) >= MOVING_MM_S)]
         if not up:
             return None
         body = [point for point in near if point[2] < level]
         away = lambda point: math.hypot(point[0] - radar[0], point[1] - radar[1])
-        return (*(fmean(point[i] for point in up) for i in range(3)), len(up), median(map(away, body)) - fmean(map(away, up)))
+        nearer = median(map(away, body)) - fmean(map(away, up)) if body else 0
+        return (*(fmean(point[i] for point in up) for i in range(3)), len(up), nearer)

@@ -179,6 +179,8 @@ STOOD_MOVED_M = .25     # standing up the track goes this far as the body leaves
 STOOD_SHORT_M, STOOD_STAYED_M = .15, .15   # or only this far, getting up where the feet were, but stays this much
                                             # nearer once the move is over (_stood_up)
 STOOD_TOP_M, STOOD_TOP_RISE_M = 1.18, .1   # and the highest points read this high, and this much over sitting
+STOOD_BODY_RISE_M = .15  # or the body's still points rose this much, to over the line: standing up where they sat
+OFF_FLOOR_MS = 8000      # just up from the floor, the line says whether they sit or stand
 SAT_MOVED_M = .3       # sitting down it goes this far: 0.51 to 0.87 m in the seat trials, 0.35 m 1.3 m out, 0.37 m 3.2 m out,
 SAT_TOP_M = 1.25         # with the highest points under this: 0.83 to 1.22 m after each, and 1.34 waving standing
 SAT_DROP_M = .15        # and the track or the body's still points go this much lower than standing
@@ -236,6 +238,7 @@ class Track:
         self.posture = None
         self.swapped_ms = None
         self.rose_or_sat_ms = None   # when last seen standing up or sitting down
+        self.off_floor_ms = None     # when they last got up off the floor
         self.sat_ms = None           # when last seen sitting down
         self.last = None         # (t_ms, x, y) when last seen
         self.tops = deque()      # (t_ms, height of the highest point near this track)
@@ -337,6 +340,10 @@ class Postures:
         stood = entry.stood_ms is not None and t_ms - entry.stood_ms <= STOOD_KEPT_MS
         seat = [math.hypot(x, y) for seen_ms, x, y, *_ in entry.moves if SAT_AT_MS <= t_ms - seen_ms <= MOVE_LEVEL_MS]
         sat_at = median(seat) if seat else away   # where they were, before any move to stand
+        if entry.posture == SIT and entry.off_floor_ms is not None and t_ms - entry.off_floor_ms < OFF_FLOOR_MS:
+            # just up from the floor, the body is still on its way: sitting is where it passes, so the line says. On 11/4
+            # someone getting up 2.1 m off read sitting 13 s, though their body was over the line from 5 s
+            return STAND if over > BODY_UP_M else SIT
         if entry.posture == SIT and sat_at >= MOVES_FROM_M:
             if self._stood_up(entry, t_ms) or (min(lately) > LINE_UP_M and top >= self._stood_top(away)):
                 entry.stood_ms = t_ms   # however it was seen: close by, the line under standing is over the head
@@ -394,7 +401,12 @@ class Postures:
         Coached on 11/3 at 23:25, 2 m from the radar, someone stood up with the track only 0.20 m nearer at most, and
         missed. It stayed 0.24 m nearer from 2.5 s after the burst, as they stood where they had sat. A hand up or waving
         that dragged the track 0.15 m or more nearer, 0.22 m twice in the seat trials, left it 0.03 m nearer and 0.07 m
-        further by then. So a shorter move counts once it is over, if the track stayed nearer."""
+        further by then. So a shorter move counts once it is over, if the track stayed nearer.
+
+        In a rehearsal on the 6.5 cm profile on 11/4 someone stood up beside the chair, 2.1 m off, and the track came only
+        0.14 m nearer: missed for all 8 s asked. The highest points rose 0.58 m, and the body's still points 0.21 m, from
+        0.86 to 1.07 m, over the line. A hand raised sitting in the same run lifted the body 0.17 m, but stayed under the
+        line and came with no burst. So a body that rose STOOD_BODY_RISE_M to over the line counts too."""
         for t0, went, before, after, early in self._move(entry, t_ms):
             top, was = self._level(after, 5), self._sitting_top(entry, t0)
             # as far off as the seat: reaching forward drags the track nearer, where the highest points read lower
@@ -405,6 +417,11 @@ class Postures:
             if went[0] >= STOOD_MOVED_M:
                 return True
             if not early and went[0] >= STOOD_SHORT_M and self._stayed_nearer(before, after) >= STOOD_STAYED_M:
+                return True
+            body, sat = self._level(after, 4), self._level(before, 4)
+            away = median(math.hypot(row[1], row[2]) for row in after)
+            if (not early and body is not None and sat is not None and body - sat >= STOOD_BODY_RISE_M
+                    and body - (BODY_LINE_M - BODY_SLOPE * away) >= BODY_UP_M):
                 return True
         return False
 
@@ -618,6 +635,8 @@ class Postures:
                     notes.append(("posture.changed", {"track": track, "posture": posture, "was": entry.posture}))
                 if {entry.posture, posture} == {SIT, STAND} and t_ms in (entry.stood_ms, entry.sat_ms):
                     entry.rose_or_sat_ms = t_ms   # seen getting up or sitting down, not the line wavering
+                if entry.posture == FLOOR and posture in UPRIGHT:
+                    entry.off_floor_ms = t_ms
                 entry.posture = posture
                 entry.swapped_ms = t_ms
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}

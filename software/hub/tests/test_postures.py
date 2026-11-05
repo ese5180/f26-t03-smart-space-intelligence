@@ -320,6 +320,20 @@ class StoodUp(unittest.TestCase):
         self.play(postures, 3, 12_000, .95, .79, 1.7, 1.24)
         self.assertEqual(postures.of(1), STAND)
 
+    def test_standing_up_in_place_shows_by_the_body_rising_over_the_line(self):
+        """11/4, 6.5 cm profile: up beside the chair 2.1 m off, the track 0.14 m nearer, the body 0.21 m higher."""
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .01, 1.0, fast=4)
+        self.play(postures, 4, 11_000, .95, 1.07, 1.8, 1.4)   # as measured: the body at 1.07 m, over the line
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_a_body_rising_but_under_the_line_leaves_them_sitting(self):
+        """The same rise with the body still under the line is no stand-up: a hand held up sitting lifted it 0.17 m."""
+        postures = self.seated()
+        self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .01, 1.0, fast=4)
+        self.play(postures, 4, 11_000, .6, .79, 1.8, 1.0)
+        self.assertEqual(postures.of(1), SIT)
+
     def test_a_hand_dragging_the_track_and_letting_go_leaves_them_sitting(self):
         """Waving and holding a hand up dragged the track 0.22 m nearer and it came back."""
         postures = self.seated()

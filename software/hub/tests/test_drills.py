@@ -268,7 +268,7 @@ class FullTests(unittest.TestCase):
         drill = self.run_through(care=care)
         result = drill.result()
         self.assertEqual((result["posture_right"], result["floor_right"], result["hand_right"], result["extra_share"]), (1, 1, 1, 0))
-        self.assertEqual((result["asked_after_s"], result["alerted_after_s"], result["passed_on"], result["up_cleared_after_s"]), (29.0, 61.0, 1, 4.0))
+        self.assertEqual((result["asked_after_s"], result["alerted_after_s"], result["passed_on"], result["up_cleared_after_s"]), (33.0, 65.0, 1, 4.0))
         self.assertEqual((result["cleared_down"], result["waves"]), ([], 0))
 
     def test_struggling_read_as_getting_up_and_ending_the_concern_shows(self):

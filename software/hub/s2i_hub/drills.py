@@ -66,15 +66,17 @@ FULL_STEPS = (           # name, posture asked for, hand up asked for (None: eit
     ("sit", SIT, False, 10_000),
     ("sit_hand", SIT, True, 8000),
     ("sit_lower", SIT, False, 6000),
-    ("stand_up", STAND, False, 8000),
-    ("fall", "floor", None, 6000),
+    ("stand_up", STAND, False, 10_000),
+    ("fall", "floor", None, 10_000),
     ("lie", "floor", False, 35_000),
     ("struggle", "floor", None, 15_000),
-    ("floor_wave", "floor", None, 12_000),   # down 68 s in all, past the 60 s to an alert after a fall
-    ("get_up", STAND, False, 12_000),
+    ("floor_wave", "floor", None, 12_000),   # down 72 s in all, past the 60 s to an alert after a fall
+    ("get_up", STAND, False, 15_000),
 )
 FULL_DOWN, FULL_UP = 7, 11   # the steps that go down to the floor and get up from it
 FULL_READY_MS, FULL_SCORED_FROM_MS = 8000, 3000
+FULL_LATE, FULL_LATE_MS = ("sit", "stand_up", "fall", "get_up"), 5000   # whole-body moves are scored from later: on 11/4 going
+# down began 6 s after the chime and getting up 7 s after
 
 
 def walkable(zones, outline):
@@ -656,7 +658,7 @@ class FullTrial:
     def frame(self, targets, motion, t_ms, hands=()):
         self.tick(t_ms)
         number = self._step(t_ms) if self.running else None
-        if number is None or t_ms - self._starts()[0][number] < FULL_SCORED_FROM_MS:
+        if number is None or t_ms - self._starts()[0][number] < (FULL_LATE_MS if FULL_STEPS[number][0] in FULL_LATE else FULL_SCORED_FROM_MS):
             return
         tally = self.tallies[number]
         tally["frames"] += 1
