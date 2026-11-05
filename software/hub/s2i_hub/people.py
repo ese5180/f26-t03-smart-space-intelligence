@@ -46,16 +46,26 @@ two tracks with points look the same whether they are one person or two standing
 shown as one: a room showing two where one is alone is wrong. So a track that begins within 1 m of someone already counted
 is the same body, after the rules above have had their say, until it has been more than 1 m from them for 3 s; from
 then on it is someone else. Someone who walks up beside another person began further off and still counts, and when the
-first track ends the second carries on. A track can also begin further off and come to someone: in a rehearsal on 11/4
-the chair being pulled up held a track that began 1.13 m from the person, followed them and sat 0.1 to 0.6 m from them for
-two minutes, so two shown tracks within 0.8 m for 3 s are one body as well, and the one that began later goes. Lying
-down, one body is as long as the person: in the same rehearsal, going down to the floor split the two 1.45 m apart, and
-they stayed 0.85 m apart lying there, so with either track's middle under 0.6 m both distances are 1.6 m. Replayed with
-all of it, that rehearsal's recording went from two people in 4.3% of its frames to 0.1%. The cost is close company: in
-the two class recordings of 11/2, where three people stood within a metre, frames showing all three went from 18.5% to
-6.6% and 6.4% to 3.9%, and frames showing one from 11.5% to 20.1% and 23.1% to 37.2%. Replayed, the two recordings of the split went from two people in 93% and 19% of
-frames to none; three single-person evenings on the older profiles from up to 7.4% to up to 0.9%, with no frame more showing
-nobody. """
+first track ends the second carries on. Lying down, one body is as long as the person: in a rehearsal on 11/4 going down
+to the floor split the two 1.45 m apart, and they stayed 0.85 m apart lying there, so with either track's middle under
+0.6 m the reach is 1.6 m.
+
+A track can also begin further off and come to someone. In the same rehearsal the chair being pulled up held a track that
+began 1.13 m from the person, walked the 0.8 m that makes a doubtful track count, and sat 0.1 to 0.6 m from them for two
+minutes. Holding together any two tracks that stay close would make a group of people one, so instead a doubtful track
+has to walk upright to count, its middle UPRIGHT_M or more off the floor, as anyone walking in is: that chair's track was
+0.19 to 0.78 m up all the while, and the person 0.85 to 1.64 m. Whether each of two close tracks shows a head of its own
+was tried first, and could not tell one body from two: the middles of the upper-body points round the two tracks of one
+person were over 0.35 m apart in 18% to 71% of frames, at five to ten points a frame.
+
+In a group the tracker drops people standing still and starts them again beside someone else, so a new track nearer to
+where someone lost was than to anyone shown is them found again, once, and a track hidden as part of someone is nobody
+to find again later.
+
+Replayed, the recordings of the split went from two people in 93%, 19% and 4.3% of frames to none, three single-person
+evenings on the older profiles from up to 7.4% to up to 0.9%, with no frame more showing nobody. In the two class
+recordings of 11/2, where three people stood within a metre, frames showing all three went from 18.5% to 14.4% and 6.4% to
+5.8%, against 6.6% and 3.9% holding close tracks together."""
 from collections import deque
 import math
 from statistics import median
@@ -83,8 +93,8 @@ TWIN_FRAMES = 10      # that close for this many frames in a row is one person
 TWIN_APART_MM = 700   # and they are two again once this far apart
 SAME_BODY_MM = 1000   # a track that began this close to someone counted is them until it is further off than this...
 CLEAR_MS = 3000       # ...for this long: the two tracks of one body wander past it now and then
-TOGETHER_MM, TOGETHER_MS = 800, 3000   # two shown tracks this close this long are one body too, wherever the later began
-LYING_MM, LYING_M = 1600, .6           # and someone lying down is this long: either track this low, both distances grow to it
+LYING_MM, LYING_M = 1600, .6           # someone lying down is this long: with either track this low, SAME_BODY_MM grows to it
+UPRIGHT_M = .8        # a doubtful track counts once it has walked with its middle this high, as people walk in upright
 SPLIT_UP_M = 1.6      # a track centred this far off the floor is an arm or a head, not the middle of a body...
 SPLIT_LOWER_M = .4    # ...when another track this much lower is within SPLIT_APART_MM: one person in two tracks
 SPLIT_APART_MM = 1000
@@ -273,7 +283,6 @@ class People:
         self.last_seen = {}  # id: where a person was, kept a while after their track ends
         self.close = {}      # (older id, younger id): frames in a row the two have been within TWIN_MM
         self.split = {}      # (higher id, lower id): frames in a row the two have looked like one person split in two
-        self.together = {}   # (older id, younger id): since when the two shown tracks have been within TOGETHER_MM
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -424,18 +433,33 @@ class People:
             while t_ms - track.heights[0][0] > SPLIT_MS:
                 track.heights.popleft()
             track.note_points(told.get(target["id"]), t_ms)
-            track.person = (track.person or math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM
+            track.person = (track.person or (math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM and self._upright(target["id"]))
                             or self._heard(track, target, targets, told.get(target["id"])))
-            if track.person:
+            if track.person and track.beside is None:   # part of someone else is nobody to find again
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
         return self._one_body(self._mirrored(self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms), t_ms)
 
     def _began_beside(self, target, targets):
-        """The nearest counted track within SAME_BODY_MM of a new one, or None."""
+        """The nearest counted track within SAME_BODY_MM of a new one, or None. Not when it is nearer still to where
+        someone was whose track has ended: the tracker drops people standing still and starts them again, and in a group
+        that is beside someone else."""
+        here = {other["id"] for other in targets}
         near = [(math.dist(spot(target), spot(other)), other["id"]) for other in targets
                 if other["id"] != target["id"] and other["id"] in self.tracks and self.tracks[other["id"]].person]
         near = [(gap, key) for gap, key in near if gap <= SAME_BODY_MM]
-        return min(near)[1] if near else None
+        if not near:
+            return None
+        gap, key = min(near)
+        lost = [(math.dist(spot(target), (x, y)), other) for other, (x, y, _) in self.last_seen.items() if other not in here]
+        if lost and min(lost)[0] < gap:
+            del self.last_seen[min(lost)[1]]   # found again, once: a second new track there is part of someone
+            return None
+        return key
+
+    def _upright(self, key):
+        """Is this track's middle as high as someone walking? Without heights it is taken to be."""
+        heights = self.tracks[key].heights
+        return not heights or median(z for _, z in heights) + self.radar_m * 1000 >= UPRIGHT_M * 1000
 
     def _lying(self, key):
         """Is this track's middle down near the floor?"""
@@ -443,19 +467,8 @@ class People:
         return bool(heights) and median(z for _, z in heights) + self.radar_m * 1000 < LYING_M * 1000
 
     def _one_body(self, shown, t_ms):
-        """Hides a track that began beside someone still shown, or has stayed by them, and has not got clear of them."""
+        """Hides a track that began beside someone still shown and has not got clear of them."""
         where = {target["id"]: spot(target) for target in shown}
-        together = {}
-        for i, a in enumerate(shown):
-            for b in shown[i + 1:]:
-                older, younger = sorted((a["id"], b["id"]), key=lambda key: (self.tracks[key].first_ms, key))
-                if self.tracks[younger].beside is not None or self.tracks[older].beside is not None:
-                    continue   # one of them is already taken for part of someone
-                if math.dist(where[older], where[younger]) <= (LYING_MM if self._lying(older) or self._lying(younger) else TOGETHER_MM):
-                    since = together[(older, younger)] = self.together.get((older, younger), t_ms)
-                    if t_ms - since >= TOGETHER_MS:
-                        self.tracks[younger].beside = older
-        self.together = together
         kept = []
         for target in shown:
             track = self.tracks[target["id"]]
