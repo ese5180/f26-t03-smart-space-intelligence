@@ -63,6 +63,13 @@ OVER_MS of frames. The hand held up came in all of them standing and sitting ali
 lowered, a fall rehearsal standing still and ten minutes at the desk in at most 30%, but for 5% of three minutes at the
 desk at 18:43. At 40% the hand up sitting dropped to 94%.
 
+A hand held still shows over the head in bursts, as the radar's minor-motion pass sums eight frames at a time: in the
+next rehearsal 16 such points one second, 1 the next and 6 the one after, and the hand was drawn for only 73% of a hand
+held up standing and 52% sitting. So once up, it stays up while KEEP_SHARE of the last KEEP_MS of frames had them.
+Replayed over both rehearsals, hands held up were drawn 100% of the time standing and 79% to 100% sitting, and every
+stretch with the hand down, the desk included, was drawn right at least 95% of the time. Keeping it at 15% drew the
+sitting hand 84% but a lowered one 89%; over 2.5 s, lowered hands fell to 74% to 76%.
+
 When the radar hands a person to a new track, the hand they had up goes with them: a track turning up within 0.8 m
 of one that went in the last 1.5 s takes on its raised hand. On 11/3 at 15:36 raising a hand split one person into two
 tracks and which of them was shown changed, which brought the hand down each time; hands held up were drawn 63% of the
@@ -101,7 +108,8 @@ HOLD_MS = 800            # ...until this long after the last...
 SHARE, SHARE_MS = .08, 3000   # ...or while this share of the frames this recent had them, moving or still
 STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed too, until this long after it last moved
 TAKE_OVER_MS = 1500      # a track turning up this soon within NEAR_M of one that went takes on its hand
-OVER_MS, OVER_SHARE = 1500, .3   # with the head known: up while this share of this long's frames had points over it
+OVER_MS, OVER_SHARE = 1500, .3   # with the head known: up once this share of this long's frames had points over it...
+KEEP_MS, KEEP_SHARE = 2000, .2   # ...and kept up while this share of this long's frames still have
 
 
 class Hands:
@@ -175,10 +183,12 @@ class Hands:
         track = target["id"]
         frames = self.over.setdefault(track, deque())
         frames.append((now_ms, self._raised(target, points, radar, still=True, head_mm=head_mm, by_head=True)))
-        while now_ms - frames[0][0] > OVER_MS:
+        while now_ms - frames[0][0] > max(OVER_MS, KEEP_MS):
             frames.popleft()
-        spots = [spot for _, spot in frames if spot]
-        if len(spots) < OVER_SHARE * len(frames) or not spots:
+        window, share = (KEEP_MS, KEEP_SHARE) if track in self.up else (OVER_MS, OVER_SHARE)
+        recent = [spot for seen_ms, spot in frames if now_ms - seen_ms <= window]
+        spots = [spot for spot in recent if spot]
+        if len(spots) < share * len(recent) or not spots:
             self.up.pop(track, None)
             return False
         weight = sum(spot[3] for spot in spots)

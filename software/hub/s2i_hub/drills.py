@@ -682,8 +682,8 @@ class FullTrial:
             self.asked_ms = t_ms - down
         elif kind == "care.alert" and self.alerted_ms is None and t_ms >= down:
             self.alerted_ms = t_ms - down
-        elif kind == "care.waved" and number is not None and FULL_STEPS[number][0] == "floor_wave":
-            self.passed_on += 1
+        elif kind == "care.waved" and number is not None and FULL_STEPS[number][1] == "floor":
+            self.passed_on += 1   # struggling down there is waved for help as much as the wave asked for
         elif kind == "care.cleared" and number is not None:
             if down <= t_ms < up and t_ms - down >= FULL_SCORED_FROM_MS:
                 self.cleared_down.append(FULL_STEPS[number][0])
@@ -691,8 +691,9 @@ class FullTrial:
                 self.up_cleared_ms = t_ms - up
 
     def wave(self, t_ms):
+        """A wave heard where none was made counts against it. On the floor any wave is a call for help."""
         number = self._step(t_ms)
-        if number is not None and FULL_STEPS[number][0] != "floor_wave":
+        if number is not None and FULL_STEPS[number][1] != "floor":
             self.tallies[number]["waves"] += 1
 
     def stop(self, t_ms, reason):
