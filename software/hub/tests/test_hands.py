@@ -122,5 +122,33 @@ class HandTests(unittest.TestCase):
         self.assertEqual(self.frames([[]] * 5), [[]] * 5)
 
 
+class SeatedHeadTests(unittest.TestCase):
+    """With the head known, what rises over a seated head is a hand only out to the side of the body. On 11/5 at a desk
+    1 m from the radar, a hand held up sitting was 0.36 m from the middle of the body, waving 0.40 m; standing up, the
+    highest points were 0.13 m from it, read as a hand over the seated head, and that hand kept them sitting."""
+
+    def shown(self, x, seated, y=2000, target=PERSON, body=BODY):
+        hands = Hands()
+        cloud = body + [hand(x=x, y=y, z=200, speed=0)]
+        return [hands.frame([target], cloud, i * 100, head=lambda track: -100, seated=lambda track: seated)
+                for i in range(10)][-1]
+
+    def test_sitting_what_rises_right_over_the_body_is_not_a_hand(self):
+        self.assertEqual(self.shown(0, seated=True), [])
+
+    def test_sitting_a_hand_out_to_the_side_is_up(self):
+        self.assertTrue(self.shown(-360, seated=True))
+
+    def test_standing_whatever_is_over_the_head_is_a_hand(self):
+        self.assertTrue(self.shown(0, seated=False))
+
+    def test_points_right_at_the_radar_are_its_own_clutter(self):
+        """11/5: at a desk 0.7 m off, points 0.1 m in front of the radar at its height drew a hand half the time."""
+        close = {"id": 3, "x_mm": 0, "y_mm": 700, "z_mm": -300}
+        body = [[x, y + 700 - 2000, z, v, n] for x, y, z, v, n in BODY]
+        self.assertEqual(self.shown(-100, seated=False, y=100, target=close, body=body), [])
+        self.assertTrue(self.shown(-100, seated=False, y=500, target=close, body=body))
+
+
 if __name__ == "__main__":
     unittest.main()

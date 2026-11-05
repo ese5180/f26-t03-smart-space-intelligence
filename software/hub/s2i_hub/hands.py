@@ -99,8 +99,12 @@ def spot_of(target):
 NEAR_M = .8              # the node's: points this close to a track are that person's
 ABOVE_M = .7             # and this far above their mean height is an arm, not the head or the chest
 CEILING_M = .95          # higher than this above the radar is a reflection
+RADAR_CLEAR_M = .3       # and points this close to the radar across the floor are its own clutter: on 11/5 someone at a
+                         # desk 0.7 m off was drawn a hand up half the time by points 0.1 m in front of it, at its height
 HEAD_CLEAR_M = .10       # and a hand is this far over the head at least
 SEATED_HEAD = .77        # sitting, the head is this share of someone's height off the floor: 1.42 m for 1.85 m
+SEATED_SIDE_M = .22      # and the points over it this far to the side of the body: right over it is the head of someone
+                         # who stood up (_raised)
 MOVING_MM_S = 100        # the node's raised_moving: slower than this up there is the head or a reflection more often
 FRAMES, WINDOW_MS = 2.4, 1500   # a hand goes up with this many raised frames this recent at 10 a second, 2 then and 3 at 12.5,
                                 # and one then keeps it up...
@@ -124,10 +128,11 @@ class Hands:
         self.gone = []       # (t_ms, x, y, raised, up, moved, hits) of tracks that went, for one turning up there to take on
         self.over = {}       # track id: deque of (t_ms, points over the head this frame, or None) over OVER_MS
 
-    def frame(self, targets, points, now_ms, radar=(0, 0), head=lambda track: None):
+    def frame(self, targets, points, now_ms, radar=(0, 0), head=lambda track: None, seated=lambda track: False):
         """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
         the radar's place share. nearer_mm is how much nearer the radar the hand is than the rest of the body. head(track
-        id) is how high that person's head is, in mm from the radar as the points' heights are, or None."""
+        id) is how high that person's head is, in mm from the radar as the points' heights are, or None, and seated(track
+        id) whether that is a seated head."""
         hands = []
         for target in targets:
             track = target["id"]
@@ -138,7 +143,7 @@ class Hands:
             seen = self.up.get(track)
             top = head(track)
             if top is not None:
-                if self._over_head(target, points, radar, top, now_ms):
+                if self._over_head(target, points, radar, top, now_ms, seated(track)):
                     seen = self.up[track]
                     hands.append({"track": track, "x_mm": round(seen[1]), "y_mm": round(seen[2]), "z_mm": round(seen[3]),
                                   "nearer_mm": round(seen[4])})
@@ -178,11 +183,12 @@ class Hands:
         self.over = {track: frames for track, frames in self.over.items() if track in tracks}
         return hands
 
-    def _over_head(self, target, points, radar, head_mm, now_ms):
+    def _over_head(self, target, points, radar, head_mm, now_ms, seated=False):
         """Is this person's hand up, by points over their head in the last OVER_MS? Sets or clears up[track]."""
         track = target["id"]
         frames = self.over.setdefault(track, deque())
-        frames.append((now_ms, self._raised(target, points, radar, still=True, head_mm=head_mm, by_head=True)))
+        side_mm = SEATED_SIDE_M * 1000 if seated else None
+        frames.append((now_ms, self._raised(target, points, radar, still=True, head_mm=head_mm, by_head=True, side_mm=side_mm)))
         while now_ms - frames[0][0] > max(OVER_MS, KEEP_MS):
             frames.popleft()
         window, share = (KEEP_MS, KEEP_SHARE) if track in self.up else (OVER_MS, OVER_SHARE)
@@ -216,12 +222,15 @@ class Hands:
         self.hits[track] = hits
 
     @staticmethod
-    def _raised(target, points, radar=(0, 0), still=False, head_mm=None, by_head=False):
+    def _raised(target, points, radar=(0, 0), still=False, head_mm=None, by_head=False, side_mm=None):
         """The mean of this frame's raised points round one track, how many, and how much nearer the radar they are than
         the rest of that person's points, or None. There is always a rest: the mean is lower than any raised point.
-        Only moving points count, or with still, those at zero speed as well."""
+        Only moving points count, or with still, those at zero speed as well. With side_mm, raised points whose mean is
+        nearer than that across the floor to the middle of the rest are not a hand: an arm goes up from the shoulder and
+        out to the side, and what rises right over the body is the body."""
         x0, y0 = target.get("x_mm", 0), target.get("y_mm", 0)
-        near = [point for point in points if math.hypot(point[0] - x0, point[1] - y0) < NEAR_M * 1000]
+        near = [point for point in points if math.hypot(point[0] - x0, point[1] - y0) < NEAR_M * 1000
+                and math.hypot(point[0] - radar[0], point[1] - radar[1]) >= RADAR_CLEAR_M * 1000]
         if not near:
             return None
         level = fmean(point[2] for point in near) + ABOVE_M * 1000
@@ -231,6 +240,10 @@ class Hands:
         if not up:
             return None
         body = [point for point in near if point[2] < level]
+        if side_mm is not None and body:
+            middle = (median(point[0] for point in body), median(point[1] for point in body))
+            if math.hypot(fmean(point[0] for point in up) - middle[0], fmean(point[1] for point in up) - middle[1]) < side_mm:
+                return None
         away = lambda point: math.hypot(point[0] - radar[0], point[1] - radar[1])
         nearer = median(map(away, body)) - fmean(map(away, up)) if body else 0
         return (*(fmean(point[i] for point in up) for i in range(3)), len(up), nearer)

@@ -344,7 +344,7 @@ class GatewayState:
             cloud = [placed_point(point, self.radar_pose) for point in building["points"]]
             people = self.frame["targets"] if self._frame_is_fresh(now_ms) else []
             radar = (self.radar_pose["x"] * 1000, self.radar_pose["y"] * 1000)
-            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar, self._head_mm),
+            self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar, self._head_mm, self._seated),
                           "parts": self._parts(people, cloud, radar)}
             self.bodies.frame(people, cloud, now_ms)
             self.facing.frame(people, cloud, now_ms, self._rules_m(), radar)
@@ -433,6 +433,10 @@ class GatewayState:
         posture = "stand" if self.postures.just_up(track) else self.postures.of(track)
         share = {"stand": 1.0, "sit": SEATED_HEAD}.get(posture)
         return None if share is None else (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
+
+    def _seated(self, track):
+        """Is the head _head_mm gives for this person a seated one?"""
+        return self.postures.of(track) == "sit" and not self.postures.just_up(track)
 
     def _rules_m(self):
         """How high the radar is as the height rules take it (RULES_LOW_M)."""
