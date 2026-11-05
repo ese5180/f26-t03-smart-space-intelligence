@@ -525,3 +525,21 @@ class OneBody(unittest.TestCase):
         for i in range(10, 40):
             seen = ids(people, track(2, 400, 1300), t_ms=i * PERIOD_MS)
         self.assertEqual(seen, [2])
+
+    def test_a_track_that_comes_from_further_off_and_stays_by_someone_is_them(self):
+        """11/4: a chair pulled up held a track that began 1.13 m off and then sat 0.1 to 0.6 m from the person."""
+        people = People()
+        ids(people, track(1, 0, 2000), t_ms=0)
+        for i in range(1, 60):   # begins 1.2 m off, comes within 0.4 m in a second and stays
+            seen = ids(people, track(1, 0, 2000), track(2, max(400, 1200 - i * 100), 2000), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [1])
+
+    def test_lying_down_one_body_reaches_further(self):
+        """11/4: going down to the floor split one body's two tracks 1.45 m apart, and lying there they were 0.85 m apart."""
+        people = People()
+        ids(people, high(1, 0, 2000, 1.0), t_ms=0)
+        for i in range(1, 20):
+            ids(people, high(1, 0, 2000, 1.0), high(2, 500, 2000, 1.0), t_ms=i * PERIOD_MS)
+        for i in range(20, 80):   # down on the floor, the two ends of the body 1.3 m apart
+            seen = ids(people, high(1, 0, 2000, .3), high(2, 1300, 2000, .3), t_ms=i * PERIOD_MS)
+        self.assertEqual(seen, [1])
