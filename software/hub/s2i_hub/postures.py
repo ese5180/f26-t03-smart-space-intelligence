@@ -180,6 +180,10 @@ STOOD_MOVED_M = .25     # standing up the track goes this far as the body leaves
 STOOD_SHORT_M, STOOD_STAYED_M = .15, .15   # or only this far, getting up where the feet were, but stays this much
                                             # nearer once the move is over (_stood_up)
 STOOD_TOP_M, STOOD_TOP_RISE_M = 1.18, .1   # and the highest points read this high, and this much over sitting
+CLOSE_STOOD_TOP_M = 1.21  # ending within NEAR_M, at least this high. Sitting there reads higher than further off: at a
+# desk 1.0 m away on 11/5 the median was 1.12 to 1.14 m, 0.93 to 0.97 m at 1.3 m. At 23:02 someone rolled back in their
+# chair from 0.9 to 1.34 m and in again, a burst with the track 0.36 m nearer and the highest points 0.97 then 1.19 m: read
+# standing for 50 s, sitting all the while. The five stand-ups of the 11/3 seat trials that ended this close read 1.23 to 1.32
 STOOD_BODY_RISE_M = .15  # or the body's still points rose this much, to over the line: standing up where they sat
 OFF_FLOOR_MS = 8000      # just up from the floor, the line says whether they sit or stand
 SAT_MOVED_M = .3       # sitting down it goes this far: 0.51 to 0.87 m in the seat trials, 0.35 m 1.3 m out, 0.37 m 3.2 m out,
@@ -213,6 +217,9 @@ LEVEL_MS = 500           # the height of the points is the median of this long
 DROP_M, DROP_MS = .6, 1500   # the points going down this far within this long...
 DROP_TO_M = .6           # ...to this low is someone going down
 DROP_KEPT_MS = 60_000
+DROP_POINTS = 10         # points the node counted on the track over LEVEL_MS, or their height says nothing. Falls in the
+# rehearsals of 11/4 had a median of 6 to 14 a frame going down; on 11/5 the track left at a doorway after someone walked out, with 0
+# to 2 a frame, read a drop, and with the height under FLOOR_M that would have been an abrupt fall in an empty room
 HEARD_MS = 30_000        # how long a track's height stands without any points near it
 GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h), 32 and 16 with the tall profile
 LINE_MARGIN_M = .1       # no posture once the first line under the radar is less than this above FLOOR_TOP_M...
@@ -432,7 +439,10 @@ class Postures:
             top, was = self._level(after, 5), self._sitting_top(entry, t0)
             # as far off as the seat: reaching forward drags the track nearer, where the highest points read lower
             seat = median(math.hypot(row[1], row[2]) for row in before)
+            away = median(math.hypot(row[1], row[2]) for row in after)
             least = self._stood_top(seat) + (STOOD_EARLY_TOP_M - STOOD_TOP_M if early else 0)
+            if away <= NEAR_M:
+                least = max(least, CLOSE_STOOD_TOP_M)
             if top is None or was is None or top < least or top - was < STOOD_TOP_RISE_M:
                 continue
             if went[0] >= STOOD_MOVED_M:
@@ -440,7 +450,6 @@ class Postures:
             if not early and went[0] >= STOOD_SHORT_M and self._stayed_nearer(before, after) >= STOOD_STAYED_M:
                 return True
             body, sat = self._level(after, 4), self._level(before, 4)
-            away = median(math.hypot(row[1], row[2]) for row in after)
             if (not early and body is not None and sat is not None and body - sat >= STOOD_BODY_RISE_M
                     and body - (BODY_LINE_M - BODY_SLOPE * away) >= BODY_UP_M):
                 return True
@@ -560,7 +569,7 @@ class Postures:
         entry.has_motion = True
         if motion["near"]:
             entry.heard_ms = t_ms
-            entry.levels.append((t_ms, motion["height_m"] + radar_height_m))
+            entry.levels.append((t_ms, motion["height_m"] + radar_height_m, motion["near"]))
         entry.heard_ms = entry.heard_ms or t_ms
         if motion["near"] and motion["top_m"] <= CEILING_M:
             entry.tops.append((t_ms, motion["top_m"] + radar_height_m))
@@ -571,13 +580,12 @@ class Postures:
         if motion["toward"] + motion["away"]:
             entry.fast.append((t_ms, motion["toward"] + motion["away"]))
 
-    @staticmethod
-    def _went_down(entry, t_ms):
+    def _went_down(self, entry, t_ms):
         while entry.levels and t_ms - entry.levels[0][0] > LEVEL_MS:
             entry.levels.popleft()
-        if not entry.levels:
+        if sum(count for *_, count in entry.levels) < frames_at(DROP_POINTS, self.rate):
             return
-        level = median(height for _, height in entry.levels)
+        level = median(height for _, height, _ in entry.levels)
         entry.smooth.append((t_ms, level))
         while t_ms - entry.smooth[0][0] > DROP_MS:
             entry.smooth.popleft()

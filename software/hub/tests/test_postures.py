@@ -371,6 +371,17 @@ class StoodUp(unittest.TestCase):
         self.play(postures, 4, 25_000, .85, .8, 1.15, 1.24)
         self.assertEqual(postures.of(1), STAND)
 
+    def test_rolling_back_from_a_desk_and_in_again_leaves_them_sitting(self):
+        """11/5 23:02: rolled back in the chair to 1.34 m and in again to 1.03 to 1.15 m, a burst with the track 0.36 m nearer and
+        the highest points from 0.97 to 1.19 m. Sitting at a desk that close reads 1.12 to 1.14 m."""
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 10, 0, .55, .72, 1.34, .97, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+        self.play(postures, 1, 10_000, .6, .72, lambda i: 1.34 - i * .033, 1.0, fast=4)   # in to 1.03 m
+        self.play(postures, 4, 11_000, .75, .82, 1.15, 1.19)
+        self.assertEqual(postures.of(1), SIT)
+
     def test_without_the_burst_nothing_changes(self):
         postures = self.seated()
         self.play(postures, 1, 10_000, .6, .62, lambda i: 1.9 - i * .04, 1.0, fast=1)
@@ -739,6 +750,12 @@ class GoingDown(unittest.TestCase):
                            "mean_m_s": 0, "height_m": level - RADAR_M, "top_m": level + .1 - RADAR_M})
         self.quiet(postures, .3, 10_000, 300)
         self.assertEqual(postures.of(1), FLOOR)
+
+    def test_a_drop_of_a_point_or_two_is_not(self):
+        """11/5: the track left at a doorway, 0 to 2 points a frame, read a drop; falls had 7 to 14 a frame going down."""
+        postures = Postures()
+        self.run_through(postures, [1.1] * 20 + [.3] * 20, near=1)
+        self.assertFalse(postures.dropped(1))
 
     def test_it_is_forgotten_after_a_minute(self):
         postures = Postures()
