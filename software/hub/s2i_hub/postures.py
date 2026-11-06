@@ -141,6 +141,7 @@ WALKED_M = .8            # going this far within the window is walking
 AFTER_WALK_MS = 15_000
 TOP_MS, TOP_MIN = 5000, 5   # the highest point is averaged over this long, from at least this many frames with points
 FLOOR_TOP_M = .8         # with its highest points above this, a track is not on the floor
+HEARD_NOW_MS = 1500      # and with no drop seen, someone upright only goes down with TOP_MIN frames of points this recently
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -302,12 +303,16 @@ class Postures:
         if entry.posture == FLOOR:
             return height < OFF_FLOOR_M
         heard = len(entry.tops) >= frames_at(TOP_MIN, self.rate)
-        if entry.has_motion and entry.posture in UPRIGHT and not heard and not (
+        now = sum(self.t_ms - seen_ms <= HEARD_NOW_MS for seen_ms, _ in entry.tops) >= frames_at(TOP_MIN, self.rate)
+        if entry.has_motion and entry.posture in UPRIGHT and not now and not (
                 entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS):
             # someone upright goes down with points, falling or lowering themselves: with next to none, and no drop seen,
             # the track's height is the tracker's guess. On 11/5 someone walked from a desk to 2.5 m away, their track was
             # left 2.1 m off with them gone on, its height 0.22 m and 3 or 4 frames of points in 5 s, and it read on the
-            # floor for 24 s
+            # floor for 24 s. At 21:46 that day someone got up from the desk and walked out of the room: the track stopped
+            # dead 1.7 m off with no points on it, the tracker's height 0.38 m, and 3.6 s after its last point the highest
+            # points left from walking off read under FLOOR_TOP_M. It went on the floor, and staff were told 2 min later
+            # with the room empty. So the points must be on the track now, not just in the last TOP_MS
             return False
         return height < FLOOR_M and not (heard and median(t for _, t in entry.tops) > FLOOR_TOP_M)
 

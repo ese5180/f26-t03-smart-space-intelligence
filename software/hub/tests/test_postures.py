@@ -707,6 +707,29 @@ class GoingDown(unittest.TestCase):
         self.quiet(postures, .3, 8000, 300)
         self.assertNotEqual(postures.of(1), FLOOR)
 
+    def test_a_track_whose_points_stopped_a_moment_ago_does_not_go_to_the_floor(self):
+        """11/5 21:46: someone walked out of the room, their track stopped dead 1.7 m off with no points on it, and 3.6 s
+        after the last of them the highest points left from walking off read under FLOOR_TOP_M. It went on the floor."""
+        postures = Postures()
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        self.assertEqual(postures.of(1), STAND)
+        for i in range(10):   # walking off: a second of low points, and no drop
+            postures.frame([target(.3, 0, 1.7)], RADAR_M, 8000 + i * FRAME_MS, {"track": 1, "near": 3, "toward": 0, "away": 0,
+                           "mean_m_s": 0, "height_m": .9 - RADAR_M, "top_m": .7 - RADAR_M})
+        self.quiet(postures, .3, 9000, 100, y=1.7)
+        self.assertFalse(postures.dropped(1))
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_going_down_slowly_with_points_on_the_track_is_on_the_floor(self):
+        """No drop, but the points are there as they get down: lowering themselves, or a slow fall."""
+        postures = Postures()
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        for i in range(100):
+            postures.frame([target(.3, 0, 1.7)], RADAR_M, 8000 + i * FRAME_MS, {"track": 1, "near": 5, "toward": 0, "away": 0,
+                           "mean_m_s": 0, "height_m": .9 - RADAR_M, "top_m": .7 - RADAR_M})
+        self.assertFalse(postures.dropped(1))
+        self.assertEqual(postures.of(1), FLOOR)
+
     def test_with_a_drop_seen_it_goes_to_the_floor_all_the_same(self):
         """Lying still on the 6.5 cm profile there are next to no points, but going down there were."""
         postures = Postures()
