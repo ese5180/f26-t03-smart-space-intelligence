@@ -154,5 +154,29 @@ class SeatedHeadTests(unittest.TestCase):
         self.assertTrue(self.shown(-100, seated=False, y=500, target=close, body=body))
 
 
+
+class CoarseGridTests(unittest.TestCase):
+    """11/5, 2.5 m off on the tall profile: heights land on lines 0.16 m apart, and a hand held up read on the one just
+    under the head's line, 1.93 m against 1.95 m for someone 1.85 m tall."""
+
+    FAR = {"id": 3, "x_mm": 0, "y_mm": 2500, "z_mm": -300}
+
+    def shown(self, grid, y=2500):
+        hands = Hands()
+        hands.grid = grid
+        target = {**self.FAR, "y_mm": y}
+        body = [[x, yy + y - 2000, z, v, n] for x, yy, z, v, n in BODY]
+        cloud = body + [hand(x=-300, y=y, z=300, speed=0)]
+        return [hands.frame([target], cloud, i * 100, head=lambda track: 220, seated=lambda track: False) for i in range(10)][-1]
+
+    def test_far_off_on_the_fine_grid_the_line_under_the_head_counts(self):
+        self.assertTrue(self.shown(16))
+
+    def test_not_nearer_in(self):
+        self.assertEqual(self.shown(16, y=1500), [])
+
+    def test_nor_on_the_old_grid(self):
+        self.assertEqual(self.shown(8), [])
+
 if __name__ == "__main__":
     unittest.main()

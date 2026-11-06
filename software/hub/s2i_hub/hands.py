@@ -47,6 +47,15 @@ at 2 m on the morning of 11/3 for 78% of the waving against 88%. Leaving out rai
 the head's, or holding a still person's hand for less than 3 s did no better. What is left is mostly the 2 to 3 s
 after a hand comes down, which the radar cannot tell from a hand held still.
 
+Further off on the tall profiles the head line falls between the lines heights land on, r/16 apart. Standing 2.5 m off
+on 11/5, a hand held up read 1.92 to 1.94 m in a third of the frames with points up there and 2.06 to 2.09 m in the
+rest, and waving mostly 1.93 m, against a head line at 1.95 m for someone 1.85 m tall; standing still, nothing came
+over 1.63 m in 86 of 89 frames. So where the lines are COARSE_STEP_M apart or more, from 2.24 m, a point counts over the
+head on the line half a step under it. Replayed, that evening's coached round drew a raised hand in 514 of the camera's
+700 frames against 354, sitting far off in 67 of 71 against none, and drew one where the camera saw none in 108 frames
+against 51, most of them in the 2 s after a hand came down; at noon 604 of 789 against 575, wrongly 124 against 107, and
+the rehearsals scored hands as well as before or better.
+
 On the 6.5 cm profile of 11/4 the head reads where it is. Someone 1.85 m tall standing still 2 m off for a fall
 rehearsal had their highest points at 1.77 to 1.91 m, never raised a hand, and was drawn with one up the whole time. So
 a raised point must also be over the head, as standing or sitting puts it for someone of the height set for the room,
@@ -114,10 +123,13 @@ STILL_KEEP_MS = 10_000   # a hand up is kept up by raised points at zero speed t
 TAKE_OVER_MS = 1500      # a track turning up this soon within NEAR_M of one that went takes on its hand
 OVER_MS, OVER_SHARE = 1500, .3   # with the head known: up once this share of this long's frames had points over it...
 KEEP_MS, KEEP_SHARE = 2000, .2   # ...and kept up while this share of this long's frames still have
+COARSE_STEP_M = .14      # on a fine grid, where heights land on lines this far apart or more, a line half a step under the
+                         # head's counts as over it
 
 
 class Hands:
     rate = 1.0   # frames a second over 10; FRAMES is counted at 10
+    grid = 8     # heights land on lines range / grid apart, as the radar's profile has it (postures.py)
 
     def __init__(self):
         self.raised = {}     # track id: deque of (t_ms, x, y, z, points, nearer) for each frame with raised points, in mm
@@ -188,6 +200,9 @@ class Hands:
         track = target["id"]
         frames = self.over.setdefault(track, deque())
         side_mm = SEATED_SIDE_M * 1000 if seated else None
+        step_mm = math.hypot(target.get("x_mm", 0) - radar[0], target.get("y_mm", 0) - radar[1]) / self.grid
+        if self.grid > 8 and step_mm >= COARSE_STEP_M * 1000:
+            head_mm -= step_mm / 2
         frames.append((now_ms, self._raised(target, points, radar, still=True, head_mm=head_mm, by_head=True, side_mm=side_mm)))
         while now_ms - frames[0][0] > max(OVER_MS, KEEP_MS):
             frames.popleft()

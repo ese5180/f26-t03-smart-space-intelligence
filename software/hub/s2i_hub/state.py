@@ -550,7 +550,7 @@ class GatewayState:
         self.radar.boot_id = boot
         self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS} | {key: p.get(key) for key in ("points_peak", "processing_us", "sending_us")} \
             | {"profile": p.get("profile", "standard"), "frame_ms": p.get("frame_ms") or protocol.FRAME_MS}
-        self.postures.grid = protocol.HEIGHT_GRID.get(self.radar.status["profile"], Postures.grid)
+        self.postures.grid = self.hands.grid = protocol.HEIGHT_GRID.get(self.radar.status["profile"], Postures.grid)
         self.rate = protocol.FRAME_MS / self.radar.status["frame_ms"]
         self.postures.rate = self.people.rate = self.steady.rate = self.hands.rate = self.rate
         self.link_health.expected_fps = round(1000 / self.radar.status["frame_ms"], 1)
