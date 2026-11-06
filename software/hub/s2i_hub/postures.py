@@ -126,7 +126,20 @@ desk 1.45 m away, the highest points at 0.75 to 0.79 m, read on the floor for 15
 apart: 0.41 to 0.64 m on that chair and 0.64 to 0.70 m at the desk, against 0.25 to 0.36 m sitting on the floor 3 m off
 on 11/4 and at most 0.27 m lying there. So with no drop seen, someone upright whose body reads 0.4 m or more is not on
 the floor, wherever the body tells. Replayed, both went; sitting on the floor read so at most 1 s later than before, and
-the falls in the rehearsals and every check and alert of 11/4 and 11/5 came out as before."""
+the falls in the rehearsals and every check and alert of 11/4 and 11/5 came out as before.
+
+Further off the body's line was too high for the 16-bin grid. Coached on 11/5 with the camera as the answer, the body's
+still points read 0.83 to 0.99 m standing 2.4 to 2.5 m away and 0.66 to 0.76 m sitting 2.6 to 2.7 m away, landing on
+lines 0.16 m apart there, against a line at 0.90 m: standing on the lower line was read as sitting just after the walk,
+and stayed so, wrong in three of four steps standing there that evening. Sitting 3.1 m off they read 0.41 to 0.64 m, and
+standing 3.1 m off on 11/4 0.86 to 0.87 m. So from 1.6 m the line falls to 0.81 m at 2.5 m and 0.76 m at 3.1 m. A hand
+held still up counts among the still points, and in a rehearsal on 11/4 lifted a sitter's 2.7 m off to 0.96 to 1.14 m,
+over that line: the line stands nobody up with an arm up or moving up there in the last 1.5 s. And lowering a hand
+sitting 2.7 m off that evening lifted the body from 0.75 to 0.96 m for under 2 s with a burst, read as standing up where
+they sat: a body risen so must still be up 2 s after the move. Replayed, the evening's coached round read posture right,
+one person shown, in 91.1% of frames against 75.8%, standing far off in all of it against a quarter; the round at noon
+came out as before, the rehearsals and seat trials no worse, and sitting and standing about the room on 11/4 and 11/5
+against the camera exactly as before."""
 from collections import deque
 import math
 from statistics import mean, median
@@ -172,7 +185,8 @@ KNEE_OUT_M = (.25, .8)   # knees stick out of the body this far,
 KNEE_BEHIND_M = .05      # and no further behind it, seen from the radar, than this: what is, is as likely the body's own reflection
 FACING_MS, FACING_LEAST = 8000, 8   # which way they face, from their knees' points over this long, at least this many,
 FACING_TOGETHER = .5     # pointing the same way: the mean of their directions at least this long
-BODY_LINE_M, BODY_SLOPE = 1.15, .10   # sitting is under BODY_LINE_M - BODY_SLOPE * metres away, standing over it
+BODY_LINE_BY_M = ((1.1, 1.04), (1.6, .99), (2.5, .81), (3.1, .76))   # sitting is under this, standing over it, (metres
+# off, line) and in straight lines between: to 1.6 m 1.15 m less 0.1 m a metre, as the seat trials of 11/3 had it
 BODY_UP_M, BODY_DOWN_M = .05, .04     # by this much over it to stand someone up, under it to sit them down
 BODY_FROM_M = 1.1        # nearer than this the line is too close to a sitter: someone at a desk 0.75 m away read 1.02 m
 BODY_HELD_MS = 5000      # with too few still points a moment, what they last told stands this long
@@ -194,6 +208,7 @@ CLOSE_STOOD_TOP_M = 1.21  # ending within NEAR_M, at least this high. Sitting th
 # chair from 0.9 to 1.34 m and in again, a burst with the track 0.36 m nearer and the highest points 0.97 then 1.19 m: read
 # standing for 50 s, sitting all the while. The five stand-ups of the 11/3 seat trials that ended this close read 1.23 to 1.32
 STOOD_BODY_RISE_M = .15  # or the body's still points rose this much, to over the line: standing up where they sat
+BODY_RISE_HELD_MS = 2000 # and stayed up this long after the move, as it still is
 OFF_FLOOR_MS = 8000      # just up from the floor, the line says whether they sit or stand
 SAT_MOVED_M = .3       # sitting down it goes this far: 0.51 to 0.87 m in the seat trials, 0.35 m 1.3 m out, 0.37 m 3.2 m out,
 SAT_TOP_M = 1.25         # with the highest points under this: 0.83 to 1.22 m after each, and 1.34 waving standing
@@ -384,7 +399,7 @@ class Postures:
             # someone getting up 2.1 m off read sitting 13 s, though their body was over the line from 5 s
             return STAND if over > BODY_UP_M else SIT
         if entry.posture == SIT and sat_at >= MOVES_FROM_M:
-            if self._stood_up(entry, t_ms) or (min(lately) > LINE_UP_M and top >= self._stood_top(away)):
+            if self._stood_up(entry, t_ms) or (min(lately) > LINE_UP_M and top >= self._stood_top(away) and not armed):
                 entry.stood_ms = t_ms   # however it was seen: close by, the line under standing is over the head
                 return STAND
             return SIT
@@ -464,7 +479,7 @@ class Postures:
                 return True
             body, sat = self._level(after, 4), self._level(before, 4)
             if (not early and body is not None and sat is not None and body - sat >= STOOD_BODY_RISE_M
-                    and body - (BODY_LINE_M - BODY_SLOPE * away) >= BODY_UP_M):
+                    and body - self._body_line(away) >= BODY_UP_M and self._body_held(after, sat, away, t_ms, t0)):
                 return True
         return False
 
@@ -526,7 +541,19 @@ class Postures:
         """How far the body's still points sit over the line between sitting and standing, where they can tell, or None."""
         if entry.body is None or not self._body_reads(away):
             return None
-        return entry.body - (BODY_LINE_M - BODY_SLOPE * away)
+        return entry.body - self._body_line(away)
+
+    @staticmethod
+    def _body_line(away):
+        """The body's height between sitting and standing, this far off."""
+        return by_distance(BODY_LINE_BY_M, away)
+
+    def _body_held(self, after, sat, away, t_ms, t0):
+        """Has the body stayed up BODY_RISE_HELD_MS since the move, and is it up still?"""
+        if t_ms - t0 < MOVE_AFTER_MS + BODY_RISE_HELD_MS:
+            return False
+        now = self._level([row for row in after if row[0] >= t_ms - MOVE_READ_MS], 4)
+        return now is not None and now - sat >= STOOD_BODY_RISE_M and now - self._body_line(away) >= BODY_UP_M
 
     def _head_up(self, entry, t_ms, radar_height_m, ms):
         """Has the head shown above the radar in enough of these frames, those with an arm up left out?"""

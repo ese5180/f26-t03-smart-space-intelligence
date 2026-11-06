@@ -271,6 +271,48 @@ class WalkThenStop(unittest.TestCase):
         self.assertEqual(self.walk_then_stop(.84), SIT)
 
 
+class FarBody(unittest.TestCase):
+    """11/5, coached with the camera, 16 height bins: the body's still points read 0.83 to 0.99 m standing 2.4 to 2.5 m
+    away, on lines 0.16 m apart there, and 0.66 to 0.76 m sitting 2.6 to 2.7 m away."""
+
+    def play(self, postures, seconds, start_ms, body, y, top, fast=0, hand=False):
+        for i in range(int(seconds * 1000 / FRAME_MS)):
+            motion = {"track": 1, "near": 8, "toward": fast, "away": 0, "mean_m_s": 0, "height_m": -.6, "top_m": top - RADAR_M,
+                      "raised": int(hand), "raised_moving": 0}
+            postures.frame([target(.9, 0, y if not callable(y) else y(i))], RADAR_M, start_ms + i * FRAME_MS, motion,
+                           hand_up=lambda track: hand, body=lambda track: body)
+
+    def seated(self):
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 20, 0, .75, 2.7, 1.0)
+        self.assertEqual(postures.of(1), SIT)
+        return postures
+
+    def test_standing_on_the_lower_line_after_a_walk_is_standing(self):
+        postures = Postures()
+        postures.grid = 16
+        self.play(postures, 6, 0, 1.05, 1.5, 1.4, fast=1)
+        self.assertEqual(postures.of(1), STAND)
+        self.play(postures, 2, 6000, .99, lambda i: 1.5 + i * .0475, 1.3, fast=2)   # walking out to 2.45 m
+        self.play(postures, 12, 8000, .84, 2.45, 1.15, fast=1)
+        self.assertEqual(postures.of(1), STAND)
+
+    def test_lowering_a_hand_sitting_is_not_standing_up(self):
+        """23:06 that evening: a burst as the hand came down, and the body 0.94 to 0.97 m for under 2 s, then back."""
+        postures = self.seated()
+        self.play(postures, 1, 20_000, .75, 2.7, 1.3, fast=4)
+        self.play(postures, 1.8, 21_000, .96, 2.66, 1.3)
+        self.play(postures, 6, 22_800, .75, 2.66, 1.3)
+        self.assertEqual(postures.of(1), SIT)
+
+    def test_a_hand_held_up_sitting_is_not_standing(self):
+        """In a rehearsal on 11/4, 2.7 m off, a hand held up lifted the body's still points to 0.96 to 1.14 m."""
+        postures = self.seated()
+        self.play(postures, 6, 20_000, 1.05, 2.7, 1.46, fast=2, hand=True)
+        self.assertEqual(postures.of(1), SIT)
+
+
 class StoodUp(unittest.TestCase):
     """11/3, seven seat trials 1.6 to 2.2 m away: each stand-up was a burst of fast points with the track 0.32 to 0.94 m
     nearer the radar and then the highest points at 1.21 to 1.55 m, while the body's still points standing read 0.79 to
