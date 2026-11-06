@@ -410,6 +410,46 @@ class Split(unittest.TestCase):
         self.assertEqual(len(self.run_for(track(1, 0, 1900), track(2, -300, 1850))), 1)
 
 
+class LeftStill(unittest.TestCase):
+    """11/5 at 23:04: walking from a desk to 2.5 m away, someone's old track was left 1.1 to 1.4 m behind them, the radar
+    not moving it at all for 32 s, with points from their arm round it, and the room showed two people."""
+
+    OLD = (-1346, 2233)
+
+    def run_through(self, people, frames, start=0, walker=True, other=None):
+        """The old track stays put. A walker comes in from 3.5 m and stands swaying 1.2 m from it; other, if given, is
+        (x, from y, to y) of someone walking at the same time, further off."""
+        seen = None
+        for i in range(start, start + frames):
+            targets, counts = [high(1, *self.OLD, .9)], [(1, 3)]
+            if walker and i >= start + frames - 400:
+                step = i - (start + frames - 400)
+                sway = (i % 7) * 15
+                targets.append(high(2, -100 + sway, max(2450, 3500 - step * 100) - sway, 1.1))
+                counts.append((2, 8))
+            if other and i >= start + frames - 400 and i < start + frames - 380:
+                step = i - (start + frames - 400)
+                targets.append(high(3, other[0], other[1] + (other[2] - other[1]) * step / 20, 1.1))
+                counts.append((3, 8))
+            seen = [t["id"] for t in people.among(targets, i * PERIOD_MS, summed(*counts))]
+        return seen
+
+    def test_left_still_beside_someone_moving_is_nobody(self):
+        self.assertEqual(self.run_through(People(), 6400), [2])
+
+    def test_still_with_nobody_moving_near_is_someone(self):
+        self.assertEqual(self.run_through(People(), 6400, walker=False), [1])
+
+    def test_not_before_the_room_has_been_watched_a_while(self):
+        """Started with people already in, the Hub has not yet seen whether there are two."""
+        self.assertEqual(self.run_through(People(), 800), [1, 2])
+
+    def test_not_once_two_have_been_seen_moving_at_once(self):
+        """In class on 11/2, three people standing still near each other kept tracks the radar did not move either, and
+        two people walking about at once had been seen minutes before."""
+        self.assertEqual(self.run_through(People(), 6400, other=(2500, 0, 2000)), [1, 2])
+
+
 class ArmUp(unittest.TestCase):
     """11/3 at 16:51: someone on a chair 1.1 m away raised an arm and their track was pulled 0.77 m along it."""
 

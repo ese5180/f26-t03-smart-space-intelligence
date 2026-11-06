@@ -78,7 +78,21 @@ to find again later.
 Replayed, the recordings of the split went from two people in 93%, 19% and 4.3% of frames to none, three single-person
 evenings on the older profiles from up to 7.4% to up to 0.9%, with no frame more showing nobody. In the two class
 recordings of 11/2, where three people stood within a metre, frames showing all three went from 18.5% to 14.4% and 6.4% to
-5.8%, against 6.6% and 3.9% holding close tracks together."""
+5.8%, against 6.6% and 3.9% holding close tracks together.
+
+The tracker also leaves a track behind and stops it dead. On 11/5 at 23:04 someone walked from a desk to 2.5 m away, and
+their old track stayed 1.1 to 1.4 m from them for 32 s without the radar moving it at all, points from their raised arm
+round it: the room showed two people while they raised and waved a hand. At noon that day such tracks sat 0.2 to 1.3 m
+from them for up to 32 s. Someone sitting still is stopped dead too, alone at a desk that morning for up to 105 s, but
+with nobody moving beside them. So a track the radar has not moved for 2 s, or moved no more than 6 times in 3 s, is
+nobody while one within 1.5 m of it moves. Not where there may be two people: in class on 11/2 three people standing
+still near each other held tracks the radar did not move either, and hiding them took frames showing all three from
+16.6% and 14.4% to 3.5% and 2.1%. Two people show as two tracks moving at once, each with points of its own, further
+apart than one body's points reach: 1.6 m for 1 s happened in every class recording and in none of one person at home
+on 11/4 and 11/5, where the longest was 0.75 s. Seen within 10 minutes, or before the radar has watched that long,
+nothing is hidden. Replayed, frames showing two while the camera saw one person went from 836 to 342 at noon on 11/5,
+553 to 73 that evening and 501 to 237 on the night of 11/4; the coached round at noon read posture right with one
+person shown in 87.8% of frames against 80.4%, and the class recordings, rehearsals and seat trials came out as before."""
 from collections import deque
 import math
 from statistics import median
@@ -119,6 +133,13 @@ MIRROR_RANGE = (1.8, 3.4)   # ...this many times as far off...
 MIRROR_SHARE, MIRROR_MS = .25, 3000   # ...with no more than this share of their points over this long is their reflection
 MIRROR_CLOSE_M = .75        # and close to the radar, whatever its points, at 1.8 to 2.6 times as far...
 MIRROR_CLOSE_DEG = 30       # ...within this of their bearing
+STILL_MS = 2000       # a track the radar has not moved for this long, while one near it moves, is nobody...
+STILL_NEAR_MM = 1500  # ...that near...
+STALE_MS, STALE_MOVES = 3000, 6   # ...and moved no more often than this over this long is as good as not moved at all...
+COMPANY_MM, COMPANY_MS = 1600, 1000   # ...unless two people have been seen: two tracks this far apart moving at once this long,
+COMPANY_POINTS = 10   # each with this many points of its own a second where the node says so,
+COMPANY_MEMORY_MS = 600_000   # this recently, or before the radar has been watched this long
+LIVE_MS, LIVE_SHARE = 1000, .6   # moving: the radar moved it in this share of the frames over this long
 
 
 def spot(target):
@@ -145,6 +166,10 @@ class Track:
         self.left_by = None       # the track that walked off from it
         self.walked_ms = None     # when it first got MOVED_MM from where it began, upright
         self.clear_ms = None      # since when it has been further off than SAME_BODY_MM
+        self.raw = None           # where the radar itself last put it, and since when exactly there
+        self.raw_ms = None
+        self.moves = deque()      # when the radar moved it, over STALE_MS
+        self.recent = deque()     # (t_ms, moved by the radar, points the node counted or None) over LIVE_MS
 
     def note_points(self, motion, t_ms):
         if motion is not None:
@@ -303,6 +328,9 @@ class People:
         self.close = {}      # (older id, younger id): frames in a row the two have been within TWIN_MM
         self.split = {}      # (higher id, lower id): frames in a row the two have looked like one person split in two
         self.raw = {}        # id: where the radar itself put the track this frame
+        self.company_ms = None   # when two people were last seen moving at once
+        self.watched_ms = None   # since when this has been watching
+        self.together_ms = None  # since when two have been, this time
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -437,6 +465,7 @@ class People:
         track, or a list of them, one per track. raw is the frame's targets as the radar put them, before Steady held
         anyone back, if they differ."""
         told = by_track(motion)
+        self.watched_ms = self.watched_ms if self.watched_ms is not None else t_ms
         self.raw = {target["id"]: spot(target) for target in raw or targets}
         self.tracks = {key: track for key, track in self.tracks.items() if t_ms - track.last_ms <= FORGET_MS}
         self.last_seen = {key: spot for key, spot in self.last_seen.items() if t_ms - spot[2] <= RETURN_MS}
@@ -453,6 +482,7 @@ class People:
                 track.beside = None   # the body it began beside has gone, and its number may go to another
             track.last_ms = t_ms
             track.now = (x_mm, y_mm)
+            self._note_raw(track, self.raw.get(target["id"], (x_mm, y_mm)), told.get(target["id"]), t_ms)
             if track.walked_ms is None and math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM and self._upright_track(track):
                 track.walked_ms = t_ms
             if track.left is not None and math.hypot(x_mm - track.left[0], y_mm - track.left[1]) >= MOVED_MM:
@@ -465,7 +495,51 @@ class People:
                             or self._heard(track, target, targets, told.get(target["id"])))
             if track.person and track.beside is None and track.left is None:   # part of someone, or left behind, is nobody to find
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
-        return self._one_body(self._mirrored(self._split(self._hollow([target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms), t_ms)
+        self._company(t_ms)
+        return self._one_body(self._still(self._mirrored(self._split(self._hollow(
+            [target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms), t_ms), t_ms)
+
+    @staticmethod
+    def _note_raw(track, at, motion, t_ms):
+        moved = at != track.raw
+        if moved:
+            track.raw, track.raw_ms = at, t_ms
+            track.moves.append(t_ms)
+        while track.moves and t_ms - track.moves[0] > STALE_MS:
+            track.moves.popleft()
+        track.recent.append((t_ms, moved, motion.get("near", 0) if motion else None))
+        while t_ms - track.recent[0][0] > LIVE_MS:
+            track.recent.popleft()
+
+    def _still_ms(self, track, t_ms):
+        """How long the radar has as good as not moved this track."""
+        if t_ms - track.first_ms >= STALE_MS and len(track.moves) <= frames_at(STALE_MOVES, self.rate):
+            return max(t_ms - track.raw_ms, STALE_MS)
+        return t_ms - track.raw_ms
+
+    def _moving(self, track):
+        """Is the radar moving this track frame after frame, with points of its own where the node says?"""
+        told = [n for _, _, n in track.recent if n is not None]
+        return (len(track.recent) >= frames_at(5, self.rate) and sum(moved for _, moved, _ in track.recent) >= LIVE_SHARE * len(track.recent)
+                and (not told or sum(told) >= frames_at(COMPANY_POINTS, self.rate)))
+
+    def _company(self, t_ms):
+        moving = [track.raw for track in self.tracks.values() if track.person and track.raw and self._moving(track)]
+        if any(math.dist(a, b) > COMPANY_MM for i, a in enumerate(moving) for b in moving[i + 1:]):
+            self.together_ms = t_ms if self.together_ms is None else self.together_ms
+            if t_ms - self.together_ms >= COMPANY_MS:
+                self.company_ms = t_ms
+        else:
+            self.together_ms = None
+
+    def _still(self, shown, t_ms):
+        """Hides a track the radar has stopped while someone near it moves, unless two people have been seen lately."""
+        if t_ms - self.watched_ms < COMPANY_MEMORY_MS or (self.company_ms is not None and t_ms - self.company_ms <= COMPANY_MEMORY_MS):
+            return shown
+        still = {target["id"]: self._still_ms(self.tracks[target["id"]], t_ms) for target in shown}
+        return [target for target in shown if not (still[target["id"]] >= STILL_MS and any(
+            still[other] < STILL_MS and math.dist(self.tracks[target["id"]].raw, self.tracks[other].raw) <= STILL_NEAR_MM
+            for other in still if other != target["id"]))]
 
     def _began_beside(self, target, targets):
         """The nearest counted track within SAME_BODY_MM of a new one, or None. Not when it is nearer still to where
