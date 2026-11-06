@@ -461,7 +461,7 @@ class GatewayState:
             motions = [motion for motion in motions if not self.steady.holding(motion["track"])]
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self._rules_m()
-        people = self.people.among(inside, now_ms, told)
+        people = self.people.among(inside, now_ms, told, p["targets"])
         notes = self.postures.frame(people, self._rules_m(), now_ms, motions, lambda track: track in self.hands.up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),

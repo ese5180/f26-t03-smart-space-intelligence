@@ -517,6 +517,18 @@ class OneBody(unittest.TestCase):
             seen = ids(people, track(1, 0, 1000), track(2, x, 1000), t_ms=i * PERIOD_MS)
         self.assertEqual(seen, [1])
 
+    def test_held_back_where_they_were_is_not_getting_clear(self):
+        """11/5 at 23:32: one person at a desk held two tracks, and Steady kept one where it had been, 1.11 m from the
+        other, while the radar had the two 0.35 to 0.45 m apart. After 3 s they counted as two for nearly 8 minutes."""
+        people = People()
+        ids(people, track(1, 0, 1300), t_ms=0)
+        for i in range(1, 10):
+            people.among([track(1, 0, 1300), track(2, 600, 1200)], i * PERIOD_MS)
+        for i in range(10, 80):
+            seen = [t["id"] for t in people.among([track(1, -100, 1300), track(2, 1000, 1200)], i * PERIOD_MS,
+                                                  raw=[track(1, 450, 1250), track(2, 850, 1200)])]
+        self.assertEqual(seen, [1])
+
     def test_when_the_first_ends_the_second_carries_on(self):
         people = People()
         ids(people, track(1, 0, 1000), t_ms=0)

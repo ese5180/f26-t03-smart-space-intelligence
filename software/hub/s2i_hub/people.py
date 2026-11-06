@@ -48,7 +48,11 @@ is the same body, after the rules above have had their say, until it has been mo
 then on it is someone else. Someone who walks up beside another person began further off and still counts, and when the
 first track ends the second carries on. Lying down, one body is as long as the person: in a rehearsal on 11/4 going down
 to the floor split the two 1.45 m apart, and they stayed 0.85 m apart lying there, so with either track's middle under
-0.6 m the reach is 1.6 m.
+0.6 m the reach is 1.6 m. How far apart they are is the nearer of where they are shown and where the radar has them,
+since Steady holds a track back where its person was when it slides without speed, and the two tracks of one body slide
+that way: on 11/5 at 23:32 it kept one 1.11 m from the other while the radar had them 0.35 to 0.45 m apart, and the two
+then counted as two for nearly 8 minutes. Replayed, frames showing two while the camera saw one person went from 5,871 to
+none in that recording, with no other recording of 11/4 and 11/5 changed, and the class recordings of 11/2 as before.
 
 A track can also begin further off and come to someone. In the same rehearsal the chair being pulled up held a track that
 began 1.13 m from the person, walked the 0.8 m that makes a doubtful track count, and sat 0.1 to 0.6 m from them for two
@@ -298,6 +302,7 @@ class People:
         self.last_seen = {}  # id: where a person was, kept a while after their track ends
         self.close = {}      # (older id, younger id): frames in a row the two have been within TWIN_MM
         self.split = {}      # (higher id, lower id): frames in a row the two have looked like one person split in two
+        self.raw = {}        # id: where the radar itself put the track this frame
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -427,10 +432,12 @@ class People:
         return (track.heard >= frames_at(HEARD_FRAMES, self.rate) and math.hypot(x_mm, y_mm) <= HEARD_REACH_MM
                 and all(math.hypot(x_mm - x, y_mm - y) > APART_MM for x, y in counted))
 
-    def among(self, targets, t_ms, motion=None):
+    def among(self, targets, t_ms, motion=None, raw=None):
         """The targets of this frame that are people, in the same form and order. motion is the node's summary of one
-        track, or a list of them, one per track."""
+        track, or a list of them, one per track. raw is the frame's targets as the radar put them, before Steady held
+        anyone back, if they differ."""
         told = by_track(motion)
+        self.raw = {target["id"]: spot(target) for target in raw or targets}
         self.tracks = {key: track for key, track in self.tracks.items() if t_ms - track.last_ms <= FORGET_MS}
         self.last_seen = {key: spot for key, spot in self.last_seen.items() if t_ms - spot[2] <= RETURN_MS}
         here = {target["id"] for target in targets}
@@ -483,6 +490,11 @@ class People:
         track = self.tracks.get(key)
         return track and track.walked_ms
 
+    def _raw_gap(self, a, b):
+        """How far apart the radar itself has two tracks. Steady holds a track back where its person was when it slides
+        without speed, and two tracks on one body slide that way."""
+        return math.dist(self.raw[a], self.raw[b]) if a in self.raw and b in self.raw else math.inf
+
     def _upright(self, key):
         """Is this track's middle as high as someone walking? Without heights it is taken to be."""
         return self._upright_track(self.tracks[key])
@@ -515,7 +527,7 @@ class People:
             track = self.tracks[target["id"]]
             other = where.get(track.beside)
             reach = LYING_MM if other is not None and (self._lying(target["id"]) or self._lying(track.beside)) else SAME_BODY_MM
-            if other is not None and math.dist(spot(target), other) > reach:
+            if other is not None and min(math.dist(spot(target), other), self._raw_gap(target["id"], track.beside)) > reach:
                 track.clear_ms = track.clear_ms or t_ms
                 if t_ms - track.clear_ms >= CLEAR_MS:
                     track.beside = None   # got clear: someone else
