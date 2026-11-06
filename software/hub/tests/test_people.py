@@ -444,6 +444,37 @@ class LeftStill(unittest.TestCase):
         """Started with people already in, the Hub has not yet seen whether there are two."""
         self.assertEqual(self.run_through(People(), 800), [1, 2])
 
+    def watched(self, people, frames=6000):
+        """Ten minutes of one person sitting still on their own, the radar moving their track now and then."""
+        for i in range(frames):
+            people.among([high(1, *self.OLD, .9)] if i < 50 else [high(1, self.OLD[0] + (i // 50) % 2, self.OLD[1], .9)],
+                         i * PERIOD_MS, summed((1, 3)))
+        return frames
+
+    def test_one_still_far_longer_than_the_person_beside_it_is_nobody(self):
+        """11/5 at noon, sitting still 3.1 m off: their own track stopped 1 to 7 s at a time, the old one 0.6 m off for
+        16 to 32 s."""
+        people = People()
+        start = self.watched(people)
+        for i in range(start, start + 400):   # in from 4 m, then still 0.6 m from the old track, moved once every 5 s
+            step = i - start
+            y = max(2650, 4000 - step * 100)
+            x = -900 + (step // 50) % 2 * 10 if y == 2650 else -900
+            seen = [t["id"] for t in people.among([high(1, *self.OLD, .9), high(2, x, y, .9)], i * PERIOD_MS,
+                                                  summed((1, 3), (2, 6)))]
+        self.assertEqual(seen, [2])
+
+    def test_of_two_tracks_on_top_of_each_other_one_is_shown(self):
+        """At noon the old track sat 0.2 m from the person's, the radar moving each in turn."""
+        people = People()
+        start = self.watched(people)
+        for i in range(start, start + 60):   # in from 4 m to 0.2 m from the old track, and both wobble
+            a, b = (i % 2) * 20, (i % 3) * 20
+            y = max(2433, 4000 - (i - start) * 100)
+            seen = [t["id"] for t in people.among([high(1, -1346 + a, 2233, .9), high(2, -1346 + b, y, .9)], i * PERIOD_MS,
+                                                  summed((1, 5), (2, 5)))]
+        self.assertEqual(len(seen), 1)
+
     def test_not_once_two_have_been_seen_moving_at_once(self):
         """In class on 11/2, three people standing still near each other kept tracks the radar did not move either, and
         two people walking about at once had been seen minutes before."""

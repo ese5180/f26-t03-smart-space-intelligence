@@ -92,7 +92,14 @@ apart than one body's points reach: 1.6 m for 1 s happened in every class record
 on 11/4 and 11/5, where the longest was 0.75 s. Seen within 10 minutes, or before the radar has watched that long,
 nothing is hidden. Replayed, frames showing two while the camera saw one person went from 836 to 342 at noon on 11/5,
 553 to 73 that evening and 501 to 237 on the night of 11/4; the coached round at noon read posture right with one
-person shown in 87.8% of frames against 80.4%, and the class recordings, rehearsals and seat trials came out as before."""
+person shown in 87.8% of frames against 80.4%, and the class recordings, rehearsals and seat trials came out as before.
+
+At noon some of it was left. Sitting still 3.1 m off, the person's own track was stopped by the radar 1 to 7 s at a
+time, and the old one 0.6 m from them for 16 to 32 s; standing, the old track sat 0.2 m from theirs, the two moving by
+turns. With nobody else seen, a track still 10 s longer than one within 1.5 m of it is nobody too, and of two tracks
+within TWIN_MM frame after frame for TWIN_FRAMES the stiller is the same body as the other. Frames showing two while
+the camera saw one went on from 342 to 220 at noon, the round read right with one person shown in 90.6% of frames, and
+nothing else changed: the class recordings, rehearsals, seat trials, and every check and alert of 11/4 and 11/5."""
 from collections import deque
 import math
 from statistics import median
@@ -140,6 +147,8 @@ COMPANY_MM, COMPANY_MS = 1600, 1000   # ...unless two people have been seen: two
 COMPANY_POINTS = 10   # each with this many points of its own a second where the node says so,
 COMPANY_MEMORY_MS = 600_000   # this recently, or before the radar has been watched this long
 LIVE_MS, LIVE_SHARE = 1000, .6   # moving: the radar moved it in this share of the frames over this long
+STALER_MS = 10_000    # so is one still this much longer than one near it, and of two within TWIN_MM for TWIN_FRAMES the
+                      # stiller is the same body
 
 
 def spot(target):
@@ -331,6 +340,7 @@ class People:
         self.company_ms = None   # when two people were last seen moving at once
         self.watched_ms = None   # since when this has been watching
         self.together_ms = None  # since when two have been, this time
+        self.alone_close = {}    # (id, id): frames in a row two have been within TWIN_MM, with nobody else seen
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -533,13 +543,26 @@ class People:
             self.together_ms = None
 
     def _still(self, shown, t_ms):
-        """Hides a track the radar has stopped while someone near it moves, unless two people have been seen lately."""
+        """Hides a track the radar has stopped while someone near it moves, or that it has stopped far longer than one near
+        it, and the stiller of two that stay as close as one body's tracks, unless two people have been seen lately."""
         if t_ms - self.watched_ms < COMPANY_MEMORY_MS or (self.company_ms is not None and t_ms - self.company_ms <= COMPANY_MEMORY_MS):
+            self.alone_close = {}
             return shown
         still = {target["id"]: self._still_ms(self.tracks[target["id"]], t_ms) for target in shown}
-        return [target for target in shown if not (still[target["id"]] >= STILL_MS and any(
-            still[other] < STILL_MS and math.dist(self.tracks[target["id"]].raw, self.tracks[other].raw) <= STILL_NEAR_MM
-            for other in still if other != target["id"]))]
+        gap = lambda a, b: math.dist(self.tracks[a].raw, self.tracks[b].raw)
+        hidden = {key for key in still if still[key] >= STILL_MS and any(
+            gap(key, other) <= STILL_NEAR_MM and (still[other] < STILL_MS or still[key] - still[other] >= STALER_MS)
+            for other in still if other != key)}
+        close = {}
+        keys = sorted(still)
+        for i, a in enumerate(keys):
+            for b in keys[i + 1:]:
+                if gap(a, b) <= TWIN_MM:
+                    close[a, b] = self.alone_close.get((a, b), 0) + 1
+                    if close[a, b] >= frames_at(TWIN_FRAMES, self.rate):
+                        hidden.add(max((a, b), key=lambda key: (still[key], self.tracks[key].first_ms)))
+        self.alone_close = close
+        return [target for target in shown if target["id"] not in hidden]
 
     def _began_beside(self, target, targets):
         """The nearest counted track within SAME_BODY_MM of a new one, or None. Not when it is nearer still to where
