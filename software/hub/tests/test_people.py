@@ -481,6 +481,35 @@ class LeftStill(unittest.TestCase):
         self.assertEqual(self.run_through(People(), 6400, other=(2500, 0, 2000)), [1, 2])
 
 
+class AtTheRadar(unittest.TestCase):
+    """11/4 from 22:39: someone at a desk 0.7 to 1.2 m from the radar had a second track 0.12 to 0.4 m from it, where their
+    arm reached across the desk."""
+
+    def test_a_track_at_the_radar_is_nobody_beside_someone(self):
+        """Sitting still, the person's track stopped by the radar; the one at the radar moving with the arm."""
+        people = People()
+        for i in range(6000):   # ten minutes at the desk, the radar moving their track now and then
+            people.among([track(1, (i // 50) % 2, 900)], i * PERIOD_MS, summed((1, 6)))
+        for i in range(6000, 6100):
+            seen = [t["id"] for t in people.among([track(1, 0, 900), track(2, -150 + i % 3 * 20, 200)], i * PERIOD_MS,
+                                                  summed((1, 6), (2, 6)))]
+        self.assertEqual(seen, [1])
+
+    def test_on_its_own_it_still_counts(self):
+        """An occupied room shown empty is the worse mistake."""
+        self.assertEqual(ids(People(), track(1, 0, 300)), [1])
+
+    def test_steady_puts_nobody_there(self):
+        """Believing a track that came nearer, Steady held one person 0.25 m from the radar for two minutes while the radar
+        had them 0.8 to 0.95 m away."""
+        steady = Steady()
+        for i in range(10):
+            steady.among([track(1, 0, 900)], i * PERIOD_MS, {"track": 1, "near": 6, "toward": 0, "away": 0})
+        steady.among([track(1, 0, 250)], 1000, {"track": 1, "near": 6, "toward": 0, "away": 0})
+        out = steady.among([track(1, 0, 900)], 1100, {"track": 1, "near": 6, "toward": 0, "away": 0})
+        self.assertEqual(spot_of(out[0]), (0, 900))
+
+
 class ArmUp(unittest.TestCase):
     """11/3 at 16:51: someone on a chair 1.1 m away raised an arm and their track was pulled 0.77 m along it."""
 

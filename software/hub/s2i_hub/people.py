@@ -99,7 +99,18 @@ time, and the old one 0.6 m from them for 16 to 32 s; standing, the old track sa
 turns. With nobody else seen, a track still 10 s longer than one within 1.5 m of it is nobody too, and of two tracks
 within TWIN_MM frame after frame for TWIN_FRAMES the stiller is the same body as the other. Frames showing two while
 the camera saw one went on from 342 to 220 at noon, the round read right with one person shown in 90.6% of frames, and
-nothing else changed: the class recordings, rehearsals, seat trials, and every check and alert of 11/4 and 11/5."""
+nothing else changed: the class recordings, rehearsals, seat trials, and every check and alert of 11/4 and 11/5.
+
+The radar also holds tracks right beside itself. At the desk on 11/4 from 22:39, someone sitting 0.7 to 1.2 m from it
+had a second track 0.12 to 0.4 m from the radar at its own height, where an arm reaches across the desk and no body can
+be, for minutes at a time. They were hidden as part of it, or as still beside it moving, and the room showed the track
+at the radar instead of them, or both; and Steady, believing a track that came nearer, held their place 0.25 m from the
+radar for two minutes while the radar had them 0.8 to 0.95 m away. So a track nearer than AT_RADAR_MM across the floor
+counts only while there is nobody else, nobody is taken for part of it or seen as still beside it, it is no sign of a
+second person, and Steady never puts anyone there. Replayed, frames showing only the track at the radar while the
+camera saw the person went from 3,152 to 315 that evening, the radar holding no other track then, and frames showing
+two from 237 to none; nothing else changed, the class recordings, rehearsals, seat trials and every check and alert of
+11/4 and 11/5 included."""
 from collections import deque
 import math
 from statistics import median
@@ -140,6 +151,7 @@ MIRROR_RANGE = (1.8, 3.4)   # ...this many times as far off...
 MIRROR_SHARE, MIRROR_MS = .25, 3000   # ...with no more than this share of their points over this long is their reflection
 MIRROR_CLOSE_M = .75        # and close to the radar, whatever its points, at 1.8 to 2.6 times as far...
 MIRROR_CLOSE_DEG = 30       # ...within this of their bearing
+AT_RADAR_MM = 400     # a track nearer the radar than this across the floor is its own clutter or an arm on the desk
 STILL_MS = 2000       # a track the radar has not moved for this long, while one near it moves, is nobody...
 STILL_NEAR_MM = 1500  # ...that near...
 STALE_MS, STALE_MOVES = 3000, 6   # ...and moved no more often than this over this long is as good as not moved at all...
@@ -286,7 +298,8 @@ class Steady:
             x_mm, y_mm = spot(target)
             arm = target["id"] in armed and place.told and place.off(x_mm, y_mm) <= ARM_REACH_MM
             nearer = place.found is None and math.hypot(x_mm, y_mm) < math.hypot(place.x_mm, place.y_mm)
-            if not arm and (place.moving or not place.told or nearer or (not told and place.off(x_mm, y_mm) <= WOBBLE_MM)):
+            if (not arm and math.hypot(x_mm, y_mm) >= AT_RADAR_MM
+                    and (place.moving or not place.told or nearer or (not told and place.off(x_mm, y_mm) <= WOBBLE_MM))):
                 place.settle(target)  # the node speaks of one track a frame, so silence is no reason to stop following
             was_held = place.held
             place.held = not arm and place.off(x_mm, y_mm) > (SETTLED_MM if place.held else WOBBLE_MM)
@@ -506,8 +519,13 @@ class People:
             if track.person and track.beside is None and track.left is None:   # part of someone, or left behind, is nobody to find
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
         self._company(t_ms)
-        return self._one_body(self._still(self._mirrored(self._split(self._hollow(
-            [target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms), t_ms), t_ms)
+        return self._one_body(self._still(self._off_the_radar(self._mirrored(self._split(self._hollow(
+            [target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms)), t_ms), t_ms)
+
+    @staticmethod
+    def _off_the_radar(shown):
+        """A track right at the radar only while there is nobody else."""
+        return [target for target in shown if math.hypot(*spot(target)) >= AT_RADAR_MM] or shown
 
     @staticmethod
     def _note_raw(track, at, motion, t_ms):
@@ -534,7 +552,8 @@ class People:
                 and (not told or sum(told) >= frames_at(COMPANY_POINTS, self.rate)))
 
     def _company(self, t_ms):
-        moving = [track.raw for track in self.tracks.values() if track.person and track.raw and self._moving(track)]
+        moving = [track.raw for track in self.tracks.values() if track.person and track.raw and self._moving(track)
+                  and math.hypot(*track.raw) >= AT_RADAR_MM]
         if any(math.dist(a, b) > COMPANY_MM for i, a in enumerate(moving) for b in moving[i + 1:]):
             self.together_ms = t_ms if self.together_ms is None else self.together_ms
             if t_ms - self.together_ms >= COMPANY_MS:
@@ -571,7 +590,7 @@ class People:
         here = {other["id"] for other in targets}
         near = [(math.dist(spot(target), spot(other)), other["id"]) for other in targets
                 if other["id"] != target["id"] and other["id"] in self.tracks and self.tracks[other["id"]].person
-                and self.tracks[other["id"]].left is None]
+                and self.tracks[other["id"]].left is None and math.hypot(*spot(other)) >= AT_RADAR_MM]
         near = [(gap, key) for gap, key in near if gap <= SAME_BODY_MM]
         if not near:
             return None
