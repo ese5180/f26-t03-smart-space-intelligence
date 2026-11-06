@@ -757,6 +757,27 @@ class GoingDown(unittest.TestCase):
         self.run_through(postures, [1.1] * 20 + [.3] * 20, near=1)
         self.assertFalse(postures.dropped(1))
 
+    @staticmethod
+    def far_seat(body):
+        """Sitting still on a chair 3.1 m off on the 16-bin grid, 11/5 at noon: the track 0.58 m up and the highest points on
+        the lines at 0.67 and 0.87 m, which is what sitting on the floor reads there."""
+        postures = Postures()
+        postures.grid = 16
+        points = lambda top: {"track": 1, "near": 5, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": .6 - RADAR_M, "top_m": top - RADAR_M}
+        for i in range(80):
+            postures.frame([target(1.0, 0, 3.1)], RADAR_M, i * FRAME_MS, points(.9), body=lambda track: .6)
+        for i in range(80, 300):
+            postures.frame([target(.58, 0, 3.1)], RADAR_M, i * FRAME_MS, points(.67 if i % 3 else .87), body=lambda track: body)
+        return postures
+
+    def test_far_off_with_the_body_still_up_at_a_seat_is_not_the_floor(self):
+        """The body's still points read 0.41 to 0.64 m on that chair, against 0.25 to 0.36 m sitting on the floor 3 m off
+        on 11/4 and under 0.27 m lying there."""
+        self.assertEqual(self.far_seat(.5).of(1), SIT)
+
+    def test_far_off_with_the_body_down_too_it_is(self):
+        self.assertEqual(self.far_seat(.25).of(1), FLOOR)
+
     def test_it_is_forgotten_after_a_minute(self):
         postures = Postures()
         end = self.run_through(postures, [1.1] * 20 + [.3] * 20)

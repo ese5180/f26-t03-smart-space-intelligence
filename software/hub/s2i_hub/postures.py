@@ -118,7 +118,15 @@ the Hub asked three times whether they were all right and told staff once. The f
 elevation, and the long waits look after someone who really is down there. Taking the cut at 3.4 m, where the second
 line goes under the floor line, was tried first: someone who walked out through a door 3.9 m away at 19:23 then lost
 their standing posture and got an abrupt-stop alert. A track gets its posture back 0.2 m nearer, so that someone
-standing at the line does not keep losing it."""
+standing at the line does not keep losing it.
+
+The 16-bin grid is no better 3 m off. On 11/5 at noon someone sitting still on a chair 3.1 m away had the track 0.58 m up
+and the highest points on the lines at 0.67 and 0.87 m, and read on the floor for 17 s; at 23:43 someone reclined at a
+desk 1.45 m away, the highest points at 0.75 to 0.79 m, read on the floor for 15 s. The body's still points told them
+apart: 0.41 to 0.64 m on that chair and 0.64 to 0.70 m at the desk, against 0.25 to 0.36 m sitting on the floor 3 m off
+on 11/4 and at most 0.27 m lying there. So with no drop seen, someone upright whose body reads 0.4 m or more is not on
+the floor, wherever the body tells. Replayed, both went; sitting on the floor read so at most 1 s later than before, and
+the falls in the rehearsals and every check and alert of 11/4 and 11/5 came out as before."""
 from collections import deque
 import math
 from statistics import mean, median
@@ -142,6 +150,7 @@ AFTER_WALK_MS = 15_000
 TOP_MS, TOP_MIN = 5000, 5   # the highest point is averaged over this long, from at least this many frames with points
 FLOOR_TOP_M = .8         # with its highest points above this, a track is not on the floor
 HEARD_NOW_MS = 1500      # and with no drop seen, someone upright only goes down with TOP_MIN frames of points this recently
+FLOOR_BODY_M = .4        # nor with the body's still points this high, where they tell (_body_reads)
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -320,6 +329,10 @@ class Postures:
             # dead 1.7 m off with no points on it, the tracker's height 0.38 m, and 3.6 s after its last point the highest
             # points left from walking off read under FLOOR_TOP_M. It went on the floor, and staff were told 2 min later
             # with the room empty. So the points must be on the track now, not just in the last TOP_MS
+            return False
+        dropped = entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS
+        if (not dropped and entry.posture in UPRIGHT and entry.body is not None and entry.body >= FLOOR_BODY_M
+                and self._body_reads(math.hypot(*entry.last[1:]))):
             return False
         return height < FLOOR_M and not (heard and median(t for _, t in entry.tops) > FLOOR_TOP_M)
 
