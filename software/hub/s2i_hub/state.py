@@ -420,7 +420,8 @@ class GatewayState:
             on = self.settings["tracking"]["learned"]
         except KeyError:   # settings made before the switch existed
             on = False
-        return learned.shared() if on and self.kind != "simulator" else None
+        profile = (self.radar.status or {}).get("profile")
+        return learned.shared() if on and self.kind != "simulator" and profile == learned.PROFILE else None
 
     def _resting(self, track):
         zone = self.zones.holding(track)

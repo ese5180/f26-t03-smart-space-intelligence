@@ -4,8 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.presence import (ALL_FEATURES, EVERY, SURE_HIDE, SURE_SHOW, VETO_HIDE, VETO_SHOW, Presence, Trees, load,
-                              percentile)
+from s2i_hub.presence import ALL_FEATURES, FILL, PROFILE, VETO_HIDE, VETO_SHOW, Presence, Trees, load, percentile
 from s2i_hub.settings import DEFAULTS
 from s2i_hub.state import GatewayState
 
@@ -27,6 +26,16 @@ class Chances:
     @staticmethod
     def of(chance):
         return Chances(chance)
+
+
+class ByTrack:
+    """Stands in for the trees: a chance per track, told apart by the track's height, 10 mm a track number."""
+    def __init__(self, chances):
+        self.chances = chances
+
+    def chance(self, row):
+        z = round((row[ALL_FEATURES.index("track_h")] - RADAR["height"]) * 1000)
+        return self.chances[z // 10]
 
 
 class Percentile(unittest.TestCase):
@@ -118,10 +127,25 @@ class Deciding(unittest.TestCase):
         raw = [track(1, 0, 2000)]
         self.assertEqual(self.run_frames(p, raw, raw, raw, 10), [])
 
-    def test_a_track_the_model_is_sure_of_comes_back_though_the_rules_hid_it(self):
+    def test_a_hidden_track_is_not_brought_back_while_someone_is_shown(self):
         p = Presence(Chances.of(.99))
         raw = [track(1, 0, 2000), track(2, 1500, 2000)]
-        self.assertEqual(self.run_frames(p, raw, raw, raw[:1], 10), [1, 2])
+        self.assertEqual(self.run_frames(p, raw, raw, raw[:1], 10), [1])
+
+    def test_when_the_veto_leaves_nobody_the_likeliest_hidden_track_is_shown(self):
+        p = Presence(ByTrack({1: .05, 2: .7, 3: .9}))
+        raw = [track(1, 0, 2000, 10), track(2, 1000, 2000, 20), track(3, -1000, 2000, 30)]
+        self.assertEqual(self.run_frames(p, raw, raw, raw[:1], 10), [3])
+
+    def test_a_likely_track_far_from_the_vetoed_one_is_not_shown_instead(self):
+        p = Presence(ByTrack({1: .05, 2: .9}))
+        raw = [track(1, 0, 2000, 10), track(2, 0, 4000, 20)]
+        self.assertEqual(self.run_frames(p, raw, raw, raw[:1], 10), [])
+
+    def test_none_is_shown_instead_if_none_is_likely_enough(self):
+        p = Presence(ByTrack({1: .05, 2: FILL - .1}))
+        raw = [track(1, 0, 2000, 10), track(2, 1000, 2000, 20)]
+        self.assertEqual(self.run_frames(p, raw, raw, raw[:1], 10), [])
 
     def test_in_between_the_rules_stand(self):
         p = Presence(Chances.of(.7))
@@ -132,7 +156,7 @@ class Deciding(unittest.TestCase):
         p = Presence(Chances.of(.1))
         raw = [track(1, 0, 2000)]
         self.run_frames(p, raw, raw, raw, 10)
-        p.trees = Chances.of((VETO_HIDE + VETO_SHOW) / 2)
+        p.trees = Chances.of((VETO_HIDE + VETO_SHOW) / 2)   # between the lines: stays hidden
         out = [t["id"] for t in [p.frame(raw, raw, raw, 1000 + i * 100, RADAR) for i in range(60)][-1]]
         self.assertEqual(out, [])
         p.trees = Chances.of(.9)
@@ -141,8 +165,7 @@ class Deciding(unittest.TestCase):
 
     def test_lines_are_in_order(self):
         self.assertLess(VETO_HIDE, VETO_SHOW)
-        self.assertLess(VETO_SHOW, SURE_HIDE)
-        self.assertLess(SURE_HIDE, SURE_SHOW)
+        self.assertLessEqual(VETO_HIDE, FILL)
 
 
 class InTheHub(unittest.TestCase):
@@ -151,14 +174,21 @@ class InTheHub(unittest.TestCase):
         state = GatewayState("gw-1", "gateway", "", settings=DEFAULTS)
         self.assertIsNone(state._learned())
 
+    def state(self, kind, profile):
+        state = GatewayState("gw-1", kind, "", settings={**DEFAULTS, "tracking": {"learned": True}})
+        state.radar.status = {"profile": profile}
+        return state
+
     def test_on_for_the_radar_and_replays(self):
-        settings = {**DEFAULTS, "tracking": {"learned": True}}
         for kind in ("gateway", "replay"):
-            self.assertIsNotNone(GatewayState("gw-1", kind, "", settings=settings)._learned())
+            self.assertIsNotNone(self.state(kind, PROFILE)._learned())
+
+    def test_only_with_the_radar_settings_it_was_trained_on(self):
+        self.assertIsNone(self.state("gateway", "fine-tall")._learned())
+        self.assertIsNone(GatewayState("gw-1", "gateway", "", settings={**DEFAULTS, "tracking": {"learned": True}})._learned())
 
     def test_never_for_the_practice_person_who_has_no_points(self):
-        settings = {**DEFAULTS, "tracking": {"learned": True}}
-        self.assertIsNone(GatewayState("sim", "simulator", "", settings=settings)._learned())
+        self.assertIsNone(self.state("simulator", PROFILE)._learned())
 
 
 if __name__ == "__main__":

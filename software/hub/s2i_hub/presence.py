@@ -8,17 +8,17 @@ The camera is not part of the product: nothing here reads it.
 
 Each frame, every radar track gets a chance of being a person from its points over the last 0.5 to 30 s (how many,
 how many nearer it than any other track, how high, how fast), how it has moved, and the nearest other track. The
-chance is smoothed per track. Then:
-  veto    a track the rules show is hidden while the smoothed chance is low (under VETO_SHOW until it has risen
-          back over it, after falling under VETO_HIDE)
-  rescue  a track the rules hide, but that the model is very sure of (over SURE_SHOW, until under SURE_HIDE), is
-          shown, so that the rules' choice of the wrong track of two does not leave the person out once the other
-          is vetoed
+chance is smoothed per track. A track the rules show is hidden while the smoothed chance is low (under VETO_SHOW until
+it has risen back over it, after falling under VETO_HIDE). When that leaves nobody, the track the rules hid that the
+model likes best is shown instead, if its chance is over FILL and it is within FILL_NEAR_MM of one vetoed: the rules
+sometimes keep the track beside the person and hide the person's own.
 
 Held out a recording at a time, on seven recordings of 11/4 to 11/6 the camera labelled: tracks that were no person
-went from shown 70.5% of the time to 24.0%, the person's track from hidden 2.9% to 0.7%, an empty room from showing
-someone 93.2% to 10.6%, and coached steps after leaving the room from 100% to 0.3%, with someone shown 98.9% of the
+went from shown 70.5% of the time to 13.7%, the person's track from hidden 2.9% to 2.6%, an empty room from showing
+someone 93.2% to 13.8%, and coached steps after leaving the room from 100% to 0.4%, with someone shown 98.1% of the
 time they were there, and every floor step (sitting down there, lying, struggling, lying still, getting up) at 100%.
+Replayed through the Hub, the twenty recordings since 11/4 18:00 asked, alerted and cleared at the same times with it
+on as off. It acts only with the radar settings it was trained on (PROFILE).
 Those are one person in one room, and the left-behind tracks come from three times someone left, so it is off unless
 turned on in Settings (tracking.learned).
 
@@ -39,8 +39,10 @@ FAST_MM_S = 300
 EVERY = 2                 # frames between readings, as the training rows were taken
 TAU_S = .8                # the chance is smoothed over about this long
 FORGET_MS = 3000          # a track unread this long starts its smoothing again
-VETO_SHOW, VETO_HIDE = .6, .35
-SURE_SHOW, SURE_HIDE = .95, .8
+VETO_SHOW, VETO_HIDE = .5, .25   # lower, someone getting up at the desk on 11/5 was vetoed for 3 s
+FILL = .5                 # when the veto leaves nobody, the likeliest track the rules hid is shown if over this
+FILL_NEAR_MM = 1200       # and if it is this close to one vetoed: on 11/5 one 1.9 m off, low down, read as on the floor
+PROFILE = "near-tall"     # the radar settings every training recording had; others give other points
 
 WINDOW_KEYS = ("rate", "own_rate", "h10", "h50", "h90", "hmax", "fast_rate", "fast_hmax", "speed", "snr", "range_off",
                "across_sd")
@@ -134,7 +136,7 @@ class Presence:
         self.grid = {}            # (column, row) of NEAR_MM squares: (t_ms, point) there, oldest first. Points as the Hub
                                   # keeps them: x, y in room mm, z from the radar mm, speed, snr
         self.tracks = {}
-        self.smooth = {}          # track: (t_ms, smoothed chance, vetoed, sure)
+        self.smooth = {}          # track: (t_ms, smoothed chance, vetoed)
         self.frames = 0
 
     def cloud(self, t_ms, points):
@@ -245,25 +247,26 @@ class Presence:
                 p = self.trees.chance(row)
                 prev = self.smooth.get(target["id"])
                 if prev is None or t_ms - prev[0] > FORGET_MS:
-                    s, vetoed, sure = p, p < VETO_SHOW, p >= SURE_SHOW
+                    s, vetoed = p, p < VETO_SHOW
                 else:
                     s = prev[1] + (1 - math.exp(-(t_ms - prev[0]) / 1000 / TAU_S)) * (p - prev[1])
                     vetoed = s < VETO_SHOW if prev[2] else s < VETO_HIDE
-                    sure = s >= SURE_SHOW if not prev[3] else s >= SURE_HIDE
-                self.smooth[target["id"]] = (t_ms, s, vetoed, sure)
+                self.smooth[target["id"]] = (t_ms, s, vetoed)
             self.smooth = {k: v for k, v in self.smooth.items() if t_ms - v[0] <= FORGET_MS}
-        shown_ids = {target["id"] for target in shown}
         out = [target for target in shown if not self.vetoed(target["id"])]
-        out += [target for target in inside if target["id"] not in shown_ids and self.sure(target["id"])]
+        if shown and not out:
+            # the rules chose a track the model is sure is nobody: on 11/5 that was often the one beside the person,
+            # with the person's own track hidden
+            shown_ids = {target["id"] for target in shown}
+            hidden = [target for target in inside if target["id"] not in shown_ids and (self.chance(target["id"]) or 0) >= FILL
+                      and min(math.hypot(target["x_mm"] - v["x_mm"], target["y_mm"] - v["y_mm"]) for v in shown) <= FILL_NEAR_MM]
+            if hidden:
+                out = [max(hidden, key=lambda target: self.chance(target["id"]))]
         return out
 
     def vetoed(self, track):
         s = self.smooth.get(track)
         return bool(s and s[2])
-
-    def sure(self, track):
-        s = self.smooth.get(track)
-        return bool(s and s[3])
 
     def chance(self, track):
         s = self.smooth.get(track)
