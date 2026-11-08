@@ -14,6 +14,7 @@ from .health import LinkHealth
 from .people import People, Steady
 from .parts import parts as body_parts
 from .postures import Bodies, Facing, Postures
+from . import presence as learned
 WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting down: the arms move getting up, and on 11/3
 # one was heard 2 s after a stand-up was read
 from .rooms import DEFAULT_RADAR, in_room
@@ -135,6 +136,7 @@ class GatewayState:
         self.rate = 1.0          # frames a second over 10, from the radar's frame period; counts of frames scale with it
         self.steady = Steady()
         self.people = People()
+        self.presence = learned.Presence()   # the learned check on People's choice (tracking.learned)
         self.postures = Postures()
         self.motion_ms = None
         self.someone_ms = None
@@ -347,6 +349,7 @@ class GatewayState:
             self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar, self._head_mm, self._seated),
                           "parts": self._parts(people, cloud, radar)}
             self.bodies.frame(people, cloud, now_ms)
+            self.presence.cloud(now_ms, cloud)
             self.facing.frame(people, cloud, now_ms, self._rules_m(), radar)
             self.cloud_parts = None
 
@@ -366,6 +369,7 @@ class GatewayState:
         self.link_health.reset()
         self.steady = Steady()
         self.people = People()
+        self.presence = learned.Presence()
         self.postures = Postures()
         self.hands = Hands()
         self.bodies = Bodies()
@@ -408,6 +412,15 @@ class GatewayState:
             self.indoors[target["id"]] = (now_ms, x, y)
         self.indoors = {track: seen for track, seen in self.indoors.items() if abs(now_ms - seen[0]) <= FOLLOWED_MS}
         return [target for target, _, _ in kept]
+
+    def _learned(self):
+        """The trained presence model while Settings has it on, for the real radar and replays. The practice person has
+        no point cloud, which the model would take for a track left behind."""
+        try:
+            on = self.settings["tracking"]["learned"]
+        except KeyError:   # settings made before the switch existed
+            on = False
+        return learned.shared() if on and self.kind != "simulator" else None
 
     def _resting(self, track):
         zone = self.zones.holding(track)
@@ -462,6 +475,9 @@ class GatewayState:
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self._rules_m()
         people = self.people.among(inside, now_ms, told, p["targets"])
+        self.presence.trees = self._learned()
+        people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
+                                     self.radar_pose)
         notes = self.postures.frame(people, self._rules_m(), now_ms, motions, lambda track: track in self.hands.up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
