@@ -1,24 +1,20 @@
 # S²I — Smart Space Intelligence
 
-## Understand Spaces Without Cameras
+## Fall Alerts Without Cameras
 
 **PRIVATE · INTELLIGENT · ADAPTIVE**
 
-Premium room experiences need more context than a motion sensor can provide. Private spaces need a better option than video.
+When someone falls alone, every minute on the floor matters. S²I looks for falls with radar instead of a camera, so it can watch the bedroom and the bathroom too.
 
-![S²I hotel room concept](docs/assets/hotel-concept.png)
+S²I Fall Alert puts two radar nodes, two night-path light nodes and a small gateway in each room. The Hub, our software on the site's own computer, reads each person's posture, checks in when someone is on the floor and does not get up, and then tells staff which room to go to. It is a safety service for nursing homes, assisted living, hospital rooms and older people who live alone.
 
-*Concept illustration from our pitch deck. The room model is a design, not a radar scan.*
+[Concept Refinement](#concept-refinement) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
 
-S²I combines mmWave sensing with small wireless nodes and a local context engine. Our first market is large U.S. luxury hotels, especially new properties and hotels planning a renovation.
-
-[Sensor selection and wiring](docs/sensing-nodes.md) · [Hardware BOM](docs/bom.md) · [Room services](docs/room-services.md) · [Device health](docs/device-management.md)
-
-| Customer question | Our answer |
+| Question | Our answer |
 | --- | --- |
-| Why would a hotel care? | Offer gentle night lighting and useful room controls without video in bedrooms or bathrooms. |
-| What makes S²I different? | Combine approximate location with bed, bathroom and door observations, then run service rules inside the room. |
-| Why is it a platform? | The room map and context engine stay the same. Each service uses the observations it needs. |
+| Why would a site care? | Someone who falls alone may wait on the floor until the next round. S²I alerts staff one to two minutes after a fall, without a pendant to press or a camera in the room, and lights the path at night to help prevent falls. |
+| What makes S²I different? | Posture comes from radar heights, beds and sofas never raise an alert, and everything runs on the site's own network. Staff messages name only the room. |
+| What works today? | One radar node, one gateway and the Hub on a laptop read posture and the floor, check in and alert staff in rehearsals. It has not been tested on a real fall or with several people, and the light nodes do not yet receive commands. |
 
 **ESE 5180, Team T03, Velo**
 
@@ -28,7 +24,357 @@ S²I combines mmWave sensing with small wireless nodes and a local context engin
 | Weiye Zhai | zhaiwy@engineering.upenn.edu |
 | Fengyu Wu | ericwu77@engineering.upenn.edu |
 
+## Concept Refinement
+
+On November 4 we met the teaching team and narrowed S²I to one job: **a safety service that tells staff when someone has fallen and has not got up**. It is for places where people may fall alone: nursing homes, assisted-living and senior communities, hospital rooms, and apartments of older people who live alone. The hotel night-lighting concept from September is kept below under [Concept Development](#concept-development) as a record.
+
+The cost model, power budget and both BOMs are in one spreadsheet: [S²I BOM and Cost Model, Concept Refinement](https://docs.google.com/spreadsheets/d/1FOURmsZ8csOElpEdlmBFF7V7viEgE_pXyGKMJwUGfog/edit?usp=sharing) (view only). Every price links to a saved screenshot, and every current to a datasheet page.
+
+### Description
+
+**S²I Fall Alert** watches a room with 60 GHz radar instead of a camera. Two **radar nodes** high on the wall, one in the living or sleeping area and one in the bathroom, follow each person as a moving point and tell whether they are standing, sitting or on the floor. Two **light nodes** light a low path from the bed to the bathroom at night. A **gateway** in the room links the nodes to the **Hub**, our software on the site's own computer. When someone is on the floor away from their bed or sofa and does not get up, S²I checks in first and then tells staff which room to go to.
+
+The radar records no images and no sound, so it can cover the bathroom. Everything runs on the site's network; only device-health data leaves the building. Larger rooms can add radar or light nodes.
+
+### Product Function
+
+```mermaid
+flowchart LR
+    RN["Radar nodes x2<br/>position and height of each person"] -->|"BLE"| G["Gateway<br/>relays data, plays the check-in"]
+    G -->|"BLE"| LN["Light nodes x2<br/>night path, alert flash"]
+    G -->|"Wi-Fi"| H["Hub on the site's computer<br/>people, posture, fall rules, light schedule"]
+    H -->|"push message or nurse call"| ST["Staff"]
+    G -->|"HTTPS, device health only"| M["Memfault"]
+```
+
+1. **Sense.** Each radar node runs TI's people tracking on the radar chip and sends tracks and points 12.5 times a second.
+2. **Relay.** The gateway receives every node over Bluetooth LE and forwards the data over Wi-Fi. It reports its own health to Memfault and installs signed firmware updates.
+3. **Decide.** The Hub counts people, reads posture from the height of their points, and runs the fall rules. Drawn areas only mark a bed or sofa; posture never comes from where someone is.
+4. **Respond.** The Hub checks in first, then alerts staff. A message names the room and the kind of concern, never a position or a recording.
+5. **Light.** The light nodes follow a brightness schedule by time of day and routine that staff set in the Hub, light the path when someone gets up at night, and can flash during an alert.
+
+| Situation | Check in after | Alert staff after |
+| --- | ---: | ---: |
+| On the floor after a fast drop, away from a bed or sofa | 20 s | 60 s |
+| On the floor with no drop seen (a slow slide), away from a bed or sofa | 40 s | 120 s |
+| Lying on a bed or sofa | Never | Never |
+| Sitting or standing still, however long | Never | Never |
+
+Times count from when the Hub first reads someone on the floor. Getting up and staying up for 3 seconds ends a concern, and so does a staff member pressing **They are OK** on the Hub. Moving about on the floor does not end it, and a wave from the floor is passed on to staff as a call for help. If the radar loses a motionless person on the floor, the timer keeps running.
+
+#### What works today and what is planned
+
+| Function | Status on November 7 | Evidence or note |
+| --- | --- | --- |
+| Radar node → BLE → gateway → Wi-Fi → Hub | Working prototype | IWRL6432BOOST and XIAO nRF52840 radar node, nRF7002 DK gateway, Hub on a Windows laptop. 602 radar frames in 60 s on Oct 24; recorded daily since Nov 4 |
+| Posture and floor reading, fall rules | Working in rehearsals | Fifth guided rehearsal, Nov 4: posture 97%, on the floor 100%, no extra people; check-in 20 s and staff alert 60 s after the floor reading. One team member lying down on purpose on a mat, and the thresholds were tuned on these same recordings, so these are not independent test results |
+| Daily use without false alerts | Partly checked | One person, one living room. Over 2.8 hours on Nov 5 nothing was read as on the floor. One false alert on Nov 5, when the user walked out and the radar left a still track behind, led to a fix: a replay of that evening no longer alerts, and 15 other recordings from Nov 4–5 gave the same results as before |
+| Bed and sofa never alert | Built | No real bed or sofa measured yet |
+| Several people in one room | Rules built, not proven | In two class recordings of three people standing close together, all three were shown in only 6–14% of frames. Needs a 2–3 person recording on the current radar profile |
+| Light nodes and the light schedule | Partly built | LED-strip driver written with unit tests; the Hub decides the night-path light, but commands do not yet reach the light node. The schedule by time of day is planned |
+| Check-in prompt | On the Hub screen only | A chime and voice prompt from the gateway is planned |
+| Staff alert | Built | Push message (ntfy) or webhook from the Hub. Nurse-call integration is planned |
+| Device health and signed updates | Working on the gateway | Memfault heartbeats and a test coredump (Oct 25); signed BLE updates with rollback (Oct 24 and 28) and a watchdog (Oct 31) |
+| Single radar board, product cases, add-on nodes | Planned | Product design in the BOM below |
+
+During development a camera with pose detection served as an answer key for the radar. It recorded body keypoints only and is not part of the product.
+
+We have not tested a real fall. S²I is a prompt for staff to go and check. It is not a medical device, it does not diagnose anything, and it cannot notice every fall.
+
+### Target Market & Demographics
+
+**Why it matters.** We looked for a national count of people who fall alone, are not found in time, and are badly hurt, disabled or killed as a result, and found none. The closest published numbers:
+
+- More than 41,000 adults 65 and older died from falls in 2023, over half of them 85 or older; the death rate was 69.9 per 100,000. (CBS News, Jun 18 2025, reporting NCHS Data Brief 532; CDC NCHS Data Brief 532: [1](https://www.cbsnews.com/news/americans-fall-deaths-prevention/), [2](https://www.cdc.gov/nchs/products/databriefs/db532.htm))
+- About 4.5 million ER visits and 1.4 million hospitalizations a year come from older adults' falls, and nearly 319,000 older people are hospitalized for hip fractures. (CDC, Facts About Older Adult Falls: [source](https://www.cdc.gov/falls/data-research/facts-stats/index.html))
+- In a one-year study of people over 90, 82% of falls happened when the person was alone; 80% of those who fell could not get up at least once, and 30% lay on the floor for an hour or more. Lying that long was strongly associated with serious injury, hospital admission and moving into long-term care, and call alarms were not used in most of those cases. (Fleming and Brayne, BMJ 2008;337:a2227: [source](https://pmc.ncbi.nlm.nih.gov/articles/PMC2590903/))
+- Among community-living people 72 and older, 47% of those who fell without serious injury could not get up without help at least once, and they were more likely to lose daily-living abilities afterwards (35% vs 26%). (Tinetti et al., JAMA 1993;269(1):65-70: [source](https://pubmed.ncbi.nlm.nih.gov/8416408/))
+- Hospitals: an estimated 700,000 to 1 million inpatients fall each year. Nursing homes: about half of the 1.6 million residents fall each year. (AHRQ PSNet, Falls primer (2024): [source](https://psnet.ahrq.gov/primer/falls))
+- About 16.2 million Americans 65 and older live alone (28% of those in the community); among women 75 and older, 42% live alone. (ACL, 2023 Profile of Older Americans, p.6 (Pew Research puts the 2023 share at 26%): [1](https://acl.gov/sites/default/files/Profile%20of%20OA/ACL_ProfileOlderAmericans2023_508.pdf), [2](https://www.pewresearch.org/short-reads/2025/12/04/a-smaller-share-of-older-us-adults-live-alone-today-than-in-1990/))
+
+**Who buys and who benefits.**
+
+| Question | Our answer |
+| --- | --- |
+| Who benefits? | People who may fall when nobody is in the room: residents of nursing homes and assisted living, hospital patients, and older people living alone. In 2022, 53% of assisted-living residents were 85 or older and 71% needed help walking ([NCHS Data Brief 506](https://www.cdc.gov/nchs/products/databriefs/db506.htm)). |
+| Who uses it? | Aides and nurses on shift receive the alerts; supervisors see device status, alert history and the light schedule |
+| Who buys it? | Facility operators (administrator, director of nursing or wellness, regional operations), hospital nursing and patient-safety leaders, and, for people living alone, families or senior-living landlords |
+| Where do we start? | Assisted living and nursing homes, because staff are on site to respond. Hospitals and people living alone come next, once alerts can reach a nurse-call system or an outside responder |
+
+#### Market size
+
+| Segment | Size (2022–2024) | Units | Source |
+| --- | --- | ---: | --- |
+| Nursing homes | 14,700 facilities, 1.6 million licensed beds, 1.2 million residents (2022) | 1,600,000 | [link](https://www.cdc.gov/nchs/fastats/nursing-home-care.htm) |
+| Assisted living (residential care) | 32,200 communities, 1,313,600 licensed beds, 988,800 residents (2022) | 1,313,600 | [link](https://www.cdc.gov/nchs/fastats/residential-care-communities.htm) |
+| Hospitals | 6,100 hospitals, 907,216 staffed beds (AHA Fast Facts 2026, from the 2024 survey) | 907,216 | [link](https://www.aha.org/statistics/fast-facts-us-hospitals) |
+| Older adults living alone at home | About 16.2 million people 65+ (28% of those living in the community) in 2023 | 16,200,000 | [link](https://acl.gov/sites/default/files/Profile%20of%20OA/ACL_ProfileOlderAmericans2023_508.pdf) |
+
+| Level | Definition | Rooms, beds or homes | Kits at $749 | Service at $25/month, per year |
+| --- | --- | ---: | ---: | ---: |
+| TAM | All four segments above | 20,020,816 | $15.0 billion | $6.0 billion |
+| SAM | Nursing homes and assisted living, where staff are on site to respond | 2,913,600 | $2.18 billion | $874 million |
+| SOM | 25 sites of 80 apartments within three years (planning example, not orders) | 2,000 | $1.50 million | $0.60 million |
+
+Beds and homes stand in for rooms; some rooms hold two people. The SOM is 0.07% of the SAM. Hospitals and people living alone need alerts to reach a nurse-call system or an outside responder, so they come after the first care-facility pilots.
+
+#### Competitors and positioning
+
+| Product | What is published | What we would compare in a pilot |
+| --- | --- | --- |
+| [SafelyYou](https://www.safely-you.com/solutions) | Camera-based fall detection with video review; vendor reports 1,000+ communities. A 2019 pilot in 6 facilities found 80% fewer fall-related ER visits ([AJMC](https://www.ajmc.com/journals/issue/2019/2019-vol25-n7/realtime-video-detection-of-falls-in-dementia-care-facility-and-reduced-emergency-care)). No public price | S²I sends no video, so it can cover bathrooms; is radar accurate enough without a person reviewing footage? |
+| [Vayyar Care](https://vayyar.com/care-docs/b2c/) | Wall-mounted radar fall detection; one device covers about 13 ft ahead and 6.5 ft to each side. Facility price not published. Its predecessor, Walabot Home, sold for $150 plus $5/month in 2019 ([Digital Trends](https://digitaltrends.com/home/walabot-home-fall-detecting-bot)) | Bed and sofa rules, the check-in before an alert, night-path lights, and how alerts reach staff |
+| [Nobi](https://www.nobi.life/) | Ceiling lamp with fall detection sold through care providers; vendor reports 330+ communities. No public price | Installation: a lamp replaces a fixture, our nodes plug in |
+| [Aqara FP2](https://www.aqara.com/us/product/presence-sensor-fp2/specs/) | Consumer 60 GHz presence sensor with fall detection on a ceiling mount; list price $86 | A consumer device has no staff workflow, acknowledgement or fleet management |
+| Pendants and pull cords | The person has to press or pull | In the study of people over 90, call alarms were not used in most long lies ([BMJ 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2590903/)) |
+
+Our position: camera-free like Vayyar and Aqara, built around a care team's workflow like SafelyYou, with night-path lighting to prevent falls as well as report them, and everything on the site's network.
+
+### Stakeholders
+
+| Stakeholder | Status | What we need from them |
+| --- | --- | --- |
+| Teaching team | Met on Nov 4; the meeting moved our focus to fall alerts | Review of this refinement |
+| Melanie Herbert, working on a senior-care venture | Our instructor suggested her in October and introduced us by email on Nov 4. No meeting yet | How falls are found today, how alerts should reach staff, and what an operator would pay |
+| Vihaan Ravishankar, ESE 5180 classmate | Recommended by the instructor after Pitch 1 because he worked at a related startup last summer. We emailed him in October; no feedback recorded yet | Lessons from selling sensing products to care providers |
+| Nursing home, assisted-living and hospital staff (to contact) | Not yet contacted | Night-shift routine, acceptable false alerts per week, privacy rules for bathrooms, Wi-Fi and power in rooms, existing nurse-call systems |
+| Residents, patients and families (to contact) | Not yet contacted | Whether a radar in the bedroom and bathroom feels acceptable when there is no camera, and how bright a night light should be |
+
+The ten luxury hotels we emailed on September 24 are no longer our market, and none of them gave feedback. **We have no stakeholder feedback on the fall-alert concept yet.** The Stakeholder Meeting due November 23 will be our first.
+
+Questions for our first interviews:
+
+1. How is a fall found today, at night in particular, and how long can someone stay on the floor before anyone comes?
+2. How do alerts reach staff now (pendant, nurse call, phones, pagers), and which system would S²I have to join?
+3. How many false alerts per room per week would staff accept before they start ignoring them?
+4. Who would approve a sensor in a bathroom, and what would residents and families need to hear first?
+5. Who pays, and is hardware bought once or a service paid every month?
+
+### System-Level Diagrams
+
+#### What a room and a site contain
+
+```mermaid
+flowchart TB
+    subgraph ROOM["One apartment or room"]
+        RN1["Radar node<br/>living / sleeping area"]
+        RN2["Radar node<br/>bathroom"]
+        LN1["Light node<br/>path, 2 m"]
+        LN2["Light node<br/>path, 2 m"]
+        GW["Gateway<br/>plug-in, with speaker"]
+        RN1 -->|"BLE"| GW
+        RN2 -->|"BLE"| GW
+        GW -->|"BLE commands"| LN1
+        GW -->|"BLE commands"| LN2
+    end
+    subgraph SITE["Site"]
+        WIFI["Site Wi-Fi"]
+        HUB["Hub software<br/>on the site's computer"]
+        PH["Staff phones<br/>or nurse-call system"]
+    end
+    GW -->|"Wi-Fi"| WIFI --> HUB
+    HUB -->|"Push message or webhook"| PH
+    GW -->|"HTTPS, health only"| MF["Memfault"]
+```
+
+#### Radar node block diagram
+
+The prototype is a TI IWRL6432BOOST wired to a XIAO nRF52840. The product puts the radar chip on our own board and solders the same XIAO onto it.
+
+```mermaid
+flowchart LR
+    PSU["5 V USB-C adapter"] --> PM["TPS628502 bucks<br/>1.2, 1.8, 3.3 V"]
+    PSU --> X["XIAO nRF52840<br/>SGM2040 3.3 V regulator<br/>BLE"]
+    PM --> RAD["TI IWRL6432<br/>60 GHz radar, tracking on chip"]
+    FL["QSPI flash<br/>radar firmware"] <-->|"QSPI"| RAD
+    RAD -->|"UART 500 kbaud: tracks and points"| X
+    X -->|"Configuration and reset"| RAD
+    X -->|"BLE 2.4 GHz"| OUT["To the gateway"]
+```
+
+#### Light node block diagram
+
+```mermaid
+flowchart LR
+    PSU["5 V USB-C adapter"] --> X["XIAO nRF52840<br/>BLE"]
+    PSU --> CAP["1000 uF at the strip input"] --> LED["2 m WS2812B strip<br/>60 LEDs"]
+    X -->|"3.3 V data"| BUF["SN74AHCT125<br/>5 V buffer"] -->|"5 V data through 330 ohm"| LED
+```
+
+#### Gateway block diagram
+
+```mermaid
+flowchart LR
+    PSU["5 V USB-C adapter"] --> PM["3.3 V buck"]
+    PM --> APP["Raytac MDBT53<br/>nRF5340: BLE central, application"]
+    PM --> WIFI["Raytac AN7002Q<br/>nRF7002 Wi-Fi 6"]
+    APP <-->|"SPI"| WIFI
+    APP <-->|"SPI"| FL["8 MB flash<br/>update slot"]
+    APP --> SPK["Speaker and amplifier<br/>check-in prompt, planned"]
+    APP --> LEDS["Status light and button"]
+```
+
+#### Data flow during a fall
+
+```mermaid
+sequenceDiagram
+    participant R as Radar node
+    participant G as Gateway
+    participant H as Hub
+    participant L as Light node
+    participant P as Person
+    participant S as Staff
+    R->>G: Tracks and points, 12.5 per second
+    G->>H: Same frames over Wi-Fi
+    H->>H: Person reads as on the floor, away from bed or sofa
+    H->>G: After 20 s: check in
+    G->>P: Chime and "Are you all right?" (planned)
+    H->>L: Light the room (planned)
+    alt Person gets up within 60 s
+        H->>H: Concern ends
+    else No change after 60 s
+        H->>S: "Room 214 may need help"
+        S->>H: They are OK
+    end
+```
+
+The Hub shows the check-in only on its own screen today; the gateway speaker and the light-node commands are planned.
+
+### Power Budget
+
+All three devices run from 5 V USB-C wall adapters. Every current comes from a datasheet, Nordic's Online Power Profiler or a vendor rating, with the file, page and table in the spreadsheet; how long each part stays in each state comes from our radar configuration, the radar busy time we measured on November 4, or a labelled estimate. **No current has been measured with a meter yet**; we will measure the nodes with a Power Profiler Kit II for the HIL Testing milestone.
+
+| Device | Per apartment | Typical at 5 V | Worst average at 5 V | Average current | Largest share |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Radar node | 2 | 0.17 W | 0.26 W | 34 mA | Radar chirping and processing (TI datasheet Table 7-11) |
+| Light node | 2 | 0.23 W | 0.64 W | 45 mA | LED quiescent current: 180 mW even with the lights off (WS2812B datasheet, 0.6 mA per LED) |
+| Gateway | 1 | 0.07 W | 0.18 W | 15 mA | Wi-Fi receive (nRF7002 datasheet Table 20) |
+| **Apartment** | | **0.87 W** | **1.97 W** | | 7.6 kWh a year |
+
+- The radar node's peak, from the radar's peak rail currents (TI Table 7-14) through the supply plus the XIAO, is about 2.5 W, well inside the 15 W adapter.
+- A light node at full white draws 10.8 W by the WS2812B datasheet but 18.0 W by Adafruit's 60 mA-per-LED rating, so the firmware caps brightness at 83% to stay within 15 W.
+- The strip's standby draw is the largest avoidable load. A transistor that switches the strip off when it is dark would save about 0.18 W per light node; we plan to add one to the light-node board.
+- Battery power is not practical for continuous tracking: a radar node needs about 4.1 Wh a day.
+
+### Security Requirements Specification
+
+| ID | Requirement | Status on November 7 |
+| --- | --- | --- |
+| SEC-01 | Only paired devices join a room. BLE links use LE Secure Connections with bonding, the gateway-to-Hub link uses TLS, and cloud links check certificates. | Memfault uses HTTPS with certificate checks. The prototype BLE link and the gateway-to-Hub TCP link are not encrypted yet |
+| SEC-02 | No camera or microphone in the product. Positions and radar points stay on the site network. Staff messages carry only the room and the kind of concern. Memfault receives device health only. | Built in the Hub and gateway |
+| SEC-03 | Staff sign in to the Hub with their own accounts. Only a supervisor can change bed and sofa areas, alert settings or the light schedule, and every alert and acknowledgement is logged. | Planned. The Hub listens only on its own computer and has no accounts yet |
+| SEC-04 | Every device accepts only firmware signed with our key, tests a new image before confirming it, and goes back to the old one if the new one fails. | Built for the gateway (MCUboot, ECDSA P-256, watchdog). The radar node still updates over a USB bootloader without a signature |
+| SEC-05 | A device that stops reporting is never read as an empty room. Staff are told within 5 minutes when a room's nodes stop reporting. | Built in the Hub |
+| SEC-06 | Watching a bathroom or bed is off until the person, or their representative, agrees. | Built as switches in the Hub; the consent process is not designed yet |
+
+### Hardware Requirements Specification
+
+| ID | Requirement |
+| --- | --- |
+| HRS-01 | Each apartment or room kit has two radar nodes, two light nodes and one gateway; larger rooms can add nodes. The Hub software runs on the site's computer. The prototype is one radar node (IWRL6432BOOST and XIAO nRF52840), one nRF7002 DK and a Windows laptop. |
+| HRS-02 | The radar node uses a 57–64 GHz radar with elevation, so it reports the height of a person's points as well as their position. It covers a room up to 4 m deep at 12.5 frames a second with range steps of about 6.5 cm. |
+| HRS-03 | The radar node mounts about 2.1 m high, tilted 20–25° down, so a person lying on the floor is in view. On the desk at 1.63 m the prototype cannot see someone lying within about 1.6 m of it; the higher mount is a geometry estimate and has not been tested. |
+| HRS-04 | Every device runs from a 5 V, 3 A USB-C adapter. Each node's peak power stays within the adapter rating: the light-node firmware caps LED brightness at the share in the Power Budget. |
+| HRS-05 | The bathroom radar node resists splashes and steam (IP54 target). |
+| HRS-06 | The light node drives a 2 m WS2812B strip (60 LEDs) through a 5 V buffer with a 330 Ω series resistor and a 1000 µF capacitor at the strip input. |
+| HRS-07 | The gateway has BLE for up to eight nodes, dual-band Wi-Fi, 8 MB of flash for a second firmware image, and a speaker loud enough for a check-in in the next room (planned). |
+| HRS-08 | Radar UART levels match the MCU: 3.3 V on the radar board. The prototype uses a XIAO because the nRF7002 DK UART runs at 1.8 V. |
+
+### Software Requirements Specification
+
+Timing values are requirements for the product. Those already met on the prototype are marked.
+
+| ID | Requirement |
+| --- | --- |
+| SRS-01 | Nordic firmware uses Zephyr through nRF Connect SDK v3.4.0. The radar runs TI's people-tracking firmware with our 6.5 cm, 12.5 frames-a-second profile. |
+| SRS-02 | One person is one track. A new track that starts within 1 m of a person belongs to that person until it walks 0.8 m upright and stays more than 1 m away for 3 s. A position older than 2 s is never drawn. *(Built.)* |
+| SRS-03 | Standing, sitting and on the floor are read from the height of a person's points, never from a drawn area. Bed and sofa areas only stop alerts. *(Built.)* |
+| SRS-04 | Someone on the floor away from a bed or sofa gets a check-in at 20 s and a staff alert at 60 s after a fast drop, or 40 s and 120 s with no drop seen. Three seconds up ends the concern; moving or waving on the floor does not. *(Built; timing met in rehearsals.)* |
+| SRS-05 | A staff alert leaves the Hub within 5 s of the decision, works without the Internet, and repeats until someone acknowledges it. *(Push message and webhook built; repeats and the offline path planned.)* |
+| SRS-06 | Light nodes follow a brightness schedule set in the Hub by time of day and routine, light the path within 1 s of someone getting out of bed at night, and never exceed the brightness cap. *(Planned.)* |
+| SRS-07 | Each device sends a heartbeat with its firmware version and reboot reason. The Hub flags a room as not reporting after 5 minutes without radar frames. *(Built.)* |
+| SRS-08 | Firmware updates are signed, run as a test first and confirm themselves only when healthy; a 3-minute watchdog resets a hung image. *(Built for the gateway.)* |
+| SRS-09 | Before a pilot: rehearsed falls by several people onto mats, a real bed and sofa, 2–3 people in a room, and a week of daily use per room. Targets: at least 95% of rehearsed falls alerted within 60 s, and at most one false staff alert per room per week. *(Targets, not results.)* |
+
+### Hardware BOM
+
+We sell three devices; one apartment kit has two radar nodes, two light nodes and one gateway. Costs are for 1,000 units, before assembly and test, and are in the [spreadsheet](https://docs.google.com/spreadsheets/d/1FOURmsZ8csOElpEdlmBFF7V7viEgE_pXyGKMJwUGfog/edit?usp=sharing).
+
+| Product | Per apartment | Unit cost, 1K | Main parts (price evidence) |
+| --- | ---: | ---: | --- |
+| Radar node | 2 | $57.49 | TI IWRL6432 $14.20 at 1,000 (DigiKey), XIAO nRF52840 $8.99 (Seeed, 10+), our radar board, case and tilt bracket, 15 W adapter |
+| Light node | 2 | $51.23 | Two 1 m Adafruit NeoPixel strips $7.96 each (100+), XIAO nRF52840 $8.99, SN74AHCT125 $0.19 (DigiKey, 1,000), diffuser channel, 15 W adapter |
+| Gateway | 1 | $42.91 | Raytac MDBT53 nRF5340 module $7.00, Raytac AN7002Q nRF7002 module $6.30 (DigiKey), flash, speaker, case, 15 W adapter |
+| **Apartment kit** | | **$260.35** | Material only, before assembly, test, freight and installation |
+
+Prices from DigiKey, Seeed Studio and Adafruit were read on November 7 and saved as screenshots. Lines marked *estimate* (custom boards, assembly, passives, packaging) have no quote yet. The 15 W USB-C adapter is the largest single cost: five per kit at $17.52 each, so a cheaper adapter is the first cost-down step.
+
+### Software BOM
+
+Only the costs of running devices in the field are counted, not development tools.
+
+| ID | Item | Provider | Devices | Per month | Per year | Note |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| SW-001 | Embedded runtime licenses | Zephyr / nRF Connect SDK / TI mmWave SDK | 400 | $0.00 | $0.00 | No recurring license fee for these runtimes. Development labor is in the Cost Model. |
+| SW-002 | Hub software | Our Hub (open-source Python, Mosquitto, ntfy) on the community's own computer | 1 | $0.00 | $0.00 | No license fee; the community supplies the computer at the care station. |
+| SW-003 | Device health beyond the one-time license | nRF Cloud / Memfault | 400 | $40.00 | $480.00 | Allowance at the nRF Cloud starting rate read on Oct 12; the pricing page did not load on Nov 7. The one-time license is in the product BOMs. |
+| SW-004 | Staff text-message backup | Twilio SMS | 80 | $10.24 | $122.88 | Push messages go over the community network for free; SMS is the backup. Twilio price plus carrier fee. |
+| SW-005 | Phone number for sending alerts | Twilio | 1 | $1.15 | $13.80 | Local number rental. |
+| SW-006 | Remote support link and off-site backup | AWS Lightsail, smallest Linux plan | 1 | $5.00 | $60.00 | Backs up settings, not radar data. |
+| SW-007 | Firmware update distribution | Hub (local) + one-time license | 400 | $0.00 | $0.00 | Signed images are served from the Hub. |
+| SW-008 | Network: Wi-Fi, Internet, cellular, LoRaWAN | Community network; no cellular or LoRaWAN | 80 | $0.00 | $0.00 | The community already pays for Wi-Fi and Internet. |
+| | **One site of 80 apartments** | | | **$56.39** | **$676.68** | |
+| | **Per apartment** | | | **$0.70** | **$8.46** | |
+
+Push alerts go over the site network to staff phones at no cost; text messages are only a backup. Running costs come to about $0.70 per apartment per month.
+
+### Financial Model and Pricing
+
+**What it costs us.** One apartment kit, two radar nodes, two light nodes and one gateway, costs $260.35 in materials at 1,000 units: $57.49 per radar node, $51.23 per light node and $42.91 for the gateway. With assembly, test and yield it costs $294.28 to make, and $448.11 delivered and installed. Spreading support, warranty, molds, certification and our own engineering and sales over 2,000 apartments brings the fully allocated cost to $629.84.
+
+**Sale price.**
+
+| What the customer buys | Price |
+| --- | ---: |
+| S²I Fall Alert apartment kit: 2 radar nodes, 2 light nodes, 1 gateway | $749 once |
+| Add-on radar node, for a large room or a second bathroom | $149 |
+| Add-on light node, for a longer path | $129 |
+| Installation and setup | $75 per apartment |
+| Shipping | $15 per apartment |
+| S²I Care service: alert software, device health, signed updates, support | $25 per apartment per month |
+
+A standard apartment costs $839 up front and $25 a month: $1,139 in the first year, $1,739 over three years, or $1.59 a day. Without an up-front payment, the same total spread over 36 months is $48.31 a month.
+
+**Pricing strategy.**
+
+1. **Hardware a little above 2.5x manufacturing cost**, the rule of thumb from the course reading. $749 is 2.55x the $294.28 manufacturing cost; $699 would have been only 2.4x. Hardware earns 22% after every allocated cost, with room for a 15% integrator discount. A 30% hardware margin would need $851.
+2. **Add-on nodes for bigger rooms**, priced at 2.6x (radar) and 2.5x (light) their own material cost, so a customer pays only for the coverage a room needs.
+3. **The monthly service carries the business.** Running costs are about $0.70 per apartment per month in software and network fees, plus support time, so the plan keeps a 93% gross margin and pays for updates, monitoring and support for as long as the nodes are installed.
+4. **Checked against what customers pay today.** Vayyar, SafelyYou and Nobi do not publish facility prices; the consumer Walabot Home sold for $150 plus $5 a month in 2019. Our first stakeholder interviews will ask what sites pay now for pendants, nurse call and fall detection, because willingness to pay is the largest unknown in this model.
+
+**Program result (illustration).** 2,000 apartments in 25 sites within three years, installed evenly, so each apartment is billed 18 months on average inside the program. Revenue $2,516,729, profit before tax $1,168,072 (46% margin) after every modeled cost. Hardware alone breaks even after 732 apartments.
+
+Prices, costs and volumes are planning numbers: no supplier quote has been requested and no customer has seen these prices yet.
+
+### References
+
+Market and safety: [CDC NCHS Data Brief 532](https://www.cdc.gov/nchs/products/databriefs/db532.htm); [CBS News, June 18 2025](https://www.cbsnews.com/news/americans-fall-deaths-prevention/); [CDC, Facts About Older Adult Falls](https://www.cdc.gov/falls/data-research/facts-stats/index.html); [Fleming and Brayne, BMJ 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2590903/); [Tinetti et al., JAMA 1993](https://pubmed.ncbi.nlm.nih.gov/8416408/); [AHRQ PSNet, Falls](https://psnet.ahrq.gov/primer/falls); [ACL, 2023 Profile of Older Americans](https://acl.gov/sites/default/files/Profile%20of%20OA/ACL_ProfileOlderAmericans2023_508.pdf); [Pew Research, Dec 4 2025](https://www.pewresearch.org/short-reads/2025/12/04/a-smaller-share-of-older-us-adults-live-alone-today-than-in-1990/); [CDC NCHS, Residential care communities](https://www.cdc.gov/nchs/fastats/residential-care-communities.htm); [CDC NCHS, Nursing home care](https://www.cdc.gov/nchs/fastats/nursing-home-care.htm); [AHA Fast Facts](https://www.aha.org/statistics/fast-facts-us-hospitals).
+
+Prices (read November 7, 2026, screenshots saved): [IWRL6432 at DigiKey](https://www.digikey.com/en/products/detail/texas-instruments/IWRL6432BDQGAMFR/22518153), [XIAO nRF52840 at Seeed](https://www.seeedstudio.com/Seeed-XIAO-BLE-nRF52840-p-5201.html), [Adafruit NeoPixel strip 2538](https://www.adafruit.com/product/2538), [SN74AHCT125 at DigiKey](https://www.digikey.com/en/products/detail/texas-instruments/SN74AHCT125PWR/276752), [Raytac MDBT53](https://www.digikey.com/en/products/detail/raytac/MDBT53-1M/16603005), [Raytac AN7002Q](https://www.digikey.com/en/products/result?keywords=AN7002Q), [NRF7002 IC](https://www.digikey.com/en/products/detail/nordic-semiconductor-asa/NRF7002-QFAA-R7/17738487), [GlobTek 5 V 15 W adapter](https://www.digikey.com/en/products/detail/globtek-inc/WR9QA3000USBC3MNA-CIMR6B/12341421), [nRF Cloud lifetime license](https://www.nordicsemi.com/Nordic-news/2026/03/Lifetime-flat-rate-FOTA-solution-readies-customers-for-Cyber-Resilience-Act).
+
+Power: TI IWRL6432 datasheet (SWRS298B) Tables 7-11 to 7-14; Nordic nRF52840 PS v1.11, nRF5340 PS v1.6, nRF7002 PS v1.3; Worldsemi WS2812B V5; TI SN74AHCT125 and TPS628502-Q1; SGMICRO SGM2040; P25Q16H flash; Seeed XIAO nRF52840 schematic; GlobTek adapter specification; [Nordic Online Power Profiler](https://devzone.nordicsemi.com/power/w/opp/2/online-power-profiler-for-bluetooth-le).
+
+Pricing rule of thumb: [EEVblog #887, The Economics of Selling Hardware](https://www.youtube.com/watch?v=UwrkfHadeQQ).
+
+Earlier references for the hotel concept are in [Concept Development](#concept-development).
+
 ## Concept Development
+
+*This is our concept as submitted on September 24, 2026, when the first market was luxury hotels. [Concept Refinement](#concept-refinement) replaces it.*
+
+![S²I hotel room concept](docs/assets/hotel-concept.png)
+
+*Concept illustration from our first pitch deck. The room model is a design, not a radar scan.*
 
 ### Product Function
 
@@ -229,7 +575,7 @@ In the classroom, movement and the editable path drive the lights. The bed signa
 | Repeatable room setup | Similar hotel rooms reuse a map and rule configuration | Clone a room profile, then check every node and boundary in the new room |
 | Guest-selected service settings | Guests choose automatic lighting, brightness and enabled gestures | Test a physical override and confirm disabled services issue no automatic commands |
 
-These ideas reuse the same observations and context engine. The [service document](docs/room-services.md) defines behavior and tests. Locks, assistance alerts and a permanent room panel would require additional interfaces and stakeholder input. We do not claim fall detection or a medical safety service.
+These ideas reuse the same observations and context engine. The [service document](docs/room-services.md) defines behavior and tests. Locks, assistance alerts and a permanent room panel would require additional interfaces and stakeholder input. In November we made fall alerts our main service; see [Concept Refinement](#concept-refinement). They prompt staff to check and are not a medical device.
 
 ### Security Requirements Specification
 
