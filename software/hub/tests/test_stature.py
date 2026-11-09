@@ -3,7 +3,6 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub import gestures
 from s2i_hub.gestures import HAND_UP_M, HEAD_CLEAR_M, WaveDetector
 from s2i_hub.stature import LEAST, SAT_MS, Statures
 
