@@ -448,11 +448,14 @@ class GatewayState:
         Just up off the floor sitting is where they pass on the way up: on 11/4 someone getting up read sitting 2 s while
         standing, and their head over the seated line drew a hand held up for 3 s. So then the head is taken as standing."""
         posture = "stand" if self.postures.just_up(track) else self.postures.of(track)
-        own = self.statures.head(track, posture) if posture in ("stand", "sit") else None
-        if own is not None:   # this person's own head, learnt from their points (stature.py)
-            return own * 1000
         share = {"stand": 1.0, "sit": SEATED_HEAD}.get(posture)
-        return None if share is None else (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
+        if share is None:
+            return None
+        line = (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
+        own = self.statures.head(track, posture)
+        # this person's own head, learnt from their points (stature.py), only ever raises the line: a sparse cloud's top is
+        # often a shoulder, and on 11/9 using it as it was drew a hand in 13.5% of seated frames, against 10.1% before
+        return line if own is None else max(line, own * 1000)
 
     def _seated(self, track):
         """Is the head _head_mm gives for this person a seated one?"""
