@@ -52,7 +52,7 @@ UF2_INFO = "INFO_UF2.TXT"
 TOUCH_BAUD = 1200
 TOUCH_S = .3
 UF2_WAIT_S = 20
-JOBS = ("slots", "report", "damaged", "signature", "faulty", "recover", "build", "install", "radar")
+JOBS = ("slots", "report", "crash", "damaged", "signature", "faulty", "recover", "build", "install", "radar")
 
 
 class Tools:
@@ -300,6 +300,7 @@ class Workshop:
             return "There is no faulty test image on this computer"
         work = {"slots": lambda: self._slots(link),
                 "report": lambda: self._report(wifi),
+                "crash": lambda: self._crash(wifi),
                 "damaged": lambda: self._damaged(gateway, updater, link),
                 "signature": lambda: self._signature(gateway, updater, link),
                 "faulty": lambda: self._hanging(gateway, updater, link),
@@ -357,6 +358,16 @@ class Workshop:
         if sent < 0:
             return False, f"The upload failed (error {sent}). Check the gateway's Wi-Fi and internet"
         return True, f"Sent {sent} bytes to the cloud over Wi-Fi" if sent else "Sent. There was nothing new to report"
+
+    async def _crash(self, wifi):
+        self.say("Crashing the gateway, then waiting for it to restart and join its Wi-Fi")
+        try:
+            sent = await asyncio.to_thread(wifi.crash)
+        except gateway_wifi.WifiError as error:
+            return False, str(error)
+        if sent is None:
+            return False, NO_USB
+        return True, f"It crashed, restarted and sent {sent} bytes: the coredump and the reboot reason are in Memfault"
 
     def _other_image(self, gateway):
         """A good image that is not the one running, because the gateway will not take its own hash on trial."""

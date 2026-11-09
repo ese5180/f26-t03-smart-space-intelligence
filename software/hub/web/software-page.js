@@ -6,6 +6,7 @@ const ROWS = [
   {id: 'link-radar', title: 'Radar over Bluetooth', note: 'The radar node sends what it sees to the gateway.'},
   {id: 'link-wifi', title: 'Room data over Wi-Fi', note: 'The gateway sends it on to this computer.'},
   {id: 'report', title: 'Health report to the cloud', note: 'The gateway sends its health and how many tracks the room had over HTTPS, by itself every hour. Sending one now needs the USB cable.', button: 'Send report'},
+  {id: 'crash', title: 'A crash is caught', note: 'The gateway crashes on purpose with Memfault\'s assert test, restarts, and sends the coredump and the reboot reason. Needs the USB cable. About 1 minute.', button: 'Crash it'},
   {id: 'slots', title: 'What is on the gateway', note: 'Reads both image slots by Bluetooth.', button: 'Read'},
   {id: 'update', title: 'Signed update over Bluetooth', note: 'No phone needed. About 4 minutes, and the room goes unseen for 2½ minutes of it.'},
   {id: 'damaged', title: 'A damaged update is refused', note: '16 bytes of a good image are changed on the way. About 3 minutes.', button: 'Try it', live: true},
