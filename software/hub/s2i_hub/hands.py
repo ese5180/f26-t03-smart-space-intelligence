@@ -112,6 +112,11 @@ RADAR_CLEAR_M = .3       # and points this close to the radar across the floor a
                          # desk 0.7 m off was drawn a hand up half the time by points 0.1 m in front of it, at its height
 HEAD_CLEAR_M = .10       # and a hand is this far over the head at least
 SEATED_HEAD = .77        # sitting, the head is this share of someone's height off the floor: 1.42 m for 1.85 m
+SEATED_FAR_M = .6        # sitting, points over the head further than this across the floor from the middle of the body are
+                         # not their hand: held up or waving sitting they were 0.11 to 0.40 m from it on 11/5. On 11/9 a
+                         # computer 0.7 m to the side of someone at the desk, about 2 m up, drew a hand in 10.3% of their
+                         # seated frames, and 1.9% with this. Leaving out every place that kept giving still points also
+                         # left out a sitter's own still body, and drew more hands elsewhere (9.4% to 15.5% on 11/5)
 SEATED_SIDE_M = .22      # and the points over it, once this much over the line, this far to the side of the body: high
 SEATED_HIGH_M = .06      # up right over it is the head of someone who stood up (_raised)
 MOVING_MM_S = 100        # the node's raised_moving: slower than this up there is the head or a reflection more often
@@ -257,6 +262,11 @@ class Hands:
         if not up:
             return None
         body = [point for point in near if point[2] < level]
+        if side_mm is not None and body:   # sitting: a point far out to the side of the body is something else
+            middle = (median(point[0] for point in body), median(point[1] for point in body))
+            up = [point for point in up if math.hypot(point[0] - middle[0], point[1] - middle[1]) <= SEATED_FAR_M * 1000]
+            if not up:
+                return None
         if side_mm is not None and body and fmean(point[2] for point in up) >= level + SEATED_HIGH_M * 1000:
             middle = (median(point[0] for point in body), median(point[1] for point in body))
             if math.hypot(fmean(point[0] for point in up) - middle[0], fmean(point[1] for point in up) - middle[1]) < side_mm:

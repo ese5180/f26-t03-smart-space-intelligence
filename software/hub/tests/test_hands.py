@@ -180,3 +180,21 @@ class CoarseGridTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FarToTheSide(unittest.TestCase):
+    """Sitting, points over the head far out to the side of the body are something else (SEATED_FAR_M)."""
+
+    def raised(self, side_mm):
+        from s2i_hub.hands import Hands
+        body = [[0, 1000, -600 + 50 * i, 0, 40] for i in range(6)]
+        hand = [[side_mm, 1000, 200, 0, 40], [side_mm, 1000, 220, 0, 40]]
+        return Hands._raised({"id": 1, "x_mm": 0, "y_mm": 1000}, body + hand, (0, 0), still=True, head_mm=0, by_head=True,
+                             side_mm=220)
+
+    def test_a_hand_out_to_the_side_counts(self):
+        self.assertIsNotNone(self.raised(400))
+
+    def test_a_thing_far_to_the_side_does_not(self):
+        from s2i_hub.hands import SEATED_FAR_M
+        self.assertIsNone(self.raised(SEATED_FAR_M * 1000 + 100))
