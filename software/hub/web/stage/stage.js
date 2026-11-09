@@ -617,11 +617,12 @@ export class RoomStage {
     }
   }
 
-  // An arm goes up toward a raised hand while the Hub sees one, and waves once a wave is heard.
+  // An arm goes up only to wave, once a wave is heard, toward where the raised hand is if the Hub sees one. A hand held
+  // up without a wave is not drawn: on 11/9 the user asked for waves alone.
   moveArms(figure, view, walking, now, dt) {
     const hand = this.hands.get(view.id);
-    const seen = hand && now - hand.at <= HAND_STALE_MS && figure.down < .5;
     const waving = now < figure.waveUntil;
+    const seen = waving && hand && now - hand.at <= HAND_STALE_MS && figure.down < .5;
     if (seen) {
       // The hand is in front of the body, so the figure turns to the side it is on; nobody turns their chair to wave
       const facing = (figure.seated < .5 ? this.display.faceHand(view.id, hand.nearer) : null) ?? view.facing;
