@@ -9,6 +9,8 @@ export const DISPLAY = {
   walkOn: 0.30,       // m/s: start following the walking direction above this speed ...
   walkOff: 0.15,      // ... and stop below this one (hysteresis), so standing still never turns the figure
   turnRate: 4.0,      // rad/s, fastest turn of the drawn body
+  turns: false,       // the figure turns and walks with its track. Off on 11/9: the user wants standing, sitting and lying
+                      // only, so it keeps facing the radar the way it first appeared and glides without stepping
   stateHoldS: 0.6,    // a colour/state change (e.g. ghost <-> ok) must persist this long before it shows
   labelHz: 4,         // label text updates per second
   minCutoff: 1.0,     // One-Euro filter on positions: Hz at rest (0.6 left a figure 0.27 s behind its points on 11/9) ...
@@ -85,10 +87,10 @@ class TrackView {
     }
     // scene heading convention (scene.js): yaw = atan2(vx, -vy); a new figure faces the radar until it walks
     if (this.firstT === null) this.targetYaw = Math.atan2(this.o.radar[0] - k.x, k.y - this.o.radar[1]);
-    if (this.walking) this.targetYaw = wrap(Math.atan2(this.vx, -this.vy) + (this.backward ? Math.PI : 0));
+    if (this.walking && this.o.turns) this.targetYaw = wrap(Math.atan2(this.vx, -this.vy) + (this.backward ? Math.PI : 0));
     // sitting, the Hub can tell which way they face from where their knees are (postures.py, Facing). On the floor the
     // figure keeps the way it lay down
-    if (k.seated && Array.isArray(k.facing)) this.targetYaw = Math.atan2(k.facing[0], -k.facing[1]);
+    if (this.o.turns && k.seated && Array.isArray(k.facing)) this.targetYaw = Math.atan2(k.facing[0], -k.facing[1]);
     this.hits += 1;
     if (this.firstT === null) this.firstT = t;
     this.lastT = t;
@@ -106,7 +108,7 @@ class TrackView {
   // radar's side; further, the other. Standing, they face the radar or straight away from it. Walking along the beam it
   // tells forwards from backwards; across the beam the range says nothing about it. Returns the way the figure faces.
   faceHand(nearer) {
-    if (this.firstT === null || !(Math.abs(nearer) >= this.o.handAheadM)) return this.targetYaw;
+    if (!this.o.turns || this.firstT === null || !(Math.abs(nearer) >= this.o.handAheadM)) return this.targetYaw;
     const toRadar = Math.atan2(this.o.radar[0] - this.fx, this.fy - this.o.radar[1]);
     if (!this.walking) {
       this.targetYaw = nearer > 0 ? toRadar : wrap(toRadar + Math.PI);
@@ -139,7 +141,7 @@ class TrackView {
     }
     const turn = wrap(this.targetYaw - this.yaw);
     this.yaw += Math.sign(turn) * Math.min(Math.abs(turn), o.turnRate * dt);
-    const ampTarget = this.walking && missing < 0.3 ? Math.min(0.6, this.speed * 0.9) : 0;
+    const ampTarget = this.o.turns && this.walking && missing < 0.3 ? Math.min(0.6, this.speed * 0.9) : 0;
     this.amp += (ampTarget - this.amp) * (1 - Math.exp(-dt / 0.25));
     if (this.amp > 0.02) this.phase += dt * (3 + this.speed * 6);
     else this.phase = 0;
