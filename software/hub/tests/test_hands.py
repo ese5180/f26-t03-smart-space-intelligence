@@ -143,6 +143,22 @@ class SeatedHeadTests(unittest.TestCase):
         """11/5: held straight up sitting, the points were 0.11 m from the middle of the body, at 1.55 m, just over the line."""
         self.assertTrue(self.shown(0, seated=True, z=30))
 
+    def test_a_hand_right_over_a_sitter_is_marked_close_in(self):
+        """11/9: standing up 0.55 m from the radar, the head over the seated line was drawn as a hand 0.06 to 0.17 m from
+        the body. Postures does not take such a hand as an arm."""
+        hands = Hands()
+        for i in range(10):
+            hands.frame([PERSON], BODY + [hand(x=0, y=2000, z=30, speed=0)], i * 100, head=lambda track: -100, seated=lambda track: True)
+        self.assertIn(PERSON["id"], hands.up)
+        self.assertIn(PERSON["id"], hands.close_in)
+
+    def test_one_out_to_the_side_is_not(self):
+        hands = Hands()
+        for i in range(10):
+            hands.frame([PERSON], BODY + [hand(x=-360, y=2000, z=200, speed=0)], i * 100, head=lambda track: -100, seated=lambda track: True)
+        self.assertIn(PERSON["id"], hands.up)
+        self.assertNotIn(PERSON["id"], hands.close_in)
+
     def test_standing_whatever_is_over_the_head_is_a_hand(self):
         self.assertTrue(self.shown(0, seated=False))
 

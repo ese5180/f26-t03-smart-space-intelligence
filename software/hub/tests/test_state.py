@@ -641,5 +641,25 @@ class WallTests(unittest.TestCase):
         self.assertTrue(in_room(outline, 2.2, 3, .3))
 
 
+
+class ArmUpTests(unittest.TestCase):
+    """What Postures is told of a raised hand: not one drawn sitting right over the person, which is as often their head
+    as they stand up (hands.close_in)."""
+
+    def setUp(self):
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402")
+        self.s.hands.up[1] = (0, 0, 2000, 100, 0)
+
+    def test_a_drawn_hand_is_an_arm(self):
+        self.assertTrue(self.s._arm_up(1))
+
+    def test_but_not_one_right_over_a_sitter(self):
+        self.s.hands.close_in.add(1)
+        self.assertFalse(self.s._arm_up(1))
+
+    def test_no_hand_no_arm(self):
+        self.assertFalse(self.s._arm_up(2))
+
+
 if __name__ == "__main__":
     unittest.main()

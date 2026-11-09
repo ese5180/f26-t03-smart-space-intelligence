@@ -457,6 +457,12 @@ class GatewayState:
         # often a shoulder, and on 11/9 using it as it was drew a hand in 13.5% of seated frames, against 10.1% before
         return line if own is None else max(line, own * 1000)
 
+    def _arm_up(self, track):
+        """Is a hand drawn up for this person that Postures should take as an arm? Not one drawn sitting right over them:
+        on 11/9 standing up 0.55 m from the radar, the head over the seated line was drawn as a hand 0.06 to 0.17 m from
+        the body, and with every frame armed the head was never seen up, so they read sitting for 23 s."""
+        return track in self.hands.up and track not in self.hands.close_in
+
     def _seated(self, track):
         """Is the head _head_mm gives for this person a seated one?"""
         return self.postures.of(track) == "sit" and not self.postures.just_up(track)
@@ -488,7 +494,7 @@ class GatewayState:
         self.presence.trees = self._learned()
         people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
                                      self.radar_pose)
-        notes = self.postures.frame(people, self._rules_m(), now_ms, motions, lambda track: track in self.hands.up,
+        notes = self.postures.frame(people, self._rules_m(), now_ms, motions, self._arm_up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
         self.statures.frame(people, {motion["track"]: motion for motion in told}, self.postures.of, lambda track: track in self.hands.up,
                             now_ms)
