@@ -15,6 +15,7 @@ from .people import People, Steady
 from .parts import parts as body_parts
 from .postures import Bodies, Facing, Postures
 from . import presence as learned
+from .stature import Statures
 WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting down: the arms move getting up, and on 11/3
 # one was heard 2 s after a stand-up was read
 from .rooms import DEFAULT_RADAR, in_room
@@ -137,6 +138,7 @@ class GatewayState:
         self.steady = Steady()
         self.people = People()
         self.presence = learned.Presence()   # the learned check on People's choice (tracking.learned)
+        self.statures = Statures()           # each person's own head and body heights
         self.postures = Postures()
         self.motion_ms = None
         self.someone_ms = None
@@ -370,6 +372,7 @@ class GatewayState:
         self.steady = Steady()
         self.people = People()
         self.presence = learned.Presence()
+        self.statures = Statures()
         self.postures = Postures()
         self.hands = Hands()
         self.bodies = Bodies()
@@ -445,6 +448,9 @@ class GatewayState:
         Just up off the floor sitting is where they pass on the way up: on 11/4 someone getting up read sitting 2 s while
         standing, and their head over the seated line drew a hand held up for 3 s. So then the head is taken as standing."""
         posture = "stand" if self.postures.just_up(track) else self.postures.of(track)
+        own = self.statures.head(track, posture) if posture in ("stand", "sit") else None
+        if own is not None:   # this person's own head, learnt from their points (stature.py)
+            return own * 1000
         share = {"stand": 1.0, "sit": SEATED_HEAD}.get(posture)
         return None if share is None else (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
 
@@ -481,6 +487,8 @@ class GatewayState:
                                      self.radar_pose)
         notes = self.postures.frame(people, self._rules_m(), now_ms, motions, lambda track: track in self.hands.up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
+        self.statures.frame(people, {motion["track"]: motion for motion in told}, self.postures.of, lambda track: track in self.hands.up,
+                            now_ms)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
@@ -540,7 +548,9 @@ class GatewayState:
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
             seated = self.postures.of(motion["track"]) == "sit"
-            heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self._rules_m(), seated)
+            head = self.statures.head(motion["track"], "sit" if seated else "stand")
+            heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self._rules_m(), seated,
+                                        None if head is None else head + self._rules_m())
             if heard_wave and not self.postures.just_swapped(motion["track"], now_ms, WAVE_AFTER_SWAP_MS):
                 zone = self.zones.holding(motion["track"])
                 notes.append(("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],

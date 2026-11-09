@@ -133,8 +133,9 @@ FAR_M = 2.0              # beyond this the turns are too sparse to count, so rai
 SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
-NEAR_BURST = (7, 2000)   # close up, raised points as thick as this are a hand beside the head...
-NEAR_MOVING = 2          # ...waving, with fast points in this many of the frames it is up in. Without, it is held up
+NEAR_BURST = (12, 2000)  # close up, raised points as thick as this are a hand beside the head... (7 until 11/9, when an hour
+                         # of class gave 58 waves nobody made, 39 of them this way; 12 took them to 32 and kept 5 of 8 coached waves)
+NEAR_MOVING = 5          # ...waving, with fast points in this many of the frames it is up in. Without, it is held up
 RAISED_POINTS = 3        # fewer points than this close up is the height grid jumping, not an arm
 RAISED_SPREAD_M = .1     # a moving hand does not stay at one height. Something that does is held still or is not a hand
 RADAR_M = 1.46           # how high the radar is, where the caller does not say
@@ -145,7 +146,7 @@ SEATED_FROM_M = 1.1      # ...from this far out: nearer, at a desk, the head and
 SEATED_BALANCE = .3      # ...and waving it, their fast points go one way at least this share as often as the other.
 SEATED_TURNS = 4         # Turning this often, both ways like that, a sitter is waving however low the hand reads.
 SEATED_POINTS = 16       # Turning less, the hand up, they must have this many fast points: sitting down quickly has fewer
-BIG_POINTS = 8           # turns count as a wave with this many fast points...
+BIG_POINTS = 10          # turns count as a wave with this many fast points...
 BIG_EACH_WAY = 2         # ...at least this many of them each way...
 BIG_HAND_FRAMES = 2      # ...and close up, on a radar with elevation, the hand up in this many frames...
 BIG_UP_FAST = 1          # ...this many of them with fast points too
@@ -160,6 +161,9 @@ MOVING_FOR_FINE_MS = 1200   # ...and this long on a finer one, whose denser clou
 MOVING_GAP_MS = 700      # ...with no gap longer than this...
 STILL_AFTER_MS = 400     # ...up to this long ago
 SEATED_HEAD_M = 1.28     # the highest a seated head read on 11/1, someone 186 cm tall at a desk
+HEAD_CLEAR_M = .15       # with this person's own head height learnt (stature.py), a hand is up this far over it. The fixed
+                         # lines above are one person's: on 11/9 in class, someone tall standing by the radar had their head
+                         # over HAND_UP_M, moved, and 55 of 58 waves that hour came from a head read as a raised hand
 GRID = 8                 # heights land on lines range / GRID apart: 16 elevation bins (radar_cfg.h), 32 and 16 with the tall profile
 
 
@@ -359,9 +363,11 @@ class WaveDetector:
         self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
         self.runs = [run for run in self.runs if t_ms - run.end_ms <= FLIP_WINDOW_MS]
 
-    def frame(self, motion, track_speed, t_ms, track_z_m=0, where=(0, 0), radar_m=RADAR_M, seated=False):
+    def frame(self, motion, track_speed, t_ms, track_z_m=0, where=(0, 0), radar_m=RADAR_M, seated=False, head_m=None):
         """motion comes from the radar node, or None without a track, track_z_m is the track's height from the radar,
         where is its position from the radar, radar_m how high the radar is and seated whether they are read sitting.
+        head_m is how high this person's head reads, sitting or standing as they are now, off the floor as radar_m takes it,
+        or None while it is not known.
         Returns True on the frame a wave is recognised."""
         self.t_ms = t_ms
         self.radar_m = radar_m
@@ -380,9 +386,14 @@ class WaveDetector:
         lift = motion["top_m"] - track_z_m
         far = math.hypot(*where) >= self.far_m
         real = motion["near"] >= (1 if far else RAISED_POINTS) and motion["top_m"] <= CEILING_M
-        up = real and motion["top_m"] + radar_m >= HAND_UP_M
-        seated_up = (real and seated and math.hypot(*where) >= SEATED_FROM_M
-                     and motion["top_m"] >= max(SEATED_HAND_M - radar_m, SEATED_OVER_RADAR_M))
+        if head_m is None:
+            up = real and motion["top_m"] + radar_m >= HAND_UP_M
+            seated_up = (real and seated and math.hypot(*where) >= SEATED_FROM_M
+                         and motion["top_m"] >= max(SEATED_HAND_M - radar_m, SEATED_OVER_RADAR_M))
+        else:   # over this person's own head, and never below the fixed line: those were set on someone 1.86 m tall
+            line = max(SEATED_HAND_M if seated else HAND_UP_M, head_m + HEAD_CLEAR_M)
+            up = real and motion["top_m"] + radar_m >= line
+            seated_up = up and seated and math.hypot(*where) >= SEATED_FROM_M
         high = real and lift >= OVERHEAD_M and (up or far)
         self.has_height = self.has_height or bool(motion["near"] and (motion["top_m"] or track_z_m))
         fast = motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S
