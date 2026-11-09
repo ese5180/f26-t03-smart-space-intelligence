@@ -306,7 +306,9 @@ class WaveDetector:
         toward, away = sum(row[1] for row in self.fast), sum(row[2] for row in self.fast)
         if toward + away < self._n(BIG_POINTS) or min(toward, away) < self._n(BIG_EACH_WAY):
             return False
-        if self.seated and range_m >= SEATED_FROM_M and (not self._both_ways() or toward + away < self._n(SEATED_POINTS)):
+        if self.seated and not self._both_ways():   # at any range: on 11/9 pulling a chair in 0.8 m off went 100 toward, 4 away
+            return False
+        if self.seated and range_m >= SEATED_FROM_M and toward + away < self._n(SEATED_POINTS):
             return False
         return (not self.has_height or range_m >= self.far_m
                 or (len(self.hand_up) >= self._n(BIG_HAND_FRAMES) and self._up_while_fast(SUPPORT_MS) >= BIG_UP_FAST))

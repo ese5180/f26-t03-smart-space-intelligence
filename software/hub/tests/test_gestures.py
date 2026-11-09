@@ -461,6 +461,15 @@ class SeatedTests(unittest.TestCase):
         """11/3 at 20:01: turning twice, the hand read up high once, with 15 fast points against a wave's 34 to 62."""
         self.assertEqual(self.play("..++..-..++.......", seated=True), [])
 
+    def test_close_in_fast_points_nearly_all_one_way_are_not_enough(self):
+        """11/9 0.81 m off: pulling the chair in to the desk went 100 toward and 4 away, and turned twice."""
+        detector = WaveDetector()
+        detector.seated = True
+        detector.fast.append((0, 100, 4))
+        self.assertFalse(detector._big_enough(.81))
+        detector.fast[0] = (0, 60, 40)
+        self.assertTrue(detector._big_enough(.81))
+
 
 class TurnTests(unittest.TestCase):
     """A hand going to and fro. Two turns within two seconds, at a modest speed, is a wave at any distance."""
