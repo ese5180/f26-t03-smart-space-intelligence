@@ -1,4 +1,5 @@
 """The heights below are the ones read from the 10/31 labelled recording, with the radar 1.46 m up."""
+from collections import deque
 import sys
 from pathlib import Path
 import unittest
@@ -998,6 +999,52 @@ class PostureTests(unittest.TestCase):
         for i in range(30):
             postures.frame([target(1.03, track=1), target(1.3, 1, 2, track=2)], RADAR_M, i * FRAME_MS)
         self.assertEqual((postures.of(1), postures.of(2)), (SIT, STAND))
+
+class AfterAWalkSitting(unittest.TestCase):
+    """11/9: sitting down on a wheeled chair rolled it to and fro, which kept the walk fresh and the person standing 4.7 s."""
+
+    def entry(self, over, top=1.0, arm_ms=None):
+        from s2i_hub.postures import Track as Entry
+        entry = Entry.__new__(Entry)
+        entry.posture, entry.arm_ms = STAND, arm_ms
+        entry.overs = deque((i * 100, over) for i in range(10))
+        entry.tops = deque((i * 100, top) for i in range(10))
+        return entry
+
+    def test_the_body_well_under_the_line_is_sitting(self):
+        self.assertTrue(Postures()._sat_after_walk(self.entry(-.35), 950))
+
+    def test_not_while_only_a_little_under_it(self):
+        self.assertFalse(Postures()._sat_after_walk(self.entry(-.2), 950))
+
+    def test_nor_with_the_highest_points_up_at_a_standing_head(self):
+        self.assertFalse(Postures()._sat_after_walk(self.entry(-.35, top=1.4), 950))
+
+    def test_nor_with_an_arm_up(self):
+        self.assertFalse(Postures()._sat_after_walk(self.entry(-.35, arm_ms=900), 950))
+
+
+class RoseCloseBy(unittest.TestCase):
+    """11/9: standing up 0.9 m from the radar, the head was over what it sees and they read sitting 8 s; the mean height of
+    the points rose 0.37 m a second after they were up."""
+
+    def rose(self, now_m, top_m=1.4):
+        from s2i_hub.postures import Track as Entry
+        entry = Entry.__new__(Entry)
+        entry.rises = deque([(t, -.6) for t in range(0, 10_000, 100)] + [(t, now_m) for t in range(10_500, 12_000, 100)])
+        entry.tops = deque((t, top_m) for t in range(10_500, 12_000, 100))
+        return Postures()._rose(entry, 12_000)
+
+    def test_up_by_ROSE_M_is_standing_up(self):
+        self.assertTrue(self.rose(-.6 + .4))
+
+    def test_less_is_not(self):
+        self.assertFalse(self.rose(-.6 + .3))
+
+    def test_nor_sitting_up_from_leaning_back(self):
+        """11/6: the mean rose 0.35 m, the highest points 1.08 to 1.19 m off the floor."""
+        self.assertFalse(self.rose(-.6 + .4, top_m=1.15))
+
 
 
 if __name__ == "__main__":

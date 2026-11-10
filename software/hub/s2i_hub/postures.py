@@ -235,6 +235,17 @@ STOOD_KEPT_MS = 60_000   # seen standing up, close by they sit again only when s
 SEATED_WALKED_M = 1.2    # and a sitter walks only going this far within WINDOW_MS: an arm drags the track 0.74 m
 SETTLED_MS = 1000        # this soon after a walk someone is still on their feet
 WALKING_MS = 2000        # with fast points, a track that walked this recently is on its feet, however low its top reads
+SAT_AFTER_WALK_M = .3    # unless every still point of the last second (SAT_AFTER_WALK_MS, SAT_AFTER_WALK_READS of them) is this
+SAT_AFTER_WALK_MS, SAT_AFTER_WALK_READS = 1000, 8   # far under the line, the highest points are under LINE_TOP_M and no arm
+                         # is up: on 11/9 sitting down on a wheeled chair rolled it 0.6 m back and forth, which kept the walk
+                         # fresh 4.7 s, while the body was 0.30 to 0.43 m under the line, 0.6 m off the floor
+ROSE_M = .35             # close by, the node's mean height of the points this much higher over ROSE_NOW_MS than over
+ROSE_NOW_MS, ROSE_BEFORE_MS = 1500, (12_000, 2000)   # ROSE_BEFORE_MS ago is someone who stood up: 0.9 m from the radar on
+ROSE_LEAST = 5, 20       # 11/9 the head was over what the radar sees and they read sitting 8 s; the mean rose 0.37 m 1 s
+ROSE_POINTS = 3          # after the camera saw them up, and in 45,101 seated frames never 0.35 m. Readings: at least this
+                         # many of each, with this many points near the track. The highest points must be over NEAR_LINE_M
+                         # as well: sitting up from leaning back on 11/6 raised the mean 0.35 m too, with them at 1.08 to
+                         # 1.19 m, where standing up they were 1.36 to 1.43 m
 SWAP_MS = 2000           # sitting and standing swap at most this often. Nobody does it faster, and the windows behind them differ
 CEILING_M = .95          # higher than this above the radar is a reflection
 LEVEL_MS = 500           # the height of the points is the median of this long
@@ -286,6 +297,7 @@ class Track:
         self.fast = deque()      # (t_ms, fast points near this track)
         self.has_motion = False
         self.levels = deque()    # (t_ms, mean height of the points near this track)
+        self.rises = deque()     # the same, over ROSE_BEFORE_MS
         self.smooth = deque()    # (t_ms, median of those)
         self.dropped_ms = None
         self.heard_ms = None
@@ -372,6 +384,8 @@ class Postures:
         From there, sitting 1.5 m out or more, they stand up and sit down when they are seen doing it (_stood_up,
         _sat_down), and the line changes them only when far off it, every reading for 2 s, with the highest points
         agreeing. Nearer in, the line changes them as before."""
+        if entry.walked_ms is not None and entry.last[0] - entry.walked_ms < SETTLED_MS and self._sat_after_walk(entry, entry.last[0]):
+            return SIT
         over = self._body_over(entry, away)
         if over is None:
             # too few still points a moment, an arm moving or someone turning: the highest points read standing 1.3 m off
@@ -555,6 +569,27 @@ class Postures:
         now = self._level([row for row in after if row[0] >= t_ms - MOVE_READ_MS], 4)
         return now is not None and now - sat >= STOOD_BODY_RISE_M and now - self._body_line(away) >= BODY_UP_M
 
+    def _sat_after_walk(self, entry, t_ms):
+        """Standing just after a walk, has the body plainly sat down (SAT_AFTER_WALK_M)?"""
+        if entry.posture != STAND:
+            return False
+        lately = [over for seen_ms, over in entry.overs if t_ms - seen_ms <= SAT_AFTER_WALK_MS]
+        armed = entry.arm_ms is not None and t_ms - entry.arm_ms <= BODY_ARM_MS
+        return (len(lately) >= frames_at(SAT_AFTER_WALK_READS, self.rate) and max(lately) <= -SAT_AFTER_WALK_M
+                and bool(entry.tops) and median(top for _, top in entry.tops) < LINE_TOP_M and not armed)
+
+    def _rose(self, entry, t_ms):
+        """Has the mean height of the points round this track gone up by ROSE_M, as standing up does, with the highest
+        points over the close-by line?"""
+        tops = [top for seen_ms, top in entry.tops if t_ms - seen_ms <= ROSE_NOW_MS]
+        if not tops or median(tops) <= NEAR_LINE_M:
+            return False
+        now = [height for seen_ms, height in entry.rises if t_ms - seen_ms <= ROSE_NOW_MS]
+        before = [height for seen_ms, height in entry.rises if ROSE_BEFORE_MS[1] <= t_ms - seen_ms <= ROSE_BEFORE_MS[0]]
+        if len(now) < frames_at(ROSE_LEAST[0], self.rate) or len(before) < frames_at(ROSE_LEAST[1], self.rate):
+            return False
+        return median(now) - median(before) >= ROSE_M
+
     def _head_up(self, entry, t_ms, radar_height_m, ms):
         """Has the head shown above the radar in enough of these frames, those with an arm up left out?"""
         tops = [top for seen_ms, top in entry.armless if t_ms - seen_ms <= ms]
@@ -565,6 +600,8 @@ class Postures:
 
     def _close_by(self, entry, t_ms, radar_height_m):
         """Stays as it was unless the readings are clear, so a few frames with no points change nothing."""
+        if entry.walked_ms is not None and t_ms - entry.walked_ms < WALKING_MS and self._sat_after_walk(entry, t_ms):
+            return SIT
         if sum(count for seen_ms, count in entry.fast if t_ms - seen_ms <= NEAR_FAST_MS) < frames_at(FAST_NEEDED, self.rate):
             return entry.posture
         if entry.walked_ms is not None and t_ms - entry.walked_ms < WALKING_MS:
@@ -583,6 +620,8 @@ class Postures:
                 return SIT
             return STAND
         if sitting:
+            if self._rose(entry, t_ms):
+                return STAND
             head = self._head_up(entry, t_ms, radar_height_m, NEAR_UP_MS)
             return STAND if median(tops) > NEAR_LINE_M + NEAR_UP_M and head else SIT
         return SIT if median(tops) < NEAR_LINE_M - NEAR_DOWN_M else STAND
@@ -610,6 +649,10 @@ class Postures:
         if motion["near"]:
             entry.heard_ms = t_ms
             entry.levels.append((t_ms, motion["height_m"] + radar_height_m, motion["near"]))
+            if motion["near"] >= ROSE_POINTS:
+                entry.rises.append((t_ms, motion["height_m"]))
+            while entry.rises and abs(t_ms - entry.rises[0][0]) > ROSE_BEFORE_MS[0]:
+                entry.rises.popleft()
         entry.heard_ms = entry.heard_ms or t_ms
         if motion["near"] and motion["top_m"] <= CEILING_M:
             entry.tops.append((t_ms, motion["top_m"] + radar_height_m))
