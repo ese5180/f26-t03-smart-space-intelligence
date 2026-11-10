@@ -668,6 +668,25 @@ class TopNearTests(unittest.TestCase):
         self.assertAlmostEqual(self.top(11), -.3)
 
 
+class FirstTopsTests(unittest.TestCase):
+    """A track close by with no posture yet takes its highest point from near the body: on 11/10 the Hub restarted with
+    someone seated 0.64 m off, the first tops were the radar's own clutter, and they read standing 37 s."""
+
+    def setUp(self):
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402")
+        self.s.cloud = {"frame": 10, "points": [[0, 100, 30, 0, 10], [0, 640, -300, 0, 10]]}
+        self.motion = {"track": 1, "near": 5, "top_m": .03, "height_m": -.6}
+
+    def top(self, y_mm):
+        return self.s._first_tops([{"id": 1, "x_mm": 0, "y_mm": y_mm}], [self.motion], 11)[0]["top_m"]
+
+    def test_close_by_the_clutter_by_the_radar_is_left_out(self):
+        self.assertAlmostEqual(self.top(640), -.3)
+
+    def test_further_off_the_node_s_top_stands(self):
+        self.assertAlmostEqual(self.top(1500), .03)
+
+
 class ArmUpTests(unittest.TestCase):
     """What Postures is told of a raised hand: not one drawn sitting right over the person, which is as often their head
     as they stand up (hands.close_in)."""

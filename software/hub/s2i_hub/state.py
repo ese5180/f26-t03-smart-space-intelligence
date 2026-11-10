@@ -496,7 +496,7 @@ class GatewayState:
         self.presence.trees = self._learned()
         people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
                                      self.radar_pose)
-        notes = self.postures.frame(people, self._rules_m(), now_ms, motions, self._arm_up,
+        notes = self.postures.frame(people, self._rules_m(), now_ms, self._first_tops(people, motions, p["frame"]), self._arm_up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
         self.statures.frame(people, {motion["track"]: motion for motion in told}, self.postures.of, lambda track: track in self.hands.up,
                             now_ms)
@@ -570,6 +570,23 @@ class GatewayState:
                                                "kind": zone and zone["kind"]}))
         self.waves = {track: detector for track, detector in self.waves.items() if track in heard}
         return notes
+
+    def _first_tops(self, people, motions, frame):
+        """The node's summaries for Postures, with the highest point from near the body (_top_near) for a track close by
+        that has no posture yet. Its first readings set the posture, and the node takes the top from 0.8 m round, which
+        close by reaches the radar's own clutter: on 11/10 the Hub restarted with someone seated 0.64 m off, 78% of the
+        first tops were a point by the radar 1.66 m up, and they read standing 37 s."""
+        if not motions:
+            return motions
+        where = {target["id"]: placed(target, self.radar_pose) for target in people}
+        out = []
+        for motion in motions:
+            target = where.get(motion["track"])
+            if (target is not None and self.postures.of(motion["track"]) is None
+                    and math.hypot(target["x_mm"] / 1000 - self.radar_pose["x"], target["y_mm"] / 1000 - self.radar_pose["y"]) < SEATED_FROM_M):
+                motion = self._top_near(motion, target, frame)
+            out.append(motion)
+        return out
 
     def _top_near(self, motion, target, frame):
         """The node's summary with its highest point no higher than the cloud's within TOP_NEAR_M of the track. The node
