@@ -8,7 +8,7 @@ When someone falls alone, every minute on the floor matters. S²I looks for fall
 
 S²I Fall Alert puts two radar nodes, two night-path light nodes and a small gateway in each room. The Hub, our software on the site's own computer, reads each person's posture, checks in when someone is on the floor and does not get up, and then tells staff which room to go to. It is a safety service for nursing homes, assisted living, hospital rooms and older people who live alone.
 
-[Concept Refinement](#concept-refinement) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
+[Concept Refinement](#concept-refinement) · [Fleet Management](#fleet-management) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
 
 | Question | Our answer |
 | --- | --- |
@@ -660,12 +660,12 @@ On every boot, MCUboot also checks the signature of the image in the primary slo
 2. **Application size.** The gateway application is 809,776 bytes (790.8 KiB), or 809,927 bytes after signing. It uses 95% of the 832 KiB primary slot. The network core's Bluetooth controller (133,920 bytes) is flashed over USB and is not updated wirelessly. Sizes are from version 0.2.0, the image running on our gateway.
 3. **Who downloads the image.** The application. Its MCUmgr SMP server receives the image and writes it to the secondary slot while the gateway keeps running. MCUboot only checks and installs the image after a reset.
 4. **Wireless link.** Bluetooth LE, using SMP over GATT from the nRF Device Manager phone app.
-5. **Why BLE.** The gateway has both Wi-Fi and BLE. A BLE update works next to the device without a router, Internet access or a cloud account, which suits installation in a hotel room and the classroom. NCS 3.4.0 includes an SMP server sample for the nRF5340 with external Flash, which we adapted. The NCS 3.4.0 Wi-Fi update sample for this board uses AWS IoT with device certificates and hosted images. We will revisit Wi-Fi updates for remote fleet updates.
+5. **Why BLE.** The gateway has both Wi-Fi and BLE. A BLE update works next to the device without a router, Internet access or a cloud account, which suits installation in a hotel room and the classroom. NCS 3.4.0 includes an SMP server sample for the nRF5340 with external Flash, which we adapted. The NCS 3.4.0 Wi-Fi update sample for this board uses AWS IoT with device certificates and hosted images. Since November 2 the gateway also installs releases from Memfault over Wi-Fi (see [Fleet Management](#fleet-management)).
 6. **Image storage.** The secondary slot (832 KiB) is at offset 0 of the DK's external 8 MB mx25r64 SPI NOR Flash, followed by a 4 KiB swap scratch area. The running image stays in the internal primary slot.
 7. **Failure handling.**
    - Every image is signed with our team's ECDSA P-256 key. MCUboot holds the public key and rejects images signed with another key. The private key stays outside the repository.
    - MCUboot checks the image's SHA-256 hash, so a corrupted download is not installed.
-   - A new image first runs as a test. It confirms itself 10 seconds after startup only if the external Flash and network services are ready. If it crashes or is reset before confirming, MCUboot restores the previous image. A hardware watchdog is not enabled yet, so a hung image needs a manual reset.
+   - A new image first runs as a test. It confirms itself 10 seconds after startup only if the external Flash and network services are ready. If it crashes or is reset before confirming, MCUboot restores the previous image. Since October 31 a 3-minute hardware watchdog resets an image that hangs before confirming, and MCUboot restores the previous image then as well.
    - An interrupted upload leaves the running image unchanged and resumes from the last received offset.
    - If no valid image remains, MCUboot stays in serial recovery so a signed image can be restored over UART.
 
@@ -712,3 +712,133 @@ Serial recovery uses the UART, so MCUboot writes its log to RTT. Tests on Octobe
 | Serial recovery (extra credit) | [`sysbuild/mcuboot.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/sysbuild/mcuboot.conf) enables MCUboot serial recovery on the UART, entered with Button 1 or when no valid image exists. |
 
 Commit [c76c145](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/c76c1454bf22d024b6afff8c76b9ff4bb505e54c) added the gateway with signed BLE updates. The [gateway README](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/README.md) gives the build commands, memory layout and update steps. On every push, [GitHub Actions](https://github.com/ese5180/ese5180f26-iot-venture-t03/actions) builds the radar node and gateway from a clean checkout with a temporary signing key.
+
+## Fleet Management
+
+We manage the gateways with Memfault, which is now part of nRF Cloud. Each gateway reports its health over Wi-Fi HTTPS, keeps a coredump when it crashes, records why it restarted, and installs firmware released to it in Memfault. Our fleet today is one nRF7002 DK gateway (device `F4CE36001658`, software type `s2i-gateway`, hardware version `nrf7002dk`, cohort `default`). The radar and light nodes are not Memfault devices yet; the gateway reports how much radar data reaches it.
+
+| Feature (manual 3.6) | Status on November 10 | What Memfault shows |
+| --- | --- | --- |
+| OTA management with version information | Working on the gateway | Releases 0.3.7, 0.3.8 and 0.3.9 were activated for the `default` cohort on November 2 and installed over Wi-Fi. Every heartbeat, reboot and coredump carries the software version. The gateway now runs 0.3.10, written over USB |
+| Coredump collection | Working | A deliberate assert on 0.2.0 (October 25), decoded to function and line. Six real stack overflows on 0.3.5 (November 2), which led to a fix the same evening. No crash yet on 0.3.10 |
+| MCU reboot reasons | Working | 25 restarts: software reset, hardware watchdog, pin reset and stack overflow |
+| Metrics: battery SoC or power status | **Not built** | Every S²I device runs from a 5 V USB-C adapter and has no battery. We have not added a power-status metric |
+| Metrics: Zephyr default metrics | Working | CPU use, free heap and stack, Wi-Fi and Bluetooth link statistics, uptime and crash-free hours, every hour |
+| Critical device information to the cloud | Working | `room_frames_with_tracks` and `room_tracks_peak`: in how many radar frames the room had a track, and the most tracks at once, every hour |
+| Extra credit: A/B testing or staged rollout | Not done | One gateway in one cohort |
+
+### How the gateway works with Memfault
+
+```mermaid
+flowchart TB
+    CD["Coredump partition<br/>48 KiB internal flash"]
+    APP["S²I application on the gateway<br/>metrics and reboot tracking"]
+    MF["Memfault<br/>project S2I Gateway"]
+    S1["Slot 1<br/>external SPI NOR flash"]
+    BOOT["MCUboot<br/>signature and hash check"]
+    CD -->|"After the restart"| APP
+    APP -->|"HTTPS: heartbeats, reboots, coredumps<br/>60 s after joining Wi-Fi, then hourly"| MF
+    MF -->|"Newer release for this cohort?"| APP
+    MF -->|"HTTPS download of the signed image"| S1
+    S1 --> BOOT
+    BOOT -->|"Trial run, confirmed after 10 s if healthy"| APP
+```
+
+1. **Report.** A minute after the gateway gets an IPv4 address, and every hour after that, the upload thread closes the current heartbeat and posts everything queued to Memfault over HTTPS: heartbeats, reboot events and any coredump (`upload_worker` in [`services.c`](firmware/gateway/src/services.c)). `s2i upload` on the USB shell, or **Send report** on the Hub's Software page, does the same at once.
+2. **Check for a release.** Right after each upload the gateway asks Memfault whether a newer release is deployed to its cohort (`memfault_zephyr_fota_start()`). If one is, it downloads the image into slot 1 and restarts.
+3. **Install.** MCUboot checks the ECDSA P-256 signature and SHA-256 hash, decrypts the image while it swaps it in, and runs it as a trial. [`main.c`](firmware/gateway/src/main.c) confirms the image 10 s after start if flash and services are ready. An unhealthy trial restarts itself and a hung one is reset by the 3-minute watchdog; either way MCUboot puts the old image back.
+4. **Guard against a crash loop.** If the last restart was unexpected (a crash or the watchdog), the first release check after boot waits for the hourly upload. A release that crashes the gateway while it downloads cannot try again every minute.
+
+### OTA releases with version information
+
+Memfault matches a release to the version the device reports, so `firmware/gateway/VERSION` and `CONFIG_MEMFAULT_NCS_FW_VERSION` in [`g2.conf`](firmware/gateway/g2.conf) must agree. The repository keeps 0.3.0. **Build and sign here** on the Hub's Software page writes the next free version into both, in a copy of the sources, and builds and signs it. To release a build:
+
+1. Build and sign it on the Hub, or with the `west build` command in the [gateway README](firmware/gateway/README.md), adding the private `memfault.conf` that holds the project key after `g2.conf`. The key stays out of Git.
+2. In Memfault, **OTA Releases → Create release**: the same version, hardware version `nrf7002dk`, software type `s2i-gateway`, and the build's `zephyr.signed.encrypted.bin` as the payload. Upload the same build's `zephyr.elf` under **Symbol Files**.
+3. Activate the release for the `default` cohort. The gateway finds it at its next upload; `s2i upload` makes that happen now.
+4. Watch the version change under **Devices** in Memfault, and on the Hub's Devices page, where the gateway goes from *On trial* to *Permanent*.
+
+Every image carries security counter 1, so MCUboot accepts any of our versions, and an image signed with another key or changed in transit is refused as before (see [Update tests](#update-tests-october-24-2026)). The gateway reports its version, Build ID and whether the image is confirmed to the Hub as well (`send_gateway_info()` in [`transport.c`](firmware/gateway/src/transport.c)).
+
+Releases on November 2, 2026:
+
+| Time | What happened | Evidence |
+| --- | --- | --- |
+| 19:53–20:00 | 0.3.5 started downloading the first 0.3.6 release and overflowed the download thread's 4 KB stack six times. We aborted that release | Memfault: six *Stack Overflow* restarts and coredumps on 0.3.5 |
+| 20:13 | 0.3.6, with an 8 KB download stack ([f9f9aae](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/f9f9aaed57f4f44b0517bf81d76f16517e3d2bf9)), installed over Bluetooth from the Hub | Hub request log (`POST /api/updates/start` with image 0.3.6, 20:08) and History page (0.3.5 to 0.3.6 at 20:13) |
+| 20:19 | Release 0.3.7 downloaded over Wi-Fi, swapped in and confirmed | Gateway log: `Memfault release check result=1`, then 0.3.7 boots and `Image confirmation result: 0` |
+| 20:45 | Release 0.3.8 installed. The first try, on 0.3.7, ran out of network buffers while the radar stream to the Hub was running; with the Hub stopped it finished. 0.3.8 enlarges the send pool and pauses point clouds during an upload ([bca8fab](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/bca8fab64d4a79a72478d5b97934a1b432c96937)) | Gateway log: 0.3.8 boots and confirms |
+| 20:56 | Release 0.3.9 installed with the Hub stream running | Gateway log: `release check result=1`, 0.3.9 boots and confirms |
+| 21:04 | 0.3.10 written over USB. It is not a Memfault release; its first release check returned 0, so Memfault does not move it back to 0.3.9 | Gateway log; Memfault shows 0.3.10 on the device |
+
+### Coredumps
+
+- `CONFIG_MEMFAULT_NCS_INTERNAL_FLASH_BACKED_COREDUMP` in [`g2.conf`](firmware/gateway/g2.conf) stores a dump in the 48 KiB `memfault_coredump` partition at `0xf4000` ([`app.overlay`](firmware/gateway/app.overlay)).
+- The dump keeps the registers and the faulting stack only. Data, BSS, other threads and full thread stacks are turned off (`CONFIG_MEMFAULT_COREDUMP_COLLECT_*=n`), so room data cannot end up in a dump.
+- After the restart the dump goes up with the next upload. `s2i diagnostics` shows `coredump=1` while one is waiting.
+- Memfault turns addresses into functions and lines with the `zephyr.elf` of the same build, matched by GNU Build ID. Every build since 0.3.7 keeps its ELF next to the signed image; the ELFs for 0.3.6 and 0.3.10 are uploaded.
+- To show it: `mflt test assert` on the gateway's USB shell (Memfault's own test, from `CONFIG_MEMFAULT_SHELL`), wait for Wi-Fi, then `s2i upload`.
+
+| Date | Software | Crash | In Memfault |
+| --- | --- | --- | --- |
+| October 25 | 0.2.0 | `mflt test assert` on purpose | Issue *Assert at memfault_demo_cli_cmd_assert*, stack decoded to `memfault_demo_cli_cmd_assert` and the shell call that ran it |
+| November 2 | 0.3.5 | Real: the download thread's stack overflowed during the TLS handshake, six times | Issue *Stack Overflow*, six traces. The 0.3.5 ELF was not kept, so the stack is not decoded |
+
+### Reboot reasons
+
+Memfault's reboot tracking reads the nRF5340 reset reason register at boot. Before a reset that software asks for (an assert, an update), it saves the reason in RAM that survives the reset. Each restart becomes a reboot event in the next upload. Memfault has 25 for our gateway; those of November 2:
+
+| Reason in Memfault | Cause |
+| --- | --- |
+| Software Reset | A restart asked for in software: after the updates to 0.3.6, 0.3.8, 0.3.9 and 0.3.10 that evening (the 0.3.7 restart is not in Memfault's list), and during the update tests (0.3.99, 18:03) |
+| Hardware Watchdog | Our *faulty software goes back* test (17:57 and 18:08): test image 0.3.99 hangs on purpose, the 3-minute watchdog resets it, and MCUboot goes back to 0.3.5 |
+| Pin Reset | The RESET button, in the serial recovery test (18:20) |
+| Stack Overflow | The download crash loop on 0.3.5 (19:53–20:00) |
+
+The firmware uses the reason as well: `memfault_reboot_tracking_get_unexpected_reboot_occurred()` in [`services.c`](firmware/gateway/src/services.c) holds back the first release check after an unexpected restart. The Hub also logs every gateway restart on its timeline.
+
+### Metrics
+
+The Memfault SDK closes a heartbeat every hour, and the gateway closes one more just before each upload. Our metrics are declared in [`memfault_metrics_heartbeat_config.def`](firmware/gateway/config/memfault_metrics_heartbeat_config.def):
+
+| Metric | Counted in | Meaning |
+| --- | --- | --- |
+| `gateway_frames_rx` | `transport.c` | Radar frames received from the radar node |
+| `gateway_frames_rejected` | `transport.c` | Node messages the gateway could not decode |
+| `gateway_wifi_sends`, `gateway_wifi_errors` | `transport.c` | Messages sent to the Hub over Wi-Fi, and failed sends |
+| `gateway_uptime_s`, `gateway_wifi_reconnects` | `services.c` | Seconds since boot and Wi-Fi reconnects, set at each upload |
+| `room_frames_with_tracks` | `transport.c` | Live radar frames with at least one track |
+| `room_tracks_peak` | `transport.c` | Most tracks in one frame since the last upload |
+
+The Zephyr default metrics need no code of ours. `CONFIG_MEMFAULT_NCS_STACK_METRICS` adds the unused stack of NCS threads (`ncs_bt_rx_unused_stack` and others). The SDK adds `cpu_usage_pct`, `Heap_BytesFree`, `TimerTaskFreeStack`, `uptime_s`, `operational_crashfree_hours` and upload success counts, with Wi-Fi (`wifi_sta_rssi`, `wifi_connected_time_ms`, `wifi_disconnect_count`) and Bluetooth link metrics (`bt_connection_rssi`, `bt_disconnect_count`). Memfault lists 50 metric names for our gateway.
+
+The 59-minute heartbeat that ended at 07:42 on November 10, as Memfault shows it: 44,058 radar frames (12.5 a second), 37,685 of them with a track, at most 2 tracks at once, 102,258 messages to the Hub, CPU 6.56%, 16,756 bytes of heap free, and Wi-Fi and Bluetooth connected for the whole time.
+
+Power status is not built. All three devices run from 5 V USB-C adapters (see [Power Budget](#power-budget)), so there is no battery charge to report, and we have not added a metric for the supply.
+
+### Critical device information
+
+`room_frames_with_tracks` and `room_tracks_peak` tell us each hour whether a room's radar is following anyone and how busy the room was, without positions. A room whose frames keep arriving but never have a track for days points to a blocked or moved radar node; `gateway_frames_rx` at zero means the radar node has stopped. These are radar tracks, not people: the Hub on the site decides who is a person, and positions and radar points never leave the site network.
+
+### Known gaps on November 10
+
+- No battery or power-status metric.
+- No coredump yet on 0.3.10, although its symbols are uploaded.
+- One gateway in one cohort, so no staged rollout or A/B test. Memfault cohorts would let a release go to one test site first.
+- On November 9 the gateway moved to another Wi-Fi network and kept the old DNS server until it was restarted, so two uploads failed. A fix is planned.
+- The radar and light nodes do not report to Memfault.
+
+### Code
+
+| Part | Files |
+| --- | --- |
+| Memfault, release download, coredump and metric settings | [`g2.conf`](firmware/gateway/g2.conf) |
+| Upload, release check, crash-loop guard, `s2i` shell commands | [`src/services.c`](firmware/gateway/src/services.c) |
+| Metric counting, version report to the Hub | [`src/transport.c`](firmware/gateway/src/transport.c) |
+| Metric list | [`config/memfault_metrics_heartbeat_config.def`](firmware/gateway/config/memfault_metrics_heartbeat_config.def) |
+| Coredump partition | [`app.overlay`](firmware/gateway/app.overlay) |
+| Image confirmation and watchdog | [`src/main.c`](firmware/gateway/src/main.c) |
+| MCUboot signature, encryption, downgrade check | [`sysbuild.conf`](firmware/gateway/sysbuild.conf), [`sysbuild/mcuboot.conf`](firmware/gateway/sysbuild/mcuboot.conf) |
+| Hub: build and sign, Send report | [`workshop.py`](software/hub/s2i_hub/workshop.py), [`gateway_wifi.py`](software/hub/s2i_hub/gateway_wifi.py) |
+
+Main commits: [fc1f895](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/fc1f89575323fcd4ad39cc5ce6bfdd78a2410bfa) health uploads and coredumps, [b20e5de](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/b20e5defae62d832004157502f6855a6c3319ef1) hourly uploads and room track counts, [1a844dd](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/1a844dda54146518e3c53c45199e00c49cee843d) updates from Memfault releases, [f9f9aae](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/f9f9aaed57f4f44b0517bf81d76f16517e3d2bf9) download stack and crash-loop guard.
