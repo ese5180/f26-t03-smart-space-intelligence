@@ -156,7 +156,7 @@ One person made these waves in one room, and the settings were chosen on the sam
 
 The Hub reads each person as standing, sitting, lying on a bed or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Lying on a bed needs a bed area drawn, and no real bed has been measured yet. Sitting and standing are told apart by the mean height of the highest points near the track, and only swap after movement. Someone slumped in a chair is not called on the floor, because their highest points stay up. On one labelled session this gave 99.6% of 1,384 frames, and about 14 changes an hour over a real evening, but the thresholds were set on that same person.
 
-Sitting or standing still is no concern, however long it lasts. Someone on the floor, away from a bed or chair, who is not moving is asked about first, on screen, then staff are told. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
+Sitting or standing still is no concern here, however long it lasts; beds and sofas have rules of their own, below. Someone on the floor, anywhere, who is not moving is asked about first, on screen, then staff are told. The floor comes first, in a bed or sofa area too. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
 
 | | Ask | Tell staff |
 | --- | --- | --- |
@@ -170,6 +170,24 @@ Nothing here has been tested on a real fall. On 6 tracked hours of real use the 
 
 The long waits come from 5.7 hours of real recordings with no fall in them, with no bed or chair marked: 2 and 5 minutes gave 4.4 false alerts an hour, and 15 and 30 minutes gave 0.17. This is a prompt to go and look. It is not a medical device and cannot notice every fall.
 
+### Beds and sofas
+
+Someone in bed or on a sofa for too long, or too still there, is asked about too (`s2i_hub/rest.py`, the user's rules of 11/10). A bed or a sofa is known only from an area drawn there, because lying on a bed reads as sitting. Sofa is an area kind of its own; a Chair area gets none of this.
+
+| In a bed or on a sofa | Ask | Tell staff |
+| --- | --- | --- |
+| In bed into the night (21:00 to 09:00) | 8.5 h after getting in | 10 min after asking |
+| Up at night and not back in bed | Up at night wait, 30 min | 10 min after asking |
+| Went down suddenly there by day, then not moving | 20 s | 5 min after asking |
+| Not moving there by day | 30 min | 5 min after asking |
+| On a sofa | A reminder to move about after 90 min, then every 30 min | Never |
+
+The radar measures no breathing, so asleep and fainted look the same, and a nap can be asked about. Not moving means no fast points on the person and the track staying within 0.45 m: lying still on the floor for 90 s on 11/4 had none in 1,063 frames, and sitting at a desk on 11/10 had two or more in 4.4% of frames. A track that ends in the bed or on the sofa is the person still there until a track is seen leaving it. Getting out of the area, moving, a wave or They are OK answers; sitting up in bed does not, because in bed it reads the same as lying. The drop that marks going down suddenly also fires on 16% of getting into bed and 11% of sitting down, so staff hear in minutes there, not seconds. The two night rules wait for the person's agreement (Up at night). With it, the summary on the timeline each morning also says when they went to bed at night, when they got up and how long they were in bed.
+
+Each wait can follow the person. Once there are seven nights in bed, still spells by day or sittings on the sofa, of ten minutes or more and ended without staff being told, the wait becomes the 90th percentile of them plus a margin (30, 10 and 15 minutes), kept within the shortest and longest set in Settings (8 to 9 hours, 30 to 60 minutes, 90 to 120 minutes). What has been learned is kept in `rest-learned.json` in the data folder, each change goes on the timeline, and practice learns nothing.
+
+This has been tried on made-up days and nights (`tests/test_rest.py`) and on the 11/10 recordings with a sofa drawn over a desk where someone sat for about 4 hours: reminders at 90 and 120 minutes, and no question. It has not been tried in a real bed, under a blanket or on a real sofa.
+
 ## Room status
 
 Home shows whether the room is occupied, vacant or not sure, with the guest's do not disturb and make up room requests, and what that means for staff. Vacant takes ten quiet minutes of fresh frames, because a still guest can lose their track. A track that ends in a bed or chair area does not count towards that: the room stays occupied for up to 12 hours, until a track that begins at that bed or chair lasts five seconds. A blip or someone else coming and going does not end it, a track that only passed through does not start it, and if the radar was blind since then it says not sure unless someone has been seen. This has not been tested on a sleeping person. Without frames it says not sure, never vacant. Every word to staff says knock first: the radar decides which room to go to first, not whether to go in.
@@ -180,7 +198,7 @@ Staff press In service when they start and Done when they finish, so housekeepin
 
 Practice mode runs beside the real room in the desktop app. Its scripted person can wave, fall, get up and go out, and Play the tour walks through them with captions. Waits are short, so nobody stands around. Everything in it is labelled Practice.
 
-For a demonstration on the live room, the demo timer in Settings makes the room look empty after 30 seconds and shortens the other waits 20 times. Room status and every message it sends say Demo timer. Care waits are not changed by it.
+For a demonstration on the live room, the demo timer in Settings makes the room look empty after 30 seconds and shortens the other waits 20 times. Room status and every message it sends say Demo timer. Care waits, and those for beds and sofas, are not changed by it.
 
 ## Room services
 
@@ -191,7 +209,7 @@ Quiet services watch the ordinary day (`s2i_hub/routines.py`). Each has its own 
 | Service | Says something when | Wait | On at first |
 | --- | --- | --- | --- |
 | A long time in the bathroom | Someone went in and has not been seen since | 30 min | No |
-| Up at night | Someone left the bed during the night hours and has not gone back | 30 min | No |
+| Up at night | Someone left the bed during the night hours (21:00 to 09:00) and has not gone back. With beds and sofas on, they are asked first and staff told after (above) | 30 min | No |
 | Left at night | Someone went to the door during the night hours and has not been seen since | 3 min | No |
 | Not up by the morning | Someone is still in bed at this time | 10:00 | No |
 | Save energy when empty | The room has looked empty for this long. Decided and shown, not carried out, until heating and lights are connected | 30 min | Yes |

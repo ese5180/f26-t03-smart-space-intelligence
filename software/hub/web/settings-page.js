@@ -16,6 +16,26 @@ const FIELDS = [
   ['set-care-alert', 'care.alert_s', 'minutes'],
   ['set-care-fast-check', 'care.abrupt_check_s', 'number'],
   ['set-care-fast-alert', 'care.abrupt_alert_s', 'number'],
+  ['set-rest-on', 'rest.enabled', 'check'],
+  ['set-rest-from', 'rest.night_from', 'text'],
+  ['set-rest-to', 'rest.night_to', 'text'],
+  ['set-rest-sleep', 'rest.sleep_s', 'hours'],
+  ['set-rest-sleep-tell', 'rest.sleep_tell_s', 'minutes'],
+  ['set-rest-night-tell', 'rest.night_tell_s', 'minutes'],
+  ['set-rest-still', 'rest.still_s', 'minutes'],
+  ['set-rest-still-tell', 'rest.still_tell_s', 'minutes'],
+  ['set-rest-sudden', 'rest.sudden_check_s', 'number'],
+  ['set-rest-sudden-tell', 'rest.sudden_tell_s', 'minutes'],
+  ['set-rest-sofa', 'rest.sofa_s', 'minutes'],
+  ['set-rest-sofa-again', 'rest.sofa_again_s', 'minutes'],
+  ['set-rest-learn', 'rest.learn', 'check'],
+  ['set-rest-learn-after', 'rest.learn_after', 'number'],
+  ['set-rest-sleep-low', 'rest.sleep_low_s', 'hours'],
+  ['set-rest-sleep-high', 'rest.sleep_high_s', 'hours'],
+  ['set-rest-still-low', 'rest.still_low_s', 'minutes'],
+  ['set-rest-still-high', 'rest.still_high_s', 'minutes'],
+  ['set-rest-sofa-low', 'rest.sofa_low_s', 'minutes'],
+  ['set-rest-sofa-high', 'rest.sofa_high_s', 'minutes'],
   ['set-bathroom-on', 'routines.bathroom_on', 'check'],
   ['set-bathroom-wait', 'routines.bathroom_s', 'minutes'],
   ['set-night-on', 'routines.night_on', 'check'],
@@ -77,6 +97,7 @@ export class SettingsPage {
 
   // The password only ever travels this way. The Hub says whether it has one, never what it is.
   report(hub) {
+    this.restStatus(hub);
     const status = hub?.homeassistant;
     if (!status) return;
     const line = $('set-ha-status');
@@ -84,6 +105,17 @@ export class SettingsPage {
     line.dataset.tone = status.tone;
     $('set-ha-password').placeholder = status.password ? 'Saved' : '';
     $('set-ha-forget').hidden = !status.password;
+  }
+
+  // The waits beds and sofas use now, and whether each is still the setting or learned (rest.py).
+  restStatus(hub) {
+    const gateway = (hub?.gateways ?? []).find((g) => g.kind === 'gateway') ?? hub?.gateways?.[0];
+    const waits = gateway?.rest?.waits;
+    if (!waits) return;
+    const time = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h${Math.round(s % 3600 / 60) ? ` ${Math.round(s % 3600 / 60)} min` : ''}` : `${Math.round(s / 60)} min`);
+    const one = (name, wait) => `${name} ${time(wait.value_s)} (${wait.learned ? `learned from ${wait.samples}` : `the setting, ${wait.samples} of ${wait.needed} to learn from`})`;
+    const text = `Now: ${one('a night in bed', waits.sleep)}; ${one('keeping still', waits.still)}; ${one('the sofa', waits.sofa)}.`;
+    if ($('set-rest-status').textContent !== text) $('set-rest-status').textContent = text;
   }
 
   // This card is far down a long page, so what it has to say stays beside it.

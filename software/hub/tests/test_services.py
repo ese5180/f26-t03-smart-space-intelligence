@@ -75,8 +75,15 @@ class PostureCareTests(unittest.TestCase):
         self.assertEqual(self.still(watch, "floor", 1.5, start_ms=20000), [])
         self.assertEqual(kinds(self.still(watch, "floor", 1, start_ms=21500)), ["care.check"])
 
-    def test_lying_in_a_bed_asks_nobody(self):
-        self.assertEqual(self.still(self.watch(), "floor", 60, resting=lambda track: True), [])
+    def test_on_the_floor_in_a_bed_area_it_asks_all_the_same(self):
+        """The floor comes first, wherever it is (user, 11/10). It was quiet there until then."""
+        notes = self.still(self.watch(), "floor", 6, resting=lambda track: True)
+        self.assertEqual(kinds(notes), ["care.check", "care.alert"])
+
+    def test_keeping_still_in_a_bed_area_is_left_to_the_bed_rules(self):
+        """rest.py asks about that, on the bed's own waits."""
+        self.assertEqual(self.still(self.watch(), None, 60, resting=lambda track: True), [])
+        self.assertEqual(kinds(self.still(self.watch(), None, 60)), ["care.check", "care.alert"])
 
     def test_getting_up_ends_the_concern(self):
         watch = self.watch()

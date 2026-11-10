@@ -196,6 +196,37 @@ class CareSettings(BaseModel):
         return self
 
 
+class RestSettings(BaseModel):
+    enabled: bool
+    night_from: str = Field(pattern=CLOCK)
+    night_to: str = Field(pattern=CLOCK)
+    sleep_s: int = Field(ge=3600, le=MAX_WAIT_S)
+    sleep_low_s: int = Field(ge=3600, le=MAX_WAIT_S)
+    sleep_high_s: int = Field(ge=3600, le=MAX_WAIT_S)
+    sleep_tell_s: int = Field(ge=60, le=MAX_WAIT_S)
+    night_tell_s: int = Field(ge=60, le=MAX_WAIT_S)
+    sofa_s: int = Field(ge=300, le=MAX_WAIT_S)
+    sofa_low_s: int = Field(ge=300, le=MAX_WAIT_S)
+    sofa_high_s: int = Field(ge=300, le=MAX_WAIT_S)
+    sofa_again_s: int = Field(ge=300, le=MAX_WAIT_S)
+    still_s: int = Field(ge=300, le=MAX_WAIT_S)
+    still_low_s: int = Field(ge=300, le=MAX_WAIT_S)
+    still_high_s: int = Field(ge=300, le=MAX_WAIT_S)
+    still_tell_s: int = Field(ge=60, le=MAX_WAIT_S)
+    sudden_check_s: int = Field(ge=5, le=3600)
+    sudden_tell_s: int = Field(ge=30, le=MAX_WAIT_S)
+    learn: bool
+    learn_after: int = Field(ge=1, le=60)
+
+    @model_validator(mode="after")
+    def within_bounds(self):
+        for what in ("sleep", "sofa", "still"):
+            low, value, high = (getattr(self, f"{what}{end}") for end in ("_low_s", "_s", "_high_s"))
+            if not low <= value <= high:
+                raise ValueError("Each wait must be between its shortest and longest")
+        return self
+
+
 class RoutineSettings(BaseModel):
     bathroom_on: bool
     bathroom_s: int = Field(ge=60, le=MAX_WAIT_S)
@@ -265,6 +296,7 @@ class AllSettings(BaseModel):
     night_path: NightPathSettings
     curtain_wave: WaveSettings
     care: CareSettings
+    rest: RestSettings
     routines: RoutineSettings
     notify: NotifySettings
     homeassistant: HomeAssistantSettings

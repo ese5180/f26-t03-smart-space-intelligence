@@ -107,7 +107,7 @@ Calling it the floor when the highest points are low, whatever the track says, w
 track up high. It was tried and dropped: seated people showed the same thing, and it gave a false alert in one evening.
 
 Height alone cannot tell lying on a bed from sitting: on mm-ADL a bed read 0.74 m. With no areas in it, someone on a bed
-reads as sitting; a bed or sofa area only keeps the care watch quiet there (state.py).
+reads as sitting; a bed or sofa area is what tells, and decides which waits apply there (rest.py).
 
 Far off the grid cannot tell the floor from a chair at all. Readings land on lines r/8 apart below the radar, and the
 highest point keeps a sitter off the floor only while it reads above 0.8 m. Mounted at 1.46 m, from 8 x 0.66 = 5.3 m away
@@ -339,6 +339,11 @@ class Postures:
         """Did this track's points fall fast, a short while ago?"""
         entry = self.tracks.get(track)
         return bool(entry) and self._dropped(entry)
+
+    def dropped_at(self, track):
+        """When this track's points last fell fast, or None."""
+        entry = self.tracks.get(track)
+        return entry.dropped_ms if entry else None
 
     def heard(self, track):
         """Is this track's height still worth believing? False once the radar node has gone quiet about it."""

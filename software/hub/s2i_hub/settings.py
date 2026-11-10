@@ -10,6 +10,15 @@ DEFAULTS = {
     "night_path": {"enabled": True, "from": "22:00", "to": "07:00", "brightness": 20, "hold_s": 60},
     "curtain_wave": {"enabled": True, "anywhere": False},
     "care": {"enabled": True, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 20, "abrupt_alert_s": 60},
+    # beds and sofas (rest.py): asked about after too long or too still there. The user's rules of 11/10. Each wait that is
+    # learned stays between its _low_s and _high_s
+    "rest": {"enabled": True, "night_from": "21:00", "night_to": "09:00",
+             "sleep_s": 30_600, "sleep_low_s": 28_800, "sleep_high_s": 32_400, "sleep_tell_s": 600,
+             "night_tell_s": 600,
+             "sofa_s": 5400, "sofa_low_s": 5400, "sofa_high_s": 7200, "sofa_again_s": 1800,
+             "still_s": 1800, "still_low_s": 1800, "still_high_s": 3600, "still_tell_s": 300,
+             "sudden_check_s": 20, "sudden_tell_s": 300,
+             "learn": True, "learn_after": 7},
     "routines": {"bathroom_on": False, "bathroom_s": 1800, "night_on": False, "night_s": 1800, "morning_on": False, "morning_by": "10:00",
                  "away_on": True, "away_s": 1800, "housekeeping_on": True, "housekeeping_s": 300, "dnd_on": False, "dnd_s": 86400,
                  "silent_on": True, "silent_s": 300, "mismatch_on": True, "left_on": False, "left_s": 180},

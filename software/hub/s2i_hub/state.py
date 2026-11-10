@@ -13,6 +13,7 @@ from .hands import SEATED_HEAD, Hands
 from .health import LinkHealth
 from .people import People, Steady
 from .parts import parts as body_parts
+from .rest import RestWatch
 from .postures import Bodies, Facing, Postures
 from . import presence as learned
 from .stature import Statures
@@ -35,7 +36,7 @@ CLOUD_PARTS_MS = 500     # a frame's point cloud parts come together; one still 
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
-REST_KINDS = ("bed", "seat")
+REST_KINDS = ("bed", "seat", "sofa")
 BARELY_MOVING_MS = 30 * 60_000  # someone staying this close to one spot this long
 RESTING_MS = 12 * 3_600_000   # how long someone last seen in a bed or chair is taken to still be there
 ROSE_MS = 5000           # a track that began there has to last this long to say they got up
@@ -147,6 +148,7 @@ class GatewayState:
         self.watching_since_ms = None
         self.settings = settings
         self.care = CareWatch()
+        self.rest = RestWatch(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1)   # beds and sofas
         self.configure_care()
         self.services = RoomServices(settings)
         self.routines = Routines(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1, practice=kind == "simulator")
@@ -165,7 +167,7 @@ class GatewayState:
                         if presence.confirmed and z["id"] == zone and z["kind"] in REST_KINDS), None)
         if resting:
             self._rested_in(resting, now_ms)
-        return self.zones.no_data(now_ms) + self.care.no_data()
+        return self.zones.no_data(now_ms) + self.care.no_data() + self.rest.no_data()
 
     def _rested_in(self, zone, now_ms):
         self.rested_ms = now_ms
@@ -510,15 +512,18 @@ class GatewayState:
         if targets:
             self.someone_ms = now_ms
         self._got_up(targets, now_ms)
-        notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
+        zone_notes = self.zones.frame(targets, now_ms)
+        notes += zone_notes + self._wave(p, now_ms)
         for kind, detail in notes:
             if kind == "zone.left" and detail.get("lost") and detail["kind"] in REST_KINDS and detail["stayed_ms"] >= ROSE_MS:
                 self._rested_in(next(z for z in self.zones.zones if z["id"] == detail["zone"]), now_ms)
         self._anchor(targets, now_ms)
         if self.settings["care"]["enabled"]:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
-                notes += self.care.waved(detail["track"])
+                notes += self.care.waved(detail["track"]) + self.rest.waved(detail["track"], now_ms)
             notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard)
+        notes += self.rest.frame(targets, {motion["track"]: motion for motion in told or []}, zone_notes, now_ms, self._minute(now_ms),
+                                 self.postures.dropped_at)
         return notes
 
     def _targets(self, p, now_ms):
@@ -678,7 +683,14 @@ class GatewayState:
             notes.append(("radar.stale", {}))
         notes += self._review(now_ms) + self.services.tick(now_ms)
         reporting = not self.framed or self._frame_is_fresh(now_ms)
-        return self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
+        notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
+        return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None)
+
+    def concern(self, now_ms):
+        """What most needs someone to look: the care watch's, or a bed's or sofa's (rest.py). The floor wins a tie."""
+        care, rest = self.care.snapshot(now_ms), self.rest.snapshot(now_ms)
+        rank = {"remind": 1, "check": 2, "alert": 3}
+        return rest if care is None or (rest is not None and rank[rest["stage"]] > rank[care["stage"]]) else care
 
     def fps(self, now_ms):
         while self.frame_times and now_ms - self.frame_times[0] > FPS_WINDOW_MS:
@@ -710,7 +722,8 @@ class GatewayState:
             "zones": self._zones_now(now_ms),
             "restart": self.restart,
             "hands": self.motion_ms is not None and now_ms - self.motion_ms <= MOTION_FRESH_MS,
-            "care": self.care.snapshot(now_ms),
+            "care": self.concern(now_ms),
+            "rest": self.rest.status(),
             "occupancy": self.occupancy(now_ms),
             "services": {**self.services.snapshot(now_ms), "carried_out": self.kind == "simulator"},
             "routines": self.routines.snapshot(),

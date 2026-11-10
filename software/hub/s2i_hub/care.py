@@ -13,7 +13,8 @@ seen. On its own that only earns a question, because 5.7 hours of real recording
 also vanish from people sitting at a desk.
 
 Every concern is asked about first, and staff are told only if nobody answers: getting up, moving on or someone saying
-they are fine (acknowledge) ends it. Nowhere in a bed or sofa area raises anything (11/4). Elsewhere, being on the floor
+they are fine (acknowledge) ends it. In a bed, chair or sofa area, keeping still is rest.py's to ask about (11/10), but
+being on the floor is this one's there as anywhere else: the user's rules put the floor first. Being on the floor
 gets the short waits if the points were seen going down fast. Going down slowly is a concern too, as it may be a slow
 fall, the kind older people have, but it may also be someone sitting on the floor or looking under the bed, so the Hub
 waits twice as long to ask and to tell. Moving about down there says nothing, and a height nobody has heard about lately
@@ -204,7 +205,7 @@ class CareWatch:
                 notes += self._upright(track, watch, t_ms, "someone_there" if watch.floor and watch.adopted else "upright")
                 continue
             watch.up_ms = None
-            if resting(track) or watch.waved_off:
+            if (resting(track) and posture(track) != FLOOR and not watch.floor) or watch.waved_off:
                 if watch.stage == OK:
                     watch.still_ms = t_ms
                 continue

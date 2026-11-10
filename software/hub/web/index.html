@@ -134,7 +134,8 @@
           <label class="field">What is here?
             <select id="zone-kind">
               <option value="bed">Bed</option>
-              <option value="seat">Chair or sofa</option>
+              <option value="seat">Chair</option>
+              <option value="sofa">Sofa</option>
               <option value="bathroom">Bathroom</option>
               <option value="door">Door</option>
               <option value="path">Walkway</option>
@@ -395,7 +396,7 @@
         </section>
         <section class="card">
           <h3>Someone may need help</h3>
-          <p class="hint">If someone stays on the floor away from a bed, stops suddenly and stays down, or stays still for a long time away from a bed or chair, S²I asks first and then tells staff. It cannot notice every fall and is not a medical device.</p>
+          <p class="hint">If someone stays on the floor, anywhere, stops suddenly and stays down, or stays still for a long time away from a bed, chair or sofa, S²I asks first and then tells staff. Beds and sofas have waits of their own, below. It cannot notice every fall and is not a medical device.</p>
           <label class="switch"><input type="checkbox" id="set-care-on"> Turn on</label>
           <div class="edges">
             <label class="field">Ask after, min <input id="set-care-check" type="number" min="0.5" step="0.5"></label>
@@ -403,6 +404,36 @@
             <label class="field">After a sudden drop or stop, ask at, s <input id="set-care-fast-check" type="number" min="5"></label>
             <label class="field">Then tell staff at, s <input id="set-care-fast-alert" type="number" min="5"></label>
           </div>
+        </section>
+        <section class="card">
+          <h3>Beds and sofas</h3>
+          <p class="hint">Draw the bed and the sofa in Areas. S²I asks if someone stays in bed much longer than a night, keeps still in a bed or on a sofa during the day, or goes down suddenly there, and tells staff if nobody answers. On a sofa it reminds the person to get up and move about, and tells nobody. Being on the floor counts first, anywhere. The radar measures no breathing, so a nap can be asked about too. The nights need the person's agreement under Looking after someone, which also sets how long up at night is too long.</p>
+          <label class="switch"><input type="checkbox" id="set-rest-on"> Turn on</label>
+          <div class="edges">
+            <label class="field">Night from <input id="set-rest-from" placeholder="21:00"></label>
+            <label class="field">Night until <input id="set-rest-to" placeholder="09:00"></label>
+            <label class="field">A night in bed: ask after, h <input id="set-rest-sleep" type="number" min="1" step="0.25"></label>
+            <label class="field">Then tell staff after, min <input id="set-rest-sleep-tell" type="number" min="1" step="1"></label>
+            <label class="field">Up at night: tell staff after asking, min <input id="set-rest-night-tell" type="number" min="1" step="1"></label>
+            <label class="field">Still during the day: ask after, min <input id="set-rest-still" type="number" min="5" step="1"></label>
+            <label class="field">Then tell staff after, min <input id="set-rest-still-tell" type="number" min="1" step="1"></label>
+            <label class="field">Down suddenly and still: ask at, s <input id="set-rest-sudden" type="number" min="5" step="1"></label>
+            <label class="field">Then tell staff after, min <input id="set-rest-sudden-tell" type="number" min="1" step="1"></label>
+            <label class="field">Sofa: remind after, min <input id="set-rest-sofa" type="number" min="5" step="1"></label>
+            <label class="field">And again every, min <input id="set-rest-sofa-again" type="number" min="5" step="1"></label>
+          </div>
+          <label class="switch"><input type="checkbox" id="set-rest-learn"> Learn this person's own times</label>
+          <p class="hint">After enough nights, still spells and sittings, each wait becomes what is usual for them, with a margin, and never outside these limits.</p>
+          <div class="edges">
+            <label class="field">Learn after, of each <input id="set-rest-learn-after" type="number" min="1" step="1"></label>
+            <label class="field">Night in bed, shortest, h <input id="set-rest-sleep-low" type="number" min="1" step="0.25"></label>
+            <label class="field">Night in bed, longest, h <input id="set-rest-sleep-high" type="number" min="1" step="0.25"></label>
+            <label class="field">Still, shortest, min <input id="set-rest-still-low" type="number" min="5" step="1"></label>
+            <label class="field">Still, longest, min <input id="set-rest-still-high" type="number" min="5" step="1"></label>
+            <label class="field">Sofa, shortest, min <input id="set-rest-sofa-low" type="number" min="5" step="1"></label>
+            <label class="field">Sofa, longest, min <input id="set-rest-sofa-high" type="number" min="5" step="1"></label>
+          </div>
+          <p class="hint" id="set-rest-status" role="status"></p>
         </section>
         <section class="card">
           <h3>Looking after someone</h3>

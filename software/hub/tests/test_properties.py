@@ -818,7 +818,7 @@ class RoutineMachine(RuleBasedStateMachine):
     def nothing_counts_below_zero(self):
         summary = self.routines.snapshot()
         assert summary["away_s"] >= 0
-        assert min(summary["night"].values()) >= 0
+        assert min(value for value in summary["night"].values() if isinstance(value, int)) >= 0   # bed_at and up_at are times of day
 
 
 RoutineMachine.TestCase.settings = RUN_SETTINGS
