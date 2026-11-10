@@ -705,7 +705,10 @@ class Postures:
         """Trackers often end a still person's track and begin another on the spot. That is the same person, so the
         new track starts from what was known, and the margin around each boundary carries over."""
         here = set(self.tracks) - seen
-        gone = [other for other in here if self.tracks[other].last and self.tracks[other].last[0] < t_ms
+        # <=: two frames can arrive in the same millisecond, and one not in this frame has ended all the same. On 11/9 a
+        # track handed on that way left the new one with nothing known, read standing from a stray point, and seated and
+        # still they stayed standing 147 s
+        gone = [other for other in here if self.tracks[other].last and self.tracks[other].last[0] <= t_ms
                 and math.hypot(self.tracks[other].last[1] - x, self.tracks[other].last[2] - y) <= SAME_PLACE_M]
         entry = Track()
         if gone:

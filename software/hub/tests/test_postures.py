@@ -1084,6 +1084,19 @@ class LineSatAfterAWalk(unittest.TestCase):
         self.assertEqual(self.by_body(.02), SIT)
 
 
+class HandedOnInTheSameMillisecond(unittest.TestCase):
+    """11/9: two frames arrived in the same millisecond as a seated person's track was handed on, and the new track began
+    with nothing known."""
+
+    def test_the_new_track_carries_on_from_the_old(self):
+        postures = Postures()
+        hold(postures, .85, seconds=8, y=.9, top=1.1, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+        postures.frame([target(.85, 0, .9, track=2)], RADAR_M, 7900, {"track": 2, "near": 5, "toward": 0, "away": 0,
+                                                                     "mean_m_s": 0, "height_m": 0, "top_m": 1.1 - RADAR_M})
+        self.assertEqual(postures.of(2), SIT)
+
+
 
 if __name__ == "__main__":
     unittest.main()
