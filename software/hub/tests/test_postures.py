@@ -1046,6 +1046,44 @@ class RoseCloseBy(unittest.TestCase):
         self.assertFalse(self.rose(-.6 + .4, top_m=1.15))
 
 
+class RollingTheChair(unittest.TestCase):
+    """11/9: rolling a wheeled chair 0.85 m in 3 s, 0.7 m from the radar, was read as a walk and standing for 2.5 s."""
+
+    def test_a_sitter_rolling_close_by_is_not_walking(self):
+        postures = Postures()
+        hold(postures, .85, seconds=8, y=.7, top=1.1, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+        for i in range(30):   # 0.9 m back in 3 s
+            motion = {"track": 1, "near": 5, "toward": 0, "away": 2, "mean_m_s": .3, "height_m": 0, "top_m": 1.1 - RADAR_M}
+            postures.frame([target(.85, 0, .7 + i * .03)], RADAR_M, 8000 + i * FRAME_MS, motion)
+        hold(postures, .85, seconds=1, start_ms=11_000, y=1.6, top=1.1, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+
+
+class LineSatAfterAWalk(unittest.TestCase):
+    """11/9: walking in, someone stood 1.07 m off with their highest points 1 mm under the close-by line and read sitting
+    28 s, the body 0.11 to 0.22 m over its line. Sat down by the line alone just after a walk, the body stands them up."""
+
+    def by_body(self, over, marked=True):
+        from s2i_hub.postures import Track as Entry
+
+        class Fixed(Postures):
+            def _body_over(self, entry, away):
+                return over
+
+        entry = Entry.__new__(Entry)
+        entry.posture, entry.walked_ms, entry.last = SIT, None, (20_000, .56, .95)
+        entry.swapped_ms = 14_000
+        entry.line_sat_ms = 14_000 if marked else None
+        return Fixed()._by_body(entry, 1.07)
+
+    def test_the_body_over_its_line_stands_them_up(self):
+        self.assertEqual(self.by_body(.12), STAND)
+
+    def test_not_while_it_is_not_over_it(self):
+        self.assertEqual(self.by_body(.02), SIT)
+
+
 
 if __name__ == "__main__":
     unittest.main()

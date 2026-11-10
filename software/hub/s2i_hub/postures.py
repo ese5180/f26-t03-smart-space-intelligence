@@ -283,6 +283,7 @@ class Track:
         self.rose_or_sat_ms = None   # when last seen standing up or sitting down
         self.off_floor_ms = None     # when they last got up off the floor
         self.sat_ms = None           # when last seen sitting down
+        self.line_sat_ms = None      # when the close-by line alone sat them down just after a walk (_close_by)
         self.last = None         # (t_ms, x, y) when last seen
         self.tops = deque()      # (t_ms, height of the highest point near this track)
         self.armless = deque()   # the same, from frames with no arm up: none counted by the node, no raised hand drawn
@@ -386,6 +387,13 @@ class Postures:
         agreeing. Nearer in, the line changes them as before."""
         if entry.walked_ms is not None and entry.last[0] - entry.walked_ms < SETTLED_MS and self._sat_after_walk(entry, entry.last[0]):
             return SIT
+        if entry.posture == SIT and entry.line_sat_ms is not None and entry.line_sat_ms == entry.swapped_ms and away < HELD_FROM_M:
+            # sat down by the line alone just after a walk: the body stands them up again, without a stand-up being seen. On
+            # 11/9 someone walking in stood 1.07 m off with their highest points 1 mm under the line, read sitting 28 s
+            # with the body 0.11 to 0.22 m over it, and the stand-up left behind kept them standing 100 s once they sat
+            over = self._body_over(entry, away)
+            if over is not None:
+                return STAND if over > BODY_UP_M else SIT
         over = self._body_over(entry, away)
         if over is None:
             # too few still points a moment, an arm moving or someone turning: the highest points read standing 1.3 m off
@@ -600,6 +608,13 @@ class Postures:
 
     def _close_by(self, entry, t_ms, radar_height_m):
         """Stays as it was unless the readings are clear, so a few frames with no points change nothing."""
+        posture = self._close_by_reading(entry, t_ms, radar_height_m)
+        if (entry.posture == STAND and posture == SIT and entry.walked_ms is not None and t_ms - entry.walked_ms < AFTER_WALK_MS
+                and entry.sat_ms != t_ms and not self._sat_after_walk(entry, t_ms)):
+            entry.line_sat_ms = t_ms
+        return posture
+
+    def _close_by_reading(self, entry, t_ms, radar_height_m):
         if entry.walked_ms is not None and t_ms - entry.walked_ms < WALKING_MS and self._sat_after_walk(entry, t_ms):
             return SIT
         if sum(count for seen_ms, count in entry.fast if t_ms - seen_ms <= NEAR_FAST_MS) < frames_at(FAST_NEEDED, self.rate):
@@ -738,7 +753,7 @@ class Postures:
             elif entry.has_motion and told:
                 entry.heard_ms = t_ms  # it spoke of someone else, so this says nothing about this track
             self._trim(entry, t_ms)
-            seated = entry.posture == SIT and self._body_reads(math.hypot(x, y))
+            seated = entry.posture == SIT   # at any range: on 11/9 rolling a chair 0.85 m in 3 s, 0.7 m from the radar, read standing
             # just after sitting down or standing up the window still holds the move, or the walk that ended in the seat:
             # on 11/3 the step forwards standing up read as a walk into the seat area, and sat them down again
             just = (entry.posture in UPRIGHT and entry.swapped_ms is not None and t_ms - entry.swapped_ms < WINDOW_MS + 500
