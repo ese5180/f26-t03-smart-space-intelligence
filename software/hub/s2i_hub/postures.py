@@ -164,6 +164,7 @@ TOP_MS, TOP_MIN = 5000, 5   # the highest point is averaged over this long, from
 FLOOR_TOP_M = .8         # with its highest points above this, a track is not on the floor
 HEARD_NOW_MS = 1500      # and with no drop seen, someone upright only goes down with TOP_MIN frames of points this recently
 FLOOR_BODY_M = .4        # nor with the body's still points this high, where they tell (_body_reads)
+FLOOR_HELD_MS = 2000     # and every reading this long must say so (_on_the_floor)
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -302,6 +303,7 @@ class Track:
         self.smooth = deque()    # (t_ms, median of those)
         self.dropped_ms = None
         self.heard_ms = None
+        self.floor_from_ms = None   # when an upright track, with no drop seen, began to read on the floor
 
 
 class Postures:
@@ -336,7 +338,7 @@ class Postures:
     def dropped(self, track):
         """Did this track's points fall fast, a short while ago?"""
         entry = self.tracks.get(track)
-        return bool(entry and entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS)
+        return bool(entry) and self._dropped(entry)
 
     def heard(self, track):
         """Is this track's height still worth believing? False once the radar node has gone quiet about it."""
@@ -344,12 +346,29 @@ class Postures:
         return not (entry and entry.has_motion) or self.t_ms - entry.heard_ms <= HEARD_MS
 
     def _on_the_floor(self, entry, height):
+        """With no drop seen, someone standing or sitting is on the floor only once it has read so FLOOR_HELD_MS. On
+        11/10 someone walked out of the room 3.8 to 3.9 m away: there the track read 0.48 and 0.51 m over 3 s and the
+        highest points 0.51 and 0.78 m, and with the points from walking still under 1.5 s old it read on the floor as
+        they left. Its track stayed where it was, with nobody in the room, and staff were asked 40 s later and told 2 min
+        later, twice in 12 minutes. It read so only while those points lasted. Going down slowly to sit on the floor
+        reads on it 2 to 5 s later for this (both times tried, on 11/5), and a fall with the drop seen still at once."""
+        floor = self._floor_reading(entry, height)
+        if not floor or entry.posture not in UPRIGHT or self._dropped(entry):
+            entry.floor_from_ms = None
+            return floor
+        if entry.floor_from_ms is None:
+            entry.floor_from_ms = self.t_ms
+        return self.t_ms - entry.floor_from_ms >= FLOOR_HELD_MS
+
+    def _dropped(self, entry):
+        return entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS
+
+    def _floor_reading(self, entry, height):
         if entry.posture == FLOOR:
             return height < OFF_FLOOR_M
         heard = len(entry.tops) >= frames_at(TOP_MIN, self.rate)
         now = sum(self.t_ms - seen_ms <= HEARD_NOW_MS for seen_ms, _ in entry.tops) >= frames_at(TOP_MIN, self.rate)
-        if entry.has_motion and entry.posture in UPRIGHT and not now and not (
-                entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS):
+        if entry.has_motion and entry.posture in UPRIGHT and not now and not self._dropped(entry):
             # someone upright goes down with points, falling or lowering themselves: with next to none, and no drop seen,
             # the track's height is the tracker's guess. On 11/5 someone walked from a desk to 2.5 m away, their track was
             # left 2.1 m off with them gone on, its height 0.22 m and 3 or 4 frames of points in 5 s, and it read on the
@@ -358,8 +377,7 @@ class Postures:
             # points left from walking off read under FLOOR_TOP_M. It went on the floor, and staff were told 2 min later
             # with the room empty. So the points must be on the track now, not just in the last TOP_MS
             return False
-        dropped = entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS
-        if (not dropped and entry.posture in UPRIGHT and entry.body is not None and entry.body >= FLOOR_BODY_M
+        if (not self._dropped(entry) and entry.posture in UPRIGHT and entry.body is not None and entry.body >= FLOOR_BODY_M
                 and self._body_reads(math.hypot(*entry.last[1:]))):
             return False
         return height < FLOOR_M and not (heard and median(t for _, t in entry.tops) > FLOOR_TOP_M)
