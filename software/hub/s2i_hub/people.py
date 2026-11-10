@@ -561,10 +561,14 @@ class People:
         else:
             self.together_ms = None
 
+    def _alone(self, t_ms):
+        """Has the radar watched a while, and seen nobody moving at once with anyone else lately?"""
+        return not (t_ms - self.watched_ms < COMPANY_MEMORY_MS or (self.company_ms is not None and t_ms - self.company_ms <= COMPANY_MEMORY_MS))
+
     def _still(self, shown, t_ms):
         """Hides a track the radar has stopped while someone near it moves, or that it has stopped far longer than one near
         it, and the stiller of two that stay as close as one body's tracks, unless two people have been seen lately."""
-        if t_ms - self.watched_ms < COMPANY_MEMORY_MS or (self.company_ms is not None and t_ms - self.company_ms <= COMPANY_MEMORY_MS):
+        if not self._alone(t_ms):
             self.alone_close = {}
             return shown
         still = {target["id"]: self._still_ms(self.tracks[target["id"]], t_ms) for target in shown}
@@ -643,7 +647,13 @@ class People:
             track = self.tracks[target["id"]]
             other = where.get(track.beside)
             reach = LYING_MM if other is not None and (self._lying(target["id"]) or self._lying(track.beside)) else SAME_BODY_MM
-            if other is not None and min(math.dist(spot(target), other), self._raw_gap(target["id"], track.beside)) > reach:
+            # alone, one up off the floor that has not itself gone WOBBLE_MM from where it began stays part of them, however
+            # far they go: on 11/9 a track begun on a reflection 0.83 m from a seated person, 2 m up, was shown as a second
+            # person once they rolled their chair back, though it moved 0.1 m and had 0 to 2 points a second. Down near
+            # the floor it may be them going down, so that gets clear as before
+            stayed = (self._alone(t_ms) and math.dist(track.now, (track.x_mm, track.y_mm)) < WOBBLE_MM
+                      and self._upright_track(track))
+            if other is not None and not stayed and min(math.dist(spot(target), other), self._raw_gap(target["id"], track.beside)) > reach:
                 track.clear_ms = track.clear_ms or t_ms
                 if t_ms - track.clear_ms >= CLEAR_MS:
                     track.beside = None   # got clear: someone else
