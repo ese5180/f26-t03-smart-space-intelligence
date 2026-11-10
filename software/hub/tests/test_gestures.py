@@ -471,6 +471,28 @@ class SeatedTests(unittest.TestCase):
         self.assertTrue(detector._big_enough(.81))
 
 
+class SeatedBurstTests(unittest.TestCase):
+    """11/9 at a desk 0.96 m off: 1 to 3 fast points a frame at the thighs or the desk made bursts twice, no hand up."""
+
+    def waving(self, range_m, hand_up):
+        from s2i_hub.gestures import BURSTS, Burst
+        detector = WaveDetector()
+        detector.seated, detector.t_ms = True, 0
+        detector.bursts = [Burst(i * 300, 2.0) for i in range(BURSTS)]
+        if hand_up:
+            detector.seen_up.append(0)
+        return detector._waving(range_m)
+
+    def test_close_by_bursts_alone_are_not_a_wave(self):
+        self.assertFalse(self.waving(.96, hand_up=False))
+
+    def test_with_a_hand_seen_up_they_are(self):
+        self.assertTrue(self.waving(.96, hand_up=True))
+
+    def test_further_off_bursts_are_enough(self):
+        self.assertTrue(self.waving(1.5, hand_up=False))
+
+
 class TurnTests(unittest.TestCase):
     """A hand going to and fro. Two turns within two seconds, at a modest speed, is a wave at any distance."""
 

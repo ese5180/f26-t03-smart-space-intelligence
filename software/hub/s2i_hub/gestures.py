@@ -202,6 +202,7 @@ class WaveDetector:
         self.moved_ms = None
         self.overhead = deque()
         self.hand_up = deque()   # (t_ms, height) of highest points at the height of a raised hand
+        self.seen_up = deque()   # t_ms of the same by the node's own top, where the caller has lowered it (node_top_m)
         self.has_height = False
         self.runs = []
         self.fast = deque()      # (t_ms, toward, away) of frames with fast points
@@ -216,6 +217,7 @@ class WaveDetector:
         self.runs = []
         self.overhead.clear()
         self.hand_up.clear()
+        self.seen_up.clear()
         self.fast.clear()
         self.arm.clear()
 
@@ -342,7 +344,11 @@ class WaveDetector:
         return len(recent) >= self._n(frames) and halves and lately and turning and drift < ARM_DRIFT_M
 
     def _waving(self, range_m):
-        if self.strong >= BURSTS or (self.flips >= FLIPS and self._big_enough(range_m)) or self._seated_waving(range_m):
+        # sitting close by, bursts need a hand seen up as well: on 11/9 at a desk 0.96 m off, 1 to 3 fast points a frame
+        # at the thighs or the desk, 0.7 to 1.0 m off the floor, made bursts twice with no hand up. Seen by the node's own
+        # top: a real wave there, both hands beside the head, was up only by that
+        bursts = self.strong >= BURSTS and (not self.seated or range_m >= SEATED_FROM_M or bool(self.seen_up))
+        if bursts or (self.flips >= FLIPS and self._big_enough(range_m)) or self._seated_waving(range_m):
             return True
         if range_m >= ARM_FROM_M and self._arm_waving():
             return True
@@ -358,6 +364,8 @@ class WaveDetector:
             self.fast.popleft()
         while self.hand_up and t_ms - self.hand_up[0][0] > SUPPORT_MS:
             self.hand_up.popleft()
+        while self.seen_up and t_ms - self.seen_up[0] > SUPPORT_MS:
+            self.seen_up.popleft()
         while self.body and t_ms - self.body[0][0] > SUPPORT_MS:
             self.body.popleft()
         while self.arm and t_ms - self.arm[0] > ARM[1]:
@@ -396,6 +404,10 @@ class WaveDetector:
             line = max(SEATED_HAND_M if seated else HAND_UP_M, head_m + HEAD_CLEAR_M)
             up = real and motion["top_m"] + radar_m >= line
             seated_up = up and seated and math.hypot(*where) >= SEATED_FROM_M
+        own = motion.get("node_top_m")   # the node's top, where the caller took a lower one from the cloud near the body
+        own_up = (up or seated_up) if own is None else (
+            motion["near"] >= (1 if far else RAISED_POINTS) and own <= CEILING_M
+            and own + radar_m >= (HAND_UP_M if head_m is None else max(SEATED_HAND_M if seated else HAND_UP_M, head_m + HEAD_CLEAR_M)))
         high = real and lift >= OVERHEAD_M and (up or far)
         self.has_height = self.has_height or bool(motion["near"] and (motion["top_m"] or track_z_m))
         fast = motion["toward"] + motion["away"] and abs(motion["mean_m_s"]) > FAST_M_S
@@ -414,6 +426,8 @@ class WaveDetector:
                 self.overhead.append(t_ms)
             if up or seated_up:
                 self.hand_up.append((t_ms, motion["top_m"]))
+            if own_up:
+                self.seen_up.append(t_ms)
             if fast:
                 self.fast.append((t_ms, motion["toward"], motion["away"], motion["mean_m_s"]))
                 self._stroke(motion["mean_m_s"], t_ms)

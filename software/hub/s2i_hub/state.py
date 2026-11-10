@@ -8,7 +8,7 @@ import math
 
 from . import protocol
 from .care import STILL_M, CareWatch
-from .gestures import WaveDetector
+from .gestures import SEATED_FROM_M, WaveDetector
 from .hands import SEATED_HEAD, Hands
 from .health import LinkHealth
 from .people import People, Steady
@@ -24,6 +24,8 @@ from .services import RoomServices
 from .settings import DEFAULTS
 from .zones import UNKNOWN, ZoneEngine, contains
 
+TOP_NEAR_M = .45         # sitting closer than SEATED_FROM_M, a wave takes the highest point this near the track (_top_near):
+                         # a hand held up or waving sitting was 0.11 to 0.40 m from the body on 11/5
 STALE_MS = 5000          # SRS-03: no report for 5 s
 WALL_MARGIN_M = .3       # tracks wander a little past a wall someone is standing at
 FOLLOWED_M, FOLLOWED_MS = 1.0, 30_000   # a track this close to where someone inside was last seen, this recently, is them
@@ -558,6 +560,8 @@ class GatewayState:
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
             seated = self.postures.of(motion["track"]) == "sit"
             head = self.statures.head(motion["track"], "sit" if seated else "stand")
+            if seated and math.hypot(*where) < SEATED_FROM_M:
+                motion = self._top_near(motion, target, p["frame"])
             heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self._rules_m(), seated,
                                         None if head is None else head + self._rules_m())
             if heard_wave and not self.postures.just_swapped(motion["track"], now_ms, WAVE_AFTER_SWAP_MS):
@@ -566,6 +570,19 @@ class GatewayState:
                                                "kind": zone and zone["kind"]}))
         self.waves = {track: detector for track, detector in self.waves.items() if track in heard}
         return notes
+
+    def _top_near(self, motion, target, frame):
+        """The node's summary with its highest point no higher than the cloud's within TOP_NEAR_M of the track. The node
+        takes the top from 0.8 m round it, and at a desk that reaches reflections and stray points: on 11/9, 0.45 to 0.72 m
+        from a seated person, 1.7 to 2.4 m off the floor, they made a raised hand of a chair rolled to and fro, and so false
+        waves. The cloud comes just after the tracks, so it is the last frame's, or the node's top stands."""
+        cloud = self.cloud
+        if not motion.get("near") or cloud is None or not 0 <= frame - cloud["frame"] <= 1:
+            return motion
+        x, y = target.get("x_mm", 0), target.get("y_mm", 0)
+        near = [point[2] for point in cloud["points"] if math.hypot(point[0] - x, point[1] - y) <= TOP_NEAR_M * 1000]
+        top = max(near) / 1000 if near else min(motion["top_m"], motion["height_m"])
+        return {**motion, "top_m": min(top, motion["top_m"]), "node_top_m": motion["top_m"]}
 
     def _finish_restart(self, now_ms):
         record = self.restart
