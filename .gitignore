@@ -1,0 +1,17 @@
+# Local builds and generated artifacts
+/build*/
+/.cache/
+/.venv/
+/.west/
+*.uf2
+*.hex
+*.elf
+*.bin
+
+# Audio recordings and local-only files
+/recordings/
+*.wav
+*.pcm
+.DS_Store
+__pycache__/
+*.pyc

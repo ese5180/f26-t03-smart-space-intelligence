@@ -1,0 +1,24 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ * Adapted from Zephyr samples/drivers/audio/dmic's Sense overlay.
+ */
+/ {
+	aliases {
+		dmic0 = &dmic_dev;
+	};
+
+	/* Board microphone power: P1.10. */
+	msm261d3526hicpm-c-en {
+		regulator-boot-on;
+	};
+};
+
+/* The board supplies P1.00 (CLK) and P0.16 (DATA) pinctrl. */
+dmic_dev: &pdm0 {
+	status = "okay";
+};
+
+/* Reserve D8/D9/D10 for future I2S; playback is not enabled yet. */
+&spi2 {
+	status = "disabled";
+};
