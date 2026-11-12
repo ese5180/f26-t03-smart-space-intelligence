@@ -7,6 +7,11 @@ PCM") and shows a scrolling waveform plus a loudness history. Runs until the
 window is closed; Pause only freezes the picture while data keeps arriving in
 the background, so Resume jumps straight back to live audio.
 
+Record (button or R) saves a clip as a 16 kHz / 16-bit / mono WAV in
+recordings/. It stops on a second click or automatically at the chosen
+maximum length (default 10 s, at most 20 s). Frames lost during a recording
+are filled with silence so the clip keeps its real duration.
+
 Frame format (little-endian), matching src/pcm_stream.h:
     A5 5A | seq u16 | n_samples u16 | flags u16 | int16 * n | crc16 u16
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) covers seq..samples.
@@ -14,6 +19,7 @@ CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) covers seq..samples.
 Usage:
     .venv/bin/python tools/live_waveform.py            # auto-detect the port
     .venv/bin/python tools/live_waveform.py --port /dev/cu.usbmodem1103
+    .venv/bin/python tools/live_waveform.py --out-dir ~/Desktop/clips
 """
 
 from __future__ import annotations
@@ -21,10 +27,13 @@ from __future__ import annotations
 import argparse
 import binascii
 import collections
+import datetime
 import struct
 import sys
 import threading
 import time
+import wave
+from pathlib import Path
 
 import numpy as np
 import serial
@@ -43,6 +52,10 @@ DISPLAY_HISTORY_S = 10  # longest selectable waveform window
 LEVEL_BLOCK = 800  # 50 ms per loudness point
 LEVEL_HISTORY_S = 30
 RATE_WINDOW_S = 10.0
+
+RECORD_DEFAULT_S = 10
+RECORD_MAX_S = 20
+DEFAULT_RECORD_DIR = Path(__file__).resolve().parent.parent / "recordings"
 
 
 # --------------------------------------------------------------------------
@@ -106,6 +119,61 @@ class FrameParser:
 
 
 # --------------------------------------------------------------------------
+# Recording to WAV
+# --------------------------------------------------------------------------
+
+
+class Recording:
+    """One clip being captured; filled by the serial thread."""
+
+    def __init__(self, max_seconds: float) -> None:
+        self.started = datetime.datetime.now()
+        self.max_samples = int(max_seconds * SAMPLE_RATE)
+        self.chunks: list[np.ndarray] = []
+        self.samples = 0
+        self.lost_frames = 0
+        self.stop_reason = ""
+
+    @property
+    def seconds(self) -> float:
+        return self.samples / SAMPLE_RATE
+
+    @property
+    def full(self) -> bool:
+        return self.samples >= self.max_samples
+
+    def append(self, samples: np.ndarray) -> None:
+        room = self.max_samples - self.samples
+        if room <= 0:
+            return
+        chunk = samples[:room]
+        self.chunks.append(chunk)
+        self.samples += len(chunk)
+
+    def pcm(self) -> np.ndarray:
+        if not self.chunks:
+            return np.zeros(0, dtype=np.int16)
+        return np.concatenate(self.chunks).astype(np.int16)
+
+
+def write_wav(path: Path, samples: np.ndarray, rate: int = SAMPLE_RATE) -> None:
+    """Write mono 16-bit little-endian PCM as a standard WAV file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(samples.astype("<i2").tobytes())
+
+
+def save_recording(rec: Recording, out_dir: Path) -> Path:
+    stamp = rec.started.strftime("%Y%m%d_%H%M%S")
+    path = out_dir / f"rec_{stamp}_{rec.seconds:.1f}s.wav"
+    write_wav(path, rec.pcm())
+    return path
+
+
+# --------------------------------------------------------------------------
 # Shared state between the serial thread and the GUI
 # --------------------------------------------------------------------------
 
@@ -131,6 +199,31 @@ class AudioState:
         self.status = "等待连接…"
         self.port = ""
         self.connected = False
+        self.recording: Recording | None = None
+        self.finished: list[Recording] = []  # waiting for the GUI to save
+
+    def start_recording(self, max_seconds: float) -> bool:
+        with self.lock:
+            if self.recording is not None or not self.connected:
+                return False
+            self.recording = Recording(min(max_seconds, RECORD_MAX_S))
+            return True
+
+    def stop_recording(self, reason: str) -> None:
+        with self.lock:
+            self._finish_recording_locked(reason)
+
+    def _finish_recording_locked(self, reason: str) -> None:
+        if self.recording is None:
+            return
+        self.recording.stop_reason = reason
+        self.finished.append(self.recording)
+        self.recording = None
+
+    def pop_finished(self) -> list[Recording]:
+        with self.lock:
+            done, self.finished = self.finished, []
+        return done
 
     def reset_session(self) -> None:
         with self.lock:
@@ -139,18 +232,31 @@ class AudioState:
 
     def add_frame(self, seq: int, flags: int, samples: np.ndarray) -> None:
         now = time.monotonic()
+        n = len(samples)
         with self.lock:
+            missing = 0
             if self.last_seq is not None:
                 missing = (seq - self.last_seq - 1) & 0xFFFF
-                if missing and missing < 0x8000:
+                if missing >= 0x8000:
+                    missing = 0
+                if missing:
                     self.lost_frames += missing
-                    self.sample_clock += missing * len(samples)
+                    self.sample_clock += missing * n
             self.last_seq = seq
             if flags & FLAG_GAP:
                 self.device_gap_flags += 1
             self.frames += 1
 
-            n = len(samples)
+            rec = self.recording
+            if rec is not None:
+                if missing:
+                    # Keep the clip's real timing: silence where frames were lost.
+                    rec.lost_frames += missing
+                    rec.append(np.zeros(missing * n, dtype=np.int16))
+                rec.append(samples)
+                if rec.full:
+                    self._finish_recording_locked("达到最长时长")
+
             size = len(self.wave)
             idx = (self.wave_pos + np.arange(n)) % size
             self.wave[idx] = samples
@@ -208,7 +314,8 @@ def open_and_probe(device: str, parser: FrameParser, timeout_s: float = 1.5):
     """Open a port and return it if valid PCM frames arrive, else None."""
     try:
         # pyserial asserts DTR on open; the firmware only streams while DTR is set.
-        ser = serial.Serial(device, baudrate=115200, timeout=0.1)
+        # exclusive=True stops a second viewer from splitting the same stream.
+        ser = serial.Serial(device, baudrate=115200, timeout=0.1, exclusive=True)
     except (serial.SerialException, OSError):
         return None, []
     deadline = time.monotonic() + timeout_s
@@ -273,6 +380,7 @@ class SerialReader(threading.Thread):
                 self.state.status = f"连接断开：{exc}，正在重连…"
             finally:
                 self.state.connected = False
+                self.state.stop_recording("连接断开")
                 try:
                     ser.close()
                 except Exception:
@@ -284,7 +392,7 @@ class SerialReader(threading.Thread):
 # --------------------------------------------------------------------------
 
 
-def build_window(state: AudioState):
+def build_window(state: AudioState, out_dir: Path = DEFAULT_RECORD_DIR):
     import pyqtgraph as pg
     from PyQt6 import QtCore, QtGui, QtWidgets
 
@@ -322,7 +430,27 @@ def build_window(state: AudioState):
             self.scale_box.setCurrentIndex(1)
             controls.addWidget(self.scale_box)
             controls.addStretch(1)
+
+            self.rec_btn = QtWidgets.QPushButton()
+            self.rec_btn.setMinimumWidth(150)
+            self.rec_btn.clicked.connect(self.toggle_recording)
+            controls.addWidget(self.rec_btn)
+            controls.addWidget(QtWidgets.QLabel("最长"))
+            self.rec_len = QtWidgets.QSpinBox()
+            self.rec_len.setRange(1, RECORD_MAX_S)
+            self.rec_len.setValue(RECORD_DEFAULT_S)
+            self.rec_len.setSuffix(" 秒")
+            controls.addWidget(self.rec_len)
+            self.folder_btn = QtWidgets.QPushButton("打开录音文件夹")
+            self.folder_btn.clicked.connect(self.open_folder)
+            controls.addWidget(self.folder_btn)
             layout.addLayout(controls)
+
+            self.rec_status = QtWidgets.QLabel(
+                f"录音保存到 {out_dir}（16 kHz / 16 bit / 单声道 WAV）")
+            self.rec_status.setTextInteractionFlags(
+                QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+            layout.addWidget(self.rec_status)
 
             self.wave_plot = pg.PlotWidget(title="波形（最新在右侧）")
             self.wave_plot.setLabel("bottom", "时间", units="s")
@@ -353,6 +481,9 @@ def build_window(state: AudioState):
 
             QtGui.QShortcut(QtGui.QKeySequence("Space"), self,
                             activated=self.pause_btn.toggle)
+            QtGui.QShortcut(QtGui.QKeySequence("R"), self,
+                            activated=self.toggle_recording)
+            self.update_record_button()
 
             self.timer = QtCore.QTimer(self)
             self.timer.timeout.connect(self.refresh)
@@ -362,7 +493,47 @@ def build_window(state: AudioState):
             self.paused = paused
             self.pause_btn.setText("继续 (空格)" if paused else "暂停 (空格)")
 
+        def toggle_recording(self) -> None:
+            if state.recording is not None:
+                state.stop_recording("手动停止")
+            elif not state.start_recording(self.rec_len.value()):
+                self.rec_status.setText("⚠ 还没连上开发板的 PCM 口，暂时不能录音")
+            self.update_record_button()
+
+        def update_record_button(self) -> None:
+            rec = state.recording
+            if rec is None:
+                self.rec_btn.setText("● 开始录音 (R)")
+                self.rec_btn.setStyleSheet("")
+                self.rec_len.setEnabled(True)
+            else:
+                self.rec_btn.setText(
+                    f"■ 停止录音 {rec.seconds:4.1f} / {rec.max_samples / SAMPLE_RATE:.0f} s")
+                self.rec_btn.setStyleSheet(
+                    "background-color: #dc2626; color: white; font-weight: bold;")
+                self.rec_len.setEnabled(False)
+
+        def save_finished(self) -> None:
+            for rec in state.pop_finished():
+                if rec.samples == 0:
+                    self.rec_status.setText(f"⚠ 录音结束（{rec.stop_reason}），但没有收到数据，未保存")
+                    continue
+                try:
+                    path = save_recording(rec, out_dir)
+                except OSError as exc:
+                    self.rec_status.setText(f"⚠ 保存失败：{exc}")
+                    continue
+                note = f"，其中 {rec.lost_frames} 帧丢失已补静音" if rec.lost_frames else ""
+                self.rec_status.setText(
+                    f"✔ 已保存 {path}（{rec.seconds:.1f} 秒，{rec.stop_reason}{note}）")
+
+        def open_folder(self) -> None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(out_dir)))
+
         def refresh(self) -> None:
+            self.save_finished()
+            self.update_record_button()
             if not self.paused:
                 seconds = self.window_box.currentData()
                 wave = state.snapshot(seconds)
@@ -401,6 +572,8 @@ def build_window(state: AudioState):
 
         def closeEvent(self, event) -> None:  # noqa: N802 (Qt API name)
             self.timer.stop()
+            state.stop_recording("关闭窗口")
+            self.save_finished()
             super().closeEvent(event)
 
     return Window
@@ -411,6 +584,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", help="PCM serial port, e.g. /dev/cu.usbmodem1103 "
                                    "(default: auto-detect)")
     ap.add_argument("--list", action="store_true", help="list serial ports and exit")
+    ap.add_argument("--out-dir", type=Path, default=DEFAULT_RECORD_DIR,
+                    help=f"where WAV clips are saved (default: {DEFAULT_RECORD_DIR})")
     args = ap.parse_args(argv)
 
     if args.list:
@@ -426,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     reader.start()
 
     app = QtWidgets.QApplication(sys.argv)
-    window = build_window(state)()
+    window = build_window(state, args.out_dir.expanduser())()
     window.show()
     code = app.exec()
     reader.stop_event.set()

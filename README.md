@@ -6,7 +6,7 @@
 
 点击即可进入已部署网页，任何人均可访问，无需 ChatGPT 账号、登录、下载或输入命令。平台会将 `/wiring.html` 自动简化为 `/wiring`，不影响访问和交互。
 
-当前版本基于 Zephyr `samples/drivers/audio/dmic` 的板载麦克风模板：上电即持续采集单声道 PCM，USB 上出现两个串口——日志口约每秒输出一次信号统计，PCM 口实时输出原始音频帧，电脑运行 [`tools/live_waveform.py`](tools/live_waveform.py) 即可连续看到实时波形（不用听声音）。尚未实现 WAV 片段截取、语音识别、BLE 音频上传或 I²S 扬声器播放。
+当前版本基于 Zephyr `samples/drivers/audio/dmic` 的板载麦克风模板：上电即持续采集单声道 PCM，USB 上出现两个串口——日志口约每秒输出一次信号统计，PCM 口实时输出原始音频帧，电脑运行 [`tools/live_waveform.py`](tools/live_waveform.py) 即可连续看到实时波形（不用听声音）。界面里的录音按钮可截取最长 20 秒的片段保存为 WAV，用于回放核对音质。尚未实现语音识别、BLE 音频上传或 I²S 扬声器播放。
 
 ## 当前与后续功能
 
@@ -18,7 +18,7 @@
 | 小块内存池，读取后及时释放 | 已实现 |
 | 第二个 USB 串口实时输出 PCM 帧（带序号和 CRC） | 已实现，已上板验证：实测 16003 Hz、丢帧 0 |
 | 电脑实时波形 + 响度历史，可暂停，连续运行无时长限制 | 已实现，已上板收到真实麦克风数据 |
-| 截取音频片段保存 WAV 并在电脑回放 | 待开发（下一步） |
+| 截取音频片段保存 WAV（手动开始/停止，默认 10 秒、最长 20 秒自动停止） | 已实现，已用模拟数据流测试；需上板录音试听 |
 | 独立录音、传输、指令和播放任务 | 待开发；当前采集运行在 Zephyr main 线程 |
 | BLE → gateway → 电脑识别 | 待开发，协议需与队友约定 |
 | 电脑指令 → gateway → XIAO 播放提示音 | 待开发 |
@@ -48,7 +48,7 @@ xiao_audio_node/
 │   ├── pcm_stream.c/.h # PCM 帧格式与第二串口发送
 │   └── usb_device.c    # 注册两个 USB 串口
 ├── tools/
-│   ├── live_waveform.py   # 电脑端实时波形
+│   ├── live_waveform.py   # 电脑端实时波形 + 录音存 WAV
 │   ├── simulate_stream.py # 无硬件时的模拟 PCM 串口
 │   └── requirements.txt
 ├── docs/
@@ -122,8 +122,18 @@ python3 -m venv .venv
 - 上图：最近 1/2/5/10 秒波形，纵轴可选满幅、放大或自动。下图：最近 30 秒每 50 ms 的响度（dBFS），说话、拍手会出现明显的峰。
 - 状态栏：实测采样率（近 10 秒，应接近 16000 Hz）、当前响度和峰值、丢帧计数、削波提示。
 - 板子复位或拔插后，查看器会自动重连。
+- 同一时间只能开一个查看器：PCM 口以独占方式打开，第二个窗口会提示串口被占用。
 - 找不到口时：`.venv/bin/python tools/live_waveform.py --list` 列出串口，再用 `--port /dev/cu.usbmodemXXXX` 指定。
 - 没有板子时可先用模拟数据流试界面：运行 `.venv/bin/python tools/simulate_stream.py`，把打印出的 `/dev/ttysNNN` 传给 `--port`。
+
+### 录音截取为 WAV
+
+- 点 **● 开始录音**（或按 `R`）开始，按钮变红并显示 `已录 / 上限` 秒数；再点一次停止。
+- **最长**：默认 10 秒，可调 1–20 秒，录满自动停止并保存。录音中不能改。
+- 保存位置默认是仓库里的 `recordings/`（已被 Git 忽略，不会提交），文件名如 `rec_20261112_143005_6.4s.wav`；可用 `--out-dir` 改位置。保存后路径显示在按钮下方，点 **打开录音文件夹** 可直接在 Finder 打开。
+- 格式：16 kHz、16 bit、单声道标准 WAV，Mac 上双击用 QuickTime/预览即可播放。
+- 录音由后台接收线程完成，暂停画面不影响录音。录音期间如有丢帧，会在原位置补静音以保持真实时长，并在保存提示里注明丢了几帧。
+- 板子断开或关闭窗口时，已录部分会自动保存。
 
 数据帧格式（小端）：`A5 5A | seq u16 | n_samples u16 | flags u16 | int16×n | CRC16`，CRC 为 CRC-16/CCITT-FALSE，覆盖 seq 到采样数据；每 100 ms 一帧、1600 个采样。详见 [src/pcm_stream.h](src/pcm_stream.h)。固件只在电脑打开 PCM 口（DTR 有效）时发送；发送队列满时丢整帧并计数，绝不阻塞麦克风采集。
 
