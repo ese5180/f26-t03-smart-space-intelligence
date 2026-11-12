@@ -25,6 +25,8 @@
 - 本地唯一开发目录：`/Users/master/ESE5180/Final_Project/xiao_audio_node`。
 - VS Code 直接打开这个文件夹。不要继续修改旧电机工程来开发音频。
 - 需求、清单、供电和完整对接说明：[docs/handoff.md](docs/handoff.md)。
+- 接线网页：[docs/wiring.html](docs/wiring.html)，支持点击/悬停高亮导线。GitHub 文件页只显示源码；下载后在浏览器打开，或在本机运行 `open /Users/master/ESE5180/Final_Project/xiao_audio_node/docs/wiring.html`。
+- 静态接线图：[PNG](docs/assets/wiring.png) · [SVG](docs/assets/wiring.svg)。
 - 模板来源与改动：[docs/template-origin.md](docs/template-origin.md)。
 
 ## 文件结构
@@ -35,8 +37,14 @@ xiao_audio_node/
 ├── prj.conf
 ├── boards/xiao_ble_nrf52840_sense.overlay
 ├── src/main.c
-├── docs/handoff.md
-├── docs/template-origin.md
+├── docs/
+│   ├── handoff.md
+│   ├── template-origin.md
+│   ├── verification.md
+│   ├── wiring.html
+│   └── assets/
+│       ├── wiring.png
+│       └── wiring.svg
 └── LICENSE
 ```
 
@@ -99,6 +107,10 @@ west flash -r uf2 \
 离开 `screen`：Ctrl-A，K，Y。串口监视器一次只用一个，避免争抢端口。
 
 ## 硬件连接基准
+
+<img src="docs/assets/wiring.png" alt="XIAO Sense、MAX98357A、扬声器与独立 5V 电源接线图">
+
+图中 I²S 与功放连接是后续播放的硬件方案；当前固件仍只采集麦克风并输出统计。交互网页中的引脚位置以 Adafruit #3006 为参考，收到其他模块时按实物丝印核对。
 
 板载麦克风已经在板内连接：P1.00 为时钟，P0.16 为数据，P1.10 为电源使能；无需外接麦克风。overlay 启用了对应电源。
 

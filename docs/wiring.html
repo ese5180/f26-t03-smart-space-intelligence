@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S²I 音频节点接线</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}
+
+/* Layout: one engineering sheet — header, a bench-mat wiring panel with net legend, then the pin tables and checks beneath. */
+:root {
+  --bg: #f2f4f6;
+  --surface: #ffffff;
+  --fg: #16202b;
+  --muted: #5a6878;
+  --line: #d8dee5;
+  --accent: #1f63c6;
+  --chip-ok: #e3f3ea;  --chip-ok-fg: #17663d;
+  --chip-wait: #fdf1dc; --chip-wait-fg: #8a5a00;
+
+  /* The wiring panel is a fixed light bench mat in both themes, so wire colours keep their physical meaning. */
+  --mat: #e8ede8;
+  --mat-grid: #d4dcd4;
+  --ink: #1d2733;
+  --ink-2: #4b5967;
+
+  --w-bclk: #d99a00;
+  --w-lrc: #1c9a52;
+  --w-din: #2563eb;
+  --w-gnd: #1f2328;
+  --w-5v: #dc2626;
+  --w-spkp: #ea580c;
+  --w-spkn: #7a4a1d;
+  --w-usb: #7d8896;
+  --w-mic: #8b5cf6;
+
+  --f-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1319; --surface: #151c24; --fg: #e5eaf0; --muted: #98a6b5; --line: #29333f; --accent: #6ea8ff;
+    --chip-ok: #143424; --chip-ok-fg: #8fe0b3; --chip-wait: #3a2c10; --chip-wait-fg: #f3c766;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1319; --surface: #151c24; --fg: #e5eaf0; --muted: #98a6b5; --line: #29333f; --accent: #6ea8ff;
+  --chip-ok: #143424; --chip-ok-fg: #8fe0b3; --chip-wait: #3a2c10; --chip-wait-fg: #f3c766;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--f-sans);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding-block: 36px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid;
+  gap: 28px;
+}
+header { display: grid; gap: 10px; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { margin: 0; font-size: clamp(26px, 4vw, 36px); line-height: 1.2; font-weight: 700; text-wrap: balance; }
+h2 { margin: 0; font-size: 19px; font-weight: 600; text-wrap: balance; }
+.lede { margin: 0; color: var(--muted); max-width: 68ch; }
+.status { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--chip-ok); color: var(--chip-ok-fg); }
+.pill.wait { background: var(--chip-wait); color: var(--chip-wait-fg); }
+.pill b { font-weight: 600; }
+
+section { display: grid; gap: 14px; min-width: 0; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 14px; min-width: 0; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px; }
+.legend button {
+  font: inherit; font-size: 13px; color: var(--fg); background: transparent;
+  border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px;
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+}
+.legend button:hover, .legend button.on { border-color: var(--fg); }
+.legend button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sw { width: 22px; height: 6px; border-radius: 3px; box-shadow: 0 0 0 1px var(--line); flex: none; }
+.sw.dash { background-image: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 9px) !important; }
+.hint { font-size: 13px; color: var(--muted); margin: 0; }
+
+.diagram-wrap { overflow-x: auto; border-radius: 10px; }
+.diagram-wrap svg { display: block; width: 100%; min-width: 860px; height: auto; }
+svg text { font-family: var(--f-sans); }
+svg .mono { font-family: var(--f-mono); }
+.w { fill: none; stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; transition: stroke-width .15s, opacity .15s; }
+.halo { fill: none; stroke: var(--mat); stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; }
+.net { cursor: pointer; transition: opacity .15s; }
+.net .hit { fill: none; stroke: transparent; stroke-width: 18; }
+.has-active .net:not(.on) { opacity: .14; }
+.has-active .net.on .w { stroke-width: 6.5; }
+.has-active tr[data-net]:not(.on) { opacity: .35; }
+tr.on td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; white-space: nowrap; }
+td.n { font-family: var(--f-mono); color: var(--muted); font-variant-numeric: tabular-nums; width: 2.5em; }
+td .sig { display: inline-flex; align-items: center; gap: 8px; font-family: var(--f-mono); font-weight: 600; white-space: nowrap; }
+code, .pin { font-family: var(--f-mono); font-size: .92em; }
+.pin { white-space: nowrap; }
+tr[data-net] { cursor: pointer; transition: opacity .15s; }
+
+ul.notes, ol.steps { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; max-width: 75ch; }
+ol.steps li::marker { font-family: var(--f-mono); color: var(--muted); }
+.warn { border-left: 3px solid var(--w-5v); padding: 10px 14px; background: color-mix(in srgb, var(--w-5v) 7%, var(--surface)); border-radius: 0 8px 8px 0; }
+.warn p { margin: 0; }
+.src { font-size: 13px; color: var(--muted); }
+.src a { color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="page wiring" id="wiring">
+  <header>
+    <div class="eyebrow">ESE 5180 · T03 · 护理房间音频节点</div>
+    <h1>音频节点接线图</h1>
+    <p class="lede">板载麦克风采集语音，MAX98357A 功放驱动扬声器播放提示音。XIAO 由电脑 USB-C 供电，功放由单独的 5 V 电源供电，两者共地，只用 D8、D9、D10 三根 I²S 信号线相连。</p>
+    <p class="hint">当前固件仅实现板载麦克风采集与串口统计；本图中的 I²S 功放接线用于后续播放功能，尚未完成播放验证。</p>
+    <div class="status">
+      <span class="pill"><b>XIAO nRF52840 Sense</b> 已有，非 Plus</span>
+      <span class="pill"><b>扬声器 Adafruit #3351</b> 实验室现有</span>
+      <span class="pill wait"><b>功放 Adafruit #3006</b> 暂定，到货后核对</span>
+      <span class="pill wait"><b>5 V 取电板 + 墙充</b> 型号待定</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="panel">
+      <div class="legend" id="legend">
+        <button type="button" data-net="bclk"><span class="sw" style="background:var(--w-bclk)"></span>BCLK 位时钟</button>
+        <button type="button" data-net="lrc"><span class="sw" style="background:var(--w-lrc)"></span>LRC 帧时钟</button>
+        <button type="button" data-net="din"><span class="sw" style="background:var(--w-din)"></span>DIN 音频数据</button>
+        <button type="button" data-net="gnd"><span class="sw" style="background:var(--w-gnd)"></span>GND 公共地</button>
+        <button type="button" data-net="v5"><span class="sw" style="background:var(--w-5v)"></span>+5 V 功放电源</button>
+        <button type="button" data-net="spkp"><span class="sw" style="background:var(--w-spkp)"></span>扬声器 +</button>
+        <button type="button" data-net="spkn"><span class="sw" style="background:var(--w-spkn)"></span>扬声器 −</button>
+        <button type="button" data-net="usb"><span class="sw" style="background:var(--w-usb)"></span>USB-C 数据线</button>
+        <button type="button" data-net="mic"><span class="sw dash" style="color:var(--w-mic);background:transparent"></span>板载麦克风（板内）</button>
+      </div>
+      <p class="hint">把鼠标移到导线、图例或表格行上，可以单独高亮这一条连接；点一下可以锁定，再点一下取消。线色只用于区分信号，实际杜邦线颜色不限。</p>
+
+      <div class="diagram-wrap">
+<svg viewBox="0 0 1200 700" role="img" aria-label="XIAO nRF52840 Sense、MAX98357A 功放、扬声器和 5V 电源的接线图">
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M20 0H0V20" fill="none" stroke="var(--mat-grid)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect x="0" y="0" width="1200" height="700" fill="var(--mat)"/>
+  <rect x="0" y="0" width="1200" height="700" fill="url(#grid)"/>
+
+  <!-- ===== Computer ===== -->
+  <g>
+    <rect x="58" y="34" width="184" height="114" rx="8" fill="#2b3138"/>
+    <rect x="68" y="44" width="164" height="94" rx="3" fill="#3f4c5a"/>
+    <text x="150" y="96" text-anchor="middle" fill="#c9d3dd" font-size="15" font-weight="600">Mac</text>
+    <path d="M40 150 H260 L248 166 H52 Z" fill="#b9c1c9"/>
+    <text x="150" y="190" text-anchor="middle" fill="var(--ink)" font-size="14" font-weight="600">电脑</text>
+  </g>
+
+  <!-- ===== XIAO nRF52840 Sense ===== -->
+  <g>
+    <text x="210" y="300" text-anchor="end" fill="var(--ink)" font-size="15" font-weight="700">XIAO nRF52840</text>
+    <text x="210" y="319" text-anchor="end" fill="var(--ink-2)" font-size="13">Sense（非 Plus）</text>
+    <text x="210" y="337" text-anchor="end" fill="var(--ink-2)" font-size="13">21 × 17.8 mm · 俯视</text>
+
+    <rect x="230" y="230" width="200" height="250" rx="14" fill="#26344a" stroke="#18212f" stroke-width="2"/>
+    <rect x="280" y="262" width="100" height="108" rx="6" fill="#cfd5db" stroke="#aab2ba"/>
+    <text x="330" y="298" text-anchor="middle" fill="#2f3a46" font-size="13" font-weight="700">XIAO</text>
+    <text x="330" y="316" text-anchor="middle" fill="#3a4552" font-size="12" class="mono">nRF52840</text>
+    <text x="330" y="334" text-anchor="middle" fill="#3a4552" font-size="11">Sense</text>
+    <!-- USB-C receptacle -->
+    <rect x="310" y="218" width="40" height="18" rx="6" fill="#c9ced4" stroke="#8a939c"/>
+    <!-- onboard mic -->
+    <rect x="318" y="436" width="24" height="16" rx="3" fill="#d7dce1"/>
+    <circle cx="330" cy="444" r="3" fill="#26344a"/>
+    <text x="348" y="448" fill="#cbb9ff" font-size="10" class="mono">MIC</text>
+
+    <!-- castellated pins -->
+    <g fill="#d6a64a">
+      <circle cx="230" cy="266" r="9"/><circle cx="230" cy="298" r="9"/><circle cx="230" cy="330" r="9"/><circle cx="230" cy="362" r="9"/><circle cx="230" cy="394" r="9"/><circle cx="230" cy="426" r="9"/><circle cx="230" cy="458" r="9"/>
+      <circle cx="430" cy="266" r="9"/><circle cx="430" cy="298" r="9"/><circle cx="430" cy="330" r="9"/><circle cx="430" cy="362" r="9"/><circle cx="430" cy="394" r="9"/><circle cx="430" cy="426" r="9"/><circle cx="430" cy="458" r="9"/>
+    </g>
+    <g fill="#26344a">
+      <circle cx="230" cy="266" r="4"/><circle cx="230" cy="298" r="4"/><circle cx="230" cy="330" r="4"/><circle cx="230" cy="362" r="4"/><circle cx="230" cy="394" r="4"/><circle cx="230" cy="426" r="4"/><circle cx="230" cy="458" r="4"/>
+      <circle cx="430" cy="266" r="4"/><circle cx="430" cy="298" r="4"/><circle cx="430" cy="330" r="4"/><circle cx="430" cy="362" r="4"/><circle cx="430" cy="394" r="4"/><circle cx="430" cy="426" r="4"/><circle cx="430" cy="458" r="4"/>
+    </g>
+    <g font-size="12" class="mono" fill="#8e9bab">
+      <text x="246" y="270">D0</text><text x="246" y="302">D1</text><text x="246" y="334">D2</text><text x="246" y="366">D3</text><text x="246" y="398">D4</text><text x="246" y="430">D5</text><text x="246" y="462">D6</text>
+      <text x="414" y="270" text-anchor="end">5V</text>
+      <text x="414" y="334" text-anchor="end">3V3</text>
+      <text x="414" y="462" text-anchor="end">D7</text>
+    </g>
+    <g font-size="12" class="mono" fill="#ffffff" font-weight="600" text-anchor="end">
+      <text x="414" y="302">GND</text><text x="414" y="366">D10</text><text x="414" y="398">D9</text><text x="414" y="430">D8</text>
+    </g>
+  </g>
+
+  <!-- ===== MAX98357A (Adafruit #3006) ===== -->
+  <g>
+    <text x="632" y="178" text-anchor="end" fill="var(--ink)" font-size="15" font-weight="700">MAX98357A 功放</text>
+    <text x="632" y="197" text-anchor="end" fill="var(--ink-2)" font-size="13">Adafruit #3006（暂定）</text>
+    <text x="632" y="215" text-anchor="end" fill="var(--ink-2)" font-size="13">Vin 5 V · 默认增益 9 dB</text>
+
+    <rect x="650" y="150" width="240" height="200" rx="16" fill="#1f63c6" stroke="#164a96" stroke-width="2"/>
+    <circle cx="682" cy="182" r="13" fill="#d6a64a"/><circle cx="682" cy="182" r="8" fill="var(--mat)"/>
+    <circle cx="858" cy="182" r="13" fill="#d6a64a"/><circle cx="858" cy="182" r="8" fill="var(--mat)"/>
+    <!-- screw terminal -->
+    <rect x="722" y="108" width="116" height="80" rx="4" fill="#58c08d" stroke="#3e9a6d"/>
+    <rect x="722" y="108" width="116" height="14" fill="#4aa97a"/>
+    <circle cx="751" cy="150" r="18" fill="#cdd2d8" stroke="#9aa1a8"/>
+    <line x1="740" y1="157" x2="762" y2="143" stroke="#858c94" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="809" cy="150" r="18" fill="#cdd2d8" stroke="#9aa1a8"/>
+    <line x1="798" y1="157" x2="820" y2="143" stroke="#858c94" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="751" cy="212" r="10" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+    <text x="751" y="217" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">−</text>
+    <circle cx="809" cy="212" r="10" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+    <text x="809" y="217" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">+</text>
+    <!-- chip and silkscreen -->
+    <rect x="678" y="236" width="30" height="30" rx="2" fill="#1a1d21"/>
+    <text x="792" y="250" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700" class="mono">MAX98357A</text>
+    <text x="792" y="267" text-anchor="middle" fill="#cfe0f7" font-size="11">I²S Amp</text>
+    <!-- header pins -->
+    <g fill="#d6a64a">
+      <circle cx="680" cy="326" r="10"/><circle cx="710" cy="326" r="10"/><circle cx="740" cy="326" r="10"/><circle cx="770" cy="326" r="10"/><circle cx="800" cy="326" r="10"/><circle cx="830" cy="326" r="10"/><circle cx="860" cy="326" r="10"/>
+    </g>
+    <g fill="#2a2d31">
+      <circle cx="680" cy="326" r="4.5"/><circle cx="710" cy="326" r="4.5"/><circle cx="740" cy="326" r="4.5"/><circle cx="770" cy="326" r="4.5"/><circle cx="800" cy="326" r="4.5"/><circle cx="830" cy="326" r="4.5"/><circle cx="860" cy="326" r="4.5"/>
+    </g>
+    <g font-size="11" class="mono" text-anchor="middle" font-weight="600" fill="#ffffff">
+      <text x="680" y="307">LRC</text><text x="740" y="307">DIN</text><text x="860" y="307">Vin</text>
+      <text x="710" y="291">BCLK</text><text x="830" y="291">GND</text>
+    </g>
+    <g font-size="11" class="mono" text-anchor="middle" fill="#a9c4ec">
+      <text x="800" y="307">SD</text><text x="770" y="291">GAIN</text>
+    </g>
+  </g>
+
+  <!-- ===== Speaker (Adafruit #3351) ===== -->
+  <g>
+    <rect x="960" y="40" width="210" height="110" rx="10" fill="#2a2d31"/>
+    <circle cx="976" cy="54" r="4" fill="var(--mat)"/><circle cx="1154" cy="54" r="4" fill="var(--mat)"/>
+    <circle cx="976" cy="136" r="4" fill="var(--mat)"/><circle cx="1154" cy="136" r="4" fill="var(--mat)"/>
+    <ellipse cx="1065" cy="95" rx="54" ry="38" fill="#3a3f45" stroke="#565c63"/>
+    <ellipse cx="1065" cy="95" rx="32" ry="22" fill="#2e3237"/>
+    <ellipse cx="1065" cy="95" rx="15" ry="10" fill="#4c535b"/>
+    <text x="1065" y="174" text-anchor="middle" fill="var(--ink)" font-size="15" font-weight="700">4 Ω 3 W 扬声器</text>
+    <text x="1065" y="193" text-anchor="middle" fill="var(--ink-2)" font-size="13">Adafruit #3351 · 70 × 30 × 17 mm</text>
+    <!-- JST-PH plug + mating pigtail -->
+    <rect x="884" y="58" width="18" height="36" rx="2" fill="#f4f4f2" stroke="#b5b5b0"/>
+    <rect x="902" y="60" width="16" height="32" rx="2" fill="#ffffff" stroke="#b5b5b0"/>
+    <text x="901" y="116" text-anchor="middle" fill="var(--ink-2)" font-size="11" class="mono">JST-PH 2P</text>
+    <text x="901" y="131" text-anchor="middle" fill="var(--ink-2)" font-size="11">转接线</text>
+  </g>
+
+  <!-- ===== 5 V supply ===== -->
+  <g>
+    <rect x="790" y="600" width="170" height="64" rx="6" fill="#2f6b4f" stroke="#245540"/>
+    <rect x="946" y="616" width="24" height="30" rx="4" fill="#c9ced4" stroke="#8a939c"/>
+    <circle cx="830" cy="614" r="8" fill="#d6a64a"/><circle cx="830" cy="614" r="3.5" fill="#245540"/>
+    <circle cx="860" cy="614" r="8" fill="#d6a64a"/><circle cx="860" cy="614" r="3.5" fill="#245540"/>
+    <text x="830" y="644" text-anchor="middle" fill="#ffffff" font-size="11" class="mono" font-weight="600">GND</text>
+    <text x="862" y="644" text-anchor="middle" fill="#ffffff" font-size="11" class="mono" font-weight="600">+5V</text>
+    <text x="875" y="688" text-anchor="middle" fill="var(--ink-2)" font-size="13">USB 5 V 取电板</text>
+
+    <rect x="1036" y="588" width="120" height="86" rx="14" fill="#f6f8fa" stroke="#a3acb5"/>
+    <rect x="1030" y="618" width="14" height="26" rx="2" fill="#6b7580"/>
+    <text x="1100" y="626" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="600">USB 墙充</text>
+    <text x="1100" y="645" text-anchor="middle" fill="var(--ink-2)" font-size="12" class="mono">5 V ≥ 2 A</text>
+  </g>
+
+  <!-- ===== Mic callout ===== -->
+  <g class="net" data-net="mic">
+    <line x1="330" y1="372" x2="330" y2="436" stroke="var(--w-mic)" stroke-width="2" stroke-dasharray="4 3"/>
+    <line x1="330" y1="452" x2="330" y2="560" stroke="var(--w-mic)" stroke-width="2" stroke-dasharray="4 3"/>
+    <rect x="40" y="560" width="410" height="120" rx="10" fill="#f6f2ff" stroke="var(--w-mic)" stroke-dasharray="5 4"/>
+    <text x="58" y="590" fill="#4c2fa8" font-size="14" font-weight="700">板载 PDM 麦克风：板内走线，不用接线</text>
+    <text x="58" y="615" fill="var(--ink)" font-size="13"><tspan class="mono" font-weight="600">P1.00</tspan>  PDM 时钟 CLK</text>
+    <text x="58" y="638" fill="var(--ink)" font-size="13"><tspan class="mono" font-weight="600">P0.16</tspan>  PDM 数据 DIN</text>
+    <text x="58" y="661" fill="var(--ink)" font-size="13"><tspan class="mono" font-weight="600">P1.10</tspan>  麦克风供电使能（设备树 regulator）</text>
+    <rect x="300" y="365" width="60" height="100" fill="transparent"/>
+  </g>
+
+  <!-- ===== Wires ===== -->
+  <g class="net" data-net="usb">
+    <path class="hit" d="M252 158 C300 158 330 160 330 200"/>
+    <path class="halo" d="M252 158 C300 158 330 160 330 200"/>
+    <path class="w" stroke="var(--w-usb)" stroke-width="7" d="M252 158 C300 158 330 160 330 200"/>
+    <rect x="318" y="196" width="24" height="24" rx="3" fill="#8f99a4"/>
+    <text x="276" y="138" fill="var(--ink-2)" font-size="12">USB-C：供电 · 烧录 · 日志</text>
+  </g>
+
+  <g class="net" data-net="gnd">
+    <path class="hit" d="M430 298 H578 Q590 298 590 310 V528 Q590 540 602 540 H830 M830 612 V326"/>
+    <path class="halo" d="M430 298 H578 Q590 298 590 310 V528 Q590 540 602 540 H830"/>
+    <path class="w" stroke="var(--w-gnd)" d="M430 298 H578 Q590 298 590 310 V528 Q590 540 602 540 H830"/>
+    <path class="halo" d="M830 612 V326"/>
+    <path class="w" stroke="var(--w-gnd)" d="M830 612 V326"/>
+    <circle cx="830" cy="540" r="6.5" fill="var(--w-gnd)" stroke="#ffffff" stroke-width="2"/>
+    <text x="818" y="565" text-anchor="end" fill="var(--ink-2)" font-size="12">公共地：面包板同一列</text>
+    <text x="470" y="291" fill="var(--w-gnd)" font-size="12" class="mono" font-weight="600">GND</text>
+  </g>
+
+  <g class="net" data-net="lrc">
+    <path class="hit" d="M430 394 H668 Q680 394 680 382 V326"/>
+    <path class="halo" d="M430 394 H668 Q680 394 680 382 V326"/>
+    <path class="w" stroke="var(--w-lrc)" d="M430 394 H668 Q680 394 680 382 V326"/>
+    <text x="470" y="387" fill="var(--w-lrc)" font-size="12" class="mono" font-weight="600">LRC</text>
+  </g>
+  <g class="net" data-net="bclk">
+    <path class="hit" d="M430 426 H698 Q710 426 710 414 V326"/>
+    <path class="halo" d="M430 426 H698 Q710 426 710 414 V326"/>
+    <path class="w" stroke="var(--w-bclk)" d="M430 426 H698 Q710 426 710 414 V326"/>
+    <text x="470" y="419" fill="#a87700" font-size="12" class="mono" font-weight="600">BCLK</text>
+  </g>
+  <g class="net" data-net="din">
+    <path class="hit" d="M430 362 H728 Q740 362 740 350 V326"/>
+    <path class="halo" d="M430 362 H728 Q740 362 740 350 V326"/>
+    <path class="w" stroke="var(--w-din)" d="M430 362 H728 Q740 362 740 350 V326"/>
+    <text x="470" y="355" fill="var(--w-din)" font-size="12" class="mono" font-weight="600">DIN</text>
+  </g>
+
+  <g class="net" data-net="v5">
+    <path class="hit" d="M860 612 V326 M970 631 H1030"/>
+    <path class="halo" d="M860 612 V326"/>
+    <path class="w" stroke="var(--w-5v)" d="M860 612 V326"/>
+    <path class="w" stroke="var(--w-usb)" stroke-width="7" d="M970 631 H1030"/>
+    <text x="872" y="470" fill="var(--w-5v)" font-size="12" class="mono" font-weight="600">+5V → Vin</text>
+  </g>
+
+  <g class="net" data-net="spkn">
+    <path class="hit" d="M751 150 V80 Q751 68 763 68 H884 M918 68 C940 68 940 90 960 90"/>
+    <path class="halo" d="M751 150 V80 Q751 68 763 68 H884"/>
+    <path class="w" stroke="var(--w-spkn)" d="M751 150 V80 Q751 68 763 68 H884"/>
+    <path class="w" stroke="var(--w-spkn)" stroke-width="3.5" d="M918 68 C940 68 940 90 960 90"/>
+    <text x="772" y="60" fill="var(--w-spkn)" font-size="12" class="mono" font-weight="600">OUT−</text>
+  </g>
+  <g class="net" data-net="spkp">
+    <path class="hit" d="M809 150 V96 Q809 84 821 84 H884 M918 84 C938 84 940 104 960 104"/>
+    <path class="halo" d="M809 150 V96 Q809 84 821 84 H884"/>
+    <path class="w" stroke="var(--w-spkp)" d="M809 150 V96 Q809 84 821 84 H884"/>
+    <path class="w" stroke="var(--w-spkp)" stroke-width="3.5" d="M918 84 C938 84 940 104 960 104"/>
+    <text x="822" y="103" fill="var(--w-spkp)" font-size="12" class="mono" font-weight="600">OUT+</text>
+  </g>
+
+  <!-- wire end caps -->
+  <g stroke="#ffffff" stroke-width="1.5">
+    <circle cx="430" cy="298" r="4.5" fill="var(--w-gnd)" class="cap" data-cap="gnd"/>
+    <circle cx="830" cy="326" r="4.5" fill="var(--w-gnd)" data-cap="gnd"/>
+    <circle cx="830" cy="614" r="4.5" fill="var(--w-gnd)" data-cap="gnd"/>
+    <circle cx="430" cy="394" r="4.5" fill="var(--w-lrc)" data-cap="lrc"/>
+    <circle cx="680" cy="326" r="4.5" fill="var(--w-lrc)" data-cap="lrc"/>
+    <circle cx="430" cy="426" r="4.5" fill="var(--w-bclk)" data-cap="bclk"/>
+    <circle cx="710" cy="326" r="4.5" fill="var(--w-bclk)" data-cap="bclk"/>
+    <circle cx="430" cy="362" r="4.5" fill="var(--w-din)" data-cap="din"/>
+    <circle cx="740" cy="326" r="4.5" fill="var(--w-din)" data-cap="din"/>
+    <circle cx="860" cy="326" r="4.5" fill="var(--w-5v)" data-cap="v5"/>
+    <circle cx="860" cy="614" r="4.5" fill="var(--w-5v)" data-cap="v5"/>
+    <circle cx="751" cy="150" r="4.5" fill="var(--w-spkn)" data-cap="spkn"/>
+    <circle cx="809" cy="150" r="4.5" fill="var(--w-spkp)" data-cap="spkp"/>
+  </g>
+</svg>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>接线表</h2>
+    <div class="panel table-wrap">
+      <table id="nets">
+        <thead><tr><th>#</th><th>信号</th><th>起点</th><th>终点</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr data-net="bclk"><td class="n">1</td><td><span class="sig"><span class="sw" style="background:var(--w-bclk)"></span>BCLK</span></td><td>XIAO <span class="pin">D8 / P1.13</span></td><td>MAX <span class="pin">BCLK</span></td><td>I²S 位时钟，XIAO 输出</td></tr>
+          <tr data-net="lrc"><td class="n">2</td><td><span class="sig"><span class="sw" style="background:var(--w-lrc)"></span>LRC</span></td><td>XIAO <span class="pin">D9 / P1.14</span></td><td>MAX <span class="pin">LRC</span></td><td>I²S 帧时钟（左右声道选择），也叫 LRCLK / WS</td></tr>
+          <tr data-net="din"><td class="n">3</td><td><span class="sig"><span class="sw" style="background:var(--w-din)"></span>DIN</span></td><td>XIAO <span class="pin">D10 / P1.15</span></td><td>MAX <span class="pin">DIN</span></td><td>I²S 音频数据，方向是 XIAO → 功放</td></tr>
+          <tr data-net="gnd"><td class="n">4</td><td><span class="sig"><span class="sw" style="background:var(--w-gnd)"></span>GND</span></td><td>XIAO <span class="pin">GND</span></td><td>MAX <span class="pin">GND</span></td><td>信号参考地，与第 5 条连接同一电气连通排或电源轨；按面包板实际连通性确认</td></tr>
+          <tr data-net="gnd"><td class="n">5</td><td><span class="sig"><span class="sw" style="background:var(--w-gnd)"></span>GND</span></td><td>取电板 <span class="pin">GND</span></td><td>MAX <span class="pin">GND</span></td><td>功放电源负极</td></tr>
+          <tr data-net="v5"><td class="n">6</td><td><span class="sig"><span class="sw" style="background:var(--w-5v)"></span>+5V</span></td><td>取电板 <span class="pin">+5V</span></td><td>MAX <span class="pin">Vin</span></td><td>本项目使用稳压 5 V；不要使用 PD 取电板的 9 V 或更高档位</td></tr>
+          <tr data-net="spkp"><td class="n">7</td><td><span class="sig"><span class="sw" style="background:var(--w-spkp)"></span>OUT+</span></td><td>MAX 端子 <span class="pin">+</span></td><td>扬声器红线</td><td>经 JST-PH 2P 转接线，或剪掉插头剥线后拧进端子</td></tr>
+          <tr data-net="spkn"><td class="n">8</td><td><span class="sig"><span class="sw" style="background:var(--w-spkn)"></span>OUT−</span></td><td>MAX 端子 <span class="pin">−</span></td><td>扬声器黑线</td><td>功放输出，<b>不是 GND</b>，不能接地</td></tr>
+          <tr data-net="usb"><td class="n">9</td><td><span class="sig"><span class="sw" style="background:var(--w-usb)"></span>USB-C</span></td><td>电脑</td><td>XIAO <span class="pin">USB-C</span></td><td>XIAO 供电、烧录和串口日志，必须是数据线</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="cols">
+    <div class="panel">
+      <h2>不接线的引脚</h2>
+      <ul class="notes">
+        <li><b>GAIN 悬空</b>：默认增益 9 dB。之后嫌声音小，GAIN 直接接 GND 是 12 dB，串 100 kΩ 接 GND 是 15 dB。改完要断电重启才生效。</li>
+        <li><b>SD 悬空</b>：Adafruit #3006 板上有 1 MΩ 上拉到 Vin，Vin 为 5 V 时工作在 (L+R)/2 模式，也就是左右声道取平均。后续播放固件应把同一个单声道样本同时写进左右声道；当前固件尚未实现 I²S 播放。</li>
+        <li><b>XIAO 的 5V 和 3V3 引脚</b>：不接任何外部电源。XIAO 已经由 USB 供电，再把另一路 +5 V 接到 5V 引脚，两个电源的正极会直接并在一起。</li>
+        <li><b>D0–D7</b>：暂不使用。D8–D10 用作 I²S 之后，不要在固件里同时启用占这三个脚的 SPI。</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h2>第一次上电前</h2>
+      <ol class="steps">
+        <li>断电接线。功放排针若未焊接，需自行焊好；当前 Adafruit #3006 的螺丝端子已预焊，到货后按实物确认。</li>
+        <li>不接功放，先用万用表量取电板输出，确认约 5 V，并分清正负。</li>
+        <li>量通断：XIAO GND、功放 GND、取电板 GND 三者相通；OUT− 和 GND 之间不通。</li>
+        <li>先插 XIAO 的 USB，再给功放上电。第一次播放用小音量。</li>
+        <li>扬声器和麦克风开孔分开放，麦克风开孔不要被遮住。</li>
+        <li>音量一大就复位、爆音或断连，先查 5 V 电源、电源线和公共地。</li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <div class="warn"><p>功放型号是暂定的。如果最后买的不是 Adafruit #3006，而是其他厂家的 MAX98357A 模块，要重新确认它的 SD 和 GAIN 默认接法，以及引脚顺序。告诉我实际型号后我再更新这张图。</p></div>
+    <p class="src">功放引脚、增益档位和 SD 模式依据 <a href="https://learn.adafruit.com/adafruit-max98357-i2s-class-d-mono-amp/pinouts" target="_blank" rel="noopener">Adafruit MAX98357A Pinouts</a>；扬声器尺寸和 JST-PH 接头依据 <a href="https://www.adafruit.com/product/3351" target="_blank" rel="noopener">Adafruit #3351</a>；XIAO 引脚依据 <a href="https://wiki.seeedstudio.com/XIAO_BLE/" target="_blank" rel="noopener">Seeed XIAO nRF52840 Wiki</a>。</p>
+  </section>
+</div>
+
+<script>
+(function () {
+  var root = document.getElementById('wiring');
+  var pinned = null;
+  function setActive(net) {
+    root.classList.toggle('has-active', !!net);
+    root.querySelectorAll('[data-net]').forEach(function (el) {
+      el.classList.toggle('on', !!net && el.getAttribute('data-net') === net);
+    });
+  }
+  root.querySelectorAll('[data-net]').forEach(function (el) {
+    var net = el.getAttribute('data-net');
+    el.addEventListener('mouseenter', function () { setActive(net); });
+    el.addEventListener('mouseleave', function () { setActive(pinned); });
+    el.addEventListener('focus', function () { setActive(net); });
+    el.addEventListener('blur', function () { setActive(pinned); });
+    el.addEventListener('click', function () {
+      pinned = pinned === net ? null : net;
+      setActive(pinned);
+    });
+  });
+})();
+</script>
+</body>
+</html>
