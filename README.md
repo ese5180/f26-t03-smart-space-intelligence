@@ -2,6 +2,10 @@
 
 护理房间项目的独立 Zephyr 应用。硬件为 **Seeed Studio XIAO nRF52840 Sense，非 Plus**。
 
+**[打开交互接线图 →](https://ese5180-audio-wiring.affablejellyfish1.chatgpt.site)**
+
+点击即可进入已部署网页，无需下载或输入命令。网站目前为私有访问，需要登录网站所有者的 ChatGPT 账号。
+
 当前版本是从 Zephyr `samples/drivers/audio/dmic` 整理出的板载麦克风起步模板：打开 USB 串口后持续采集单声道 PCM，约每秒输出一次信号统计。它用于确认麦克风有数据、说话时数值会变化；尚未实现音频文件导出、语音识别、BLE 音频上传或 I²S 扬声器播放。
 
 ## 当前与后续功能
@@ -25,7 +29,8 @@
 - 本地唯一开发目录：`/Users/master/ESE5180/Final_Project/xiao_audio_node`。
 - VS Code 直接打开这个文件夹。不要继续修改旧电机工程来开发音频。
 - 需求、清单、供电和完整对接说明：[docs/handoff.md](docs/handoff.md)。
-- 接线网页：[docs/wiring.html](docs/wiring.html)，支持点击/悬停高亮导线。GitHub 文件页只显示源码；下载后在浏览器打开，或在本机运行 `open /Users/master/ESE5180/Final_Project/xiao_audio_node/docs/wiring.html`。
+- 在线交互接线图：[直接打开网站](https://ese5180-audio-wiring.affablejellyfish1.chatgpt.site)，支持点击/悬停高亮导线。
+- 网页源码：[docs/wiring.html](docs/wiring.html)；[部署与更新记录](docs/site-hosting.md)。
 - 静态接线图：[PNG](docs/assets/wiring.png) · [SVG](docs/assets/wiring.svg)。
 - 模板来源与改动：[docs/template-origin.md](docs/template-origin.md)。
 
@@ -41,6 +46,7 @@ xiao_audio_node/
 │   ├── handoff.md
 │   ├── template-origin.md
 │   ├── verification.md
+│   ├── site-hosting.md
 │   ├── wiring.html
 │   └── assets/
 │       ├── wiring.png
