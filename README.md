@@ -6,7 +6,7 @@
 
 点击即可进入已部署网页，任何人均可访问，无需 ChatGPT 账号、登录、下载或输入命令。平台会将 `/wiring.html` 自动简化为 `/wiring`，不影响访问和交互。
 
-当前版本是从 Zephyr `samples/drivers/audio/dmic` 整理出的板载麦克风起步模板：打开 USB 串口后持续采集单声道 PCM，约每秒输出一次信号统计。它用于确认麦克风有数据、说话时数值会变化；尚未实现音频文件导出、语音识别、BLE 音频上传或 I²S 扬声器播放。
+当前版本基于 Zephyr `samples/drivers/audio/dmic` 的板载麦克风模板：上电即持续采集单声道 PCM，USB 上出现两个串口——日志口约每秒输出一次信号统计，PCM 口实时输出原始音频帧，电脑运行 [`tools/live_waveform.py`](tools/live_waveform.py) 即可连续看到实时波形（不用听声音）。尚未实现 WAV 片段截取、语音识别、BLE 音频上传或 I²S 扬声器播放。
 
 ## 当前与后续功能
 
@@ -16,12 +16,14 @@
 | 目标 16kHz / 16bit / 单声道采集 | 已实现，需硬件确认实际声音与采样率 |
 | USB CDC 串口输出 min/max/mean_abs/clipped | 已实现 |
 | 小块内存池，读取后及时释放 | 已实现 |
-| USB 原始音频导出与电脑回放 | 待开发 |
+| 第二个 USB 串口实时输出 PCM 帧（带序号和 CRC） | 已实现，已编译；需上板确认 |
+| 电脑实时波形 + 响度历史，可暂停，连续运行无时长限制 | 已实现，已用模拟数据流测试；需上板确认 |
+| 截取音频片段保存 WAV 并在电脑回放 | 待开发（下一步） |
 | 独立录音、传输、指令和播放任务 | 待开发；当前采集运行在 Zephyr main 线程 |
 | BLE → gateway → 电脑识别 | 待开发，协议需与队友约定 |
 | 电脑指令 → gateway → XIAO 播放提示音 | 待开发 |
 
-2026-11-11 已在本机完成干净编译，生成 UF2。Flash 使用 62836 B，RAM 使用 43640 B；见 [构建记录](docs/verification.md)。真实采集与声学效果仍需在板上测试。原窗帘/电机应用已取消。
+2026-11-11 加入实时 PCM 串流后已在本机完成干净编译，生成 UF2。Flash 使用 64564 B，RAM 使用 64668 B；见 [构建记录](docs/verification.md)。真实采集与声学效果仍需在板上测试。原窗帘/电机应用已取消。
 
 ## 本地与 GitHub
 
@@ -41,7 +43,14 @@ xiao_audio_node/
 ├── CMakeLists.txt
 ├── prj.conf
 ├── boards/xiao_ble_nrf52840_sense.overlay
-├── src/main.c
+├── src/
+│   ├── main.c          # 采集循环、统计日志
+│   ├── pcm_stream.c/.h # PCM 帧格式与第二串口发送
+│   └── usb_device.c    # 注册两个 USB 串口
+├── tools/
+│   ├── live_waveform.py   # 电脑端实时波形
+│   ├── simulate_stream.py # 无硬件时的模拟 PCM 串口
+│   └── requirements.txt
 ├── docs/
 │   ├── handoff.md
 │   ├── template-origin.md
@@ -83,27 +92,64 @@ west flash -r uf2 \
 
 构建输出为 `build/zephyr/zephyr.uf2`。明确指定 `-r uf2`，不用外部烧录器。
 
-## 板载麦克风测试
+## 实时波形显示（电脑端）
 
-这一版只需要 **XIAO + USB-C 数据线**。功放和扬声器可暂不供电。
+这一版只需要 **XIAO + USB-C 数据线**。烧录新固件后，USB 上会出现两个串口：
 
-1. 烧录完成后，找到应用串口：
+| 串口（USB 接口名） | 内容 | 用途 |
+|---|---|---|
+| `XIAO Audio Log` | 文本日志 | 每秒统计，调试用，可不打开 |
+| `XIAO Audio PCM` | 二进制 PCM 帧 | 给 `live_waveform.py`，不要用 screen 打开 |
+
+macOS 上一般表现为两个 `/dev/cu.usbmodem*`，编号较大的通常是 PCM 口。
+
+第一次使用先建 Python 环境（`.venv/` 已被 Git 忽略）：
+
+```sh
+cd /Users/master/ESE5180/Final_Project/xiao_audio_node
+python3 -m venv .venv
+.venv/bin/pip install -r tools/requirements.txt
+```
+
+启动查看器（自动寻找 PCM 口）：
+
+```sh
+.venv/bin/python tools/live_waveform.py
+```
+
+- **连续实时、无时长限制**：开着就一直刷新，直到关窗口。程序只保留最近 10 秒波形和 30 秒响度在内存里，长时间运行内存不增长。
+- **暂停/继续**：点按钮或按空格。暂停只冻结画面，后台继续接收；继续后直接回到最新声音。
+- 上图：最近 1/2/5/10 秒波形，纵轴可选满幅、放大或自动。下图：最近 30 秒每 50 ms 的响度（dBFS），说话、拍手会出现明显的峰。
+- 状态栏：实测采样率（近 10 秒，应接近 16000 Hz）、当前响度和峰值、丢帧计数、削波提示。
+- 板子复位或拔插后，查看器会自动重连。
+- 找不到口时：`.venv/bin/python tools/live_waveform.py --list` 列出串口，再用 `--port /dev/cu.usbmodemXXXX` 指定。
+- 没有板子时可先用模拟数据流试界面：运行 `.venv/bin/python tools/simulate_stream.py`，把打印出的 `/dev/ttysNNN` 传给 `--port`。
+
+数据帧格式（小端）：`A5 5A | seq u16 | n_samples u16 | flags u16 | int16×n | CRC16`，CRC 为 CRC-16/CCITT-FALSE，覆盖 seq 到采样数据；每 100 ms 一帧、1600 个采样。详见 [src/pcm_stream.h](src/pcm_stream.h)。固件只在电脑打开 PCM 口（DTR 有效）时发送；发送队列满时丢整帧并计数，绝不阻塞麦克风采集。
+
+## 板载麦克风统计日志（可选）
+
+上电后固件立即开始采集，不再等待串口监视器。需要看文本统计时：
+
+1. 找到串口：
 
    ```sh
    ls /dev/cu.usbmodem*
    ```
 
-2. 用 VS Code Serial Monitor 或终端打开匹配串口，115200 波特率，DTR 置为启用。固件等待 DTR 后才开始采集。终端示例中把设备名替换为实际值：
+2. 用 VS Code Serial Monitor 或终端打开 **日志口**（不是 PCM 口），115200 波特率。终端示例中把设备名替换为实际值：
 
    ```sh
    screen /dev/cu.usbmodemXXXX 115200
    ```
 
-3. 观察启动信息，随后约每秒出现：
+3. 约每秒出现：
 
    ```text
-   blocks=10 samples=16000 min=... max=... mean_abs=... clipped=...
+   blocks=10 samples=16000 min=... max=... mean_abs=... clipped=... pcm_host=1 pcm_dropped=0
    ```
+
+   `pcm_host=1` 表示波形查看器已连上 PCM 口；`pcm_dropped` 是设备端因发送队列满丢掉的帧数，正常应保持 0。
 
 4. 对麦克风说话或拍手。`min/max/mean_abs` 应随声音变化；`clipped` 是接近满幅的样本数，持续较大说明可能过载。`mean_abs` 是数字幅度，不是校准后的分贝。
 5. 本版本不接收串口命令，串口只输出统计；停止采集可复位/断电。读取出错后停止，不自动重试，日志提示复位。
@@ -137,14 +183,14 @@ XIAO 从电脑 USB-C 供电；外部 +5V 只接功放，不接已插电脑 USB �
 
 ## 后续实施顺序
 
-1. 在板上确认麦克风统计有响应。
-2. 导出 PCM，在电脑生成 WAV 并回放，确认采样率和音质。
+1. 在板上确认麦克风统计有响应，并用实时波形确认说话/拍手有波形。
+2. 在波形工具中截取片段保存 WAV 并回放，确认采样率和音质。
 3. 独立验证 MAX98357A 的 I²S 播放。
 4. 分离采集、传输与播放/控制任务，用串口模拟内部命令。
 5. 与队友约定 BLE 服务、分包、状态回执，再加入 gateway 转发和电脑识别。
 6. 先用本地预存提示音和播放编号完成闭环，再评估持续录音或音频下行。
 
-上行音频不能只剩幅度统计。第一版目前有完整 PCM 输入，但处理完就释放；后续传输必须在释放前复制，或通过明确的所有权转移机制交给消费者。
+上行音频不能只剩幅度统计。当前 USB 串流在块释放前把 PCM 复制进发送队列；后续 BLE 传输沿用同样的“释放前复制、队列满丢帧计数”规则，帧格式可直接复用。
 
 ## 每版代码的 Git 管理
 

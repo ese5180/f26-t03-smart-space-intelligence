@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Adapted from Zephyr samples/drivers/audio/dmic/src/main.c.
- * Project changes: single-channel Sense capture, USB console wait, bounded
- * buffers, and signal statistics. BLE transport and I2S playback are pending.
+ * Project changes: single-channel Sense capture, bounded buffers, signal
+ * statistics, and a live PCM stream on a second USB serial port for the
+ * computer-side waveform viewer. BLE transport and I2S playback are pending.
  */
 
 #include <errno.h>
@@ -13,9 +14,10 @@
 
 #include <zephyr/audio/dmic.h>
 #include <zephyr/device.h>
-#include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#include "pcm_stream.h"
 
 LOG_MODULE_REGISTER(audio_node);
 
@@ -107,6 +109,7 @@ static int capture_run(const struct device *mic)
 	LOG_INF("Capturing: requested %u Hz, %u-bit, mono; %u-byte blocks",
 		SAMPLE_RATE_HZ, SAMPLE_WIDTH_BITS, (unsigned int)BLOCK_SIZE);
 	LOG_INF("Speak or clap near the mic. Statistics are printed every 10 blocks.");
+	LOG_INF("Open the second USB serial port with tools/live_waveform.py for live PCM.");
 
 	for (;;) {
 		void *buffer;
@@ -126,13 +129,16 @@ static int capture_run(const struct device *mic)
 		}
 
 		stats_update(&stats, buffer, size / sizeof(int16_t));
-		/* Future transport must copy/retain PCM before this block is freed. */
+		/* The stream copies the PCM; the block can be released right after. */
+		pcm_stream_push(buffer, size / sizeof(int16_t));
 		k_mem_slab_free(&audio_slab, buffer);
 
 		if (++blocks % REPORT_BLOCKS == 0U) {
-			LOG_INF("blocks=%u samples=%u min=%d max=%d mean_abs=%u clipped=%u",
+			LOG_INF("blocks=%u samples=%u min=%d max=%d mean_abs=%u clipped=%u "
+				"pcm_host=%d pcm_dropped=%u",
 				blocks, stats.samples, stats.minimum, stats.maximum,
-				(uint32_t)(stats.absolute_sum / stats.samples), stats.clipped);
+				(uint32_t)(stats.absolute_sum / stats.samples), stats.clipped,
+				pcm_stream_host_connected(), pcm_stream_dropped());
 			stats_reset(&stats);
 		}
 	}
@@ -147,32 +153,25 @@ static int capture_run(const struct device *mic)
 
 int main(void)
 {
-	const struct device *console = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 	const struct device *mic = DEVICE_DT_GET(DT_ALIAS(dmic0));
-	uint32_t dtr = 0;
 
-	if (!device_is_ready(console)) {
-		return -ENODEV;
-	}
-
-	/* Open a USB serial monitor with DTR enabled to start the demo. */
-	while (dtr == 0U) {
-		int ret = uart_line_ctrl_get(console, UART_LINE_CTRL_DTR, &dtr);
-
-		if (ret < 0) {
-			return ret;
-		}
-		k_msleep(50);
-	}
-	k_msleep(100);
-
-	LOG_INF("XIAO nRF52840 Sense audio node: microphone baseline");
+	/*
+	 * Capture starts at boot; it no longer waits for a log monitor. Open the
+	 * log port any time to see statistics, and the PCM port for the waveform.
+	 */
+	LOG_INF("XIAO nRF52840 Sense audio node: microphone + live PCM stream");
 	if (!device_is_ready(mic)) {
 		LOG_ERR("Microphone device is not ready");
 		return -ENODEV;
 	}
 
-	int ret = capture_run(mic);
+	int ret = pcm_stream_init();
+
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = capture_run(mic);
 
 	LOG_ERR("Capture ended (%d). Reset the board after checking the error.", ret);
 	return ret;

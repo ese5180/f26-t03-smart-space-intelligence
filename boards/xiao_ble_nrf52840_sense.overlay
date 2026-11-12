@@ -18,6 +18,25 @@ dmic_dev: &pdm0 {
 	status = "okay";
 };
 
+/*
+ * USB serial ports. src/usb_device.c registers both:
+ *   - board_cdc_acm_uart: console/log text (from the board files)
+ *   - pcm_cdc_acm_uart:   binary PCM frames for tools/live_waveform.py
+ * The label is the USB interface string, used by the viewer to find the port.
+ */
+&board_cdc_acm_uart {
+	label = "XIAO Audio Log";
+};
+
+&zephyr_udc0 {
+	pcm_cdc_acm_uart: pcm_cdc_acm_uart {
+		compatible = "zephyr,cdc-acm-uart";
+		label = "XIAO Audio PCM";
+		tx-fifo-size = <4096>;
+		rx-fifo-size = <64>;
+	};
+};
+
 /* Reserve D8/D9/D10 for future I2S; playback is not enabled yet. */
 &spi2 {
 	status = "disabled";
