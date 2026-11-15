@@ -8,7 +8,7 @@ When someone falls alone, every minute on the floor matters. S²I looks for fall
 
 S²I Fall Alert puts two radar nodes, two night-path light nodes and a small gateway in each room. The Hub, our software on the site's own computer, reads each person's posture, checks in when someone is on the floor and does not get up, and then tells staff which room to go to. It is a safety service for nursing homes, assisted living, hospital rooms and older people who live alone.
 
-[Concept Refinement](#concept-refinement) · [Fleet Management](#fleet-management) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
+[Concept Refinement](#concept-refinement) · [Fleet Management](#fleet-management) · [Closed Loop Development](#closed-loop-development) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
 
 | Question | Our answer |
 | --- | --- |
@@ -843,56 +843,83 @@ Power status is not built. All three devices run from 5 V USB-C adapters (see [P
 
 Main commits: [fc1f895](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/fc1f89575323fcd4ad39cc5ce6bfdd78a2410bfa) health uploads and coredumps, [b20e5de](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/b20e5defae62d832004157502f6855a6c3319ef1) hourly uploads and room track counts, [1a844dd](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/1a844dda54146518e3c53c45199e00c49cee843d) updates from Memfault releases, [f9f9aae](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/f9f9aaed57f4f44b0517bf81d76f16517e3d2bf9) download stack and crash-loop guard.
 
-## 3.7 Closing the Loop: HIL Testing + AI
+## Closed Loop Development
 
-### Closed Loop Development Feature Set
+For this milestone an AI coding agent ran the closed loop on the light node. From a written requirement it wrote the pass test, changed the firmware, built and flashed it, measured the board with a Saleae Logic 8 and a Nordic Power Profiler Kit II (PPK2), and judged the result against the test. The board is a Seeed Studio XIAO nRF52840 Sense driving a 30-pixel WS2812B strip, which has its own 5 V supply: the [light node](#light-node-block-diagram) of our system. We followed the macOS route of the [course starter kit](https://github.com/SolidPD/closed-loop-starter), where the agent drives Logic 2 through its MCP server and the PPK2 through `ppk2-api`. The radar node, gateway and Hub were not changed.
 
-We tested the S²I light node on a Seeed Studio XIAO nRF52840 Sense. On macOS, Codex used Logic 2 MCP and `ppk2-api` to drive the instruments directly, following the course setup. [Course Starter Kit](https://drive.google.com/file/d/1Ci6VgiyErD1KZrNg-vgsXvJP1Uq6Vb-L/view)
+| Requirement (manual 3.7) | Result on November 14 | Evidence |
+| --- | --- | --- |
+| A peripheral feature built from a requirements prompt, flashed and checked with the Saleae | **Passed.** One `ALERT` command flashes pixels 0–7 red three times. Frames start 499.3 to 500.1 ms apart; the test allowed 500 ± 25 ms | [Prompt and pass test](validation/hil-3.7/saleae-alert/requirements.md) · [Saleae report](validation/hil-3.7/saleae-alert/alert-verification.txt) · [Logic 2 capture](validation/hil-3.7/saleae-alert/neopixel-alert.sal) · [CSV](validation/hil-3.7/saleae-alert/digital.csv) |
+| A low-power mode built from a prompt, flashed and measured with the PPK2 before and after | **Measured; below our target.** Standby fell from 3.079 mA to 2.999 mA, 2.6%. The test asked for 10% | [Prompt and pass test](validation/hil-3.7/ppk2/requirements.md) · [Procedure](validation/hil-3.7/ppk2/tools/README.md) · [Firmware](validation/hil-3.7/power-firmware/README.md) |
 
-#### 1. Peripheral device feature — WS2812B alert
+### Peripheral feature: a WS2812B alert
 
-**Requirements-based AI prompt**
+**Requirement.** One `ALERT` line sent over USB makes the XIAO set pixels 0–7 to red (R = 25) with pixels 8–29 off, then turn all 30 pixels off, three times. The XIAO times all six frames itself, and the first data edges of consecutive frames must be 500 ± 25 ms apart. The older commands `1`–`4` (one steady region each) and `OFF` must still work.
 
-One USB `ALERT` command must make the first eight pixels flash red three times and leave the strip off. Consecutive frame starts must be 500 ± 25 ms apart. [Prompt and acceptance criteria](validation/hil-3.7/saleae-alert/requirements.md)
+**Pass test, written before the firmware.**
 
-**Firmware implementation and flash**
+1. Saleae CH0 on the strip's DIN, after the 330 Ω series resistor, at 25 MS/s. The strip, XIAO and Saleae share ground.
+2. Start the capture, then send exactly one `ALERT`. One `ACK ALERT` must come back within 5 s.
+3. Decode every frame as 30 GRB pixels and check every pixel.
+4. Exactly six frames, five intervals each between 475 and 525 ms, and no further edge for at least 500 ms after the last frame.
 
-Codex implemented the command in a standalone Zephyr test application, built a UF2, and flashed it to the XIAO. The XIAO schedules all six frames and drives them through D0. [Firmware and reproduction instructions](validation/hil-3.7/alert-firmware/README.md)
+**Firmware.** [`alert-firmware`](validation/hil-3.7/alert-firmware/README.md) is a separate Zephyr application. It reads commands from USB CDC ACM, and an LED thread sends each frame through Zephyr's WS2812 I2S driver on D0 (P0.02).
 
-**Saleae validation**
+**Result.** `verify_alert.py` decoded the exported capture:
 
-Logic 8 captured DIN at 25 MS/s on CH0, probing the strip side of the 330 Ω series resistor. The strip used its own 5 V supply, with a common ground between the supply, XIAO, and Saleae.
+| Frame | Start (s) | Interval (ms) | Pixels on |
+| ---: | ---: | ---: | --- |
+| 1 | 0.438955 | | 0–7 red |
+| 2 | 0.938263 | 499.308 | none |
+| 3 | 1.438175 | 499.912 | 0–7 red |
+| 4 | 1.938157 | 499.982 | none |
+| 5 | 2.438233 | 500.076 | 0–7 red |
+| 6 | 2.938126 | 499.893 | none |
 
-| Acceptance criterion | Measured result |
+The board sent one `ACK ALERT`, and DIN stayed low for the remaining 2.139 s of the capture after the last frame. Every check in the pass test held.
+
+![Frame starts and the first 36 µs of frame 1](validation/hil-3.7/saleae-alert/alert-waveform.png)
+
+*Plotted from the Saleae CSV export (`digital.csv`); open `neopixel-alert.sal` in Logic 2 to see the capture itself.*
+
+### Low-power mode: System OFF with a wake button
+
+**Requirement.** Lower the light node's standby current without changing what it does. At power-up and at each press of a button on D3 (P0.29, active low), the board LED and pixels 0–7 light red for about one second, then turn off, and the board returns to standby. To pass, the new build's mean standby current must be at least 10% below the reference, measured the same way, and both builds must still answer the button.
+
+**Two builds of one application** ([`power-firmware`](validation/hil-3.7/power-firmware/README.md)). Both have USB, UART and logging turned off. The reference waits in System ON for an edge interrupt on D3. The low-power build adds [`system-off.conf`](validation/hil-3.7/power-firmware/system-off.conf) (`CONFIG_POWEROFF`): it arms D3 as a level wake source and calls `sys_poweroff()`, and the button press restarts the chip.
+
+**Measurement.** The PPK2 in source-meter mode supplied 5.0 V to the XIAO's 5V (VBUS) pin and was its only supply. The USB cable, strip and Saleae were disconnected. [`measure.py`](validation/hil-3.7/ppk2/tools/measure.py) recorded 22 s at a nominal 100 kS/s and averaged the same 3–8 s window for both builds, before the button was pressed.
+
+| Build | Mean standby current at 5.0 V | Button press |
+| --- | ---: | --- |
+| Reference, System ON | 3.079 mA | Current rises, then returns to standby |
+| Low power, System OFF | 2.999 mA | Current rises, then returns to standby |
+
+Standby current fell by 0.080 mA, or 2.6%, so the build did not meet our 10% target. In a separate check with the strip on its own supply, a press in System OFF lit pixels 0–7 red for about a second, as required.
+
+![PPK2 current of both builds: standby window and button press](validation/hil-3.7/ppk2/current-comparison-5v.png)
+
+*PPK2 samples averaged over 100 ms.*
+
+**Why the saving is small.** The nRF52840 Product Specification ([Sleep table](https://docs.nordicsemi.com/r/bundle/ps_nrf52840/page/_tmp/nrf52840/autodita/current/parameters.i_sleep.html)) gives a typical 17.37 µA for System ON while the chip waits on a GPIOTE input event, which is how Zephyr's nRF GPIO driver serves the reference build's edge interrupt. For System OFF it gives 0.40 µA without RAM retention and 1.86 µA with full RAM retention. Both figures are under 1% of the 3 mA we measured, so almost all of that current comes from the rest of the XIAO on its 5 V input, which both builds share. System OFF removes what the chip draws, but at this supply point the board hides it.
+
+**Next.** Measure both builds again with the PPK2 at 3.7 V on BAT+ and BAT− and USB unplugged, as the starter kit wires a XIAO. The kit notes that XIAO owners report 2 to 5 µA asleep when it is powered that way. We will also measure the light node's normal firmware, with its USB console and BLE advertising on, as the starting point.
+
+### Known gaps on November 15
+
+- The low-power build missed its 10% target, and the test has not been repeated on the battery pins.
+- Only the light node was tested. The radar node's UART link to the radar and the gateway's peripherals have no Saleae or PPK2 test yet.
+- The alert runs in a separate test application with USB commands and I2S on D0. The light node's BLE firmware does not have it yet.
+- The raw PPK2 sample files behind the current plot are not in the repository; the Saleae capture and its CSV are.
+
+### Code
+
+| Part | Files |
 | --- | --- |
-| One `ALERT` starts the sequence and returns one `ACK ALERT` | One command and one acknowledgment |
-| Three red flashes on pixels 0–7, then all pixels off | Six frames with the expected alternating red and all-black data |
-| Each interval is 475–525 ms | **499.308–500.076 ms** across five intervals |
-| DIN stays idle for at least 500 ms after the final frame | **2.139 s** of captured idle after the last falling edge |
+| Alert firmware: USB commands, frame timing, WS2812 over I2S | [`src/main.c`](validation/hil-3.7/alert-firmware/src/main.c), [`src/protocol.c`](validation/hil-3.7/alert-firmware/src/protocol.c), [`app.overlay`](validation/hil-3.7/alert-firmware/app.overlay) |
+| Command parser tests on the host | [`tests/test_protocol.c`](validation/hil-3.7/alert-firmware/tests/test_protocol.c), [`tests/test_sender.py`](validation/hil-3.7/alert-firmware/tests/test_sender.py) |
+| Sending `ALERT` and checking the Saleae export | [`tools/send_command.py`](validation/hil-3.7/alert-firmware/tools/send_command.py), [`tools/verify_alert.py`](validation/hil-3.7/alert-firmware/tools/verify_alert.py) |
+| Standby firmware, both builds | [`src/main.c`](validation/hil-3.7/power-firmware/src/main.c), [`system-off.conf`](validation/hil-3.7/power-firmware/system-off.conf) |
+| PPK2 capture and comparison | [`tools/measure.py`](validation/hil-3.7/ppk2/tools/measure.py) |
 
-The Saleae test passed. [Verification report](validation/hil-3.7/saleae-alert/alert-verification.txt) · [Logic 2 capture](validation/hil-3.7/saleae-alert/neopixel-alert.sal) · [Digital CSV](validation/hil-3.7/saleae-alert/digital.csv)
-
-![WS2812B alert frame timing from the Saleae DIN capture](validation/hil-3.7/saleae-alert/alert-waveform.png)
-
-#### 2. Low-power mode — D3 wake from System OFF
-
-**Requirements-based AI prompt**
-
-Reduce the light node's standby current while preserving wake on D3. After waking, show a one-second red indication and return to standby. Compare two builds under the same 5.0 V supply and wiring. [Standby requirements and acceptance criteria](validation/hil-3.7/ppk2/requirements.md)
-
-**Firmware implementation and flash**
-
-Codex built and flashed two variants of the same Zephyr application in turn. The reference waits for a D3 interrupt in System ON. The optimized variant enters System OFF and uses active-low GPIO sensing on D3 to restart the XIAO. [Firmware and build instructions](validation/hil-3.7/power-firmware/README.md)
-
-**PPK2 validation and before-and-after metrics**
-
-PPK2 supplied 5.0 V through VBUS on the same XIAO for both captures. We disconnected XIAO USB, the strip, and Saleae during the current measurements. Both averages use the 3–8 s standby window at a nominal 100 kS/s. [Measurement procedure](validation/hil-3.7/ppk2/tools/README.md)
-
-| Firmware | Mean standby current at 5.0 V |
-| --- | ---: |
-| Before optimization · System ON | **3.079 mA** |
-| After optimization · System OFF | **2.999 mA** |
-
-Mean standby current fell **2.62%**, below the local 10% bench target. Both traces show a current rise after D3 and a return to standby. In a separate check with the strip on its own 5 V supply, pressing D3 in System OFF turned the first eight pixels red for about one second, then the strip turned off.
-
-![PPK2 comparison showing the standby window and D3 response for both firmware variants](validation/hil-3.7/ppk2/current-comparison-5v.png)
+The firmware, tools and evidence were added in commit [63d47bb](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/63d47bbfd9ffe4f97a4f46ace51a0a7c8d8814ce).
