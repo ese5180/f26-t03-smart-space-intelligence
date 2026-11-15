@@ -1,0 +1,15 @@
+Instrument: physical Logic 8, CH0 digital at 25 MS/s
+Stimulus: one ALERT command on /dev/cu.usbmodem1201
+READY commands=1,2,3,4,OFF,ALERT
+ACK ALERT
+Frame count: 6 (expected 6)
+Frame 1: t=0.438955 s, 720 bits, expected red on pixels 0–7, nonzero pixels=8
+Frame 2: t=0.938263 s, interval=499.308 ms, 720 bits, expected all black, nonzero pixels=0
+Frame 3: t=1.438175 s, interval=499.912 ms, 720 bits, expected red on pixels 0–7, nonzero pixels=8
+Frame 4: t=1.938157 s, interval=499.982 ms, 720 bits, expected all black, nonzero pixels=0
+Frame 5: t=2.438233 s, interval=500.076 ms, 720 bits, expected red on pixels 0–7, nonzero pixels=8
+Frame 6: t=2.938126 s, interval=499.893 ms, 720 bits, expected all black, nonzero pixels=0
+Observed idle after last falling edge: 2138.704 ms
+Waveform verification: PASS
+Single ALERT acknowledgment: PASS
+Overall: PASS
