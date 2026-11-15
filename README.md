@@ -905,13 +905,6 @@ Standby current fell by 0.080 mA, or 2.6%, so the build did not meet our 10% tar
 
 **Next.** Measure both builds again with the PPK2 at 3.7 V on BAT+ and BAT− and USB unplugged, as the starter kit wires a XIAO. The kit notes that XIAO owners report 2 to 5 µA asleep when it is powered that way. We will also measure the light node's normal firmware, with its USB console and BLE advertising on, as the starting point.
 
-### Known gaps on November 15
-
-- The low-power build missed its 10% target, and the test has not been repeated on the battery pins.
-- Only the light node was tested. The radar node's UART link to the radar and the gateway's peripherals have no Saleae or PPK2 test yet.
-- The alert runs in a separate test application with USB commands and I2S on D0. The light node's BLE firmware does not have it yet.
-- The raw PPK2 sample files behind the current plot are not in the repository; the Saleae capture and its CSV are.
-
 ### Code
 
 | Part | Files |
