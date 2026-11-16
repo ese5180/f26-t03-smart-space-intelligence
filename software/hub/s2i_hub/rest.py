@@ -1,0 +1,381 @@
+"""Beds and sofas: someone there too long, or too still. Pure logic on the frame's own time.
+
+These are the user's rules of 11/10 (01-Project-Plan/床沙发与长时间不动规则_2026-11-10.md), on what the radar can and
+cannot tell. It measures no breathing, so asleep and fainted look alike. Someone on a bed reads as sitting, so a bed or a
+sofa is known only from an area drawn there. And a track can end on someone lying still, so a track that ends in a bed or
+on a sofa is them still there until they are seen leaving. Being on the floor is Care's, anywhere, and comes first.
+
+- A stay in bed that goes into the night (21:00 to 09:00) is asked about 8.5 hours after it began, and staff are told 10 minutes later if
+  nobody answers. Up at night and not back in bed after routines.night_s: asked, and staff told 10 minutes later. Both
+  are about sleep, so they wait for the person's agreement (routines.night_on), as the night summary does.
+- On a sofa, at any time: after 90 minutes a reminder to get up, and every 30 minutes after that, for the person only.
+- By day, lying or sitting down in a bed or on a sofa with the points seen dropping fast, then not moving for 20 s: asked,
+  and staff told 5 minutes after that. On mm-ADL the drop also fires on 11% of sitting down and 16% of getting into bed,
+  and someone in bed cannot see the Hub's question, so staff hear in minutes, not seconds (user, 11/10).
+- By day, in a bed or on a sofa without moving for 30 minutes: asked, and staff told 5 minutes after that. A nap is asked
+  about too; the user took that.
+
+Moving is MOVE_POINTS fast points on the track in a frame, or the track going STILL_M from where it was. Lying still on the
+floor for 90 s on 11/4 had no fast point in 1063 frames, and in 420 more that evening; sitting at a desk on 11/10 had two
+or more in 4.4% of frames, and walking in 32%. An answer is getting up and out of the area, moving, a wave, or "They are
+OK" on the Hub. Sitting up in bed is not one: in bed that reads the same as lying.
+
+What is usual for whoever lives here is learned (RestProfile): how long their nights in bed, their still spells by day and
+their sittings on the sofa last. Once there are learn_after of a kind, its wait is the 90th percentile of them and a
+margin, kept between the shortest and longest the settings allow (user, 11/10)."""
+import json
+import math
+from pathlib import Path
+
+from .services import in_hours, minutes as clock_minutes
+
+PLACES = ("bed", "sofa")
+STILL_M = .45            # a resting track wanders about this much (care.py)
+MOVE_POINTS = 2          # fast points on the track in one frame that say someone moved
+LEFT_GRACE_MS = 120_000  # a track sliding off the edge of a bed is not someone getting up: back within this, the stay goes on
+SUDDEN_WITHIN_MS = 5000  # the drop seen this soon before arriving, or any time after, until they move
+NIGHT_LEARNED_MS = 3 * 3_600_000   # a night in bed this long is a night's sleep, worth learning from
+SPELL_LEARNED_MS = 10 * 60_000     # a still spell, or a sitting on the sofa, this long is worth learning from
+KEEP = 30                # samples kept of each kind
+PERCENTILE = .9
+MARGIN_S = {"sleep": 1800, "still": 600, "sofa": 900}
+OK, REMIND, CHECK, ALERT = "ok", "remind", "check", "alert"
+RANK = {OK: 0, REMIND: 1, CHECK: 2, ALERT: 3}
+TELL = {"sleep": "sleep_tell_s", "still": "still_tell_s", "sudden": "sudden_tell_s", "night": "night_tell_s"}
+
+
+def percentile(values, share):
+    ordered = sorted(values)
+    at = (len(ordered) - 1) * share
+    low = math.floor(at)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (at - low)
+
+
+class RestProfile:
+    """What is usual for whoever lives here, in seconds. Kept across restarts when given a file; a replay or practice
+    learns into one of its own that goes with it."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.samples = {"sleep": [], "still": [], "sofa": []}
+        if self.path and self.path.is_file():
+            try:
+                stored = json.loads(self.path.read_text(encoding="utf-8"))
+                for what in self.samples:
+                    self.samples[what] = [int(v) for v in stored.get(what, []) if isinstance(v, (int, float)) and v > 0][-KEEP:]
+            except (ValueError, AttributeError):
+                pass  # a damaged file must not stop the Hub; learning starts again
+
+    def add(self, what, ms):
+        self.samples[what] = [*self.samples[what], round(ms / 1000)][-KEEP:]
+        if self.path:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self.samples), encoding="utf-8")
+
+
+class Stay:
+    def __init__(self, zone, t_ms, night):
+        self.zone = zone           # the zone note's detail: zone id, name and kind
+        self.tracks = {}           # track id seen in there: where it has stayed, or None until it is seen
+        self.since_ms = t_ms
+        self.night = night         # there at night
+        self.still_ms = t_ms       # when they last moved, or answered
+        self.left_ms = None        # the last track seen leaving; the stay ends LEFT_GRACE_MS later unless one comes back
+        self.sudden_ms = None      # when the points were seen dropping fast, until they move
+        self.drop_used = None      # a drop already taken, which says nothing more
+        self.rule = None           # what is being asked or reminded about: sleep, still, sudden or sofa
+        self.stage = OK
+        self.asked_ms = None
+        self.slept_asked = False   # this night's length has been asked about and answered
+        self.reminded_ms = None
+
+    @property
+    def track(self):
+        return next(iter(self.tracks), None)
+
+
+class RestWatch:
+    def __init__(self, settings, profile=None, shorten=1):
+        self.settings = settings
+        self.profile = profile or RestProfile()
+        self.practice_shorten = shorten
+        self.stays = {}            # zone id: Stay
+        self.up = None             # up at night: {"since_ms", "stage", "asked_ms"}
+
+    @property
+    def shorten(self):
+        """Practice is watched by people waiting for it. The demo timer leaves these alone, as it does Care's waits."""
+        return self.practice_shorten
+
+    @property
+    def on(self):
+        return self.settings["rest"]["enabled"] and self.settings["care"]["enabled"]
+
+    def _ms(self, key):
+        return self.settings["rest"][key] * 1000 / self.shorten
+
+    def _night(self, minute):
+        rest = self.settings["rest"]
+        return in_hours(minute, clock_minutes(rest["night_from"]), clock_minutes(rest["night_to"]))
+
+    def _day_began_ms(self, t_ms, minute):
+        """When this day began, at night_to, to the minute."""
+        since = (minute - clock_minutes(self.settings["rest"]["night_to"])) % 1440
+        return t_ms - since * 60_000 - t_ms % 60_000
+
+    def _sleep_agreed(self):
+        return self.practice_shorten > 1 or self.settings["routines"]["night_on"]
+
+    def limit_s(self, what):
+        """The wait now used for sleep, still or sofa, in seconds, and whether it was learned."""
+        rest = self.settings["rest"]
+        low, value, high = rest[f"{what}_low_s"], rest[f"{what}_s"], rest[f"{what}_high_s"]
+        samples = self.profile.samples[what]
+        learned = rest["learn"] and len(samples) >= rest["learn_after"]
+        if learned:
+            value = round(percentile(samples, PERCENTILE)) + MARGIN_S[what]
+        return min(max(value, low), high), learned
+
+    def _wait_ms(self, what):
+        return self.limit_s(what)[0] * 1000 / self.shorten
+
+    def _learn(self, what, ms):
+        """Practice is nobody's habits."""
+        if not self.settings["rest"]["learn"] or self.shorten > 1:
+            return []
+        was, _ = self.limit_s(what)
+        self.profile.add(what, ms)
+        now, learned = self.limit_s(what)
+        if now == was:
+            return []
+        return [("rest.learned", {"what": what, "value_s": now, "was_s": was, "samples": len(self.profile.samples[what]), "learned": learned})]
+
+    @staticmethod
+    def _detail(stay, t_ms):
+        if stay.rule in ("sleep", "sofa"):
+            from_ms = stay.since_ms
+        elif stay.rule == "sudden" and stay.sudden_ms is not None:
+            from_ms = max(stay.sudden_ms, stay.still_ms)
+        else:
+            from_ms = stay.still_ms
+        return {"rule": stay.rule, "place": stay.zone["kind"], "zone": stay.zone["zone"], "name": stay.zone.get("name"),
+                "track": stay.track, "still_s": max(0, round((t_ms - from_ms) / 1000))}
+
+    # Frames
+
+    def frame(self, targets, motions, notes, t_ms, minute, dropped_at=lambda track: None):
+        """targets are this frame's people, motions the node's summaries by track id, notes this frame's zone notes, and
+        dropped_at(track id) when that track's points last fell fast."""
+        if not self.on:
+            return []
+        out = []
+        for kind, detail in notes:
+            if detail.get("kind") not in PLACES:
+                continue
+            if kind == "zone.entered":
+                self._entered(detail, t_ms, minute)
+            elif kind == "zone.left":
+                self._left(detail, t_ms)
+        by_id = {target["id"]: target for target in targets}
+        night = self._night(minute)
+        for stay in list(self.stays.values()):
+            if stay.left_ms is not None:
+                if t_ms - stay.left_ms >= LEFT_GRACE_MS:
+                    out += self._end(stay, minute)
+                continue
+            stay.night = stay.night or night   # in bed at 20:30 and still there at night is a night, from 20:30
+            moved = False
+            for track in list(stay.tracks):
+                target = by_id.get(track)
+                if target is None:
+                    continue
+                drop = dropped_at(track)
+                if (not night and drop is not None and drop != stay.drop_used and drop >= stay.since_ms - SUDDEN_WITHIN_MS
+                        and (stay.sudden_ms is None or drop > stay.sudden_ms)):
+                    stay.sudden_ms = drop
+                moved = self._moved(stay, track, target, motions.get(track)) or moved
+            if moved:
+                out += self._moving(stay, t_ms, minute)
+            out += self._escalate(stay, t_ms, minute)
+        return out
+
+    def _entered(self, detail, t_ms, minute):
+        stay = self.stays.get(detail["zone"])
+        if stay is None:
+            stay = self.stays[detail["zone"]] = Stay(detail, t_ms, self._night(minute))
+        stay.tracks[detail.get("track")] = None
+        stay.left_ms = None   # them again, on a new track, or back from the edge
+
+    def _left(self, detail, t_ms):
+        """A track lost in there is someone still there, unseen. The last one seen walking out is someone getting up."""
+        stay = self.stays.get(detail["zone"])
+        if stay is None or detail.get("track") not in stay.tracks:
+            return
+        del stay.tracks[detail["track"]]
+        if not detail.get("lost") and not stay.tracks:
+            stay.left_ms = t_ms
+
+    @staticmethod
+    def _moved(stay, track, target, motion):
+        x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
+        anchor = stay.tracks[track]
+        if anchor is None or math.hypot(x - anchor[0], y - anchor[1]) > STILL_M:
+            stay.tracks[track] = (x, y)
+            return anchor is not None
+        return bool(motion) and motion.get("toward", 0) + motion.get("away", 0) >= MOVE_POINTS
+
+    def _moving(self, stay, t_ms, minute):
+        notes = []
+        if stay.stage in (OK, CHECK) and not self._night(minute) and t_ms - stay.still_ms >= SPELL_LEARNED_MS:
+            notes += self._learn("still", t_ms - stay.still_ms)
+        if stay.stage in (CHECK, ALERT) and stay.rule != "sofa":
+            notes = self._clear(stay, "moving") + notes
+        stay.still_ms = t_ms
+        if stay.sudden_ms is not None:
+            stay.drop_used, stay.sudden_ms = stay.sudden_ms, None
+        return notes
+
+    def _clear(self, stay, reason):
+        notes = [("care.cleared", {**self._detail(stay, stay.asked_ms or stay.reminded_ms or stay.since_ms), "reason": reason})] if stay.stage != OK else []
+        if stay.rule == "sleep":
+            stay.slept_asked = True
+        stay.rule, stay.stage, stay.asked_ms = None, OK, None
+        return notes
+
+    def _escalate(self, stay, t_ms, minute):
+        notes = []
+        if stay.stage in (CHECK, ALERT):
+            if stay.stage == CHECK and t_ms - stay.asked_ms >= self._ms(TELL[stay.rule]):
+                stay.stage = ALERT
+                notes.append(("care.alert", self._detail(stay, t_ms)))
+            return notes
+        night = self._night(minute)
+        place = stay.zone["kind"]
+        rule = None
+        if stay.sudden_ms is not None and not night and t_ms - max(stay.sudden_ms, stay.still_ms) >= self._ms("sudden_check_s"):
+            rule = "sudden"
+        elif place == "bed" and stay.night and not stay.slept_asked and self._sleep_agreed() and t_ms - stay.since_ms >= self._wait_ms("sleep"):
+            rule = "sleep"
+        elif not night and t_ms - max(stay.still_ms, self._day_began_ms(t_ms, minute)) >= self._wait_ms("still"):
+            rule = "still"
+        if rule:
+            stay.rule, stay.stage, stay.asked_ms = rule, CHECK, t_ms
+            notes.append(("care.check", self._detail(stay, t_ms)))
+            return notes
+        if place == "sofa" and t_ms - stay.since_ms >= self._wait_ms("sofa") and (
+                stay.reminded_ms is None or t_ms - stay.reminded_ms >= self._ms("sofa_again_s")):
+            stay.rule, stay.stage, stay.reminded_ms = "sofa", REMIND, t_ms
+            notes.append(("care.remind", self._detail(stay, t_ms)))
+        return notes
+
+    def _end(self, stay, minute):
+        """Seen leaving and not back: they got up. What it was like is worth learning, if it was ordinary."""
+        del self.stays[stay.zone["zone"]]
+        left_ms = stay.left_ms
+        notes = []
+        if stay.stage in (OK, CHECK) and not self._night(minute) and left_ms - stay.still_ms >= SPELL_LEARNED_MS:
+            notes += self._learn("still", left_ms - stay.still_ms)
+        if stay.zone["kind"] == "bed" and stay.night and self._sleep_agreed() and left_ms - stay.since_ms >= NIGHT_LEARNED_MS:
+            notes += self._learn("sleep", left_ms - stay.since_ms)
+        if stay.zone["kind"] == "sofa" and left_ms - stay.since_ms >= SPELL_LEARNED_MS:
+            notes += self._learn("sofa", left_ms - stay.since_ms)
+        return self._clear(stay, "got_up") + notes
+
+    # Up at night, from Routines' record of it
+
+    def tick(self, t_ms, minute, up_ms):
+        """up_ms is when someone settled in bed got up at night, while they are not back, or None."""
+        if not self.on or not self._sleep_agreed() or up_ms is None:
+            return self._up_ended("back_in_bed" if self._night(minute) else "morning")
+        if self.up is None or self.up["since_ms"] != up_ms:
+            self.up = {"since_ms": up_ms, "stage": OK, "asked_ms": None}
+        notes = []
+        if self.up["stage"] == OK and t_ms - up_ms >= self.settings["routines"]["night_s"] * 1000 / self.shorten:
+            self.up.update(stage=CHECK, asked_ms=t_ms)
+            notes.append(("care.check", self._up_detail(t_ms)))
+        elif self.up["stage"] == CHECK and t_ms - self.up["asked_ms"] >= self._ms("night_tell_s"):
+            self.up["stage"] = ALERT
+            notes.append(("care.alert", self._up_detail(t_ms)))
+        return notes
+
+    def _up_detail(self, t_ms):
+        return {"rule": "night", "place": "bed", "zone": None, "name": None, "track": None, "still_s": round((t_ms - self.up["since_ms"]) / 1000)}
+
+    def _up_ended(self, reason):
+        up, self.up = self.up, None
+        if up is None or up["stage"] not in (CHECK, ALERT):
+            return []
+        return [("care.cleared", {"rule": "night", "place": "bed", "zone": None, "name": None, "track": None, "still_s": None, "reason": reason})]
+
+    # Answers
+
+    def waved(self, track, t_ms):
+        """A wave from whoever is in the bed or on the sofa answers for them. Once staff have been told, it is passed on
+        and the concern stays until someone has looked. A wave from anyone answers the question about being up at night."""
+        notes = []
+        for stay in self.stays.values():
+            if track not in stay.tracks or stay.stage == OK:
+                continue
+            if stay.stage == ALERT:
+                notes.append(("care.waved", self._detail(stay, t_ms)))
+                continue
+            notes += self._answered(stay, "waved", t_ms)
+        if self.up and self.up["stage"] == CHECK:
+            notes.append(("care.cleared", {**self._up_detail(t_ms), "reason": "waved"}))
+            self.up["stage"] = "answered"
+        return notes
+
+    def acknowledge(self, t_ms, reason="acknowledged"):
+        """Someone has looked, or said they are fine. Each wait starts again from now."""
+        notes = []
+        for stay in self.stays.values():
+            if stay.stage != OK:
+                notes += self._answered(stay, reason, t_ms)
+        if self.up and self.up["stage"] in (CHECK, ALERT):
+            notes.append(("care.cleared", {**self._up_detail(t_ms), "reason": reason}))
+            self.up["stage"] = "answered"
+        return notes
+
+    def _answered(self, stay, reason, t_ms):
+        notes = []
+        if stay.rule == "still" and stay.stage == CHECK and reason in ("acknowledged", "waved"):
+            notes += self._learn("still", t_ms - stay.still_ms)   # they were fine, so this much stillness is theirs
+        notes = self._clear(stay, reason) + notes
+        stay.still_ms = max(stay.still_ms, t_ms)
+        if stay.reminded_ms is not None:
+            stay.reminded_ms = t_ms
+        if stay.sudden_ms is not None:
+            stay.drop_used, stay.sudden_ms = stay.sudden_ms, None
+        return notes
+
+    def no_data(self):
+        """Frames stopped: who is where is no longer known, so every concern ends without a verdict."""
+        notes = [("care.unknown", self._detail(stay, stay.asked_ms or stay.reminded_ms or stay.since_ms)) for stay in self.stays.values() if stay.stage != OK]
+        if self.up and self.up["stage"] in (CHECK, ALERT):
+            notes.append(("care.unknown", self._up_detail(self.up["asked_ms"])))
+        self.stays.clear()
+        self.up = None
+        return notes
+
+    # What the page shows
+
+    def snapshot(self, t_ms):
+        """The concern that most needs seeing, or None."""
+        worst = None
+        for stay in self.stays.values():
+            if stay.stage != OK and (worst is None or RANK[stay.stage] > RANK[worst["stage"]]):
+                worst = {**self._detail(stay, t_ms), "stage": stay.stage}
+        if self.up and self.up["stage"] in (CHECK, ALERT) and (worst is None or RANK[self.up["stage"]] > RANK[worst["stage"]]):
+            worst = {**self._up_detail(t_ms), "stage": self.up["stage"]}
+        return worst
+
+    def status(self):
+        """The waits in use and how many of each have been learned from, for Settings."""
+        rest = self.settings["rest"]
+        waits = {}
+        for what in ("sleep", "still", "sofa"):
+            value, learned = self.limit_s(what)
+            waits[what] = {"value_s": value, "learned": learned, "samples": len(self.profile.samples[what]), "needed": rest["learn_after"]}
+        return {"waits": waits, "in": [{"place": stay.zone["kind"], "name": stay.zone.get("name"), "since_ms": stay.since_ms,
+                                        "seen": stay.track is not None} for stay in self.stays.values() if stay.left_ms is None]}

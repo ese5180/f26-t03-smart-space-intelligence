@@ -1,4 +1,5 @@
 """The heights below are the ones read from the 10/31 labelled recording, with the radar 1.46 m up."""
+from collections import deque
 import sys
 from pathlib import Path
 import unittest
@@ -61,7 +62,7 @@ class CloseByTests(unittest.TestCase):
         postures = self.standing()
         hold(postures, 1.05, seconds=3, start_ms=8000, top=1.24, fast=2)
         self.assertEqual(postures.of(1), SIT)
-        hold(postures, .3, seconds=4, start_ms=11000, top=.4, fast=2)
+        hold(postures, .3, seconds=5, start_ms=11000, top=.4, fast=2)   # on the floor by every reading from 2.5 s, held 2 s
         self.assertEqual(postures.of(1), FLOOR)
 
     def test_sitting_down_right_after_walking_up_shows_as_soon(self):
@@ -746,9 +747,9 @@ class GoingDown(unittest.TestCase):
         self.run_through(postures, [1.1] * 20 + [.3] * 20)
         self.assertTrue(postures.dropped(1))
 
-    def quiet(self, postures, height_m, start_ms, frames, y=2.1):
+    def quiet(self, postures, height_m, start_ms, frames, y=2.1, x=0):
         for i in range(frames):
-            postures.frame([target(height_m, 0, y)], RADAR_M, start_ms + i * FRAME_MS,
+            postures.frame([target(height_m, x, y)], RADAR_M, start_ms + i * FRAME_MS,
                            {"track": 1, "near": 0, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0})
 
     def test_an_upright_track_with_no_points_on_it_does_not_go_to_the_floor(self):
@@ -782,6 +783,45 @@ class GoingDown(unittest.TestCase):
                            "mean_m_s": 0, "height_m": .9 - RADAR_M, "top_m": .7 - RADAR_M})
         self.assertFalse(postures.dropped(1))
         self.assertEqual(postures.of(1), FLOOR)
+
+    def test_walking_out_low_far_off_is_not_the_floor(self):
+        """11/10: walking out 3.8 to 3.9 m away the track read 0.48 m and the highest points 0.51 to 0.78 m. It read on
+        the floor for the last second or so of points, then stayed there with nobody in it, and staff were told."""
+        postures = Postures()
+        place = dict(x=-1.2, y=3.85)
+        hold(postures, 1.0, seconds=8, top=.7, **place)
+        self.assertIn(postures.of(1), (SIT, STAND))
+        hold(postures, .45, seconds=1.8, start_ms=8000, top=.7, **place)   # the last of the walk, low
+        self.quiet(postures, .45, 9800, 300, **place)                      # gone, and the track left behind
+        self.assertFalse(postures.dropped(1))
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_going_down_slowly_is_the_floor_once_it_has_read_so_two_seconds(self):
+        postures = Postures()
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        hold(postures, .3, seconds=3.5, start_ms=8000, y=1.7, top=.7)   # the highest points read under 0.8 m from 2.6 s
+        self.assertEqual(postures.of(1), STAND)
+        hold(postures, .3, seconds=2, start_ms=11_500, y=1.7, top=.7)
+        self.assertEqual(postures.of(1), FLOOR)
+
+    @staticmethod
+    def first_floor_after_a_drop(postures):
+        hold(postures, 1.3, seconds=8, y=2.1, top=1.6)
+        frames = [(level, level + .1) for level in [1.1] * 10 + [.3] * 10] + [(.3, .4)] * 40
+        for i, (level, top) in enumerate(frames):
+            postures.frame([target(.3, 0, 2.1)], RADAR_M, 8000 + i * FRAME_MS, {"track": 1, "near": 5, "toward": 0, "away": 0,
+                           "mean_m_s": 0, "height_m": level - RADAR_M, "top_m": top - RADAR_M})
+            if postures.of(1) == FLOOR:
+                return 8000 + i * FRAME_MS
+
+    def test_with_a_drop_seen_it_does_not_wait(self):
+        postures = Postures()
+        at = self.first_floor_after_a_drop(postures)
+        self.assertTrue(postures.dropped(1))
+        unheld = Postures()
+        unheld._on_the_floor = unheld._floor_reading   # the floor rule alone
+        self.assertEqual(at, self.first_floor_after_a_drop(unheld))
+        self.assertIsNotNone(at)
 
     def test_with_a_drop_seen_it_goes_to_the_floor_all_the_same(self):
         """Lying still on the 6.5 cm profile there are next to no points, but going down there were."""
@@ -998,6 +1038,103 @@ class PostureTests(unittest.TestCase):
         for i in range(30):
             postures.frame([target(1.03, track=1), target(1.3, 1, 2, track=2)], RADAR_M, i * FRAME_MS)
         self.assertEqual((postures.of(1), postures.of(2)), (SIT, STAND))
+
+class AfterAWalkSitting(unittest.TestCase):
+    """11/9: sitting down on a wheeled chair rolled it to and fro, which kept the walk fresh and the person standing 4.7 s."""
+
+    def entry(self, over, top=1.0, arm_ms=None):
+        from s2i_hub.postures import Track as Entry
+        entry = Entry.__new__(Entry)
+        entry.posture, entry.arm_ms = STAND, arm_ms
+        entry.overs = deque((i * 100, over) for i in range(10))
+        entry.tops = deque((i * 100, top) for i in range(10))
+        return entry
+
+    def test_the_body_well_under_the_line_is_sitting(self):
+        self.assertTrue(Postures()._sat_after_walk(self.entry(-.35), 950))
+
+    def test_not_while_only_a_little_under_it(self):
+        self.assertFalse(Postures()._sat_after_walk(self.entry(-.2), 950))
+
+    def test_nor_with_the_highest_points_up_at_a_standing_head(self):
+        self.assertFalse(Postures()._sat_after_walk(self.entry(-.35, top=1.4), 950))
+
+    def test_nor_with_an_arm_up(self):
+        self.assertFalse(Postures()._sat_after_walk(self.entry(-.35, arm_ms=900), 950))
+
+
+class RoseCloseBy(unittest.TestCase):
+    """11/9: standing up 0.9 m from the radar, the head was over what it sees and they read sitting 8 s; the mean height of
+    the points rose 0.37 m a second after they were up."""
+
+    def rose(self, now_m, top_m=1.4):
+        from s2i_hub.postures import Track as Entry
+        entry = Entry.__new__(Entry)
+        entry.rises = deque([(t, -.6) for t in range(0, 10_000, 100)] + [(t, now_m) for t in range(10_500, 12_000, 100)])
+        entry.tops = deque((t, top_m) for t in range(10_500, 12_000, 100))
+        return Postures()._rose(entry, 12_000)
+
+    def test_up_by_ROSE_M_is_standing_up(self):
+        self.assertTrue(self.rose(-.6 + .4))
+
+    def test_less_is_not(self):
+        self.assertFalse(self.rose(-.6 + .3))
+
+    def test_nor_sitting_up_from_leaning_back(self):
+        """11/6: the mean rose 0.35 m, the highest points 1.08 to 1.19 m off the floor."""
+        self.assertFalse(self.rose(-.6 + .4, top_m=1.15))
+
+
+class RollingTheChair(unittest.TestCase):
+    """11/9: rolling a wheeled chair 0.85 m in 3 s, 0.7 m from the radar, was read as a walk and standing for 2.5 s."""
+
+    def test_a_sitter_rolling_close_by_is_not_walking(self):
+        postures = Postures()
+        hold(postures, .85, seconds=8, y=.7, top=1.1, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+        for i in range(30):   # 0.9 m back in 3 s
+            motion = {"track": 1, "near": 5, "toward": 0, "away": 2, "mean_m_s": .3, "height_m": 0, "top_m": 1.1 - RADAR_M}
+            postures.frame([target(.85, 0, .7 + i * .03)], RADAR_M, 8000 + i * FRAME_MS, motion)
+        hold(postures, .85, seconds=1, start_ms=11_000, y=1.6, top=1.1, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+
+
+class LineSatAfterAWalk(unittest.TestCase):
+    """11/9: walking in, someone stood 1.07 m off with their highest points 1 mm under the close-by line and read sitting
+    28 s, the body 0.11 to 0.22 m over its line. Sat down by the line alone just after a walk, the body stands them up."""
+
+    def by_body(self, over, marked=True):
+        from s2i_hub.postures import Track as Entry
+
+        class Fixed(Postures):
+            def _body_over(self, entry, away):
+                return over
+
+        entry = Entry.__new__(Entry)
+        entry.posture, entry.walked_ms, entry.last = SIT, None, (20_000, .56, .95)
+        entry.swapped_ms = 14_000
+        entry.line_sat_ms = 14_000 if marked else None
+        return Fixed()._by_body(entry, 1.07)
+
+    def test_the_body_over_its_line_stands_them_up(self):
+        self.assertEqual(self.by_body(.12), STAND)
+
+    def test_not_while_it_is_not_over_it(self):
+        self.assertEqual(self.by_body(.02), SIT)
+
+
+class HandedOnInTheSameMillisecond(unittest.TestCase):
+    """11/9: two frames arrived in the same millisecond as a seated person's track was handed on, and the new track began
+    with nothing known."""
+
+    def test_the_new_track_carries_on_from_the_old(self):
+        postures = Postures()
+        hold(postures, .85, seconds=8, y=.9, top=1.1, fast=1)
+        self.assertEqual(postures.of(1), SIT)
+        postures.frame([target(.85, 0, .9, track=2)], RADAR_M, 7900, {"track": 2, "near": 5, "toward": 0, "away": 0,
+                                                                     "mean_m_s": 0, "height_m": 0, "top_m": 1.1 - RADAR_M})
+        self.assertEqual(postures.of(2), SIT)
+
 
 
 if __name__ == "__main__":

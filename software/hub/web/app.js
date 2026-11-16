@@ -41,8 +41,27 @@ const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', mo
 function nightWords(night) {
   const trips = {0: 'not up', 1: 'up once', 2: 'up twice'}[night.up] ?? `up ${night.up} times`;
   const visits = {0: 'no bathroom visits', 1: 'one bathroom visit'}[night.bathroom] ?? `${night.bathroom} bathroom visits`;
-  return `${trips}, ${visits}${night.longest_min ? `, longest ${night.longest_min} min` : ''}`;
+  const bed = night.bed_at ? `in bed from ${night.bed_at}${night.up_at ? ` to ${night.up_at}` : ', still there'}${night.in_bed_min ? ` (${span(night.in_bed_min * 60)})` : ''}, ` : '';
+  return `${bed}${trips}, ${visits}${night.longest_min ? `, longest ${night.longest_min} min` : ''}`;
 }
+
+// A length of time as people say it: seconds, minutes, or hours and minutes.
+function span(seconds) {
+  const minutes = Math.round(seconds / 60);
+  if (seconds < 90) return `${seconds} s`;
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+}
+
+const REST_PLACE = {bed: 'in bed', sofa: 'on the sofa', seat: 'in a chair'};
+// What a bed or sofa concern (rest.py) is about, said of whoever it is.
+const REST_WORDS = {
+  sleep: (d) => `Someone has been ${REST_PLACE[d.place]} for ${span(d.still_s)}`,
+  still: (d) => `Someone has not moved ${REST_PLACE[d.place]} for ${span(d.still_s)}`,
+  sudden: (d) => `Someone went down suddenly ${REST_PLACE[d.place]} and has not moved for ${span(d.still_s)}`,
+  night: (d) => `Someone got up in the night ${span(d.still_s)} ago and is not back in bed`,
+};
+const LEARNED_WHAT = {sleep: 'a night in bed is asked about after', still: 'keeping still in bed or on the sofa is asked about after', sofa: 'the sofa reminder comes after'};
 const TOAST_MS = 3500;
 const PARTLY_SEEN = .95;
 const PASSING_WAVES = .8;
@@ -52,8 +71,8 @@ const PASSING_WAVES = .8;
 const REACH_M = {fine: 5.3, 'fine-tall': 5.3, 'near-tall': 4};
 const SOURCE_NAMES = {live_radar: 'Live', replay: 'Recording', synthetic: 'Practice'};
 const ZONE_WORDS = {occupied: 'Someone here', empty: 'Empty', unknown: 'Not sure'};
-const ZONE_ICONS = {bed: 'bed', seat: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
-const PLACES = {bed: 'by the bed', seat: 'in a chair', bathroom: 'by the bathroom', door: 'at the door', path: 'in the walkway', curtain: 'by the window'};
+const ZONE_ICONS = {bed: 'bed', seat: 'bed', sofa: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
+const PLACES = {bed: 'by the bed', seat: 'in a chair', sofa: 'on the sofa', bathroom: 'by the bathroom', door: 'at the door', path: 'in the walkway', curtain: 'by the window'};
 const HISTORY_EVENTS = new Set(['gateway.version', 'gateway.confirmed', 'gateway.updated', 'gateway.went_back', 'gateway.restart_done']);
 const QUIET_EVENTS = new Set(['radar.link', 'light.link', 'alert.cleared', 'zone.state', 'zone.left', 'service.curtain']);
 const TONE_ICONS = {good: 'check', warn: 'alert', bad: 'alert', wait: 'wait'};
@@ -114,9 +133,11 @@ const TIMELINE_TEXT = {
   'zone.left': (d) => `Someone left ${d.name}`,
   'zone.state': (d) => `${d.name}: ${ZONE_WORDS[d.state]}`,
   'gesture.wave': (d) => `Wave seen${d.name ? ` in ${d.name}` : ''}`,
-  'care.check': () => 'Someone has not moved for a while. Asking if they are OK',
-  'care.alert': () => 'Someone may need help. Staff told',
-  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off'}[d.reason] ?? 'No longer a concern'),
+  'care.check': (d) => (REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Asking if they are OK` : 'Someone has not moved for a while. Asking if they are OK'),
+  'care.alert': (d) => (REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Staff told` : 'Someone may need help. Staff told'),
+  'care.remind': (d) => `On the sofa for ${span(d.still_s)}. Reminded to move about`,
+  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over'}[d.reason] ?? 'No longer a concern'),
+  'rest.learned': (d) => `Learned from ${d.samples}: ${LEARNED_WHAT[d.what]} ${span(d.value_s)} (was ${span(d.was_s)})`,
   'posture.changed': (d) => ({stand: 'Someone stood up', sit: 'Someone sat down', floor: 'Someone is on the floor', lie: 'Someone lay down'}[d.posture]),
   'care.waved': () => 'They may be waving for attention. The concern stays until someone has looked',
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
@@ -336,6 +357,7 @@ function sentence(g) {
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
   if (myDrill()) return drillWords(myDrill());
   if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
+  if (g?.care?.stage === 'remind') return {line: 'Time to move about', note: 'See the card below.', tone: 'wait'};
   if (g?.care) return {line: g.care.stage === 'alert' ? 'Someone may need help' : 'Is everyone OK?', note: 'See the card below.', tone: g.care.stage === 'alert' ? 'bad' : 'warn'};
   if (!g) {
     if (selected === REPLAY_TAB && hub?.replay.running) return {line: 'Starting the recording', tone: 'wait'};
@@ -694,6 +716,12 @@ function renderSoon(g) {
 }
 
 function careWords(care) {
+  if (care.rule === 'sofa') return {title: 'Time to move about', note: `On the sofa for ${span(care.still_s)}. Get up and walk around for a few minutes.`};
+  if (REST_WORDS[care.rule]) {
+    const what = REST_WORDS[care.rule](care);
+    return care.stage === 'alert' ? {title: 'Someone may need help', note: `${what}. Staff have been told. Please go and look.`}
+      : {title: 'Is everyone OK?', note: `${what}. If you are fine, ${care.rule === 'night' ? 'go back to bed or wave' : 'move about or wave'}.`};
+  }
   const minutes = care.still_s >= 90 ? `${Math.round(care.still_s / 60)} min` : `${care.still_s} s`;
   const where = care.floor ? 'Someone looks to be on the floor and has not moved' : care.lost ? 'The radar lost sight of someone who stopped moving' : care.abrupt ? 'Someone stopped suddenly and has not moved' : 'Someone has not moved';
   return care.stage === 'alert' ? {title: 'Someone may need help', note: `${where} for ${minutes}. Staff have been told. Please go and look.`}

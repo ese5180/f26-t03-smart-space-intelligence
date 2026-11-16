@@ -112,6 +112,13 @@ RADAR_CLEAR_M = .3       # and points this close to the radar across the floor a
                          # desk 0.7 m off was drawn a hand up half the time by points 0.1 m in front of it, at its height
 HEAD_CLEAR_M = .10       # and a hand is this far over the head at least
 SEATED_HEAD = .77        # sitting, the head is this share of someone's height off the floor: 1.42 m for 1.85 m
+SEATED_FAR_M = .6        # sitting, points over the head further than this across the floor from the middle of the body are
+                         # not their hand: held up or waving sitting they were 0.11 to 0.40 m from it on 11/5. On 11/9 a
+                         # computer to the side of someone at the desk, about 2 m up, drew a hand in 10.3% of their seated
+                         # frames, and 1.9% with this; 3.8% once they sat within 0.75 m of the radar. 0.45 m left 0.2%
+                         # there, but hands held up sitting 2.4 m off were drawn 26% of the time, not 78% (11/6), and
+                         # their waves 0%. Leaving out every place that kept giving still points also left out a sitter's
+                         # own still body, and drew more hands elsewhere (9.4% to 15.5% on 11/5)
 SEATED_SIDE_M = .22      # and the points over it, once this much over the line, this far to the side of the body: high
 SEATED_HIGH_M = .06      # up right over it is the head of someone who stood up (_raised)
 MOVING_MM_S = 100        # the node's raised_moving: slower than this up there is the head or a reflection more often
@@ -139,6 +146,8 @@ class Hands:
         self.where = {}      # track id: (x, y) of the track in the last frame
         self.gone = []       # (t_ms, x, y, raised, up, moved, hits) of tracks that went, for one turning up there to take on
         self.over = {}       # track id: deque of (t_ms, points over the head this frame, or None) over OVER_MS
+        self.close_in = set()   # tracks whose hand, drawn sitting by points over the head, is less than SEATED_SIDE_M
+                                # across the floor from them: as often their head as they stand up (Postures leaves it out)
 
     def frame(self, targets, points, now_ms, radar=(0, 0), head=lambda track: None, seated=lambda track: False):
         """Raised hands, as {"track", "x_mm", "y_mm", "z_mm", "nearer_mm"} in the coordinates the tracks, the points and
@@ -193,6 +202,7 @@ class Hands:
         self.moved = {track: t_ms for track, t_ms in self.moved.items() if track in tracks}
         self.hits = {track: frames for track, frames in self.hits.items() if track in tracks}
         self.over = {track: frames for track, frames in self.over.items() if track in tracks}
+        self.close_in &= set(self.up)
         return hands
 
     def _over_head(self, target, points, radar, head_mm, now_ms, seated=False):
@@ -213,7 +223,12 @@ class Hands:
             self.up.pop(track, None)
             return False
         weight = sum(spot[3] for spot in spots)
-        self.up[track] = (now_ms, *(sum(spot[i] * spot[3] for spot in spots) / weight for i in (0, 1, 2)), fmean(spot[4] for spot in spots))
+        self.up[track] = seen = (now_ms, *(sum(spot[i] * spot[3] for spot in spots) / weight for i in (0, 1, 2)), fmean(spot[4] for spot in spots))
+        x, y = spot_of(target)
+        if seated and math.hypot(seen[1] - x, seen[2] - y) < SEATED_SIDE_M * 1000:
+            self.close_in.add(track)
+        else:
+            self.close_in.discard(track)
         return True
 
     def _take_over(self, target, now_ms):
@@ -257,6 +272,11 @@ class Hands:
         if not up:
             return None
         body = [point for point in near if point[2] < level]
+        if side_mm is not None and body:   # sitting: a point far out to the side of the body is something else
+            middle = (median(point[0] for point in body), median(point[1] for point in body))
+            up = [point for point in up if math.hypot(point[0] - middle[0], point[1] - middle[1]) <= SEATED_FAR_M * 1000]
+            if not up:
+                return None
         if side_mm is not None and body and fmean(point[2] for point in up) >= level + SEATED_HIGH_M * 1000:
             middle = (median(point[0] for point in body), median(point[1] for point in body))
             if math.hypot(fmean(point[0] for point in up) - middle[0], fmean(point[1] for point in up) - middle[1]) < side_mm:

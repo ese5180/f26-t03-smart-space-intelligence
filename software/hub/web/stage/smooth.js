@@ -9,9 +9,11 @@ export const DISPLAY = {
   walkOn: 0.30,       // m/s: start following the walking direction above this speed ...
   walkOff: 0.15,      // ... and stop below this one (hysteresis), so standing still never turns the figure
   turnRate: 4.0,      // rad/s, fastest turn of the drawn body
+  turns: false,       // the figure turns and walks with its track. Off on 11/9: the user wants standing, sitting and lying
+                      // only, so it keeps facing the radar the way it first appeared and glides without stepping
   stateHoldS: 0.6,    // a colour/state change (e.g. ghost <-> ok) must persist this long before it shows
   labelHz: 4,         // label text updates per second
-  minCutoff: 0.6,     // One-Euro filter on positions: Hz at rest ...
+  minCutoff: 1.0,     // One-Euro filter on positions: Hz at rest (0.6 left a figure 0.27 s behind its points on 11/9) ...
   beta: 1.5,          // ... raised by this per m/s of speed (less lag when walking)
   glideS: 0.08,       // render-time easing toward the filtered position between 10 Hz measurements
   radar: [0, 0],      // where the radar stands in the room (m): a new figure faces it until it walks
@@ -20,6 +22,8 @@ export const DISPLAY = {
                       // on 11/3 an arm raised, waved or reached dragged a sitter's track up to 0.60 m (90th percentile of a
                       // step), and the figure jumped. Standing up shows by the posture, not by the track leaving the seat.
                       // On the floor too: struggling there drags the track every way, and the figure spun as if walking
+  seatFollowM: 0.3,   // ... or this far off for seatFollowS: on 11/9 in class people shifted in their seats, the points went
+  seatFollowS: 1.2,   // and the figure stayed behind. An arm's drag passes sooner
 };
 
 // One-Euro filter (Casiez, Roussel, Vogel, CHI 2012) on a 2-D point: the cutoff grows with speed.
@@ -52,7 +56,7 @@ class TrackView {
   constructor(id, o) {
     Object.assign(this, {
       id, o, hits: 0, firstT: null, lastT: null, filt: new OneEuro2(o.minCutoff, o.beta),
-      fx: 0, fy: 0, vx: 0, vy: 0, speed: 0, walking: false, backward: false, seat: null,
+      fx: 0, fy: 0, vx: 0, vy: 0, speed: 0, walking: false, backward: false, seat: null, offSince: null,
       x: null, y: null, yaw: 0, targetYaw: 0, amp: 0, phase: 0,
       state: undefined, pending: undefined, pendingSince: 0, labelT: -1e9, confirmedT: null,
     });
@@ -63,11 +67,17 @@ class TrackView {
     const a = 0.35;  // the TI velocity is already filtered; a light extra smoothing keeps heading calm
     let vx = this.vx + a * (k.vx - this.vx), vy = this.vy + a * (k.vy - this.vy);
     if (k.seated || k.down) {  // a seated figure, or one on the floor, does not wander or walk with its track
-      if (this.seat === null || Math.hypot(fx - this.seat[0], fy - this.seat[1]) > this.o.seatSlackM) this.seat = [fx, fy];
+      const off = this.seat === null ? Infinity : Math.hypot(fx - this.seat[0], fy - this.seat[1]);
+      if (off <= this.o.seatFollowM) this.offSince = null;
+      else if (this.offSince === null) this.offSince = t;
+      if (off > this.o.seatSlackM || (this.offSince !== null && t - this.offSince >= this.o.seatFollowS)) {
+        this.seat = [fx, fy];
+        this.offSince = null;
+      }
       [fx, fy] = this.seat;
       vx = vy = 0;
     } else {
-      this.seat = null;
+      this.seat = this.offSince = null;
     }
     Object.assign(this, { fx, fy, vx, vy });
     this.speed = Math.hypot(this.vx, this.vy);
@@ -77,10 +87,10 @@ class TrackView {
     }
     // scene heading convention (scene.js): yaw = atan2(vx, -vy); a new figure faces the radar until it walks
     if (this.firstT === null) this.targetYaw = Math.atan2(this.o.radar[0] - k.x, k.y - this.o.radar[1]);
-    if (this.walking) this.targetYaw = wrap(Math.atan2(this.vx, -this.vy) + (this.backward ? Math.PI : 0));
+    if (this.walking && this.o.turns) this.targetYaw = wrap(Math.atan2(this.vx, -this.vy) + (this.backward ? Math.PI : 0));
     // sitting, the Hub can tell which way they face from where their knees are (postures.py, Facing). On the floor the
     // figure keeps the way it lay down
-    if (k.seated && Array.isArray(k.facing)) this.targetYaw = Math.atan2(k.facing[0], -k.facing[1]);
+    if (this.o.turns && k.seated && Array.isArray(k.facing)) this.targetYaw = Math.atan2(k.facing[0], -k.facing[1]);
     this.hits += 1;
     if (this.firstT === null) this.firstT = t;
     this.lastT = t;
@@ -98,7 +108,7 @@ class TrackView {
   // radar's side; further, the other. Standing, they face the radar or straight away from it. Walking along the beam it
   // tells forwards from backwards; across the beam the range says nothing about it. Returns the way the figure faces.
   faceHand(nearer) {
-    if (this.firstT === null || !(Math.abs(nearer) >= this.o.handAheadM)) return this.targetYaw;
+    if (!this.o.turns || this.firstT === null || !(Math.abs(nearer) >= this.o.handAheadM)) return this.targetYaw;
     const toRadar = Math.atan2(this.o.radar[0] - this.fx, this.fy - this.o.radar[1]);
     if (!this.walking) {
       this.targetYaw = nearer > 0 ? toRadar : wrap(toRadar + Math.PI);
@@ -131,7 +141,7 @@ class TrackView {
     }
     const turn = wrap(this.targetYaw - this.yaw);
     this.yaw += Math.sign(turn) * Math.min(Math.abs(turn), o.turnRate * dt);
-    const ampTarget = this.walking && missing < 0.3 ? Math.min(0.6, this.speed * 0.9) : 0;
+    const ampTarget = this.o.turns && this.walking && missing < 0.3 ? Math.min(0.6, this.speed * 0.9) : 0;
     this.amp += (ampTarget - this.amp) * (1 - Math.exp(-dt / 0.25));
     if (this.amp > 0.02) this.phase += dt * (3 + this.speed * 6);
     else this.phase = 0;

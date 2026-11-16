@@ -9,6 +9,7 @@ import time
 from . import drills, gateway_wifi, notify, ota, protocol
 from .homeassistant import PASSWORD_FILE, HomeAssistant
 from .insights import Insights
+from .rest import RestProfile
 from .rooms import Rooms, in_room
 from .settings import Settings
 from .sources.fake_gateway import FakeGateway
@@ -63,6 +64,7 @@ class Hub:
         self.recorder = Recorder(config.data_dir / "records")
         self.rooms = Rooms(config.data_dir / "rooms")
         self.settings = Settings(config.data_dir / "settings.json")
+        self.rest_profile = RestProfile(config.data_dir / "rest-learned.json")   # whoever lives here: their usual nights and stillness
         self.updater = ota.Updater()
         self.workshop = Workshop(config.images, config.test_images, config.private or config.data_dir / "private", config.data_dir, SOURCE,
                                  on_done=self._software_done)
@@ -160,8 +162,14 @@ class Hub:
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else ''}Please check on {room}"
-        where = "They have looked to be on the floor" if detail.get("floor") else "They have not moved"
-        message = f"Someone may need help in {room}. {where} for about {minutes} min."
+        place = {"bed": "in bed", "sofa": "on the sofa"}.get(detail.get("place"), "in a chair")
+        hours = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+        words = {"sleep": f"They have been {place} for about {hours} and have not answered",
+                 "still": f"They have not moved {place} for about {hours} and have not answered",
+                 "sudden": f"They went down suddenly {place} and have not moved for about {hours}",
+                 "night": f"They got up in the night about {hours} ago, are not back in bed and have not answered"}
+        where = words.get(detail.get("rule")) or ("They have looked to be on the floor" if detail.get("floor") else "They have not moved") + f" for about {minutes} min"
+        message = f"Someone may need help in {room}. {where}."
         self._deliver(state, title, message, urgent=not practice)
 
     def _send_routine(self, state, kind, detail):
@@ -319,13 +327,17 @@ class Hub:
         values = self.settings.update(change)
         for state in self.states.values():
             state.configure_care()
+            now = self._clock(state, wall_ms())
             if not values["care"]["enabled"]:
-                self._notes(state, state.care.acknowledge("off"), self._clock(state, wall_ms()))
+                self._notes(state, state.care.acknowledge("off"), now)
+            if not (values["care"]["enabled"] and values["rest"]["enabled"]):
+                self._notes(state, state.rest.acknowledge(now, "off"), now)
         return values
 
     def acknowledge_care(self, gateway_id):
         state = self.states[gateway_id]
-        self._notes(state, state.care.acknowledge(), self._clock(state, wall_ms()))
+        now = self._clock(state, wall_ms())
+        self._notes(state, state.care.acknowledge() + state.rest.acknowledge(now), now)
 
     def _spot(self, kind):
         zone = next((z for z in self.rooms.current()["zones"] if z["kind"] == kind), None)
@@ -610,6 +622,8 @@ class Hub:
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""
         self.states[gateway_id] = GatewayState(gateway_id, kind, address, self.rooms.current()["zones"], self.settings, self.rooms.radar(), self.rooms.walls())
+        if kind == "gateway":
+            self.states[gateway_id].rest.profile = self.rest_profile   # practice and replays learn nothing that lasts
         self.tasks.append(asyncio.create_task(GatewaySource(gateway_id, host, port, self).run()))
 
     async def stop(self):

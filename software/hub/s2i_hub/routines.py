@@ -39,6 +39,7 @@ class Routines:
         self.open = {}           # what -> what the page and the message need
         self.visit = None        # {"name", "since_ms", "left_ms", "counted"}: left_ms is None while the track is in the area
         self.bed_ms = None       # when someone settled in the bed area
+        self.in_bed_ms = None    # when someone got into bed at night, until seen getting out, for the night's summary
         self.up_ms = None        # when someone was seen out of bed at night
         self.up_counted = False
         self.seen_up = False     # someone was up and about this morning
@@ -62,7 +63,7 @@ class Routines:
 
     @staticmethod
     def _new_night():
-        return {"up": 0, "bathroom": 0, "longest_ms": 0}
+        return {"up": 0, "bathroom": 0, "longest_ms": 0, "bed_at": None, "up_at": None, "in_bed_ms": 0}
 
     def _on(self, key):
         return self.practice or self.settings["routines"][key]
@@ -82,12 +83,14 @@ class Routines:
         self.visit = None
         self.up_ms = None
         self.bed_ms = None
+        self.in_bed_ms = None
         self.door_ms = None
         return [note for what in list(self.open) if what not in ("dnd", "service") for note in self._clear(what, "unknown")]  # that is the guest's own switch
 
     def _is_night(self, minute):
-        path = self.settings["night_path"]
-        return in_hours(minute, clock_minutes(path["from"]), clock_minutes(path["to"]))
+        """Night is the beds-and-sofas night (rest.py), 21:00 to 09:00 unless set otherwise, not the night light's."""
+        rest = self.settings["rest"]
+        return in_hours(minute, clock_minutes(rest["night_from"]), clock_minutes(rest["night_to"]))
 
     def _back_in_bed(self, t_ms):
         if self.up_ms is not None and self.up_counted:
@@ -124,8 +127,22 @@ class Routines:
                 self.seen_up = True
                 notes += self._clear("morning")
         if place == "bed":
+            self._bed_times(t_ms, minute, arriving, detail.get("lost"))
             notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail.get("lost"))
         return notes
+
+    def _bed_times(self, t_ms, minute, arriving, lost):
+        """When they went to bed at night and got up, for the morning summary (user, 11/10). A track lost in bed is
+        them still there."""
+        if not self._on("night_on"):
+            return
+        if arriving and self.in_bed_ms is None and self._is_night(minute):
+            self.in_bed_ms = t_ms
+            self.night["bed_at"] = self.night["bed_at"] or f"{minute // 60:02d}:{minute % 60:02d}"
+        elif not arriving and not lost and self.in_bed_ms is not None:
+            self.night["in_bed_ms"] += max(0, t_ms - self.in_bed_ms)   # a clock put back adds nothing
+            self.night["up_at"] = f"{minute // 60:02d}:{minute % 60:02d}"
+            self.in_bed_ms = None
 
     def _bathroom(self, t_ms, minute, occupancy):
         visit = self.visit
@@ -156,15 +173,20 @@ class Routines:
                     self.up_counted = True
                     self.night["up"] += 1
                     notes.append(("routine.night_trip", {}))
-                if "night" not in self.open and t_ms - self.up_ms >= self._wait_ms("night_s"):
+                # with beds and sofas on, rest.py asks the person first and tells staff after (user, 11/10)
+                if "night" not in self.open and t_ms - self.up_ms >= self._wait_ms("night_s") and not self.settings["rest"]["enabled"]:
                     notes += self._raise("night", t_ms, minutes=round((t_ms - self.up_ms) / 60_000 * self.shorten))
         if self._is_night(minute):
             self.night_open = self.night_open or occupancy["state"] != "unknown"  # a night nobody watched has nothing to sum up
-        elif self.night_open and (minute - clock_minutes(self.settings["night_path"]["to"])) % 1440 >= SUMMARY_AFTER_MIN:
+        elif self.night_open and (minute - clock_minutes(self.settings["rest"]["night_to"])) % 1440 >= SUMMARY_AFTER_MIN:
             self.night_open = False
             night, self.night = self.night, self._new_night()
+            if self.in_bed_ms is not None:   # still in bed: counted up to now, and up_at left for not yet
+                night["in_bed_ms"] += max(0, t_ms - self.in_bed_ms)
+                night["up_at"], self.in_bed_ms = None, None
             if self._on("night_on") or self._on("bathroom_on"):
-                notes.append(("routine.night_summary", {"up": night["up"], "bathroom": night["bathroom"], "longest_min": round(night["longest_ms"] / 60_000)}))
+                notes.append(("routine.night_summary", {"up": night["up"], "bathroom": night["bathroom"], "longest_min": round(night["longest_ms"] / 60_000),
+                                                        "bed_at": night["bed_at"], "up_at": night["up_at"], "in_bed_min": round(night["in_bed_ms"] / 60_000)}))
         return notes
 
     def _morning(self, t_ms, minute, occupancy):

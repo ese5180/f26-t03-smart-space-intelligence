@@ -284,6 +284,25 @@ class Jobs(Bench):
             result = await self.finish(self.workshop(), "report", wifi=wifi)
         self.assertEqual(result["words"], "Sent 1024 bytes to the cloud over Wi-Fi")
 
+    async def test_a_crash_is_caught_and_reported(self):
+        wifi = GatewayWifi(lambda: PracticeShell([Network("Home Wi-Fi", password="practice-only")]))
+        shells = []
+        real = PracticeShell.run
+        def run(shell, command, *args):
+            shells.append(command)
+            return real(shell, command, *args)
+        with (mock.patch.object(PracticeShell, "close", lambda self: None, create=True),
+              mock.patch.object(PracticeShell, "run", run), mock.patch.object(gateway_wifi, "CRASH_TRY_S", 0)):
+            result = await self.finish(self.workshop(), "crash", wifi=wifi)
+        self.assertTrue(result["good"])
+        self.assertEqual(shells[:2], ["mflt test assert", "s2i upload"])
+        self.assertIn("1024 bytes", result["words"])
+
+    async def test_a_crash_needs_the_cable(self):
+        result = await self.finish(self.workshop(), "crash", wifi=GatewayWifi(lambda: None))
+        self.assertFalse(result["good"])
+        self.assertEqual(result["words"], workshop.NO_USB)
+
     async def test_the_report_needs_the_cable(self):
         result = await self.finish(self.workshop(), "report", wifi=GatewayWifi(lambda: None))
         self.assertFalse(result["good"])

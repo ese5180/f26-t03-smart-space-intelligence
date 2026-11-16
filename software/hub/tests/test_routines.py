@@ -63,7 +63,7 @@ class Privacy(unittest.TestCase):
         routines.note(*entered("bathroom"), 21 * MIN_MS, NIGHT)
         notes = run(routines, 60, start_min=22, minute=NIGHT)
         self.assertEqual([kind for kind in kinds(notes) if kind.startswith("routine.") and kind != "routine.away"], [])
-        self.assertEqual(routines.snapshot()["night"], {"up": 0, "bathroom": 0, "longest_ms": 0})
+        self.assertEqual(routines.snapshot()["night"], {"up": 0, "bathroom": 0, "longest_ms": 0, "bed_at": None, "up_at": None, "in_bed_ms": 0})
 
 
 class Bathroom(unittest.TestCase):
@@ -122,8 +122,10 @@ class Bathroom(unittest.TestCase):
 
 
 class UpAtNight(unittest.TestCase):
+    """With beds and sofas off. With them on, rest.py asks instead (test_rest.UpAtNight)."""
+
     def setUp(self):
-        self.routines = Routines(settings(night_on=True, night_s=1800))
+        self.routines = Routines(merged(DEFAULTS, {"routines": {"night_on": True, "night_s": 1800}, "rest": {"enabled": False}}))
         self.routines.note(*entered("bed"), 0, NIGHT)
 
     def get_up(self, at_min=20, lost=False):
@@ -164,9 +166,16 @@ class UpAtNight(unittest.TestCase):
         self.routines.note(*left("bed"), 20 * MIN_MS, DAY)
         self.assertEqual(run(self.routines, 60, start_min=20, minute=DAY), [])
 
+    def test_with_beds_and_sofas_on_it_is_left_to_them(self):
+        routines = Routines(settings(night_on=True, night_s=1800))
+        routines.note(*entered("bed"), 0, NIGHT)
+        routines.note(*left("bed"), 20 * MIN_MS, NIGHT)
+        self.assertNotIn("routine.raised", kinds(run(routines, 40, start_min=20, minute=NIGHT)))
+        self.assertEqual(routines.up_ms, 20 * MIN_MS)   # which rest.py reads
+
     def test_morning_ends_the_watch(self):
         self.get_up()
-        self.assertEqual([k for k in kinds(run(self.routines, 60, start_min=20, minute=MORNING)) if k == "routine.raised"], [])
+        self.assertEqual([k for k in kinds(run(self.routines, 60, start_min=20, minute=10 * 60)) if k == "routine.raised"], [])   # night ends at 09:00
 
 
 class NightSummary(unittest.TestCase):
@@ -185,25 +194,48 @@ class NightSummary(unittest.TestCase):
     def test_the_morning_summary_adds_up_the_night(self):
         self.night_out(0)
         self.night_out(60)
-        notes = run(self.routines, 1, start_min=200, minute=7 * 60 + 30)
+        notes = run(self.routines, 1, start_min=200, minute=9 * 60 + 30)
         summary = next(detail for kind, detail in notes if kind == "routine.night_summary")
         self.assertEqual((summary["up"], summary["bathroom"]), (2, 2))
         self.assertGreaterEqual(summary["longest_min"], 7)
 
+    def test_it_says_when_they_went_to_bed_and_got_up(self):
+        run(self.routines, 1, minute=NIGHT)   # a night that was watched
+        self.routines.note(*entered("bed"), 0, 22 * 60 + 40)
+        self.routines.note(*left("bed", lost=True), 60 * MIN_MS, 23 * 60 + 40)   # asleep, the track lost
+        self.routines.note(*entered("bed"), 400 * MIN_MS, 5 * 60 + 20)          # them again, on a new track
+        self.routines.note(*left("bed"), 500 * MIN_MS, 7 * 60)
+        summary = next(detail for kind, detail in run(self.routines, 1, start_min=650, minute=9 * 60 + 30) if kind == "routine.night_summary")
+        self.assertEqual((summary["bed_at"], summary["up_at"], summary["in_bed_min"]), ("22:40", "07:00", 500))
+
+    def test_still_in_bed_at_the_summary_is_counted_to_then(self):
+        run(self.routines, 1, minute=NIGHT)
+        self.routines.note(*entered("bed"), 0, 23 * 60)
+        summary = next(detail for kind, detail in run(self.routines, 1, start_min=630, minute=9 * 60 + 30) if kind == "routine.night_summary")
+        self.assertEqual((summary["bed_at"], summary["up_at"], summary["in_bed_min"]), ("23:00", None, 630))
+        self.routines.note(*left("bed"), 700 * MIN_MS, 10 * 60 + 40)
+        self.assertEqual(self.routines.night["in_bed_ms"], 0)   # not the next night's
+
+    def test_bed_times_are_not_kept_without_agreement(self):
+        routines = Routines(settings(bathroom_on=True))
+        routines.note(*entered("bed"), 0, 23 * 60)
+        routines.note(*left("bed"), 400 * MIN_MS, 6 * 60)
+        self.assertEqual((routines.night["bed_at"], routines.night["in_bed_ms"]), (None, 0))
+
     def test_it_comes_once(self):
         self.night_out(0)
-        run(self.routines, 1, start_min=200, minute=7 * 60 + 30)
-        self.assertEqual(kinds(run(self.routines, 5, start_min=205, minute=8 * 60)), [])
+        run(self.routines, 1, start_min=200, minute=9 * 60 + 30)
+        self.assertEqual(kinds(run(self.routines, 5, start_min=205, minute=10 * 60)), [])
 
     def test_a_night_with_nothing_is_said_too(self):
         run(self.routines, 1, minute=NIGHT)
-        notes = run(self.routines, 1, start_min=200, minute=7 * 60 + 30)
+        notes = run(self.routines, 1, start_min=200, minute=9 * 60 + 30)
         self.assertEqual([detail["up"] for kind, detail in notes if kind == "routine.night_summary"], [0])
 
     def test_nobody_gets_one_who_did_not_ask(self):
         routines = Routines(DEFAULTS)
         run(routines, 1, minute=NIGHT)
-        self.assertNotIn("routine.night_summary", kinds(run(routines, 1, start_min=200, minute=7 * 60 + 30)))
+        self.assertNotIn("routine.night_summary", kinds(run(routines, 1, start_min=200, minute=9 * 60 + 30)))
 
 
 class Morning(unittest.TestCase):

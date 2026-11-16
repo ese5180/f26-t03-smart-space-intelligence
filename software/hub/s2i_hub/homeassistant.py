@@ -150,7 +150,7 @@ class HomeAssistant:
         """What each entity says. Asked only with fresh frames, so None here means not sure, not no data."""
         room = state.occupancy(now_ms)["state"]
         people = state.frame["targets"]
-        care = state.care.snapshot(now_ms)
+        care = state.concern(now_ms)
         return {"occupancy": READS.get(room, NOT_SURE),
                 # A still person loses their track, so an occupied room with nobody in view still has someone in it.
                 "people": str(max(len(people), 1)) if room == "occupied" else "0" if room == "vacant" else NOT_SURE,

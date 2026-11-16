@@ -1,0 +1,371 @@
+"""Beds and sofas (rest.py): the user's rules of 11/10, on made-up days and nights. Time here is minutes since a midnight,
+so the clock and the minute of the day agree."""
+from datetime import datetime
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub.rest import RestProfile, RestWatch
+from s2i_hub.settings import DEFAULTS, merged
+from s2i_hub.state import GatewayState
+
+MIN_MS = 60_000
+DAY0 = 1440 * MIN_MS       # a midnight
+BED = {"zone": "bed", "name": "Bed", "kind": "bed"}
+SOFA = {"zone": "sofa", "name": "Sofa", "kind": "sofa"}
+
+
+def at(hour, minute=0, day=0):
+    return DAY0 + (day * 1440 + hour * 60 + minute) * MIN_MS
+
+
+def minute_of(t_ms):
+    return (t_ms // MIN_MS) % 1440
+
+
+def settings(night_on=True, **rest):
+    return merged(DEFAULTS, {"rest": rest, "routines": {"night_on": night_on}})
+
+
+def entered(place, track=1):
+    return "zone.entered", {**place, "track": track}
+
+
+def left(place, track=1, lost=False):
+    return "zone.left", {**place, "track": track, "lost": lost, "stayed_ms": 0}
+
+
+def person(track=1, x=0.0, y=2.0):
+    return {"id": track, "x_mm": round(x * 1000), "y_mm": round(y * 1000)}
+
+
+def kinds(notes):
+    return [kind for kind, _ in notes]
+
+
+def rules(notes):
+    return [(kind, detail.get("rule")) for kind, detail in notes if kind.startswith("care.")]
+
+
+class Day:
+    """Frames every step_s, the person still unless told otherwise."""
+
+    def __init__(self, watch, dropped_at=lambda track: None):
+        self.watch = watch
+        self.dropped_at = dropped_at
+
+    def run(self, start_ms, end_ms, step_s=10, targets=(person(),), moving_every_s=None, notes_first=()):
+        out = []
+        first = list(notes_first)
+        t = start_ms
+        while t < end_ms:
+            moving = moving_every_s is not None and (t - start_ms) % (moving_every_s * 1000) < step_s * 1000
+            motions = {target["id"]: {"track": target["id"], "toward": 3 if moving else 0, "away": 0} for target in targets}
+            out += self.watch.frame(list(targets), motions, first, t, minute_of(t), self.dropped_at)
+            first = []
+            t += step_s * 1000
+        return out
+
+
+class Sleep(unittest.TestCase):
+    def test_a_night_in_bed_is_asked_about_after_eight_and_a_half_hours(self):
+        day = Day(RestWatch(settings()))
+        self.assertEqual(rules(day.run(at(23), at(7, 29, 1), notes_first=[entered(BED)])), [])
+        notes = day.run(at(7, 29, 1), at(7, 45, 1))
+        self.assertEqual(rules(notes), [("care.check", "sleep"), ("care.alert", "sleep")])
+        asked, told = (detail for kind, detail in notes if kind in ("care.check", "care.alert"))
+        self.assertEqual((asked["still_s"] // 60, told["still_s"] // 60), (8 * 60 + 30, 8 * 60 + 40))
+
+    def test_going_to_bed_before_the_night_begins_counts_from_then(self):
+        day = Day(RestWatch(settings()))
+        day.run(at(20, 30), at(21, 5), notes_first=[entered(BED)], moving_every_s=300)
+        self.assertEqual(rules(day.run(at(21, 5), at(4, 59, 1), moving_every_s=300)), [])
+        self.assertEqual(rules(day.run(at(4, 59, 1), at(5, 1, 1), moving_every_s=300)), [("care.check", "sleep")])
+
+    def test_without_their_agreement_nights_are_not_asked_about(self):
+        day = Day(RestWatch(settings(night_on=False)))
+        self.assertEqual(rules(day.run(at(23), at(8, 59, 1), notes_first=[entered(BED)])), [])
+
+    def test_a_track_lost_in_bed_is_them_still_there(self):
+        """Asleep under a blanket the radar may see nobody at all."""
+        day = Day(RestWatch(settings()))
+        day.run(at(23), at(23, 1), notes_first=[entered(BED)])
+        day.run(at(23, 1), at(23, 2), notes_first=[left(BED, lost=True)], targets=())
+        self.assertEqual(rules(day.run(at(23, 2), at(7, 31, 1), targets=())), [("care.check", "sleep")])
+
+    def test_sliding_off_the_edge_and_back_is_the_same_night(self):
+        day = Day(RestWatch(settings()))
+        day.run(at(23), at(2, 0, 1), notes_first=[entered(BED)])
+        day.run(at(2, 0, 1), at(2, 1, 1), notes_first=[left(BED)], targets=())
+        day.run(at(2, 1, 1), at(2, 2, 1), notes_first=[entered(BED, track=2)], targets=(person(2),))
+        self.assertEqual(rules(day.run(at(2, 2, 1), at(7, 31, 1), targets=(person(2),))), [("care.check", "sleep")])
+
+    def test_getting_up_ends_the_night(self):
+        day = Day(RestWatch(settings()))
+        day.run(at(23), at(3, 0, 1), notes_first=[entered(BED)])
+        notes = day.run(at(3, 0, 1), at(8, 0, 1), notes_first=[left(BED)], targets=())
+        self.assertEqual(rules(notes), [])
+        self.assertEqual(day.watch.stays, {})
+
+    def test_moving_answers_it_and_it_is_not_asked_again_that_night(self):
+        day = Day(RestWatch(settings()))
+        day.run(at(23), at(7, 31, 1), notes_first=[entered(BED)])
+        notes = day.run(at(7, 31, 1), at(7, 32, 1), moving_every_s=60)
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "moving")])
+        self.assertEqual(rules(day.run(at(7, 32, 1), at(8, 59, 1))), [])
+
+    def test_sitting_up_in_bed_is_no_answer(self):
+        """In bed, sitting reads the same as lying; only the place and moving count."""
+        day = Day(RestWatch(settings()))
+        notes = day.run(at(23), at(7, 41, 1), notes_first=[entered(BED)])
+        self.assertEqual(rules(notes)[-1], ("care.alert", "sleep"))
+
+
+class Sofa(unittest.TestCase):
+    def test_ninety_minutes_is_a_reminder_and_another_every_thirty(self):
+        day = Day(RestWatch(settings()))
+        notes = day.run(at(13), at(15, 5), notes_first=[entered(SOFA)], moving_every_s=600)
+        reminded = [detail["still_s"] // 60 for kind, detail in notes if kind == "care.remind"]
+        self.assertEqual(reminded, [90, 120])
+        self.assertNotIn("care.alert", kinds(notes))
+
+    def test_moving_on_the_sofa_is_not_getting_up(self):
+        day = Day(RestWatch(settings()))
+        day.run(at(13), at(14, 31), notes_first=[entered(SOFA)], moving_every_s=60)
+        self.assertEqual(day.watch.snapshot(at(14, 31))["rule"], "sofa")
+
+    def test_getting_up_ends_the_reminder(self):
+        day = Day(RestWatch(settings()))
+        day.run(at(13), at(14, 31), notes_first=[entered(SOFA)], moving_every_s=600)
+        notes = day.run(at(14, 31), at(14, 35), notes_first=[left(SOFA)], targets=())
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "got_up")])
+        self.assertIsNone(day.watch.snapshot(at(14, 35)))
+
+    def test_an_answer_puts_the_next_reminder_thirty_minutes_off(self):
+        watch = RestWatch(settings())
+        day = Day(watch)
+        day.run(at(13), at(14, 31), notes_first=[entered(SOFA)], moving_every_s=600)
+        self.assertEqual(rules(watch.acknowledge(at(14, 31))), [("care.cleared", "sofa")])
+        notes = day.run(at(14, 31), at(15, 2), moving_every_s=600)
+        self.assertEqual([detail["still_s"] // 60 for kind, detail in notes if kind == "care.remind"], [121])   # 30 min after the answer
+
+
+class Sudden(unittest.TestCase):
+    def dropped(self, when):
+        return lambda track: when
+
+    def test_going_down_suddenly_and_not_moving_is_asked_in_20_s_and_told_5_min_after(self):
+        day = Day(RestWatch(settings()), self.dropped(at(14)))
+        notes = day.run(at(14), at(14, 6), step_s=1, notes_first=[entered(BED)])
+        self.assertEqual(rules(notes), [("care.check", "sudden"), ("care.alert", "sudden")])
+        asked = next(detail for kind, detail in notes if kind == "care.check")
+        self.assertEqual(asked["still_s"], 20)
+
+    def test_moving_after_the_drop_is_lying_down_as_usual(self):
+        day = Day(RestWatch(settings()), self.dropped(at(14)))
+        day.run(at(14), at(14, 0) + 10_000, step_s=1, notes_first=[entered(BED)])
+        day.run(at(14) + 10_000, at(14) + 11_000, step_s=1, moving_every_s=1)
+        self.assertEqual(rules(day.run(at(14) + 11_000, at(14, 20), step_s=1)), [])
+
+    def test_a_drop_at_night_is_not_asked_about_at_once(self):
+        day = Day(RestWatch(settings()), self.dropped(at(23)))
+        self.assertEqual(rules(day.run(at(23), at(23, 10), step_s=1, notes_first=[entered(BED)])), [])
+
+    def test_a_drop_that_came_well_before_arriving_says_nothing(self):
+        day = Day(RestWatch(settings()), self.dropped(at(13, 50)))
+        self.assertEqual(rules(day.run(at(14), at(14, 5), step_s=1, notes_first=[entered(SOFA)])), [])
+
+
+class StillByDay(unittest.TestCase):
+    def test_thirty_still_minutes_are_asked_about_and_staff_told_five_after(self):
+        day = Day(RestWatch(settings()))
+        self.assertEqual(rules(day.run(at(14), at(14, 29), notes_first=[entered(BED)])), [])
+        notes = day.run(at(14, 29), at(14, 40))
+        self.assertEqual(rules(notes), [("care.check", "still"), ("care.alert", "still")])
+
+    def test_a_nap_on_the_sofa_too(self):
+        day = Day(RestWatch(settings()))
+        self.assertEqual(rules(day.run(at(14), at(14, 31), notes_first=[entered(SOFA)])), [("care.check", "still")])
+
+    def test_two_fast_points_are_moving_and_one_is_not(self):
+        watch = RestWatch(settings())
+        watch.frame([person()], {}, [entered(BED)], at(14), minute_of(at(14)))
+        for t in range(at(14), at(14, 29), 10_000):
+            watch.frame([person()], {1: {"toward": 1, "away": 0}}, [], t, minute_of(t))
+        self.assertEqual(rules(watch.frame([person()], {}, [], at(14, 31), minute_of(at(14, 31)))), [("care.check", "still")])
+        watch = RestWatch(settings())
+        watch.frame([person()], {}, [entered(BED)], at(14), minute_of(at(14)))
+        for t in range(at(14), at(14, 29), 10_000):
+            watch.frame([person()], {1: {"toward": 1, "away": 1}}, [], t, minute_of(t))
+        self.assertEqual(rules(watch.frame([person()], {}, [], at(14, 31), minute_of(at(14, 31)))), [])
+
+    def test_turning_over_across_the_bed_is_moving(self):
+        watch = RestWatch(settings())
+        watch.frame([person(x=0)], {}, [entered(BED)], at(14), minute_of(at(14)))
+        watch.frame([person(x=0)], {}, [], at(14, 1), minute_of(at(14, 1)))
+        watch.frame([person(x=.6)], {}, [], at(14, 20), minute_of(at(14, 20)))
+        self.assertEqual(rules(watch.frame([person(x=.6)], {}, [], at(14, 45), minute_of(at(14, 45)))), [])
+
+    def test_a_night_in_bed_is_watched_this_way_from_when_the_day_begins(self):
+        day = Day(RestWatch(settings()))
+        self.assertEqual(rules(day.run(at(2), at(9, 29), notes_first=[entered(BED)])), [])   # 8.5 h from 2:00 is 10:30
+        notes = day.run(at(9, 29), at(9, 31))
+        self.assertEqual(rules(notes), [("care.check", "still")])
+        self.assertEqual(next(detail for kind, detail in notes if kind == "care.check")["still_s"] // 60, 7 * 60 + 30)   # true since 2:00
+
+    def test_still_at_night_is_sleep(self):
+        day = Day(RestWatch(settings(night_on=False)))
+        self.assertEqual(rules(day.run(at(22), at(8, 59), notes_first=[entered(BED)])), [])
+
+
+class Answers(unittest.TestCase):
+    def asked(self):
+        watch = RestWatch(settings())
+        Day(watch).run(at(14), at(14, 31), notes_first=[entered(BED)])
+        return watch
+
+    def test_a_wave_answers(self):
+        watch = self.asked()
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in watch.waved(1, at(14, 31))], [("care.cleared", "waved")])
+
+    def test_a_wave_from_someone_else_does_not(self):
+        self.assertEqual(self.asked().waved(7, at(14, 31)), [])
+
+    def test_once_staff_are_told_a_wave_is_passed_on_and_the_concern_stays(self):
+        watch = self.asked()
+        Day(watch).run(at(14, 31), at(14, 37))
+        self.assertEqual(kinds(watch.waved(1, at(14, 37))), ["care.waved"])
+        self.assertEqual(watch.snapshot(at(14, 37))["stage"], "alert")
+
+    def test_they_are_ok_answers_and_the_wait_starts_again(self):
+        watch = self.asked()
+        self.assertEqual(kinds(watch.acknowledge(at(14, 32))), ["care.cleared"])
+        self.assertEqual(rules(Day(watch).run(at(14, 32), at(15, 1))), [])
+        self.assertEqual(rules(Day(watch).run(at(15, 1), at(15, 3))), [("care.check", "still")])
+
+    def test_turning_it_off_ends_every_concern(self):
+        values = settings()
+        watch = RestWatch(values)
+        Day(watch).run(at(14), at(14, 31), notes_first=[entered(BED)])
+        values["rest"]["enabled"] = False
+        self.assertEqual(watch.frame([person()], {}, [], at(14, 32), minute_of(at(14, 32))), [])
+
+    def test_frames_stopping_ends_it_unresolved(self):
+        watch = self.asked()
+        self.assertEqual(kinds(watch.no_data()), ["care.unknown"])
+        self.assertIsNone(watch.snapshot(at(14, 32)))
+
+
+class UpAtNight(unittest.TestCase):
+    def tick(self, watch, start_ms, end_ms, up_ms):
+        return [note for t in range(start_ms, end_ms, MIN_MS) for note in watch.tick(t, minute_of(t), up_ms)]
+
+    def test_up_and_not_back_is_asked_and_staff_told_ten_minutes_later(self):
+        watch = RestWatch(settings())
+        notes = self.tick(watch, at(2), at(2, 45), at(2))
+        self.assertEqual(rules(notes), [("care.check", "night"), ("care.alert", "night")])
+        self.assertEqual([detail["still_s"] // 60 for _, detail in notes], [30, 40])
+
+    def test_back_in_bed_ends_it(self):
+        watch = RestWatch(settings())
+        self.tick(watch, at(2), at(2, 35), at(2))
+        notes = watch.tick(at(2, 35), minute_of(at(2, 35)), None)
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "back_in_bed")])
+
+    def test_a_wave_answers(self):
+        watch = RestWatch(settings())
+        self.tick(watch, at(2), at(2, 35), at(2))
+        self.assertEqual([detail["reason"] for _, detail in watch.waved(3, at(2, 35))], ["waved"])
+        self.assertEqual(self.tick(watch, at(2, 35), at(3, 30), at(2)), [])
+
+    def test_without_their_agreement_nothing(self):
+        self.assertEqual(self.tick(RestWatch(settings(night_on=False)), at(2), at(3), at(2)), [])
+
+
+class Learning(unittest.TestCase):
+    def test_after_seven_of_them_the_wait_is_their_own(self):
+        watch = RestWatch(settings())
+        for _ in range(6):
+            watch.profile.add("sleep", (7 * 60 + 50) * MIN_MS)
+        self.assertEqual(watch.limit_s("sleep"), (30_600, False))
+        watch.profile.add("sleep", (7 * 60 + 50) * MIN_MS)
+        self.assertEqual(watch.limit_s("sleep"), ((7 * 60 + 50) * 60 + 1800, True))
+
+    def test_it_stays_between_the_shortest_and_longest_allowed(self):
+        watch = RestWatch(settings())
+        for _ in range(7):
+            watch.profile.add("sleep", 11 * 60 * MIN_MS)
+            watch.profile.add("still", 2 * MIN_MS)
+        self.assertEqual(watch.limit_s("sleep"), (32_400, True))
+        self.assertEqual(watch.limit_s("still"), (1800, True))
+
+    def test_learning_off_keeps_the_settings(self):
+        watch = RestWatch(settings(learn=False))
+        for _ in range(9):
+            watch.profile.add("sleep", 8 * 60 * MIN_MS)
+        self.assertEqual(watch.limit_s("sleep"), (30_600, False))
+
+    def test_nights_in_bed_are_learned_from_and_the_change_is_noted(self):
+        watch = RestWatch(settings())
+        day = Day(watch)
+        learned = []
+        for night in range(7):
+            day.run(at(23, 0, night), at(6, 29, night + 1), step_s=60, notes_first=[entered(BED)], moving_every_s=1200)
+            learned += [detail for kind, detail in day.run(at(6, 29, night + 1), at(6, 32, night + 1), step_s=60, notes_first=[left(BED)], targets=())
+                        if kind == "rest.learned"]
+        self.assertEqual(len(watch.profile.samples["sleep"]), 7)
+        self.assertEqual([(d["what"], d["was_s"], d["value_s"]) for d in learned], [("sleep", 30_600, 28_800)])
+
+    def test_a_still_spell_they_were_fine_after_counts(self):
+        watch = RestWatch(settings())
+        Day(watch).run(at(14), at(14, 31), notes_first=[entered(SOFA)])
+        watch.acknowledge(at(14, 33))
+        self.assertEqual(watch.profile.samples["still"], [33 * 60])
+
+    def test_practice_teaches_nothing(self):
+        watch = RestWatch(settings(), shorten=60)
+        Day(watch).run(at(14), at(14, 1), step_s=1, notes_first=[entered(SOFA)])
+        watch.acknowledge(at(14, 1))
+        self.assertEqual(watch.profile.samples["still"], [])
+
+    def test_the_demo_timer_leaves_these_waits_alone(self):
+        watch = RestWatch(merged(settings(), {"demo_timer": True}))
+        self.assertEqual(rules(Day(watch).run(at(14), at(14, 29), notes_first=[entered(BED)])), [])
+
+    def test_it_is_kept_across_restarts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rest-learned.json"
+            RestProfile(path).add("sofa", 100 * MIN_MS)
+            self.assertEqual(RestProfile(path).samples["sofa"], [6000])
+
+    def test_a_damaged_file_starts_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rest-learned.json"
+            path.write_text("{not json", encoding="utf-8")
+            self.assertEqual(RestProfile(path).samples, {"sleep": [], "still": [], "sofa": []})
+
+
+class InTheHub(unittest.TestCase):
+    """Through GatewayState, with a bed drawn: the concern shows as the care card does, and the floor still comes first."""
+    BED_AREA = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 1.5, "x1": 1, "y1": 3.5}
+    NOON = datetime(2026, 11, 10, 12, 0).timestamp() * 1000
+
+    def test_lying_still_in_bed_by_day_shows_on_the_card(self):
+        state = GatewayState("gw-1", "gateway", zones=[self.BED_AREA], settings=merged(DEFAULTS, {}))
+        for t in range(int(self.NOON), int(self.NOON) + 31 * MIN_MS, 1000):
+            state._observe({"frame": 1, "seq": 1, "targets": [{"id": 1, "x_mm": 0, "y_mm": 2500, "z_mm": -800}]}, t)
+        concern = state.concern(self.NOON + 31 * MIN_MS)
+        self.assertEqual((concern["rule"], concern["stage"], concern["place"]), ("still", "check", "bed"))
+        self.assertEqual(state.snapshot(self.NOON + 31 * MIN_MS)["care"]["rule"], "still")
+
+    def test_off_the_bed_nothing_of_this_kind(self):
+        state = GatewayState("gw-1", "gateway", zones=[self.BED_AREA], settings=merged(DEFAULTS, {}))
+        for t in range(int(self.NOON), int(self.NOON) + 31 * MIN_MS, 1000):
+            state._observe({"frame": 1, "seq": 1, "targets": [{"id": 1, "x_mm": 2500, "y_mm": 2500, "z_mm": -300}]}, t)
+        self.assertIsNone(state.rest.snapshot(self.NOON + 31 * MIN_MS))
+
+
+if __name__ == "__main__":
+    unittest.main()

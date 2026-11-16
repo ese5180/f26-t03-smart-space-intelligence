@@ -124,6 +124,10 @@ FORGET_MS = 1500      # after this the tracker may give the id to something else
 HEARD_FRAMES, HEARD_POINTS = 10, 2   # this many frames with this many points on a track is a body
 HEARD_REACH_MM = 1600 # false tracks further out than this can carry points too
 APART_MM = 1300       # closer to someone than this, it may be the same person
+LIVE_FOR_MS = 3000    # a doubtful track the radar has kept moving this long, frame after frame...
+LIVE_MOVED = .6       # ...moving it in this share of those frames...
+LIVE_POINTED = .8     # ...with HEARD_POINTS or more round it in this share...
+FAR_REACH_MM = 3200   # ...and this near the radar, while someone else is counted, is a body further out than HEARD_REACH_MM
 BESIDE_MM = 800       # a held person's track turning up again lands this close; people standing together are closer than 1.3 m
 WOBBLE_MM = 500       # a body's points wander this far with nobody going anywhere
 SETTLED_MM = 100      # someone held stays held until their track is back this close
@@ -480,8 +484,46 @@ class People:
             track.heard += 1
         x_mm, y_mm = spot(target)
         counted = [spot(other) for other in targets if other["id"] in self.tracks and self.tracks[other["id"]].person]
-        return (track.heard >= frames_at(HEARD_FRAMES, self.rate) and math.hypot(x_mm, y_mm) <= HEARD_REACH_MM
-                and all(math.hypot(x_mm - x, y_mm - y) > APART_MM for x, y in counted))
+        return ((track.heard >= frames_at(HEARD_FRAMES, self.rate) and math.hypot(x_mm, y_mm) <= HEARD_REACH_MM
+                 and all(math.hypot(x_mm - x, y_mm - y) > APART_MM for x, y in counted)) or self._kept_alive(track, target, counted))
+
+    def _kept_alive(self, track, target, counted):
+        """A doubtful track further out than HEARD_REACH_MM that the radar keeps moving with points of its own, as a body, while
+        someone else is counted. counted is where the people counted are.
+
+        On 11/11 in a classroom, two and three people standing and sitting 2.4 to 2.8 m from the radar, one of them was not
+        counted for whole steps: the tracker had begun their track again when people's tracks swapped over, and the new one
+        had walked under 0.55 m, began over RETURN_MM from anyone seen, and was past HEARD_REACH_MM. It had points every
+        frame and the radar moved it in most of them, as it does a body, where a reflection or a track left behind barely
+        moves. Such a track counts too, but only among others, not a counted person's reflection (MIRROR_RANGE in their
+        bearing), not centred arm or head high, and within FAR_REACH_MM. Without those, frames showing two or more on 11/3
+        from 18:51, one person and their reflection, went from 207 to 1,042, and at noon on 11/5 from 252 to 1,077.
+
+        Replayed, the coached steps of 11/11 with two people read right in 68% of frames instead of 61%, with three in 39%
+        instead of 26%: two people standing apart, and three in a triangle, from none to all. Two steps with three people
+        sitting now show four, a leftover track that was hidden with the person no longer being masked. Thirteen other
+        recordings, the evenings alone at home from 10/30 to 11/10, the reflection evening of 11/3, 11/5 at noon and in the
+        evening, and four class recordings of 11/2, show exactly as before."""
+        t_ms = track.last_ms
+        if not counted or t_ms - track.first_ms < LIVE_FOR_MS:
+            return False
+        frames = [n for seen_ms, n in track.points if t_ms - seen_ms <= LIVE_FOR_MS]
+        if len(frames) < LIVE_FOR_MS // 100 * .7 * self.rate:
+            return False
+        moved = sum(1 for moved_ms in track.moves if t_ms - moved_ms <= LIVE_FOR_MS)
+        x_mm, y_mm = spot(target)
+        reach, bearing = math.hypot(x_mm, y_mm), math.degrees(math.atan2(x_mm, y_mm))
+        middle = sorted(z for _, z in track.heights)[len(track.heights) // 2] + self.radar_m * 1000 if track.heights else None
+        if (moved < LIVE_MOVED * len(frames) or sum(n >= HEARD_POINTS for n in frames) < LIVE_POINTED * len(frames)
+                or reach > FAR_REACH_MM or not self._upright_track(track) or (middle is not None and middle >= SPLIT_UP_M * 1000)
+                or any(math.hypot(x_mm - x, y_mm - y) <= APART_MM for x, y in counted)):
+            return False
+        for x, y in counted:
+            other = math.hypot(x, y)
+            turn = abs((bearing - math.degrees(math.atan2(x, y)) + 180) % 360 - 180)
+            if other and MIRROR_RANGE[0] <= reach / other <= MIRROR_RANGE[1] and turn <= MIRROR_BEARING_DEG:
+                return False
+        return True
 
     def among(self, targets, t_ms, motion=None, raw=None):
         """The targets of this frame that are people, in the same form and order. motion is the node's summary of one
@@ -561,10 +603,14 @@ class People:
         else:
             self.together_ms = None
 
+    def _alone(self, t_ms):
+        """Has the radar watched a while, and seen nobody moving at once with anyone else lately?"""
+        return not (t_ms - self.watched_ms < COMPANY_MEMORY_MS or (self.company_ms is not None and t_ms - self.company_ms <= COMPANY_MEMORY_MS))
+
     def _still(self, shown, t_ms):
         """Hides a track the radar has stopped while someone near it moves, or that it has stopped far longer than one near
         it, and the stiller of two that stay as close as one body's tracks, unless two people have been seen lately."""
-        if t_ms - self.watched_ms < COMPANY_MEMORY_MS or (self.company_ms is not None and t_ms - self.company_ms <= COMPANY_MEMORY_MS):
+        if not self._alone(t_ms):
             self.alone_close = {}
             return shown
         still = {target["id"]: self._still_ms(self.tracks[target["id"]], t_ms) for target in shown}
@@ -643,7 +689,13 @@ class People:
             track = self.tracks[target["id"]]
             other = where.get(track.beside)
             reach = LYING_MM if other is not None and (self._lying(target["id"]) or self._lying(track.beside)) else SAME_BODY_MM
-            if other is not None and min(math.dist(spot(target), other), self._raw_gap(target["id"], track.beside)) > reach:
+            # alone, one up off the floor that has not itself gone WOBBLE_MM from where it began stays part of them, however
+            # far they go: on 11/9 a track begun on a reflection 0.83 m from a seated person, 2 m up, was shown as a second
+            # person once they rolled their chair back, though it moved 0.1 m and had 0 to 2 points a second. Down near
+            # the floor it may be them going down, so that gets clear as before
+            stayed = (self._alone(t_ms) and math.dist(track.now, (track.x_mm, track.y_mm)) < WOBBLE_MM
+                      and self._upright_track(track))
+            if other is not None and not stayed and min(math.dist(spot(target), other), self._raw_gap(target["id"], track.beside)) > reach:
                 track.clear_ms = track.clear_ms or t_ms
                 if t_ms - track.clear_ms >= CLEAR_MS:
                     track.beside = None   # got clear: someone else

@@ -8,12 +8,15 @@ import math
 
 from . import protocol
 from .care import STILL_M, CareWatch
-from .gestures import WaveDetector
+from .gestures import SEATED_FROM_M, WaveDetector
 from .hands import SEATED_HEAD, Hands
 from .health import LinkHealth
 from .people import People, Steady
 from .parts import parts as body_parts
+from .rest import RestWatch
 from .postures import Bodies, Facing, Postures
+from . import presence as learned
+from .stature import Statures
 WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting down: the arms move getting up, and on 11/3
 # one was heard 2 s after a stand-up was read
 from .rooms import DEFAULT_RADAR, in_room
@@ -22,6 +25,8 @@ from .services import RoomServices
 from .settings import DEFAULTS
 from .zones import UNKNOWN, ZoneEngine, contains
 
+TOP_NEAR_M = .45         # sitting closer than SEATED_FROM_M, a wave takes the highest point this near the track (_top_near):
+                         # a hand held up or waving sitting was 0.11 to 0.40 m from the body on 11/5
 STALE_MS = 5000          # SRS-03: no report for 5 s
 WALL_MARGIN_M = .3       # tracks wander a little past a wall someone is standing at
 FOLLOWED_M, FOLLOWED_MS = 1.0, 30_000   # a track this close to where someone inside was last seen, this recently, is them
@@ -31,7 +36,7 @@ CLOUD_PARTS_MS = 500     # a frame's point cloud parts come together; one still 
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
-REST_KINDS = ("bed", "seat")
+REST_KINDS = ("bed", "seat", "sofa")
 BARELY_MOVING_MS = 30 * 60_000  # someone staying this close to one spot this long
 RESTING_MS = 12 * 3_600_000   # how long someone last seen in a bed or chair is taken to still be there
 ROSE_MS = 5000           # a track that began there has to last this long to say they got up
@@ -135,12 +140,15 @@ class GatewayState:
         self.rate = 1.0          # frames a second over 10, from the radar's frame period; counts of frames scale with it
         self.steady = Steady()
         self.people = People()
+        self.presence = learned.Presence()   # the learned check on People's choice (tracking.learned)
+        self.statures = Statures()           # each person's own head and body heights
         self.postures = Postures()
         self.motion_ms = None
         self.someone_ms = None
         self.watching_since_ms = None
         self.settings = settings
         self.care = CareWatch()
+        self.rest = RestWatch(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1)   # beds and sofas
         self.configure_care()
         self.services = RoomServices(settings)
         self.routines = Routines(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1, practice=kind == "simulator")
@@ -159,7 +167,7 @@ class GatewayState:
                         if presence.confirmed and z["id"] == zone and z["kind"] in REST_KINDS), None)
         if resting:
             self._rested_in(resting, now_ms)
-        return self.zones.no_data(now_ms) + self.care.no_data()
+        return self.zones.no_data(now_ms) + self.care.no_data() + self.rest.no_data()
 
     def _rested_in(self, zone, now_ms):
         self.rested_ms = now_ms
@@ -347,6 +355,7 @@ class GatewayState:
             self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar, self._head_mm, self._seated),
                           "parts": self._parts(people, cloud, radar)}
             self.bodies.frame(people, cloud, now_ms)
+            self.presence.cloud(now_ms, cloud)
             self.facing.frame(people, cloud, now_ms, self._rules_m(), radar)
             self.cloud_parts = None
 
@@ -366,6 +375,8 @@ class GatewayState:
         self.link_health.reset()
         self.steady = Steady()
         self.people = People()
+        self.presence = learned.Presence()
+        self.statures = Statures()
         self.postures = Postures()
         self.hands = Hands()
         self.bodies = Bodies()
@@ -409,6 +420,16 @@ class GatewayState:
         self.indoors = {track: seen for track, seen in self.indoors.items() if abs(now_ms - seen[0]) <= FOLLOWED_MS}
         return [target for target, _, _ in kept]
 
+    def _learned(self):
+        """The trained presence model while Settings has it on, for the real radar and replays. The practice person has
+        no point cloud, which the model would take for a track left behind."""
+        try:
+            on = self.settings["tracking"]["learned"]
+        except KeyError:   # settings made before the switch existed
+            on = False
+        profile = (self.radar.status or {}).get("profile")
+        return learned.shared() if on and self.kind != "simulator" and profile == learned.PROFILE else None
+
     def _resting(self, track):
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] in REST_KINDS
@@ -432,7 +453,19 @@ class GatewayState:
         standing, and their head over the seated line drew a hand held up for 3 s. So then the head is taken as standing."""
         posture = "stand" if self.postures.just_up(track) else self.postures.of(track)
         share = {"stand": 1.0, "sit": SEATED_HEAD}.get(posture)
-        return None if share is None else (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
+        if share is None:
+            return None
+        line = (share * self.settings["person"]["height_m"] - self.radar_pose["height"]) * 1000
+        own = self.statures.head(track, posture)
+        # this person's own head, learnt from their points (stature.py), only ever raises the line: a sparse cloud's top is
+        # often a shoulder, and on 11/9 using it as it was drew a hand in 13.5% of seated frames, against 10.1% before
+        return line if own is None else max(line, own * 1000)
+
+    def _arm_up(self, track):
+        """Is a hand drawn up for this person that Postures should take as an arm? Not one drawn sitting right over them:
+        on 11/9 standing up 0.55 m from the radar, the head over the seated line was drawn as a hand 0.06 to 0.17 m from
+        the body, and with every frame armed the head was never seen up, so they read sitting for 23 s."""
+        return track in self.hands.up and track not in self.hands.close_in
 
     def _seated(self, track):
         """Is the head _head_mm gives for this person a seated one?"""
@@ -462,8 +495,13 @@ class GatewayState:
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self._rules_m()
         people = self.people.among(inside, now_ms, told, p["targets"])
-        notes = self.postures.frame(people, self._rules_m(), now_ms, motions, lambda track: track in self.hands.up,
+        self.presence.trees = self._learned()
+        people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
+                                     self.radar_pose)
+        notes = self.postures.frame(people, self._rules_m(), now_ms, self._first_tops(people, motions, p["frame"]), self._arm_up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
+        self.statures.frame(people, {motion["track"]: motion for motion in told}, self.postures.of, lambda track: track in self.hands.up,
+                            now_ms)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
@@ -474,15 +512,18 @@ class GatewayState:
         if targets:
             self.someone_ms = now_ms
         self._got_up(targets, now_ms)
-        notes += self.zones.frame(targets, now_ms) + self._wave(p, now_ms)
+        zone_notes = self.zones.frame(targets, now_ms)
+        notes += zone_notes + self._wave(p, now_ms)
         for kind, detail in notes:
             if kind == "zone.left" and detail.get("lost") and detail["kind"] in REST_KINDS and detail["stayed_ms"] >= ROSE_MS:
                 self._rested_in(next(z for z in self.zones.zones if z["id"] == detail["zone"]), now_ms)
         self._anchor(targets, now_ms)
         if self.settings["care"]["enabled"]:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
-                notes += self.care.waved(detail["track"])
+                notes += self.care.waved(detail["track"]) + self.rest.waved(detail["track"], now_ms)
             notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard)
+        notes += self.rest.frame(targets, {motion["track"]: motion for motion in told or []}, zone_notes, now_ms, self._minute(now_ms),
+                                 self.postures.dropped_at)
         return notes
 
     def _targets(self, p, now_ms):
@@ -523,13 +564,47 @@ class GatewayState:
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             where = (target.get("x_mm", 0) / 1000 - self.radar_pose["x"], target.get("y_mm", 0) / 1000 - self.radar_pose["y"])
             seated = self.postures.of(motion["track"]) == "sit"
-            heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self._rules_m(), seated)
+            head = self.statures.head(motion["track"], "sit" if seated else "stand")
+            if seated and math.hypot(*where) < SEATED_FROM_M:
+                motion = self._top_near(motion, target, p["frame"])
+            heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self._rules_m(), seated,
+                                        None if head is None else head + self._rules_m())
             if heard_wave and not self.postures.just_swapped(motion["track"], now_ms, WAVE_AFTER_SWAP_MS):
                 zone = self.zones.holding(motion["track"])
                 notes.append(("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],
                                                "kind": zone and zone["kind"]}))
         self.waves = {track: detector for track, detector in self.waves.items() if track in heard}
         return notes
+
+    def _first_tops(self, people, motions, frame):
+        """The node's summaries for Postures, with the highest point from near the body (_top_near) for a track close by
+        that has no posture yet. Its first readings set the posture, and the node takes the top from 0.8 m round, which
+        close by reaches the radar's own clutter: on 11/10 the Hub restarted with someone seated 0.64 m off, 78% of the
+        first tops were a point by the radar 1.66 m up, and they read standing 37 s."""
+        if not motions:
+            return motions
+        where = {target["id"]: placed(target, self.radar_pose) for target in people}
+        out = []
+        for motion in motions:
+            target = where.get(motion["track"])
+            if (target is not None and self.postures.of(motion["track"]) is None
+                    and math.hypot(target["x_mm"] / 1000 - self.radar_pose["x"], target["y_mm"] / 1000 - self.radar_pose["y"]) < SEATED_FROM_M):
+                motion = self._top_near(motion, target, frame)
+            out.append(motion)
+        return out
+
+    def _top_near(self, motion, target, frame):
+        """The node's summary with its highest point no higher than the cloud's within TOP_NEAR_M of the track. The node
+        takes the top from 0.8 m round it, and at a desk that reaches reflections and stray points: on 11/9, 0.45 to 0.72 m
+        from a seated person, 1.7 to 2.4 m off the floor, they made a raised hand of a chair rolled to and fro, and so false
+        waves. The cloud comes just after the tracks, so it is the last frame's, or the node's top stands."""
+        cloud = self.cloud
+        if not motion.get("near") or cloud is None or not 0 <= frame - cloud["frame"] <= 1:
+            return motion
+        x, y = target.get("x_mm", 0), target.get("y_mm", 0)
+        near = [point[2] for point in cloud["points"] if math.hypot(point[0] - x, point[1] - y) <= TOP_NEAR_M * 1000]
+        top = max(near) / 1000 if near else min(motion["top_m"], motion["height_m"])
+        return {**motion, "top_m": min(top, motion["top_m"]), "node_top_m": motion["top_m"]}
 
     def _finish_restart(self, now_ms):
         record = self.restart
@@ -608,7 +683,14 @@ class GatewayState:
             notes.append(("radar.stale", {}))
         notes += self._review(now_ms) + self.services.tick(now_ms)
         reporting = not self.framed or self._frame_is_fresh(now_ms)
-        return self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
+        notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
+        return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None)
+
+    def concern(self, now_ms):
+        """What most needs someone to look: the care watch's, or a bed's or sofa's (rest.py). The floor wins a tie."""
+        care, rest = self.care.snapshot(now_ms), self.rest.snapshot(now_ms)
+        rank = {"remind": 1, "check": 2, "alert": 3}
+        return rest if care is None or (rest is not None and rank[rest["stage"]] > rank[care["stage"]]) else care
 
     def fps(self, now_ms):
         while self.frame_times and now_ms - self.frame_times[0] > FPS_WINDOW_MS:
@@ -640,7 +722,8 @@ class GatewayState:
             "zones": self._zones_now(now_ms),
             "restart": self.restart,
             "hands": self.motion_ms is not None and now_ms - self.motion_ms <= MOTION_FRESH_MS,
-            "care": self.care.snapshot(now_ms),
+            "care": self.concern(now_ms),
+            "rest": self.rest.status(),
             "occupancy": self.occupancy(now_ms),
             "services": {**self.services.snapshot(now_ms), "carried_out": self.kind == "simulator"},
             "routines": self.routines.snapshot(),

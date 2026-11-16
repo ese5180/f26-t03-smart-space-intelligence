@@ -641,5 +641,70 @@ class WallTests(unittest.TestCase):
         self.assertTrue(in_room(outline, 2.2, 3, .3))
 
 
+
+class TopNearTests(unittest.TestCase):
+    """Sitting close by, a wave takes the highest point from the cloud within TOP_NEAR_M of the track: on 11/9 points
+    0.45 to 0.72 m from a seated person made a raised hand of a chair rolled to and fro."""
+
+    def setUp(self):
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402")
+        self.s.cloud = {"frame": 10, "points": [[600, 1000, 400, 0, 10], [100, 1000, 100, 0, 10]]}
+        self.motion = {"track": 1, "near": 5, "top_m": .4, "height_m": -.3}
+
+    def top(self, frame, x=0):
+        return self.s._top_near(self.motion, {"id": 1, "x_mm": x, "y_mm": 1000}, frame)["top_m"]
+
+    def test_a_point_far_to_the_side_is_left_out(self):
+        self.assertAlmostEqual(self.top(11), .1)
+
+    def test_one_near_the_body_counts(self):
+        self.assertAlmostEqual(self.top(11, x=500), .4)
+
+    def test_an_old_cloud_leaves_the_node_s_top(self):
+        self.assertAlmostEqual(self.top(14), .4)
+
+    def test_with_no_point_near_it_is_no_higher_than_the_body(self):
+        self.s.cloud["points"] = [[900, 1000, 400, 0, 10]]
+        self.assertAlmostEqual(self.top(11), -.3)
+
+
+class FirstTopsTests(unittest.TestCase):
+    """A track close by with no posture yet takes its highest point from near the body: on 11/10 the Hub restarted with
+    someone seated 0.64 m off, the first tops were the radar's own clutter, and they read standing 37 s."""
+
+    def setUp(self):
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402")
+        self.s.cloud = {"frame": 10, "points": [[0, 100, 30, 0, 10], [0, 640, -300, 0, 10]]}
+        self.motion = {"track": 1, "near": 5, "top_m": .03, "height_m": -.6}
+
+    def top(self, y_mm):
+        return self.s._first_tops([{"id": 1, "x_mm": 0, "y_mm": y_mm}], [self.motion], 11)[0]["top_m"]
+
+    def test_close_by_the_clutter_by_the_radar_is_left_out(self):
+        self.assertAlmostEqual(self.top(640), -.3)
+
+    def test_further_off_the_node_s_top_stands(self):
+        self.assertAlmostEqual(self.top(1500), .03)
+
+
+class ArmUpTests(unittest.TestCase):
+    """What Postures is told of a raised hand: not one drawn sitting right over the person, which is as often their head
+    as they stand up (hands.close_in)."""
+
+    def setUp(self):
+        self.s = GatewayState("gw-1", "gateway", "10.0.0.2:7402")
+        self.s.hands.up[1] = (0, 0, 2000, 100, 0)
+
+    def test_a_drawn_hand_is_an_arm(self):
+        self.assertTrue(self.s._arm_up(1))
+
+    def test_but_not_one_right_over_a_sitter(self):
+        self.s.hands.close_in.add(1)
+        self.assertFalse(self.s._arm_up(1))
+
+    def test_no_hand_no_arm(self):
+        self.assertFalse(self.s._arm_up(2))
+
+
 if __name__ == "__main__":
     unittest.main()

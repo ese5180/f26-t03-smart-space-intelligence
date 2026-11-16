@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 ROOM_ID = "default"
-ZONE_KINDS = ("bed", "seat", "bathroom", "door", "path", "curtain", "other")
+ZONE_KINDS = ("bed", "seat", "sofa", "bathroom", "door", "path", "curtain", "other")
 
 # Zones that fit the demo room model. A new room starts from these.
 TEMPLATE = [

@@ -99,6 +99,46 @@ class Heard(unittest.TestCase):
         self.assertEqual([target["id"] for target in seen], [1])
 
 
+class KeptAlive(unittest.TestCase):
+    """11/11 in a classroom: two and three people standing 2.4 to 2.8 m from the radar, one of them not counted for whole steps.
+    The tracker had begun their track again when tracks swapped over, it had not walked, and it was too far out to be heard,
+    though the radar moved it with points every frame, as it does a body."""
+
+    def setUp(self):
+        self.people = People()
+        self.t_ms = 0
+
+    def run_with(self, counted, x, y, frames, still=False):
+        if not self.t_ms:
+            self.people.among([track(1, *counted)], 0)
+        for _ in range(frames):
+            self.t_ms += PERIOD_MS
+            wobble = 0 if still else (self.t_ms // PERIOD_MS % 3 - 1) * 30
+            targets = [track(1, *counted), track(2, x + wobble, y)]
+            seen = self.people.among(targets, self.t_ms, [{"track": 1, "near": 20}, {"track": 2, "near": 6}])
+        return [target["id"] for target in seen]
+
+    def test_a_far_track_the_radar_keeps_moving_with_points_counts_after_three_seconds(self):
+        self.assertEqual(self.run_with((-1000, 2200), 900, 2500, 25), [1])
+        self.assertEqual(self.run_with((-1000, 2200), 900, 2500, 15), [1, 2])
+
+    def test_one_the_radar_does_not_move_stays_doubtful(self):
+        self.assertEqual(self.run_with((-1000, 2200), 900, 2500, 60, still=True), [1])
+
+    def test_one_where_a_counted_person_would_be_reflected_stays_doubtful(self):
+        self.assertEqual(self.run_with((300, 1200), 650, 2700, 60), [1])
+
+    def test_one_further_out_than_the_far_reach_stays_doubtful(self):
+        self.assertEqual(self.run_with((-1000, 2200), 900, 3300, 60), [1])
+
+    def test_nobody_else_counted_means_the_rule_does_not_apply(self):
+        people = People()
+        people.among([track(1, -1000, 2200)], 0)
+        for frame in range(1, 40):   # the person's track ends: the far one alone is not taken for a body this way
+            seen = people.among([track(2, 900 + (frame % 3 - 1) * 30, 2500)], frame * PERIOD_MS, [{"track": 2, "near": 6}])
+        self.assertEqual(people._kept_alive(people.tracks[2], track(2, 900, 2500), []), False)
+
+
 class SlidingAlone(unittest.TestCase):
     """11/1, 19:18:43: someone sitting at (-0.2, 0.8), and their track slid to a reflection at (-1.5, 1.4) with no fast point."""
     SEAT = (-200, 800)
@@ -654,6 +694,33 @@ class OneBody(unittest.TestCase):
         for i in range(1, 80):   # walks in from 3.5 m and stops 0.4 m beside the first
             seen = ids(people, high(1, 0, 2000, 1.2), high(2, 400, max(2000, 3500 - i * 100), 1.2), t_ms=i * PERIOD_MS)
         self.assertEqual(seen, [1, 2])
+
+    def test_alone_a_track_beside_someone_stays_them_when_only_they_move_off(self):
+        """11/9: a track begun on a reflection 0.83 m from a seated person was shown as a second person once they
+        rolled their chair back 0.4 m, though it had moved 0.1 m itself."""
+        people = People()
+        t = 0
+        for i in range(6100):   # watched alone more than COMPANY_MEMORY_MS
+            t = i * PERIOD_MS
+            ids(people, high(1, 0, 900, 1.0), t_ms=t)
+        for i in range(1, 30):
+            ids(people, high(1, 0, 900, 1.0), high(2, 700, 450, 1.0), t_ms=t + i * PERIOD_MS)
+        for i in range(30, 100):   # they roll back 0.45 m: 1.1 m apart for 7 s
+            seen = ids(people, high(1, 0, 1350, 1.0), high(2, 750, 450, 1.0), t_ms=t + i * PERIOD_MS)
+        self.assertEqual(seen, [1])
+
+    def test_but_down_near_the_floor_it_gets_clear_as_before(self):
+        """Going down, a body may go on in a new track beside the old one: that has to be able to count."""
+        people = People()
+        t = 0
+        for i in range(6100):
+            t = i * PERIOD_MS
+            ids(people, high(1, 0, 900, 1.0), t_ms=t)
+        for i in range(1, 30):
+            ids(people, high(1, 0, 900, 1.0), high(2, 700, 450, .3), t_ms=t + i * PERIOD_MS)
+        for i in range(30, 100):
+            seen = ids(people, high(1, 0, 2500, 1.0), high(2, 750, 450, .3), t_ms=t + i * PERIOD_MS)
+        self.assertIn(2, seen)
 
     def test_lying_down_one_body_reaches_further(self):
         """11/4: going down to the floor split one body's two tracks 1.45 m apart, and lying there they were 0.85 m apart."""

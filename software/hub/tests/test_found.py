@@ -236,7 +236,7 @@ class Days(unittest.TestCase):
         self.assertEqual(notes, [("routine.back", {"away_s": 0})])
 
     def test_a_night_that_ends_near_midnight_is_still_summed_up(self):
-        routines = Routines(merged(DEFAULTS, {"routines": {"night_on": True}, "night_path": {"from": "22:00", "to": "23:50"}}))
+        routines = Routines(merged(DEFAULTS, {"routines": {"night_on": True}, "rest": {"night_from": "22:00", "night_to": "23:50"}}))
         routines.tick(NOON, 23 * 60, self.SEEN)
         self.assertEqual(routines.tick(NOON + 60 * MINUTE, 15, self.SEEN), [])
         self.assertEqual(kinds(routines.tick(NOON + 61 * MINUTE, 21, self.SEEN)), ["routine.night_summary"])
