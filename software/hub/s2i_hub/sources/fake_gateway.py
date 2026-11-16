@@ -28,6 +28,7 @@ class FakeGateway:
         self.frame = 0
         self.rejected = 0
         self.lights = []         # light commands the Hub sent, each answered OK as a light node would
+        self.light_link = 2      # practice has a light node, subscribed; 0 takes it away
         self.frames_sent = 0
         self.points_peak = 0
         self.start_time = time.monotonic()
@@ -170,7 +171,7 @@ class FakeGateway:
         diag = p.BLE_DIAG.pack(1, 0, link, SYNTHETIC if link else 255, 247 if link else 0, 0, 77, 1,
                                self.frames_sent, 0, 0, 0, 0, 0)
         self.send(p.BLE_DIAGNOSTICS, diag)
-        self.send(p.BLE_DIAGNOSTICS, p.BLE_DIAG.pack(1, 1, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        self.send(p.BLE_DIAGNOSTICS, p.BLE_DIAG.pack(1, 1, self.light_link, 255, 23 if self.light_link else 0, 0, 0, 0, len(self.lights), 0, 0, 0, 0, 0))
         if link == 2:
             status = p.STATUS.pack(1, SYNTHETIC, 77, 1000, self.frame, 0, 0, 0, 500000, 0, 0)
             self.send(p.NODE_STATUS, status + bytes([0]) + self.points_peak.to_bytes(2, "little"))

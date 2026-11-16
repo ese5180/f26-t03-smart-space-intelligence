@@ -43,6 +43,27 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.encode_light_command(*args)
 
+    def test_light_effect_round_trip(self):
+        payload = p.encode_light_effect(70001, "chase", 0b0110, 80, (1, 2, 3), (4, 5, 6), 200, 9)
+        self.assertEqual(len(payload), 13)
+        got = p.decode(p.envelope(p.LIGHT_COMMAND, payload))
+        self.assertEqual({key: got[key] for key in ("command_seq", "effect", "mask", "brightness", "red", "green", "blue",
+                                                    "red2", "green2", "blue2", "speed", "param")},
+                         {"command_seq": 70001 & 0xFFFF, "effect": "chase", "mask": 0b0110, "brightness": 80, "red": 1,
+                          "green": 2, "blue": 3, "red2": 4, "green2": 5, "blue2": 6, "speed": 200, "param": 9})
+        self.assertEqual(p.decode(p.envelope(p.LIGHT_COMMAND, p.encode_light_command(1, 1, 1, 1, 1, 1)))["effect"], "static")
+
+    def test_light_effect_values_are_checked(self):
+        good = dict(seq=1, effect="wave", mask=1, brightness=50, colour=(1, 1, 1), colour2=(0, 0, 0), speed=10, param=0)
+        for change in ({"effect": "follow"}, {"mask": 16}, {"brightness": 101}, {"colour": (256, 0, 0)}, {"colour2": (0, 0)},
+                       {"speed": 256}, {"param": -1}):
+            with self.assertRaises(ValueError):
+                p.encode_light_effect(**{**good, **change})
+        unknown = bytearray(p.encode_light_effect(**good))
+        unknown[2] = len(p.LIGHT_EFFECTS)
+        with self.assertRaises(ValueError):
+            p.decode(p.envelope(p.LIGHT_COMMAND, bytes(unknown)))
+
     def test_gateway_info_round_trip(self):
         payload = p.encode_gateway_info((0, 2, 1), confirmed=False, build_id=bytes(range(8)))
         self.assertEqual(len(payload), 16)

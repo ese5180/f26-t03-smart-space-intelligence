@@ -9,6 +9,7 @@ import time
 from . import drills, gateway_wifi, notify, ota, protocol, strips
 from .homeassistant import PASSWORD_FILE, HomeAssistant
 from .insights import Insights
+from .lights import LightDirector
 from .rest import RestProfile
 from .rooms import Rooms, in_room
 from .settings import Settings
@@ -57,6 +58,7 @@ class Hub:
         self.states = {}
         self.sources = {}
         self.light_seq = 0
+        self.directors = {}       # gateway id -> what its light strip shows
         self.tasks = []
         self.subscribers = set()
         self.replay_task = None
@@ -102,6 +104,11 @@ class Hub:
             self.insights.frame(self._countable(state), now)
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, packet, now)
+        director = self.directors.get(gateway_id)
+        if director and packet.get("kind") == protocol.LIGHT_ACK:
+            director.acked(packet["command_seq"], packet["result"], now)
+        if director and new_frame:
+            director.frame(state.frame["targets"], now)
         if new_frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
                            **state.frame, "bursts": state.wave_building})
@@ -140,7 +147,10 @@ class Hub:
         return {**detail, "zone": None, "name": None, "kind": None} if private else detail
 
     def _notes(self, state, notes, now):
+        director = self.directors.get(state.id)
         for kind, detail in notes:
+            if director:
+                director.note(kind, detail, now)
             if self._kept(state, kind, detail):
                 entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")
                 self._publish({"type": "timeline", "entry": entry})
@@ -234,7 +244,8 @@ class Hub:
 
     def snapshot(self):
         now = wall_ms()
-        return {"t_ms": now, "gateways": [s.snapshot(self._clock(s, now)) for s in self.states.values()],
+        return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None}
+                                          for s in self.states.values()],
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
@@ -335,6 +346,8 @@ class Hub:
                 self._notes(state, state.care.acknowledge("off"), now)
             if not (values["care"]["enabled"] and values["rest"]["enabled"]):
                 self._notes(state, state.rest.acknowledge(now, "off"), now)
+            if state.id in self.directors:
+                self.directors[state.id].update(now)
         return values
 
     def acknowledge_care(self, gateway_id):
@@ -577,6 +590,8 @@ class Hub:
             for state in list(self.states.values()):
                 if state.kind != "replay":
                     self._notes(state, state.tick(now), now)
+                if state.id in self.directors:
+                    self.directors[state.id].tick(now)
                 if state.kind == "gateway":
                     self._tally(state, now)
             if ticks % TIDY_EVERY_S == 0:
@@ -641,7 +656,15 @@ class Hub:
         if kind == "gateway":
             self.states[gateway_id].rest.profile = self.rest_profile   # practice and replays learn nothing that lasts
         self.sources[gateway_id] = GatewaySource(gateway_id, host, port, self)
+        self.directors[gateway_id] = LightDirector(self.settings, lambda: self.rooms.shape, lambda command: self._send_light(gateway_id, command))
         self.tasks.append(asyncio.create_task(self.sources[gateway_id].run()))
+
+    def _send_light(self, gateway_id, command):
+        """Queue one command for the light node. Its seq, or None if too many are waiting."""
+        self.light_seq = (self.light_seq + 1) & 0xFFFF
+        payload = protocol.encode_light_effect(self.light_seq, command["effect"], command["mask"], command["brightness"],
+                                               command["color"], command["color2"], command["speed"], command["param"])
+        return self.light_seq if self.sources[gateway_id].send(protocol.LIGHT_COMMAND, payload) else None
 
     def light(self, gateway_id, mask, brightness, colour):
         """Send the light node a command through its gateway. Returns the command's seq, whose ACK comes back as light.last_ack,

@@ -29,8 +29,13 @@ HELLO, TARGETS, NODE_STATUS, GATEWAY_STATUS = 0, 1, 2, 3
 BLE_DIAGNOSTICS, LIGHT_ACK, GATEWAY_INFO, POINTS = 4, 5, 6, 7
 TEST_INPUT, INFO_REQUEST, LIGHT_COMMAND = 129, 130, 131
 LIGHT_COMMAND_PAYLOAD = struct.Struct("<HBBBBB")   # seq, segment mask, brightness %, red, green, blue: as s2i_ble.h
+# From 11/16 the same command can carry an effect, which the light node animates by itself: seq, effect, segment mask,
+# brightness %, a colour, a second colour, speed and a value of the effect's own (s2i_ble.h)
+LIGHT_EFFECT_PAYLOAD = struct.Struct("<HBBB3B3BBB")
+LIGHT_EFFECTS = ("static", "breathe", "blink", "spectrum", "wave", "chase", "twinkle", "spot")
 LIGHT_SEGMENTS, LIGHT_MAX_BRIGHTNESS = 4, 100
 LIGHT_RESULTS = ("ok", "bad length", "bad value", "busy")
+LIGHT_OK, LIGHT_BUSY = 0, 3
 
 SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
 ROLES = ("radar", "light")
@@ -97,6 +102,16 @@ def encode_light_command(seq, mask, brightness, red, green, blue):
             not all(0 <= value <= 255 for value in (red, green, blue)):
         raise ValueError("Invalid light command")
     return LIGHT_COMMAND_PAYLOAD.pack(seq & 0xFFFF, mask, brightness, red, green, blue)
+
+
+def encode_light_effect(seq, effect, mask, brightness, colour, colour2=(0, 0, 0), speed=0, param=0):
+    """An effect for the light node, by name from LIGHT_EFFECTS. speed runs 0 to 255 from slow to fast; for spot it is the
+    half width and param the centre, both in 255ths of the strip from its DIN end. For wave and chase, param 1 runs
+    them towards the DIN end."""
+    if effect not in LIGHT_EFFECTS or not 0 <= mask < 1 << LIGHT_SEGMENTS or not 0 <= brightness <= LIGHT_MAX_BRIGHTNESS or \
+            not all(0 <= value <= 255 for value in (*colour, *colour2, speed, param)) or len(colour) != 3 or len(colour2) != 3:
+        raise ValueError("Invalid light effect")
+    return LIGHT_EFFECT_PAYLOAD.pack(seq & 0xFFFF, LIGHT_EFFECTS.index(effect), mask, brightness, *colour, *colour2, speed, param)
 
 
 def decode_targets(data):
@@ -255,9 +270,17 @@ def decode(data):
     elif kind == POINTS:
         result.update(decode_points(payload))
     elif kind == LIGHT_COMMAND:
-        if len(payload) != LIGHT_COMMAND_PAYLOAD.size:
+        if len(payload) == LIGHT_EFFECT_PAYLOAD.size:
+            fields = LIGHT_EFFECT_PAYLOAD.unpack(payload)
+            if fields[1] >= len(LIGHT_EFFECTS):
+                raise ValueError("Unknown light effect")
+            result.update(zip(("command_seq", "effect", "mask", "brightness", "red", "green", "blue", "red2", "green2", "blue2",
+                               "speed", "param"), (fields[0], LIGHT_EFFECTS[fields[1]], *fields[2:])))
+        elif len(payload) == LIGHT_COMMAND_PAYLOAD.size:
+            result.update(zip(("command_seq", "mask", "brightness", "red", "green", "blue"), LIGHT_COMMAND_PAYLOAD.unpack(payload)),
+                          effect="static")
+        else:
             raise ValueError("Invalid light command size")
-        result.update(zip(("command_seq", "mask", "brightness", "red", "green", "blue"), LIGHT_COMMAND_PAYLOAD.unpack(payload)))
     elif kind == GATEWAY_STATUS:
         if len(payload) != HEALTH.size:
             raise ValueError("Invalid gateway status")

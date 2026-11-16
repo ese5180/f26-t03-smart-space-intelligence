@@ -1,7 +1,8 @@
 """Room services as pure rules: what happened in, what the room's devices should do out. Nothing here touches the network.
 
-Each source has its own copy, so practice and recordings never move the live room. Light and curtain commands have no
-path to the gateway yet, so a decision is only carried out in practice; on a live gateway it is logged as a decision."""
+Each source has its own copy, so practice and recordings never move the live room. A light decision goes to the strip
+through lights.py, which also knows what else the strip may be showing. Curtain commands have no path to a motor yet, so
+those are only carried out in practice; on a live gateway they are logged as decisions."""
 CURTAIN_TRAVEL_MS = 8000
 
 

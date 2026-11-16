@@ -9,6 +9,10 @@ DEFAULTS = {
     "room_name": "Demo room",
     "night_path": {"enabled": True, "from": "22:00", "to": "07:00", "brightness": 20, "hold_s": 60},
     "curtain_wave": {"enabled": True, "anywhere": False},
+    # the light strip (lights.py): the scene chosen on the Lights page, and what the room may do with the strip
+    "lights": {"alarm": True, "follow_path": True, "din_at_start": True,
+               "scene": {"on": False, "effect": "static", "color": [255, 170, 90], "color2": [0, 0, 0], "brightness": 60,
+                         "speed": 128, "segments": [1, 2, 3, 4], "reverse": False}},
     "care": {"enabled": True, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 20, "abrupt_alert_s": 60},
     # beds and sofas (rest.py): asked about after too long or too still there. The user's rules of 11/10. Each wait that is
     # learned stays between its _low_s and _high_s

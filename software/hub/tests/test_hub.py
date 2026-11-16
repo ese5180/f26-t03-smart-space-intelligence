@@ -67,6 +67,23 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
                          (seq, 0b0011, 40, 255, 160, 60))
         self.assertEqual(self.state.light_ack["result"], 0)
 
+    async def test_the_scene_reaches_the_light_node_and_the_alarm_takes_over(self):
+        await self.start_hub()
+        director = self.hub.directors["gw-1"]
+        await wait_for(lambda: director.online and self.fake.lights)
+        self.assertEqual(self.fake.lights[-1]["brightness"], 0)   # the Hub starts the strip off
+        scene = {"on": True, "effect": "wave", "color": [10, 20, 30], "color2": [0, 0, 0], "brightness": 45, "speed": 99,
+                 "segments": [2, 3], "reverse": True}
+        self.hub.update_settings({"lights": {"scene": scene}})
+        await wait_for(lambda: self.fake.lights[-1].get("effect") == "wave")
+        sent = self.fake.lights[-1]
+        self.assertEqual((sent["mask"], sent["brightness"], sent["speed"], sent["param"]), (0b0110, 45, 99, 1))
+        await wait_for(lambda: director.pending is None)
+        self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
+        await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
+        self.assertEqual((self.fake.lights[-1]["red"], self.fake.lights[-1]["green"]), (255, 0))
+        self.assertEqual(self.hub.snapshot()["gateways"][0]["lights"]["showing"], "alarm")
+
     async def test_no_light_command_without_a_gateway(self):
         await self.start_hub()
         with self.assertRaises(ValueError):

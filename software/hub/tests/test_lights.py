@@ -1,0 +1,224 @@
+"""What the light strip is told to show: the scene, the care alarm over it, the night path under it, and following someone."""
+import copy
+import sys
+from pathlib import Path
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import protocol as p
+from s2i_hub.lights import ALARM, ASKING, FOLLOW_EVERY_MS, OFF, WARM, LightDirector, along_strip
+from s2i_hub.settings import DEFAULTS
+
+ROOM = {"outline": [[0, 0], [4, 0], [4, 3], [0, 3]], "lights": [{"wall": 0, "at": 1, "length": 2, "height": .3, "leds": 30}]}
+
+
+def person(x, y):
+    return {"id": 1, "x_mm": round(x * 1000), "y_mm": round(y * 1000)}
+
+
+class Director(unittest.TestCase):
+    def setUp(self):
+        self.settings = {"lights": copy.deepcopy(DEFAULTS["lights"])}
+        self.shape = None
+        self.sent = []
+        self.director = LightDirector(self.settings, lambda: self.shape, self._send)
+        self.now = 1000
+
+    def _send(self, command):
+        self.sent.append(command)
+        return len(self.sent)
+
+    def online(self):
+        self.director.note("light.link", {"link": "subscribed"}, self.now)
+
+    def answer(self, result=p.LIGHT_OK):
+        self.director.acked(len(self.sent), result, self.now)
+
+    def scene(self, **change):
+        self.settings["lights"]["scene"].update(on=True, **change)
+        self.director.update(self.now)
+
+    def test_where_someone_is_along_the_strip(self):
+        self.assertEqual(along_strip(ROOM, 2, 1), 128)
+        self.assertEqual((along_strip(ROOM, 1.5, 1), along_strip(ROOM, 1.5, 1, din_at_start=False)), (64, 191))
+        self.assertEqual(along_strip(ROOM, 3.5, 2), 255)
+        self.assertEqual(along_strip(ROOM, -1, 2), 0)
+        self.assertIsNone(along_strip({**ROOM, "lights": []}, 2, 1))
+        self.assertIsNone(along_strip(None, 2, 1))
+
+    def test_nothing_is_sent_until_the_light_node_is_there(self):
+        self.scene()
+        self.assertEqual(self.sent, [])
+        self.online()
+        self.assertEqual(self.sent[-1]["effect"], "static")
+        self.assertEqual(self.sent[-1]["color"], (255, 170, 90))
+
+    def test_a_scene_is_one_command_and_a_change_is_another(self):
+        self.online()
+        self.answer()
+        self.assertEqual(self.sent, [OFF])
+        self.scene(effect="wave", segments=[1, 2], reverse=True, speed=200)
+        self.assertEqual(self.sent[-1], {"effect": "wave", "mask": 0b0011, "brightness": 60, "color": (255, 170, 90),
+                                         "color2": (0, 0, 0), "speed": 200, "param": 1})
+        self.answer()
+        self.director.update(self.now)
+        self.director.tick(self.now + 5000)
+        self.assertEqual(len(self.sent), 2)
+        self.scene(brightness=30)
+        self.assertEqual(len(self.sent), 3)
+        self.assertEqual(self.sent[-1]["brightness"], 30)
+
+    def test_the_next_command_waits_for_the_last_ones_answer(self):
+        self.online()
+        self.scene(effect="breathe")
+        self.scene(effect="blink")
+        self.assertEqual([c["effect"] for c in self.sent], ["static"])
+        self.answer()
+        self.assertEqual([c["effect"] for c in self.sent], ["static", "blink"])
+
+    def test_asking_then_the_alarm_then_back_to_the_scene(self):
+        self.online()
+        self.scene(effect="spectrum")
+        self.answer()
+        self.answer()
+        self.director.note("care.check", {"track": 4, "floor": True}, self.now)
+        self.assertEqual(self.sent[-1], ASKING)
+        self.answer()
+        self.director.note("care.alert", {"track": 4, "floor": True}, self.now)
+        self.assertEqual(self.sent[-1], ALARM)
+        self.assertEqual(self.director.snapshot()["showing"], "alarm")
+        self.answer()
+        self.director.note("care.cleared", {"track": 4, "reason": "moving"}, self.now)
+        self.assertEqual(self.sent[-1]["effect"], "spectrum")
+
+    def test_one_alarm_keeps_the_strip_red_while_another_concern_ends(self):
+        self.online()
+        self.answer()
+        self.director.note("care.alert", {"track": 4}, self.now)
+        self.answer()
+        self.director.note("care.check", {"rule": "night", "track": None}, self.now)
+        self.director.note("care.cleared", {"rule": "night", "track": None}, self.now)
+        self.assertEqual(self.sent[-1], ALARM)
+        self.director.note("care.unknown", {"track": 4}, self.now)
+        self.assertEqual(self.sent[-1], OFF)
+
+    def test_the_alarm_can_be_kept_off_the_strip(self):
+        self.settings["lights"]["alarm"] = False
+        self.online()
+        self.answer()
+        self.director.note("care.alert", {"track": 4}, self.now)
+        self.assertEqual(self.sent, [OFF])
+
+    def test_the_night_path_lights_the_whole_strip_when_none_is_drawn(self):
+        self.online()
+        self.answer()
+        self.director.note("service.light", {"on": True, "brightness": 20, "reason": "left the bed"}, self.now)
+        self.assertEqual(self.sent[-1], {**OFF, "mask": 0b1111, "brightness": 20, "color": WARM})
+        self.answer()
+        self.director.note("service.light", {"on": False, "brightness": 0, "reason": "back in bed"}, self.now)
+        self.assertEqual(self.sent[-1], OFF)
+
+    def test_a_scene_that_is_on_wins_over_the_night_path(self):
+        self.online()
+        self.answer()
+        self.scene(effect="twinkle")
+        self.answer()
+        self.director.note("service.light", {"on": True, "brightness": 20, "reason": "left the bed"}, self.now)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_the_night_path_follows_someone_along_a_drawn_strip(self):
+        self.shape = ROOM
+        self.online()
+        self.answer()
+        self.director.frame([person(1.5, 1)], self.now)
+        self.director.note("service.light", {"on": True, "brightness": 20, "reason": "left the bed"}, self.now)
+        self.assertEqual((self.sent[-1]["effect"], self.sent[-1]["param"], self.sent[-1]["color"]), ("spot", 64, WARM))
+        self.director.frame([person(2.5, 1)], self.now + 50)
+        self.assertEqual(len(self.sent), 2)            # still waiting for the answer
+        self.answer()
+        self.director.frame([person(2.5, 1)], self.now + 100)
+        self.assertEqual(len(self.sent), 2)            # too soon after the last
+        self.director.frame([person(2.5, 1)], self.now + FOLLOW_EVERY_MS)
+        self.assertEqual((len(self.sent), self.sent[-1]["param"]), (3, 191))
+        self.answer()
+        self.director.frame([person(2.505, 1)], self.now + 2 * FOLLOW_EVERY_MS)
+        self.assertEqual(len(self.sent), 3)            # a step too small to show
+
+    def test_follow_me_keeps_to_the_person_it_was_following(self):
+        self.shape = ROOM
+        self.online()
+        self.scene(effect="follow")
+        self.answer()
+        self.answer()
+        self.director.frame([person(1.2, 1)], self.now)
+        self.director.frame([person(3, 2.5), person(1.4, 1)], self.now + FOLLOW_EVERY_MS)
+        self.assertEqual(self.sent[-1]["param"], round(255 * .2))
+
+    def test_follow_me_with_the_strip_the_other_way_round(self):
+        self.shape = ROOM
+        self.settings["lights"]["din_at_start"] = False
+        self.online()
+        self.director.frame([person(1.5, 1)], self.now)
+        self.scene(effect="follow")
+        self.answer()
+        self.director.tick(self.now)
+        self.assertEqual(self.sent[-1]["param"], 255 - 64)
+
+    def test_a_busy_answer_is_sent_again_later_and_less_often(self):
+        self.online()
+        self.scene(effect="chase")
+        self.answer(p.LIGHT_BUSY)
+        self.director.tick(self.now + 100)
+        self.assertEqual(len(self.sent), 1)
+        self.director.tick(self.now + 500)
+        self.assertEqual(len(self.sent), 2)
+        self.now += 500
+        self.answer(p.LIGHT_BUSY)
+        self.director.tick(self.now + 500)
+        self.assertEqual(len(self.sent), 2)
+        self.director.tick(self.now + 1000)
+        self.assertEqual(len(self.sent), 3)
+
+    def test_a_command_with_no_answer_is_taken_as_lost(self):
+        self.online()
+        self.scene(effect="blink")
+        self.director.tick(self.now + 1000)
+        self.assertEqual(len(self.sent), 1)
+        self.director.tick(self.now + 2000)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_the_light_node_coming_back_is_told_again(self):
+        self.online()
+        self.scene()
+        self.answer()
+        self.director.note("light.link", {"link": "disconnected"}, self.now)
+        self.scene(effect="spectrum")
+        self.assertEqual(len(self.sent), 2)
+        self.online()
+        self.assertEqual(self.sent[-1]["effect"], "spectrum")
+
+    def test_a_full_queue_is_tried_again(self):
+        self.director.send = lambda command: None
+        self.online()
+        self.director.send = self._send
+        self.director.tick(self.now + 100)
+        self.assertEqual(self.sent, [])
+        self.director.tick(self.now + 500)
+        self.assertEqual(self.sent, [OFF])
+
+    def test_every_command_encodes(self):
+        self.shape = ROOM
+        self.online()
+        for effect in ("static", "breathe", "blink", "spectrum", "wave", "chase", "twinkle", "follow"):
+            self.answer()
+            self.scene(effect=effect)
+        for name, command in (("alarm", ALARM), ("asking", ASKING), ("off", OFF)):
+            self.sent.append(command)
+        for seq, command in enumerate(self.sent):
+            payload = p.encode_light_effect(seq, command["effect"], command["mask"], command["brightness"], command["color"],
+                                            command["color2"], command["speed"], command["param"])
+            self.assertEqual(len(payload), 13)
+
+
+if __name__ == "__main__":
+    unittest.main()

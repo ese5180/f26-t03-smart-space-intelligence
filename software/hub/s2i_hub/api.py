@@ -17,6 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import gateway_wifi
 from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, shortest_wall, tangled
 from .strips import DEFAULT_HEIGHT_M, DEFAULT_LEDS, walls_of
+from .lights import SCENE_EFFECTS
 from .settings import merged
 from .workshop import JOBS
 
@@ -215,6 +216,34 @@ class WaveSettings(BaseModel):
     anywhere: bool
 
 
+
+class SceneSettings(BaseModel):
+    """What the strip shows when the room needs nothing else of it. Segments are numbered from its DIN end."""
+    on: bool
+    effect: Literal[SCENE_EFFECTS]
+    color: tuple[int, int, int]
+    color2: tuple[int, int, int]
+    brightness: int = Field(ge=1, le=100)
+    speed: int = Field(ge=0, le=255)
+    segments: list[int] = Field(min_length=1, max_length=4)
+    reverse: bool
+
+    @model_validator(mode="after")
+    def in_range(self):
+        if any(not 0 <= value <= 255 for value in (*self.color, *self.color2)):
+            raise ValueError("Colours are 0 to 255")
+        if any(not 1 <= segment <= 4 for segment in self.segments) or len(set(self.segments)) != len(self.segments):
+            raise ValueError("Segments are 1 to 4, each once")
+        return self
+
+
+class LightsSettings(BaseModel):
+    alarm: bool
+    follow_path: bool
+    din_at_start: bool
+    scene: SceneSettings
+
+
 class CareSettings(BaseModel):
     enabled: bool
     check_s: int = Field(ge=5, le=MAX_WAIT_S)
@@ -328,6 +357,7 @@ class AllSettings(BaseModel):
     room_name: str = Field(min_length=1, max_length=40)
     night_path: NightPathSettings
     curtain_wave: WaveSettings
+    lights: LightsSettings
     care: CareSettings
     rest: RestSettings
     routines: RoutineSettings
