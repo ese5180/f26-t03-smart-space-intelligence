@@ -27,7 +27,10 @@ GATEWAY_INFO_PAYLOAD = struct.Struct("!5B3x8s")
 
 HELLO, TARGETS, NODE_STATUS, GATEWAY_STATUS = 0, 1, 2, 3
 BLE_DIAGNOSTICS, LIGHT_ACK, GATEWAY_INFO, POINTS = 4, 5, 6, 7
-TEST_INPUT, INFO_REQUEST = 129, 130
+TEST_INPUT, INFO_REQUEST, LIGHT_COMMAND = 129, 130, 131
+LIGHT_COMMAND_PAYLOAD = struct.Struct("<HBBBBB")   # seq, segment mask, brightness %, red, green, blue: as s2i_ble.h
+LIGHT_SEGMENTS, LIGHT_MAX_BRIGHTNESS = 4, 100
+LIGHT_RESULTS = ("ok", "bad length", "bad value", "busy")
 
 SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
 ROLES = ("radar", "light")
@@ -86,6 +89,14 @@ def envelope(kind, payload=b"", boot_id=0, seq=0, uptime_ms=0):
     if len(payload) > MAX_PAYLOAD:
         raise ValueError("Payload exceeds the LAN v1 bound")
     return HEADER.pack(MAGIC, VERSION, kind, boot_id, seq, uptime_ms, len(payload)) + payload
+
+
+def encode_light_command(seq, mask, brightness, red, green, blue):
+    """A command for the light node, which the gateway passes on unchanged. Mask 0 or brightness 0 turns it off."""
+    if not 0 <= mask < 1 << LIGHT_SEGMENTS or not 0 <= brightness <= LIGHT_MAX_BRIGHTNESS or \
+            not all(0 <= value <= 255 for value in (red, green, blue)):
+        raise ValueError("Invalid light command")
+    return LIGHT_COMMAND_PAYLOAD.pack(seq & 0xFFFF, mask, brightness, red, green, blue)
 
 
 def decode_targets(data):
@@ -243,6 +254,10 @@ def decode(data):
         result.update(frame_ms=int.from_bytes(payload[49:51], "little") if len(payload) >= 51 else FRAME_MS)
     elif kind == POINTS:
         result.update(decode_points(payload))
+    elif kind == LIGHT_COMMAND:
+        if len(payload) != LIGHT_COMMAND_PAYLOAD.size:
+            raise ValueError("Invalid light command size")
+        result.update(zip(("command_seq", "mask", "brightness", "red", "green", "blue"), LIGHT_COMMAND_PAYLOAD.unpack(payload)))
     elif kind == GATEWAY_STATUS:
         if len(payload) != HEALTH.size:
             raise ValueError("Invalid gateway status")

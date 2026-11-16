@@ -33,6 +33,16 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(got[0]["unknown"])
         self.assertEqual(got[1]["kind"], p.HELLO)
 
+    def test_light_command_round_trip(self):
+        packet = p.envelope(p.LIGHT_COMMAND, p.encode_light_command(70000, 0b1010, 100, 255, 0, 7))
+        decoded = p.decode(packet)
+        self.assertEqual((decoded["command_seq"], decoded["mask"], decoded["brightness"], decoded["blue"]), (70000 & 0xFFFF, 0b1010, 100, 7))
+
+    def test_light_command_values_are_checked(self):
+        for args in ((1, 0b10000, 50, 1, 1, 1), (1, 1, 101, 1, 1, 1), (1, 1, 50, 256, 1, 1), (1, -1, 50, 1, 1, 1)):
+            with self.assertRaises(ValueError):
+                p.encode_light_command(*args)
+
     def test_gateway_info_round_trip(self):
         payload = p.encode_gateway_info((0, 2, 1), confirmed=False, build_id=bytes(range(8)))
         self.assertEqual(len(payload), 16)

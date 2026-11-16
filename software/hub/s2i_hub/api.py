@@ -166,6 +166,20 @@ class CoachRequest(BaseModel):
     seconds: int = Field(0, ge=0, le=600)
 
 
+class LightRequest(BaseModel):
+    """Light some of the strip's four segments, numbered from the strip's DIN end. No segments or brightness 0 is off."""
+    gateway: str
+    segments: list[int] = Field(default=[1, 2, 3, 4], max_length=4)
+    brightness: int = Field(ge=0, le=100)
+    color: tuple[int, int, int] = (255, 255, 255)
+
+    @model_validator(mode="after")
+    def in_range(self):
+        if any(not 1 <= segment <= 4 for segment in self.segments) or any(not 0 <= value <= 255 for value in self.color):
+            raise ValueError("Segments are 1 to 4 and colours 0 to 255")
+        return self
+
+
 class FlagRequest(BaseModel):
     gateway: str
     what: str = Field(pattern=r"^(posture|parts|place|people|wave|other)$")
@@ -519,6 +533,15 @@ def create_app(hub):
     @app.post("/api/wifi/{gateway}/forget")
     async def wifi_forget(gateway: str, choice: WifiChoice):
         return await wifi_step(gateway, lambda wifi: wifi.forget(choice.ssid), "wifi.forgotten", choice.ssid)
+
+    @app.post("/api/light", status_code=202)
+    async def light(request: LightRequest):
+        mask = sum(1 << (segment - 1) for segment in set(request.segments))
+        try:
+            seq = hub.light(request.gateway, mask, request.brightness, request.color)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {"seq": seq}
 
     @app.post("/api/drills", status_code=202)
     async def start_drill(request: DrillRequest):

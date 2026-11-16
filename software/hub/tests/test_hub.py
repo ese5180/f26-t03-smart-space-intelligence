@@ -57,6 +57,25 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         line = next(Path(self.folder.name, "records").glob("gw-1-*.jsonl")).read_text(encoding="utf-8").splitlines()[0]
         self.assertIn("received_unix_ms", json.loads(line))
 
+    async def test_a_light_command_reaches_the_gateway_and_its_ack_comes_back(self):
+        await self.start_hub()
+        await wait_for(lambda: self.state.connected and self.fake.registered)
+        seq = self.hub.light("gw-1", 0b0011, 40, (255, 160, 60))
+        await wait_for(lambda: self.state.light_ack and self.state.light_ack["seq"] == seq)
+        sent = self.fake.lights[-1]
+        self.assertEqual((sent["command_seq"], sent["mask"], sent["brightness"], sent["red"], sent["green"], sent["blue"]),
+                         (seq, 0b0011, 40, 255, 160, 60))
+        self.assertEqual(self.state.light_ack["result"], 0)
+
+    async def test_no_light_command_without_a_gateway(self):
+        await self.start_hub()
+        with self.assertRaises(ValueError):
+            self.hub.light("gw-9", 1, 10, (1, 1, 1))
+        await self.fake.stop()
+        await wait_for(lambda: not self.state.connected)
+        with self.assertRaisesRegex(ValueError, "not connected"):
+            self.hub.light("gw-1", 1, 10, (1, 1, 1))
+
     async def test_update_is_followed_from_loss_to_first_frame(self):
         await self.start_hub()
         await wait_for(lambda: self.state.frame and self.state.version)

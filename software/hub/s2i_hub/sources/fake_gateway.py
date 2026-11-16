@@ -2,6 +2,7 @@
 import asyncio
 import math
 import random
+import struct
 import time
 
 from .. import protocol as p
@@ -26,6 +27,7 @@ class FakeGateway:
         self.node_seq = 0
         self.frame = 0
         self.rejected = 0
+        self.lights = []         # light commands the Hub sent, each answered OK as a light node would
         self.frames_sent = 0
         self.points_peak = 0
         self.start_time = time.monotonic()
@@ -111,6 +113,9 @@ class FakeGateway:
             self.send(p.HELLO)
         elif message["kind"] == p.INFO_REQUEST and self.answers_info:
             self.send(p.GATEWAY_INFO, p.encode_gateway_info(self.version, confirmed=self.confirmed))
+        elif message["kind"] == p.LIGHT_COMMAND and self.registered:
+            self.lights.append(message)
+            self.send(p.LIGHT_ACK, struct.pack("<HB", message["command_seq"], 0))
         else:
             self.rejected += 1
 

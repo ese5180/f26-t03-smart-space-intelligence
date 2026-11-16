@@ -55,6 +55,8 @@ class Hub:
     def __init__(self, config):
         self.config = config
         self.states = {}
+        self.sources = {}
+        self.light_seq = 0
         self.tasks = []
         self.subscribers = set()
         self.replay_task = None
@@ -638,7 +640,22 @@ class Hub:
         self.states[gateway_id] = GatewayState(gateway_id, kind, address, self.rooms.current()["zones"], self.settings, self.rooms.radar(), self.rooms.walls())
         if kind == "gateway":
             self.states[gateway_id].rest.profile = self.rest_profile   # practice and replays learn nothing that lasts
-        self.tasks.append(asyncio.create_task(GatewaySource(gateway_id, host, port, self).run()))
+        self.sources[gateway_id] = GatewaySource(gateway_id, host, port, self)
+        self.tasks.append(asyncio.create_task(self.sources[gateway_id].run()))
+
+    def light(self, gateway_id, mask, brightness, colour):
+        """Send the light node a command through its gateway. Returns the command's seq, whose ACK comes back as light.last_ack,
+        or raises ValueError with what is in the way."""
+        state = self.states.get(gateway_id)
+        source = self.sources.get(gateway_id)
+        if state is None or source is None:
+            raise ValueError("No such gateway")
+        if not state.connected:
+            raise ValueError("The gateway is not connected")
+        self.light_seq = (self.light_seq + 1) & 0xFFFF
+        if not source.send(protocol.LIGHT_COMMAND, protocol.encode_light_command(self.light_seq, mask, brightness, *colour)):
+            raise ValueError("Too many light commands are waiting")
+        return self.light_seq
 
     async def stop(self):
         self.workshop.stop()

@@ -12,6 +12,8 @@ IDLE_TIMEOUT_S = 4       # the gateway reports health every second; a reset send
 RETRY_S = 1
 HELLO_PERIOD_S = 10
 INFO_PERIOD_S = 2
+REQUEST_WAIT_S = .5
+OUTBOX = 16              # commands waiting for the link; one that waits longer than a session is dropped with it
 SEARCH_PAUSE_S = 3
 FORGET_AFTER = 3         # failed connections before a found address is searched for again
 KNOWN = 8                # addresses a gateway answered at, tried first: a hotspot or router tends to hand one out again
@@ -29,6 +31,15 @@ class GatewaySource:
         self.port = port
         self.sink = sink
         self.known = []          # newest first
+        self.outbox = asyncio.Queue(OUTBOX)
+
+    def send(self, kind, payload=b""):
+        """Queue a message for the gateway, sent at once if a session is up. False if too many are waiting."""
+        try:
+            self.outbox.put_nowait(protocol.envelope(kind, payload))
+        except asyncio.QueueFull:
+            return False
+        return True
 
     def _let_go_if_moved(self):
         """A found address on none of this computer's networks cannot answer: after a change of network, three tries at it
@@ -80,6 +91,8 @@ class GatewaySource:
             await asyncio.sleep(RETRY_S)
 
     async def _session(self, reader, writer):
+        while not self.outbox.empty():   # a light command from before the link went down would only arrive late
+            self.outbox.get_nowait()
         requests = asyncio.create_task(self._requests(writer))
         decoder = protocol.StreamDecoder()
         announced = False
@@ -115,6 +128,11 @@ class GatewaySource:
                     asked = True
                     next_info = now + INFO_PERIOD_S
                 await writer.drain()
-                await asyncio.sleep(.5)
+                try:
+                    writer.write(await asyncio.wait_for(self.outbox.get(), REQUEST_WAIT_S))
+                    while not self.outbox.empty():
+                        writer.write(self.outbox.get_nowait())
+                except asyncio.TimeoutError:
+                    pass
         except OSError:
             pass  # The read loop reports the lost session.
