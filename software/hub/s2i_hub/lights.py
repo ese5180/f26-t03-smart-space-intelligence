@@ -18,6 +18,8 @@ ASKING = {"effect": "breathe", "mask": ALL_SEGMENTS, "brightness": 70, "color": 
 ALARM = {"effect": "blink", "mask": ALL_SEGMENTS, "brightness": 100, "color": (255, 0, 0), "color2": (0, 0, 0), "speed": 215, "param": 0}
 WARM = (255, 150, 60)       # about the colour of a 2200 K night light
 PATH_HALF = 50              # the night path's glow reaches a fifth of the strip either side of whoever it follows
+FOLLOW_WIDEST = 85          # Follow me's width at the top of its slider: a third of the strip either side
+FOLLOW_NARROWEST = 4
 # A scene's effects by the names the Lights page uses: each is one of the node's, and follow is its spot moved by the Hub
 SCENE_EFFECTS = ("static", "breathe", "blink", "spectrum", "wave", "chase", "twinkle", "follow")
 FOLLOW_EVERY_MS = 200
@@ -143,7 +145,8 @@ class LightDirector:
                    "color2": tuple(scene["color2"]), "speed": scene["speed"], "param": int(scene["reverse"])}
         if scene["effect"] == "follow":
             where = self._where()
-            command.update(effect="spot", param=128 if where is None else where)
+            command.update(effect="spot", param=128 if where is None else where,
+                           speed=max(FOLLOW_NARROWEST, scene["speed"] * FOLLOW_WIDEST // 255))
         return command
 
     def _path(self, brightness, lights):
@@ -187,6 +190,5 @@ class LightDirector:
 
     def snapshot(self):
         layer, command = self.wanted()
-        return {"showing": layer, "effect": command["effect"], "color": list(command["color"]), "brightness": command["brightness"],
-                "online": self.online, "result": self.result, "follows": self.follows(), "spot": self.spot,
-                "asking": len(self.concerns)}
+        return {"showing": layer, "command": {**command, "color": list(command["color"]), "color2": list(command["color2"])},
+                "online": self.online, "result": self.result, "follows": self.follows(), "asking": len(self.concerns)}

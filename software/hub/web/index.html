@@ -44,6 +44,7 @@
   <a href="#home" data-page="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>Home</a>
   <a href="#areas" data-page="areas"><svg class="icon" aria-hidden="true"><use href="#i-areas"/></svg>Areas</a>
   <a href="#room" data-page="room"><svg class="icon" aria-hidden="true"><use href="#i-room"/></svg>Room</a>
+  <a href="#lights" data-page="lights"><svg class="icon" aria-hidden="true"><use href="#i-light"/></svg>Lights</a>
   <a href="#devices" data-page="devices"><svg class="icon" aria-hidden="true"><use href="#i-radar"/></svg>Devices</a>
   <a href="#software" data-page="software"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Software</a>
   <a href="#history" data-page="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</a>
@@ -278,6 +279,72 @@
         <h3>Coming soon</h3>
         <ul class="later-list" id="later"></ul>
       </section>
+    </section>
+
+    <section class="page" id="page-lights" aria-label="Lights" hidden>
+      <header class="page-head">
+        <h2>Lights</h2>
+        <p class="page-sum" id="lights-sum" role="status"></p>
+      </header>
+      <div class="lights">
+        <section class="card lights-now">
+          <div class="lights-now-head">
+            <h3>Light strip</h3>
+            <label class="power"><input type="checkbox" role="switch" id="light-on"><span>On</span></label>
+          </div>
+          <canvas class="strip-view" id="strip-view" role="img" aria-label="What the light strip is showing now"></canvas>
+          <p class="hint" id="lights-why" hidden></p>
+          <p class="hint warn" id="lights-said" role="status"></p>
+        </section>
+        <section class="card lights-effects">
+          <h3>Effect</h3>
+          <div class="effect-grid" id="effect-grid" role="radiogroup" aria-label="Effect"></div>
+          <p class="hint warn" id="follow-needs-strip" hidden>Follow me needs the strip drawn on its wall in Room. Until then the glow stays in the middle.</p>
+        </section>
+        <section class="card lights-colour" id="colour-card">
+          <h3>Colour</h3>
+          <div class="segmented" id="colour-which" role="group" aria-label="Which colour">
+            <button type="button" data-which="0" aria-pressed="true">Colour</button>
+            <button type="button" data-which="1" aria-pressed="false" id="colour-which-second">Second colour</button>
+          </div>
+          <div class="colour-pick">
+            <div class="wheel-box">
+              <canvas id="colour-wheel" width="240" height="240" tabindex="0" role="slider" aria-label="Colour wheel. Arrow keys turn the hue and change how strong it is"></canvas>
+              <i class="colour-marker" id="colour-marker"></i>
+            </div>
+            <div class="colour-side">
+              <p class="colour-now"><i id="colour-chip"></i><output id="colour-hex"></output></p>
+              <div class="swatches" id="swatches"></div>
+            </div>
+          </div>
+          <p class="hint" id="colour-own" hidden>This effect makes its own colours.</p>
+        </section>
+        <section class="card lights-adjust">
+          <h3>Adjust</h3>
+          <label class="field">
+            <span class="field-head">Brightness <output id="light-bright-value"></output></span>
+            <input type="range" id="light-bright" min="1" max="100">
+          </label>
+          <label class="field" id="light-speed-row">
+            <span class="field-head"><span id="light-speed-label">Speed</span><span class="ends" id="light-speed-ends">slow · fast</span></span>
+            <input type="range" id="light-speed" min="0" max="255">
+          </label>
+          <label class="switch" id="light-reverse-row"><input type="checkbox" id="light-reverse"> Run the other way</label>
+          <fieldset class="segments">
+            <legend>Parts of the strip, from the end with the wire</legend>
+            <div class="segment-row" id="light-segments"></div>
+          </fieldset>
+        </section>
+        <section class="card lights-room">
+          <h3>When the room needs the strip</h3>
+          <label class="switch"><input type="checkbox" id="light-alarm"> Show when someone may need help</label>
+          <p class="hint">Breathing amber while the Hub asks if they are all right, blinking red once it calls for help, over any scene, until that ends.</p>
+          <label class="switch"><input type="checkbox" id="light-follow"> Night path glow follows the person</label>
+          <p class="hint" id="light-follow-hint"></p>
+          <label class="switch"><input type="checkbox" id="light-flip"> The wire is at the other end of the strip</label>
+          <p class="hint">Turn this on if a glow moves the opposite way to the person. When and how bright the night path is: <a href="#settings">Settings</a>.</p>
+        </section>
+      </div>
     </section>
 
     <section class="page" id="page-software" aria-label="Software" hidden>

@@ -7,6 +7,7 @@ import {bounds, radarView} from '../geometry.js';
 import {areaTexture, buildRoom, glowTexture, ROOM} from './model.js';
 import {FLOOR_Y, outline, ribbon} from './lines.js';
 import {buildShell} from './shell.js';
+import {StripPlayer} from '../light-effects.js';
 import {DisplayTracks} from './smooth.js';
 
 const INK = {honey: 0xeec88a, cream: 0xfff6e4, clay: 0xc65d35, glow: 0xff8a3c, field: 0xfff2a8, point: 0x2f6b78};
@@ -448,6 +449,12 @@ export class RoomStage {
     }
   }
 
+  // What the light node is told to show; the strips drawn in the room show it too.
+  setLights(command) {
+    this.strip ??= new StripPlayer();
+    this.strip.show(command);
+  }
+
   setDevices(services) {
     const glow = services?.carried_out && services.light.on ? services.light.brightness / 100 : 0;
     this.pathLight = glow;
@@ -709,6 +716,7 @@ export class RoomStage {
     this.deviceLabel.visible = !this.overlay;
     this.updateLight(dt);
     this.model.update(this.camera, dt, now);
+    if (this.strip) this.model.paintStrips?.(this.strip.frame(now));
     this.updateFigures(now, dt);
     this.updateCloud(now);
     this.updateZones(dt);

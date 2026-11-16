@@ -1,6 +1,7 @@
 // A room of any shape, raised from its outline: floor, walls, doors, windows and furniture.
 import * as THREE from 'three';
 import {counterClockwise, stripLine} from '../geometry.js';
+import {PIXELS} from '../light-effects.js';
 import {FURNITURE, WOOD_FLOOR} from './furniture.js';
 import {EASE_S, HIGH, M, STUB, THICK, door, eveningSky, painting, radarProp, shadowed, wainscot} from './model.js';
 
@@ -11,7 +12,8 @@ const WINDOW_HEAD = 2.2;
 const DOOR_HEAD = 2.13;
 const WALLPAPER_M = 2.6;
 const STRIP_GAP = .015;   // a light strip stands this far off the wall's face
-const STRIP_GLOW = new THREE.MeshStandardMaterial({color: 0xffb030, emissive: 0xff9418, emissiveIntensity: .9, roughness: .5});
+const STRIP_BACK = new THREE.MeshStandardMaterial({color: 0x2e2621, roughness: .6});
+const LED_OFF = new THREE.Color(0x4a3e35);
 
 let wallpaper = null;
 let sky = null;
@@ -146,15 +148,28 @@ export function buildShell(scene, shape, box) {
     return wall;
   });
 
-  // Light strips glow on the inside face of their wall, at their height.
+  // Light strips on the inside face of their wall, at their height: a backing and the light node's LEDs along it, from
+  // the end where the strip starts. The LEDs stand proud of the backing on both sides, so either side can face the room.
+  const strips = [];
+  const colour = new THREE.Color();
   for (const strip of shape.lights ?? []) {
     const line = stripLine(shape.outline, strip, THICK / 2 + STRIP_GAP);
     if (!line) continue;
     const [[x0, y0], [x1, y1]] = line;
-    const glow = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(x1 - x0, y1 - y0), .03, .03), STRIP_GLOW);
-    glow.position.set((x0 + x1) / 2, Math.max(.02, strip.height), -(y0 + y1) / 2);
-    glow.rotation.y = Math.atan2(y1 - y0, x1 - x0);
-    room.add(glow);
+    const length = Math.hypot(x1 - x0, y1 - y0);
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(length, .045, .014), STRIP_BACK));   // drawn a little larger than life, to read
+    const leds = new THREE.InstancedMesh(new THREE.BoxGeometry(length / PIXELS * .7, .032, .026), new THREE.MeshBasicMaterial({toneMapped: false}), PIXELS);
+    const place = new THREE.Matrix4();
+    for (let i = 0; i < PIXELS; i += 1) {
+      leds.setMatrixAt(i, place.makeTranslation(-length / 2 + (i + .5) * length / PIXELS, 0, 0));
+      leds.setColorAt(i, LED_OFF);
+    }
+    group.add(leds);
+    group.position.set((x0 + x1) / 2, Math.max(.02, strip.height), -(y0 + y1) / 2);
+    group.rotation.y = Math.atan2(y1 - y0, x1 - x0);
+    room.add(group);
+    strips.push(leds);
   }
 
   for (const item of shape.items ?? []) {
@@ -176,6 +191,13 @@ export function buildShell(scene, shape, box) {
       lines.visible = shown;
     },
     setCurtain() {},
+    // pixels: 0 to 1 a channel, from the start of the strip; the same on every strip, as one light node drives them
+    paintStrips(pixels) {
+      for (const leds of strips) {
+        pixels.forEach((pixel, i) => leds.setColorAt(i, Math.max(...pixel) > .02 ? colour.setRGB(...pixel, THREE.SRGBColorSpace) : LED_OFF));
+        leds.instanceColor.needsUpdate = true;
+      }
+    },
     update(camera, dt) {
       for (const wall of walls) {
         const facing = (camera.position.x - wall.center[0]) * wall.normal[0] + (-camera.position.z - wall.center[1]) * wall.normal[1];

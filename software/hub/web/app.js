@@ -1,5 +1,6 @@
 import {Activity} from './activity.js';
 import {DeviceString, icon} from './devices.js';
+import {LightsPage} from './lights-page.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
@@ -24,7 +25,7 @@ const UPDATE_WAIT_MS = 3 * 60 * 1000;
 const HUB_PATIENCE_MS = 8000;
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
-const PAGES = ['home', 'areas', 'room', 'devices', 'software', 'history', 'settings'];
+const PAGES = ['home', 'areas', 'room', 'lights', 'devices', 'software', 'history', 'settings'];
 const ROUTINE_WORDS = {
   bathroom: (d) => `In the bathroom for ${d.minutes} min`,
   night: (d) => `Up for ${d.minutes} min at night`,
@@ -187,6 +188,7 @@ const activity = new Activity(() => ({outline: stage.outline, zones: current()?.
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
 const softwarePage = new SoftwarePage(() => hub?.gateways.find((g) => g.kind === 'gateway') ?? current());
+const lightsPage = new LightsPage(() => liveSource());
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -730,7 +732,8 @@ function renderSoon(g) {
   const list = $('soon');
   const lit = g?.light.state === 'online';
   const practice = g?.services.carried_out;
-  const light = practice ? (g.services.light.on ? `On at ${g.services.light.brightness}% (practice)` : 'Off (practice)') : lit ? 'Light strip connected' : 'Lights the way from bed to bathroom';
+  const showing = {off: 'Light strip off', scene: 'Light strip on', path: 'Lighting the way', asking: 'Breathing amber: asking', alarm: 'Blinking red: calling for help'};
+  const light = g?.lights?.online ? showing[g.lights.showing] : practice ? (g.services.light.on ? `On at ${g.services.light.brightness}% (practice)` : 'Off (practice)') : lit ? 'Light strip connected' : 'Lights the way from bed to bathroom';
   const curtain = practice ? `${curtainWords(g)} (practice)` : g?.hands ? 'Your wave is seen. The curtain is not connected yet' : 'Open with a wave of your hand';
   const signature = `${light}|${curtain}`;
   if (list.dataset.signature === signature) return;
@@ -851,7 +854,8 @@ function announce(entry) {
     stage.wave(entry.detail.track);
     toast(describe(entry));
   } else if (['service.light', 'service.curtain'].includes(entry.kind) && entry.detail.action !== 'arrived') {
-    toast(`${describe(entry)}${current()?.services.carried_out ? '' : ' (decided, not sent: nothing connected yet)'}`);
+    const sent = current()?.services.carried_out || (entry.kind === 'service.light' && current()?.lights?.online);
+    toast(`${describe(entry)}${sent ? '' : ' (decided, not sent: nothing connected yet)'}`);
   }
 }
 
@@ -1157,11 +1161,13 @@ function render() {
   renderWorth(g);
   renderDrill(myDrill());
   stage.setDevices(g?.services);
+  stage.setLights(g?.lights?.command ?? null);
   stage.setReach(REACH_M[g?.radar?.status?.profile] ?? null);
   if (hub) $('room-name').textContent = hub.room_name;
   if (page === 'devices') renderDevices(g);
   if (page === 'software') softwarePage.show(hub);
   if (page === 'settings') settingsPage.report(hub);
+  if (page === 'lights') lightsPage.show(hub);
 }
 
 function renderZoneForm() {
@@ -1230,6 +1236,7 @@ function setPage(next) {
   $('say').hidden = $('views').hidden = $('stage-note').hidden = drawing;
   $('page-devices').hidden = page !== 'devices';
   $('page-software').hidden = page !== 'software';
+  $('page-lights').hidden = page !== 'lights';
   $('page-history').hidden = page !== 'history';
   $('page-settings').hidden = page !== 'settings';
   stage.setActive(onStage);
@@ -1237,6 +1244,7 @@ function setPage(next) {
   stage.setFieldStrength(page === 'room');
   if (leaving === 'areas' && page !== 'areas') editor.hide();
   if (leaving === 'room' && page !== 'room') roomPage.close();
+  if (leaving === 'lights' && page !== 'lights') lightsPage.close();
   if (drawing) stage.setView('plan');
   else if (leaving === 'areas' || leaving === 'room') stage.setView(view);
   if (page === 'areas') openEditor();
@@ -1245,6 +1253,7 @@ function setPage(next) {
   if (page === 'devices') loadDevices();
   if (page === 'history') loadRecordings();
   if (page === 'software') softwarePage.open();
+  if (page === 'lights') lightsPage.open();
   render();
   renderEvents();
 }

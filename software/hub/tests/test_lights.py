@@ -153,6 +153,7 @@ class Director(unittest.TestCase):
         self.director.frame([person(1.2, 1)], self.now)
         self.director.frame([person(3, 2.5), person(1.4, 1)], self.now + FOLLOW_EVERY_MS)
         self.assertEqual(self.sent[-1]["param"], round(255 * .2))
+        self.assertEqual(self.sent[-1]["speed"], 128 * 85 // 255)   # the width slider in the middle: a sixth either side
 
     def test_follow_me_with_the_strip_the_other_way_round(self):
         self.shape = ROOM
