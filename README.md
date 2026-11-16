@@ -147,11 +147,18 @@ XIAO 的 USB 在不同时刻归不同的软件管：
 
 每次复位后，CPU 都会先进入 bootloader，再由它决定是进入烧录模式，还是跳到 `0x27000` 运行我们的程序：
 
-```text
-复位 ─▶ MBR ─▶ UF2 bootloader ──┬─ GPREGRET == 0x57？          ─▶ 进入 UF2 模式（出现 XIAO-SENSE 盘）
-                                ├─ 500 ms 内又按了一次 RESET？  ─▶ 进入 UF2 模式
-                                └─ 都不是                       ─▶ 跳到 0x27000 运行 Zephyr 应用
+```mermaid
+flowchart LR
+    R(["任意复位"]) --> MBR["MBR<br/>0x00000"]
+    MBR --> BL{"UF2 bootloader<br/>0xF4000<br/>检查进入条件"}
+    BL -- "GPREGRET == 0x57" --> U["UF2 烧录模式<br/>电脑出现 XIAO-SENSE 盘"]
+    BL -- "500 ms 内第二次按 RESET" --> U
+    BL -- "都不是" --> A["跳到 0x27000<br/>运行 Zephyr 应用"]
+    U -- "拷入 zephyr.uf2，写完自动复位" --> R
+    A -- "收到 1200 波特率触发<br/>写 GPREGRET = 0x57 + 软复位" --> R
 ```
+
+两条进入烧录模式的路：**双击 RESET**（bootloader 用 RAM 标记判断）和**应用写 0x57 后软复位**（bootloader 读 GPREGRET 判断）。烧录完成后 bootloader 自动复位，此时两个条件都不满足，于是跳到新程序。
 
 ### 3. 关键寄存器：GPREGRET
 
@@ -188,19 +195,66 @@ bootloader 读到有效值后会把 GPREGRET 清零，所以下次正常复位�
 
 ### 5. 本工程的实现：1200 波特率触发
 
-```text
-电脑 enter_bootloader.py                    XIAO（Zephyr 应用）                       UF2 bootloader
-─────────────────────────                   ───────────────────                       ──────────────
-以 1200 波特率打开日志口  ── SET_LINE_CODING ─▶ CDC-ACM 发出 USBD_MSG_CDC_ACM_LINE_CODING
-关闭串口                                      audio_usb_msg_cb() 读到 baud == 1200
-                                              延时 100 ms（等 USB 控制传输完成）
-                                              GPREGRET = 0x57
-                                              sys_reboot() → NVIC_SystemReset()   ─▶ 软复位，GPREGRET 保留
-                                                                                     读到 0x57 → 清零
-等待出现带 INFO_UF2.TXT 的盘  ◀──────────────────────────── 挂载 XIAO-SENSE ──── 进入 UF2 模式
-退出码 0
-west flash -r uf2 复制 zephyr.uf2  ──────────────────────────────────────────────▶ 写入 0x27000 起的应用区
-                                              新程序启动，两个 USB 串口重新出现  ◀── 自动复位
+下图是一次 `enter_bootloader.py && west flash -r uf2 ...` 的完整过程，从上往下按时间顺序：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as 终端
+    participant Py as enter_bootloader.py
+    participant App as Zephyr 应用<br/>(0x27000)
+    participant HW as nRF52840 硬件<br/>GPREGRET
+    participant BL as UF2 bootloader<br/>(0xF4000)
+    participant West as west flash -r uf2
+
+    Note over App: 正常运行中：USB 归应用管<br/>电脑看到日志口 + PCM 口
+
+    rect rgba(59, 130, 246, 0.12)
+    Note over Dev,App: 阶段 1 · 电脑发出 1200 波特率触发
+    Dev->>Py: 运行 enter_bootloader.py && west flash ...
+    Py->>Py: 检查 XIAO-SENSE 盘：还没有
+    Py->>App: 以 1200 波特率打开日志口<br/>(USB 请求 SET_LINE_CODING)
+    Py->>App: 关闭串口
+    end
+
+    rect rgba(234, 88, 12, 0.12)
+    Note over App,HW: 阶段 2 · 应用让位
+    App->>App: audio_usb_msg_cb() 收到 LINE_CODING<br/>读到 baud == 1200
+    App->>App: 延时 100 ms，先应答完这次 USB 请求
+    App->>HW: nrf_power_gpregret_set(0x57)
+    App->>HW: sys_reboot() → NVIC_SystemReset()
+    Note over HW: 软复位：CPU、外设、GPIO 复位<br/>GPREGRET 保留 0x57<br/>USB 断开，两个串口消失
+    end
+
+    rect rgba(22, 163, 74, 0.12)
+    Note over HW,BL: 阶段 3 · bootloader 接管 USB
+    HW->>BL: 复位后经 MBR 进入 bootloader
+    BL->>HW: 读 GPREGRET，等于 0x57
+    BL->>HW: 把 GPREGRET 清零，避免下次误入
+    BL-->>Py: USB 重新枚举，挂载 XIAO-SENSE 盘
+    end
+
+    loop 每 0.2 秒检查，最多 10 秒
+        Py->>Py: 寻找含 INFO_UF2.TXT 的盘
+    end
+
+    alt 盘出现了
+        Py-->>Dev: 等 0.5 秒挂载完成，退出码 0
+        rect rgba(147, 51, 234, 0.12)
+        Note over Dev,West: 阶段 4 · 烧录并启动新程序
+        Dev->>West: && 继续执行 west flash
+        West->>BL: 复制 zephyr.uf2 到 /Volumes/XIAO-SENSE
+        BL->>BL: 把数据写入 0x27000 起的应用区
+        BL->>HW: 写完后复位
+        HW->>BL: 再次进入 bootloader
+        BL->>BL: GPREGRET 为 0，也没有双击标记
+        BL->>App: 跳转到 0x27000
+        Note over App: 新程序启动<br/>日志口 + PCM 口重新出现
+        end
+    else 10 秒内没出现（旧程序或程序死机）
+        Py-->>Dev: 退出码 1，提示双击 RESET
+        Note over Dev,West: && 后面的 west flash 不会执行
+    end
 ```
 
 对应代码：
