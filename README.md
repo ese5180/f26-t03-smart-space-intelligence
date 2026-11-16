@@ -111,7 +111,127 @@ west flash -r uf2 \
 
 构建输出为 `build/zephyr/zephyr.uf2`。明确指定 `-r uf2`，不用外部烧录器。
 
-原理：`GPREGRET`（POWER 0x51C）是保持寄存器，软复位不清零、引脚复位会清零（nRF52840 PS v1.5 §5.3.6.8、§5.3.7.16）；Seeed 预装的 Adafruit nRF52 UF2 bootloader 启动时读到 0x57（`DFU_MAGIC_UF2_RESET`）即进入 UF2 模式。双击 RESET 则是 bootloader 在 RAM 中做标记实现的。
+原理见下一节[“免按 RESET 自动烧录的原理”](#免按-reset-自动烧录的原理)。
+
+## 免按 RESET 自动烧录的原理
+
+### 1. 问题从哪来：XIAO 没有“烧录助手”
+
+| 板子 | 电脑怎么把程序写进去 | 是否需要板上程序配合 |
+|---|---|---|
+| Nordic DK（如 nRF7002 DK） | 板载 J-Link 调试芯片通过 SWD 直接改写主芯片 Flash | 不需要，程序跑飞也能烧 |
+| Arduino Uno、多数 ESP32 板 | USB 转串口芯片 + 自动复位电路，用 DTR/RTS 把主芯片硬件复位进 bootloader | 不需要 |
+| **XIAO nRF52840 Sense** | USB 直接连到 nRF52840，没有调试芯片，也没有转串口芯片 | **需要**：要么手动双击 RESET，要么由正在运行的程序主动“让位” |
+
+XIAO 的 USB 在不同时刻归不同的软件管：
+
+```text
+正常运行：USB 由我们的 Zephyr 应用控制（日志口 + PCM 口）
+烧录模式：USB 由 UF2 bootloader 控制（出现 XIAO-SENSE 盘）
+```
+
+`west flash -r uf2`（Zephyr `scripts/west_commands/runners/uf2.py`）只会把 `zephyr.uf2` 复制到**已经挂载**的 UF2 盘，找不到盘就报 `No matching UF2 partitions found`。它不负责让板子进入烧录模式，所以以前必须先双击 RESET。
+
+在 Arduino IDE 里用 XIAO 不用按键，是因为 IDE 会自动发送“1200 波特率触发”，Arduino 板级库里也写好了接收代码。本工程把同样的机制搬到了 Zephyr 固件里。
+
+### 2. Flash 布局与启动顺序
+
+构建生成的设备树（`build/zephyr/zephyr.dts`，来自 `nrf52840_partition_uf2_sdv7.dtsi`）把 1 MB Flash 分成：
+
+| 地址范围 | 名称 | 内容 |
+|---|---|---|
+| `0x00000`–`0x26FFF` | SoftDevice | Nordic MBR 和 S140 7.3.0 预留区（出厂自带） |
+| `0x27000`–`0xEBFFF` | Application | **我们的 Zephyr 程序**；UF2 输出的起始地址正是 `0x27000` |
+| `0xEC000`–`0xF3FFF` | Storage | 预留存储 |
+| `0xF4000`–`0xFFFFF` | UF2 | **Adafruit nRF52 UF2 bootloader**（Seeed 出厂预装） |
+
+每次复位后，CPU 都会先进入 bootloader，再由它决定是进入烧录模式，还是跳到 `0x27000` 运行我们的程序：
+
+```text
+复位 ─▶ MBR ─▶ UF2 bootloader ──┬─ GPREGRET == 0x57？          ─▶ 进入 UF2 模式（出现 XIAO-SENSE 盘）
+                                ├─ 500 ms 内又按了一次 RESET？  ─▶ 进入 UF2 模式
+                                └─ 都不是                       ─▶ 跳到 0x27000 运行 Zephyr 应用
+```
+
+### 3. 关键寄存器：GPREGRET
+
+nRF52840 PS v1.5 §5.3.7.16：`GPREGRET` 位于 POWER 外设，地址 `0x40000000 + 0x51C`，低 8 位可读写，手册注明它是 *retained register*（保持寄存器）。是否保留取决于复位来源，§5.3.6.8 复位行为表中的“Retained registers”一列：
+
+| 复位来源 | GPREGRET |
+|---|---|
+| 软复位（`NVIC_SystemReset()`） | **保留** |
+| CPU lockup | 保留 |
+| 按 RESET 键（引脚复位） | 清零 |
+| 看门狗复位 | 清零 |
+| 掉电复位（brownout）、上电复位 | 清零 |
+
+所以应用要在**软复位之前**写好 GPREGRET，bootloader 醒来时才读得到。
+
+芯片本身并不认识 0x57 这个数。它是 Adafruit bootloader 自己的约定（[`src/main.c`](https://github.com/adafruit/Adafruit_nRF52_Bootloader/blob/master/src/main.c)）：
+
+| GPREGRET 值 | bootloader 的行为 |
+|---|---|
+| `0x57`（`DFU_MAGIC_UF2_RESET`） | 进入 UF2 模式：U 盘 + CDC 串口（本工程使用这个） |
+| `0x4E`（`DFU_MAGIC_SERIAL_ONLY_RESET`） | 只开 CDC 串口 DFU |
+| `0xA8` / `0xB1` | BLE OTA DFU |
+| `0x6D`（`DFU_MAGIC_SKIP`） | 跳过 DFU，直接运行应用 |
+
+bootloader 读到有效值后会把 GPREGRET 清零，所以下次正常复位不会再误进烧录模式。
+
+### 4. 双击 RESET 为什么也能进烧录模式
+
+按键复位会清掉 GPREGRET，所以 bootloader 改用 **RAM** 做标记：手册 §5.3.6.8 注明 RAM 从不被复位（个别复位源下内容可能损坏），引脚复位后标记仍在。
+
+1. 第一次按 RESET：bootloader 发现是引脚复位，在 RAM 地址 `0x20007F7C` 写入标记 `0x5A1AD5`，然后等待 500 ms。
+2. 500 ms 内第二次按 RESET：bootloader 再次启动时发现标记还在，于是进入 UF2 模式。
+3. 500 ms 内没按第二次：清除标记，跳到应用。
+
+### 5. 本工程的实现：1200 波特率触发
+
+```text
+电脑 enter_bootloader.py                    XIAO（Zephyr 应用）                       UF2 bootloader
+─────────────────────────                   ───────────────────                       ──────────────
+以 1200 波特率打开日志口  ── SET_LINE_CODING ─▶ CDC-ACM 发出 USBD_MSG_CDC_ACM_LINE_CODING
+关闭串口                                      audio_usb_msg_cb() 读到 baud == 1200
+                                              延时 100 ms（等 USB 控制传输完成）
+                                              GPREGRET = 0x57
+                                              sys_reboot() → NVIC_SystemReset()   ─▶ 软复位，GPREGRET 保留
+                                                                                     读到 0x57 → 清零
+等待出现带 INFO_UF2.TXT 的盘  ◀──────────────────────────── 挂载 XIAO-SENSE ──── 进入 UF2 模式
+退出码 0
+west flash -r uf2 复制 zephyr.uf2  ──────────────────────────────────────────────▶ 写入 0x27000 起的应用区
+                                              新程序启动，两个 USB 串口重新出现  ◀── 自动复位
+```
+
+对应代码：
+
+- [`src/usb_device.c`](src/usb_device.c)：用 `usbd_msg_register_cb()` 注册 USB 消息回调；收到 `USBD_MSG_CDC_ACM_LINE_CODING` 后用 `uart_line_ctrl_get(..., UART_LINE_CTRL_BAUD_RATE, ...)` 读波特率；等于 1200 时调度延时工作 `enter_bootloader()`：
+  ```c
+  nrf_power_gpregret_set(NRF_POWER, 0, 0x57);  // 给 bootloader 留暗号
+  sys_reboot(SYS_REBOOT_COLD);                 // nRF 上即 NVIC_SystemReset()，属于软复位
+  ```
+  Zephyr 的 `sys_reboot()` 在 nRF 上只调用 `NVIC_SystemReset()`（`soc/nordic/common/reboot.c`），不会自己写 GPREGRET，所以必须由应用先写。
+- [`prj.conf`](prj.conf)：`CONFIG_REBOOT=y`。
+- 能这样做的前提：USB 初始化由本工程的 `usb_device.c` 自己完成（为了注册两个 CDC 口），因此可以挂载消息回调。日志口和 PCM 口任一被设为 1200 波特率都会触发。
+- [`tools/enter_bootloader.py`](tools/enter_bootloader.py)：
+  1. 已有带 `INFO_UF2.TXT` 的盘（内容含 nRF52840/XIAO）→ 直接退出 0；
+  2. 按 VID `0x2FE3` 找到板子串口，以 1200 波特率打开再关闭；
+  3. 每 0.2 秒检查一次盘，出现后再等 0.5 秒让 macOS 挂载完成，退出 0；
+  4. 10 秒内没出现 → 退出 1 并提示双击 RESET；用 `&&` 串联时 `west flash` 不会执行。
+
+为什么延时 100 ms：主机设置波特率是一个 USB 控制传输，固件要先把这次传输应答完；如果在回调里立刻复位，主机可能报 I/O 错误。为什么用 1200：这是 Arduino 和 Adafruit 生态的通用约定，正常串口工具几乎不会用这个速率。
+
+### 6. 限制与排查
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 脚本 10 秒后报“没有出现 XIAO-SENSE 盘” | 板上程序不含此功能（如首次烧入、回退到 `a26e56f` 及更早版本），或程序死机、USB 没起来 | 双击 RESET，然后单独运行 `west flash -r uf2 ...` |
+| 脚本报“没找到 XIAO 的串口” | 线没插好、用了只能充电的线、程序没启动 | 换数据线；双击 RESET |
+| 用串口工具以 1200 波特率打开日志口后，板子“消失”并出现 U 盘 | 正是本功能被触发 | 拔插 USB 或按一次 RESET，即回到原程序 |
+| 想彻底绕开 bootloader | — | 用 J-Link 或 DK 的 Debug out 接 XIAO 背面的 SWD 焊盘；注意全片擦除会把出厂 UF2 bootloader 一起擦掉 |
+
+参考：nRF52840 Product Specification v1.5 §5.3.6.8、§5.3.7.16；[Adafruit_nRF52_Bootloader](https://github.com/adafruit/Adafruit_nRF52_Bootloader)；[Zephyr XIAO BLE 板级文档](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html)；本机 Zephyr `scripts/west_commands/runners/uf2.py`、`soc/nordic/common/reboot.c`。
+
 
 ## 实时波形显示（电脑端）
 
