@@ -378,4 +378,99 @@ static inline enum s2i_light_result s2i_light_command_decode(const uint8_t *buf,
 	return S2I_LIGHT_OK;
 }
 
+/*
+ * ---- light effect: 13 bytes (write with response), from 11/16 ----
+ * Written to the same command characteristic as the 7-byte command, which
+ * the node still takes as a steady colour. The node animates the effect by
+ * itself; the gateway passes the bytes on unchanged; the ACK is unchanged.
+ * Only pixels in the segments of segment_mask light; mask 0 is off.
+ * speed 0..255 runs from slow to fast. param is per effect: WAVE and CHASE
+ * direction (0 from the DIN end, 1 towards it), CHASE tail length in pixels
+ * (bits 1-7, 0 for 4), SPOT centre. SPOT takes its half width from speed. The
+ * spot's centre and half width are in 255ths of the strip from the DIN end, so
+ * the sender need not know how many LEDs the strip has. colour 2 is BREATHE's
+ * other colour, BLINK's off colour and CHASE's background.
+ */
+#define S2I_LIGHT_EFFECT_LEN 13
+#define S2I_LIGHT_WRITE_MAX  S2I_LIGHT_EFFECT_LEN
+
+enum s2i_light_effect {
+	S2I_EFFECT_STATIC = 0,
+	S2I_EFFECT_BREATHE = 1,
+	S2I_EFFECT_BLINK = 2,
+	S2I_EFFECT_SPECTRUM = 3, /* the whole strip through the colour wheel */
+	S2I_EFFECT_WAVE = 4,     /* a rainbow flowing along the strip */
+	S2I_EFFECT_CHASE = 5,    /* one light running along with a fading tail */
+	S2I_EFFECT_TWINKLE = 6,  /* pixels lighting and fading at random, like stars */
+	S2I_EFFECT_SPOT = 7,     /* a soft spot of light at one place, moved by later commands */
+	S2I_EFFECT_COUNT
+};
+
+struct s2i_light_effect_command {
+	uint16_t seq;
+	uint8_t effect;
+	uint8_t segment_mask;
+	uint8_t brightness; /* 0..100 */
+	uint8_t r, g, b;
+	uint8_t r2, g2, b2;
+	uint8_t speed;
+	uint8_t param;
+};
+
+static inline size_t s2i_light_effect_encode(const struct s2i_light_effect_command *c, uint8_t *buf,
+					     size_t size)
+{
+	if (size < S2I_LIGHT_EFFECT_LEN) {
+		return 0;
+	}
+	sys_put_le16(c->seq, &buf[0]);
+	buf[2] = c->effect;
+	buf[3] = c->segment_mask;
+	buf[4] = c->brightness;
+	buf[5] = c->r;
+	buf[6] = c->g;
+	buf[7] = c->b;
+	buf[8] = c->r2;
+	buf[9] = c->g2;
+	buf[10] = c->b2;
+	buf[11] = c->speed;
+	buf[12] = c->param;
+	return S2I_LIGHT_EFFECT_LEN;
+}
+
+/* Takes either write: a 7-byte command becomes STATIC. Returns S2I_LIGHT_OK or the result for the ACK. */
+static inline enum s2i_light_result s2i_light_effect_decode(const uint8_t *buf, size_t len,
+							     struct s2i_light_effect_command *c)
+{
+	if (len == S2I_LIGHT_COMMAND_LEN) {
+		struct s2i_light_command steady;
+		enum s2i_light_result result = s2i_light_command_decode(buf, len, &steady);
+
+		*c = (struct s2i_light_effect_command){
+			.seq = steady.seq, .effect = S2I_EFFECT_STATIC, .segment_mask = steady.segment_mask,
+			.brightness = steady.brightness, .r = steady.r, .g = steady.g, .b = steady.b};
+		return result;
+	}
+	if (len != S2I_LIGHT_EFFECT_LEN) {
+		return S2I_LIGHT_BAD_LENGTH;
+	}
+	c->seq = sys_get_le16(&buf[0]);
+	c->effect = buf[2];
+	c->segment_mask = buf[3];
+	c->brightness = buf[4];
+	c->r = buf[5];
+	c->g = buf[6];
+	c->b = buf[7];
+	c->r2 = buf[8];
+	c->g2 = buf[9];
+	c->b2 = buf[10];
+	c->speed = buf[11];
+	c->param = buf[12];
+	if (c->effect >= S2I_EFFECT_COUNT || (c->segment_mask & 0xF0) ||
+	    c->brightness > S2I_LIGHT_MAX_BRIGHTNESS) {
+		return S2I_LIGHT_BAD_VALUE;
+	}
+	return S2I_LIGHT_OK;
+}
+
 #endif /* S2I_BLE_H_ */

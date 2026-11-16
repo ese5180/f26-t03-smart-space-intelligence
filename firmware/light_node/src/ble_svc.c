@@ -46,7 +46,7 @@ static ssize_t write_command(struct bt_conn *conn, const struct bt_gatt_attr *at
 	if (offset != 0) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
 	}
-	write.result = s2i_light_command_decode(buf, len, &write.cmd);
+	write.result = s2i_light_effect_decode(buf, len, &write.cmd);
 	if (write.result == S2I_LIGHT_BAD_LENGTH && len >= 2) {
 		write.cmd.seq = sys_get_le16(buf); /* so the ACK still says which write it was */
 	}

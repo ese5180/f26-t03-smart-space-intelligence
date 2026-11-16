@@ -1,9 +1,10 @@
 /*
  * S2I light node (XIAO nRF52840).
  *
- * Gateway -> BLE command (segments, brightness, colour) -> WS2812B strip on
- * D0 -> BLE ACK with the command's seq and result. The strip keeps showing
- * the last command when the link drops; nothing here decides what to show.
+ * Gateway -> BLE command, a steady colour or an effect -> WS2812B strip on
+ * D0 -> BLE ACK with the command's seq and result. Effects are drawn here,
+ * 50 frames a second, so the gateway sends one command per change, not
+ * frames. The strip keeps showing the last command when the link drops.
  * The XIAO USB port carries the log; opening it at 1200 baud reboots into
  * the UF2 bootloader for reflashing without pressing reset.
  */
@@ -16,6 +17,7 @@
 #include <hal/nrf_power.h>
 
 #include "ble_svc.h"
+#include "light_effects.h"
 #include "light_strip.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
@@ -23,6 +25,10 @@ LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 #define UF2_BOOTLOADER_MAGIC  0x57
 #define BOOTLOADER_TOUCH_BAUD 1200
 #define LOG_PERIOD_MS         5000
+#define IDLE_WAIT_MS          200
+#define SPOT_GLIDE_MS         250  /* a moved spot slides there instead of jumping */
+/* A spot's centre comes in 255ths of the strip; it is kept in 256ths of a pixel. */
+#define SPOT_Q8(param)        ((int32_t)(param) * (PIXELS - 1) * 256 / 255)
 #define STRIP_NODE            DT_ALIAS(led_strip)
 #define PIXELS                DT_PROP(STRIP_NODE, chain_length)
 
@@ -43,6 +49,17 @@ static void check_bootloader_touch(void)
 	}
 }
 
+/* Where the spot is now, gliding from where it was to where it was sent. */
+static int32_t spot_now(int32_t from_q8, int32_t to_q8, int64_t since_ms, int64_t now_ms)
+{
+	int64_t gone = now_ms - since_ms;
+
+	if (gone >= SPOT_GLIDE_MS) {
+		return to_q8;
+	}
+	return from_q8 + (int32_t)((to_q8 - from_q8) * gone / SPOT_GLIDE_MS);
+}
+
 int main(void)
 {
 	int strip_err = light_strip_init(&strip, strip_dev, pixels, PIXELS, CONFIG_S2I_LIGHT_MAX_LEVEL);
@@ -58,30 +75,59 @@ int main(void)
 	LOG_INF("%d LEDs in %d segments, channel cap %d", PIXELS, S2I_LIGHT_SEGMENTS,
 		CONFIG_S2I_LIGHT_MAX_LEVEL);
 
-	uint32_t shown = 0;
-	uint32_t failed = 0;
+	struct s2i_light_effect_command shown = {0}; /* off */
+	int64_t started_ms = k_uptime_get();
+	int32_t spot_from = 0, spot_to = 0;
+	int64_t spot_since = 0;
+	uint32_t applied = 0, failed = 0, frames = 0;
 	uint16_t last_seq = 0;
 	int64_t next_log = k_uptime_get() + LOG_PERIOD_MS;
 
 	while (true) {
+		int64_t now = k_uptime_get();
+		bool gliding = shown.effect == S2I_EFFECT_SPOT && now - spot_since < SPOT_GLIDE_MS;
+		bool moving = light_effect_moves(shown.effect) && shown.segment_mask && shown.brightness;
 		struct light_write write;
+		bool draw = moving || gliding;
 
-		if (ble_svc_next(&write, K_MSEC(200)) == 0) {
+		if (ble_svc_next(&write, K_MSEC(draw ? LIGHT_FRAME_MS : IDLE_WAIT_MS)) == 0) {
 			enum s2i_light_result result = write.result;
 
-			if (result == S2I_LIGHT_OK) {
-				result = strip_err ? S2I_LIGHT_BUSY : light_strip_apply(&strip, &write.cmd);
+			if (result == S2I_LIGHT_OK && strip_err) {
+				result = S2I_LIGHT_BUSY;
 			}
 			if (result == S2I_LIGHT_OK) {
-				shown++;
+				now = k_uptime_get();
+				if (write.cmd.effect == S2I_EFFECT_SPOT) {
+					spot_from = shown.effect == S2I_EFFECT_SPOT ? spot_now(spot_from, spot_to, spot_since, now)
+										    : SPOT_Q8(write.cmd.param);
+					spot_to = SPOT_Q8(write.cmd.param);
+					spot_since = now;
+				}
+				/* A new spot position keeps the clock; anything else starts its effect afresh. */
+				if (!(write.cmd.effect == S2I_EFFECT_SPOT && shown.effect == S2I_EFFECT_SPOT)) {
+					started_ms = now;
+				}
+				shown = write.cmd;
+				applied++;
+				draw = true;
 			} else {
 				failed++;
 			}
 			last_seq = write.cmd.seq;
 			ble_svc_ack(write.cmd.seq, result);
-			LOG_INF("seq=%u mask=0x%x brightness=%u rgb=%u,%u,%u -> %d", write.cmd.seq,
-				write.cmd.segment_mask, write.cmd.brightness, write.cmd.r, write.cmd.g,
-				write.cmd.b, result);
+			LOG_INF("seq=%u effect=%u mask=0x%x brightness=%u rgb=%u,%u,%u speed=%u param=%u -> %d",
+				write.cmd.seq, write.cmd.effect, write.cmd.segment_mask, write.cmd.brightness,
+				write.cmd.r, write.cmd.g, write.cmd.b, write.cmd.speed, write.cmd.param, result);
+		}
+		if (draw && !strip_err) {
+			now = k_uptime_get();
+			light_effect_render(&shown, (uint32_t)(now - started_ms),
+					    spot_now(spot_from, spot_to, spot_since, now), pixels, PIXELS,
+					    CONFIG_S2I_LIGHT_MAX_LEVEL);
+			if (led_strip_update_rgb(strip_dev, pixels, PIXELS) == 0) {
+				frames++;
+			}
 		}
 		check_bootloader_touch();
 
@@ -89,8 +135,10 @@ int main(void)
 			struct light_link_stats s;
 
 			ble_svc_stats(&s);
-			LOG_INF("link=%u acks_on=%u writes=%u shown=%u failed=%u refused=%u ack_fail=%u last_seq=%u",
-				s.connected, s.acks_on, s.writes, shown, failed, s.refused, s.ack_failures, last_seq);
+			LOG_INF("link=%u acks_on=%u writes=%u applied=%u failed=%u refused=%u ack_fail=%u "
+				"last_seq=%u effect=%u frames=%u",
+				s.connected, s.acks_on, s.writes, applied, failed, s.refused, s.ack_failures,
+				last_seq, shown.effect, frames);
 			next_log += LOG_PERIOD_MS;
 		}
 	}

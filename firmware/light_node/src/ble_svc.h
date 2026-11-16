@@ -13,9 +13,9 @@
 
 #include "s2i_ble.h"
 
-/* One write: the decoded command, or why it could not be decoded. */
+/* One write, a 7-byte steady command or a 13-byte effect, decoded as an effect, or why it could not be. */
 struct light_write {
-	struct s2i_light_command cmd;
+	struct s2i_light_effect_command cmd;
 	enum s2i_light_result result;
 };
 
