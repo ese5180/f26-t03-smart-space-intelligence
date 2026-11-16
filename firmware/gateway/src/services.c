@@ -13,6 +13,8 @@
 #include <zephyr/net/wifi_credentials.h>
 #include <zephyr/net/wifi_mgmt.h>
 #include <zephyr/net/dhcpv4.h>
+#include <zephyr/net/icmp.h>
+#include <zephyr/sys/reboot.h>
 #include <zephyr/net/socket.h>
 #include <coex.h>
 #include <zephyr/settings/settings.h>
@@ -75,6 +77,14 @@ static const struct bt_data sd[] = {
 #define WIFI_CHECK K_SECONDS(5)
 #define WIFI_LOST_CHECKS 2   /* joined, yet not connected, this many checks running */
 #define WIFI_IDLE_CHECKS 12  /* not joined and nothing under way: longer than one connect's 30 s timeout */
+/* On 11/16 the gateway sat joined, with its address, for hours while nothing reached it or left it: the router never
+ * answered, DNS failed with -101 and the Hub could not find it, until a restart. Nothing above notices that, since the
+ * link itself looks fine. So the router is pinged: two minutes without an answer rejoin Wi-Fi, which fetches a new
+ * lease, and five restart the gateway. A network with no router reachable at all is not this case and is left alone:
+ * only probes sent while joined with an address count. */
+#define PROBE_EVERY_MS       30000
+#define PROBE_MISSES_REJOIN  4
+#define PROBE_MISSES_RESTART 10
 #define HEARD_MAX 24         /* networks remembered from one scan, strongest kept */
 #define SCAN_WAIT K_SECONDS(12)
 #define BLIND_EVERY 3        /* with no stored network heard, every this many tries one is tried anyway: a hidden one */
@@ -428,6 +438,60 @@ static bool wifi_stranded(struct net_if *iface)
 	return true;
 }
 
+static struct net_icmp_ctx probe_ctx;
+static bool probe_ready, probe_pending;
+static atomic_t probe_answered;
+static int probe_misses;
+static uint16_t probe_seq;
+static int64_t next_probe;
+static atomic_t router_rejoins;
+
+static enum net_verdict probe_reply(struct net_icmp_ctx *ctx, struct net_pkt *pkt, struct net_icmp_ip_hdr *ip_hdr,
+				    struct net_icmp_hdr *icmp_hdr, void *user_data)
+{
+	ARG_UNUSED(ctx); ARG_UNUSED(pkt); ARG_UNUSED(ip_hdr); ARG_UNUSED(icmp_hdr); ARG_UNUSED(user_data);
+	atomic_set(&probe_answered, 1);
+	return NET_CONTINUE;
+}
+
+static void router_check(struct net_if *iface)
+{
+	int64_t now = k_uptime_get();
+
+	if (!probe_ready || now < next_probe) { return; }
+	next_probe = now + PROBE_EVERY_MS;
+	if (!atomic_get(&network_ready) || !atomic_get(&wifi_joined)) {
+		probe_pending = false;  /* a rejoin under way: its misses so far still count */
+		return;
+	}
+	if (probe_pending && atomic_get(&probe_answered)) {
+		if (probe_misses >= PROBE_MISSES_REJOIN) { LOG_INF("Router answers again"); }
+		probe_misses = 0;
+	} else if (probe_pending) {
+		probe_misses++;
+	}
+	probe_pending = false;
+	if (probe_misses >= PROBE_MISSES_RESTART) {
+		LOG_ERR("Router silent for %d probes after a rejoin; restarting", probe_misses);
+		MEMFAULT_REBOOT_MARK_RESET_IMMINENT(kMfltRebootReason_SoftwareReset);
+		sys_reboot(SYS_REBOOT_COLD);
+	}
+	if (probe_misses == PROBE_MISSES_REJOIN) {
+		LOG_WRN("Router silent for %d probes while joined; rejoining Wi-Fi", probe_misses);
+		atomic_inc(&router_rejoins);
+		probe_misses++;  /* rejoin once; the next probe that fails counts on towards a restart */
+		net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
+		return;
+	}
+	struct in_addr router = net_if_ipv4_get_gw(iface);
+	if (router.s_addr == 0) { return; }
+	struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr = router};
+	struct net_icmp_ping_params params = {.identifier = 0x5332, .sequence = probe_seq++};
+	atomic_clear(&probe_answered);
+	probe_pending = net_icmp_send_echo_request(&probe_ctx, iface, (void *)&to, &params, NULL) == 0;
+	if (!probe_pending) { probe_misses++; }
+}
+
 static void wifi_worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
@@ -445,6 +509,7 @@ static void wifi_worker(void *a, void *b, void *c)
 				LOG_WRN("Wi-Fi is down with nothing reported; rejoining");
 				wifi_lost(iface);
 			}
+			router_check(iface);
 			continue;
 		}
 		if (atomic_cas(&coex_requested, 1, 0)) {
@@ -526,6 +591,7 @@ static int diagnostics(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "Device=%s type=%s version=%s hardware=%s build_id=%s",
 		info.device_serial, info.software_type, info.software_version,
 		info.hardware_version, has_id ? build_id : "unavailable");
+	shell_print(sh, "router_misses=%d router_rejoins=%u", probe_misses, (unsigned int)atomic_get(&router_rejoins));
 	shell_print(sh, "uptime_s=%u wifi_reconnects=%u network_ready=%u upload_busy=%u coredump=%u bytes=%u",
 		(unsigned int)(k_uptime_get() / 1000), (unsigned int)atomic_get(&wifi_reconnects),
 		(unsigned int)atomic_get(&network_ready), (unsigned int)atomic_get(&upload_busy),
@@ -654,6 +720,8 @@ int s2i_services_start(void)
 	net_mgmt_init_event_callback(&scan_cb, scan_event, NET_EVENT_WIFI_SCAN_RESULT | NET_EVENT_WIFI_SCAN_DONE);
 	net_mgmt_add_event_callback(&scan_cb);
 	k_work_init_delayable(&upload_work, upload_tick);
+	probe_ready = net_icmp_init_ctx(&probe_ctx, AF_INET, NET_ICMPV4_ECHO_REPLY, 0, probe_reply) == 0;
+	if (!probe_ready) { LOG_WRN("Router check unavailable"); }
 	err = bt_enable(NULL);
 	if (err != 0) {
 		LOG_ERR("Bluetooth startup failed: %d", err);

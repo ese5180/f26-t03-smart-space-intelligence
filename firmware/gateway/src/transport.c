@@ -293,9 +293,11 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
 		send_gateway_info();
-	} else if (packet[5] == LIGHT_COMMAND && len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN && registered(sender)) {
-		/* Passed to the light node as it is; the node checks the values and its ACK comes back the usual way. */
-		if (s2i_ble_light_command(&packet[LAN_HEADER], S2I_LIGHT_COMMAND_LEN)) {
+	} else if (packet[5] == LIGHT_COMMAND && registered(sender) &&
+		   (len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN || len == LAN_HEADER + S2I_LIGHT_EFFECT_LEN)) {
+		/* A steady colour or an effect, passed to the light node as it is; the node checks the values and its ACK
+		 * comes back the usual way. */
+		if (s2i_ble_light_command(&packet[LAN_HEADER], len - LAN_HEADER)) {
 			s2i_transport_light_result(sys_get_le16(&packet[LAN_HEADER]), S2I_LIGHT_BUSY);
 		}
 	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) && registered(sender) &&

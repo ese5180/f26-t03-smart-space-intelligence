@@ -42,7 +42,8 @@ struct event {
 	uint16_t handles[6]; /* data, its CCC, status (light: command), its CCC, points, its CCC (0 from nodes before 11/2) */
 	int err;
 	uint8_t role;
-	uint8_t light[S2I_LIGHT_COMMAND_LEN];
+	uint8_t light[S2I_LIGHT_WRITE_MAX];
+	uint8_t light_len;
 };
 enum sub_kind { SUB_KIND_DATA, SUB_KIND_STATUS, SUB_KIND_POINTS };
 struct subscription {
@@ -79,7 +80,7 @@ static enum scan_kind scan_now;
 #define SLOW_SCAN BT_LE_SCAN_PARAM(BT_LE_SCAN_TYPE_PASSIVE, BT_LE_SCAN_OPT_NONE, 0x0640, 0x0030) /* 30 ms each second */
 /* One light write at a time: the node answers each in well under 100 ms, and the Hub sends a few a second at most. */
 static struct bt_gatt_write_params light_write;
-static uint8_t light_data[S2I_LIGHT_COMMAND_LEN];
+static uint8_t light_data[S2I_LIGHT_WRITE_MAX];
 static bool light_writing;
 K_MSGQ_DEFINE(events, sizeof(struct event), 16, 4);
 K_THREAD_STACK_DEFINE(control_stack, 4096);
@@ -392,7 +393,7 @@ static void light_written(struct bt_conn *conn, uint8_t err, struct bt_gatt_writ
 
 /* Only the control thread writes: the peer and its connection are its own. A command that cannot be written is answered
  * BUSY by the gateway, so the Hub always hears back about each seq. */
-static void light_command(const uint8_t *data)
+static void light_command(const uint8_t *data, uint8_t len)
 {
 	struct peer *p = &peers[1];
 	uint16_t seq = sys_get_le16(data);
@@ -400,12 +401,12 @@ static void light_command(const uint8_t *data)
 		s2i_transport_light_result(seq, S2I_LIGHT_BUSY);
 		return;
 	}
-	memcpy(light_data, data, sizeof(light_data));
+	memcpy(light_data, data, len);
 	memset(&light_write, 0, sizeof(light_write));
 	light_write.func = light_written;
 	light_write.handle = p->command_handle;
 	light_write.data = light_data;
-	light_write.length = sizeof(light_data);
+	light_write.length = len;
 	int err = bt_gatt_write(p->conn, &light_write);
 	if (err) {
 		LOG_WRN("light write failed=%d", err);
@@ -440,7 +441,7 @@ static void handle_event(struct event *e)
 		if (err) { close_peer(p, err); }
 		return;
 	}
-	if (e->type == EV_LIGHT_WRITE) { light_command(e->light); return; }
+	if (e->type == EV_LIGHT_WRITE) { light_command(e->light, e->light_len); return; }
 	if (e->type == EV_LIGHT_WRITTEN) {
 		light_writing = false;
 		if (e->err) {
@@ -640,8 +641,8 @@ void s2i_ble_receiver_follow_radar(void)
 
 int s2i_ble_light_command(const uint8_t *data, size_t len)
 {
-	struct event e = {.type = EV_LIGHT_WRITE};
-	if (len != S2I_LIGHT_COMMAND_LEN) { return -EINVAL; }
+	struct event e = {.type = EV_LIGHT_WRITE, .light_len = (uint8_t)len};
+	if (len != S2I_LIGHT_COMMAND_LEN && len != S2I_LIGHT_EFFECT_LEN) { return -EINVAL; }
 	memcpy(e.light, data, len);
 	/* Not post(): a full queue here is the Hub sending too fast, not a lost Bluetooth event, so it must not close the links. */
 	return k_msgq_put(&events, &e, K_NO_WAIT) ? -ENOBUFS : 0;
