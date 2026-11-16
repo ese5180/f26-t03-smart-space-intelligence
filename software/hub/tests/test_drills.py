@@ -9,8 +9,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import tracing
 from s2i_hub.drills import (ASKED, FALL_READY_MS, FALL_STEPS, FULL_DOWN, FULL_READY_MS, FULL_SCORED_FROM_MS, FULL_STEPS, FULL_UP, FullTrial, PERIOD_MS, POSE_MS, POSES, READY_MS, SCORED_FROM_MS, SEAT_STEPS, SETTLE_MS, STEP_MS,
-                            TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, FallTrial, Places, PostureTrial, SeatTrial, Trace, Walk, WaveTrial,
-                            walkable)
+                            STRIP_HOLD_MS, STRIP_READY_MS, TIME_UP, TRIES, VISIT_MS, WALK_LIMIT_MS, WAVE_MS, FallTrial, Places, PostureTrial, SeatTrial,
+                            Strip, Trace, Walk, WaveTrial, walkable)
 from s2i_hub.hub import Config, Hub
 
 FRAME_MS = 100
@@ -478,6 +478,24 @@ class HubDrills(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hub.snapshot()["drill"]["stopped"], "lost")
 
 
+    def test_a_strip_needs_a_room_with_walls(self):
+        self.hub.states["sim"].frame_times.append(self.now())
+        self.assertIn("Room", self.hub.start_drill("sim", "strip"))
+
+    def test_a_strip_found_on_a_wall_goes_into_the_room(self):
+        self.hub.save_shape({"outline": [[0, 0], [5, 0], [5, 5], [0, 5]], "radar": {"x": 2.5, "y": 0, "heading": 0, "range": 6, "fov": 140, "height": 1.6},
+                             "items": [], "openings": [], "lights": []})
+        self.hub.states["sim"].frame_times.append(self.now())
+        self.assertIsNone(self.hub.start_drill("sim", "strip"))
+        drill = self.hub.drill
+        for x, y in ((1, .35), (2, .35), (3, .35)):
+            drill.stops.append((x, y))
+        self.hub.end_drill()
+        shape = self.hub.measured_strip()
+        self.assertEqual(shape["lights"], [{"wall": 0, "at": 1.0, "length": 2.0, "height": .3, "leds": 60}])
+        self.assertIn("drill.strip", [entry["kind"] for entry in self.hub.timeline.list("sim")])
+
+
 class TurningTheRoomTests(unittest.TestCase):
     def test_furniture_turns_with_the_radar(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -679,3 +697,59 @@ class TraceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ROOM = [(0, 0), (5, 0), (5, 5), (0, 5)]
+
+
+class StripTests(unittest.TestCase):
+    def stay(self, drill, x, y, ms, start_ms):
+        for t in range(start_ms, start_ms + ms, FRAME_MS):
+            drill.frame([at(x, y)], None, t)
+        return start_ms + ms
+
+    def test_nothing_counts_in_the_ten_seconds_to_get_there(self):
+        drill = Strip(ROOM, 0)
+        self.stay(drill, 1, .3, STRIP_READY_MS, 0)
+        self.assertEqual(drill.stops, [])
+        self.assertEqual(drill.snapshot()["phase"], "ready")
+
+    def test_each_five_seconds_still_beside_it_is_a_stop(self):
+        drill = Strip(ROOM, 0)
+        t = self.stay(drill, 1, .3, STRIP_HOLD_MS + 200, STRIP_READY_MS)
+        t = self.stay(drill, 1.6, .3, STRIP_HOLD_MS + 200, t)
+        self.stay(drill, 2.2, .3, STRIP_HOLD_MS + 200, t)
+        self.assertEqual(drill.stops, [(1, .3), (1.6, .3), (2.2, .3)])
+
+    def test_walking_along_without_stopping_marks_nothing(self):
+        drill = Strip(ROOM, 0)
+        for i in range(60):
+            drill.frame([at(1 + i * .05, .3)], None, STRIP_READY_MS + i * FRAME_MS)
+        self.assertEqual(drill.stops, [])
+
+    def test_staying_on_marks_the_same_stop_once(self):
+        drill = Strip(ROOM, 0)
+        self.stay(drill, 1, .3, 3 * STRIP_HOLD_MS, STRIP_READY_MS)
+        self.assertEqual(drill.stops, [(1, .3)])
+
+    def test_done_finds_the_strip_on_the_wall(self):
+        drill = Strip(ROOM, 0, drawn=[{"wall": 0, "at": .9, "length": 1.5, "height": .3, "leds": 60}])
+        t = STRIP_READY_MS
+        for x in (1, 1.5, 2, 2.5):
+            t = self.stay(drill, x, .35, STRIP_HOLD_MS + 200, t)
+        drill.stop(t, ASKED)
+        found = drill.snapshot()["found"]
+        self.assertEqual((found["wall"], found["at"], found["length"]), (0, 1.0, 1.5))
+        self.assertEqual(found["drawn"], {"at": .9, "length": 1.5})
+        self.assertEqual(drill.result()["stops"], 4)
+
+    def test_stopping_after_one_stop_finds_nothing(self):
+        drill = Strip(ROOM, 0)
+        t = self.stay(drill, 1, .3, STRIP_HOLD_MS + 200, STRIP_READY_MS)
+        drill.stop(t, ASKED)
+        self.assertIsNone(drill.snapshot()["found"])
+
+    def test_it_ends_after_three_minutes(self):
+        drill = Strip(ROOM, 0)
+        drill.tick(180_000)
+        self.assertEqual(drill.stopped, TIME_UP)

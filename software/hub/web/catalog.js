@@ -23,6 +23,7 @@ export const SAMPLE_ROOM = {
   outline: [[-4, 0], [4, 0], [4, 6], [-4, 6]],
   radar: {x: 0, y: 0, heading: 0, range: 6.2, fov: 140, height: 1.63},
   openings: [{type: 'door', wall: 1, at: 1, width: .95}, {type: 'window', wall: 3, at: 1, width: 3.6}],
+  lights: [],
   items: [
     {type: 'rug', x: -1.6, y: 3.4, turn: 0}, {type: 'bed', x: -1.6, y: 4.8, turn: 0},
     {type: 'nightstand', x: -3.05, y: 5.66, turn: 0}, {type: 'nightstand', x: -.14, y: 5.66, turn: 0},

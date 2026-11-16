@@ -15,10 +15,12 @@ wave for help from it, so one run scores postures, raised hands and the alarm to
 Trace: someone walks along the walls and the Hub draws the room from it.
 Places: someone goes to the door, the bed, a chair and the bathroom door, and each becomes an area where the radar put them,
 which is where it will put them later, whatever a tape measure says.
+Strip: someone stops beside a light strip every step or so from one end to the other, and the Hub puts it on that wall.
 Results keep every time, so a run doubles as labelled data for tuning the detectors."""
 import math
 from statistics import median
 
+from . import strips
 from .rooms import in_room
 from .tracing import Path, room_from_walk
 from .zones import contains
@@ -39,6 +41,12 @@ PLACES = {"door": ("Entry", 1.2, 1.2), "bed": ("Bed", 1.8, 2.2), "seat": ("Chair
 PLACE_HOLD_MS = 3000      # staying this long marks a place
 PLACE_STEADY_M = .4       # within this of where they stopped
 PLACE_MOVED_M = 1.0       # the next place is this far from the last, or they have not gone there yet
+STRIP_READY_MS = 10_000   # to walk over to one end of the light strip
+STRIP_HOLD_MS = 5000      # standing this long beside it marks a stop
+STRIP_STEADY_M = .3       # within this of where they stopped
+STRIP_APART_M = .2        # a stop this close to the last is the same one again
+STRIP_STOPS = 12
+STRIP_LIMIT_MS = 180_000
 SIT, STAND = "sit", "stand"
 SEAT_STEPS = (            # name, posture asked for, hand up asked for (None: either), a wave asked for
     ("sit", SIT, False, False),
@@ -243,6 +251,74 @@ class Places:
 
     def result(self):
         return {"found": list(self.found), "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped}
+
+
+class Strip:
+    """Someone has ten seconds to get to one end of a light strip, then stops beside it for five seconds at a time, a step
+    further along each time, to the other end. The line through the stops, moved onto the wall it runs along, is the strip."""
+    kind = "strip"
+
+    def __init__(self, outline, t_ms, drawn=()):
+        self.outline = outline
+        self.drawn = list(drawn)       # the strips drawn when it began, to compare with
+        self.started_ms = self.last_ms = t_ms
+        self.stops = []
+        self.still = None              # where they stopped, since when, and where the radar put them since
+        self.found = None
+        self.stopped = None
+        self.running = True
+
+    def phase(self, t_ms):
+        return "ready" if t_ms - self.started_ms < STRIP_READY_MS else "walk"
+
+    def frame(self, targets, motion, t_ms):
+        self.last_ms = t_ms
+        spots = [(t["x_mm"] / 1000, t["y_mm"] / 1000) for t in targets]
+        if not spots or self.phase(t_ms) == "ready":
+            self.still = None
+            return
+        last = self.still[0] if self.still else self.stops[-1] if self.stops else spots[0]
+        here = min(spots, key=lambda spot: math.dist(spot, last))
+        if self.still is None or math.dist(here, self.still[0]) > STRIP_STEADY_M:
+            self.still = (here, t_ms, [here])
+            return
+        self.still[2].append(here)
+        if t_ms - self.still[1] < STRIP_HOLD_MS:
+            return
+        samples = self.still[2]
+        stop = (round(median(x for x, _ in samples), 2), round(median(y for _, y in samples), 2))
+        self.still = None
+        if not self.stops or math.dist(stop, self.stops[-1]) >= STRIP_APART_M:
+            self.stops.append(stop)
+        if len(self.stops) >= STRIP_STOPS:
+            self.stop(t_ms, None)
+
+    def tick(self, t_ms):
+        if t_ms - self.started_ms >= STRIP_LIMIT_MS:
+            self.stop(t_ms, TIME_UP)
+
+    def wave(self, t_ms):
+        pass
+
+    def stop(self, t_ms, reason):
+        self.last_ms = t_ms
+        self.stopped = reason
+        self.running = False
+        self.found = strips.place(self.stops, self.outline)
+        if self.found and self.found["wall"] is not None:
+            same = strips.overlapping(self.drawn, self.found["wall"], self.found["at"], self.found["length"])
+            self.found["drawn"] = {"at": same[0]["at"], "length": same[0]["length"]} if same else None
+
+    def snapshot(self):
+        holding = self.still and min(1, (self.last_ms - self.still[1]) / STRIP_HOLD_MS)
+        return {"kind": self.kind, "running": self.running, "stopped": self.stopped, "phase": self.phase(self.last_ms),
+                "left_s": max(0, math.ceil((STRIP_READY_MS - (self.last_ms - self.started_ms)) / 1000)),
+                "stops": [list(stop) for stop in self.stops], "holding": round(holding or 0, 1), "found": self.found}
+
+    def result(self):
+        found = self.found or {}
+        return {"stops": len(self.stops), "took_ms": self.last_ms - self.started_ms, "stopped": self.stopped,
+                **{key: found[key] for key in ("wall", "at", "length", "away_m", "walked_m", "left_out") if key in found}}
 
 
 def asks(number):

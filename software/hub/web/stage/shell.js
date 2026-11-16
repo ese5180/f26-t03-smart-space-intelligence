@@ -1,6 +1,6 @@
 // A room of any shape, raised from its outline: floor, walls, doors, windows and furniture.
 import * as THREE from 'three';
-import {counterClockwise} from '../geometry.js';
+import {counterClockwise, stripLine} from '../geometry.js';
 import {FURNITURE, WOOD_FLOOR} from './furniture.js';
 import {EASE_S, HIGH, M, STUB, THICK, door, eveningSky, painting, radarProp, shadowed, wainscot} from './model.js';
 
@@ -10,6 +10,8 @@ const SILL = .5;
 const WINDOW_HEAD = 2.2;
 const DOOR_HEAD = 2.13;
 const WALLPAPER_M = 2.6;
+const STRIP_GAP = .015;   // a light strip stands this far off the wall's face
+const STRIP_GLOW = new THREE.MeshStandardMaterial({color: 0xffb030, emissive: 0xff9418, emissiveIntensity: .9, roughness: .5});
 
 let wallpaper = null;
 let sky = null;
@@ -143,6 +145,17 @@ export function buildShell(scene, shape, box) {
     room.add(wall.group);
     return wall;
   });
+
+  // Light strips glow on the inside face of their wall, at their height.
+  for (const strip of shape.lights ?? []) {
+    const line = stripLine(shape.outline, strip, THICK / 2 + STRIP_GAP);
+    if (!line) continue;
+    const [[x0, y0], [x1, y1]] = line;
+    const glow = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(x1 - x0, y1 - y0), .03, .03), STRIP_GLOW);
+    glow.position.set((x0 + x1) / 2, Math.max(.02, strip.height), -(y0 + y1) / 2);
+    glow.rotation.y = Math.atan2(y1 - y0, x1 - x0);
+    room.add(glow);
+  }
 
   for (const item of shape.items ?? []) {
     const group = new THREE.Group();

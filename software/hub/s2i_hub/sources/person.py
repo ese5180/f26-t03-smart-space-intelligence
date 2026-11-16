@@ -81,13 +81,13 @@ class Person:
             self._go(*corner)
         self.steps.append(("return",))
 
-    def stop_at(self, places):
-        """Go to these in this order, staying a few seconds at each."""
+    def stop_at(self, places, stays=()):
+        """Go to these in this order, staying a few seconds at each, or as many as stays gives for each."""
         self.down = False
         self.steps.clear()
-        for place in places:
+        for index, place in enumerate(places):
             self._go(*place)
-            self.steps.append(("still", 0, STOP_S))
+            self.steps.append(("still", 0, stays[index] if index < len(stays) else STOP_S))
         self.steps.append(("return",))
 
     def fall(self, at=None):

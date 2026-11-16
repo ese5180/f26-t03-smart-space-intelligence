@@ -38,9 +38,10 @@ function floorShare(outline, view) {
 }
 
 export class RoomPage {
-  constructor(stage, canvas, areas) {
+  constructor(stage, canvas, areas, measureStrip) {
     this.stage = stage;
     this.areas = areas;            // the areas now in use, for the coverage list
+    this.measureStrip = measureStrip;
     this.custom = null;
     this.editor = new RoomEditor(stage, canvas, () => this.render());
     this.build();
@@ -56,6 +57,7 @@ export class RoomPage {
     $('room-add-item').addEventListener('click', () => this.editor.addItem($('room-item').value));
     $('room-add-door').addEventListener('click', () => this.editor.addOpening('door'));
     $('room-add-window').addEventListener('click', () => this.editor.addOpening('window'));
+    $('room-add-strip').addEventListener('click', () => this.editor.addLight());
     $('room-undo').addEventListener('click', () => this.editor.undo());
     $('room-redo').addEventListener('click', () => this.editor.redo());
     $('room-save').addEventListener('click', () => this.save());
@@ -158,6 +160,16 @@ export class RoomPage {
       field.append(input);
       return field;
     };
+    const field = (label, value, {step = .05, min = 0, whole = false}, change) => {
+      const box = element('label', {className: 'field', textContent: label});
+      const input = element('input', {type: 'number', step: String(step), min: String(min), value: whole ? value : round(value)});
+      input.addEventListener('change', () => {
+        const next = Number(input.value);
+        if (input.value !== '' && next >= min && (!whole || Number.isInteger(next))) change(next);
+      });
+      box.append(input);
+      return box;
+    };
     const parts = [element('h2', {textContent: this.title(picked)})];
     if (!picked) parts.push(element('p', {className: 'hint', textContent: 'Click a wall, a corner or a piece of furniture to change it.'}));
     if (picked?.kind === 'wall') {
@@ -171,6 +183,17 @@ export class RoomPage {
       parts.push(number('Width, m', editor.shape.openings[picked.index].width, (value) => editor.setOpeningWidth(picked.index, value)),
         button('Remove', () => editor.removeSelected(), true));
     }
+    if (picked?.kind === 'light') {
+      const strip = editor.shape.lights[picked.index];
+      const set = (key) => (value) => editor.setLight(picked.index, {[key]: value});
+      parts.push(element('div', {className: 'edges'}),
+        element('p', {className: 'hint', textContent: `Its wall is ${editor.wallLength(strip.wall).toFixed(2)} m long. Drag the strip along it, or type where it is.`}),
+        button('Find it with the radar', () => this.measureStrip()),
+        element('p', {className: 'hint', textContent: editor.dirty ? 'Save the room first, then walk beside the strip.' : 'Walk beside the strip, stopping on the way, and the radar puts it here.'}),
+        button('Remove', () => editor.removeSelected(), true));
+      parts[1].append(field('Length, m', strip.length, {min: .1}, set('length')), field('From the corner, m', strip.at, {}, set('at')),
+        field('Height, m', strip.height, {}, set('height')), field('LEDs', strip.leds, {step: 1, min: 1, whole: true}, set('leds')));
+    }
     if (picked?.kind === 'radar') {
       parts.push(element('p', {className: 'hint', textContent: 'Drag it to where it stands. Drag the small dot to turn it.'}));
     }
@@ -181,6 +204,7 @@ export class RoomPage {
     if (!picked) return 'Selected';
     if (picked.kind === 'item') return ITEMS[this.editor.shape.items[picked.index].type].name;
     if (picked.kind === 'opening') return this.editor.shape.openings[picked.index].type === 'door' ? 'Door' : 'Window';
+    if (picked.kind === 'light') return 'Light strip';
     return {wall: 'Wall', corner: 'Corner', radar: 'Radar'}[picked.kind];
   }
 

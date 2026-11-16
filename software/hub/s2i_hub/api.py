@@ -1,6 +1,7 @@
 """REST, WebSocket and the page. Loopback only: there are no users or permissions yet (SEC-03)."""
 import asyncio
 from contextlib import asynccontextmanager
+import math
 from pathlib import Path
 import re
 import time
@@ -15,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import gateway_wifi
 from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, shortest_wall, tangled
+from .strips import DEFAULT_HEIGHT_M, DEFAULT_LEDS, walls_of
 from .settings import merged
 from .workshop import JOBS
 
@@ -25,6 +27,8 @@ MIN_ZONE_M = .2
 ROOM_M = 12              # farther than the radar's reach in any direction
 MAX_CORNERS = 40
 MAX_ITEMS = 80
+MAX_STRIPS = 8
+STRIP_FIT_M = .01         # a strip may end this far past its wall, from rounding
 MIN_FLOOR_M2 = 1
 MIN_WALL_M = .3
 
@@ -39,7 +43,7 @@ class WifiChoice(BaseModel):
 
 class DrillRequest(BaseModel):
     gateway: str
-    kind: Literal["walk", "wave", "posture", "seat", "fall", "full", "trace", "places"]
+    kind: Literal["walk", "wave", "posture", "seat", "fall", "full", "trace", "places", "strip"]
 
 
 class ReplayRequest(BaseModel):
@@ -96,11 +100,21 @@ class Opening(BaseModel):
     width: float = Field(gt=.2, le=6)
 
 
+class LightStrip(BaseModel):
+    """A strip on a wall, kept like a door: which wall, how far from its first corner, how long."""
+    wall: int = Field(ge=0)
+    at: float = Field(ge=0)
+    length: float = Field(ge=.1, le=20)
+    height: float = Field(default=DEFAULT_HEIGHT_M, ge=0, le=3)
+    leds: int = Field(default=DEFAULT_LEDS, ge=1, le=1000)
+
+
 class RoomShape(BaseModel):
     outline: list[tuple[float, float]] = Field(min_length=3, max_length=MAX_CORNERS)
     radar: RadarPlace
     items: list[RoomItem] = Field(default=[], max_length=MAX_ITEMS)
     openings: list[Opening] = Field(default=[], max_length=MAX_ITEMS)
+    lights: list[LightStrip] = Field(default=[], max_length=MAX_STRIPS)
 
     @model_validator(mode="after")
     def is_a_room(self):
@@ -114,6 +128,11 @@ class RoomShape(BaseModel):
             raise ValueError(f"Each wall must be at least {MIN_WALL_M} m long")
         if any(opening.wall >= len(self.outline) for opening in self.openings):
             raise ValueError("A door or window is on a wall that no longer exists")
+        lengths = [math.dist(a, b) for a, b in walls_of(self.outline)]
+        if any(strip.wall >= len(lengths) for strip in self.lights):
+            raise ValueError("A light strip is on a wall that no longer exists")
+        if any(strip.at + strip.length > lengths[strip.wall] + STRIP_FIT_M for strip in self.lights):
+            raise ValueError("A light strip runs past the end of its wall")
         return self
 
 
@@ -522,6 +541,17 @@ def create_app(hub):
             raise HTTPException(409, "That room does not fit. Draw it in Room instead") from None
         hub.use_trace(checked, zones)
         return {"shape": checked}
+
+    @app.post("/api/drills/strip/use")
+    async def use_strip():
+        shape = hub.measured_strip()
+        if shape is None:
+            raise HTTPException(409, "No strip on a wall has been found")
+        try:
+            checked = RoomShape(**shape).model_dump()
+        except ValueError:
+            raise HTTPException(409, "That strip does not fit. Draw it in Room instead") from None
+        return {"shape": hub.save_shape(checked)}
 
     @app.post("/api/drills/places/skip", status_code=202)
     async def skip_place():

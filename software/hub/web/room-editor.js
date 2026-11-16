@@ -1,6 +1,6 @@
-// Draw the room's shape on the floor plan: walls, doors, windows, furniture and where the radar stands.
+// Draw the room's shape on the floor plan: walls, doors, windows, light strips, furniture and where the radar stands.
 import {ITEMS} from './catalog.js';
-import {inside, nearestOnWall, signedArea, wallsCross} from './geometry.js';
+import {inside, nearestOnWall, signedArea, stripLine, wallsCross} from './geometry.js';
 
 const SNAP_M = .05;
 const ALIGN_M = .12;       // a dragged corner lines up with its neighbours within this
@@ -9,6 +9,11 @@ const CORNER_PX = 12;
 const WALL_PX = 11;
 const HANDLE_PX = 34;      // how far the radar's turning handle stands from it
 const UNDO_LIMIT = 50;
+const STRIP_INSET_M = .12;  // a strip is drawn this far into the room, so a door on the same wall still shows
+const STRIP_M = 1;         // a new strip, before anyone measures it
+const SHORTEST_STRIP_M = .1;
+const STRIP_LED_PX = 7;    // LEDs drawn closer than this merge into one line
+const GLOW = '#f4b740';
 const TURN_STEP = 15;
 const CLAY = '#c65d35';
 const CREAM = '#fff6e4';
@@ -57,8 +62,8 @@ export class RoomEditor {
   }
 
   load(shape) {
-    this.saved = JSON.stringify(shape);
-    this.shape = copy(shape);
+    this.shape = {...copy(shape), lights: copy(shape.lights ?? [])};
+    this.saved = JSON.stringify(this.shape);
     this.selected = null;
     this.past = [];
     this.future = [];
@@ -109,6 +114,7 @@ export class RoomEditor {
     this.remember();
     this.shape.outline = copy(outline);
     this.shape.openings = [];
+    this.shape.lights = [];
     this.shape.items = this.shape.items.filter((item) => inside([item.x, item.y], outline));
     Object.assign(this.shape.radar, radarAt);
     this.selected = null;
@@ -143,6 +149,43 @@ export class RoomEditor {
     });
   }
 
+  // The longest wall the radar is not standing at, since a strip behind the radar is one it can never find.
+  wallForStrip() {
+    const {x, y} = this.shape.radar;
+    let best = this.longestWall();
+    let longest = 0;
+    this.walls.forEach(([a, b], index) => {
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (nearestOnWall([x, y], a, b).distance > .5 && length > longest) [best, longest] = [index, length];
+    });
+    return best;
+  }
+
+  addLight() {
+    const wall = this.selected?.kind === 'wall' ? this.selected.index : this.wallForStrip();
+    const length = this.wallLength(wall);
+    const strip = Math.max(SHORTEST_STRIP_M, Math.min(STRIP_M, snap(length - .2)));
+    this.change(() => {
+      this.shape.lights.push({wall, at: snap((length - strip) / 2), length: strip, height: .3, leds: 60});
+      this.selected = {kind: 'light', index: this.shape.lights.length - 1};
+    });
+  }
+
+  wallLength(index) {
+    const [a, b] = this.walls[index];
+    return Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+
+  // A number typed in the side panel. Length and distance from the corner are kept on the wall.
+  setLight(index, patch) {
+    this.change(() => {
+      const strip = Object.assign(this.shape.lights[index], patch);
+      const wall = this.wallLength(strip.wall);
+      strip.length = Number(Math.max(SHORTEST_STRIP_M, Math.min(strip.length, wall)).toFixed(2));
+      strip.at = Number(Math.max(0, Math.min(strip.at, wall - strip.length)).toFixed(2));
+    });
+  }
+
   longestWall() {
     let best = 0;
     let longest = 0;
@@ -164,6 +207,7 @@ export class RoomEditor {
     this.change(() => {
       if (picked.kind === 'item') this.shape.items.splice(picked.index, 1);
       if (picked.kind === 'opening') this.shape.openings.splice(picked.index, 1);
+      if (picked.kind === 'light') this.shape.lights.splice(picked.index, 1);
       if (picked.kind === 'corner') this.removeCorner(picked.index);
       this.selected = null;
     });
@@ -174,8 +218,10 @@ export class RoomEditor {
     this.shape.outline.splice(index, 1);
     // The two walls at the corner become one; doors on them are gone, later walls shift down by one.
     const before = (index + count - 1) % count;
-    this.shape.openings = this.shape.openings.filter((o) => o.wall !== index && o.wall !== before)
-      .map((o) => ({...o, wall: o.wall > index ? o.wall - 1 : o.wall}));
+    const kept = (o) => o.wall !== index && o.wall !== before;
+    const shifted = (o) => ({...o, wall: o.wall > index ? o.wall - 1 : o.wall});
+    this.shape.openings = this.shape.openings.filter(kept).map(shifted);
+    this.shape.lights = this.shape.lights.filter(kept).map(shifted);
   }
 
   turnSelected(degrees) {
@@ -256,6 +302,11 @@ export class RoomEditor {
     const [x, y] = this.room.toWorld(px, py);
     const metres = Math.abs(this.room.project(1, 0)[0] - this.room.project(0, 0)[0]);
     const reach = WALL_PX / metres;
+    const light = this.shape.lights.findIndex((strip) => {
+      const line = stripLine(this.shape.outline, strip, STRIP_INSET_M);
+      return line && nearestOnWall([x, y], ...line).distance <= reach * .8;
+    });
+    if (light >= 0) return {kind: 'light', index: light};
     const opening = this.shape.openings.findIndex((o) => {
       const [a, b] = this.walls[o.wall] ?? [];
       if (!a) return false;
@@ -328,6 +379,7 @@ export class RoomEditor {
     else if (gesture.kind === 'wall') this.moveWall(gesture, x, y);
     else if (gesture.kind === 'item') Object.assign(this.shape.items[gesture.index], {x: snap(x), y: snap(y)});
     else if (gesture.kind === 'opening') this.slideOpening(gesture.index, x, y);
+    else if (gesture.kind === 'light') this.slideLight(gesture, x, y);
     else if (gesture.kind === 'radar') {
       Object.assign(this.shape.radar, {x: snap(x), y: snap(y)});
       this.room.setRadar(this.shape.radar);
@@ -351,6 +403,24 @@ export class RoomEditor {
     opening.wall = best.wall;
     opening.width = Math.min(opening.width, Math.max(.3, best.length - .1));
     opening.at = snap(Math.max(0, Math.min(best.length - opening.width, best.along - opening.width / 2)));
+  }
+
+  // A strip slides along the walls by where it was grabbed, and hops to another wall if dragged there.
+  slideLight(gesture, x, y) {
+    const strip = this.shape.lights[gesture.index];
+    const original = JSON.parse(gesture.before).lights[gesture.index];
+    if (gesture.grab === undefined) {
+      const [a, b] = this.walls[original.wall];
+      gesture.grab = nearestOnWall([gesture.startX, gesture.startY], a, b).along - original.at;
+    }
+    let best = {distance: Infinity};
+    this.walls.forEach(([a, b], wall) => {
+      const near = nearestOnWall([x, y], a, b);
+      if (near.distance < best.distance) best = {...near, wall};
+    });
+    strip.wall = best.wall;
+    strip.length = Math.min(original.length, best.length);
+    strip.at = snap(Math.max(0, Math.min(best.length - strip.length, best.along - gesture.grab)));
   }
 
   up(event) {
@@ -388,6 +458,13 @@ export class RoomEditor {
         if (o.wall === target.index && o.at >= near.along) return {...o, wall: o.wall + 1, at: Math.max(0, o.at - near.along)};
         return o;
       });
+      // A strip across the new corner keeps the part before it.
+      this.shape.lights = this.shape.lights.map((s) => {
+        if (s.wall > target.index) return {...s, wall: s.wall + 1};
+        if (s.wall !== target.index) return s;
+        if (s.at >= near.along) return {...s, wall: s.wall + 1, at: snap(Math.max(0, s.at - near.along))};
+        return {...s, length: snap(Math.max(SHORTEST_STRIP_M, Math.min(s.length, near.along - s.at)))};
+      });
       this.selected = {kind: 'corner', index: target.index + 1};
     });
   }
@@ -423,6 +500,7 @@ export class RoomEditor {
       this.label(ctx, `${Math.hypot(b[0] - a[0], b[1] - a[1]).toFixed(2)} m`, (ax + bx) / 2, (ay + by) / 2, CREAM, INK);
     });
     this.shape.openings.forEach((opening, index) => this.drawOpening(ctx, room, opening, picked?.kind === 'opening' && picked.index === index));
+    this.shape.lights.forEach((strip, index) => this.drawLight(ctx, room, strip, picked?.kind === 'light' && picked.index === index));
     this.shape.outline.forEach(([x, y], index) => {
       const [cx, cy] = room.project(x, y);
       ctx.beginPath();
@@ -469,6 +547,33 @@ export class RoomEditor {
     ctx.strokeStyle = opening.type === 'door' ? '#e6ad34' : '#a5c8cc';
     ctx.stroke();
     if (chosen) this.label(ctx, opening.type === 'door' ? 'Door' : 'Window', (x0 + x1) / 2, (y0 + y1) / 2 - 18, CLAY, CREAM);
+  }
+
+  drawLight(ctx, room, strip, chosen) {
+    const line = stripLine(this.shape.outline, strip, STRIP_INSET_M);
+    if (!line) return;
+    const [[x0, y0], [x1, y1]] = line.map(([x, y]) => room.project(x, y));
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.shadowColor = GLOW;
+    ctx.shadowBlur = chosen ? 18 : 10;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.lineWidth = chosen ? 7 : 5;
+    ctx.strokeStyle = chosen ? CLAY : GLOW;
+    ctx.stroke();
+    ctx.restore();
+    const pixels = Math.hypot(x1 - x0, y1 - y0);
+    const dots = Math.min(strip.leds, Math.floor(pixels / STRIP_LED_PX));
+    ctx.fillStyle = CREAM;
+    for (let i = 0; i < dots; i++) {
+      const along = (i + .5) / dots;
+      ctx.beginPath();
+      ctx.arc(x0 + (x1 - x0) * along, y0 + (y1 - y0) * along, 1.6, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    if (chosen) this.label(ctx, `Light strip, ${strip.length.toFixed(2)} m`, (x0 + x1) / 2, (y0 + y1) / 2 - 20, CLAY, CREAM);
   }
 
   drawRadar(ctx, room, chosen) {

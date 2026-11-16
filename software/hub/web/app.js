@@ -155,6 +155,7 @@ const TIMELINE_TEXT = {
   'drill.seat': (d) => (d.posture_right === null ? 'Sat and raised a hand, but nothing was scored'
     : `Sat and raised a hand: posture right ${Math.round(d.posture_right * 100)}% of the time${d.waves ? `, ${d.waves} wave${d.waves === 1 ? '' : 's'} not made` : ''}`),
   'drill.places': (d) => (d.found.length ? `Marked ${d.found.length === 1 ? 'a place' : `${d.found.length} places`}` : 'No places were marked'),
+  'drill.strip': (d) => (d.length ? `Found a light strip, ${d.length.toFixed(2)} m` : 'No light strip was found'),
   'drill.trace': (d) => (d.width ? `Walked the walls: about ${d.width} by ${d.depth} m` : 'Walked the walls, but not a whole lap'),
   'software.done': (d) => d.words,
   'routine.raised': (d) => ROUTINE_WORDS[d.what]?.(d) ?? 'Worth a look',
@@ -181,7 +182,7 @@ const eventGroup = (kind) => {
 const stage = new RoomStage($('stage'), $('zone-overlay'));
 const editor = new ZoneEditor(stage, $('zone-overlay'), renderZoneForm);
 const beads = new DeviceString($('beads'), selectDevice);
-const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? []);
+const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? [], () => startDrill('strip'));
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
@@ -537,10 +538,37 @@ function fullWords(drill) {
           note: `${asked}${drill.asked_after_s === null ? '' : alerted}${kept}${waved}${extra}${waves}${wrong}`, tone: good ? 'good' : 'warn'};
 }
 
+// A wall by its length, as the room on the Room page shows it, since walls have no names.
+function wallWord(index) {
+  const outline = (savedShape ?? roomPage.custom)?.outline;
+  if (!outline?.[index]) return 'a wall';
+  const [a, b] = [outline[index], outline[(index + 1) % outline.length]];
+  return `the ${Math.hypot(b[0] - a[0], b[1] - a[1]).toFixed(2)} m wall`;
+}
+
+function stripWords(drill) {
+  const stops = drill.stops.length;
+  const count = `${stops} stop${stops === 1 ? '' : 's'} so far.`;
+  if (drill.running && drill.phase === 'ready') return {line: 'Go to one end of the light strip', note: `Stand beside it, close to the wall, facing the radar. Starting in ${drill.left_s} s.`, tone: 'wait'};
+  if (drill.running) {
+    if (drill.holding > 0) return {line: 'Stay still', note: `${count} Hold it for five seconds.`, tone: 'wait'};
+    return {line: stops ? 'Take a step along the strip and stop' : 'Stand still beside the end of the strip',
+            note: `${count} Stop for five seconds each time, at the other end too, then press Done.`, tone: 'wait'};
+  }
+  const found = drill.found;
+  if (!found) return {line: 'Not enough stops', note: 'Stop at least twice beside the strip, five seconds each, one at each end.', tone: 'warn'};
+  const left = found.left_out ? ` ${found.left_out} stop${found.left_out === 1 ? ' was' : 's were'} off the line and left out.` : '';
+  if (found.wall === null) return {line: `You walked ${found.walked_m.toFixed(2)} m, but along no wall`, note: `No wall of the room runs within a metre of that line.${left} Check the room in Room.`, tone: 'warn'};
+  const was = found.drawn ? ` Drawn before: ${found.drawn.length.toFixed(2)} m from ${found.drawn.at.toFixed(2)} m.` : '';
+  return {line: `About ${found.length.toFixed(2)} m on ${wallWord(found.wall)}`,
+          note: `It starts ${found.at.toFixed(2)} m from that wall's first corner. You stood ${found.away_m.toFixed(2)} m out from the wall.${was}${left}`, tone: 'good'};
+}
+
 function drillWords(drill) {
   if (drill.stopped === 'lost') return {line: 'The radar went quiet', note: 'Check it is working, then try again.', tone: 'bad'};
   if (drill.kind === 'trace') return traceWords(drill);
   if (drill.kind === 'places') return placesWords(drill);
+  if (drill.kind === 'strip') return stripWords(drill);
   if (drill.stopped === 'time') return {...walkWords(drill), line: 'Out of time'};
   if (drill.kind === 'posture') return postureWords(drill);
   if (drill.kind === 'seat') return seatWords(drill);
@@ -574,6 +602,9 @@ async function useResult(url, page) {
 }
 
 function drillActions(drill) {
+  const again = {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }};
+  if (drill.running && drill.kind === 'strip') return [{label: 'Done', primary: true, run: endDrill}, {label: 'Stop', run: async () => { await endDrill(); endDrill(); }}];
+  if (drill.kind === 'strip' && drill.found?.wall != null) return [{label: 'Use this strip', primary: true, run: () => useResult('/api/drills/strip/use', 'room')}, again, {label: 'Not now', run: endDrill}];
   if (drill.running && drill.kind === 'places') return [{label: 'Skip this one', run: () => fetch('/api/drills/places/skip', {method: 'POST'})}, {label: 'Stop', run: endDrill}];
   if (drill.running) return [{label: 'Stop', run: endDrill}];
   if (drill.kind === 'places' && drill.found.length) return [{label: 'Use these areas', primary: true, run: () => useResult('/api/drills/places/use', 'areas')}, {label: 'Try again', run: async () => { await endDrill(); startDrill(drill.kind); }}, {label: 'Not now', run: endDrill}];
@@ -584,9 +615,9 @@ function drillActions(drill) {
 function renderDrill(drill) {
   stage.setLongTrail(drill?.kind === 'walk' || drill?.kind === 'trace');
   // A wave trial chimes at every step, a hand going up or down included, so that nobody has to watch the screen
-  const act = drill?.running && (['wave', 'seat', 'fall', 'full'].includes(drill.kind) ? drill.phase !== 'ready' : drill.kind === 'posture');
+  const act = drill?.running && (['wave', 'seat', 'fall', 'full', 'strip'].includes(drill.kind) ? drill.phase !== 'ready' : drill.kind === 'posture');
   $('headline').dataset.go = String(Boolean(drill?.running && (drill.phase === 'wave' || (drill.kind === 'wave' && drill.phase === 'hold'))));
-  const cue = drill?.running ? `${drill.phase}${drill.try}` : '';
+  const cue = drill?.running ? `${drill.phase}${drill.try ?? drill.stops?.length ?? ''}` : '';
   if (cue !== heardCue && act) chime();
   heardCue = cue;
 }
@@ -1254,8 +1285,11 @@ function hubGone() {
   render();
 }
 
+let savedShape = null;   // the room as last saved, for words about its walls
+
 async function loadShape() {
   const {shape} = await (await fetch(`${ROOM_API}/shape`)).json();
+  savedShape = shape;
   if (shape) stage.setShape(shape);
   else if (stage.outline !== stage.sampleOutline) stage.setShape(null);
 }
@@ -1338,6 +1372,7 @@ $('drill-fall').addEventListener('click', () => startDrill('fall'));
 $('drill-full').addEventListener('click', () => startDrill('full'));
 $('drill-trace').addEventListener('click', () => startDrill('trace'));
 $('drill-places').addEventListener('click', () => startDrill('places'));
+$('drill-strip').addEventListener('click', () => startDrill('strip'));
 $('room-trace').addEventListener('click', () => startDrill('trace'));
 $('zone-places').addEventListener('click', () => startDrill('places'));
 $('event-filter').addEventListener('change', renderEvents);

@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import time
 
-from . import drills, gateway_wifi, notify, ota, protocol
+from . import drills, gateway_wifi, notify, ota, protocol, strips
 from .homeassistant import PASSWORD_FILE, HomeAssistant
 from .insights import Insights
 from .rest import RestProfile
@@ -24,6 +24,7 @@ SOURCE = Path(__file__).resolve().parents[3]
 INSTALLED_RADAR_M = 1.63   # measured 11/4 with a phone and a ruler
 PRACTICE_LAP = ((-3.5, .5), (3.5, .5), (3.5, 5.5), (-3.5, 5.5))
 PRACTICE_PLACES = ((3.2, 1.2), (-1.6, 4.6), (-3, 2), (2.6, 3.8))
+PRACTICE_STRIP_STAYS = (16, 7, 7)   # the first stop outlasts the ten seconds to get there
 TICK_S = 1
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
@@ -372,9 +373,12 @@ class Hub:
         zones, left_out = drills.walkable(self.rooms.current()["zones"], self.rooms.walls())
         if kind == "walk" and not zones:
             return "Every area is past the walls. Move one in Room" if left_out else "Add an area first"
+        if kind == "strip" and not self.rooms.shape:
+            return "Save your room in Room first, so the strip has walls to go on"
         self.drill = {"walk": lambda: drills.Walk(zones, now, left_out), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now),
                       "seat": lambda: drills.SeatTrial(now), "fall": lambda: drills.FallTrial(now), "full": lambda: drills.FullTrial(now),
-                      "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now)}[kind]()
+                      "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now),
+                      "strip": lambda: drills.Strip(self.rooms.walls(), now, self.rooms.shape.get("lights", []))}[kind]()
         self.drill_gateway = gateway_id
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
@@ -383,6 +387,8 @@ class Hub:
             self.fake.person.lap(PRACTICE_LAP)
         if state.kind == "simulator" and kind == "places":
             self.fake.person.stop_at(PRACTICE_PLACES)
+        if state.kind == "simulator" and kind == "strip":
+            self.fake.person.stop_at(strips.practice_stops(self.rooms.walls(), self.rooms.shape.get("lights", []), self.rooms.radar()), PRACTICE_STRIP_STAYS)
         self._publish({"type": "state", **self.snapshot()})
         return None
 
@@ -465,7 +471,15 @@ class Hub:
         items = [{**item, **self._turned(item["x"], item["y"], room["turn"]), "turn": item["turn"] + room["turn"]} for item in old["items"]]
         return {"outline": room["outline"], "radar": {**self.rooms.radar(), "heading": room["heading"]},
                 "items": [item for item in items if in_room(room["outline"], item["x"], item["y"])],
-                "openings": [o for o in old["openings"] if o["wall"] < len(lengths) and o["at"] + o["width"] / 2 <= lengths[o["wall"]]]}
+                "openings": [o for o in old["openings"] if o["wall"] < len(lengths) and o["at"] + o["width"] / 2 <= lengths[o["wall"]]],
+                "lights": [s for s in old.get("lights", []) if s["wall"] < len(lengths) and s["at"] + s["length"] <= lengths[s["wall"]]]}
+
+    def measured_strip(self):
+        """The room with the strip the last walk along it found, or None if it found none on a wall."""
+        found = self.drill.found if self.drill and self.drill.kind == "strip" else None
+        if not found or found.get("wall") is None or not self.rooms.shape:
+            return None
+        return strips.with_measured(self.rooms.shape, found)
 
     def _turned(self, x, y, degrees):
         """Turning the radar's heading moves what is drawn round the radar, so it stays where the tracks will be."""

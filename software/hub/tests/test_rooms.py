@@ -160,6 +160,22 @@ class Api(unittest.TestCase):
         lost = {"outline": L_ROOM, "radar": radar, "openings": [{"type": "door", "wall": 9, "at": 0, "width": 1}]}
         self.assertEqual(self.client.put(SHAPE, json=lost).status_code, 422)
 
+    def test_a_light_strip_is_kept_on_its_wall(self):
+        strip = {"wall": 0, "at": 1, "length": 1.5, "height": .3, "leds": 60}
+        saved = self.client.put(SHAPE, json={"outline": L_ROOM, "radar": DEFAULT_RADAR, "lights": [strip]})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get(SHAPE).json()["shape"]["lights"], [strip])
+
+    def test_a_strip_off_its_wall_is_refused(self):
+        for strip in ({"wall": 9, "at": 0, "length": 1}, {"wall": 0, "at": 4, "length": 1.5}, {"wall": 0, "at": 0, "length": .05},
+                      {"wall": 0, "at": 0, "length": 1, "leds": 0}):
+            response = self.client.put(SHAPE, json={"outline": L_ROOM, "radar": DEFAULT_RADAR, "lights": [strip]})
+            self.assertEqual(response.status_code, 422, strip)
+
+    def test_a_room_saved_before_strips_has_none(self):
+        self.client.put(SHAPE, json={"outline": L_ROOM, "radar": DEFAULT_RADAR})
+        self.assertEqual(self.client.get(SHAPE).json()["shape"]["lights"], [])
+
     def test_unknown_room_is_refused(self):
         self.assertEqual(self.client.get("/api/rooms/other/layout").status_code, 404)
 

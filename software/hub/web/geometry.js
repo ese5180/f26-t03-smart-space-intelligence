@@ -76,6 +76,19 @@ export function nearestOnWall([x, y], [ax, ay], [bx, by]) {
   return {along, length, point: [px, py], distance: Math.hypot(x - px, y - py)};
 }
 
+// Where a light strip on a wall runs, set in from the wall by inset metres so that it shows inside the room.
+export function stripLine(outline, strip, inset = 0) {
+  const a = outline[strip.wall];
+  const b = outline[(strip.wall + 1) % outline.length];
+  if (!a || !b) return null;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  const side = signedArea(outline) < 0 ? -1 : 1;   // the room is on the left of each wall of a counter-clockwise outline
+  const [nx, ny] = [-uy * side * inset, ux * side * inset];
+  const at = (distance) => [a[0] + ux * distance + nx, a[1] + uy * distance + ny];
+  return [at(strip.at), at(strip.at + strip.length)];
+}
+
 export function wallsCross(outline) {
   const side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
   const count = outline.length;
