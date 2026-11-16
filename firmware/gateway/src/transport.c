@@ -15,6 +15,7 @@
 #include "s2i_ble.h"
 #include "transport.h"
 #include "rx_stream.h"
+#include "ble_receiver.h"
 
 LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 
@@ -32,6 +33,7 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define LINK_EVENT 240
 #define TEST_INPUT 129
 #define INFO_REQUEST 130
+#define LIGHT_COMMAND 131
 #define GATEWAY_INFO_LEN 16
 #define GATEWAY_INFO_BUILD_ID 8
 #define GATEWAY_INFO_BUILD_ID_LEN 8
@@ -117,6 +119,13 @@ int s2i_transport_ble_status(const uint8_t *data, size_t len)
 { return enqueue_from(NODE_STATUS, 1, data, len); }
 int s2i_transport_ble_ack(const uint8_t *data, size_t len)
 { return enqueue_from(LIGHT_ACK, 2, data, len); }
+int s2i_transport_light_result(uint16_t seq, uint8_t result)
+{
+	uint8_t ack[S2I_LIGHT_ACK_LEN];
+	sys_put_le16(seq, ack);
+	ack[2] = result;
+	return enqueue_from(LIGHT_ACK, 0, ack, sizeof(ack));
+}
 /* Points give way: from half the queue up they are dropped, so the radar's targets always fit, and their drops are
  * counted apart from the radar link's. */
 void s2i_transport_points_hold(bool hold)
@@ -284,6 +293,11 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
 		send_gateway_info();
+	} else if (packet[5] == LIGHT_COMMAND && len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN && registered(sender)) {
+		/* Passed to the light node as it is; the node checks the values and its ACK comes back the usual way. */
+		if (s2i_ble_light_command(&packet[LAN_HEADER], S2I_LIGHT_COMMAND_LEN)) {
+			s2i_transport_light_result(sys_get_le16(&packet[LAN_HEADER]), S2I_LIGHT_BUSY);
+		}
 	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) && registered(sender) &&
 		   len >= LAN_HEADER + S2I_TARGETS_HDR_LEN &&
 		   packet[LAN_HEADER + 1] != S2I_SOURCE_LIVE_RADAR &&

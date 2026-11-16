@@ -28,19 +28,21 @@ static struct bt_uuid_128 target_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_TARGETS_
 static struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_STATUS_VAL);
 static struct bt_uuid_128 points_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_POINTS_VAL);
 static struct bt_uuid_128 ack_uuid = BT_UUID_INIT_128(S2I_UUID_LIGHT_ACK_VAL);
+static struct bt_uuid_128 command_uuid = BT_UUID_INIT_128(S2I_UUID_LIGHT_COMMAND_VAL);
 
 enum event_type { EV_START, EV_STOP, EV_ADV, EV_CONNECT, EV_DISCONNECT,
 	EV_MTU, EV_DISCOVERY, EV_READ, EV_SUB_STATUS, EV_SUB_DATA, EV_ERROR,
-	EV_PAUSE, EV_RESUME, EV_RECONNECT, EV_DATA_OFF, EV_SUB_POINTS };
+	EV_PAUSE, EV_RESUME, EV_RECONNECT, EV_DATA_OFF, EV_SUB_POINTS, EV_LIGHT_WRITE, EV_LIGHT_WRITTEN };
 enum phase { IDLE, CONNECTING, MTU, DISCOVERING, READING, SUB_STATUS, SUB_DATA, READY, CLOSING,
 	PAUSED, PAUSING, SUB_POINTS };
 struct event {
 	enum event_type type;
 	struct bt_conn *conn;
 	bt_addr_le_t addr;
-	uint16_t handles[6]; /* data, its CCC, status, its CCC, points, its CCC (0 from nodes before 11/2) */
+	uint16_t handles[6]; /* data, its CCC, status (light: command), its CCC, points, its CCC (0 from nodes before 11/2) */
 	int err;
 	uint8_t role;
+	uint8_t light[S2I_LIGHT_COMMAND_LEN];
 };
 enum sub_kind { SUB_KIND_DATA, SUB_KIND_STATUS, SUB_KIND_POINTS };
 struct subscription {
@@ -61,7 +63,7 @@ struct peer {
 	struct subscription status_sub, data_sub, points_sub;
 	uint8_t status_data[S2I_STATUS_MAX_LEN];
 	size_t status_len;
-	uint16_t data_handle, data_ccc, status_handle, status_ccc, points_handle, points_ccc;
+	uint16_t data_handle, data_ccc, status_handle, status_ccc, points_handle, points_ccc, command_handle;
 	bool points_on; /* subscribed on this connection; a pause leaves it on */
 };
 static struct peer peers[2];
@@ -70,6 +72,15 @@ static atomic_t phase_view[2];
 static atomic_t radar_targets;
 static atomic_t wanted[2];
 static bool scan_active;
+/* How the gateway is scanning: off, fast for a missing radar, or slow and passive while only the light is missing, so
+ * a light node that is not there costs the radar's link about 3 % of the radio instead of all the time it is not sending. */
+enum scan_kind { SCAN_OFF, SCAN_FAST, SCAN_SLOW };
+static enum scan_kind scan_now;
+#define SLOW_SCAN BT_LE_SCAN_PARAM(BT_LE_SCAN_TYPE_PASSIVE, BT_LE_SCAN_OPT_NONE, 0x0640, 0x0030) /* 30 ms each second */
+/* One light write at a time: the node answers each in well under 100 ms, and the Hub sends a few a second at most. */
+static struct bt_gatt_write_params light_write;
+static uint8_t light_data[S2I_LIGHT_COMMAND_LEN];
+static bool light_writing;
 K_MSGQ_DEFINE(events, sizeof(struct event), 16, 4);
 K_THREAD_STACK_DEFINE(control_stack, 4096);
 static struct k_thread control_thread;
@@ -171,6 +182,12 @@ static void discovered(struct bt_gatt_dm *dm, void *context)
 	struct event e = {.type = EV_DISCOVERY, .conn = bt_gatt_dm_conn_get(dm)};
 	bool ok = handles(dm, p->role ? &ack_uuid.uuid : &target_uuid.uuid, &e.handles[0], &e.handles[1]);
 	if (!p->role) { ok = ok && handles(dm, &status_uuid.uuid, &e.handles[2], &e.handles[3]); }
+	if (p->role) {
+		const struct bt_gatt_dm_attr *ch = bt_gatt_dm_char_by_uuid(dm, &command_uuid.uuid);
+		const struct bt_gatt_dm_attr *v = ch ? bt_gatt_dm_desc_by_uuid(dm, ch, &command_uuid.uuid) : NULL;
+		ok = ok && v;
+		e.handles[2] = v ? v->handle : 0;
+	}
 	/* Optional: nodes before 11/2 have no point cloud, and the handles stay 0. */
 	if (!p->role) { handles(dm, &points_uuid.uuid, &e.handles[4], &e.handles[5]); }
 	e.err = ok ? 0 : -ENOENT;
@@ -335,25 +352,67 @@ static bool connection_left_behind(const bt_addr_le_t *addr)
 }
 static void scan_update(void)
 {
-	bool should_scan = atomic_get(&mode) != 0;
-	bool missing = false;
+	bool on = atomic_get(&mode) != 0;
 	bool settling = false;
 	int64_t now = k_uptime_get();
 	for (int i = 0; i < 2; ++i) {
 		bool want = peers[i].phase == IDLE && now >= peers[i].retry_at &&
 			(atomic_get(&mode) != 3 || i == 0);
 		atomic_set(&wanted[i], want);
-		missing |= want;
 		/* Serialize connection setup and the singleton GATT discovery manager. */
 		if (peers[i].phase != IDLE && peers[i].phase != READY && peers[i].phase != PAUSED) { settling = true; }
 	}
-	should_scan = !settling && (atomic_get(&listening) || (should_scan && missing));
-	if (scan_active == should_scan) { return; }
-	int err = should_scan ? bt_le_scan_start(BT_LE_SCAN_ACTIVE, NULL) : bt_le_scan_stop();
+	enum scan_kind kind = SCAN_OFF;
+	if (!settling && (atomic_get(&listening) || (on && atomic_get(&wanted[0])))) { kind = SCAN_FAST; }
+	else if (!settling && on && atomic_get(&wanted[1])) { kind = SCAN_SLOW; }
+	if (kind == scan_now) { return; }
+	int err = 0;
+	if (scan_now != SCAN_OFF) {
+		err = bt_le_scan_stop();
+		if (err && err != -EALREADY) { LOG_WRN("scan stop failed=%d", err); return; }
+	}
+	scan_now = SCAN_OFF;
+	scan_active = false;
+	atomic_clear(&scanning);
+	if (kind == SCAN_OFF) { return; }
+	err = bt_le_scan_start(kind == SCAN_FAST ? BT_LE_SCAN_ACTIVE : SLOW_SCAN, NULL);
 	if (!err || err == -EALREADY) {
-		scan_active = should_scan;
-		atomic_set(&scanning, should_scan);
-	} else { LOG_WRN("scan transition failed=%d", err); }
+		scan_now = kind;
+		scan_active = true;
+		atomic_set(&scanning, kind);
+	} else { LOG_WRN("scan start failed=%d", err); }
+}
+
+static void light_written(struct bt_conn *conn, uint8_t err, struct bt_gatt_write_params *params)
+{
+	ARG_UNUSED(conn); ARG_UNUSED(params);
+	struct event e = {.type = EV_LIGHT_WRITTEN, .err = err};
+	if (k_msgq_put(&events, &e, K_NO_WAIT)) { atomic_inc(&event_overflow); }
+}
+
+/* Only the control thread writes: the peer and its connection are its own. A command that cannot be written is answered
+ * BUSY by the gateway, so the Hub always hears back about each seq. */
+static void light_command(const uint8_t *data)
+{
+	struct peer *p = &peers[1];
+	uint16_t seq = sys_get_le16(data);
+	if (p->phase != READY || !p->command_handle || light_writing) {
+		s2i_transport_light_result(seq, S2I_LIGHT_BUSY);
+		return;
+	}
+	memcpy(light_data, data, sizeof(light_data));
+	memset(&light_write, 0, sizeof(light_write));
+	light_write.func = light_written;
+	light_write.handle = p->command_handle;
+	light_write.data = light_data;
+	light_write.length = sizeof(light_data);
+	int err = bt_gatt_write(p->conn, &light_write);
+	if (err) {
+		LOG_WRN("light write failed=%d", err);
+		s2i_transport_light_result(seq, S2I_LIGHT_BUSY);
+		return;
+	}
+	light_writing = true;
 }
 static void handle_event(struct event *e)
 {
@@ -381,12 +440,22 @@ static void handle_event(struct event *e)
 		if (err) { close_peer(p, err); }
 		return;
 	}
+	if (e->type == EV_LIGHT_WRITE) { light_command(e->light); return; }
+	if (e->type == EV_LIGHT_WRITTEN) {
+		light_writing = false;
+		if (e->err) {
+			LOG_WRN("light write rejected att=%d", e->err);
+			s2i_transport_light_result(sys_get_le16(light_data), S2I_LIGHT_BUSY);
+		}
+		return;
+	}
 	if (e->type == EV_ADV) {
 		atomic_clear(&adv_pending);
 		struct peer *p = &peers[e->role];
 		if (!atomic_get(&mode) || p->phase != IDLE || !scan_active) { return; }
 		bt_le_scan_stop();
 		scan_active = false;
+		scan_now = SCAN_OFF;
 		atomic_clear(&scanning);
 		p->addr = e->addr;
 		phase_set(p, CONNECTING);
@@ -410,6 +479,7 @@ static void handle_event(struct event *e)
 	int err = 0;
 	if (e->type == EV_DISCONNECT || (e->type == EV_CONNECT && e->err)) {
 		if (p->role == 0) { atomic_clear(&radar_targets); }
+		if (p->role == 1) { light_writing = false; p->command_handle = 0; }
 		s2i_transport_ble_link(p->role, 0, 0);
 		bt_conn_unref(p->conn);
 		p->conn = NULL;
@@ -433,6 +503,7 @@ static void handle_event(struct event *e)
 		p->data_handle = e->handles[0]; p->data_ccc = e->handles[1];
 		p->status_handle = e->handles[2]; p->status_ccc = e->handles[3];
 		p->points_handle = e->handles[4]; p->points_ccc = e->handles[5];
+		p->command_handle = p->role ? e->handles[2] : 0;
 		p->points_on = false;
 		if (p->role) { err = subscribe(p, false); break; }
 		p->status_len = 0;
@@ -559,10 +630,19 @@ int s2i_ble_receiver_start(void)
 void s2i_ble_receiver_follow_radar(void)
 {
 	static atomic_t requested;
-	struct event e = {.type = EV_START, .err = 3};
+	struct event e = {.type = EV_START, .err = 1}; /* the radar and, when it is there, the light node */
 
 	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`. */
 	if (atomic_cas(&requested, 0, 1) && k_msgq_put(&events, &e, K_NO_WAIT)) {
 		LOG_WRN("radar start request dropped");
 	}
+}
+
+int s2i_ble_light_command(const uint8_t *data, size_t len)
+{
+	struct event e = {.type = EV_LIGHT_WRITE};
+	if (len != S2I_LIGHT_COMMAND_LEN) { return -EINVAL; }
+	memcpy(e.light, data, len);
+	/* Not post(): a full queue here is the Hub sending too fast, not a lost Bluetooth event, so it must not close the links. */
+	return k_msgq_put(&events, &e, K_NO_WAIT) ? -ENOBUFS : 0;
 }

@@ -12,6 +12,8 @@ int s2i_transport_ble_link(uint8_t role, uint8_t link, uint16_t mtu);
 int s2i_transport_ble_targets(const uint8_t *data, size_t len);
 int s2i_transport_ble_status(const uint8_t *data, size_t len);
 int s2i_transport_ble_ack(const uint8_t *data, size_t len);
+/* The gateway's own answer to a light command it could not pass on, in the node's ACK format. */
+int s2i_transport_light_result(uint16_t seq, uint8_t result);
 int s2i_transport_ble_points(const uint8_t *data, size_t len);
 /* While held, points are dropped and only targets go to the Hub. */
 void s2i_transport_points_hold(bool hold);
