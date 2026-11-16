@@ -10,13 +10,23 @@
  * host sees two serial ports:
  *   1. board_cdc_acm_uart  - Zephyr console/log text
  *   2. pcm_cdc_acm_uart    - binary PCM frames for the live waveform viewer
+ *
+ * It also implements the Arduino-style "1200 baud touch": when the host sets
+ * either port to 1200 baud, the app writes the UF2 bootloader's magic value to
+ * GPREGRET and soft-resets, so the XIAO-SENSE drive appears without the
+ * double-tap on RESET. tools/enter_bootloader.py sends the touch.
  */
 
 #include <stdint.h>
 
+#include <hal/nrf_power.h>
+
 #include <zephyr/device.h>
+#include <zephyr/drivers/uart.h>
 #include <zephyr/init.h>
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/reboot.h>
 #include <zephyr/usb/usbd.h>
 
 LOG_MODULE_REGISTER(audio_usb, LOG_LEVEL_INF);
@@ -38,6 +48,42 @@ USBD_DESC_CONFIG_DEFINE(audio_fs_cfg_desc, "FS Configuration");
 
 /* Bus powered from the computer USB port, 125 mA (units of 2 mA). */
 USBD_CONFIGURATION_DEFINE(audio_fs_config, 0, 125, &audio_fs_cfg_desc);
+
+/*
+ * Adafruit nRF52 UF2 bootloader (preinstalled by Seeed) enters UF2 mass-storage
+ * mode when GPREGRET holds 0x57 (DFU_MAGIC_UF2_RESET). GPREGRET survives a soft
+ * reset but not a pin reset (nRF52840 PS v1.5, 5.3.6.8 and 5.3.7.16).
+ */
+#define UF2_BOOTLOADER_MAGIC 0x57U
+#define BOOTLOADER_TOUCH_BAUD 1200U
+/* Let the host's SET_LINE_CODING request finish before USB disappears. */
+#define BOOTLOADER_RESET_DELAY_MS 100
+
+static void enter_bootloader(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	nrf_power_gpregret_set(NRF_POWER, 0, UF2_BOOTLOADER_MAGIC);
+	sys_reboot(SYS_REBOOT_COLD); /* NVIC_SystemReset(): a soft reset */
+}
+
+static K_WORK_DELAYABLE_DEFINE(bootloader_work, enter_bootloader);
+
+static void audio_usb_msg_cb(struct usbd_context *const ctx, const struct usbd_msg *const msg)
+{
+	ARG_UNUSED(ctx);
+
+	if (msg->type != USBD_MSG_CDC_ACM_LINE_CODING) {
+		return;
+	}
+
+	uint32_t baud = 0;
+
+	if (uart_line_ctrl_get(msg->dev, UART_LINE_CTRL_BAUD_RATE, &baud) == 0 &&
+	    baud == BOOTLOADER_TOUCH_BAUD) {
+		LOG_WRN("1200 baud touch on %s: rebooting into UF2 bootloader", msg->dev->name);
+		k_work_schedule(&bootloader_work, K_MSEC(BOOTLOADER_RESET_DELAY_MS));
+	}
+}
 
 static int audio_usb_init(void)
 {
@@ -65,6 +111,12 @@ static int audio_usb_init(void)
 	err = usbd_register_all_classes(&audio_usbd, USBD_SPEED_FS, 1, NULL);
 	if (err) {
 		LOG_ERR("USB class registration failed: %d", err);
+		return err;
+	}
+
+	err = usbd_msg_register_cb(&audio_usbd, audio_usb_msg_cb);
+	if (err) {
+		LOG_ERR("USB message callback setup failed: %d", err);
 		return err;
 	}
 

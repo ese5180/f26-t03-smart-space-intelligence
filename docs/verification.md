@@ -56,3 +56,11 @@
 ### 尚未验证
 
 - 尚未用真实开发板录音并试听（测试时用户的查看器正占用 PCM 口）。
+
+## 2026-11-16：免按 RESET 自动烧录
+
+- `src/usb_device.c` 注册 USB 消息回调：任一 CDC 口被设为 1200 波特率时，延时 100 ms 写 `GPREGRET = 0x57` 并 `sys_reboot()`（软复位）。加入 `CONFIG_REBOOT=y`。
+- 干净构建通过，无警告；Flash 65096 B，RAM 64668 B。
+- 旧固件（a26e56f）上运行 `tools/enter_bootloader.py --timeout 5`：发出触发后 5 秒未出现盘，退出码 1 并提示双击 RESET（预期行为）。
+- 用户双击 RESET 烧入新固件后，`enter_bootloader.py && west flash -r uf2` 连续两次成功：全程未按 RESET，分别用时 8 秒和 3 秒，`west flash` 退出码 0。
+- 自动烧录后两个 USB 串口恢复；PCM 读取 12 秒：119 帧、丢帧 0、实测 15995 Hz，麦克风功能不受影响。

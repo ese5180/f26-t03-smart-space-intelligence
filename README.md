@@ -46,10 +46,11 @@ xiao_audio_node/
 ├── src/
 │   ├── main.c          # 采集循环、统计日志
 │   ├── pcm_stream.c/.h # PCM 帧格式与第二串口发送
-│   └── usb_device.c    # 注册两个 USB 串口
+│   └── usb_device.c    # 注册两个 USB 串口；1200 波特率触发进 bootloader
 ├── tools/
 │   ├── live_waveform.py   # 电脑端实时波形 + 录音存 WAV
 │   ├── simulate_stream.py # 无硬件时的模拟 PCM 串口
+│   ├── enter_bootloader.py # 1200 波特率触发，免按 RESET 进入 UF2 烧录模式
 │   └── requirements.txt
 ├── docs/
 │   ├── handoff.md
@@ -80,7 +81,25 @@ west build -b xiao_ble/nrf52840/sense \
 
 ## 烧录
 
-编译成功后，双击 XIAO 的 RESET，等 `XIAO-SENSE` 启动盘出现，再运行：
+### 日常烧录（不用按 RESET）
+
+固件支持“1200 波特率触发”：电脑以 1200 波特率打开再关闭板子串口，固件把 UF2 bootloader 约定的 0x57 写入 `GPREGRET` 并软复位，`XIAO-SENSE` 盘自动出现。`tools/enter_bootloader.py` 负责发触发并等盘出现，接在 `west flash` 前面即可：
+
+```sh
+source /Users/master/zephyrproject/.venv/bin/activate
+cd /Users/master/zephyrproject/zephyr
+
+/Users/master/ESE5180/Final_Project/xiao_audio_node/.venv/bin/python \
+  /Users/master/ESE5180/Final_Project/xiao_audio_node/tools/enter_bootloader.py && \
+west flash -r uf2 -d /Users/master/ESE5180/Final_Project/xiao_audio_node/build
+```
+
+- 盘已经在时脚本直接放行；10 秒内没出现盘则退出码 1，`west flash` 不会执行。
+- 波形查看器开着也能烧：触发走日志口，烧完后查看器自动重连。
+
+### 需要双击 RESET 的情况
+
+板上程序不支持触发（例如首次烧入带此功能的固件、换回旧固件）或已死机、USB 没起来时：双击 XIAO 的 RESET，等 `XIAO-SENSE` 盘出现，再运行：
 
 ```sh
 source /Users/master/zephyrproject/.venv/bin/activate
@@ -91,6 +110,8 @@ west flash -r uf2 \
 ```
 
 构建输出为 `build/zephyr/zephyr.uf2`。明确指定 `-r uf2`，不用外部烧录器。
+
+原理：`GPREGRET`（POWER 0x51C）是保持寄存器，软复位不清零、引脚复位会清零（nRF52840 PS v1.5 §5.3.6.8、§5.3.7.16）；Seeed 预装的 Adafruit nRF52 UF2 bootloader 启动时读到 0x57（`DFU_MAGIC_UF2_RESET`）即进入 UF2 模式。双击 RESET 则是 bootloader 在 RAM 中做标记实现的。
 
 ## 实时波形显示（电脑端）
 
