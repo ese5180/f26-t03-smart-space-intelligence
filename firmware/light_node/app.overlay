@@ -1,0 +1,45 @@
+/*
+ * WS2812B strip on XIAO D0 (P0.02), driven by I2S as in validation/hil-3.7.
+ * D1 (P0.03) and D2 (P0.28) carry the I2S clocks: leave them unconnected.
+ */
+#include <zephyr/dt-bindings/led/led.h>
+
+/ {
+	aliases {
+		led-strip = &light_strip;
+	};
+};
+
+&pinctrl {
+	light_i2s_default: light_i2s_default {
+		group1 {
+			psels = <NRF_PSEL(I2S_SDOUT, 0, 2)>,
+				<NRF_PSEL(I2S_SCK_M, 0, 3)>,
+				<NRF_PSEL(I2S_LRCK_M, 0, 28)>;
+		};
+	};
+};
+
+/*
+ * clock-source PCLK32M: the default, PCLK32M_HFXO, makes the I2S driver ask the
+ * clock manager for the crystal before each frame. With Bluetooth on, MPSL owns
+ * that clock and the request never answered, so no frame left D0 although every
+ * write reported success (16 Nov). The 32 MHz clock is close enough for WS2812
+ * timing, whose bits allow +-150 ns.
+ */
+&i2s0 {
+	status = "okay";
+	clock-source = "PCLK32M";
+	pinctrl-0 = <&light_i2s_default>;
+	pinctrl-names = "default";
+	light_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-i2s";
+		reg = <0>;
+		chain-length = <30>;
+		color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;
+		lrck-period = <10>;
+		nibble-zero = <0x8>;
+		nibble-one = <0xc>;
+		reset-delay = <300>;
+	};
+};

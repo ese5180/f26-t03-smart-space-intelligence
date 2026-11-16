@@ -43,7 +43,7 @@ if a and a[0]=='manifest': print('manifest: {projects: []}')
 if a and a[0]=='build':
     source=Path(a[a.index('-s')+1]); out=Path(a[a.index('-d')+1])
     if os.environ.get('STUB_BUILD_FAIL')==source.name: sys.exit(42)
-    paths=(['zephyr/zephyr.hex'] if source.name=='radar_node' else
+    paths=(['zephyr/zephyr.hex'] if source.name in ('radar_node','light_node') else
         ['gateway/zephyr/zephyr.signed.hex','gateway/zephyr/zephyr.signed.bin',
          'mcuboot/zephyr/zephyr.hex','hci_ipc/zephyr/zephyr.hex'])
     for name in [*paths,'never-upload.pem','CMakeCache.txt']:
@@ -112,6 +112,7 @@ class OrchestrationTests(unittest.TestCase):
             summary = (out / "summary.md").read_text()
             self.assertIn("gateway | Failed (42)", summary)
             self.assertIn("radar_node | Passed", summary)
+            self.assertIn("light_node | Passed", summary)
             self.assertIn("zephyr-unit-tests | Passed", summary)
             self.assertIn("python-unit-tests | Passed", summary)
             self.assertFalse((out / "firmware/gateway").exists())

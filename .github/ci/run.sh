@@ -61,6 +61,15 @@ build_radar() {
     "$CI_WORK/build/radar_node" "$OUT/firmware/radar_node"
 }
 
+build_light() {
+  cd "$SDK_ROOT"
+  west build --no-sysbuild -b xiao_ble/nrf52840 \
+    -s "$CI_SOURCE/firmware/light_node" -d "$CI_WORK/build/light_node"
+  test -s "$CI_WORK/build/light_node/zephyr/zephyr.hex"
+  python3 "$CI_SOURCE/.github/ci/results.py" collect \
+    "$CI_WORK/build/light_node" "$OUT/firmware/light_node"
+}
+
 build_gateway() {
   cd "$SDK_ROOT"
   local private_dir="$CI_WORK/private"
@@ -109,6 +118,7 @@ if [[ ${1:-} == --stage ]]; then
   case ${2:-} in
     setup) bootstrap ;;
     radar_node) build_radar ;;
+    light_node) build_light ;;
     gateway) build_gateway ;;
     zephyr-unit-tests) run_ztests ;;
     python-unit-tests) run_python_tests ;;
@@ -124,6 +134,7 @@ printf '| Stage | Result |\n|---|---|\n' >> "$OUT/summary.md"
 stage setup || exit 1
 overall=0
 stage radar_node || overall=1
+stage light_node || overall=1
 stage gateway || overall=1
 stage zephyr-unit-tests || overall=1
 stage python-unit-tests || overall=1

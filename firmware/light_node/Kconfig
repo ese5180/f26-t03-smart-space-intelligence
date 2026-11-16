@@ -1,0 +1,14 @@
+menu "S2I light node"
+
+config S2I_LIGHT_MAX_LEVEL
+	int "Brightest any colour channel of any LED may go (0-255)"
+	range 1 255
+	default 64
+	help
+	  A command at full brightness and full colour drives each channel to
+	  this level, not to 255. At 64 a strip of 30 WS2812B draws well under
+	  the 900 mA a laptop USB port gives the strip's supply.
+
+endmenu
+
+source "Kconfig.zephyr"
