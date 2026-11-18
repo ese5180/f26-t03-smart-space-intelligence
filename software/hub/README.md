@@ -38,7 +38,8 @@ The interface uses plain words. An area is a zone in the API and the records, so
 | --- | --- |
 | Home | The live room, its areas, its services and recent activity. During a restart a card follows the update step by step |
 | Areas | Draw and edit areas on the floor plan, and go back to an older layout. Warns when part of an area is out of the radar's view |
-| Room | Design the room: shape, doors, windows, furniture and where the radar stands, with what it can see drawn on the floor |
+| Room | Design the room: shape, doors, windows, furniture, light strips and where the radar stands, with what it can see drawn on the floor |
+| Lights | The light strip: on and off, eight effects, a colour wheel, brightness, speed and segments, and switches for using it during alerts, for a night light that follows the person, and for which end the data line enters |
 | Devices | Every device on one string, radar updates over the last minute, a self check, and updating the gateway from this computer |
 | History | What happened, how the room was used, and the recordings to play back |
 | Settings | Night path, wave for the curtains, care, messages and privacy |
@@ -326,6 +327,8 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 | --- | --- | --- |
 | 130 `INFO_REQUEST` | Hub to gateway | None |
 | 6 `GATEWAY_INFO` | Gateway to Hub | 16 bytes: format 1, major, minor, patch, flags (bit 0 = image confirmed), 3 reserved, first 8 bytes of the Memfault build ID |
+| 131 `LIGHT_COMMAND` | Hub to gateway, from 0.3.12 | The light node's command, passed on unchanged: 7 bytes for a steady colour, 13 for an effect from 0.3.13 ([`s2i_ble.h`](../../firmware/common/s2i_ble.h)). Its answer comes back as kind 5 |
+| 132 `CARE_EVENT` | Hub to gateway, from 0.3.14 | 4 bytes: format 1, event (1 check-in, 2 staff alert), kind of concern (1 on the floor, 2 a bed or sofa wait, 3 not moving), flags (bit 0 = fast drop). The gateway counts them for Memfault |
 
 ## Layout
 
@@ -337,6 +340,9 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 | `s2i_hub/zones.py` | Zone events and occupancy. Pure logic |
 | `s2i_hub/gestures.py` | Hand wave. Pure logic |
 | `s2i_hub/care.py` | Someone who may need help. Pure logic |
+| `s2i_hub/rest.py` | Beds and sofas: someone there too long or too still. Pure logic |
+| `s2i_hub/lights.py` | What the light strip shows, and the commands for it |
+| `s2i_hub/strips.py` | Light strips on the walls, and finding one from a walk along it. Pure logic |
 | `s2i_hub/services.py` | Night path and curtain rules. Pure logic |
 | `s2i_hub/routines.py` | Quiet services for carers and for the room. Pure logic |
 | `s2i_hub/tracing.py` | A room drawn from a walk round it. Pure logic |
@@ -360,7 +366,7 @@ These extend LAN v1 in [`software/monitor`](../monitor/README.md). The gateway o
 
 A new data source feeds `Hub.on_packet`. A new page reads `/api/state` or `/ws/live`. Replay runs recordings through the same path as a live gateway, so a recording can serve as a test.
 
-Actuator commands do not leave the Hub yet: the gateway has no path for them.
+Light commands go to the gateway as kind 131 and wait for the light node's answer before the next is sent. Each check-in and staff alert goes to the gateway as kind 132, for Memfault; recordings and practice send none.
 
 ## Tests
 

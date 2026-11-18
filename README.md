@@ -8,13 +8,13 @@ When someone falls alone, every minute on the floor matters. S²I looks for fall
 
 S²I Fall Alert puts two radar nodes, two night-path light nodes and a small gateway in each room. The Hub, our software on the site's own computer, reads each person's posture, checks in when someone is on the floor and does not get up, and then tells staff which room to go to. It is a safety service for nursing homes, assisted living, hospital rooms and older people who live alone.
 
-[Concept Refinement](#concept-refinement) · [Fleet Management](#fleet-management) · [Closed Loop Development](#closed-loop-development) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
+[Concept Refinement](#concept-refinement) · [Fleet Management](#fleet-management) · [Closed Loop Development](#closed-loop-development) · [MVP Demo](#mvp-demo) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
 
 | Question | Our answer |
 | --- | --- |
 | Why would a site care? | Someone who falls alone may wait on the floor until the next round. S²I alerts staff one to two minutes after a fall, without a pendant to press or a camera in the room, and lights the path at night to help prevent falls. |
-| What makes S²I different? | Posture comes from radar heights, beds and sofas never raise an alert, and everything runs on the site's own network. Staff messages name only the room. |
-| What works today? | One radar node, one gateway and the Hub on a laptop read posture and the floor, check in and alert staff in rehearsals. It has not been tested on a real fall or with several people, and the light nodes do not yet receive commands. |
+| What makes S²I different? | Posture comes from radar heights, not from where someone is. Being on the floor is a concern anywhere, and beds and sofas have their own, longer waits. Everything runs on the site's own network; staff messages name only the room, and the cloud sees only device health and how many check-ins and alerts each room had. |
+| What works today? | One radar node, one light node, one gateway and the Hub on a laptop read posture and the floor, check in and alert staff in rehearsals. The light strip breathes amber while the Hub checks in and blinks red while it calls staff, and each check-in and alert is counted in Memfault. It has not been tested on a real fall or with several people. |
 
 **ESE 5180, Team T03, Velo**
 
@@ -32,9 +32,9 @@ The cost model, power budget and both BOMs are in one spreadsheet: [S²I BOM and
 
 ### Description
 
-**S²I Fall Alert** watches a room with 60 GHz radar instead of a camera. Two **radar nodes** high on the wall, one in the living or sleeping area and one in the bathroom, follow each person as a moving point and tell whether they are standing, sitting or on the floor. Two **light nodes** light a low path from the bed to the bathroom at night. A **gateway** in the room links the nodes to the **Hub**, our software on the site's own computer. When someone is on the floor away from their bed or sofa and does not get up, S²I checks in first and then tells staff which room to go to.
+**S²I Fall Alert** watches a room with 60 GHz radar instead of a camera. Two **radar nodes** high on the wall, one in the living or sleeping area and one in the bathroom, follow each person as a moving point and tell whether they are standing, sitting or on the floor. Two **light nodes** light a low path from the bed to the bathroom at night. A **gateway** in the room links the nodes to the **Hub**, our software on the site's own computer. When someone is on the floor and does not get up, or stays still in bed or on a sofa far longer than usual, S²I checks in first and then tells staff which room to go to.
 
-The radar records no images and no sound, so it can cover the bathroom. Everything runs on the site's network; only device-health data leaves the building. Larger rooms can add radar or light nodes.
+The radar records no images and no sound, so it can cover the bathroom. Everything runs on the site's network. Only device health, and how many check-ins and staff alerts each room had, leave the building; positions, radar points and names do not. Larger rooms can add radar or light nodes.
 
 ### Product Function
 
@@ -44,37 +44,45 @@ flowchart LR
     G -->|"BLE"| LN["Light nodes x2<br/>night path, alert flash"]
     G -->|"Wi-Fi"| H["Hub on the site's computer<br/>people, posture, fall rules, light schedule"]
     H -->|"push message or nurse call"| ST["Staff"]
-    G -->|"HTTPS, device health only"| M["Memfault"]
+    G -->|"HTTPS: device health, check-in and alert counts"| M["Memfault"]
 ```
 
 1. **Sense.** Each radar node runs TI's people tracking on the radar chip and sends tracks and points 12.5 times a second.
-2. **Relay.** The gateway receives every node over Bluetooth LE and forwards the data over Wi-Fi. It reports its own health to Memfault and installs signed firmware updates.
+2. **Relay.** The gateway receives every node over Bluetooth LE and forwards the data over Wi-Fi. It reports its own health and the room's check-in and alert counts to Memfault, and installs signed firmware updates.
 3. **Decide.** The Hub counts people, reads posture from the height of their points, and runs the fall rules. Drawn areas only mark a bed or sofa; posture never comes from where someone is.
 4. **Respond.** The Hub checks in first, then alerts staff. A message names the room and the kind of concern, never a position or a recording.
-5. **Light.** The light nodes follow a brightness schedule by time of day and routine that staff set in the Hub, light the path when someone gets up at night, and can flash during an alert.
+5. **Light.** The light nodes follow a brightness schedule by time of day and routine that staff set in the Hub, light the path when someone gets up at night, breathe amber while the Hub checks in, and blink red while it calls staff.
 
 | Situation | Check in after | Alert staff after |
 | --- | ---: | ---: |
-| On the floor after a fast drop, away from a bed or sofa | 20 s | 60 s |
-| On the floor with no drop seen (a slow slide), away from a bed or sofa | 40 s | 120 s |
-| Lying on a bed or sofa | Never | Never |
+| On the floor after a fast drop, anywhere in the room | 20 s | 60 s |
+| On the floor with no drop seen (a slow slide), anywhere | 40 s | 120 s |
+| A fast drop onto a bed or sofa by day, then still | 20 s | 5 min after the check-in |
+| Still on a bed or sofa by day | 30 min | 5 min after the check-in |
+| In bed into the night (21:00 to 09:00) | 8.5 h after going to bed | 10 min after the check-in |
+| Up in the night and not back in bed | 30 min | 10 min after the check-in |
+| On a sofa, at any time | A reminder to the person at 90 min, then every 30 min | Never |
 | Sitting or standing still, however long | Never | Never |
 
-Times count from when the Hub first reads someone on the floor. Getting up and staying up for 3 seconds ends a concern, and so does a staff member pressing **They are OK** on the Hub. Moving about on the floor does not end it, and a wave from the floor is passed on to staff as a call for help. If the radar loses a motionless person on the floor, the timer keeps running.
+The two night rows are about sleep, so they are off until the person agrees (SEC-06). The waits in bed and on a sofa are learned for each person, within limits set in the Hub (8 to 9 h in bed, 30 to 60 min still by day, 90 to 120 min on a sofa). The floor waits are never learned or relaxed.
+
+Floor times count from when the Hub first reads someone on the floor. Getting up and staying up for 3 seconds ends a concern, and so does a staff member pressing **They are OK** on the Hub. Moving about on the floor does not end it, and a wave from the floor is passed on to staff as a call for help. If the radar loses a motionless person on the floor, the timer keeps running.
 
 #### What works today and what is planned
 
-| Function | Status on November 7 | Evidence or note |
+| Function | Status on November 17 | Evidence or note |
 | --- | --- | --- |
 | Radar node → BLE → gateway → Wi-Fi → Hub | Working prototype | IWRL6432BOOST and XIAO nRF52840 radar node, nRF7002 DK gateway, Hub on a Windows laptop. 602 radar frames in 60 s on Oct 24; recorded daily since Nov 4 |
+| Hub → gateway → light node | Working prototype | XIAO nRF52840 and a 1 m, 30-LED WS2812B strip. 11 test commands from the Hub all answered OK in 106–204 ms on Nov 16 (see [MVP Demo](#mvp-demo)) |
 | Posture and floor reading, fall rules | Working in rehearsals | Fifth guided rehearsal, Nov 4: posture 97%, on the floor 100%, no extra people; check-in 20 s and staff alert 60 s after the floor reading. One team member lying down on purpose on a mat, and the thresholds were tuned on these same recordings, so these are not independent test results |
 | Daily use without false alerts | Partly checked | One person, one living room. Over 2.8 hours on Nov 5 nothing was read as on the floor. One false alert on Nov 5, when the user walked out and the radar left a still track behind, led to a fix: a replay of that evening no longer alerts, and 15 other recordings from Nov 4–5 gave the same results as before |
-| Bed and sofa never alert | Built | No real bed or sofa measured yet |
+| Beds and sofas: long stillness, sleep and getting up at night | Built on Nov 10 | Waits as in the table above, learned within limits. No real bed or sofa measured yet |
 | Several people in one room | Rules built, not proven | In two class recordings of three people standing close together, all three were shown in only 6–14% of frames. Needs a 2–3 person recording on the current radar profile |
-| Light nodes and the light schedule | Partly built | LED-strip driver written with unit tests; the Hub decides the night-path light, but commands do not yet reach the light node. The schedule by time of day is planned |
-| Check-in prompt | On the Hub screen only | A chime and voice prompt from the gateway is planned |
+| Night path and alert light | Built | The Hub picks what the strip shows: red blink while it calls staff, amber breathing while it checks in, a scene chosen on its Lights page, or a warm night path that follows the person along the strip. The schedule by time of day is planned |
+| Check-in prompt | On the Hub screen and the light strip | A chime and voice prompt from the gateway is planned |
 | Staff alert | Built | Push message (ntfy) or webhook from the Hub. Nurse-call integration is planned |
 | Device health and signed updates | Working on the gateway | Memfault heartbeats and a test coredump (Oct 25); signed BLE updates with rollback (Oct 24 and 28) and a watchdog (Oct 31) |
+| Check-ins and alerts in the cloud | Working | From gateway 0.3.14 each check-in and alert is counted in Memfault, and each alert arrives within seconds (Nov 17) |
 | Single radar board, product cases, add-on nodes | Planned | Product design in the BOM below |
 
 During development a camera with pose detection served as an answer key for the radar. It recorded body keypoints only and is not part of the product.
@@ -174,7 +182,7 @@ flowchart TB
     end
     GW -->|"Wi-Fi"| WIFI --> HUB
     HUB -->|"Push message or webhook"| PH
-    GW -->|"HTTPS, health only"| MF["Memfault"]
+    GW -->|"HTTPS: health, check-in and alert counts"| MF["Memfault"]
 ```
 
 #### Radar node block diagram
@@ -224,21 +232,26 @@ sequenceDiagram
     participant L as Light node
     participant P as Person
     participant S as Staff
+    participant M as Memfault
     R->>G: Tracks and points, 12.5 per second
     G->>H: Same frames over Wi-Fi
-    H->>H: Person reads as on the floor, away from bed or sofa
+    H->>H: Person reads as on the floor
     H->>G: After 20 s: check in
     G->>P: Chime and "Are you all right?" (planned)
-    H->>L: Light the room (planned)
+    G->>L: Breathe amber
+    G->>M: Check-in counted, sent with the hourly heartbeat
     alt Person gets up within 60 s
         H->>H: Concern ends
+        G->>L: Back to what it showed before
     else No change after 60 s
         H->>S: "Room 214 may need help"
+        G->>L: Blink red
+        G->>M: Alert counted and sent within seconds
         S->>H: They are OK
     end
 ```
 
-The Hub shows the check-in only on its own screen today; the gateway speaker and the light-node commands are planned.
+Today the check-in shows on the Hub screen and as amber breathing on the light strip; the gateway speaker is planned.
 
 ### Power Budget
 
@@ -261,7 +274,7 @@ All three devices run from 5 V USB-C wall adapters. Every current comes from a d
 | ID | Requirement | Status on November 7 |
 | --- | --- | --- |
 | SEC-01 | Only paired devices join a room. BLE links use LE Secure Connections with bonding, the gateway-to-Hub link uses TLS, and cloud links check certificates. | Memfault uses HTTPS with certificate checks. The prototype BLE link and the gateway-to-Hub TCP link are not encrypted yet |
-| SEC-02 | No camera or microphone in the product. Positions and radar points stay on the site network. Staff messages carry only the room and the kind of concern. Memfault receives device health only. | Built in the Hub and gateway |
+| SEC-02 | No camera or microphone in the product. Positions and radar points stay on the site network. Staff messages carry only the room and the kind of concern. Memfault receives device health, and for each room the number of check-ins and staff alerts and the kind of each alert; never a position, a name or how long someone lay still. | Built in the Hub and gateway |
 | SEC-03 | Staff sign in to the Hub with their own accounts. Only a supervisor can change bed and sofa areas, alert settings or the light schedule, and every alert and acknowledgement is logged. | Planned. The Hub listens only on its own computer and has no accounts yet |
 | SEC-04 | Every device accepts only firmware signed with our key, tests a new image before confirming it, and goes back to the old one if the new one fails. | Built for the gateway (MCUboot, ECDSA P-256, watchdog). The radar node still updates over a USB bootloader without a signature |
 | SEC-05 | A device that stops reporting is never read as an empty room. Staff are told within 5 minutes when a room's nodes stop reporting. | Built in the Hub |
@@ -288,10 +301,10 @@ Timing values are requirements for the product. Those already met on the prototy
 | --- | --- |
 | SRS-01 | Nordic firmware uses Zephyr through nRF Connect SDK v3.4.0. The radar runs TI's people-tracking firmware with our 6.5 cm, 12.5 frames-a-second profile. |
 | SRS-02 | One person is one track. A new track that starts within 1 m of a person belongs to that person until it walks 0.8 m upright and stays more than 1 m away for 3 s. A position older than 2 s is never drawn. *(Built.)* |
-| SRS-03 | Standing, sitting and on the floor are read from the height of a person's points, never from a drawn area. Bed and sofa areas only stop alerts. *(Built.)* |
-| SRS-04 | Someone on the floor away from a bed or sofa gets a check-in at 20 s and a staff alert at 60 s after a fast drop, or 40 s and 120 s with no drop seen. Three seconds up ends the concern; moving or waving on the floor does not. *(Built; timing met in rehearsals.)* |
+| SRS-03 | Standing, sitting and on the floor are read from the height of a person's points, never from a drawn area. Bed and sofa areas only choose which waits apply. *(Built.)* |
+| SRS-04 | Someone on the floor, anywhere, gets a check-in at 20 s and a staff alert at 60 s after a fast drop, or 40 s and 120 s with no drop seen. Three seconds up ends the concern; moving or waving on the floor does not. In bed or on a sofa the longer waits in the table above apply. *(Built; floor timing met in rehearsals.)* |
 | SRS-05 | A staff alert leaves the Hub within 5 s of the decision, works without the Internet, and repeats until someone acknowledges it. *(Push message and webhook built; repeats and the offline path planned.)* |
-| SRS-06 | Light nodes follow a brightness schedule set in the Hub by time of day and routine, light the path within 1 s of someone getting out of bed at night, and never exceed the brightness cap. *(Planned.)* |
+| SRS-06 | Light nodes follow a brightness schedule set in the Hub by time of day and routine, light the path within 1 s of someone getting out of bed at night, and never exceed the brightness cap. *(Night path and alert light built; the schedule is planned.)* |
 | SRS-07 | Each device sends a heartbeat with its firmware version and reboot reason. The Hub flags a room as not reporting after 5 minutes without radar frames. *(Built.)* |
 | SRS-08 | Firmware updates are signed, run as a test first and confirm themselves only when healthy; a 3-minute watchdog resets a hung image. *(Built for the gateway.)* |
 | SRS-09 | Before a pilot: rehearsed falls by several people onto mats, a real bed and sofa, 2–3 people in a room, and a week of daily use per room. Targets: at least 95% of rehearsed falls alerted within 60 s, and at most one false staff alert per room per week. *(Targets, not results.)* |
@@ -758,6 +771,8 @@ Memfault matches a release to the version the device reports, so `firmware/gatew
 3. Activate the release for the `default` cohort. The gateway finds it at its next upload; `s2i upload` makes that happen now.
 4. Watch the version change under **Devices** in Memfault, and on the Hub's Devices page, where the gateway goes from *On trial* to *Permanent*.
 
+Upload the ELF before any update, over Bluetooth too. Memfault drops heartbeats that arrive before the ELF of their build; it goes back over traces and coredumps once the ELF is there, but not over heartbeats. The first two heartbeats of 0.3.14 were lost that way on November 17. From then on the Hub's build leaves `zephyr.elf` in the release folder next to the signed image.
+
 Every image carries security counter 1, so MCUboot accepts any of our versions, and an image signed with another key or changed in transit is refused as before (see [Update tests](#update-tests-october-24-2026)). The gateway reports its version, Build ID and whether the image is confirmed to the Hub as well (`send_gateway_info()` in [`transport.c`](firmware/gateway/src/transport.c)).
 
 Releases on November 2, 2026:
@@ -809,6 +824,7 @@ The Memfault SDK closes a heartbeat every hour, and the gateway closes one more 
 | `gateway_uptime_s`, `gateway_wifi_reconnects` | `services.c` | Seconds since boot and Wi-Fi reconnects, set at each upload |
 | `room_frames_with_tracks` | `transport.c` | Live radar frames with at least one track |
 | `room_tracks_peak` | `transport.c` | Most tracks in one frame since the last upload |
+| `room_care_checks`, `room_care_alerts` | `transport.c` | Check-ins and staff alerts the Hub reported for the room, from 0.3.14 (see [MVP Demo](#check-ins-and-alerts-in-memfault)) |
 
 The Zephyr default metrics need no code of ours. `CONFIG_MEMFAULT_NCS_STACK_METRICS` adds the unused stack of NCS threads (`ncs_bt_rx_unused_stack` and others). The SDK adds `cpu_usage_pct`, `Heap_BytesFree`, `TimerTaskFreeStack`, `uptime_s`, `operational_crashfree_hours` and upload success counts, with Wi-Fi (`wifi_sta_rssi`, `wifi_connected_time_ms`, `wifi_disconnect_count`) and Bluetooth link metrics (`bt_connection_rssi`, `bt_disconnect_count`). Memfault lists 50 metric names for our gateway.
 
@@ -820,13 +836,7 @@ Power status is not built. All three devices run from 5 V USB-C adapters (see [P
 
 `room_frames_with_tracks` and `room_tracks_peak` tell us each hour whether a room's radar is following anyone and how busy the room was, without positions. A room whose frames keep arriving but never have a track for days points to a blocked or moved radar node; `gateway_frames_rx` at zero means the radar node has stopped. These are radar tracks, not people: the Hub on the site decides who is a person, and positions and radar points never leave the site network.
 
-### Known gaps on November 10
-
-- No battery or power-status metric.
-- No coredump yet on 0.3.10, although its symbols are uploaded.
-- One gateway in one cohort, so no staged rollout or A/B test. Memfault cohorts would let a release go to one test site first.
-- On November 9 the gateway moved to another Wi-Fi network and kept the old DNS server until it was restarted, so two uploads failed. A fix is planned.
-- The radar and light nodes do not report to Memfault.
+From 0.3.14 the Hub also tells the gateway each time it checks in on someone and each time it alerts staff, and Memfault receives those counts with each heartbeat and every alert within seconds. [Check-ins and alerts in Memfault](#check-ins-and-alerts-in-memfault) describes this.
 
 ### Code
 
@@ -916,3 +926,101 @@ Standby current fell by 0.080 mA, or 2.6%, so the build did not meet our 10% tar
 | PPK2 capture and comparison | [`tools/measure.py`](validation/hil-3.7/ppk2/tools/measure.py) |
 
 The firmware, tools and evidence were added in commit [63d47bb](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/63d47bbfd9ffe4f97a4f46ace51a0a7c8d8814ce).
+
+## MVP Demo
+
+For the MVP the radar node, light node and gateway run in one room with the Hub on a laptop. The radar node finds the person, the Hub decides, the light node shows it in the room, and Memfault receives device health and the room's check-ins and alerts.
+
+| Requirement (manual 3.11) | Status on November 17 | Evidence |
+| --- | --- | --- |
+| At least two devices showing the functions below | Three devices work together: the radar node, the light node and the gateway | [Product Function](#product-function), [Light node](#light-node-the-rooms-light-strip) |
+| Key data from the devices to a cloud server | Working | Memfault counts every check-in and staff alert and receives each alert within seconds, beside the room's track counts and device health every hour: [Check-ins and alerts in Memfault](#check-ins-and-alerts-in-memfault) |
+| Over-the-air updates with signed images | Working on the gateway | 0.3.14 built and signed on the Hub and installed over Bluetooth from it on November 17, 22:57 to 23:01; releases from Memfault over Wi-Fi since November 2: [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
+| Closed Loop AI development | Done on the light node | [Closed Loop Development](#closed-loop-development) |
+| Memfault for managing devices | Working on the gateway | [Fleet Management](#fleet-management) |
+| Peripheral devices | Working | The light strip: [Light node](#light-node-the-rooms-light-strip) |
+
+### Light node: the room's light strip
+
+The light node is a XIAO nRF52840 Sense driving a 1 m, 30-LED WS2812B strip (Adafruit 2538) from pin D0 through a 330 Ω resistor. The strip has its own 5 V supply, a USB-C power-delivery sink board that we measured at 4.97 V, and shares ground with the XIAO.
+
+```mermaid
+flowchart LR
+    H["Hub<br/>decides what the strip shows"] -->|"Wi-Fi, LIGHT_COMMAND 131"| G["Gateway<br/>one command at a time"]
+    G -->|"BLE write: 7 or 13 bytes"| N["Light node<br/>draws the effect itself"]
+    N -->|"BLE notify: 3-byte ACK"| G
+    G -->|"LIGHT_ACK 5"| H
+    N -->|"WS2812B data on D0"| S["30-LED strip"]
+```
+
+| Part | What it does |
+| --- | --- |
+| Light node firmware | A BLE peripheral named `S2I-Light`. A 7-byte command sets a steady colour on any of four segments; a 13-byte command starts an effect: static, breathe, blink, spectrum, wave, chase, twinkle or spot, with a second colour, a speed and a value of its own. The node draws the effect by itself, so a change is one command, and it answers each command with a 3-byte ACK: OK, bad length, bad value or busy |
+| Gateway | From 0.3.12 it connects to the light node by its service UUID and writes each command from the Hub to it, one at a time, answering *busy* when it cannot. From 0.3.13 it passes on effects as well |
+| Hub | `lights.py` decides what the strip shows, first match wins: a red blink while the Hub is calling staff, amber breathing while it checks in, a scene chosen on the Lights page, then the night path. With the strip drawn on a wall, the night path is a warm glow that follows the person along it. Each command waits for the last one's ACK |
+
+**Lights page.** An on and off switch, the eight effects (each tile plays a preview), a colour wheel with swatches and a second colour, brightness, speed or glow width, direction and the four segments. Three switches decide whether the strip is used during alerts, whether the night light follows the person, and whether the data line enters from the other end. A change goes out at once, and the strip in the 3D room shows the colour of each LED from the command that was sent.
+
+**Where the strip is.** The Room page places the strip on a wall: which wall, how far along it, length, height and LED count. **Find the light strip** on the Devices page measures it with the radar instead: the person stands still for 5 s at points along the strip, and the Hub fits a line to the stops and moves it onto the wall within 1 m that runs the same way.
+
+Measured on November 16:
+
+| Test | Result |
+| --- | --- |
+| Commands from a computer straight to the light node over BLE | Every command answered within 20 to 135 ms; three malformed commands refused |
+| Hub → gateway → light node | 11 commands, all answered OK, 106 to 204 ms from the Hub to the ACK back. The radar ran at 12.3 frames a second with no missing frame at the same time |
+| The eight effects | All answered OK. A Saleae Logic 8 on the data line for 2 s saw one frame for a steady colour, 92 for breathe and 94 for wave, about 47 a second |
+| A fall in the Hub's practice room | Amber breathing at the check-in, a red blink at the alert, and the chosen scene again once the person got up |
+
+### Check-ins and alerts in Memfault
+
+Memfault already showed how each gateway was doing. From gateway 0.3.14 it also shows what the product is for: how often the Hub checked in on someone in a room, and how often it called staff.
+
+```mermaid
+sequenceDiagram
+    participant H as Hub
+    participant G as Gateway 0.3.14
+    participant M as Memfault
+    H->>G: CARE_EVENT 132: check-in
+    G->>G: room_care_checks + 1
+    H->>G: CARE_EVENT 132: alert
+    G->>G: room_care_alerts + 1, trace event room_care_alert
+    G->>M: About 3 s later: the trace event
+    G->>M: Every hour: the heartbeat with both counts
+```
+
+1. **What the Hub sends.** `_send_care_event()` in [`hub.py`](software/hub/s2i_hub/hub.py) sends 4 bytes for each check-in and each alert: format 1, the event (1 check-in, 2 alert), the kind of concern (1 on the floor, 2 a bed or sofa wait, 3 not moving) and a flag for a fast drop. Only the real room sends them; recordings and the practice room do not.
+2. **What the gateway counts.** `note_care()` in [`transport.c`](firmware/gateway/src/transport.c) adds one to `room_care_checks` or `room_care_alerts`, which go up with the heartbeat. Each alert is also a trace event, `room_care_alert`. Its status is the kind of concern, plus 8 after a fast drop, so Memfault's Issues page groups alerts by kind.
+3. **Within seconds.** An alert starts an upload about 3 s later (`s2i_services_upload_soon()` in [`services.c`](firmware/gateway/src/services.c)). This upload sends only what is queued. It does not close a heartbeat or check for a release, because Memfault takes at most 100 heartbeats and 100 release checks a day from each device ([rate limits](https://docs.memfault.com/docs/platform/rate-limiting)). Alerts close together share one upload, and there is at most one such upload a minute. Without Wi-Fi the alert goes with the next report.
+
+Where the person was, who they are, how long they lay still and the room's timeline stay on the site. The night rules count as a bed or sofa wait, so sleep is not named.
+
+**Test on November 17.** The gateway ran 0.3.14. With the Hub stopped, [`send_test_events.py`](validation/mvp/care-events/send_test_events.py) took its place on the gateway's TCP port and sent one check-in (not moving) and one alert (on the floor after a fast drop), at 23:08 and again at 23:12. These were test events, not alerts about a person.
+
+| Check | Result at 23:12 |
+| --- | --- |
+| Gateway log | `Care check cause=3 sudden=0`, then `Care alert cause=1 sudden=1` |
+| 3 s after the alert | `Alert upload: queued events only`, 67 bytes sent |
+| A message with an unknown event | Refused: the gateway's count of refused messages went from 1 to 2 |
+| Memfault, Issues | *Room Care Alert at process_input [Status: 9]* on 0.3.14 |
+| Memfault, the heartbeat sent with `s2i upload` at 23:13 | `room_care_checks: 1`, `room_care_alerts: 1` |
+
+The heartbeat of the 23:08 test was lost because the ELF of 0.3.14 reached Memfault after it (see [OTA releases](#ota-releases-with-version-information)); its trace event was kept. Evidence: [gateway log 23:08](validation/mvp/care-events/gateway-log-2308.txt), [gateway log 23:12](validation/mvp/care-events/gateway-log-2312.txt), [Memfault heartbeat](validation/mvp/care-events/memfault-heartbeat-2313.jpg), [Memfault issue](validation/mvp/care-events/memfault-issue-2311.png).
+
+### Gateway network self-check
+
+On November 16 the gateway stayed joined to Wi-Fi, with an address, for hours while nothing reached it or left it, until it was restarted. From 0.3.13 it pings the router every 30 s while joined. Four missed answers in a row make it rejoin Wi-Fi, which also fetches a new address lease, and ten restart it. `s2i diagnostics` shows `router_misses` and `router_rejoins`.
+
+### Code
+
+| Part | Files |
+| --- | --- |
+| Light node: BLE service, commands, effects, WS2812B over I2S | [`firmware/light_node/src`](firmware/light_node/src) |
+| Light node: driving it from a computer over BLE | [`tools/drive_over_ble.py`](firmware/light_node/tools/drive_over_ble.py) |
+| Gateway: light node link, commands and ACKs | [`src/ble_receiver.c`](firmware/gateway/src/ble_receiver.c), [`src/transport.c`](firmware/gateway/src/transport.c) |
+| Gateway: check-ins and alerts, the quick upload, the router check | [`src/transport.c`](firmware/gateway/src/transport.c), [`src/services.c`](firmware/gateway/src/services.c), [`config/`](firmware/gateway/config) |
+| Shared command and ACK format | [`firmware/common/s2i_ble.h`](firmware/common/s2i_ble.h) |
+| Hub: what the strip shows, the strip on the wall, sending check-ins and alerts | [`lights.py`](software/hub/s2i_hub/lights.py), [`strips.py`](software/hub/s2i_hub/strips.py), [`hub.py`](software/hub/s2i_hub/hub.py), [`protocol.py`](software/hub/s2i_hub/protocol.py) |
+| Hub: Lights page | [`web/`](software/hub/web) |
+
+Main commits: [1c03841](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/1c038418acd0264ff391237d3d0f478a63c182ce) light node firmware, [fafee28](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/fafee28aa2998b955796c557c146b3e0bc79de0f) gateway link to the light node, [bf653f7](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/bf653f7bdaca0c8b5968a6b8cb0b402be70425d1) Hub light commands, [60bb401](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/60bb4015d33902592657131f5a92a4e378f8f619) effects on the node, [b92371d](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/b92371d26d1bae3be4142ffc8c9f165053986edb) gateway 0.3.13, [0e37146](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/0e3714663697d80dc3fe3369ad5918907ec3ed3f) what the strip shows, [d938b0a](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/d938b0a4c3a9e89ac681c12c7f2cad380b033adf) Lights page, [83c562c](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/83c562c58403a7126e390f10098a8305e46207bc) the strip on the wall, [060d920](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/060d9205d4ae2a00eb614c55e6723444d4b4ebab) and [d458b8f](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/d458b8f0f1414e4d46d9bbcfb13c3a6d970f5706) check-ins and alerts in Memfault.

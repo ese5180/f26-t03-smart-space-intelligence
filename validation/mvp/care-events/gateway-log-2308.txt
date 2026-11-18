@@ -1,0 +1,18 @@
+# Recorded on 2026-11-17 at 23:08 (US Eastern) against gateway 0.3.14, with an earlier copy of send_test_events.py that sent the same messages.
+# Colour codes removed; lines otherwise as printed.
+USB shell: COM9
+  gateway 0.3.14 confirmed True
+before: frames_rejected 0
+23:08:06 send test check (not moving) and test alert (floor, sudden)
+  usb 23:08:06 uart:~$ uart:~$ [00:06:52.720,031] <inf> s2i_transport: Care check cause=3 sudden=0
+  usb 23:08:06 uart:~$ [00:06:52.720,275] <inf> s2i_transport: Care alert cause=1 sudden=1
+  usb 23:08:09 uart:~$ uart:~$ [00:06:55.720,336] <inf> s2i_services: Alert upload: queued events only
+  usb 23:08:10 uart:~$ uart:~$ [00:06:56.122,283] <inf> s2i_services: Diagnostics upload bytes=67 stack_unused=3020 stack_result=0
+after:  frames_rejected 0
+after a bad one: frames_rejected 1
+23:08:38 s2i upload: the heartbeat with the counts
+  usb 23:08:39 Diagnostics upload queued
+  usb 23:08:39 uart:~$ [00:07:24.884,979] <inf> s2i_services: Diagnostics sample uptime_s=444 wifi_reconnects=0
+  usb 23:08:39 uart:~$ uart:~$ [00:07:25.179,748] <inf> s2i_services: Diagnostics upload bytes=157 stack_unused=3020 stack_result=0
+  usb 23:08:40 uart:~$ uart:~$ [00:07:25.863,189] <inf> s2i_services: Memfault release check result=0
+done 23:09:09
