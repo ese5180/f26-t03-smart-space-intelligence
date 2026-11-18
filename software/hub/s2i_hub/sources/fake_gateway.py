@@ -28,6 +28,7 @@ class FakeGateway:
         self.frame = 0
         self.rejected = 0
         self.lights = []         # light commands the Hub sent, each answered OK as a light node would
+        self.care = []           # care events the Hub sent for Memfault
         self.light_link = 2      # practice has a light node, subscribed; 0 takes it away
         self.frames_sent = 0
         self.points_peak = 0
@@ -117,6 +118,8 @@ class FakeGateway:
         elif message["kind"] == p.LIGHT_COMMAND and self.registered:
             self.lights.append(message)
             self.send(p.LIGHT_ACK, struct.pack("<HB", message["command_seq"], 0))
+        elif message["kind"] == p.CARE_EVENT and self.registered and "invalid" not in message:
+            self.care.append(message)
         else:
             self.rejected += 1
 

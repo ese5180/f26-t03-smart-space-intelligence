@@ -84,6 +84,27 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.fake.lights[-1]["red"], self.fake.lights[-1]["green"]), (255, 0))
         self.assertEqual(self.hub.snapshot()["gateways"][0]["lights"]["showing"], "alarm")
 
+    async def test_checks_and_alerts_go_to_the_gateway_for_memfault(self):
+        await self.start_hub()
+        await wait_for(lambda: self.state.connected and self.fake.registered)
+        self.hub._notes(self.state, [("care.check", {"track": 7, "floor": False, "abrupt": False, "x": 1.2, "y": 2.5, "still_s": 900}),
+                                     ("care.alert", {"track": 7, "floor": True, "abrupt": True, "x": 1.2, "y": 2.5, "still_s": 60}),
+                                     ("care.check", {"rule": "sleep", "place": "bed", "zone": "z1", "name": "Bed", "track": 3, "still_s": 4000}),
+                                     ("care.cleared", {"track": 7, "reason": "moving"})], 0)
+        await wait_for(lambda: len(self.fake.care) == 3)
+        self.assertEqual([(m["event"], m["cause"], m["sudden"]) for m in self.fake.care],
+                         [("check", "still", False), ("alert", "floor", True), ("check", "rest", False)])
+
+    async def test_a_replay_tells_memfault_nothing(self):
+        await self.start_hub()
+        await wait_for(lambda: self.state.connected and self.fake.registered)
+        self.state.kind = "replay"
+        self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
+        self.state.kind = "gateway"
+        self.hub.light("gw-1", 1, 10, (1, 1, 1))   # sent after it, so once it is in, the alert would have been too
+        await wait_for(lambda: any(m.get("brightness") == 10 for m in self.fake.lights))
+        self.assertEqual(self.fake.care, [])
+
     async def test_no_light_command_without_a_gateway(self):
         await self.start_hub()
         with self.assertRaises(ValueError):

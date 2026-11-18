@@ -64,6 +64,21 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.decode(p.envelope(p.LIGHT_COMMAND, bytes(unknown)))
 
+    def test_a_care_event_carries_the_kind_of_concern_and_nothing_else(self):
+        payload = p.encode_care_event("alert", "floor", sudden=True)
+        self.assertEqual(payload, bytes((1, 2, 1, 1)))
+        got = p.decode(p.envelope(p.CARE_EVENT, payload))
+        self.assertEqual((got["event"], got["cause"], got["sudden"]), ("alert", "floor", True))
+        got = p.decode(p.envelope(p.CARE_EVENT, p.encode_care_event("check", "rest")))
+        self.assertEqual((got["event"], got["cause"], got["sudden"]), ("check", "rest", False))
+
+    def test_a_care_event_is_checked(self):
+        for args in (("cleared", "floor"), ("alert", "bathroom"), (None, None)):
+            with self.assertRaises(ValueError):
+                p.encode_care_event(*args)
+        for payload in (bytes((2, 1, 1, 0)), bytes((1, 3, 1, 0)), bytes((1, 1, 4, 0)), bytes((1, 1, 1, 2)), bytes((1, 1, 1))):
+            self.assertIn("invalid", p.StreamDecoder().feed(p.envelope(p.CARE_EVENT, payload))[0])
+
     def test_gateway_info_round_trip(self):
         payload = p.encode_gateway_info((0, 2, 1), confirmed=False, build_id=bytes(range(8)))
         self.assertEqual(len(payload), 16)

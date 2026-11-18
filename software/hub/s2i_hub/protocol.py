@@ -36,6 +36,13 @@ LIGHT_EFFECTS = ("static", "breathe", "blink", "spectrum", "wave", "chase", "twi
 LIGHT_SEGMENTS, LIGHT_MAX_BRIGHTNESS = 4, 100
 LIGHT_RESULTS = ("ok", "bad length", "bad value", "busy")
 LIGHT_OK, LIGHT_BUSY = 0, 3
+# From gateway 0.3.14 the Hub tells the gateway each time it asks after someone and each time it tells staff, for Memfault:
+# format, event, cause and flags. Only the kind of concern goes, never where, who or for how long.
+CARE_EVENT = 132
+CARE_EVENT_PAYLOAD = struct.Struct("<BBBB")
+CARE_EVENTS = (None, "check", "alert")
+CARE_CAUSES = (None, "floor", "rest", "still")   # on the floor, a bed, sofa or chair rule, not moving
+CARE_SUDDEN = 0x01
 
 SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
 ROLES = ("radar", "light")
@@ -112,6 +119,13 @@ def encode_light_effect(seq, effect, mask, brightness, colour, colour2=(0, 0, 0)
             not all(0 <= value <= 255 for value in (*colour, *colour2, speed, param)) or len(colour) != 3 or len(colour2) != 3:
         raise ValueError("Invalid light effect")
     return LIGHT_EFFECT_PAYLOAD.pack(seq & 0xFFFF, LIGHT_EFFECTS.index(effect), mask, brightness, *colour, *colour2, speed, param)
+
+
+def encode_care_event(event, cause, sudden=False):
+    """event "check" or "alert", cause one of CARE_CAUSES, and whether the person went down suddenly."""
+    if event not in CARE_EVENTS[1:] or cause not in CARE_CAUSES[1:]:
+        raise ValueError("Invalid care event")
+    return CARE_EVENT_PAYLOAD.pack(1, CARE_EVENTS.index(event), CARE_CAUSES.index(cause), CARE_SUDDEN if sudden else 0)
 
 
 def decode_targets(data):
@@ -281,6 +295,13 @@ def decode(data):
                           effect="static")
         else:
             raise ValueError("Invalid light command size")
+    elif kind == CARE_EVENT:
+        if len(payload) != CARE_EVENT_PAYLOAD.size:
+            raise ValueError("Invalid care event size")
+        fmt, event, cause, flags = CARE_EVENT_PAYLOAD.unpack(payload)
+        if fmt != 1 or not 0 < event < len(CARE_EVENTS) or not 0 < cause < len(CARE_CAUSES) or flags & ~CARE_SUDDEN:
+            raise ValueError("Invalid care event fields")
+        result.update(event=CARE_EVENTS[event], cause=CARE_CAUSES[cause], sudden=bool(flags & CARE_SUDDEN))
     elif kind == GATEWAY_STATUS:
         if len(payload) != HEALTH.size:
             raise ValueError("Invalid gateway status")

@@ -158,6 +158,8 @@ class Hub:
                 self.insights.event(kind, now, detail)
             if kind == "care.alert":
                 self._send_alert(state, detail)
+            if kind in ("care.check", "care.alert"):
+                self._send_care_event(state, kind, detail)
             if kind in ("routine.raised", "routine.housekeeping"):
                 self._send_routine(state, kind, detail)
             if kind == "care.waved":
@@ -184,6 +186,17 @@ class Hub:
         where = words.get(detail.get("rule")) or ("They have looked to be on the floor" if detail.get("floor") else "They have not moved") + f" for about {minutes} min"
         message = f"Someone may need help in {room}. {where}."
         self._deliver(state, title, message, urgent=not practice)
+
+    def _send_care_event(self, state, kind, detail):
+        """Memfault hears, through the gateway, each time the Hub asked after someone and each time it told staff, with the
+        kind of concern: on the floor, a bed, sofa or chair rule, or not moving. Where, who and for how long stay here.
+        Only a real room reports; replays and practice do not."""
+        source = self.sources.get(state.id)
+        if state.kind != "gateway" or source is None or not state.connected:
+            return
+        cause = "floor" if detail.get("floor") else "rest" if detail.get("rule") else "still"
+        sudden = bool(detail.get("abrupt")) or detail.get("rule") == "sudden"
+        source.send(protocol.CARE_EVENT, protocol.encode_care_event(kind.split(".")[1], cause, sudden))
 
     def _send_routine(self, state, kind, detail):
         """Worth a look, not an emergency, so these are never urgent."""
