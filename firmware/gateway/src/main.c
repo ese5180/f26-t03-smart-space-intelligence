@@ -12,7 +12,7 @@
 LOG_MODULE_REGISTER(s2i_gateway, LOG_LEVEL_INF);
 
 #ifdef CONFIG_S2I_SERVICES
-int s2i_services_start(void);
+#include "services.h"
 #endif
 
 /* The timer runs on through a soft reset. MCUboot feeds it during the swap, so a trial has this

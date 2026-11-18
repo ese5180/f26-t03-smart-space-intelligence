@@ -1,1 +1,2 @@
 MEMFAULT_TRACE_REASON_DEFINE(gateway_transport_error)
+MEMFAULT_TRACE_REASON_DEFINE(room_care_alert)

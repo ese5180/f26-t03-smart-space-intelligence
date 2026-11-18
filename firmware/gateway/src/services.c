@@ -27,6 +27,7 @@
 #include <memfault/core/platform/device_info.h>
 #include <memfault/panics/coredump.h>
 #include <psa/crypto.h>
+#include "services.h"
 #ifdef CONFIG_S2I_TRANSPORT
 #include "transport.h"
 #endif
@@ -91,7 +92,17 @@ static const struct bt_data sd[] = {
 #define UPLOAD_FIRST K_SECONDS(60)    /* after joining: reboot reasons and any coredump go up soon */
 #define UPLOAD_EVERY K_MINUTES(60)
 
+/* Memfault takes 100 heartbeats and 100 release checks a day from each device, so an alert's upload sends only what is
+ * queued. A few seconds' wait lets alerts that come together go in one upload, and one a minute is the most. */
+#define QUICK_WAIT K_SECONDS(3)
+#define QUICK_GAP_MS 60000
+#define QUICK_BUSY_RETRY K_SECONDS(30)
+
 static struct k_work_delayable upload_work;
+static struct k_work_delayable quick_work;
+static atomic_t upload_quick;     /* the upload asked for is an alert's: no heartbeat, no release check */
+static bool quick_sent;
+static int64_t quick_sent_ms;
 static bool first_check = true;   /* the first Memfault release check since this boot */
 static struct net_mgmt_event_callback scan_cb;
 K_SEM_DEFINE(scan_done, 0, 1);
@@ -258,14 +269,45 @@ static void scan_event(struct net_mgmt_event_callback *cb, uint64_t event, struc
 	}
 }
 
+static bool can_upload(void)
+{
+	return atomic_get(&network_ready) && CONFIG_MEMFAULT_NCS_PROJECT_KEY[0] != '\0' &&
+	       strcmp(CONFIG_MEMFAULT_NCS_PROJECT_KEY, "UNCONFIGURED");
+}
+
 static void upload_tick(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	if (atomic_get(&network_ready) && CONFIG_MEMFAULT_NCS_PROJECT_KEY[0] != '\0' &&
-	    strcmp(CONFIG_MEMFAULT_NCS_PROJECT_KEY, "UNCONFIGURED") && atomic_cas(&upload_busy, 0, 1)) {
+	if (can_upload() && atomic_cas(&upload_busy, 0, 1)) {
 		k_sem_give(&upload_requested);
 	}
 	k_work_reschedule(&upload_work, UPLOAD_EVERY);
+}
+
+/* Without Wi-Fi the alert waits for the report after joining, which sends everything queued. */
+static void quick_tick(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	int64_t wait_ms = quick_sent_ms + QUICK_GAP_MS - k_uptime_get();
+
+	if (quick_sent && wait_ms > 0) {
+		k_work_schedule(&quick_work, K_MSEC(wait_ms));
+		return;
+	}
+	if (!can_upload()) { return; }
+	if (!atomic_cas(&upload_busy, 0, 1)) {
+		k_work_schedule(&quick_work, QUICK_BUSY_RETRY);   /* the running upload may have missed it */
+		return;
+	}
+	quick_sent = true;
+	quick_sent_ms = k_uptime_get();
+	atomic_set(&upload_quick, 1);
+	k_sem_give(&upload_requested);
+}
+
+void s2i_services_upload_soon(void)
+{
+	k_work_schedule(&quick_work, QUICK_WAIT);   /* already waiting: that upload takes this one too */
 }
 
 static void wifi_connect(struct k_work *work)
@@ -535,15 +577,21 @@ static void upload_worker(void *a, void *b, void *c)
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
 	while (true) {
 		k_sem_take(&upload_requested, K_FOREVER);
-		uint32_t uptime_s = (uint32_t)(k_uptime_get() / 1000);
-		uint32_t reconnects = (uint32_t)atomic_get(&wifi_reconnects);
-		MEMFAULT_METRIC_SET_UNSIGNED(gateway_uptime_s, uptime_s);
-		MEMFAULT_METRIC_SET_UNSIGNED(gateway_wifi_reconnects, reconnects);
-		memfault_metrics_heartbeat_debug_trigger();
+		bool quick = atomic_cas(&upload_quick, 1, 0);
+
+		if (quick) {
+			LOG_INF("Alert upload: queued events only");
+		} else {
+			uint32_t uptime_s = (uint32_t)(k_uptime_get() / 1000);
+			uint32_t reconnects = (uint32_t)atomic_get(&wifi_reconnects);
+			MEMFAULT_METRIC_SET_UNSIGNED(gateway_uptime_s, uptime_s);
+			MEMFAULT_METRIC_SET_UNSIGNED(gateway_wifi_reconnects, reconnects);
+			memfault_metrics_heartbeat_debug_trigger();
 #ifdef CONFIG_S2I_TRANSPORT
-		s2i_transport_heartbeat_done();
+			s2i_transport_heartbeat_done();
 #endif
-		LOG_INF("Diagnostics sample uptime_s=%u wifi_reconnects=%u", uptime_s, reconnects);
+			LOG_INF("Diagnostics sample uptime_s=%u wifi_reconnects=%u", uptime_s, reconnects);
+		}
 #ifdef CONFIG_S2I_TRANSPORT
 		/* The upload's TLS records and the Hub's stream share one send pool. On 11/2, with points, the
 		 * first upload after joining starved it, TCP could not retransmit, and the Hub lost the room for
@@ -559,17 +607,20 @@ static void upload_worker(void *a, void *b, void *c)
 		/* 0: nothing newer is deployed to this gateway. 1: one is downloading, and the gateway
 		 * restarts into it as a trial when it is done. On 11/2 a download that crashed the gateway
 		 * started again a minute after each restart, every 80 s; after an unexpected restart the
-		 * first check is left to the hourly one, so a release that cannot install costs an hour. */
-		bool unexpected = false;
-		bool wait = first_check && memfault_reboot_tracking_get_unexpected_reboot_occurred(&unexpected) == 0 &&
-			    unexpected;
+		 * first check is left to the hourly one, so a release that cannot install costs an hour.
+		 * An alert's upload leaves the check to the next report. */
+		if (!quick) {
+			bool unexpected = false;
+			bool wait = first_check &&
+				    memfault_reboot_tracking_get_unexpected_reboot_occurred(&unexpected) == 0 && unexpected;
 
-		first_check = false;
-		if (wait) {
-			LOG_WRN("Memfault release check waits an hour: the last restart was unexpected");
-		} else {
-			int release = memfault_zephyr_fota_start();
-			LOG_INF("Memfault release check result=%d", release);
+			first_check = false;
+			if (wait) {
+				LOG_WRN("Memfault release check waits an hour: the last restart was unexpected");
+			} else {
+				int release = memfault_zephyr_fota_start();
+				LOG_INF("Memfault release check result=%d", release);
+			}
 		}
 #endif
 #ifdef CONFIG_S2I_TRANSPORT
@@ -720,6 +771,7 @@ int s2i_services_start(void)
 	net_mgmt_init_event_callback(&scan_cb, scan_event, NET_EVENT_WIFI_SCAN_RESULT | NET_EVENT_WIFI_SCAN_DONE);
 	net_mgmt_add_event_callback(&scan_cb);
 	k_work_init_delayable(&upload_work, upload_tick);
+	k_work_init_delayable(&quick_work, quick_tick);
 	probe_ready = net_icmp_init_ctx(&probe_ctx, AF_INET, NET_ICMPV4_ECHO_REPLY, 0, probe_reply) == 0;
 	if (!probe_ready) { LOG_WRN("Router check unavailable"); }
 	err = bt_enable(NULL);
@@ -741,7 +793,7 @@ int s2i_services_start(void)
 			upload_worker, NULL, NULL, NULL, 8, 0, K_NO_WAIT);
 	k_thread_name_set(&upload_thread, "s2i_upload");
 	k_work_schedule(&wifi_work, K_SECONDS(5));
-	LOG_INF("Memfault enabled; upload a minute after joining and then hourly; no room coordinates in metrics");
+	LOG_INF("Memfault enabled; upload a minute after joining, hourly and after an alert; no room coordinates in metrics");
 #ifdef CONFIG_S2I_TRANSPORT
 	err = s2i_transport_start();
 	if (err) { return err; }

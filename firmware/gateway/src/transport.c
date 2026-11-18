@@ -11,8 +11,10 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <memfault/core/build_info.h>
+#include <memfault/core/trace_event.h>
 #include <memfault/metrics/metrics.h>
 #include "s2i_ble.h"
+#include "services.h"
 #include "transport.h"
 #include "rx_stream.h"
 #include "ble_receiver.h"
@@ -34,6 +36,12 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define TEST_INPUT 129
 #define INFO_REQUEST 130
 #define LIGHT_COMMAND 131
+#define CARE_EVENT 132
+#define CARE_EVENT_LEN 4    /* format 1, event, cause, flags */
+#define CARE_CHECK 1        /* the Hub asked the person if they are all right */
+#define CARE_ALERT 2        /* nobody answered and the Hub told staff */
+#define CARE_CAUSE_MAX 3    /* 1 on the floor, 2 a bed, sofa or chair rule, 3 not moving */
+#define CARE_SUDDEN BIT(0)  /* they went down suddenly */
 #define GATEWAY_INFO_LEN 16
 #define GATEWAY_INFO_BUILD_ID 8
 #define GATEWAY_INFO_BUILD_ID_LEN 8
@@ -186,6 +194,29 @@ void s2i_transport_heartbeat_done(void)
 	atomic_clear(&tracks_peak);
 }
 
+/* What the cloud learns of the people in the room: how often the Hub asked whether someone was all right, how often
+ * it told staff, and for each alert the kind of concern. The Hub decides all of it. Where, who and for how long stay
+ * on the site network. Each alert is a trace event, grouped in Memfault by its status: the cause, plus 8 if the person
+ * went down suddenly. It goes up within seconds; the counts go with the hourly heartbeat. */
+static bool note_care(const uint8_t *event)
+{
+	uint8_t kind = event[1], cause = event[2], flags = event[3];
+
+	if (event[0] != 1 || kind < CARE_CHECK || kind > CARE_ALERT || cause < 1 || cause > CARE_CAUSE_MAX ||
+	    (flags & ~CARE_SUDDEN)) {
+		return false;
+	}
+	if (kind == CARE_CHECK) {
+		MEMFAULT_METRIC_ADD(room_care_checks, 1);
+	} else {
+		MEMFAULT_METRIC_ADD(room_care_alerts, 1);
+		MEMFAULT_TRACE_EVENT_WITH_STATUS(room_care_alert, cause + ((flags & CARE_SUDDEN) ? 8 : 0));
+		s2i_services_upload_soon();
+	}
+	LOG_INF("Care %s cause=%u sudden=%u", kind == CARE_CHECK ? "check" : "alert", cause, flags & CARE_SUDDEN);
+	return true;
+}
+
 static void tally(bool via_tcp, bool sent, uint32_t messages)
 {
 	if (sent) {
@@ -300,6 +331,8 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		if (s2i_ble_light_command(&packet[LAN_HEADER], len - LAN_HEADER)) {
 			s2i_transport_light_result(sys_get_le16(&packet[LAN_HEADER]), S2I_LIGHT_BUSY);
 		}
+	} else if (packet[5] == CARE_EVENT && registered(sender) && len == LAN_HEADER + CARE_EVENT_LEN) {
+		if (!note_care(&packet[LAN_HEADER])) { rejected++; }
 	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) && registered(sender) &&
 		   len >= LAN_HEADER + S2I_TARGETS_HDR_LEN &&
 		   packet[LAN_HEADER + 1] != S2I_SOURCE_LIVE_RADAR &&
