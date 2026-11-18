@@ -369,7 +369,8 @@ class Building(Bench):
             line('CONFIG_MEMFAULT_NCS_PROJECT_KEY="secret"')
             build = self.data.parent / "build" / "gateway"
             files = [("s2i-gateway/zephyr/zephyr.signed.bin", signed((0, 2, 8))), ("s2i-gateway/zephyr/zephyr.signed.hex", b"hex"),
-                     ("mcuboot/zephyr/zephyr.hex", b"boot"), ("hci_ipc/zephyr/zephyr.hex", b"radio")]
+                     ("mcuboot/zephyr/zephyr.hex", b"boot"), ("hci_ipc/zephyr/zephyr.hex", b"radio"),
+                     ("s2i-gateway/zephyr/zephyr.elf", b"elf")]
             if "ENCRYPTION" in (self.private.parent / "build" / "signing.conf").read_text():
                 files.append(("s2i-gateway/zephyr/zephyr.signed.encrypted.bin", signed((0, 2, 8), encrypted=True)))
             for name, data in files:
@@ -404,6 +405,11 @@ class Building(Bench):
         self.assertTrue((self.images / "0.2.8" / "boot.hex").exists())
         self.assertTrue((self.images / "0.2.8" / "radio.hex").exists())
         self.assertTrue(self.workshop().details()["images"][0]["whole"])
+
+    async def test_it_keeps_the_elf_memfault_needs(self):
+        (self.private / workshop.KEY_FILE).write_text("key")
+        await self.finish(self.workshop(run=self.builds), "build")
+        self.assertEqual((self.images / "0.2.8" / "zephyr.elf").read_bytes(), b"elf")
 
     async def test_a_computer_with_no_key_makes_its_own(self):
         await self.finish(self.workshop(run=self.builds), "build")

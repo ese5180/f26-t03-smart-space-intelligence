@@ -470,7 +470,10 @@ class Workshop:
         for origin, name in ((build / "s2i-gateway/zephyr/zephyr.signed.bin", "zephyr.signed.bin"),
                              (build / "s2i-gateway/zephyr/zephyr.signed.encrypted.bin", "zephyr.signed.encrypted.bin"),
                              (build / "s2i-gateway/zephyr/zephyr.signed.hex", "zephyr.signed.hex"),
-                             (build / "mcuboot/zephyr/zephyr.hex", "boot.hex"), (build / "hci_ipc/zephyr/zephyr.hex", "radio.hex")):
+                             (build / "mcuboot/zephyr/zephyr.hex", "boot.hex"), (build / "hci_ipc/zephyr/zephyr.hex", "radio.hex"),
+                             # Memfault reads heartbeats and traces with the ELF of the same build. Heartbeats that arrive
+                             # before it are dropped (11/17), so it goes up to Symbol Files before the update.
+                             (build / "s2i-gateway/zephyr/zephyr.elf", "zephyr.elf")):
             if origin.exists():
                 shutil.copy(origin, output / name)
         data = (output / "zephyr.signed.bin").read_bytes()
