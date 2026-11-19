@@ -1,0 +1,42 @@
+# COM9 from 2026-11-18 21:32:42 (US Eastern); colour codes removed; home network name and router address replaced
+21:32:43 Device=F4CE36001658 type=s2i-gateway version=0.3.14 hardware=nrf7002dk build_id=d0709b7263f5d01db903a623cdc957a0ce73e2d1
+21:32:43 router_misses=0 router_rejoins=0
+21:32:43 uptime_s=7682 wifi_reconnects=0 network_ready=1 upload_busy=0 coredump=0 bytes=0
+21:32:43 Diagnostics upload queued
+21:32:43 uart:~$ [02:08:03.160,858] <inf> s2i_services: Diagnostics sample uptime_s=7683 wifi_reconnects=0
+21:32:43 uart:~$ uart:~$ [02:08:03.526,672] <inf> s2i_services: Diagnostics upload bytes=158 stack_unused=3020 stack_result=0
+21:32:44 uart:~$ uart:~$ [02:08:04.007,019] <inf> s2i_services: Memfault release check result=1
+21:36:08 uart:~$ uart:~$
+21:36:09 uart:~$ *** Booting My Application v0.3.15 - unknown commit ***
+21:36:09 uart:~$ *** Using nRF Connect SDK v3.4.0-99553055607b ***
+21:36:09 uart:~$ *** Using Zephyr OS v4.4.0-bf801e4e3d19 ***
+21:36:09 uart:~$ [00:00:00.250,854] <inf> s2i_gateway: S2I gateway 0.3.15; stage=BLE; source=none
+21:36:09 uart:~$ [00:00:00.250,885] <inf> s2i_gateway: Secondary: device=mx25r6435f@0 offset=0x0 size=0xe0000 ready=1
+21:36:09 uart:~$ [00:00:00.250,915] <inf> s2i_gateway: Watchdog 180000 ms result=0
+21:36:09 uart:~$ [00:00:00.253,417] <inf> wifi_supplicant: wpa_supplicant initialized
+21:36:09 uart:~$ uart:~$ [00:00:00.292,480] <inf> s2i_services: Memfault enabled; upload a minute after joining, hourly and after an alert; no room coordinates in metrics
+21:36:09 uart:~$ [00:00:00.293,823] <inf> s2i_ble_rx: BLE receiver initialized; scanning OFF until IPv4 is ready or a shell command
+21:36:09 uart:~$ [00:00:00.294,464] <inf> s2i_transport: TCP ready port=7402; UDP compatibility port=7401; replay input disabled
+21:36:09 uart:~$ [00:00:00.296,875] <inf> s2i_services: SMP peripheral ready; central capacity=2
+21:36:14 uart:~$ uart:~$ [00:00:05.302,276] <inf> s2i_services: Wi-Fi/BLE coexistence shared antenna band=0 result=0
+21:36:18 uart:~$ uart:~$ [00:00:09.933,807] <inf> s2i_services: Joining one of 3 stored networks, the strongest heard
+21:36:19 uart:~$ uart:~$ [00:00:10.293,975] <inf> s2i_gateway: Image confirmation result: 0
+21:36:24 Device=F4CE36001658 type=s2i-gateway version=0.3.15 hardware=nrf7002dk build_id=64c71eac4850245fec4f4d2ce6610b70f17c36e1
+21:36:24 router_misses=0 router_rejoins=0
+21:36:24 uptime_s=13 wifi_reconnects=0 network_ready=0 upload_busy=0 coredump=0 bytes=0
+21:36:24 uart:~$ [00:00:13.978,851] <inf> wpa_supp: wlan0: SME: Trying to authenticate with (router) (SSID='(home network)' freq=5560 MHz)
+21:36:24 uart:~$ uart:~$ [00:00:14.405,364] <inf> wpa_supp: wlan0: SME: Trying to authenticate with (router) (SSID='(home network)' freq=5560 MHz)
+21:36:24 uart:~$ uart:~$ [00:00:14.417,266] <inf> wpa_supp: wlan0: Trying to associate with (router) (SSID='(home network)' freq=5560 MHz)
+21:36:24 uart:~$ uart:~$ [00:00:14.445,922] <inf> wpa_supp: wlan0: Associated with (router)
+21:36:24 uart:~$ [00:00:14.447,998] <inf> wpa_supp: wlan0: CTRL-EVENT-SUBNET-STATUS-UPDATE status=0
+21:36:24 uart:~$ uart:~$ [00:00:14.478,637] <inf> wpa_supp: wlan0: WPA: Key negotiation completed with (router) [PTK=CCMP GTK=CCMP]
+21:36:24 uart:~$ [00:00:14.479,095] <inf> wpa_supp: wlan0: CTRL-EVENT-CONNECTED - Connection to (router) completed [id=0 id_str=]
+21:36:24 uart:~$ uart:~$ [00:00:14.484,954] <inf> s2i_services: Wi-Fi associated; starting DHCP
+21:36:24 uart:~$ Connected
+21:36:24 uart:~$ uart:~$ [00:00:14.506,072] <inf> s2i_services: Wi-Fi/BLE coexistence shared antenna band=1 result=0
+21:36:24 uart:~$ uart:~$ [00:00:14.536,132] <inf> s2i_services: Wi-Fi IPv4 ready: 192.168.1.159
+21:36:24 uart:~$ [00:00:14.537,017] <inf> s2i_ble_rx: BLE receiver mode=1 (0=off,1=live,2=test,3=radar-only)
+21:36:24 uart:~$ uart:~$ [00:00:14.554,473] <inf> s2i_transport: TCP listening port=7402 after IPv4 ready
+21:36:24 uart:~$ uart:~$ [00:00:14.638,610] <inf> s2i_services: BLE connected role=central
+21:36:24 uart:~$ uart:~$ [00:00:14.817,382] <inf> s2i_transport: TCP receiver connected port=7402
+21:36:24 uart:~$ uart:~$

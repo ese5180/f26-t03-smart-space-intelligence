@@ -1,0 +1,41 @@
+# COM6 from 2026-11-18 21:28:31 (US Eastern); colour codes removed; home network name and router address replaced
+21:28:32 Device=F4CE360016BC type=s2i-gateway version=0.3.14 hardware=nrf7002dk build_id=d0709b7263f5d01db903a623cdc957a0ce73e2d1
+21:28:32 router_misses=0 router_rejoins=0
+21:28:32 uptime_s=7045 wifi_reconnects=0 network_ready=1 upload_busy=0 coredump=0 bytes=0
+21:28:32 Diagnostics upload queued
+21:28:32 uart:~$ [01:57:26.979,003] <inf> s2i_services: Diagnostics sample uptime_s=7046 wifi_reconnects=0
+21:28:32 uart:~$ uart:~$ [01:57:27.354,370] <inf> s2i_services: Diagnostics upload bytes=142 stack_unused=3020 stack_result=0
+21:28:33 uart:~$ uart:~$ [01:57:28.014,587] <inf> s2i_services: Memfault release check result=1
+21:32:00 uart:~$ uart:~$
+21:32:01 uart:~$ *** Booting My Application v0.3.15 - unknown commit ***
+21:32:01 uart:~$ *** Using nRF Connect SDK v3.4.0-99553055607b ***
+21:32:01 uart:~$ *** Using Zephyr OS v4.4.0-bf801e4e3d19 ***
+21:32:01 uart:~$ [00:00:00.255,004] <inf> s2i_gateway: S2I gateway 0.3.15; stage=BLE; source=none
+21:32:01 uart:~$ [00:00:00.255,035] <inf> s2i_gateway: Secondary: device=mx25r6435f@0 offset=0x0 size=0xe0000 ready=1
+21:32:01 uart:~$ [00:00:00.255,065] <inf> s2i_gateway: Watchdog 180000 ms result=0
+21:32:01 uart:~$ [00:00:00.257,568] <inf> wifi_supplicant: wpa_supplicant initialized
+21:32:01 uart:~$ uart:~$ [00:00:00.294,403] <inf> s2i_services: Memfault enabled; upload a minute after joining, hourly and after an alert; no room coordinates in metrics
+21:32:01 uart:~$ [00:00:00.295,776] <inf> s2i_ble_rx: BLE receiver initialized; scanning OFF until IPv4 is ready or a shell command
+21:32:01 uart:~$ [00:00:00.296,356] <inf> s2i_transport: TCP ready port=7402; UDP compatibility port=7401; replay input disabled
+21:32:01 uart:~$ [00:00:00.298,797] <inf> s2i_services: SMP peripheral ready; central capacity=2
+21:32:06 uart:~$ uart:~$ [00:00:05.304,321] <inf> s2i_services: Wi-Fi/BLE coexistence shared antenna band=0 result=0
+21:32:10 uart:~$ uart:~$ [00:00:09.939,392] <inf> s2i_services: Joining one of 1 stored networks, the strongest heard
+21:32:10 uart:~$ uart:~$ [00:00:10.295,959] <inf> s2i_gateway: Image confirmation result: 0
+21:32:16 Device=F4CE360016BC type=s2i-gateway version=0.3.15 hardware=nrf7002dk build_id=64c71eac4850245fec4f4d2ce6610b70f17c36e1
+21:32:16 router_misses=0 router_rejoins=0
+21:32:16 uptime_s=13 wifi_reconnects=0 network_ready=0 upload_busy=0 coredump=0 bytes=0
+21:32:16 uart:~$ [00:00:13.994,995] <inf> wpa_supp: wlan0: SME: Trying to authenticate with (router) (SSID='(home network)' freq=5560 MHz)
+21:32:16 uart:~$ uart:~$ [00:00:14.427,368] <inf> wpa_supp: wlan0: SME: Trying to authenticate with (router) (SSID='(home network)' freq=5560 MHz)
+21:32:16 uart:~$ uart:~$ [00:00:14.439,331] <inf> wpa_supp: wlan0: Trying to associate with (router) (SSID='(home network)' freq=5560 MHz)
+21:32:16 uart:~$ uart:~$ [00:00:14.468,261] <inf> wpa_supp: wlan0: Associated with (router)
+21:32:16 uart:~$ [00:00:14.470,336] <inf> wpa_supp: wlan0: CTRL-EVENT-SUBNET-STATUS-UPDATE status=0
+21:32:16 uart:~$ uart:~$ [00:00:14.502,014] <inf> wpa_supp: wlan0: WPA: Key negotiation completed with (router) [PTK=CCMP GTK=CCMP]
+21:32:16 uart:~$ [00:00:14.502,471] <inf> wpa_supp: wlan0: CTRL-EVENT-CONNECTED - Connection to (router) completed [id=0 id_str=]
+21:32:16 uart:~$ uart:~$ [00:00:14.508,392] <inf> s2i_services: Wi-Fi associated; starting DHCP
+21:32:16 uart:~$ Connected
+21:32:16 uart:~$ uart:~$ uart:~$ [00:00:14.530,426] <inf> s2i_services: Wi-Fi/BLE coexistence shared antenna band=1 result=0
+21:32:16 uart:~$ uart:~$ [00:00:14.553,497] <inf> s2i_services: Wi-Fi IPv4 ready: 192.168.1.160
+21:32:16 uart:~$ [00:00:14.554,382] <inf> s2i_ble_rx: BLE receiver mode=1 (0=off,1=live,2=test,3=radar-only)
+21:32:16 uart:~$ [00:00:14.557,830] <inf> s2i_transport: TCP listening port=7402 after IPv4 ready
+21:32:16 uart:~$ uart:~$ uart:~$ [00:00:15.660,430] <inf> s2i_transport: TCP receiver connected port=7402
+21:32:16 uart:~$ uart:~$

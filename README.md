@@ -931,13 +931,13 @@ The firmware, tools and evidence were added in commit [63d47bb](https://github.c
 
 For the MVP the radar node, light node and gateway run in one room with the Hub on a laptop. The radar node finds the person, the Hub decides, the light node shows it in the room, and Memfault receives device health and the room's check-ins and alerts.
 
-| Requirement (manual 3.11) | Status on November 17 | Evidence |
+| Requirement (manual 3.11) | Status on November 18 | Evidence |
 | --- | --- | --- |
-| At least two devices showing the functions below | Three devices work together: the radar node, the light node and the gateway | [Product Function](#product-function), [Light node](#light-node-the-rooms-light-strip) |
+| At least two devices showing the functions below | Two gateways run the same signed firmware, report to Memfault and took the same release over the air. In the room, the radar node, the light node and a gateway work together | [Two gateways on one release](#two-gateways-on-one-release), [Product Function](#product-function), [Light node](#light-node-the-rooms-light-strip) |
 | Key data from the devices to a cloud server | Working | Memfault counts every check-in and staff alert and receives each alert within seconds, beside the room's track counts and device health every hour: [Check-ins and alerts in Memfault](#check-ins-and-alerts-in-memfault) |
-| Over-the-air updates with signed images | Working on the gateway | 0.3.14 built and signed on the Hub and installed over Bluetooth from it on November 17, 22:57 to 23:01; releases from Memfault over Wi-Fi since November 2: [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
+| Over-the-air updates with signed images | Working on both gateways | Release 0.3.15 from Memfault over Wi-Fi to both gateways on November 18, 21:28 to 21:36; 0.3.14 built and signed on the Hub and installed over Bluetooth from it on November 17: [Two gateways on one release](#two-gateways-on-one-release), [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
 | Closed Loop AI development | Done on the light node | [Closed Loop Development](#closed-loop-development) |
-| Memfault for managing devices | Working on the gateway | [Fleet Management](#fleet-management) |
+| Memfault for managing devices | Working on both gateways, one cohort | [Two gateways on one release](#two-gateways-on-one-release), [Fleet Management](#fleet-management) |
 | Peripheral devices | Working | The light strip: [Light node](#light-node-the-rooms-light-strip) |
 
 ### Light node: the room's light strip
@@ -1006,6 +1006,19 @@ Where the person was, who they are, how long they lay still and the room's timel
 | Memfault, the heartbeat sent with `s2i upload` at 23:13 | `room_care_checks: 1`, `room_care_alerts: 1` |
 
 The heartbeat of the 23:08 test was lost because the ELF of 0.3.14 reached Memfault after it (see [OTA releases](#ota-releases-with-version-information)); its trace event was kept. Evidence: [gateway log 23:08](validation/mvp/care-events/gateway-log-2308.txt), [gateway log 23:12](validation/mvp/care-events/gateway-log-2312.txt), [Memfault heartbeat](validation/mvp/care-events/memfault-heartbeat-2313.jpg), [Memfault issue](validation/mvp/care-events/memfault-issue-2311.png).
+
+### Two gateways on one release
+
+On November 18 a second nRF7002 DK (Memfault serial F4CE360016BC) was given the same 0.3.14 image as the first (F4CE36001658) over USB. It joined the Wi-Fi through the Hub's Gateway Wi-Fi card and appeared in Memfault's `default` cohort at its first upload. The Hub connects to both, with `--gateway` given once for each. The radar node stays with the first gateway, so the second one's Bluetooth receiver is stopped with `s2i_ble stop`.
+
+Release 0.3.15 was built and signed on the Hub. Its ELF went to Symbol Files first, then it was released to the `default` cohort as in [OTA releases](#ota-releases-with-version-information). Each gateway found it at its next upload, downloaded it over Wi-Fi, restarted and confirmed itself:
+
+| Gateway | Release found | Running 0.3.15 | Confirmed |
+| --- | --- | --- | --- |
+| F4CE360016BC | 21:28:33 | 21:32:01 | 21:32:10 |
+| F4CE36001658 | 21:32:44 | 21:36:09 | 21:36:19 |
+
+Memfault then listed both devices on 0.3.15, with Build ID 64c71eac…, and the release at 100% (2 of 2). 0.3.15 carries the same firmware as 0.3.14 under a new version number, so what this tested is the update itself. Evidence: gateway logs for [F4CE360016BC](validation/mvp/two-gateways/gw2-F4CE360016BC-log.txt) and [F4CE36001658](validation/mvp/two-gateways/gw1-F4CE36001658-log.txt), and Memfault's [release](validation/mvp/two-gateways/memfault-release-0.3.15-2of2.png) and [devices](validation/mvp/two-gateways/memfault-devices-both-0.3.15.png) pages.
 
 ### Gateway network self-check
 
