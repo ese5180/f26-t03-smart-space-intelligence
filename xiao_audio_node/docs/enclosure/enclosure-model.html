@@ -1,0 +1,782 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>语音节点外壳</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: CAD-style split — 3D viewport on the left (sticky), spec sheet on the right; stacks on phones. */
+:root {
+  --bg: #eceff3;
+  --surface: #f8f9fb;
+  --fg: #17202b;
+  --muted: #5a6575;
+  --line: #d2d8e0;
+  --accent: #e2601a;
+  --accent-soft: #fbe3d4;
+  --scene: #e2e6ec;
+  --font-display: "Space Grotesk", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1217; --surface: #151b22; --fg: #e4e9ef; --muted: #93a0b0; --line: #26303b;
+    --accent: #ff8a3d; --accent-soft: #3a2416; --scene: #11161c; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1217; --surface: #151b22; --fg: #e4e9ef; --muted: #93a0b0; --line: #26303b;
+  --accent: #ff8a3d; --accent-soft: #3a2416; --scene: #11161c; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 14px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1440px; margin: 0 auto; padding-block: 18px 32px; display: flex; flex-direction: column; gap: 14px; }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; }
+.eyebrow { font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: 26px; line-height: 1.15; margin: 2px 0 0; text-wrap: balance; }
+.hint { color: var(--muted); max-width: 62ch; margin: 0; }
+.dims { display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.dims b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
+.viewcol { position: sticky; top: 12px; height: calc(100vh - 130px); min-height: 500px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.viewer {
+  position: relative; flex: 1; min-height: 0;
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--scene);
+}
+#stage { position: absolute; inset: 0; }
+#stage canvas { display: block; touch-action: none; }
+.labels { position: absolute; inset: 0; pointer-events: none; }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.seg span { font-size: 11px; color: var(--muted); padding: 0 6px 0 4px; white-space: nowrap; }
+.seg button {
+  font: inherit; font-size: 12px; border: 0; background: transparent; color: var(--fg); padding: 4px 9px; border-radius: 5px; cursor: pointer; white-space: nowrap;
+}
+.seg button:hover { background: var(--bg); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+button:focus-visible, .item:focus-visible, .tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.card {
+  position: absolute; left: 10px; bottom: 10px; max-width: min(360px, calc(100% - 20px));
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; pointer-events: auto;
+}
+.card h3 { margin: 0 0 4px; font-family: var(--font-display); font-size: 15px; font-weight: 600; }
+.card p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.card dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12.5px; }
+.card dt { color: var(--muted); }
+.card dd { margin: 0; font-family: var(--font-mono); font-size: 12px; }
+.help { position: absolute; right: 10px; top: 10px; font-size: 11px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+
+.tag {
+  pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  font-size: 11.5px; line-height: 1; padding: 4px 7px 4px 4px; border-radius: 999px;
+  background: var(--surface); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(0,0,0,.12);
+}
+.tag i { font-style: normal; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; background: var(--fg); color: var(--surface); }
+.tag.port i { background: var(--accent); color: #fff; border-radius: 4px; }
+.tag.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.hide-tags .tag { display: none; }
+
+aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+section.block { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 14px 12px; min-width: 0; }
+section.block h2 { font-family: var(--font-display); font-size: 15px; font-weight: 600; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+section.block h2 small { font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: var(--muted); }
+.list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.item { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.item:hover { background: var(--bg); }
+.item.active { background: var(--accent-soft); }
+.item .k { grid-row: span 2; font-family: var(--font-mono); font-size: 11px; font-weight: 500; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--fg); color: var(--surface); margin-top: 1px; }
+.item.port .k { background: var(--accent); color: #fff; border-radius: 4px; }
+.item .t { font-weight: 500; }
+.item .d { color: var(--muted); font-size: 12.5px; }
+.item .d code { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg); }
+
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { text-align: left; padding: 6px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 500; color: var(--muted); font-size: 11.5px; border-top: 0; }
+td.m { font-family: var(--font-mono); font-size: 11.5px; white-space: nowrap; }
+.sw { display: inline-block; width: 18px; height: 5px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
+ul.notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+ul.notes li::marker { color: var(--accent); }
+.todo li b { font-weight: 500; }
+.fallback { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); padding: 24px; text-align: center; }
+
+@media (max-width: 980px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .viewcol { position: static; height: auto; min-height: 0; }
+  .viewer { flex: none; height: 62vh; min-height: 360px; }
+  .card { position: static; max-width: none; }
+}
+@media (max-width: 520px) {
+  h1 { font-size: 22px; }
+  .seg button { padding: 4px 6px; }
+  .seg span { display: none; }
+  .help { display: none; }
+  .tag { font-size: 10.5px; padding: 3px 6px 3px 3px; }
+  .tag i { width: 15px; height: 15px; font-size: 9.5px; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">XIAO 语音节点 · 3D 打印外壳 · 草案 v0.2</div>
+      <h1>语音节点外壳</h1>
+      <p class="hint">拖动旋转，滚轮或双指缩放，右键或双指拖动平移。点模型里的部件、标签或右侧列表，查看尺寸和说明。「使用」摆放把盒子侧立：底板朝前收音，盖板朝后出声。</p>
+    </div>
+    <div class="dims">
+      <span>外形 <b>86 × 42 × 38</b> mm</span>
+      <span>内腔 <b>82 × 38 × 34</b> mm</span>
+      <span>壁厚 <b>2</b> mm</span>
+      <span>盖板 <b>2</b> mm</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="viewcol" id="viewcol">
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="摆放">
+          <span>摆放</span>
+          <button id="p-build" data-pose="build" aria-pressed="true">装配</button>
+          <button id="p-use" data-pose="use" aria-pressed="false">使用</button>
+        </div>
+        <div class="seg" role="group" aria-label="视角">
+          <span>视角</span>
+          <button id="v-iso" data-view="iso" aria-pressed="true">等轴</button>
+          <button id="v-top" data-view="top" aria-pressed="false">俯视</button>
+          <button id="v-a" data-view="a" aria-pressed="false">端 A</button>
+          <button id="v-b" data-view="b" aria-pressed="false">端 B</button>
+          <button id="v-side" data-view="side" aria-pressed="false">侧面</button>
+        </div>
+        <div class="seg" role="group" aria-label="外壳显示">
+          <span>外壳</span>
+          <button id="s-solid" data-shell="solid" aria-pressed="false">实体</button>
+          <button id="s-ghost" data-shell="ghost" aria-pressed="true">透明</button>
+          <button id="s-wire" data-shell="wire" aria-pressed="false">线框</button>
+        </div>
+        <div class="seg" role="group" aria-label="盖子">
+          <span>盖子</span>
+          <button id="l-on" data-lid="on" aria-pressed="true">装上</button>
+          <button id="l-open" data-lid="open" aria-pressed="false">拆开</button>
+          <button id="l-off" data-lid="off" aria-pressed="false">隐藏</button>
+        </div>
+        <div class="seg" role="group" aria-label="图层">
+          <button id="t-wires" data-toggle="wires" aria-pressed="true">接线</button>
+          <button id="t-tags" data-toggle="tags" aria-pressed="true">标注</button>
+        </div>
+      </div>
+      <div class="viewer" id="viewer">
+        <div id="stage"></div>
+        <div class="help">单位 mm · 端 A = 电源端，端 B = 调试端 · 使用时 −Z 侧壁着地</div>
+      </div>
+      <div class="card" id="card" aria-live="polite">
+        <h3>点一个部件或开口</h3>
+        <p>数字圆标是盒内部件，橙色方标是外壳上预留的开口。</p>
+      </div>
+    </div>
+
+    <aside>
+      <section class="block">
+        <h2>盒内部件 <small>点击定位</small></h2>
+        <ul class="list" id="list-parts"></ul>
+      </section>
+      <section class="block">
+        <h2>外部开口 <small>打印时预留</small></h2>
+        <ul class="list" id="list-ports"></ul>
+      </section>
+      <section class="block">
+        <h2>内部接线 <small>线色与模型一致</small></h2>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>起点</th><th>终点</th><th>用途</th></tr></thead>
+            <tbody id="wire-table"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="block">
+        <h2>打印与装配</h2>
+        <ul class="notes">
+          <li>RPL 只打 PLA。底壳开口朝上打印，盖板平放打印，都不需要支撑。参数建议：层高 0.2 mm，3 圈外壁，填充 20%。</li>
+          <li>XIAO 翻面安装，元件面朝下，USB-C 座直接落在底板上。麦克风下面垫一块 2 mm 双面泡棉胶，中间打孔对准麦克风孔。</li>
+          <li>功放和诱骗板正面朝上，放在 2.5 mm 高的定位凸台上，用双面胶固定。</li>
+          <li>紧固件用 RPL 备货的 4-40：螺丝柱里压入 4-40 铜螺母（孔 Ø4.2，在 GM Lab 的手动压床上压），盖板孔 Ø2.8。</li>
+          <li>扬声器用 4 颗 4-40 螺丝加螺母固定在盖板内侧，中间贴一圈 1 mm 泡棉垫。</li>
+          <li>使用时侧立，−Z 侧壁着地，底板朝前、盖板朝后。两个 USB-C 从左右两端水平插入。</li>
+          <li>提交时文件名用 <code>PennKey_ESE5180_Base.STL</code> 和 <code>PennKey_ESE5180_Lid.STL</code>。</li>
+        </ul>
+      </section>
+      <section class="block">
+        <h2>待实测 <small>改完再出 STL</small></h2>
+        <ul class="notes todo">
+          <li><b>扬声器螺孔间距和孔径</b>：模型按孔距 62 × 22 mm 估的；孔径要 ≥ 2.9 mm，4-40 螺丝才穿得过。</li>
+          <li><b>RPL 使用资格</b>：确认 ESE 5180 的学生能用 RPL 打印。</li>
+          <li><b>诱骗板 5V 设置</b>：DIP 开关位置因卖家而异，先用万用表确认输出是 5V。</li>
+          <li><b>激光盖板的板材</b>：问朋友用什么亚克力、多厚，决定 DXF 怎么出。</li>
+        </ul>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/renderers/CSS2DRenderer.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById('stage');
+  const viewer = document.getElementById('viewer');
+  if (!window.THREE || !THREE.OrbitControls || !THREE.CSS2DRenderer) {
+    stage.innerHTML = '<div class="fallback">3D 库没有加载成功，请刷新页面重试。</div>';
+    return;
+  }
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- dimensions (mm). X: 端A(-) → 端B(+), Y: up, Z: width ---------- */
+  const EX = 86, EZ = 42, T = 2, FLOOR = 2, IH = 34, LIDT = 2;
+  const IX = EX / 2 - T;       // 41  inner half-length
+  const IZ = EZ / 2 - T;       // 19  inner half-width
+  const LU = FLOOR + IH;       // 36  lid underside
+  const PB = 4.5;              // PCB bottom for amp + PD (on 2.5 mm pads)
+  const ACCENT = 0xff7a1a;
+  // XIAO is mounted upside down (component side facing the floor). Positions come from the board's DXF:
+  // board x 5.842..26.797 (USB-C end at 26.797), y 1.283..19.063 (5V/GND row along y = 1.283).
+  const XI = { x0: 18.5, x1: 39.5, cz: 3.5, len: 20.955, wid: 17.78 };
+  XI.cx = (XI.x0 + XI.x1) / 2;
+  const dx2x = dx => XI.x1 - (26.797 - dx);
+  const dy2z = dy => XI.cz + (dy - 10.173);   // flipped about the long axis
+  const XUSB = 3.2;                           // USB-C receptacle height, rests on the floor
+  const XPB = FLOOR + XUSB;                   // XIAO PCB underside (component side)
+  const MIC = { x: dx2x(7.366), z: dy2z(4.651), pkgZ: dy2z(5.601), r: 1.1 };
+  const PORT_B = { z: XI.cz, w: 12, top: 9 };   // U-slot from the front edge, plug fits with any foam
+
+  /* ---------- renderer / scene ---------- */
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+  } catch (e) {
+    stage.innerHTML = '<div class="fallback">这个浏览器没有开启 WebGL，无法显示 3D 模型。</div>';
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  stage.appendChild(renderer.domElement);
+  const labelRenderer = new THREE.CSS2DRenderer();
+  labelRenderer.domElement.className = 'labels';
+  stage.appendChild(labelRenderer.domElement);
+
+  const scene = new THREE.Scene();
+  const root = new THREE.Group(); scene.add(root);   // whole enclosure; rotated for the in-use pose
+  const camera = new THREE.PerspectiveCamera(32, 1, 1, 3000);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.minDistance = 60;
+  controls.maxDistance = 900;
+  const TARGET = new THREE.Vector3(0, 18, 0);
+  controls.target.copy(TARGET);
+  camera.position.set(150, 120, 170);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a93a3, 0.85));
+  const key = new THREE.DirectionalLight(0xffffff, 0.85); key.position.set(80, 160, 110); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xffffff, 0.35); rim.position.set(-120, 60, -90); scene.add(rim);
+
+  const grid = new THREE.GridHelper(240, 24, 0x888888, 0x888888);
+  grid.material.transparent = true; grid.material.opacity = 0.18; grid.position.y = -0.05;
+  scene.add(grid);
+
+  function applyTheme() {
+    const cs = getComputedStyle(document.documentElement);
+    scene.background = new THREE.Color(cs.getPropertyValue('--scene').trim() || '#e2e6ec');
+    const dark = scene.background.getHSL({}).l < 0.4;
+    edgeMat.color.set(dark ? 0xaab6c6 : 0x4a5666);
+    edgeMat.opacity = dark ? 0.55 : 0.6;
+  }
+
+  /* ---------- registry ---------- */
+  const items = {};          // id -> {title, desc, rows, meshes:[], kind, tag}
+  const pickables = [];
+  function reg(id, meta) { items[id] = Object.assign({ meshes: [] }, meta); return items[id]; }
+  function mat(color, o) { return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.62, metalness: 0 }, o || {})); }
+  const METAL = { roughness: 0.32, metalness: 0.85 };
+  function add(group, id, geo, material, x, y, z) {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    m.userData.id = id;
+    group.add(m);
+    if (id) { items[id].meshes.push(m); pickables.push(m); }
+    return m;
+  }
+  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+  /* ---------- 2D helpers for walls with holes ---------- */
+  function rr(P, cx, cy, w, h, r) {
+    const p = new P(), x = cx - w / 2, y = cy - h / 2;
+    p.moveTo(x + r, y); p.lineTo(x + w - r, y); p.quadraticCurveTo(x + w, y, x + w, y + r);
+    p.lineTo(x + w, y + h - r); p.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    p.lineTo(x + r, y + h); p.quadraticCurveTo(x, y + h, x, y + h - r);
+    p.lineTo(x, y + r); p.quadraticCurveTo(x, y, x + r, y);
+    return p;
+  }
+  function rect(x0, y0, x1, y1) { const s = new THREE.Shape(); s.moveTo(x0, y0); s.lineTo(x1, y0); s.lineTo(x1, y1); s.lineTo(x0, y1); s.lineTo(x0, y0); return s; }
+  function circ(cx, cy, r) { const p = new THREE.Path(); p.absarc(cx, cy, r, 0, Math.PI * 2, true); return p; }
+  const extrude = (shape, depth) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 18 });
+
+  /* ---------- shell (base) ---------- */
+  const shellGroup = new THREE.Group(); root.add(shellGroup);
+  const lidGroup = new THREE.Group(); root.add(lidGroup);
+  const shellMat = mat(0xdfe3e8, { roughness: 0.75, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x4a5666, transparent: true, opacity: 0.6 });
+  const shellMeshes = [], shellEdges = [];
+  reg('shell', { kind: 'part', title: '底壳', desc: '3D 打印底壳，含底板、四面墙、板子定位凸台。', rows: [['外形', '86 × 42 × 36 mm（不含盖）'], ['壁厚 / 底厚', '2 / 2 mm'], ['材料', 'PLA 或 PETG']] });
+  function shellPiece(geo, group, x, y, z) {
+    const m = new THREE.Mesh(geo, shellMat);
+    m.position.set(x, y, z); m.renderOrder = 2;
+    group.add(m); shellMeshes.push(m);
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), edgeMat);
+    e.position.copy(m.position); group.add(e); shellEdges.push(e);
+    return m;
+  }
+  // floor (the front face in use): mic hole + the notch under port B. shape (x, v): v = -z
+  {
+    const vlo = -(PORT_B.z + PORT_B.w / 2), vhi = -(PORT_B.z - PORT_B.w / 2);
+    const s = new THREE.Shape();
+    s.moveTo(-EX / 2, -EZ / 2); s.lineTo(EX / 2, -EZ / 2); s.lineTo(EX / 2, vlo); s.lineTo(IX, vlo); s.lineTo(IX, vhi);
+    s.lineTo(EX / 2, vhi); s.lineTo(EX / 2, EZ / 2); s.lineTo(-EX / 2, EZ / 2); s.lineTo(-EX / 2, -EZ / 2);
+    s.holes.push(circ(MIC.x, -MIC.z, MIC.r));
+    const g = extrude(s, FLOOR); g.rotateX(-Math.PI / 2); shellPiece(g, shellGroup, 0, 0, 0);
+  }
+  // end wall A (-X) with power USB-C cutout. shape (u,v): u = -z, v = y
+  const PORT_A = { z: -4, y: PB + 1.6 + 1.6, w: 12, h: 7 };
+  {
+    const s = rect(-EZ / 2, FLOOR, EZ / 2, LU); s.holes.push(rr(THREE.Path, -PORT_A.z, PORT_A.y, PORT_A.w, PORT_A.h, 2.8));
+    const g = extrude(s, T); g.rotateY(Math.PI / 2); shellPiece(g, shellGroup, -EX / 2, 0, 0);
+  }
+  // end wall B (+X): U-slot open to the floor edge
+  {
+    const u0 = -(PORT_B.z + PORT_B.w / 2), u1 = -(PORT_B.z - PORT_B.w / 2), t = PORT_B.top;
+    const s = new THREE.Shape();
+    s.moveTo(-EZ / 2, FLOOR); s.lineTo(u0, FLOOR); s.lineTo(u0, t - 2); s.quadraticCurveTo(u0, t, u0 + 2, t);
+    s.lineTo(u1 - 2, t); s.quadraticCurveTo(u1, t, u1, t - 2); s.lineTo(u1, FLOOR);
+    s.lineTo(EZ / 2, FLOOR); s.lineTo(EZ / 2, LU); s.lineTo(-EZ / 2, LU); s.lineTo(-EZ / 2, FLOOR);
+    const g = extrude(s, T); g.rotateY(Math.PI / 2); shellPiece(g, shellGroup, IX, 0, 0);
+  }
+  // side walls (−Z is the one it stands on in use)
+  shellPiece(extrude(rect(-IX, FLOOR, IX, LU), T), shellGroup, 0, 0, -EZ / 2);
+  shellPiece(extrude(rect(-IX, FLOOR, IX, LU), T), shellGroup, 0, 0, IZ);
+  // locating pads under each board
+  function pads(x0, x1, z0, z1) {
+    const h = PB - FLOOR, g = B(3, h, 3);
+    [[x0 + 2, z0 + 2], [x1 - 2, z0 + 2], [x0 + 2, z1 - 2], [x1 - 2, z1 - 2]].forEach(([x, z]) => shellPiece(g, shellGroup, x, FLOOR + h / 2, z));
+  }
+
+  /* ---------- screw bosses ---------- */
+  const BOSS = { x: 39.5, z: 17.5, r: 3.75, hole: 2.1 };
+  reg('boss', { kind: 'part', n: '6', title: '螺丝柱 ×4', desc: '和底壳一起打印，Ø7.5 圆柱融进四个墙角。柱顶压入 4-40 铜螺母，盖板可以反复拆装。', rows: [['外径', 'Ø7.5 mm，和两面墙连成一体'], ['铜螺母孔', 'Ø4.2 mm，深 7 mm（打印孔会略缩）'], ['高度', '34 mm，顶到盖板下沿']] });
+  const bossMat = mat(0xc3cad3, { roughness: 0.7 });
+  [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([sx, sz]) => {
+    add(shellGroup, 'boss', new THREE.CylinderGeometry(BOSS.r, BOSS.r, IH, 32), bossMat.clone(), sx * BOSS.x, FLOOR + IH / 2, sz * BOSS.z);
+    add(shellGroup, 'boss', new THREE.CylinderGeometry(BOSS.hole, BOSS.hole, 0.3, 20), mat(0x8a6a2c, METAL), sx * BOSS.x, LU + 0.05, sz * BOSS.z);
+  });
+
+  /* ---------- XIAO nRF52840 Sense (flipped: component side down) ---------- */
+  reg('xiao', { kind: 'part', n: '1', title: 'XIAO nRF52840 Sense（翻面）', desc: '元件面朝下，USB-C 座直接落在底板上，麦克风正对底板上的开口 C。功放和诱骗板不翻。不焊排针，直接在背面焊线。', rows: [['尺寸', '20.96 × 17.78 mm（DXF）'], ['位置', '端 B，USB-C 伸出板边 1.5 mm 进开口 B'], ['用到的脚', '5V · GND · D8 · D9 · D10'], ['PCB 背面高度', '离底板内表面约 4.4 mm']] });
+  {
+    const g = new THREE.Group(); root.add(g);
+    add(g, 'xiao', B(XI.len, 1.2, XI.wid), mat(0x23304d), XI.cx, XPB + 0.6, XI.cz);
+    for (let i = 0; i < 7; i++) {
+      const x = XI.cx + 7.62 - i * 2.54;
+      add(g, 'xiao', B(1.5, 1.25, 1.3), mat(0xd6aa4c, METAL), x, XPB + 0.6, XI.cz - XI.wid / 2 + 0.6);
+      add(g, 'xiao', B(1.5, 1.25, 1.3), mat(0xd6aa4c, METAL), x, XPB + 0.6, XI.cz + XI.wid / 2 - 0.6);
+    }
+    // under the board: module shield, USB-C receptacle, reset button, mic
+    add(g, 'xiao', B(11, 1.8, 11), mat(0xc9ced5, METAL), (dx2x(9) + dx2x(20)) / 2, XPB - 0.9, dy2z(9.75));
+    add(g, 'xiao', B(28.306 - 20.955, XUSB, 9), mat(0xbfc5cc, METAL), dx2x((20.955 + 28.306) / 2), FLOOR + XUSB / 2, XI.cz);
+    add(g, 'xiao', B(2.6, 1.2, 1.6), mat(0x2a2d33), dx2x(24.89), XPB - 0.6, dy2z(15.89));
+    reg('mic', { kind: 'part', title: '板载麦克风（DXF 实测）', desc: '翻面后朝下，正对底板上的开口 C。位置从 XIAO 的 DXF 换算。', rows: [['封装', '2.65 × 3.5 mm，高约 1 mm'], ['收音孔', '离 USB 端板边 19.4 mm，离 5V 那侧板边 3.4 mm']] });
+    add(g, 'mic', B(2.65, 1, 3.5), mat(0x9aa1aa, METAL), MIC.x, XPB - 0.5, MIC.pkgZ);
+    add(g, 'mic', new THREE.CylinderGeometry(0.25, 0.25, 0.1, 12), mat(0x111111), MIC.x, XPB - 1.04, MIC.z);
+  }
+  /* ---------- foam pad under the mic ---------- */
+  reg('foam', { kind: 'part', n: '7', title: '泡棉双面胶 2 mm', desc: '垫在麦克风和底板之间：填平 USB-C 座造成的高差，固定 XIAO，并在麦克风周围形成一圈密封。中间打孔对准开口 C，孔不能被胶挡住。', rows: [['尺寸', '约 3.3 × 6 mm，厚 2–2.2 mm'], ['中间孔', 'Ø2.5 mm']] });
+  {
+    const g = new THREE.Group(); root.add(g);
+    const s = rect(XI.x0 - 0.3, -(MIC.z + 3.5), dx2x(9) - 0.3, -(MIC.z - 2.5));
+    s.holes.push(circ(MIC.x, -MIC.z, 1.25));
+    const fg = extrude(s, XPB - 1 - FLOOR); fg.rotateX(-Math.PI / 2);
+    add(g, 'foam', fg, mat(0xe9e3d3, { roughness: 1 }), 0, FLOOR, 0);
+  }
+
+  /* ---------- MAX98357A ---------- */
+  const AM = { cx: 3.5, cz: 0, lx: 18.5, lz: 17.5 };
+  reg('amp', { kind: 'part', n: '2', title: 'MAX98357A 功放板', desc: '放在中间：喇叭输出端子朝端 A（扬声器引线那边），排针那一排朝 XIAO。不焊排针，直接焊线。', rows: [['尺寸', '17.5 × 18.5 mm，端子高约 11 mm'], ['供电', 'VIN 5V，最高 5.5V'], ['GAIN / SD', '悬空（默认 9 dB，左右混音）']] });
+  {
+    const g = new THREE.Group(); root.add(g);
+    const top = PB + 1.6;
+    add(g, 'amp', B(AM.lx, 1.6, AM.lz), mat(0x1f58b0), AM.cx, PB + 0.8, AM.cz);
+    add(g, 'amp', B(7.5, 9.5, 10), mat(0x2b8fd8), AM.cx - AM.lx / 2 + 3.75, top + 4.75, AM.cz);
+    [-2.5, 2.5].forEach(z => add(g, 'amp', new THREE.CylinderGeometry(1.4, 1.4, 0.6, 16), mat(0xc9ced5, METAL), AM.cx - AM.lx / 2 + 3.75, top + 9.8, AM.cz + z));
+    add(g, 'amp', B(3, 0.9, 3), mat(0x1b1d22), AM.cx + 1.5, top + 0.45, AM.cz);
+    for (let i = 0; i < 7; i++) add(g, 'amp', new THREE.CylinderGeometry(0.75, 0.75, 0.3, 14), mat(0xd6aa4c, METAL), AM.cx + AM.lx / 2 - 1.25, top + 0.15, -7.62 + i * 2.54);
+  }
+  pads(AM.cx - AM.lx / 2, AM.cx + AM.lx / 2, AM.cz - AM.lz / 2, AM.cz + AM.lz / 2);
+
+  /* ---------- USB-C PD trigger ---------- */
+  const PD = { cx: -26, cz: -4, lx: 28, lz: 12 };
+  reg('pd', { kind: 'part', n: '3', title: 'USB-C PD 诱骗板', desc: 'USB-C 朝端 A，对准开口 A。DIP 开关设成 5V，输出端子朝功放。', rows: [['尺寸', '28 × 12 × 11 mm'], ['输出', '5V，必须先用万用表确认'], ['电流', '3W 喇叭峰值约 0.7 A']] });
+  {
+    const g = new THREE.Group(); root.add(g);
+    const top = PB + 1.6;
+    add(g, 'pd', B(PD.lx, 1.6, PD.lz), mat(0x1f58b0), PD.cx, PB + 0.8, PD.cz);
+    add(g, 'pd', B(7.4, 3.2, 9), mat(0xbfc5cc, METAL), PD.cx - PD.lx / 2 + 3.7 - 1, top + 1.6, PD.cz);
+    add(g, 'pd', B(9, 4.5, 6.5), mat(0xd8322f), PD.cx - 1, top + 2.25, PD.cz);
+    for (let i = 0; i < 3; i++) add(g, 'pd', B(1.6, 0.8, 2.2), mat(0xf4f4f4), PD.cx - 3.6 + i * 2.6, top + 4.7, PD.cz + 0.8);
+    add(g, 'pd', B(7.5, 9.5, 10), mat(0x2b8fd8), PD.cx + PD.lx / 2 - 3.75, top + 4.75, PD.cz);
+    [-2.5, 2.5].forEach(z => add(g, 'pd', new THREE.CylinderGeometry(1.4, 1.4, 0.6, 16), mat(0xc9ced5, METAL), PD.cx + PD.lx / 2 - 3.75, top + 9.8, PD.cz + z));
+  }
+  pads(PD.cx - PD.lx / 2, PD.cx + PD.lx / 2, PD.cz - PD.lz / 2, PD.cz + PD.lz / 2);
+
+  /* ---------- diode ---------- */
+  const DI = { x0: 2.5, x1: 7.5, y: PB + 4, z: -13.5 };
+  reg('diode', { kind: 'part', n: '5', title: '肖特基二极管 1N5819 / SS14', desc: '串在诱骗板 5V 和 XIAO 5V 脚之间。插电脑刷机时，电脑的 VBUS 不会倒灌进诱骗板。色环（阴极）朝 XIAO。', rows: [['压降', '约 0.3 V'], ['规格', '1 A / 40 V 足够'], ['固定', '套热缩管，贴底面']] });
+  {
+    const g = new THREE.Group(); root.add(g);
+    const body = new THREE.CylinderGeometry(1.3, 1.3, DI.x1 - DI.x0, 20); body.rotateZ(Math.PI / 2);
+    add(g, 'diode', body, mat(0x1b1d22), (DI.x0 + DI.x1) / 2, DI.y, DI.z);
+    const band = new THREE.CylinderGeometry(1.35, 1.35, 0.8, 20); band.rotateZ(Math.PI / 2);
+    add(g, 'diode', band, mat(0xd8dde3), DI.x1 - 0.8, DI.y, DI.z);
+  }
+
+  /* ---------- speaker (moves with the lid) ---------- */
+  const spkGroup = new THREE.Group(); root.add(spkGroup);
+  const SPK_HOLES = { x: 31, z: 11 };
+  reg('spk', { kind: 'part', n: '4', title: '扬声器 4Ω 3W', desc: '倒装在盖板内侧，振膜对准出声孔 D；使用时朝后出声。它自带密封后腔，外壳不用做成音箱。引线从端 A 一侧出来接功放。', rows: [['尺寸', '70 × 30 × 16 mm'], ['固定', '4 × 4-40 螺丝 + 螺母，穿过盖板'], ['底面离板子', '约 3 mm 间隙'], ['引线', '剪到 6–8 cm，两根绞在一起']] });
+  {
+    const g = spkGroup;
+    add(g, 'spk', B(66, 14, 28), mat(0x1f2024, { roughness: 0.5 }), 0, LU - 2 - 1 - 7, 0);
+    const flangeShape = rect(-35, -15, 35, 15);
+    [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([sx, sz]) => flangeShape.holes.push(circ(sx * SPK_HOLES.x, sz * SPK_HOLES.z, 1.1)));
+    const fg = extrude(flangeShape, 2); fg.rotateX(-Math.PI / 2);
+    add(g, 'spk', fg, mat(0x26272b, { roughness: 0.5 }), 0, LU - 1 - 2, 0);
+    const disc = (rx, rz, h, color, y) => { const c = new THREE.CylinderGeometry(1, 1, h, 56); c.scale(rx, 1, rz); return add(g, 'spk', c, mat(color, { roughness: 0.85 }), 0, y, 0); };
+    disc(25, 11.5, 0.4, 0x34363b, LU - 1 + 0.2);
+    disc(21, 9.5, 0.5, 0x151619, LU - 1 + 0.3);
+    disc(7, 5.2, 0.8, 0x2a2b30, LU - 1 + 0.5);
+    // foam gasket
+    const gs = rect(-35, -15, 35, 15); gs.holes.push(rr(THREE.Path, 0, 0, 62, 24, 6));
+    const gg = extrude(gs, 1); gg.rotateX(-Math.PI / 2);
+    add(g, 'spk', gg, mat(0x505860, { roughness: 1 }), 0, LU - 1, 0);
+    add(g, 'spk', B(2, 3, 5), mat(0x1f2024), -33.6, 24, 8);
+  }
+
+  /* ---------- lid ---------- */
+  const GRILLE = { a: 23.5, b: 9.8, pitch: 3.4, r: 1.0 };
+  {
+    const s = rect(-EX / 2, -EZ / 2, EX / 2, EZ / 2);
+    for (let z = -GRILLE.b; z <= GRILLE.b + 0.01; z += GRILLE.pitch * 0.866) {
+      const row = Math.round((z + GRILLE.b) / (GRILLE.pitch * 0.866));
+      const off = row % 2 ? GRILLE.pitch / 2 : 0;
+      for (let x = -GRILLE.a - 2; x <= GRILLE.a + 2; x += GRILLE.pitch) {
+        const xx = x + off;
+        if ((xx / GRILLE.a) ** 2 + (z / GRILLE.b) ** 2 <= 1) s.holes.push(circ(xx, z, GRILLE.r));
+      }
+    }
+    [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([sx, sz]) => {
+      s.holes.push(circ(sx * BOSS.x, sz * BOSS.z, 1.4));
+      s.holes.push(circ(sx * SPK_HOLES.x, sz * SPK_HOLES.z, 1.4));
+    });
+    const g = extrude(s, LIDT); g.rotateX(-Math.PI / 2);
+    shellPiece(g, lidGroup, 0, LU, 0);
+  }
+  reg('lid', { kind: 'part', title: '盖板', desc: '平放打印，使用时朝后。扬声器、出声孔和 8 个螺丝孔都在这块上。激光切割的亚克力盖板用同一套孔位。', rows: [['尺寸', '86 × 42 × 2 mm']] });
+
+  /* ---------- port markers (accent frames) ---------- */
+  const portMat = () => mat(ACCENT, { roughness: 0.5, side: THREE.DoubleSide, emissive: 0x000000 });
+  function frameRR(w, h) { const s = rr(THREE.Shape, 0, 0, w + 1.8, h + 1.8, 3.6); s.holes.push(rr(THREE.Path, 0, 0, w, h, 2.8)); return new THREE.ShapeGeometry(s, 12); }
+  reg('pA', { kind: 'port', n: 'A', title: '开口 A · 电源 USB-C', desc: '端 A 墙。接 PD 充电头或 5V 适配器，给功放和 XIAO 供电。', rows: [['开口', '12 × 7 mm，R2.8 圆角'], ['中心高度', '距盒底 7.7 mm'], ['横向', '偏离中线 4 mm（−Z）']] });
+  { const m = add(shellGroup, 'pA', frameRR(PORT_A.w, PORT_A.h), portMat(), -EX / 2 - 0.08, PORT_A.y, PORT_A.z); m.rotation.y = Math.PI / 2; }
+  reg('pB', { kind: 'port', n: 'B', title: '开口 B · 调试 USB-C', desc: '端 B 墙上的 U 形槽，从底板边缘往上开。XIAO 翻面后 USB-C 座贴着底板，槽留得宽松，垫多厚的泡棉插头都能插进去。接电脑刷机、看日志和 PCM 波形。', rows: [['开口', 'U 形槽 12 mm 宽，从外底面往上 9 mm'], ['USB-C 中心', '距外底面约 3.6 mm'], ['横向', '偏离中线 3.5 mm（+Z）']] });
+  {
+    const pm = portMat(), t = PORT_B.top, x = EX / 2 + 0.08;
+    add(shellGroup, 'pB', B(0.12, t, 0.9), pm, x, t / 2, PORT_B.z - PORT_B.w / 2 - 0.45);
+    add(shellGroup, 'pB', B(0.12, t, 0.9), pm, x, t / 2, PORT_B.z + PORT_B.w / 2 + 0.45);
+    add(shellGroup, 'pB', B(0.12, 0.9, PORT_B.w + 1.8), pm, x, t + 0.45, PORT_B.z);
+  }
+  reg('pC', { kind: 'port', n: 'C', title: '开口 C · 麦克风孔', desc: '开在底板上，使用时朝前。正对翻面后的 XIAO 麦克风，中间隔一块打孔的泡棉双面胶。位置按 XIAO 的 DXF 换算。', rows: [['孔径', 'Ø2.2 mm（打印会略缩）'], ['位置', '距端 B 外壁 ' + (EX / 2 - MIC.x).toFixed(1) + ' mm，偏离中线 ' + Math.abs(MIC.z).toFixed(1) + ' mm（−Z）'], ['使用时', '离桌面约 ' + (MIC.z + EZ / 2).toFixed(0) + ' mm']] });
+  { const rg = new THREE.RingGeometry(MIC.r, MIC.r + 1.1, 32); rg.rotateX(Math.PI / 2); add(shellGroup, 'pC', rg, portMat(), MIC.x, -0.08, MIC.z); }
+  reg('pD', { kind: 'port', n: 'D', title: '开口 D · 出声孔', desc: '盖板中间，椭圆区域内的蜂窝孔阵列，正对扬声器振膜。', rows: [['区域', '椭圆 47 × 19.6 mm'], ['孔', 'Ø2 mm，孔距 3.4 mm，错位排列']] });
+  {
+    const s = new THREE.Shape(); s.absellipse(0, 0, GRILLE.a + 2.6, GRILLE.b + 2.6, 0, Math.PI * 2, false);
+    const h = new THREE.Path(); h.absellipse(0, 0, GRILLE.a + 1.8, GRILLE.b + 1.8, 0, Math.PI * 2, true); s.holes.push(h);
+    const g = new THREE.ShapeGeometry(s, 48); g.rotateX(-Math.PI / 2);
+    add(lidGroup, 'pD', g, portMat(), 0, LU + LIDT + 0.08, 0);
+  }
+  reg('pE', { kind: 'port', n: 'E', title: '开口 E · 盖板螺丝孔 ×4', desc: '四个角，对准底壳螺丝柱里的 4-40 铜螺母。', rows: [['孔径', 'Ø2.8 mm（打印）/ 0.101–0.105″（激光）'], ['螺丝', '4-40 × 1/4″']] });
+  reg('pF', { kind: 'port', n: 'F', title: '开口 F · 扬声器固定孔 ×4', desc: '穿过盖板和扬声器四角的安装孔，下面用螺母锁紧。', rows: [['孔径', 'Ø2.8 mm'], ['孔距', '62 × 22 mm（估计，待实测）'], ['螺丝', '4-40 × 3/8″ + 螺母']] });
+  [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([sx, sz]) => {
+    const g1 = new THREE.RingGeometry(1.4, 2.3, 24); g1.rotateX(-Math.PI / 2);
+    add(lidGroup, 'pE', g1, portMat(), sx * BOSS.x, LU + LIDT + 0.08, sz * BOSS.z);
+    const g2 = new THREE.RingGeometry(1.4, 2.3, 24); g2.rotateX(-Math.PI / 2);
+    add(lidGroup, 'pF', g2, portMat(), sx * SPK_HOLES.x, LU + LIDT + 0.08, sz * SPK_HOLES.z);
+  });
+
+  /* ---------- wires ---------- */
+  const wireGroup = new THREE.Group(); root.add(wireGroup);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const y0 = 1.5; // shift relative to sketch heights
+  const XP = { v5: XI.cx + 7.62, gnd: XI.cx + 5.08, d10: XI.cx, d9: XI.cx - 2.54, d8: XI.cx - 5.08, z: XI.cz - XI.wid / 2 + 0.6, y: XPB + 1.4 };
+  const AP = { x: AM.cx + AM.lx / 2 - 1.25, y: PB + 1.8, lrc: -7.62, bclk: -5.08, din: -2.54, gnd: 5.08, vin: 7.62 };
+  const PDT = { x: PD.cx + PD.lx / 2, y: PB + 3, plus: PD.cz + 2.5, minus: PD.cz - 2.5 };
+  const AMT = { x: AM.cx - AM.lx / 2, y: PB + 3 };
+  const W = [
+    { id: 'w-vin', color: 0xe23b3b, css: '#e23b3b', from: '诱骗板 OUT+', to: 'MAX98357A VIN', note: '5V 功放供电', pts: [V(PDT.x, PDT.y, PDT.plus), V(-9, 6 + y0, PDT.plus), V(-8, 5.5 + y0, 10.5), V(6, 5 + y0, 11.5), V(13.8, 4.5 + y0, 9.5), V(12.6, 4.1 + y0, AP.vin), V(AP.x, AP.y, AP.vin)] },
+    { id: 'w-5v', color: 0xe23b3b, css: '#e23b3b', from: '诱骗板 OUT+', to: '二极管 → XIAO 5V', note: '色环朝 XIAO', pts: [V(PDT.x, PDT.y, PDT.plus), V(-10.5, 5.8 + y0, -6), V(-7, 5.5 + y0, DI.z), V(DI.x0, DI.y, DI.z)], pts2: [V(DI.x1, DI.y, DI.z), V(18, 5.5 + y0, -13), V(XP.v5, 5.8 + y0, -9.5), V(XP.v5, 4.5 + y0, -6.2), V(XP.v5, XP.y, XP.z)] },
+    { id: 'w-gnd1', color: 0x2b2f36, css: '#2b2f36', from: '诱骗板 OUT−', to: 'MAX98357A GND', note: '电源负极', pts: [V(PDT.x, PDT.y, PDT.minus), V(-10, 7 + y0, PDT.minus), V(-9.5, 7.5 + y0, 13), V(7, 6.5 + y0, 13.2), V(14.6, 5 + y0, 7.5), V(12.6, 4.1 + y0, AP.gnd), V(AP.x, AP.y, AP.gnd)] },
+    { id: 'w-gnd2', color: 0x2b2f36, css: '#2b2f36', from: 'XIAO GND', to: 'MAX98357A GND', note: '共地', pts: [V(XP.gnd, XP.y, XP.z), V(XP.gnd, 5 + y0, -7.5), V(22, 7.5 + y0, -8.5), V(16, 8 + y0, 0), V(14.2, 5.5 + y0, AP.gnd), V(12.6, 4.1 + y0, AP.gnd), V(AP.x, AP.y, AP.gnd)] },
+    { id: 'w-bclk', color: 0xf0b429, css: '#f0b429', from: 'XIAO D8', to: 'BCLK', note: 'I²S 位时钟', pts: [V(XP.d8, XP.y, XP.z), V(XP.d8, 4.5 + y0, -6.5), V(18, 6 + y0, -6), V(13.6, 4.5 + y0, AP.bclk), V(12.5, 3.9 + y0, AP.bclk), V(AP.x, AP.y, AP.bclk)] },
+    { id: 'w-lrc', color: 0x34b36b, css: '#34b36b', from: 'XIAO D9', to: 'LRC', note: 'I²S 声道时钟', pts: [V(XP.d9, XP.y, XP.z), V(XP.d9, 5.3 + y0, -7.2), V(18, 6.8 + y0, -8.4), V(13.6, 4.9 + y0, AP.lrc), V(12.5, 3.9 + y0, AP.lrc), V(AP.x, AP.y, AP.lrc)] },
+    { id: 'w-din', color: 0x3f7cf6, css: '#3f7cf6', from: 'XIAO D10', to: 'DIN', note: 'I²S 数据', pts: [V(XP.d10, XP.y, XP.z), V(XP.d10, 5.9 + y0, -6.2), V(18, 7.5 + y0, -3.5), V(13.6, 5.1 + y0, AP.din), V(12.5, 3.9 + y0, AP.din), V(AP.x, AP.y, AP.din)] },
+  ];
+  const LEADS = [
+    { id: 'w-spk', color: 0xff5a3c, css: '#ff5a3c', z: 2.5, endZ: 9 },
+    { id: 'w-spk', color: 0x2b2f36, css: '#2b2f36', z: -2.5, endZ: 7 },
+  ];
+  reg('wires', { kind: 'part', title: '内部接线', desc: '用 26–28 AWG 硅胶线，焊好后套热缩管。I²S 三根线尽量短，远离喇叭引线。', rows: [['I²S', 'D8→BCLK · D9→LRC · D10→DIN'], ['供电', '诱骗板 5V → VIN，经二极管 → XIAO 5V']] });
+  function tube(pts, color, id) {
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const m = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(24, pts.length * 14), 0.42, 8, false), mat(color, { roughness: 0.55 }));
+    m.userData.id = 'wires'; m.userData.wire = id;
+    wireGroup.add(m); items.wires.meshes.push(m); pickables.push(m);
+    return m;
+  }
+  W.forEach(w => { tube(w.pts, w.color, w.id); if (w.pts2) tube(w.pts2, w.color, w.id); });
+  let leadMeshes = [];
+  function buildLeads(off) {
+    leadMeshes.forEach(m => {
+      wireGroup.remove(m); m.geometry.dispose();
+      const i = items.wires.meshes.indexOf(m); if (i >= 0) items.wires.meshes.splice(i, 1);
+      const j = pickables.indexOf(m); if (j >= 0) pickables.splice(j, 1);
+    });
+    leadMeshes = LEADS.map(L => {
+      const pts = [V(AMT.x, AMT.y, L.z), V(-9, 5 + y0, L.z * 0.6 + 1), V(-12, 9 + y0, L.endZ + 1), V(-24, 13 + y0 + off * 0.45, L.endZ + 3), V(-31, 15 + y0 + off * 0.85, L.endZ + 1), V(-34.6, 24 + off, L.endZ - 1)];
+      return tube(pts, L.color, L.id);
+    });
+  }
+  buildLeads(0);
+
+  /* ---------- labels ---------- */
+  const tagEls = {};
+  function tag(id, text, kind, pos, parent) {
+    const it = items[id];
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'tag' + (kind === 'port' ? ' port' : '');
+    el.innerHTML = '<i>' + (it.n || '·') + '</i>' + text;
+    el.addEventListener('pointerdown', e => e.stopPropagation());
+    el.addEventListener('click', e => { e.stopPropagation(); select(id); });
+    const o = new THREE.CSS2DObject(el); o.position.copy(pos); (parent || root).add(o);
+    tagEls[id] = el;
+  }
+  tag('xiao', 'XIAO（翻面）', 'part', V(XI.cx + 3, XPB + 6, XI.cz + 2));
+  tag('foam', '泡棉胶', 'part', V(MIC.x - 2, FLOOR + 3, MIC.z - 7));
+  tag('amp', 'MAX98357A', 'part', V(AM.cx + 4, PB + 13, AM.cz - 4));
+  tag('pd', 'PD 诱骗板', 'part', V(PD.cx - 4, PB + 10, PD.cz - 4));
+  tag('spk', '扬声器', 'part', V(-10, 24, 15.5), spkGroup);
+  tag('diode', '二极管', 'part', V(5, DI.y + 4, DI.z - 2));
+  tag('boss', '螺丝柱', 'part', V(BOSS.x, 30, -BOSS.z - 2));
+  tag('pA', '电源 USB-C', 'port', V(-EX / 2 - 4, PORT_A.y + 6, PORT_A.z));
+  tag('pB', '调试 USB-C', 'port', V(EX / 2 + 4, PORT_B.top + 5, PORT_B.z));
+  tag('pC', '麦克风孔', 'port', V(MIC.x, -4, MIC.z - 3));
+  tag('pD', '出声孔', 'port', V(0, LU + LIDT + 3, 0), lidGroup);
+  tag('pE', '盖板螺孔', 'port', V(-BOSS.x - 2, LU + LIDT + 3, BOSS.z + 2), lidGroup);
+  tag('pF', '扬声器螺孔', 'port', V(SPK_HOLES.x, LU + LIDT + 3, -SPK_HOLES.z), lidGroup);
+
+  /* ---------- side panel lists ---------- */
+  const partOrder = [
+    ['xiao', '21 × 17.8 mm · 端 B · 翻面，元件面朝下'],
+    ['amp', '17.5 × 18.5 mm · 中间 · 端子朝端 A'],
+    ['pd', '28 × 12 × 11 mm · 端 A · USB-C 对准开口 A'],
+    ['spk', '70 × 30 × 16 mm · 倒装在盖板内侧'],
+    ['diode', '串在 5V 到 XIAO 之间，防电脑 VBUS 倒灌'],
+    ['boss', '四角，Ø7.5 mm 融进墙角，压 4-40 铜螺母'],
+    ['foam', '麦克风下面，打孔对准开口 C'],
+  ];
+  const portOrder = [
+    ['pA', '端 A 墙 · <code>12 × 7</code> mm · 中心高 <code>7.7</code> mm'],
+    ['pB', '端 B 墙 · U 形槽 <code>12 × 9</code> mm · 从底板边缘开口'],
+    ['pC', '底板（使用时朝前） · <code>Ø2.2</code> mm · 按 DXF 定位'],
+    ['pD', '盖板（使用时朝后） · <code>Ø2</code> 蜂窝孔 · 椭圆 <code>47 × 19.6</code> mm'],
+    ['pE', '盖板四角 · <code>Ø2.8</code> · 4-40 螺丝'],
+    ['pF', '盖板 · <code>Ø2.8</code> · 孔距 <code>62 × 22</code>（估）'],
+  ];
+  const listEls = {};
+  function fill(ul, order, kind) {
+    order.forEach(([id, d]) => {
+      const it = items[id];
+      const li = document.createElement('li');
+      li.className = 'item' + (kind === 'port' ? ' port' : '');
+      li.tabIndex = 0; li.setAttribute('role', 'button');
+      li.innerHTML = '<span class="k">' + it.n + '</span><span class="t">' + it.title.replace(/^开口 [A-F] · /, '') + '</span><span class="d">' + d + '</span>';
+      li.addEventListener('click', () => select(id, true));
+      li.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(id, true); } });
+      ul.appendChild(li); listEls[id] = li;
+    });
+  }
+  fill(document.getElementById('list-parts'), partOrder, 'part');
+  fill(document.getElementById('list-ports'), portOrder, 'port');
+  const tb = document.getElementById('wire-table');
+  [...W, { css: '#ff5a3c', from: 'MAX98357A OUT+ / OUT−', to: '扬声器 红 / 黑', note: 'OUT− 不能接地' }].forEach(w => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td><span class="sw" style="background:' + w.css + '"></span>' + w.from + '</td><td>' + w.to + '</td><td>' + w.note + '</td>';
+    tb.appendChild(tr);
+  });
+
+  /* ---------- selection ---------- */
+  const card = document.getElementById('card');
+  let selected = null;
+  const HL = new THREE.Color(0xff8a3d);
+  function setHL(id, on) {
+    const it = items[id]; if (!it) return;
+    it.meshes.forEach(m => {
+      if (!m.material.emissive) return;
+      if (on) { m.userData.e0 = m.userData.e0 || m.material.emissive.clone(); m.userData.ei0 = m.material.emissiveIntensity; m.material.emissive.copy(it.kind === 'port' ? new THREE.Color(0xffffff) : HL); m.material.emissiveIntensity = it.kind === 'port' ? 0.6 : 0.45; }
+      else if (m.userData.e0) { m.material.emissive.copy(m.userData.e0); m.material.emissiveIntensity = m.userData.ei0; }
+    });
+  }
+  function esc(s) { return String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+  function select(id, fromList) {
+    if (selected) { setHL(selected, false); tagEls[selected] && tagEls[selected].classList.remove('active'); listEls[selected] && listEls[selected].classList.remove('active'); }
+    if (selected === id && !fromList) { selected = null; resetCard(); return; }
+    selected = id;
+    const it = items[id];
+    setHL(id, true);
+    tagEls[id] && tagEls[id].classList.add('active');
+    listEls[id] && listEls[id].classList.add('active');
+    card.innerHTML = '<h3>' + esc(it.title) + '</h3><p>' + esc(it.desc) + '</p>' + (it.rows && it.rows.length ? '<dl>' + it.rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>').join('') + '</dl>' : '');
+    if (fromList && window.innerWidth <= 980) viewer.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    // make lid-mounted ports visible
+    if ((id === 'pD' || id === 'pE' || id === 'pF') && state.lid === 'off') setLid('on');
+  }
+  function resetCard() { card.innerHTML = '<h3>点一个部件或开口</h3><p>数字圆标是盒内部件，橙色方标是外壳上预留的开口。</p>'; }
+
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  let downAt = null;
+  renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hits = ray.intersectObjects(pickables.filter(m => m.visible && isShown(m)), false);
+    if (hits.length) select(hits[0].object.userData.id);
+  });
+  function isShown(o) { while (o) { if (!o.visible) return false; o = o.parent; } return true; }
+
+  /* ---------- view state ---------- */
+  const state = { shell: 'ghost', lid: 'on', wires: true, tags: true, lidT: 0, lidGoal: 0, pose: 'build', poseT: 0, poseGoal: 0 };
+  const TARGET_BUILD = new THREE.Vector3(0, 18, 0), TARGET_USE = new THREE.Vector3(0, EZ / 2, 0);
+  function setPose(p) {
+    state.pose = p; pressed('pose', p);
+    state.poseGoal = p === 'use' ? 1 : 0;
+    if (reduceMotion) state.poseT = state.poseGoal;
+    TARGET.copy(p === 'use' ? TARGET_USE : TARGET_BUILD);
+    goView(p === 'use' ? 'use' : 'iso');
+  }
+  document.querySelectorAll('[data-pose]').forEach(b => b.addEventListener('click', () => setPose(b.dataset.pose)));
+  function pressed(attr, val) { document.querySelectorAll('[data-' + attr + ']').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === val))); }
+  function setShell(mode) {
+    state.shell = mode; pressed('shell', mode);
+    shellMat.opacity = mode === 'solid' ? 1 : 0.16;
+    shellMat.depthWrite = mode === 'solid';
+    shellMat.needsUpdate = true;
+    shellMeshes.forEach(m => m.visible = mode !== 'wire');
+  }
+  function setLid(mode) {
+    state.lid = mode; pressed('lid', mode);
+    lidGroup.visible = mode !== 'off';
+    state.lidGoal = mode === 'open' ? 1 : 0;
+    if (reduceMotion) state.lidT = state.lidGoal;
+  }
+  document.querySelectorAll('[data-shell]').forEach(b => b.addEventListener('click', () => setShell(b.dataset.shell)));
+  document.querySelectorAll('[data-lid]').forEach(b => b.addEventListener('click', () => setLid(b.dataset.lid)));
+  document.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', () => {
+    const k = b.dataset.toggle; state[k] = !state[k]; b.setAttribute('aria-pressed', String(state[k]));
+    if (k === 'wires') wireGroup.visible = state.wires;
+    if (k === 'tags') stage.classList.toggle('hide-tags', !state.tags);
+  }));
+
+  const VIEWS = {
+    iso: [150, 120, 170], top: [0.01, 260, 0.01], a: [-230, 40, 40], b: [230, 40, -40], side: [20, 45, 230],
+    use: [110, 90, 200],
+  };
+  let tween = null, fitScale = 1, touched = false, currentView = 'iso';
+  function viewPos(name) { return new THREE.Vector3(...VIEWS[name]).sub(TARGET).multiplyScalar(fitScale).add(TARGET); }
+  function goView(name) {
+    pressed('view', name); currentView = name;
+    const to = viewPos(name);
+    if (reduceMotion) { camera.position.copy(to); controls.target.copy(TARGET); return; }
+    tween = { from: camera.position.clone(), to, tFrom: controls.target.clone(), t0: performance.now(), dur: 650 };
+  }
+  document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => goView(b.dataset.view)));
+  controls.addEventListener('start', () => { tween = null; touched = true; pressed('view', '__none'); });
+
+  /* ---------- layout / theme ---------- */
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px';
+    labelRenderer.setSize(w, h);
+    camera.aspect = w / h;
+    fitScale = Math.max(1, 1.25 / camera.aspect);
+    camera.updateProjectionMatrix();
+    if (!touched) camera.position.copy(viewPos(currentView));
+  }
+  new ResizeObserver(resize).observe(stage);
+  resize();
+  applyTheme();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+  new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  /* ---------- loop ---------- */
+  let lastOff = 0;
+  function frame(now) {
+    if (tween) {
+      let k = Math.min(1, (now - tween.t0) / tween.dur); k = 1 - Math.pow(1 - k, 3);
+      camera.position.lerpVectors(tween.from, tween.to, k);
+      controls.target.lerpVectors(tween.tFrom, TARGET, k);
+      if (k >= 1) tween = null;
+    }
+    if (state.lidT !== state.lidGoal) {
+      const d = state.lidGoal - state.lidT;
+      state.lidT = Math.abs(d) < 0.01 ? state.lidGoal : state.lidT + d * 0.12;
+    }
+    if (state.poseT !== state.poseGoal) {
+      const d = state.poseGoal - state.poseT;
+      state.poseT = Math.abs(d) < 0.005 ? state.poseGoal : state.poseT + d * 0.1;
+    }
+    // in use: stand on the −Z side wall, floor (mic) facing +Z (front), lid facing back
+    root.rotation.x = -Math.PI / 2 * state.poseT;
+    root.position.set(0, (EZ / 2) * state.poseT, (LU + LIDT) / 2 * state.poseT);
+    const e = state.lidT;
+    lidGroup.position.y = 44 * e;
+    spkGroup.position.y = 24 * e;
+    const off = 24 * e;
+    if (Math.abs(off - lastOff) > 0.05 || (off === 0 && lastOff !== 0)) { buildLeads(off); lastOff = off; if (selected === 'wires') setHL('wires', true); }
+    controls.update();
+    renderer.render(scene, camera);
+    labelRenderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  setShell('ghost');
+  requestAnimationFrame(frame);
+})();
+</script>
