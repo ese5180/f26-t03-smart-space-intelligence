@@ -1,0 +1,22 @@
+menu "S2I audio node"
+
+config S2I_AUDIO_MAX_LEVEL
+	int "Loudest the speaker may play, in percent of full scale"
+	range 1 100
+	default 50
+	help
+	  Volume 100 plays at this level. The MAX98357A adds 9 dB by default,
+	  so half scale is already loud on a 3 W speaker.
+
+config S2I_AUDIO_MIC_GAIN
+	int "PDM microphone gain register (0x00 -20 dB, 0x28 0 dB, 0x50 +20 dB)"
+	range 0 80
+	default 64
+	help
+	  Zephyr leaves the gain at 0 dB (0x28). Each step is 0.5 dB; 64 (0x40)
+	  is +12 dB. At 0 dB, speech 1 to 2 m away peaked at 2125 of 32767 and
+	  25 to 39 dB over the room (11/19), so +12 dB leaves room for a shout.
+
+endmenu
+
+source "Kconfig.zephyr"

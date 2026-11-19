@@ -1,0 +1,79 @@
+/*
+ * Audio node on a XIAO nRF52840 Sense: the board's PDM microphone and a
+ * MAX98357A amplifier on I2S, wired as weiye's xiao_audio_node:
+ *   D8  (P1.13) -> BCLK
+ *   D9  (P1.14) -> LRC
+ *   D10 (P1.15) -> DIN
+ * The amplifier takes its own 5 V; only its GND is shared with the XIAO.
+ */
+
+/ {
+	aliases {
+		dmic0 = &pdm0;
+		i2s-tx = &i2s0;
+	};
+
+	/* The board's microphone power, P1.10. */
+	msm261d3526hicpm-c-en {
+		regulator-boot-on;
+	};
+};
+
+&pdm0 {
+	status = "okay";
+};
+
+/*
+ * Two USB serial ports, both registered by src/usb_device.c. The labels are
+ * the USB interface names the Hub looks for.
+ */
+&board_cdc_acm_uart {
+	label = "S2I Audio Log";
+};
+
+&zephyr_udc0 {
+	audio_cdc_acm_uart: audio_cdc_acm_uart {
+		compatible = "zephyr,cdc-acm-uart";
+		label = "S2I Audio Link";
+		tx-fifo-size = <4096>;
+		rx-fifo-size = <4096>;
+	};
+};
+
+/* D8/D9/D10 are the board's SPI2 pins. */
+&spi2 {
+	status = "disabled";
+};
+
+&pinctrl {
+	i2s0_default: i2s0_default {
+		group1 {
+			psels = <NRF_PSEL(I2S_SCK_M, 1, 13)>,
+				<NRF_PSEL(I2S_LRCK_M, 1, 14)>,
+				<NRF_PSEL(I2S_SDOUT, 1, 15)>;
+		};
+	};
+
+	i2s0_sleep: i2s0_sleep {
+		group1 {
+			psels = <NRF_PSEL(I2S_SCK_M, 1, 13)>,
+				<NRF_PSEL(I2S_LRCK_M, 1, 14)>,
+				<NRF_PSEL(I2S_SDOUT, 1, 15)>;
+			low-power-enable;
+		};
+	};
+};
+
+/*
+ * clock-source PCLK32M, as on the light node: with the default, the I2S driver
+ * asks the clock manager for the crystal before each start, and with Bluetooth
+ * on that request was never answered (light node, 16 Nov). The board already
+ * runs the PDM microphone from PCLK32M. Pitch is then within about 1 %.
+ */
+&i2s0 {
+	status = "okay";
+	clock-source = "PCLK32M";
+	pinctrl-0 = <&i2s0_default>;
+	pinctrl-1 = <&i2s0_sleep>;
+	pinctrl-names = "default", "sleep";
+};
