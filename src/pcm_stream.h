@@ -12,6 +12,9 @@
  *   offset 8+2n u16  crc         CRC-16/CCITT-FALSE over bytes [2, 8+2n)
  *
  * tools/live_waveform.py implements the matching parser.
+ *
+ * The host may also write to this port; each byte goes to the handler set with
+ * pcm_stream_set_rx_handler() (single-byte speaker commands, see speaker.h).
  */
 
 #ifndef AUDIO_NODE_PCM_STREAM_H_
@@ -42,6 +45,14 @@ void pcm_stream_push(const int16_t *samples, size_t count);
 
 /* Frames dropped because the queue was full, since boot. */
 uint32_t pcm_stream_dropped(void);
+
+/*
+ * Called once per byte the host writes to the PCM port, from the CDC-ACM
+ * callback (not the capture thread). The handler must not block.
+ */
+typedef void (*pcm_stream_rx_handler_t)(uint8_t byte);
+
+void pcm_stream_set_rx_handler(pcm_stream_rx_handler_t handler);
 
 /* True while the host holds the PCM port open (DTR asserted). */
 bool pcm_stream_host_connected(void);

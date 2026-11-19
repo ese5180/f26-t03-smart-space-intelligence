@@ -12,6 +12,10 @@ recordings/. It stops on a second click or automatically at the chosen
 maximum length (default 10 s, at most 20 s). Frames lost during a recording
 are filled with silence so the clip keeps its real duration.
 
+Speaker test: the tone (T) and chime (C) buttons send that single byte to the
+board on the same port; the board plays it through the MAX98357A, and the
+board's mic picks the sound up again, so it shows in the waveform.
+
 Frame format (little-endian), matching src/pcm_stream.h:
     A5 5A | seq u16 | n_samples u16 | flags u16 | int16 * n | crc16 u16
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) covers seq..samples.
@@ -30,6 +34,7 @@ import collections
 import datetime
 import struct
 import sys
+import queue
 import threading
 import time
 import wave
@@ -46,6 +51,9 @@ HEADER_SIZE = 2 + HEADER.size
 CRC_SIZE = 2
 MAX_SAMPLES_PER_FRAME = 8000  # sanity bound; firmware sends 1600
 FLAG_GAP = 0x0001
+# Speaker test commands (src/speaker.h): one byte each, host -> board.
+CMD_TONE = b"T"
+CMD_CHIME = b"C"
 ZEPHYR_VID = 0x2FE3
 
 DISPLAY_HISTORY_S = 10  # longest selectable waveform window
@@ -201,6 +209,14 @@ class AudioState:
         self.connected = False
         self.recording: Recording | None = None
         self.finished: list[Recording] = []  # waiting for the GUI to save
+        self.commands: queue.Queue[bytes] = queue.Queue()  # GUI -> board
+
+    def send_command(self, cmd: bytes) -> bool:
+        """Queue a speaker command for the serial thread to write."""
+        if not self.connected:
+            return False
+        self.commands.put(cmd)
+        return True
 
     def start_recording(self, max_seconds: float) -> bool:
         with self.lock:
@@ -371,8 +387,13 @@ class SerialReader(threading.Thread):
             self.state.status = f"已连接 {ser.port}"
             for frame in frames:
                 self.state.add_frame(*frame)
+            # Drop commands queued while disconnected; they would surprise.
+            while not self.state.commands.empty():
+                self.state.commands.get_nowait()
             try:
                 while not self.stop_event.is_set():
+                    while not self.state.commands.empty():
+                        ser.write(self.state.commands.get_nowait())
                     data = ser.read(max(ser.in_waiting, 1024))
                     for frame in parser.feed(data):
                         self.state.add_frame(*frame)
@@ -446,6 +467,19 @@ def build_window(state: AudioState, out_dir: Path = DEFAULT_RECORD_DIR):
             controls.addWidget(self.folder_btn)
             layout.addLayout(controls)
 
+            speaker = QtWidgets.QHBoxLayout()
+            speaker.addWidget(QtWidgets.QLabel("扬声器测试"))
+            for label, cmd in (("♪ 1 kHz 1 秒 (T)", CMD_TONE), ("♪ 提示音 (C)", CMD_CHIME)):
+                btn = QtWidgets.QPushButton(label)
+                btn.clicked.connect(lambda _=False, c=cmd: self.play(c))
+                speaker.addWidget(btn)
+                QtGui.QShortcut(QtGui.QKeySequence(cmd.decode()), self,
+                                activated=lambda c=cmd: self.play(c))
+            self.spk_status = QtWidgets.QLabel("板子会用 D8/D9/D10 的 I²S 驱动 MAX98357A，"
+                                               "麦克风会同时录到扬声器的声音")
+            speaker.addWidget(self.spk_status, stretch=1)
+            layout.addLayout(speaker)
+
             self.rec_status = QtWidgets.QLabel(
                 f"录音保存到 {out_dir}（16 kHz / 16 bit / 单声道 WAV）")
             self.rec_status.setTextInteractionFlags(
@@ -499,6 +533,14 @@ def build_window(state: AudioState, out_dir: Path = DEFAULT_RECORD_DIR):
             elif not state.start_recording(self.rec_len.value()):
                 self.rec_status.setText("⚠ 还没连上开发板的 PCM 口，暂时不能录音")
             self.update_record_button()
+
+        def play(self, cmd: bytes) -> None:
+            if state.send_command(cmd):
+                stamp = datetime.datetime.now().strftime("%H:%M:%S")
+                self.spk_status.setText(f"{stamp} 已发送 '{cmd.decode()}'，"
+                                        "看下方波形和板子日志口的 Played 行")
+            else:
+                self.spk_status.setText("⚠ 还没连上开发板的 PCM 口，暂时不能发送")
 
         def update_record_button(self) -> None:
             rec = state.recording

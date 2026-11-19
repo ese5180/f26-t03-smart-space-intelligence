@@ -5,7 +5,9 @@
  * Adapted from Zephyr samples/drivers/audio/dmic/src/main.c.
  * Project changes: single-channel Sense capture, bounded buffers, signal
  * statistics, and a live PCM stream on a second USB serial port for the
- * computer-side waveform viewer. BLE transport and I2S playback are pending.
+ * computer-side waveform viewer. A speaker test (src/speaker.c) plays a
+ * built-in sound over I2S when the host sends a command byte on the PCM port;
+ * capture keeps running meanwhile. BLE transport is pending.
  */
 
 #include <errno.h>
@@ -18,6 +20,7 @@
 #include <zephyr/logging/log.h>
 
 #include "pcm_stream.h"
+#include "speaker.h"
 
 LOG_MODULE_REGISTER(audio_node);
 
@@ -159,7 +162,7 @@ int main(void)
 	 * Capture starts at boot; it no longer waits for a log monitor. Open the
 	 * log port any time to see statistics, and the PCM port for the waveform.
 	 */
-	LOG_INF("XIAO nRF52840 Sense audio node: microphone + live PCM stream");
+	LOG_INF("XIAO nRF52840 Sense audio node: microphone + live PCM stream + speaker test");
 	if (!device_is_ready(mic)) {
 		LOG_ERR("Microphone device is not ready");
 		return -ENODEV;
@@ -169,6 +172,11 @@ int main(void)
 
 	if (ret < 0) {
 		return ret;
+	}
+
+	/* The speaker is optional for capture: keep recording if it fails. */
+	if (speaker_init() == 0) {
+		pcm_stream_set_rx_handler(speaker_command);
 	}
 
 	ret = capture_run(mic);

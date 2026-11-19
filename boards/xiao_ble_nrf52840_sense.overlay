@@ -5,6 +5,7 @@
 / {
 	aliases {
 		dmic0 = &dmic_dev;
+		i2s-tx = &i2s0;
 	};
 
 	/* Board microphone power: P1.10. */
@@ -37,7 +38,37 @@ dmic_dev: &pdm0 {
 	};
 };
 
-/* Reserve D8/D9/D10 for future I2S; playback is not enabled yet. */
+/*
+ * Speaker: I2S0 drives a MAX98357A amplifier on D8/D9/D10 (src/speaker.c).
+ * These pins are the board's default SPI2 pins, so SPI2 must stay disabled.
+ * No MCK pin: the MAX98357A derives its clocks from BCLK.
+ */
 &spi2 {
 	status = "disabled";
+};
+
+&pinctrl {
+	i2s0_default: i2s0_default {
+		group1 {
+			psels = <NRF_PSEL(I2S_SCK_M, 1, 13)>,   /* D8  -> MAX98357A BCLK */
+				<NRF_PSEL(I2S_LRCK_M, 1, 14)>,  /* D9  -> MAX98357A LRC  */
+				<NRF_PSEL(I2S_SDOUT, 1, 15)>;   /* D10 -> MAX98357A DIN  */
+		};
+	};
+
+	i2s0_sleep: i2s0_sleep {
+		group1 {
+			psels = <NRF_PSEL(I2S_SCK_M, 1, 13)>,
+				<NRF_PSEL(I2S_LRCK_M, 1, 14)>,
+				<NRF_PSEL(I2S_SDOUT, 1, 15)>;
+			low-power-enable;
+		};
+	};
+};
+
+&i2s0 {
+	status = "okay";
+	pinctrl-0 = <&i2s0_default>;
+	pinctrl-1 = <&i2s0_sleep>;
+	pinctrl-names = "default", "sleep";
 };

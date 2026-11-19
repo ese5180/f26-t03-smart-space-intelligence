@@ -64,3 +64,22 @@
 - 旧固件（a26e56f）上运行 `tools/enter_bootloader.py --timeout 5`：发出触发后 5 秒未出现盘，退出码 1 并提示双击 RESET（预期行为）。
 - 用户双击 RESET 烧入新固件后，`enter_bootloader.py && west flash -r uf2` 连续两次成功：全程未按 RESET，分别用时 8 秒和 3 秒，`west flash` 退出码 0。
 - 自动烧录后两个 USB 串口恢复；PCM 读取 12 秒：119 帧、丢帧 0、实测 15995 Hz，麦克风功能不受影响。
+
+## 2026-11-19：I²S 扬声器测试
+
+- overlay：I2S0 pinctrl 为 SCK P1.13（D8）、LRCK P1.14（D9）、SDOUT P1.15（D10），别名 `i2s-tx`；SPI2 保持关闭。`prj.conf` 加 `CONFIG_I2S=y`。
+- `src/speaker.c`：16 kHz / 16 bit / 立体声（同一采样复制到两个声道），4 × 20 ms 块；先送 2 块再 START，播完多送 1 块静音后 DRAIN，等全部块还回内存池即视为停止；出错时 DROP + PREPARE 复位。
+- `src/pcm_stream.c`：PCM 口收到的字节交给回调；`T` 播放 1 kHz 1 秒，`C` 播放四音提示音，播放中再收到命令则忽略。
+- 干净构建通过，无警告；Flash 77548 B，RAM 71968 B。
+
+### 上板结果（未接功放）
+
+- `enter_bootloader.py && west flash -r uf2` 免按 RESET 烧录成功；启动日志出现 `Speaker ready: I2S 16000 Hz on D8/D9/D10`，没有 I²S 配置错误。
+- `play_tone.py tone` / `chime`：日志分别为 `Played 1 kHz tone, 1 s: 51 blocks of 20 ms in 1034 ms` 和 `Played chime ...: 51 blocks of 20 ms in 1030 ms`。51 块的名义时长是 1020 ms，实测比名义多出的十几毫秒是启动高频时钟和停止的开销，说明实际帧时钟接近 16 kHz，且没有出现 `Next buffers not supplied on time`。
+- 查看器离屏连接真实板子并点击“1 kHz 1 秒”按钮：板子日志出现第 3 次播放，`Played ... 1034 ms`。
+- 播放期间麦克风每秒统计照常输出，`pcm_dropped=0`，采集未受影响。
+
+### 尚未验证
+
+- 接上 MAX98357A 和扬声器后的实际声音、音量和爆音情况。
+- 用麦克风回录 WAV 做 FFT，核对 1 kHz 频率和 16 kHz 帧时钟偏差。

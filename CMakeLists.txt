@@ -7,5 +7,6 @@ project(xiao_audio_node)
 target_sources(app PRIVATE
   src/main.c
   src/pcm_stream.c
+  src/speaker.c
   src/usb_device.c
 )

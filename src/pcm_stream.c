@@ -8,6 +8,8 @@
  * the block returns to the DMIC memory slab.
  * Consumer: the CDC-ACM UART IRQ callback (runs in the CDC work queue) moves
  * bytes from the ring buffer into the USB TX FIFO.
+ * Host -> device: bytes the host writes to this port go to the RX handler
+ * (speaker test commands).
  */
 
 #include <errno.h>
@@ -34,6 +36,7 @@ static struct k_spinlock pcm_lock;
 static uint16_t pcm_seq;
 static bool pcm_gap;
 static atomic_t pcm_dropped;
+static pcm_stream_rx_handler_t pcm_rx_handler;
 
 static void pcm_uart_isr(const struct device *dev, void *user_data)
 {
@@ -46,10 +49,16 @@ static void pcm_uart_isr(const struct device *dev, void *user_data)
 		}
 
 		if (uart_irq_rx_ready(dev) > 0) {
-			/* The host has nothing to say yet; discard any input. */
+			/* Host commands are single bytes; see pcm_stream_set_rx_handler(). */
 			uint8_t scratch[16];
+			int got;
 
-			while (uart_fifo_read(dev, scratch, sizeof(scratch)) > 0) {
+			while ((got = uart_fifo_read(dev, scratch, sizeof(scratch))) > 0) {
+				pcm_stream_rx_handler_t handler = pcm_rx_handler;
+
+				for (int i = 0; handler != NULL && i < got; ++i) {
+					handler(scratch[i]);
+				}
 			}
 		}
 
@@ -98,6 +107,11 @@ int pcm_stream_init(void)
 	}
 	uart_irq_rx_enable(pcm_uart);
 	return 0;
+}
+
+void pcm_stream_set_rx_handler(pcm_stream_rx_handler_t handler)
+{
+	pcm_rx_handler = handler;
 }
 
 bool pcm_stream_host_connected(void)
