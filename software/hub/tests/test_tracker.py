@@ -200,8 +200,10 @@ class Floor(unittest.TestCase):
         frames += [body(-.85, 2.4, rng=rng) + body(1.0 + .8 * k * FRAME_MS / 1000, 2.6, speed=.8, rng=rng) for k in range(30)]
         out, _ = run(self.tracker, frames, self.t, self.floor)   # (to 2.9 m across, 3.9 m off: the radar sees 4 m)
         self.assertEqual(len(out), 2)
-        self.assertNotIn(self.id, [t.id for t in self.tracker.tracks])
-        self.assertGreater(max(o["x_mm"] for o in out), 2000)
+        self.assertTrue(all(t.down_ms is None for t in self.tracker.tracks))
+        # the one walking off is them, under their number: the Hub sees them up and walking, not gone (11/11 16:23)
+        walker = next(o for o in out if o["id"] == self.id)
+        self.assertGreater(walker["x_mm"], 2000)
 
     def test_a_track_drawn_onto_someone_down_does_not_take_them_off_the_floor(self):
         """11/4 20:25: someone waving on the floor drew a track begun 1.2 m away onto them; it walked to them, not off"""
@@ -355,18 +357,9 @@ class FallSpeed(unittest.TestCase):
             out, _ = tracker.frame(t, body(0.0, 2.0, n=4, height=.25, rng=rng))
             t += FRAME_MS
         self.assertGreaterEqual(max(speeds), 1.4)
-        self.assertLessEqual(max(speeds), 2.5)   # the radar's 1.8 m/s across the floor, not a thousand times it
+        self.assertLessEqual(max(speeds), 2.0)   # the radar's 1.8 m/s, not a thousand times it
         self.assertLess(math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000, .2)
 
-
-    def test_a_speed_read_down_to_the_floor_is_given_across_it(self):
-        """the radar reads speed along its line of sight; 11/18 17:25, 1.35 m/s read 2.9 m off and 1.2 m down"""
-        tracker = Tracker(RADAR_H)
-        out, t = run(tracker, still(0.0, 2.9, STILL_BIRTH_MS / 1000 + 1, height=.3))
-        out, _ = tracker.frame(t, [[0, 2900, round((.3 - RADAR_H) * 1000), 1350, 88]] * 5)
-        across = 1.35 * math.hypot(2.9, .3 - RADAR_H) / 2.9
-        self.assertAlmostEqual(math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000, across, delta=.02)
-        self.assertGreaterEqual(across, 1.4)
 
     @staticmethod
     def down(tracker, rng):
@@ -376,14 +369,6 @@ class FallSpeed(unittest.TestCase):
         _, t = run(tracker, [body(0.0, 2.6, n=6, height=1.2 - .95 * k / 30, rng=rng) for k in range(31)], t)
         _, t = run(tracker, [body(0.0, 2.6, n=6, height=.25, rng=rng) for _ in range(20)], t, {number})
         return number, t
-
-    def test_someone_down_who_moves_one_way_on_the_floor_is_given_that_speed(self):
-        """11/18 17:25: lying down took 4 s, then the body moved 1.35 m/s one way and stopped; the chip's track gave 1.69"""
-        tracker = Tracker(RADAR_H)
-        rng = random.Random(53)
-        number, t = self.down(tracker, rng)
-        out, _ = tracker.frame(t, body(0.0, 2.6, n=5, height=.25, speed=1.35, rng=rng), {number})
-        self.assertGreaterEqual(math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000, 1.4)
 
     def test_someone_down_waving_from_the_floor_is_not_made_fast(self):
         """11/4 19:55: a wave from the floor went +1.75 then -1.75 m/s half a second apart, and has to read as a wave"""
