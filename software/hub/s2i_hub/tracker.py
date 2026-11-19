@@ -40,6 +40,9 @@ results say so and the user agrees.
 import math
 
 GATE_M = .6               # a point this far from where a track is expected can still be its person's
+YOUNG_FRAMES = 10         # a track with points in fewer frames than this goes as a walker's does when they stop: kept
+                          # longer, as someone keeping still, such tracks were left in empty rooms (14 recordings: shown
+                          # with nobody in the picture 3.55% of the frames, 3.42% this way; nothing else changed)
 BIRTH_MS = 1200           # unclaimed points are gathered this long to find someone new
 BIRTH_EPS_M = .4          # points this close together are one body
 BIRTH_POINTS = 8          # a new person: this many points over BIRTH_MS...
@@ -165,6 +168,7 @@ class Track:
         self.down_ms = None        # since when the Hub has read it on the floor, or None
         self.upright = False       # seen upright with points (UPRIGHT_M): only someone who was up can go down
         self.mine = []             # the points it took this frame, as the protocol lists them
+        self.frames_seen = 0       # frames it has had points in
 
     @property
     def x(self):
@@ -393,6 +397,7 @@ class Tracker:
                 track.ax.update(mx, r)
                 track.ay.update(my, r)
             track.z = .8 * track.z + .2 * sum(p[2] for p in mine) / n
+            track.frames_seen += 1
             track.heights = [h for h in track.heights if t_ms - h[0] <= DESCENT_WINDOW_MS] + [(t_ms, track.z)]
             track.seen_ms = t_ms
             if any(abs(p[3]) > FAST_M_S for p in mine):
@@ -559,6 +564,8 @@ class Tracker:
             return quiet > TENTATIVE_LOST_MS
         if track.down_ms is not None:
             return quiet > DOWN_KEEP_MS
+        if track.frames_seen < YOUNG_FRAMES:   # begun on a few frames of points, and quiet since
+            return quiet > WALK_LOST_MS
         if not track.moving and not _keeps_still(track.x, track.y):
             return quiet > WALK_LOST_MS
         if track.moving:

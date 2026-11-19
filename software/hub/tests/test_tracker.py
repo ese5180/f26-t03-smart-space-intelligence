@@ -323,6 +323,14 @@ class FarOff(unittest.TestCase):
         self.assertNotIn(number, [o["id"] for o in out if math.hypot(o["x_mm"] - 150, o["y_mm"] - 2490) < 500])
         self.assertTrue(all(math.hypot(tr.x - .15, tr.y - 2.49) > 1.0 for tr in tracker.tracks if tr.id == number))
 
+    def test_a_track_begun_on_a_few_frames_of_points_goes_soon_after_they_stop(self):
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(46)
+        out, t = run(tracker, [body(.5, 2.0 + .05 * k, speed=.8, rng=rng) for k in range(8)])   # a brief walk, then nothing
+        before = [tr.id for tr in tracker.tracks if tr.confirmed]
+        out, _ = run(tracker, [[] for _ in range(int((WALK_LOST_MS + 500) / FRAME_MS))], t)
+        self.assertTrue(all(tr.id not in before for tr in tracker.tracks))
+
     def test_nobody_is_kept_still_beside_the_radar(self):
         """11/10: walking out past the radar's side, the points stopped 0.15 m in front of it and the track was shown 30 s;
         the chip keeps nobody still there (staticBoundaryBox from 0.5 m)"""
