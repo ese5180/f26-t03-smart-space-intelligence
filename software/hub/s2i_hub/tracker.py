@@ -24,11 +24,13 @@ still person can give no points for a while).
 Someone who goes down to the floor is kept there. In class on 11/11 and 11/18, once someone lay still with others
 standing 0.85 m away, the radar gave them almost no points (0.3 to 0.4 low points a frame, against 1.9 to 3.6 lying
 alone), while the chip's track was hidden as empty (people.py) or slid onto a neighbour within 5 to 10 s. So a track
-seen going down (over UP_M, then under DOWN_M within DESCENT_MS and DESCENT_M of there, with points) stays where it went
-down, held still, with or without points, until its points show it up again or DOWN_KEEP_MS pass; further than
-DOWN_OWN_M from it only low points can be its, so a neighbour's body cannot take it away; and it is never one body with
-an upright track. Only a descent counts: in v5 a track that sank onto clutter behind the radar was kept on the floor
-for half an hour. Each track's summary (the node's motions) is of
+the Hub's posture rules read on the floor (the caller says which: frame's floor) stays where it went down, held still,
+with or without points, until those rules read it up again or DOWN_KEEP_MS pass; further than DOWN_OWN_M from it only
+low points can be its, so a neighbour's body cannot take it away; it is never one body with an upright track; and once
+a track begun beside it since walks off, they got up a step away and it goes. Whether someone is on the floor is the
+posture rules' to say, from the highest points and the body's still points: judged here from the track's height
+alone (v5 to v8), people sitting low were taken for down, held, and a second track grew beside them. Each track's
+summary (the node's motions) is of
 the points it took, not of everything within NEAR_M: the posture rules read a neighbour's head 0.85 m away as the
 highest point of someone lying, and so never called them on the floor.
 
@@ -77,12 +79,7 @@ LEVEL_M, LEVEL_FROM_M = .03, 2.0   # (and one at the radar's own height this far
                           # the door that held a track after the person left gave 1 point a frame, half of them there,
                           # 15.8 dB at the median, where a person 2.5 m off gave 5.5 to 9 at 20 to 25 dB)
 STILL_FAINT_MS = 30_000   # ...and one with fewer than that goes after this long
-DOWN_M, UP_M = .6, .75    # with points, a track's height under this is someone down on the floor, over this up again,
-RULES_LOW_M = .17         # its height taken as the Hub's posture rules take it, the radar this much lower (state.py), so
-                          # down here and on the floor there begin together: from the real height, v6 was down seconds
-                          # after the floor was read, and the track wandered meanwhile
-DESCENT_MS, DESCENT_M = 8000, 1.6     # going down where they stood: upright this recently, and all of that time within
-                          # a lying body's length (people.LYING_MM, postures.DESCENT_M): walking out is not going down
+RULES_LOW_M = .17         # heights as the Hub's posture rules take them, the radar this much lower (state.py)
 DOWN_KEEP_MS = 600_000    # someone down is kept this long without points (the Hub asks at 20 to 40 s, alerts at 60 to
                           # 120, and keeps watching where a lost one was)
                           # Held still where they went down: a lying body's points spread along it, the Hub's care timer
@@ -93,7 +90,6 @@ DOWN_OWN_M = .6           # points this close to someone down can be theirs howe
                           # further off (0.85 m in class), and at 0.9 m (v6) took the track of someone lying down...
 DOWN_POINT_M = .5         # ...further off, only points under this height (a lying body's; standing legs reach 0.9 m)...
 DOWN_REACH_M = .9         # ...up to this far
-UP_HOLD_MS = 2000         # up again once over UP_M this long: someone walking past them lifts it for a moment
 RANGE_MIN_M = .15         # nearer the radar is its own clutter
 CEILING_M = .95           # higher than this above the radar is a reflection (postures.CEILING_M)
 FLOOR_BELOW_M = .3        # lower than this under the floor is a reflection too
@@ -140,9 +136,7 @@ class Track:
         self.counts = []           # (t_ms, points it took) over BIRTH_MS
         self.rate = 3.0            # its points a frame, weighted (KEEP_RATE), smoothed over KEEP_S
         self.faint_ms = None       # since when that has been under KEEP_RATE
-        self.down_ms = None        # since when it has been down on the floor (DOWN_M), or None
-        self.up_ms = None          # since when, down, its height has been over UP_M
-        self.path = []             # (t_ms, x, y, upright: height over UP_M) in frames with points, over DESCENT_MS
+        self.down_ms = None        # since when the Hub has read it on the floor, or None
         self.mine = []             # the points it took this frame, as the protocol lists them
 
     @property
@@ -217,10 +211,15 @@ class Tracker:
         self.next_id = (self.next_id + 1) % (MAX_ID + 1)
         return number
 
-    def frame(self, t_ms, points):
-        """points: the frame's cloud as the protocol lists it ([x, y, z mm, speed mm/s, snr], radar coordinates).
-        Returns the people shown, as the radar's tracks are given (id, x_mm, y_mm, z_mm, vx_mm_s, vy_mm_s, vz_mm_s),
-        and the node's summary of each (motions), nearest first."""
+    def frame(self, t_ms, points, floor=()):
+        """points: the frame's cloud as the protocol lists it ([x, y, z mm, speed mm/s, snr], radar coordinates); floor:
+        the tracks the Hub's posture rules read on the floor now. Returns the people shown, as the radar's tracks are
+        given (id, x_mm, y_mm, z_mm, vx_mm_s, vy_mm_s, vz_mm_s), and the node's summary of each (motions), nearest first."""
+        for track in self.tracks:
+            if track.id in floor:
+                track.down_ms = track.down_ms or t_ms
+            else:
+                track.down_ms = None
         self.t_ms = t_ms
         self.first_ms = t_ms if self.first_ms is None else self.first_ms
         pts = [(p[0] / 1000, p[1] / 1000, p[2] / 1000, p[3] / 1000, _weight(p), p) for p in points if _usable(p, self.radar_h)]
@@ -291,19 +290,8 @@ class Tracker:
             track.z = .8 * track.z + .2 * sum(p[2] for p in mine) / n
             track.seen_ms = t_ms
             track.moving = track.speed() >= MOVING_M_S or any(abs(p[3]) > FAST_M_S for p in mine)
-            height = track.z + self.radar_h - RULES_LOW_M
-            track.path = [u for u in track.path if t_ms - u[0] <= DESCENT_MS] + [(t_ms, track.x, track.y, height > UP_M)]
             if track.down_ms is not None:
                 track.ax.v = track.ay.v = 0.0
-            if (track.down_ms is None and height < DOWN_M and any(up for *_, up in track.path)
-                    and all(math.hypot(track.x - x, track.y - y) <= DESCENT_M for _, x, y, _ in track.path)):
-                track.down_ms = t_ms
-            elif track.down_ms is not None and height > UP_M:
-                track.up_ms = track.up_ms or t_ms
-                if t_ms - track.up_ms >= UP_HOLD_MS:
-                    track.down_ms = track.up_ms = None
-            else:
-                track.up_ms = None
         elif track.down_ms is not None:
             track.ax.v = track.ay.v = 0.0
         else:

@@ -19,12 +19,13 @@ def body(x, y, n=7, height=1.2, speed=0.0, spread=.08, snr_db=22, rng=None):
              round((height - RADAR_H + rng.gauss(0, .15)) * 1000), round(speed * 1000), snr_db * 4] for _ in range(n)]
 
 
-def run(tracker, frames, t0=0):
-    """frames: a list of each frame's points. Returns the targets of the last frame and the time after it."""
+def run(tracker, frames, t0=0, floor=()):
+    """frames: a list of each frame's points; floor: the tracks the Hub reads on the floor meanwhile. Returns the targets
+    of the last frame and the time after it."""
     out = []
     t = t0
     for points in frames:
-        out, _ = tracker.frame(t, points)
+        out, _ = tracker.frame(t, points, floor)
         t += FRAME_MS
     return out, t
 
@@ -146,72 +147,74 @@ class Merges(unittest.TestCase):
 
 
 class Floor(unittest.TestCase):
-    """11/11 and 11/18 classrooms: lying still beside people standing, someone gives the radar almost no points"""
+    """11/11 and 11/18 classrooms: lying still beside people standing, someone gives the radar almost no points. The
+    Hub's posture rules say who is on the floor (frame's floor)."""
 
     def setUp(self):
         self.tracker = Tracker(RADAR_H)
         self.rng = random.Random(12)
         rng = self.rng
         walk_in = [body(-2.5 + 1.65 * k / 40, 2.4, speed=.8, rng=rng) + body(2.0 - 2.0 * k / 40, 2.6, speed=.8, rng=rng) for k in range(41)]
-        down = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=1.2 - .95 * k / 40, rng=rng) for k in range(41)]
-        _, self.t = run(self.tracker, walk_in + [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, rng=rng) for _ in range(40)] + down)
+        out, t = run(self.tracker, walk_in + [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, rng=rng) for _ in range(40)])
+        self.id = self.lying(out)[0]["id"]
+        self.floor = {self.id}
+        _, t = run(self.tracker, [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=1.2 - .95 * k / 30, rng=rng) for k in range(31)], t)
+        _, self.t = run(self.tracker, [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=.25, rng=rng) for _ in range(10)], t, self.floor)
 
-    def lying(self, out):
+    @staticmethod
+    def lying(out):
         return [o for o in out if abs(o["x_mm"]) < 400]
 
-    def test_someone_down_is_kept_where_they_went_down_with_no_points_beside_someone_standing(self):
+    def test_someone_on_the_floor_is_kept_where_they_went_down_with_no_points_beside_someone_standing(self):
         rng = self.rng
         frames = [body(-.85, 2.4, rng=rng) + body(2.5 - 1.65 * k / 40, 2.6, speed=.8, rng=rng) for k in range(41)]
         frames += [body(-.85, 2.4, rng=rng) + body(.85, 2.6, rng=rng) for _ in range(int(120_000 / FRAME_MS))]
-        out, _ = run(self.tracker, frames, self.t)
+        out, _ = run(self.tracker, frames, self.t, self.floor)
         self.assertEqual(len(out), 3)
         lying = self.lying(out)
-        self.assertEqual(len(lying), 1)
+        self.assertEqual([o["id"] for o in lying], [self.id])
         self.assertAlmostEqual(lying[0]["y_mm"] / 1000, 2.6, delta=.3)
-        self.assertLess(lying[0]["z_mm"] / 1000 + RADAR_H, .6)
 
     def test_the_summary_of_someone_lying_is_of_their_own_points_not_their_neighbours(self):
-        frames = [body(-.85, 2.4, rng=self.rng) + body(0.0, 2.6, n=4, height=.25, rng=self.rng) for _ in range(20)]
         out, motions = None, None
         t = self.t
-        for points in frames:
-            out, motions = self.tracker.frame(t, points)
+        for _ in range(20):
+            out, motions = self.tracker.frame(t, body(-.85, 2.4, rng=self.rng) + body(0.0, 2.6, n=4, height=.25, rng=self.rng), self.floor)
             t += FRAME_MS
-        k = next(i for i, o in enumerate(out) if abs(o["x_mm"]) < 400)
+        k = next(i for i, o in enumerate(out) if o["id"] == self.id)
         self.assertGreater(motions[k]["near"], 0)
         self.assertLess(motions[k]["top_m"] + RADAR_H, .8)
 
-    def test_someone_down_is_held_still_though_their_points_spread_along_the_body(self):
+    def test_someone_on_the_floor_is_held_still_though_their_points_spread_along_the_body(self):
         rng = self.rng
-        lying = self.lying(run(self.tracker, [[]], self.t)[0])[0]
+        lying = self.lying(run(self.tracker, [[]], self.t, self.floor)[0])[0]
         frames = [body(-.85, 2.4, rng=rng) + body(rng.uniform(-.7, .7), 2.6 + rng.uniform(-.3, .3), n=3, height=.25, spread=.3, rng=rng)
                   for _ in range(int(60_000 / FRAME_MS))]
-        out, _ = run(self.tracker, frames, self.t + FRAME_MS)
-        now = self.lying(out)[0]
+        out, _ = run(self.tracker, frames, self.t + FRAME_MS, self.floor)
+        now = next(o for o in out if o["id"] == self.id)
         self.assertLess(math.hypot(now["x_mm"] - lying["x_mm"], now["y_mm"] - lying["y_mm"]) / 1000, .45)
 
     def test_someone_getting_up_a_step_away_and_walking_off_leaves_nobody_down(self):
         rng = self.rng
         frames = [body(-.85, 2.4, rng=rng) for _ in range(10)]
         frames += [body(-.85, 2.4, rng=rng) + body(1.0 + .8 * k * FRAME_MS / 1000, 2.6, speed=.8, rng=rng) for k in range(60)]
-        out, _ = run(self.tracker, frames, self.t)
+        out, _ = run(self.tracker, frames, self.t, self.floor)
         self.assertEqual(len(out), 2)
-        self.assertTrue(all(t.down_ms is None for t in self.tracker.tracks))
+        self.assertNotIn(self.id, [t.id for t in self.tracker.tracks])
         self.assertGreater(max(o["x_mm"] for o in out), 2000)
 
-    def test_someone_getting_up_is_up_again(self):
+    def test_read_up_again_they_are_followed_again(self):
         rng = self.rng
-        frames = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=.25 + .95 * k / 40, rng=rng) for k in range(41)]
-        frames += [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, rng=rng) for _ in range(40)]
-        out, _ = run(self.tracker, frames, self.t)
-        lying = self.lying(out)
-        self.assertEqual(len(lying), 1)
-        self.assertGreater(lying[0]["z_mm"] / 1000 + RADAR_H, .75)
+        _, t = run(self.tracker, [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=.25 + .95 * k / 40, rng=rng) for k in range(41)],
+                   self.t, self.floor)
+        out, _ = run(self.tracker, [body(-.85, 2.4, rng=rng) + body(.3 + .8 * k * FRAME_MS / 1000, 2.6, speed=.8, rng=rng) for k in range(20)], t)
         self.assertTrue(all(t.down_ms is None for t in self.tracker.tracks))
+        me = next(o for o in out if o["id"] == self.id)
+        self.assertGreater(me["x_mm"], 600)
 
 
 class NotDown(unittest.TestCase):
-    def test_a_track_low_from_the_start_was_never_seen_going_down(self):
+    def test_a_low_track_the_hub_does_not_read_on_the_floor_is_not_held(self):
         tracker = Tracker(RADAR_H)
         run(tracker, still(0.0, 2.0, STILL_BIRTH_MS / 1000 + 2, height=.25))
         self.assertTrue(tracker.tracks)
