@@ -181,6 +181,15 @@ class Floor(unittest.TestCase):
         self.assertGreater(motions[k]["near"], 0)
         self.assertLess(motions[k]["top_m"] + RADAR_H, .8)
 
+    def test_someone_down_is_held_still_though_their_points_spread_along_the_body(self):
+        rng = self.rng
+        lying = self.lying(run(self.tracker, [[]], self.t)[0])[0]
+        frames = [body(-.85, 2.4, rng=rng) + body(rng.uniform(-.7, .7), 2.6 + rng.uniform(-.3, .3), n=3, height=.25, spread=.3, rng=rng)
+                  for _ in range(int(60_000 / FRAME_MS))]
+        out, _ = run(self.tracker, frames, self.t + FRAME_MS)
+        now = self.lying(out)[0]
+        self.assertLess(math.hypot(now["x_mm"] - lying["x_mm"], now["y_mm"] - lying["y_mm"]) / 1000, .45)
+
     def test_someone_getting_up_is_up_again(self):
         rng = self.rng
         frames = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=.25 + .95 * k / 40, rng=rng) for k in range(41)]
@@ -190,6 +199,19 @@ class Floor(unittest.TestCase):
         self.assertEqual(len(lying), 1)
         self.assertGreater(lying[0]["z_mm"] / 1000 + RADAR_H, .75)
         self.assertTrue(all(t.down_ms is None for t in self.tracker.tracks))
+
+
+class NotDown(unittest.TestCase):
+    def test_a_track_low_from_the_start_was_never_seen_going_down(self):
+        tracker = Tracker(RADAR_H)
+        run(tracker, still(0.0, 2.0, STILL_BIRTH_MS / 1000 + 2, height=.25))
+        self.assertTrue(tracker.tracks)
+        self.assertTrue(all(t.down_ms is None for t in tracker.tracks))
+
+    def test_points_behind_the_radar_are_reflections(self):
+        tracker = Tracker(RADAR_H)
+        out, _ = run(tracker, [[[1200, -400, -1300, 0, 88]] * 8 for _ in range(100)])
+        self.assertEqual(out, [])
 
 
 class Points(unittest.TestCase):
