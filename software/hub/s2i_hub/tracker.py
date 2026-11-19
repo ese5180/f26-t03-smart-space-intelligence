@@ -77,14 +77,18 @@ LEVEL_M, LEVEL_FROM_M = .03, 2.0   # (and one at the radar's own height this far
                           # the door that held a track after the person left gave 1 point a frame, half of them there,
                           # 15.8 dB at the median, where a person 2.5 m off gave 5.5 to 9 at 20 to 25 dB)
 STILL_FAINT_MS = 30_000   # ...and one with fewer than that goes after this long
-DOWN_M, UP_M = .6, .75    # with points, a track's height under this is someone down on the floor, over this up again
+DOWN_M, UP_M = .6, .75    # with points, a track's height under this is someone down on the floor, over this up again,
+RULES_LOW_M = .17         # its height taken as the Hub's posture rules take it, the radar this much lower (state.py), so
+                          # down here and on the floor there begin together: from the real height, v6 was down seconds
+                          # after the floor was read, and the track wandered meanwhile
 DESCENT_MS, DESCENT_M = 15_000, 1.0   # going down: upright this recently, this close to where it is down
 DOWN_KEEP_MS = 600_000    # someone down is kept this long without points (the Hub asks at 20 to 40 s, alerts at 60 to
                           # 120, and keeps watching where a lost one was)
 DOWN_SD_M = .5            # held still: a lying body's points spread along it, and the Hub's care timer starts again when
                           # a track moves 0.45 m (care.STILL_M); v5 let it wander and asked 35 s late in a fall drill
-DOWN_OWN_M = .9           # points this close to someone down can be theirs however high (getting up beside where the
-                          # middle of the lying body was), the nearest track's as always...
+DOWN_OWN_M = .6           # points this close to someone down can be theirs however high (getting up beside where the
+                          # middle of the lying body was), the nearest track's as always; someone standing beside them is
+                          # further off (0.85 m in class), and at 0.9 m (v6) took the track of someone lying down...
 DOWN_POINT_M = .9         # ...further off, only points under this height...
 DOWN_REACH_M = .9         # ...up to this far
 UP_HOLD_MS = 2000         # up again once over UP_M this long: someone walking past them lifts it for a moment
@@ -246,7 +250,7 @@ class Tracker:
             for i, t in enumerate(self.tracks):
                 d = math.hypot(p[0] - t.x, p[1] - t.y)
                 if t.down_ms is not None:   # someone on the floor takes low points near them, or any right on them
-                    reach = DOWN_OWN_M if p[2] + self.radar_h >= DOWN_POINT_M else DOWN_REACH_M
+                    reach = DOWN_OWN_M if p[2] + self.radar_h - RULES_LOW_M >= DOWN_POINT_M else DOWN_REACH_M
                 else:
                     reach = GATE_M + 2 * t.spread()
                 if d <= reach and (best_d is None or d < best_d):
@@ -274,7 +278,7 @@ class Tracker:
             track.z = .8 * track.z + .2 * sum(p[2] for p in mine) / n
             track.seen_ms = t_ms
             track.moving = track.speed() >= MOVING_M_S or any(abs(p[3]) > FAST_M_S for p in mine)
-            height = track.z + self.radar_h
+            height = track.z + self.radar_h - RULES_LOW_M
             if height > UP_M:
                 track.upright.append((t_ms, track.x, track.y))
             track.upright = [u for u in track.upright if t_ms - u[0] <= DESCENT_MS]
