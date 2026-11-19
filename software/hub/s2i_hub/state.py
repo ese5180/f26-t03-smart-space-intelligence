@@ -17,7 +17,7 @@ from .rest import RestWatch
 from .postures import FLOOR, Bodies, Facing, Postures
 from . import presence as learned
 from .stature import Statures
-from .tracker import Tracker, summarise
+from .tracker import Tracker, keeps_still, summarise
 WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting down: the arms move getting up, and on 11/3
 # one was heard 2 s after a stand-up was read
 from .rooms import DEFAULT_RADAR, in_room
@@ -36,6 +36,17 @@ FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
 CLOUD_PARTS_MS = 500     # a frame's point cloud parts come together; one still short of a part by then is let go
 CLOUDLESS_MS = 2000      # (tracking.own_tracker) no whole cloud for this long: the node sends none, and the radar's own
                          # tracks are used as they are
+FILL_AFTER_MS = 1000     # (tracking.own_fill) the chip with no track at all this long, while our own tracker has one...
+FILL_FRAMES = 25         # ...with points in this many frames (2 s), confirmed: that one is shown. On 11/10, 11/12 and 11/5
+                         # the camera saw someone for 5 to 24 s with points on the radar and the chip had no track at all
+FILL_RECENT_MS = 1000    # ...and points of its own this recently...
+FILL_NEAR_MM = 800       # ...and beginning this near where the chip last had a track: someone it lost. Filled where the
+                         # camera saw someone, it was within 0.66 m in 14 of 17 times (78 s in all, 5 s lost here); filled
+                         # in a room the camera saw empty, it was 1.09 m away or more all 25 times. And only inside the
+                         # chip's staticBoundaryBox (tracker.STATIC_BOX), where it would keep someone still itself: on
+                         # 11/11 and 11/18 every one filled in after people had gone was 0.1 to 0.4 m past its side, on
+                         # their way out of the door
+FILL_IDS = range(200, 230)   # the numbers it is shown under, clear of the chip's and of the node's summaries
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
@@ -161,6 +172,11 @@ class GatewayState:
         self.own = None          # our own tracker on the point cloud (tracking.own_tracker), made when first used
         self.held = None         # (own) a frame's tracks waiting for its cloud, with what came meanwhile
         self.cloud_seen_ms = None   # (own) when a frame's whole cloud last came
+        self.fill = None         # (own_fill) our own tracker, run on every cloud to stand in when the chip has nobody
+        self.fill_ids = {}       # (own_fill) its track number: the number it is shown under
+        self.chip_none_ms = None   # (own_fill) since when the chip has had no track
+        self.chip_last = []      # (own_fill) where the chip's tracks were the last time it had any (x_mm, y_mm)
+        self.fill_on = None      # (own_fill) the track of ours being shown in its place
         self.statures = Statures()           # each person's own head and body heights
         self.postures = Postures()
         self.motion_ms = None
@@ -297,7 +313,7 @@ class GatewayState:
 
     def _waits_for_cloud(self):
         tracking = self.settings["tracking"]
-        return bool(tracking.get("own_tracker") or tracking.get("own_summaries"))
+        return bool(tracking.get("own_tracker") or tracking.get("own_summaries") or tracking.get("own_fill"))
 
     def _one(self, p, now_ms):
         return self._serve(self._packet(p, now_ms) + self._review(now_ms), now_ms)
@@ -334,10 +350,14 @@ class GatewayState:
             self.cloud_seen_ms = now_ms
         clouds = self.cloud_seen_ms is not None and now_ms - self.cloud_seen_ms <= CLOUDLESS_MS
         paused = self.settings["privacy"]["paused"] and self.kind != "replay"
-        if clouds and not paused and self.settings["tracking"].get("own_tracker"):
+        tracking = self.settings["tracking"]
+        if clouds and not paused and tracking.get("own_tracker"):
             p = self._own_frame(p, held["points"], now_ms)
-        elif clouds and not paused and self.settings["tracking"].get("own_summaries"):
-            p = self._own_summaries(p, held["points"])
+        elif clouds and not paused:
+            if tracking.get("own_fill"):
+                p = self._fill(p, held["points"], now_ms)
+            if tracking.get("own_summaries"):
+                p = self._own_summaries(p, held["points"])
         notes = self._one(p, now_ms)
         for q, t_ms in held["after"]:
             notes += self._one(q, t_ms)
@@ -352,6 +372,53 @@ class GatewayState:
         floor = {track for track, entry in self.postures.tracks.items() if entry.posture == FLOOR}
         targets, motions = self.own.frame(now_ms, points, floor)
         return {**p, "targets": targets, "motions": motions, "motion": motions[0] if motions else None, "own": True}
+
+    def _fill(self, p, points, now_ms):
+        """tracking.own_fill: the chip's tracks as they are; but when it has had none at all for FILL_AFTER_MS and our own
+        tracker, run on every cloud, has a confirmed track with points in FILL_FRAMES frames, inside the chip's
+        staticBoundaryBox and within FILL_NEAR_MM of where the chip last had one, that one is shown, until the chip has a
+        track again (one beginning where it was takes over what was known of them, as any new track does).
+        It is held on the floor only if the posture rules heard that person go down from standing (Postures.down_heard):
+        tracks held down without that were the people too many on 11/11."""
+        if self.fill is None:
+            self.fill = Tracker(self.radar_pose["height"])
+        self.fill.radar_h = self.radar_pose["height"]
+        down = set()
+        for own, shown in self.fill_ids.items():
+            entry = self.postures.tracks.get(shown)
+            if entry is not None and entry.posture == FLOOR and entry.down_heard:
+                down.add(own)
+        targets, motions = self.fill.frame(now_ms, points, down)
+        if p.get("targets"):
+            self.chip_none_ms = None
+            self.chip_last = [(t.get("x_mm", 0), t.get("y_mm", 0)) for t in p["targets"]]
+            self.fill_on = None
+            return p
+        self.chip_none_ms = self.chip_none_ms if self.chip_none_ms is not None else now_ms
+        if now_ms - self.chip_none_ms < FILL_AFTER_MS:
+            return p
+        tracks = {t.id: t for t in self.fill.tracks}
+        # with points of its own lately: a track kept for someone keeping still, with none, is often nobody left behind
+        # (filled in with no such limit, rooms the camera saw empty showed someone in 4.17% of frames, not 3.01%)
+        ready = [(t, m) for t, m in zip(targets, motions)
+                 if tracks[t["id"]].frames_seen >= FILL_FRAMES and now_ms - tracks[t["id"]].seen_ms <= FILL_RECENT_MS
+                 and keeps_still(t["x_mm"] / 1000, t["y_mm"] / 1000)]
+        kept = [(t, m) for t, m in ready if t["id"] == self.fill_on]
+        if not kept:   # a new one only where the chip lost someone: one elsewhere was a reflection, as often as not
+            kept = [(t, m) for t, m in ready
+                    if any(math.hypot(t["x_mm"] - x, t["y_mm"] - y) <= FILL_NEAR_MM for x, y in self.chip_last)]
+        if not kept:
+            self.fill_on = None
+            return p
+        target, motion = max(kept, key=lambda tm: tracks[tm[0]["id"]].frames_seen)
+        self.fill_on = target["id"]
+        if target["id"] not in self.fill_ids:
+            used = set(self.fill_ids.values())
+            self.fill_ids[target["id"]] = next((n for n in FILL_IDS if n not in used), FILL_IDS[0])
+            self.fill_ids = {k: v for k, v in self.fill_ids.items() if k in tracks}
+        shown = self.fill_ids[target["id"]]
+        motion = {**motion, "track": shown}
+        return {**p, "targets": [{**target, "id": shown}], "motions": [motion], "motion": motion, "own": True, "filled": True}
 
     @staticmethod
     def _own_summaries(p, points):

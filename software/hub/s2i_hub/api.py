@@ -355,6 +355,7 @@ class TrackingSettings(BaseModel):
     heard_down: bool = False
     own_tracker: bool = False
     own_summaries: bool = False
+    own_fill: bool = False
 
 
 class AllSettings(BaseModel):

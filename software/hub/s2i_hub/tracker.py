@@ -207,7 +207,7 @@ def _middle(members):
     return sum(m[1] for m in members) / len(members), sum(m[2] for m in members) / len(members)
 
 
-def _keeps_still(x, y):
+def keeps_still(x, y):
     """inside the chip's staticBoundaryBox"""
     return STATIC_BOX[0] <= x <= STATIC_BOX[1] and STATIC_BOX[2] <= y <= STATIC_BOX[3]
 
@@ -467,7 +467,7 @@ class Tracker:
                 walking = False
             if beside and t_ms - self.first_ms > COLD_MS:
                 still = False
-            if not _keeps_still(x, y):
+            if not keeps_still(x, y):
                 still = False
             if not (walking or still):
                 continue
@@ -566,7 +566,7 @@ class Tracker:
             return quiet > DOWN_KEEP_MS
         if track.frames_seen < YOUNG_FRAMES:   # begun on a few frames of points, and quiet since
             return quiet > WALK_LOST_MS
-        if not track.moving and not _keeps_still(track.x, track.y):
+        if not track.moving and not keeps_still(track.x, track.y):
             return quiet > WALK_LOST_MS
         if track.moving:
             wait = WALK_LOST_MS

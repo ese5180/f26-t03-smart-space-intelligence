@@ -596,6 +596,73 @@ class OwnSummaries(unittest.TestCase):
         self.assertEqual(shown[True], shown[False])
 
 
+class OwnFill(unittest.TestCase):
+    """tracking.own_fill: the chip's tracks as they are, but when it has had none for a second, our own tracker's
+    confirmed track near where the chip lost someone is shown in its place"""
+
+    def state(self, on=True):
+        state = GatewayState("g", "gateway", settings=merged(DEFAULTS, {"tracking": {"own_fill": on}}))
+        state.connection(True, 0)
+        return state
+
+    @staticmethod
+    def frame(state, k, chip, x=0):
+        """frame k: the chip's tracks packet (chip: its tracks), then the cloud of someone walking slowly 2 m off, x_mm
+        across"""
+        t = 1000 + 80 * k
+        y = 2000 + 8 * k
+        body = [[x + dx, y + dy, dz, 800, 88] for dx, dy, dz in ((-80, 0, -400), (60, 40, -200), (0, -50, 0), (40, 30, -600),
+                                                            (-30, 60, -100), (20, -20, -300), (-60, -40, -500), (70, 10, -50))]
+        state.packet({**packet(p.TARGETS, seq=1 + 2 * k), "source": "live_radar", "seq": 0, "frame": k,
+                      "targets": [dict(c) for c in chip(k, y)]}, t)
+        state.packet(packet(p.POINTS, seq=2 + 2 * k, frame=k, part=0, parts=1, points=body), t + 5)
+
+    def run_frames(self, state, chip, frames=80, x=0):
+        ids = []
+        for k in range(frames):
+            self.frame(state, k, chip, x)
+            ids.append(sorted(t["id"] for t in state.frame["targets"]))
+        return ids
+
+    @staticmethod
+    def lost_at(k_lost, x_mm=0):
+        """the chip tracks them (at x_mm across) until frame k_lost, then has no track at all"""
+        return lambda k, y: [{"id": 7, "x_mm": x_mm, "y_mm": y, "z_mm": -300}] if k < k_lost else []
+
+    def test_off_by_default_the_chips_tracks_are_shown_as_they_are(self):
+        self.assertFalse(DEFAULTS["tracking"]["own_fill"])
+        ids = self.run_frames(self.state(on=False), self.lost_at(40))
+        self.assertEqual(ids[39], [7])
+        self.assertTrue(all(i == [] for i in ids[40:]))
+
+    def test_someone_the_chip_lost_is_shown_by_our_track_after_a_second(self):
+        state = self.state()
+        ids = self.run_frames(state, self.lost_at(40))
+        self.assertEqual(ids[39], [7])
+        self.assertTrue(all(i == [] for i in ids[40:52]))   # under FILL_AFTER_MS of nothing from the chip: nobody yet
+        filled = ids[-1]
+        self.assertEqual(len(filled), 1)
+        self.assertIn(filled[0], range(200, 230))
+        self.assertEqual(len({tuple(i) for i in ids[55:]}), 1)   # the same number all the while
+
+    def test_nothing_is_filled_in_far_from_where_the_chip_last_had_someone(self):
+        ids = self.run_frames(self.state(), self.lost_at(40, x_mm=2500))   # the chip's last track was 2.5 m to the side
+        self.assertTrue(all(i == [] for i in ids[40:]))
+
+    def test_nothing_is_filled_in_where_the_chip_keeps_nobody_still(self):
+        # 3.3 m to the side, past the chip's staticBoundaryBox: on their way out of the door
+        self.assertTrue(all(i == [] for i in self.run_frames(self.state(), self.lost_at(40, x_mm=-3300), x=-3300)[40:]))
+        ids = self.run_frames(self.state(), self.lost_at(40, x_mm=-2500), x=-2500)   # inside it, as anywhere else
+        self.assertIn(ids[-1][0], range(200, 230))
+
+    def test_when_the_chip_has_a_track_again_its_own_are_shown(self):
+        state = self.state()
+        chip = lambda k, y: [{"id": 9, "x_mm": 0, "y_mm": y, "z_mm": -300}] if k < 40 or k >= 70 else []
+        ids = self.run_frames(state, chip)
+        self.assertIn(ids[69][0], range(200, 230))
+        self.assertEqual(ids[70], [9])
+
+
 class HeardDownSetting(unittest.TestCase):
     def flags(self, settings):
         state = GatewayState("g", "gateway", settings=settings)
