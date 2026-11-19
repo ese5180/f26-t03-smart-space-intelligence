@@ -80,6 +80,8 @@ LEVEL_M, LEVEL_FROM_M = .03, 2.0   # (and one at the radar's own height this far
                           # the door that held a track after the person left gave 1 point a frame, half of them there,
                           # 15.8 dB at the median, where a person 2.5 m off gave 5.5 to 9 at 20 to 25 dB)
 STILL_FAINT_MS = 30_000   # ...and one with fewer than that goes after this long
+FAR_FROM_M = 2.5          # further off, people give fewer points: both rates fall with the cube of the range, and a
+FAR_WALK_LOST_MS = 15_000 # walker's track waits that much longer for points, at most this long
 RULES_LOW_M = .17         # heights as the Hub's posture rules take them, the radar this much lower (state.py)
 UPRIGHT_M = .9            # someone held down on the floor was once this high with points: on the morning of 11/10, with
                           # the room empty, two tracks born low and still 3.6 and 4.2 m off were read on the floor, held
@@ -94,6 +96,7 @@ DOWN_OWN_M = .6           # points this close to someone down can be theirs howe
                           # further off (0.85 m in class), and at 0.9 m (v6) took the track of someone lying down...
 DOWN_POINT_M = .5         # ...further off, only points under this height (a lying body's; standing legs reach 0.9 m)...
 DOWN_REACH_M = .9         # ...up to this far
+WALKED_OFF_M = .8         # someone got up and walked off: a track begun beside them got this much further from them
 RANGE_MIN_M = .15         # nearer the radar is its own clutter
 CEILING_M = .95           # higher than this above the radar is a reflection (postures.CEILING_M)
 FLOOR_BELOW_M = .3        # lower than this under the floor is a reflection too
@@ -167,6 +170,19 @@ class Track:
 
     def spread(self):
         return math.sqrt(max(self.ax.pp, self.ay.pp))
+
+
+def _nearness(x, y):
+    """How many of a near person's points one this far off gives: as many to FAR_FROM_M, then falling as the cube of the
+    range. In class on 11/18 someone sitting 3.9 m off, at the edge of the radar's 4 m, gave 1 to 3 points a frame for
+    everyone in view, and was neither kept nor found again while the chip's tracker held them. With the square, one
+    point a frame there was just short of a still person's."""
+    r = math.hypot(x, y)
+    return 1.0 if r <= FAR_FROM_M else (FAR_FROM_M / r) ** 3
+
+
+def _middle(members):
+    return sum(m[1] for m in members) / len(members), sum(m[2] for m in members) / len(members)
 
 
 def _usable(point, radar_h):
@@ -249,12 +265,16 @@ class Tracker:
 
     def _got_up(self, t_ms):
         """Someone down who got up a step from where the track holds them, and walked off under a track of their own
-        begun beside it since, is not down there any more: the old track goes."""
+        begun beside it since, is not down there any more: the old track goes. Off, not to: on 11/4 someone waving on the
+        floor drew a track begun 1.2 m away onto them, and taking that walk for theirs left them unshown for 12 s."""
         walkers = [t for t in self.tracks if t.confirmed and t.down_ms is None and t.walked_ms is not None]
         for down in [t for t in self.tracks if t.down_ms is not None]:
-            if any(w.born_ms > down.down_ms and math.hypot(w.walk_from[0] - down.x, w.walk_from[1] - down.y) <= LYING_REACH_M
-                   for w in walkers):
-                down.down_ms, down.confirmed, down.seen_ms = None, False, t_ms - 10 * TENTATIVE_LOST_MS
+            for w in walkers:
+                began = math.hypot(w.walk_from[0] - down.x, w.walk_from[1] - down.y)
+                now = math.hypot(w.x - down.x, w.y - down.y)
+                if w.born_ms > down.down_ms and began <= LYING_REACH_M and now - began >= WALKED_OFF_M:
+                    down.down_ms, down.confirmed, down.seen_ms = None, False, t_ms - 10 * TENTATIVE_LOST_MS
+                    break
 
     def walked(self, number):
         """When this track first walked 0.8 m from where it began, or None (People.walked)."""
@@ -282,7 +302,7 @@ class Tracker:
         track.counts = [c for c in track.counts if t_ms - c[0] <= BIRTH_MS] + [(t_ms, len(mine))]
         weight = sum(p[4] for p in mine)
         track.rate += min(1.0, .08 / KEEP_S) * (weight - track.rate)
-        if track.rate >= KEEP_RATE:
+        if track.rate >= KEEP_RATE * _nearness(track.x, track.y):
             track.faint_ms = None
         elif track.faint_ms is None:
             track.faint_ms = t_ms
@@ -351,7 +371,7 @@ class Tracker:
             moving = sum(abs(m[4]) > FAST_M_S for m in recent)
             walking = len(recent) >= BIRTH_POINTS and len({m[0] for m in recent}) >= BIRTH_FRAMES and moving >= BIRTH_MOVING
             still = (frames_now >= STILL_BIRTH_FRAMES and len({m[0] for m in members}) >= STILL_BIRTH_SHARE * frames_now
-                     and sum(m[5] for m in members) >= STILL_BIRTH_RATE * frames_now)
+                     and sum(m[5] for m in members) >= STILL_BIRTH_RATE * frames_now * _nearness(*_middle(members)))
             if not (walking or still):
                 continue
             latest = [m for m in members if t_ms - m[0] <= 400] or members
@@ -445,5 +465,6 @@ class Tracker:
         if track.down_ms is not None:
             return quiet > DOWN_KEEP_MS
         if track.moving:
-            return quiet > WALK_LOST_MS
+            return quiet > min(WALK_LOST_MS / _nearness(track.x, track.y), FAR_WALK_LOST_MS)   # (11/18: walking to a seat
+            # 3.9 m off, the points stopped there for longer than 2.5 s, and the track went with its person sitting there)
         return quiet > STILL_LOST_MS or (track.faint_ms is not None and t_ms - track.faint_ms > STILL_FAINT_MS)
