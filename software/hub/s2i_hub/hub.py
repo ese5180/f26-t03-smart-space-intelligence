@@ -166,6 +166,10 @@ class Hub:
                 self._send_routine(state, kind, detail)
             if kind == "care.waved":
                 self._send_wave(state)
+            if kind == "care.said_fine" and detail.get("stage") == "alert":
+                self._send_spoken(state, "They have since said out loud that they are fine. Please still go and look.")
+            if kind == "care.called_again":
+                self._send_spoken(state, "They are still calling for help.")
             if kind == "gesture.wave" and self.drill and self.drill.running and state.id == self.drill_gateway:
                 self.drill.wave(now)
             if kind.startswith("care.") and self.drill and self.drill.kind in ("fall", "full") and state.id == self.drill_gateway:
@@ -186,6 +190,10 @@ class Hub:
                  "sudden": f"They went down suddenly {place} and have not moved for about {hours}",
                  "night": f"They got up in the night about {hours} ago, are not back in bed and have not answered"}
         where = words.get(detail.get("rule")) or ("They have looked to be on the floor" if detail.get("floor") else "They have not moved") + f" for about {minutes} min"
+        if detail.get("voice") == "help":
+            where = "Someone asked for help out loud" if detail.get("track") is None else f"{where}, and they asked for help out loud"
+        elif detail.get("said_fine"):
+            where = f"{where}. They said they were fine but have not got up"
         message = f"Someone may need help in {room}. {where}."
         self._deliver(state, title, message, urgent=not practice)
 
@@ -194,8 +202,8 @@ class Hub:
         kind of concern: on the floor, a bed, sofa or chair rule, or not moving. Where, who and for how long stay here.
         Only a real room reports; replays and practice do not."""
         source = self.sources.get(state.id)
-        if state.kind != "gateway" or source is None or not state.connected:
-            return
+        if state.kind != "gateway" or source is None or not state.connected or detail.get("track", 0) is None:
+            return   # a call for help with nobody on the radar has no cause the gateway knows yet
         cause = "floor" if detail.get("floor") else "rest" if detail.get("rule") else "still"
         sudden = bool(detail.get("abrupt")) or detail.get("rule") == "sudden"
         source.send(protocol.CARE_EVENT, protocol.encode_care_event(kind.split(".")[1], cause, sudden))
@@ -227,6 +235,14 @@ class Hub:
             return
         room = self.settings["room_name"]
         self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice)
+
+    def _send_spoken(self, state, words):
+        """What the speaker node heard, once staff are already on their way."""
+        practice = state.kind == "simulator"
+        if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
+            return
+        room = self.settings["room_name"]
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice)
 
     def _deliver(self, state, title, message, urgent):
         task = asyncio.create_task(self._send(state, title, message, urgent))
@@ -364,6 +380,17 @@ class Hub:
             if state.id in self.directors:
                 self.directors[state.id].update(now)
         return values
+
+    def spoken(self, gateway_id, answer):
+        """An answer the speaker node heard, "fine" or "help", for the care rules (care.py and rest.py say what each can
+        end). Returns the notes it made, so the assistant knows what to say back."""
+        state = self.states[gateway_id]
+        now = self._clock(state, wall_ms())
+        notes = state.care.said(answer, now)
+        if answer == "fine":
+            notes += state.rest.said_fine(now)
+        self._notes(state, notes, now)
+        return notes
 
     def acknowledge_care(self, gateway_id):
         state = self.states[gateway_id]

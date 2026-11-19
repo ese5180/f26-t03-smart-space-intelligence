@@ -54,6 +54,7 @@ class Watch:
         self.moved_ms = None
         self.waved_off = False
         self.wave_noted = False
+        self.said_fine = False   # said out loud they were fine while this could not end it
         self.lost = False
 
 
@@ -65,6 +66,7 @@ class CareWatch:
         self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
         self.watches = {}
         self.recent = {}         # track id -> (t_ms, speed) of the last fast moment
+        self.called_ms = None    # someone asked for help out loud with nobody of concern on the radar; staff were told
 
     def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
         self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
@@ -80,6 +82,9 @@ class CareWatch:
     def acknowledge(self, reason="acknowledged"):
         """Someone has looked, or the person waved. Stay quiet about these tracks until they move."""
         notes = []
+        if self.called_ms is not None:
+            notes.append(("care.cleared", {**self._voice_detail(), "reason": reason}))
+            self.called_ms = None
         for track, watch in list(self.watches.items()):
             if watch.stage != OK:
                 notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
@@ -107,9 +112,54 @@ class CareWatch:
             del self.watches[track]
         return notes
 
+    def said(self, answer, t_ms):
+        """A spoken answer heard by the speaker node: "fine" or "help". The node cannot tell who in the room spoke.
+
+        "fine" ends a question about someone off the floor, as a wave does. From someone on the floor, or once staff have
+        been told, it is passed on and nothing is cancelled: a voice never relaxes the floor rules, so the alert comes
+        when it would have, saying they said they were fine. "help" tells staff at once about everyone being asked
+        after, and with nobody of concern on the radar it raises an alert of its own, since the radar may simply not
+        see them."""
+        notes = []
+        if answer == "fine":
+            for track, watch in list(self.watches.items()):
+                if watch.stage == OK:
+                    continue
+                if watch.floor or watch.stage == ALERT:
+                    if not watch.said_fine:
+                        watch.said_fine = True
+                        notes.append(("care.said_fine", {**self._detail(track, watch), "stage": watch.stage}))
+                    continue
+                notes.append(("care.cleared", {**self._detail(track, watch), "reason": "said_fine"}))
+                watch.stage = OK
+                watch.waved_off = True
+                if watch.lost:
+                    del self.watches[track]
+            return notes
+        if answer != "help":
+            return notes
+        asked = [(track, watch) for track, watch in self.watches.items() if watch.stage == CHECK]
+        for track, watch in asked:
+            watch.stage = ALERT
+            notes.append(("care.alert", {**self._detail(track, watch), "still_s": round((t_ms - watch.still_ms) / 1000), "voice": "help"}))
+        told = any(watch.stage == ALERT for watch in self.watches.values()) or self.called_ms is not None
+        if not asked and not told:
+            self.called_ms = t_ms
+            notes.append(("care.alert", {**self._voice_detail(), "still_s": 0, "voice": "help"}))
+        elif not asked:
+            notes.append(("care.called_again", self._voice_detail()))
+        return notes
+
+    @staticmethod
+    def _voice_detail():
+        return {"track": None, "abrupt": False, "floor": False, "lost": False, "x": None, "y": None}
+
     @staticmethod
     def _detail(track, watch):
-        return {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2)}
+        detail = {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2)}
+        if watch.said_fine:
+            detail["said_fine"] = True
+        return detail
 
     def _limits(self, watch):
         if watch.abrupt or (watch.floor and watch.dropped):
@@ -122,7 +172,7 @@ class CareWatch:
         """Returns notes once the track has really moved on; a single jump of the estimate does not count."""
         if watch.stage == OK:
             watch.x, watch.y, watch.still_ms = x, y, t_ms
-            watch.abrupt = watch.floor = watch.dropped = watch.waved_off = watch.wave_noted = False
+            watch.abrupt = watch.floor = watch.dropped = watch.waved_off = watch.wave_noted = watch.said_fine = False
             return []
         watch.moved_ms = watch.moved_ms or t_ms
         if t_ms - watch.moved_ms < CLEAR_MS:
@@ -243,4 +293,7 @@ class CareWatch:
                      "still_s": round((t_ms - watch.still_ms) / 1000), "x": round(watch.x, 2), "y": round(watch.y, 2)}
             if worst is None or watch.stage == ALERT:
                 worst = entry
+        if self.called_ms is not None and (worst is None or worst["stage"] != ALERT):
+            worst = {"track": None, "stage": ALERT, "abrupt": False, "floor": False, "lost": False, "voice": "help",
+                     "still_s": round((t_ms - self.called_ms) / 1000), "x": None, "y": None}
         return worst

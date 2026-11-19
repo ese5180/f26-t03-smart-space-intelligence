@@ -89,6 +89,7 @@ class Stay:
         self.asked_ms = None
         self.slept_asked = False   # this night's length has been asked about and answered
         self.reminded_ms = None
+        self.said_fine = False     # said out loud they were fine after staff were told
 
     @property
     def track(self):
@@ -240,7 +241,7 @@ class RestWatch:
         notes = [("care.cleared", {**self._detail(stay, stay.asked_ms or stay.reminded_ms or stay.since_ms), "reason": reason})] if stay.stage != OK else []
         if stay.rule == "sleep":
             stay.slept_asked = True
-        stay.rule, stay.stage, stay.asked_ms = None, OK, None
+        stay.rule, stay.stage, stay.asked_ms, stay.said_fine = None, OK, None, False
         return notes
 
     def _escalate(self, stay, t_ms, minute):
@@ -326,6 +327,22 @@ class RestWatch:
             self.up["stage"] = "answered"
         return notes
 
+    def said_fine(self, t_ms):
+        """Someone said out loud they are fine. The speaker node cannot tell who, but nobody here is on the floor, so it
+        answers every question being asked, as a wave from each of them would. Once staff have been told it is passed on
+        and the concern stays until someone has looked."""
+        notes = []
+        for stay in self.stays.values():
+            if stay.stage == ALERT and not stay.said_fine:
+                stay.said_fine = True
+                notes.append(("care.said_fine", {**self._detail(stay, t_ms), "stage": ALERT}))
+            elif stay.stage == CHECK:
+                notes += self._answered(stay, "said_fine", t_ms)
+        if self.up and self.up["stage"] == CHECK:
+            notes.append(("care.cleared", {**self._up_detail(t_ms), "reason": "said_fine"}))
+            self.up["stage"] = "answered"
+        return notes
+
     def acknowledge(self, t_ms, reason="acknowledged"):
         """Someone has looked, or said they are fine. Each wait starts again from now."""
         notes = []
@@ -339,7 +356,7 @@ class RestWatch:
 
     def _answered(self, stay, reason, t_ms):
         notes = []
-        if stay.rule == "still" and stay.stage == CHECK and reason in ("acknowledged", "waved"):
+        if stay.rule == "still" and stay.stage == CHECK and reason in ("acknowledged", "waved", "said_fine"):
             notes += self._learn("still", t_ms - stay.still_ms)   # they were fine, so this much stillness is theirs
         notes = self._clear(stay, reason) + notes
         stay.still_ms = max(stay.still_ms, t_ms)

@@ -381,6 +381,118 @@ class CareTests(unittest.TestCase):
         self.assertEqual(watch.watches, {})
 
 
+class SpokenAnswerTests(unittest.TestCase):
+    """What the speaker node heard said, 11/18 rules: a voice ends a question only about someone off the floor."""
+
+    @staticmethod
+    def asked(stage_s, posture=None, check_s=1, alert_s=30):
+        watch = CareWatch(check_s=check_s, alert_s=alert_s, abrupt_check_s=2, abrupt_alert_s=5)
+        for i in range(int(stage_s * 1000 / FRAME_MS)):
+            watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=lambda track: posture,
+                        dropped=lambda track: True)
+        return watch
+
+    def test_fine_from_someone_off_the_floor_ends_the_question(self):
+        watch = self.asked(2)
+        self.assertEqual([(k, d["reason"]) for k, d in watch.said("fine", 2000)], [("care.cleared", "said_fine")])
+        self.assertIsNone(watch.snapshot(2000))
+
+    def test_fine_from_the_floor_cancels_nothing_and_the_alert_still_comes(self):
+        watch = self.asked(3, "floor")
+        self.assertEqual(watch.watches[1].stage, CHECK)
+        notes = watch.said("fine", 3000)
+        self.assertEqual(kinds(notes), ["care.said_fine"])
+        self.assertEqual(watch.watches[1].stage, CHECK)
+        later = []
+        for i in range(30, 60):
+            later += watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=lambda track: "floor",
+                                 dropped=lambda track: True)
+        self.assertEqual(kinds(later), ["care.alert"])
+        self.assertTrue(later[0][1]["said_fine"])
+
+    def test_fine_is_passed_on_once(self):
+        watch = self.asked(3, "floor")
+        watch.said("fine", 3000)
+        self.assertEqual(watch.said("fine", 3500), [])
+
+    def test_fine_cannot_undo_telling_staff(self):
+        watch = self.asked(4, alert_s=3)
+        self.assertEqual(watch.watches[1].stage, ALERT)
+        self.assertEqual(kinds(watch.said("fine", 4000)), ["care.said_fine"])
+        self.assertEqual(watch.watches[1].stage, ALERT)
+
+    def test_fine_with_nobody_asked_about_does_nothing(self):
+        self.assertEqual(CareWatch().said("fine", 0), [])
+
+    def test_help_tells_staff_at_once(self):
+        watch = self.asked(3, "floor")
+        self.assertEqual(watch.watches[1].stage, CHECK)
+        notes = watch.said("help", 3000)
+        self.assertEqual(kinds(notes), ["care.alert"])
+        self.assertEqual(notes[0][1]["voice"], "help")
+        self.assertEqual(watch.watches[1].stage, ALERT)
+
+    def test_help_with_nobody_of_concern_raises_its_own_alert(self):
+        """The radar may not see them at all."""
+        watch = CareWatch()
+        notes = watch.said("help", 1000)
+        self.assertEqual(kinds(notes), ["care.alert"])
+        self.assertIsNone(notes[0][1]["track"])
+        self.assertEqual(watch.snapshot(4000)["stage"], ALERT)
+        self.assertEqual(watch.snapshot(4000)["still_s"], 3)
+
+    def test_help_again_is_passed_on_without_a_second_alert(self):
+        watch = CareWatch()
+        watch.said("help", 1000)
+        self.assertEqual(kinds(watch.said("help", 2000)), ["care.called_again"])
+
+    def test_a_voice_alert_lasts_until_someone_looks(self):
+        watch = CareWatch()
+        watch.said("help", 1000)
+        self.assertEqual(watch.no_data(), [])
+        self.assertEqual(watch.snapshot(9000)["stage"], ALERT)
+        self.assertEqual([(k, d["track"], d["reason"]) for k, d in watch.acknowledge()], [("care.cleared", None, "acknowledged")])
+        self.assertIsNone(watch.snapshot(9000))
+
+    def test_moving_on_forgets_that_they_said_they_were_fine(self):
+        watch = self.asked(3, "floor")
+        watch.said("fine", 3000)
+        for i in range(30, 70):
+            watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=lambda track: "stand")
+        self.assertIsNone(watch.snapshot(7000))
+        self.assertFalse(watch.watches[1].said_fine)
+
+
+class SpokenAnswerHubTests(unittest.TestCase):
+    """The Hub's side: what reaches the timeline and staff."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.hub = Hub(Config(Path(self.dir.name)))
+        asyncio.run(self._start())
+
+    async def _start(self):
+        from s2i_hub.store import Timeline
+        self.hub.timeline = Timeline(Path(self.dir.name) / "hub.db")
+        state = GatewayState("gw-1", "simulator", "", [], self.hub.settings)
+        self.hub.states["gw-1"] = state
+
+    def tearDown(self):
+        self.hub.timeline.close()
+        self.dir.cleanup()
+
+    def test_help_with_nobody_on_the_radar_is_an_alert_on_the_timeline(self):
+        sent = []
+        with mock.patch.object(self.hub, "_deliver", lambda state, title, message, urgent: sent.append(message)):
+            notes = self.hub.spoken("gw-1", "help")
+        self.assertEqual([kind for kind, _ in notes], ["care.alert"])
+        self.assertIn("asked for help out loud", sent[0])
+        self.assertEqual([entry["kind"] for entry in self.hub.timeline.list("gw-1")], ["care.alert"])
+
+    def test_fine_with_nothing_asked_changes_nothing(self):
+        self.assertEqual(self.hub.spoken("gw-1", "fine"), [])
+
+
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         self.services = RoomServices({key: DEFAULTS[key] for key in ("night_path", "curtain_wave")})
