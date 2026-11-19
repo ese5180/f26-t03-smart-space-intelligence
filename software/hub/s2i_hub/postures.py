@@ -145,8 +145,9 @@ Someone upright goes on the floor only with points on them now (_floor_reading),
 someone lying still with others standing near gives next to none: in class on 11/11 a person who lay down 1.7 m from
 someone standing had none from 8 s on, and read sitting, then nothing. Their going down was heard, as a track left
 behind's is not: upright (UPRIGHT_FROM_M), then the track and the mean of its points both under FLOOR_M, with points
-all the way and all of it within DESCENT_M over DESCENT_MS (walking out is not going down where they stood). So with tracking.heard_down on, a track heard going down may go on the
-floor with no points on it now; the body's still points and the highest points still say no as before, and the tracks
+all the way, and the track no further than a walk (DESCENT_M, people.MOVED_MM) from where it is over DESCENT_MS:
+lying down on 11/11 moved it at most 0.56 m, walking out and leaving a track behind 0.95 to 1.11 m. So with
+tracking.heard_down on, a track heard going down may go on the floor with no points on it now; the body's still points and the highest points still say no as before, and the tracks
 left behind of 11/5 (going down with no points, or with points at walking height) never were heard going down."""
 from collections import deque
 import math
@@ -173,8 +174,8 @@ FLOOR_TOP_M = .8         # with its highest points above this, a track is not on
 HEARD_NOW_MS = 1500      # and with no drop seen, someone upright only goes down with TOP_MIN frames of points this recently
 FLOOR_BODY_M = .4        # nor with the body's still points this high, where they tell (_body_reads)
 FLOOR_HELD_MS = 2000     # and every reading this long must say so (_on_the_floor)
-DESCENT_MS, DESCENT_M = 8000, 1.6     # heard going down: upright, then on the floor, all within this long and this far (a
-UPRIGHT_FROM_M = .9      # lying body's length, people.LYING_MM: lying back moved its middle 1.0 m on 11/11), this high
+DESCENT_MS, DESCENT_M = 8000, .8      # heard going down: upright, then on the floor, all within this long and this far
+UPRIGHT_FROM_M = .9      # (a walk, people.MOVED_MM: walking out moved a track left behind 0.95 m or more), this high
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away

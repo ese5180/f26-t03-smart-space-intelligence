@@ -363,6 +363,21 @@ class HeardDown(unittest.TestCase):
         self.assertFalse(people.tracks[1].down_heard)
         self.assertFalse(people._kept_down({"id": 1, "z_mm": round((.5 - self.RADAR) * 1000)}))
 
+    def test_on_a_track_left_behind_by_someone_walking_out_a_metre_is_not_heard_going_down(self):
+        """11/5 21:46: walking out of the room, the track followed 1.1 m and sank, the points low only at the end"""
+        people = self.people(True)
+        t = 0
+        for i in range(30):
+            people.among([self.at(1, self.LYING, 1.2), self.at(2, self.STANDER, 1.2)], t, [self.told(1, 8, 1.1), self.told(2, 8, 1.1)])
+            t += PERIOD_MS
+        for i in range(40):   # 1.1 m in 4 s, sinking from 1.0 to 0.46 m, the points at walking height but for the last
+            spot = (self.LYING[0] + i * 28, self.LYING[1] - i * 5)
+            points = .42 if i == 39 else .7
+            people.among([self.at(1, spot, 1.0 - i * .0135), self.at(2, self.STANDER, 1.2)], t,
+                         [{**self.told(1, 9, points), "toward": 2}, self.told(2, 8, 1.1)])
+            t += PERIOD_MS
+        self.assertFalse(people.tracks[1].down_heard)
+
     def test_on_getting_up_again_clears_it(self):
         people = self.people(True)
         self.room(people, self.lay_down)

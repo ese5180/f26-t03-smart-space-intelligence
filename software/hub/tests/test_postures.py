@@ -967,6 +967,20 @@ class HeardDown(unittest.TestCase):
             t += FRAME_MS
         self.assertNotEqual(postures.of(1), FLOOR)
 
+    def test_on_a_track_left_behind_by_someone_walking_out_a_metre_is_not_on_the_floor(self):
+        """11/5 21:46: the track followed them 1.1 m and sank, the points low only at the end, then none"""
+        postures = self.postures(True)
+        hold(postures, 1.3, seconds=8, y=1.75, top=1.6)
+        t = 8000
+        for i in range(40):
+            level = 1.0 - i * .0135
+            postures.frame([target(level, .028 * i, 1.75)], RADAR_M, t, self.told(9, .42 if i == 39 else .7, .9))
+            t += FRAME_MS
+        for i in range(300):
+            postures.frame([target(.46, 1.1, 1.75)], RADAR_M, t, self.told(0))
+            t += FRAME_MS
+        self.assertNotEqual(postures.of(1), FLOOR)
+
     def test_on_the_body_still_up_still_says_no(self):
         """on the 16-bin grid, where the body's still points tell (Bodies): 0.41 to 0.64 m on a chair"""
         postures = self.postures(True)

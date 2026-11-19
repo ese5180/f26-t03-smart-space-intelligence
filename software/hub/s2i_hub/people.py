@@ -116,13 +116,11 @@ Someone lying still with others standing near gives the radar next to no points:
 person who lay down 1.7 m from someone standing had none from 8 s on, and was hidden as hollow for the rest of the 40 s
 they lay there. A track left on a seat or where someone walked off has none either, and sinks; what a person lying down
 has, and those have not, is the going down heard: upright (UPRIGHT_FROM_M), then the track and its points both under
-LYING_M, with points all the way and all of it within a lying body's length over DESCENT_MS (someone walking out to the
-edge of the view on 11/18 left a track 0.5 m up with low points 3 m from where they had been upright, which is not
-going down where they stood). With tracking.heard_down on, a track heard
-going down is not hidden as hollow while it is down, until its points show it up again (UP_AGAIN_M). Replayed on every
-recording from 11/3 to 11/18 with the posture rule that goes with it (postures.py), the person lying 1.7 m from someone
-standing was shown in all of those 40 s and on the floor in 80%, and nothing else changed: no check or alert more or
-later, an empty room shown as often as before."""
+LYING_M, with points all the way, and the track no further than a walk (MOVED_MM) from where it is over DESCENT_MS. The
+two people lying down on 11/11 had moved at most 0.17 and 0.56 m in those seconds; tracks left behind by someone walking
+out moved 0.95 to 1.11 m (11/5 21:46, 11/9 21:29, 11/10 11:59), and taken for going down, were asked and told about in
+an empty room once they were lost. With tracking.heard_down on, a track heard going down is not hidden as hollow while
+it is down, until its points show it up again (UP_AGAIN_M)."""
 from collections import deque
 import math
 from statistics import median
@@ -155,7 +153,7 @@ TWIN_APART_MM = 700   # and they are two again once this far apart
 SAME_BODY_MM = 1000   # a track that began this close to someone counted is them until it is further off than this...
 CLEAR_MS = 3000       # ...for this long: the two tracks of one body wander past it now and then
 LYING_MM, LYING_M = 1600, .6           # someone lying down is this long: with either track this low, SAME_BODY_MM grows to it
-DESCENT_MS, UPRIGHT_FROM_M = 8000, .9    # heard going down: this high, then under LYING_M, all of it within LYING_MM
+DESCENT_MS, UPRIGHT_FROM_M = 8000, .9    # heard going down: this high, then under LYING_M, all of it within MOVED_MM
 UP_AGAIN_M = .75                       # up again with points over this (postures.OFF_FLOOR_M)
 UPRIGHT_M = .8        # a doubtful track counts once it has walked with its middle this high, as people walk in upright
 LEFT_STILL_MM = 300   # a track that has stayed this close to where it was while one beside it walked off was left behind
@@ -431,7 +429,7 @@ class People:
         if height > UP_AGAIN_M:
             track.down_heard = False
         elif (height < LYING_M and points < LYING_M and any(h >= UPRIGHT_FROM_M for _, h, _, _ in track.descent)
-              and all(math.hypot(x - x_mm, y - y_mm) <= LYING_MM for _, _, x, y in track.descent)):
+              and all(math.hypot(x - x_mm, y - y_mm) <= MOVED_MM for _, _, x, y in track.descent)):
             track.down_heard = True   # down where they stood: someone walking out goes further than a body's length
 
     def _kept_down(self, target):
