@@ -147,7 +147,8 @@ someone standing had none from 8 s on, and read sitting, then nothing. Their goi
 behind's is not: upright (UPRIGHT_FROM_M), then the track and the mean of its points both under FLOOR_M, with points
 all the way, and the track no further than a walk (DESCENT_M, people.MOVED_MM) from where it is over DESCENT_MS:
 lying down on 11/11 moved it at most 0.56 m, walking out and leaving a track behind 0.95 to 1.11 m. So with
-tracking.heard_down on, a track heard going down may go on the floor with no points on it now; the body's still points and the highest points still say no as before, and the tracks
+tracking.heard_down on, a track heard going down may go on the floor with no points on it now, unless an upright track is within TWIN_M of it (one person's two tracks); the body's
+still points and the highest points still say no as before, and the tracks
 left behind of 11/5 (going down with no points, or with points at walking height) never were heard going down."""
 from collections import deque
 import math
@@ -176,6 +177,7 @@ FLOOR_BODY_M = .4        # nor with the body's still points this high, where the
 FLOOR_HELD_MS = 2000     # and every reading this long must say so (_on_the_floor)
 DESCENT_MS, DESCENT_M = 8000, .8      # heard going down: upright, then on the floor, all within this long and this far
 UPRIGHT_FROM_M = .9      # (a walk, people.MOVED_MM: walking out moved a track left behind 0.95 m or more), this high
+TWIN_M, TWIN_NOW_MS = .45, 300   # and no upright track this close (people.TWIN_MM: two people's middles are further apart)
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -379,6 +381,14 @@ class Postures:
             entry.floor_from_ms = self.t_ms
         return self.t_ms - entry.floor_from_ms >= FLOOR_HELD_MS
 
+    def _beside_upright(self, entry):
+        """Is another track read upright within TWIN_M of this one, as the two tracks of one person are? In class on
+        11/11 someone sitting down had two, 0.17 m apart: the upper one read sitting, and the low one, heard going down
+        with them, read on the floor and was asked about."""
+        x, y = entry.last[1:]
+        return any(other is not entry and other.last and self.t_ms - other.last[0] <= TWIN_NOW_MS and other.posture in UPRIGHT
+                   and math.hypot(other.last[1] - x, other.last[2] - y) < TWIN_M for other in self.tracks.values())
+
     @staticmethod
     def _heard_going_down(entry, motion, height, radar_height_m, t_ms, x, y):
         """Notes whether the track has been heard going down to the floor (the module's last paragraph)."""
@@ -402,7 +412,7 @@ class Postures:
         heard = len(entry.tops) >= frames_at(TOP_MIN, self.rate)
         now = sum(self.t_ms - seen_ms <= HEARD_NOW_MS for seen_ms, _ in entry.tops) >= frames_at(TOP_MIN, self.rate)
         if (entry.has_motion and entry.posture in UPRIGHT and not now and not self._dropped(entry)
-                and not (self.heard_down and entry.down_heard)):
+                and not (self.heard_down and entry.down_heard and not self._beside_upright(entry))):
             # someone upright goes down with points, falling or lowering themselves: with next to none, and no drop seen,
             # the track's height is the tracker's guess. On 11/5 someone walked from a desk to 2.5 m away, their track was
             # left 2.1 m off with them gone on, its height 0.22 m and 3 or 4 frames of points in 5 s, and it read on the

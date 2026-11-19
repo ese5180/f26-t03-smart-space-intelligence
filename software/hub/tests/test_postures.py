@@ -981,6 +981,31 @@ class HeardDown(unittest.TestCase):
             t += FRAME_MS
         self.assertNotEqual(postures.of(1), FLOOR)
 
+    def test_on_a_low_track_beside_a_sitting_one_is_one_person_and_not_on_the_floor(self):
+        """11/11 17:07: someone sitting down had two tracks 0.17 m apart, the upper one sitting and the low one heard
+        going down with them"""
+        postures = self.postures(True)
+        t = 0
+        for i in range(80):   # both upright with points
+            postures.frame([target(1.3, 0, 1.7), target(1.3, .17, 1.7, track=2)], RADAR_M, t,
+                           [self.told(6, 1.2, 1.6), {**self.told(6, 1.2, 1.6), "track": 2}])
+            t += FRAME_MS
+        for i in range(50):   # sitting down: the upper track to a seat, the low one with them to the floor
+            level = 1.3 - i / 49 * .68
+            postures.frame([target(level, 0, 1.7), target(max(.9, level + .1), .17, 1.7, track=2)], RADAR_M, t,
+                           [self.told(6, level - .1, level + .1), {**self.told(6, .9, 1.0), "track": 2}])
+            t += FRAME_MS
+        for i in range(5):
+            postures.frame([target(.3, 0, 1.7), target(.9, .17, 1.7, track=2)], RADAR_M, t,
+                           [self.told(4, .25, .4), {**self.told(6, .9, 1.0), "track": 2}])
+            t += FRAME_MS
+        for i in range(300):
+            postures.frame([target(.3, 0, 1.7), target(.9, .17, 1.7, track=2)], RADAR_M, t,
+                           [self.told(0), {**self.told(6, .9, 1.0), "track": 2}])
+            t += FRAME_MS
+        self.assertIn(postures.of(2), (SIT, STAND))
+        self.assertNotEqual(postures.of(1), FLOOR)
+
     def test_on_the_body_still_up_still_says_no(self):
         """on the 16-bin grid, where the body's still points tell (Bodies): 0.41 to 0.64 m on a chair"""
         postures = self.postures(True)
