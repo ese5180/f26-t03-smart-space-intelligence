@@ -213,6 +213,49 @@ class Floor(unittest.TestCase):
         self.assertGreater(me["x_mm"], 600)
 
 
+class KeepingStill(unittest.TestCase):
+    def test_a_sitter_whose_points_jump_about_does_not_coast_onto_the_person_beside_them(self):
+        """11/18 t2-sit: two people sat 1.5 m apart; one gave 1 or 2 points a frame spread 0.9 m across, the filter read a
+        speed of up to 0.9 m/s into that, and the track coasted onto the other sitter and was merged away"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(31)
+        left, right = (-.6, 2.2), (.9, 2.5)
+        out, t = run(tracker, still(*left, STILL_BIRTH_MS / 1000 + 1, n=9, height=.9) )
+        walk = [body(2.5 - 1.6 * k / 30, right[1], speed=.8, rng=rng) + body(*left, n=9, height=.9, rng=rng) for k in range(31)]
+        out, t = run(tracker, walk + [body(*right, n=4, height=.9, rng=rng) + body(*left, n=9, height=.9, rng=rng) for _ in range(20)], t)
+        self.assertEqual(len(out), 2)
+        mine = max(out, key=lambda o: o["x_mm"])["id"]
+        frames = []
+        for i in range(400):
+            pts = body(*left, n=9, height=.9, rng=rng)
+            if i % 2 == 0:   # one or two points across the sitter, still (speed 0), in runs to one side then the other
+                side = -.45 if (i // 12) % 2 else .3
+                pts += [[round((right[0] + side + rng.uniform(-.1, .1)) * 1000), round(right[1] * 1000), -700, 0, 80]
+                        for _ in range(rng.choice((1, 2)))]
+            frames.append(pts)
+        out, _ = run(tracker, frames, t)
+        me = next((o for o in out if o["id"] == mine), None)
+        self.assertIsNotNone(me)
+        self.assertLess(abs(me["x_mm"] / 1000 - right[0]), .5)
+        self.assertEqual(len(out), 2)
+
+
+    def test_keeping_still_a_track_has_no_speed_to_coast_on(self):
+        """what moved that track was its speed, read into points jumping about: still points give none"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(32)
+        out, t = run(tracker, still(.9, 2.5, STILL_BIRTH_MS / 1000 + 1, n=6, height=.9))
+        track = tracker.tracks[0]
+        for i in range(60):   # points in runs to one side and the other of them, all still
+            side = -.45 if (i // 6) % 2 else .3
+            run(tracker, [[[round((.9 + side + rng.uniform(-.1, .1)) * 1000), 2500, -700, 0, 80]]], t)
+            t += FRAME_MS
+        self.assertEqual((track.ax.v, track.ay.v), (0.0, 0.0))
+        before = (track.x, track.y)
+        run(tracker, [[] for _ in range(30)], t)
+        self.assertLess(math.hypot(track.x - before[0], track.y - before[1]), .01)
+
+
 class NotDown(unittest.TestCase):
     def test_a_low_track_the_hub_does_not_read_on_the_floor_is_not_held(self):
         tracker = Tracker(RADAR_H)

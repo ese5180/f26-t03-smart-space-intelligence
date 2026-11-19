@@ -65,6 +65,7 @@ WALK_LOST_MS = 2500       # a track last seen moving goes after this long with n
 STILL_LOST_MS = 60_000    # ...one last seen still after this long, if its points were a person's
 TENTATIVE_LOST_MS = 600   # one never shown, after this
 MOVING_M_S = .3           # faster than this a track is moving
+MOVING_MS = 1000          # a track is moving while it has had fast points this recently
 ACCEL_M_S2 = 1.5          # how fast a person's speed can change (the filter's process noise)
 POINT_SD_M = .18          # one point's place about its person's middle
 MIN_SD_M = .05
@@ -133,6 +134,7 @@ class Track:
         self.hits = []             # 1 or 0 for each of the last CONFIRM_FRAMES frames
         self.confirmed = False
         self.moving = True         # people come in walking
+        self.fast_ms = None        # when it last had fast points
         self.walk_from = (x, y)    # where it began, for 'walked'
         self.walked_ms = None
         self.close_ms = {}         # other track: since when the two have been within MERGE_M
@@ -293,7 +295,14 @@ class Tracker:
                 track.ay.update(my, r)
             track.z = .8 * track.z + .2 * sum(p[2] for p in mine) / n
             track.seen_ms = t_ms
-            track.moving = track.speed() >= MOVING_M_S or any(abs(p[3]) > FAST_M_S for p in mine)
+            if any(abs(p[3]) > FAST_M_S for p in mine):
+                track.fast_ms = t_ms
+            # moving is the radar's own word, fast points: a sitter's points spread 0.9 m across, their middle jumped
+            # about, and the filter's speed for them reached 0.9 m/s, so the track coasted 1.5 m onto the person sitting
+            # beside them (11/18 t2-sit). Keeping still, a track's speed is nothing.
+            track.moving = track.fast_ms is not None and t_ms - track.fast_ms <= MOVING_MS
+            if not track.moving:
+                track.ax.v = track.ay.v = 0.0
             if track.down_ms is not None:
                 track.ax.v = track.ay.v = 0.0
             track.upright = track.upright or track.z + self.radar_h - RULES_LOW_M > UPRIGHT_M
