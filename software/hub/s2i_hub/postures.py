@@ -309,6 +309,7 @@ class Track:
         self.bursts = []         # (t_ms the second began, x, y where the track was then) of bursts of fast points
         self.overs = deque()     # (t_ms, how far the body is over the line) over LINE_FOR_MS
         self.stood_ms = None     # when they were last seen standing up
+        self.standing_ms = None  # when last read standing, the track upright (fall_within_ms)
         self.fast = deque()      # (t_ms, fast points near this track)
         self.has_motion = False
         self.levels = deque()    # (t_ms, mean height of the points near this track)
@@ -325,6 +326,8 @@ class Postures:
     grid = GRID   # the radar's own, which its status says
     rate = 1.0    # frames a second over 10; the counts of frames and fast points were tuned at 10
     heard_down = False   # tracking.heard_down, which the caller says: someone heard going down needs no points to be on the floor
+    fall_within_ms = None   # care.fall_within_s, which the caller says: read standing, then on the floor this soon, is a fall
+                            # (straight down, the floor reads some 4.6 s after the last upright frame: FLOOR_HELD_MS and the window)
 
     def __init__(self):
         self.tracks = {}
@@ -839,8 +842,18 @@ class Postures:
                     entry.rose_or_sat_ms = t_ms   # seen getting up or sitting down, not the line wavering
                 if entry.posture == FLOOR and posture in UPRIGHT:
                     entry.off_floor_ms = t_ms
+                # standing, then on the floor within fall_within_ms: going down that fast is a fall, whatever the speed
+                # (the speeds of falls and of everyday moves overlap: 0.64 to 1.51 m/s at the fastest in 17 falls, up
+                # to 1.85 getting up and 2.03 lying down on purpose)
+                if (posture == FLOOR and self.fall_within_ms and entry.standing_ms is not None
+                        and t_ms - entry.standing_ms <= self.fall_within_ms):
+                    entry.dropped_ms = t_ms
                 entry.posture = posture
                 entry.swapped_ms = t_ms
+            # standing up: read standing with the track as high as someone upright (the label itself stays standing
+            # until the floor has read so for FLOOR_HELD_MS, so it says nothing about how fast they went down)
+            if entry.posture == STAND and entry.recent[-1][1] >= UPRIGHT_FROM_M:
+                entry.standing_ms = t_ms
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
         return notes
 

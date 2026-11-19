@@ -13,7 +13,8 @@ DEFAULTS = {
     "lights": {"alarm": True, "follow_path": True, "din_at_start": True,
                "scene": {"on": False, "effect": "static", "color": [255, 170, 90], "color2": [0, 0, 0], "brightness": 60,
                          "speed": 128, "segments": [1, 2, 3, 4], "reverse": False}},
-    "care": {"enabled": True, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 20, "abrupt_alert_s": 60},
+    # fall_within_s: read standing, then on the floor within this, is a fall, asked and told about at abrupt_*; 0 is off
+    "care": {"enabled": True, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 20, "abrupt_alert_s": 60, "fall_within_s": 0},
     # beds and sofas (rest.py): asked about after too long or too still there. The user's rules of 11/10. Each wait that is
     # learned stays between its _low_s and _high_s
     "rest": {"enabled": True, "night_from": "21:00", "night_to": "09:00",

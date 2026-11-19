@@ -893,6 +893,41 @@ class GoingDown(unittest.TestCase):
         self.assertTrue(postures.dropped(2))
 
 
+class FallWithin(unittest.TestCase):
+    """care.fall_within_s: read standing, then on the floor this soon, is a fall (the speeds of falls and of everyday
+    moves overlap, so how soon someone gets down tells instead)"""
+
+    @staticmethod
+    def down(postures, start_ms, frames=100):
+        for i in range(frames):   # on the way down and lying, points on the track all along, no sudden drop
+            postures.frame([target(.3, 0, 1.7)], RADAR_M, start_ms + i * FRAME_MS, {"track": 1, "near": 5, "toward": 0,
+                           "away": 0, "mean_m_s": 0, "height_m": .9 - RADAR_M, "top_m": .7 - RADAR_M})
+
+    def test_off_a_slow_reading_on_the_floor_is_no_fall(self):
+        postures = Postures()
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        self.down(postures, 8000)
+        self.assertEqual(postures.of(1), FLOOR)
+        self.assertFalse(postures.dropped(1))
+
+    def test_on_the_floor_soon_after_standing_is_a_fall(self):
+        postures = Postures()
+        postures.fall_within_ms = 6000   # straight down, the floor reads 4.6 s after the last upright frame
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        self.assertEqual(postures.of(1), STAND)
+        self.down(postures, 8000)
+        self.assertEqual(postures.of(1), FLOOR)
+        self.assertTrue(postures.dropped(1))
+
+    def test_on_the_floor_later_than_that_is_no_fall(self):
+        postures = Postures()
+        postures.fall_within_ms = 4000   # straight down, the floor reads 4.6 s after the last upright frame
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        self.down(postures, 8000)
+        self.assertEqual(postures.of(1), FLOOR)
+        self.assertFalse(postures.dropped(1))
+
+
 class HeardDown(unittest.TestCase):
     """tracking.heard_down: someone heard going down needs no points now to be on the floor (11/11 class: lying 1.7 m
     from someone standing gave none from 8 s on)."""

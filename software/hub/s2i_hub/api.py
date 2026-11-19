@@ -250,6 +250,7 @@ class CareSettings(BaseModel):
     alert_s: int = Field(ge=5, le=MAX_WAIT_S)
     abrupt_check_s: int = Field(ge=5, le=MAX_WAIT_S)
     abrupt_alert_s: int = Field(ge=5, le=MAX_WAIT_S)
+    fall_within_s: int = Field(default=0, ge=0, le=30)
 
     @model_validator(mode="after")
     def asks_before_telling(self):
