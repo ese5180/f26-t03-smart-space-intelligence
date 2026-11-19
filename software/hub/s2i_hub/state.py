@@ -14,9 +14,10 @@ from .health import LinkHealth
 from .people import People, Steady
 from .parts import parts as body_parts
 from .rest import RestWatch
-from .postures import Bodies, Facing, Postures
+from .postures import FLOOR, Bodies, Facing, Postures
 from . import presence as learned
 from .stature import Statures
+from .tracker import Tracker
 WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting down: the arms move getting up, and on 11/3
 # one was heard 2 s after a stand-up was read
 from .rooms import DEFAULT_RADAR, in_room
@@ -33,6 +34,8 @@ FOLLOWED_M, FOLLOWED_MS = 1.0, 30_000   # a track this close to where someone in
 SAME_TRACK_MS = 2000     # a track number back within this is the same track, wherever the tracker has moved it
 FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
 CLOUD_PARTS_MS = 500     # a frame's point cloud parts come together; one still short of a part by then is let go
+CLOUDLESS_MS = 2000      # (tracking.own_tracker) no whole cloud for this long: the node sends none, and the radar's own
+                         # tracks are used as they are
 INFO_WAIT_MS = 3000
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
@@ -94,6 +97,20 @@ class Node:
         return {"state": state, "link": self.link, "diag": self.diag, "status": self.status}
 
 
+
+class _AsGiven:
+    """Steady when our own tracker gives the tracks: nobody to hold"""
+    @staticmethod
+    def among(targets, *args, **kwargs):
+        return targets
+
+    @staticmethod
+    def holding(track):
+        return False
+
+
+AS_GIVEN = _AsGiven()
+
 class GatewayState:
     def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR, outline=None):
         self.id = gateway_id
@@ -141,6 +158,9 @@ class GatewayState:
         self.steady = Steady()
         self.people = People()
         self.presence = learned.Presence()   # the learned check on People's choice (tracking.learned)
+        self.own = None          # our own tracker on the point cloud (tracking.own_tracker), made when first used
+        self.held = None         # (own) a frame's tracks waiting for its cloud, with what came meanwhile
+        self.cloud_seen_ms = None   # (own) when a frame's whole cloud last came
         self.statures = Statures()           # each person's own head and body heights
         self.postures = Postures()
         self.motion_ms = None
@@ -271,7 +291,61 @@ class GatewayState:
         return self._serve(notes, now_ms)
 
     def packet(self, p, now_ms):
+        if self.settings["tracking"].get("own_tracker") or self.held is not None:
+            return self._own_packet(p, now_ms)
+        return self._one(p, now_ms)
+
+    def _one(self, p, now_ms):
         return self._serve(self._packet(p, now_ms) + self._review(now_ms), now_ms)
+
+    def _own_packet(self, p, now_ms):
+        """tracking.own_tracker: the tracks are made here from the point cloud (tracker.py), so a frame's tracks packet
+        waits for its cloud, and so does whatever comes meanwhile, kept in order (a packet behind one already had would
+        be dropped as out of order)."""
+        notes = []
+        on = self.settings["tracking"].get("own_tracker")
+        live = p.get("kind") == protocol.TARGETS and p.get("source") == "live_radar" and "invalid" not in p
+        if self.held is not None and (live or not on or now_ms - self.held["t_ms"] > CLOUD_PARTS_MS):
+            notes += self._let_go()
+        if live and on:
+            self.held = {"p": p, "t_ms": now_ms, "seen": set(), "parts": None, "points": [], "after": []}
+            return notes
+        if self.held is None:
+            return notes + self._one(p, now_ms)
+        held = self.held
+        held["after"].append((p, now_ms))
+        if (p.get("kind") == protocol.POINTS and "invalid" not in p and p.get("frame") == held["p"]["frame"]
+                and p["part"] not in held["seen"]):
+            held["seen"].add(p["part"])
+            held["parts"] = p["parts"]
+            held["points"] += p["points"]
+            if len(held["seen"]) == held["parts"]:
+                notes += self._let_go()
+        return notes
+
+    def _let_go(self):
+        held, self.held = self.held, None
+        p, now_ms = held["p"], held["t_ms"]
+        if held["parts"] is not None and len(held["seen"]) == held["parts"]:
+            self.cloud_seen_ms = now_ms
+        clouds = self.cloud_seen_ms is not None and now_ms - self.cloud_seen_ms <= CLOUDLESS_MS
+        paused = self.settings["privacy"]["paused"] and self.kind != "replay"
+        if clouds and not paused and self.settings["tracking"].get("own_tracker"):
+            p = self._own_frame(p, held["points"], now_ms)
+        notes = self._one(p, now_ms)
+        for q, t_ms in held["after"]:
+            notes += self._one(q, t_ms)
+        return notes
+
+    def _own_frame(self, p, points, now_ms):
+        """The frame's tracks and their summaries from our own tracker, which is told who the posture rules read on the
+        floor (someone down is held where they went down)."""
+        if self.own is None:
+            self.own = Tracker(self.radar_pose["height"])
+        self.own.radar_h = self.radar_pose["height"]
+        floor = {track for track, entry in self.postures.tracks.items() if entry.posture == FLOOR}
+        targets, motions = self.own.frame(now_ms, points, floor)
+        return {**p, "targets": targets, "motions": motions, "motion": motions[0] if motions else None, "own": True}
 
     def _serve(self, notes, now_ms):
         """Rules read the same notes the timeline gets, and their decisions join them."""
@@ -358,7 +432,8 @@ class GatewayState:
             self.cloud = {"frame": p["frame"], "t_ms": now_ms, "points": cloud, "hands": self.hands.frame(people, cloud, now_ms, radar, self._head_mm, self._seated),
                           "parts": self._parts(people, cloud, radar)}
             self.bodies.frame(people, cloud, now_ms)
-            self.presence.cloud(now_ms, cloud)
+            if not self.settings["tracking"].get("own_tracker"):
+                self.presence.cloud(now_ms, cloud)
             self.facing.frame(people, cloud, now_ms, self._rules_m(), radar)
             self.cloud_parts = None
 
@@ -490,18 +565,22 @@ class GatewayState:
         motions = protocol.motions_of(p)
         # Steady holds the nearest person against their track sliding off. Someone further away has fewer fast points
         # when they walk, so holding them too, untried, could leave them behind.
-        inside = self._in_the_room(self.steady.among(p["targets"], now_ms, p.get("motion"), set(self.hands.up)), now_ms)
+        # our own tracks (tracking.own_tracker) are people already, held where their points are: Steady and the learned
+        # check, which choose among the chip's, let them by
+        steady = AS_GIVEN if p.get("own") else self.steady
+        inside = self._in_the_room(steady.among(p["targets"], now_ms, p.get("motion"), set(self.hands.up)), now_ms)
         told = motions   # every track's points, held or not: one held where it was, with none, is nobody (People._hollow)
         if motions:
             self.motion_ms = now_ms
-            motions = [motion for motion in motions if not self.steady.holding(motion["track"])]
+            motions = [motion for motion in motions if not steady.holding(motion["track"])]
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self._rules_m()
         self.people.heard_down = self.postures.heard_down = bool(self.settings["tracking"].get("heard_down"))
         people = self.people.among(inside, now_ms, told, p["targets"])
-        self.presence.trees = self._learned()
-        people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
-                                     self.radar_pose)
+        if not p.get("own"):
+            self.presence.trees = self._learned()
+            people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
+                                         self.radar_pose)
         notes = self.postures.frame(people, self._rules_m(), now_ms, self._first_tops(people, motions, p["frame"]), self._arm_up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
         self.statures.frame(people, {motion["track"]: motion for motion in told}, self.postures.of, lambda track: track in self.hands.up,

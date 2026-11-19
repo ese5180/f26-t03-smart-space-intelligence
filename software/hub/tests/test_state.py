@@ -484,6 +484,74 @@ class NotReportingTests(unittest.TestCase):
         self.assertNotIn("routine.raised", kinds(notes))
 
 
+class OwnTracker(unittest.TestCase):
+    """tracking.own_tracker: the Hub makes the tracks from the point cloud (tracker.py) instead of taking the chip's"""
+
+    CHIP = {"id": 7, "x_mm": 2500, "y_mm": 3000, "z_mm": 0}   # the chip's track, somewhere else
+
+    def state(self, on=True, paused=False):
+        settings = merged(DEFAULTS, {"tracking": {"own_tracker": on}, "privacy": {"paused": paused}})
+        state = GatewayState("g", "gateway", settings=settings)
+        state.connection(True, 0)
+        return state
+
+    @staticmethod
+    def frame(state, k, seq, with_cloud=True):
+        """frame k: the chip's tracks packet, then the cloud in two parts, of someone walking 2 m off"""
+        t = 1000 + 80 * k
+        y = 2000 + 8 * k
+        body = [[dx, y + dy, dz, 800, 88] for dx, dy, dz in ((-80, 0, -400), (60, 40, -200), (0, -50, 0), (40, 30, -600),
+                                                            (-30, 60, -100), (20, -20, -300), (-60, -40, -500), (70, 10, -50))]
+        notes = state.packet({**packet(p.TARGETS, seq=seq), "source": "live_radar", "seq": 0, "frame": k,
+                              "targets": [dict(OwnTracker.CHIP)]}, t)
+        if with_cloud:
+            notes += state.packet(packet(p.POINTS, seq=seq + 1, frame=k, part=0, parts=2, points=body[:4]), t + 5)
+            notes += state.packet(packet(p.POINTS, seq=seq + 2, frame=k, part=1, parts=2, points=body[4:]), t + 10)
+        return notes
+
+    def walk(self, state, frames=40, with_cloud=True):
+        for k in range(frames):
+            self.frame(state, k, 1 + 3 * k, with_cloud)
+
+    def test_it_is_off_by_default_and_frames_are_taken_as_they_come(self):
+        self.assertFalse(DEFAULTS["tracking"]["own_tracker"])
+        state = self.state(on=False)
+        self.walk(state, 3)
+        self.assertIsNone(state.own)
+        self.assertIsNone(state.held)
+        self.assertEqual([t["id"] for t in state.frame["targets"]], [7])
+
+    def test_a_frame_waits_for_its_cloud_and_shows_the_tracks_made_from_it(self):
+        state = self.state()
+        self.walk(state)
+        shown = state.frame["targets"]
+        self.assertEqual(len(shown), 1)
+        self.assertNotEqual((shown[0]["x_mm"], shown[0]["y_mm"]), (2500, 3000))
+        self.assertAlmostEqual(shown[0]["y_mm"] / 1000, 2.3, delta=.3)
+        self.assertIsNone(state.held)   # the last frame's cloud came whole, so nothing waits
+
+    def test_with_no_cloud_the_chips_tracks_are_used(self):
+        state = self.state()
+        self.walk(state, 5, with_cloud=False)
+        self.assertEqual([t["id"] for t in state.frame["targets"]], [7])
+
+    def test_nothing_is_tracked_while_watching_is_paused(self):
+        state = self.state(paused=True)
+        self.walk(state, 5)
+        self.assertIsNone(state.own)
+        self.assertIsNone(state.frame)
+
+    def test_turned_off_a_waiting_frame_is_let_go_at_once(self):
+        state = self.state()
+        self.walk(state, 3)
+        self.frame(state, 3, 100, with_cloud=False)
+        self.assertIsNotNone(state.held)
+        state.settings = merged(DEFAULTS, {"tracking": {"own_tracker": False}})
+        state.packet(packet(p.GATEWAY_STATUS, seq=101, **dict.fromkeys(p.HEALTH_FIELDS, 0)), 2000)
+        self.assertIsNone(state.held)
+        self.assertEqual(state.frame["frame"], 3)
+
+
 class HeardDownSetting(unittest.TestCase):
     def flags(self, settings):
         state = GatewayState("g", "gateway", settings=settings)

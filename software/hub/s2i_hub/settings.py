@@ -34,8 +34,9 @@ DEFAULTS = {
     "person": {"height_m": 1.7},   # how tall whoever lives here is, for drawing them at their height
     # learned: s2i_hub/presence.py, the trained check on which tracks are people. heard_down: someone heard going down to
     # the floor is kept shown and may read on the floor with no points on them (people.py, postures.py); off until the
-    # user says
-    "tracking": {"learned": False, "heard_down": False},
+    # user says. own_tracker: the tracks made on the Hub from the point cloud (tracker.py) instead of the chip's; off
+    # until the evidence says and the user agrees
+    "tracking": {"learned": False, "heard_down": False, "own_tracker": False},
 }
 
 
