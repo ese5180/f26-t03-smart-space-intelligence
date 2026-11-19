@@ -1,0 +1,183 @@
+from pathlib import Path
+import math
+import random
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub.tracker import (CEILING_M, COLD_MS, MAX_ID, NEAR_M, RANGE_MIN_M, STILL_BIRTH_MS, STILL_LOST_MS,
+                             WALK_LOST_MS, Axis, Tracker, summarise)
+
+FRAME_MS = 80
+RADAR_H = 1.63
+
+
+def body(x, y, n=7, height=1.2, speed=0.0, spread=.08, snr_db=22, rng=None):
+    """n points of someone standing at (x, y) m, their middle height m over the floor, as the protocol lists points"""
+    rng = rng or random.Random(1)
+    return [[round((x + rng.gauss(0, spread)) * 1000), round((y + rng.gauss(0, spread)) * 1000),
+             round((height - RADAR_H + rng.gauss(0, .15)) * 1000), round(speed * 1000), snr_db * 4] for _ in range(n)]
+
+
+def run(tracker, frames, t0=0):
+    """frames: a list of each frame's points. Returns the targets of the last frame and the time after it."""
+    out = []
+    t = t0
+    for points in frames:
+        out, _ = tracker.frame(t, points)
+        t += FRAME_MS
+    return out, t
+
+
+def still(x, y, seconds, **kw):
+    rng = random.Random(7)
+    return [body(x, y, rng=rng, **kw) for _ in range(int(seconds * 1000 / FRAME_MS))]
+
+
+class Filter(unittest.TestCase):
+    def test_an_axis_comes_to_where_it_is_measured(self):
+        a = Axis(0.0)
+        for _ in range(50):
+            a.predict(.08)
+            a.update(1.0, .05 ** 2)
+        self.assertAlmostEqual(a.p, 1.0, delta=.02)
+
+    def test_an_axis_learns_a_steady_speed(self):
+        a = Axis(0.0)
+        for k in range(1, 60):
+            a.predict(.08)
+            a.update(k * .08 * .8, .05 ** 2)
+        self.assertAlmostEqual(a.v, .8, delta=.1)
+
+
+class Births(unittest.TestCase):
+    def test_someone_already_keeping_still_when_the_hub_starts_is_found(self):
+        out, _ = run(Tracker(RADAR_H), still(0.0, 2.0, STILL_BIRTH_MS / 1000 + 2))
+        self.assertEqual(len(out), 1)
+        self.assertAlmostEqual(out[0]["x_mm"] / 1000, 0.0, delta=.15)
+        self.assertAlmostEqual(out[0]["y_mm"] / 1000, 2.0, delta=.15)
+
+    def test_an_empty_room_has_nobody(self):
+        out, _ = run(Tracker(RADAR_H), [[] for _ in range(100)])
+        self.assertEqual(out, [])
+
+    def test_someone_walking_in_is_found_and_followed(self):
+        rng = random.Random(3)
+        frames = [body(-2.0 + .8 * k * FRAME_MS / 1000, 2.0, speed=.8, rng=rng) for k in range(50)]
+        out, _ = run(Tracker(RADAR_H), frames)
+        self.assertEqual(len(out), 1)
+        self.assertAlmostEqual(out[0]["x_mm"] / 1000, -2.0 + .8 * 49 * FRAME_MS / 1000, delta=.3)
+
+    def test_two_people_keeping_still_apart_are_two(self):
+        rng = random.Random(5)
+        frames = [body(-.8, 2.0, rng=rng) + body(.8, 2.0, rng=rng) for _ in range(60)]
+        out, _ = run(Tracker(RADAR_H), frames)
+        self.assertEqual(len(out), 2)
+
+    def test_one_body_is_one_person(self):
+        rng = random.Random(6)
+        frames = [body(0.0, 2.0, n=12, spread=.2, rng=rng) for _ in range(100)]
+        out, _ = run(Tracker(RADAR_H), frames)
+        self.assertEqual(len(out), 1)
+
+    def test_a_faint_group_behind_someone_in_their_bearing_is_their_reflection(self):
+        tracker = Tracker(RADAR_H)
+        _, t = run(tracker, still(0.0, 1.0, STILL_BIRTH_MS / 1000 + 2, n=10))
+        rng = random.Random(8)
+        frames = [body(0.0, 1.0, n=10, rng=rng) + body(0.0, 2.6, n=2, speed=.5, rng=rng) for _ in range(80)]
+        out, _ = run(tracker, frames, t)
+        self.assertEqual(len(out), 1)
+        self.assertLess(out[0]["y_mm"], 1500)
+
+    def test_after_the_start_someone_still_beside_a_person_is_not_taken_in_without_walking(self):
+        tracker = Tracker(RADAR_H)
+        _, t = run(tracker, still(0.0, 1.5, COLD_MS / 1000 + 1))
+        rng = random.Random(9)
+        out, _ = run(tracker, [body(0.0, 1.5, rng=rng) + body(1.4, 1.5, n=4, rng=rng) for _ in range(60)], t)
+        self.assertEqual(len(out), 1)
+
+
+class Losses(unittest.TestCase):
+    def test_someone_who_walks_out_goes_soon(self):
+        rng = random.Random(3)
+        tracker = Tracker(RADAR_H)
+        out, t = run(tracker, [body(-2.0 + .8 * k * FRAME_MS / 1000, 2.0, speed=.8, rng=rng) for k in range(50)])
+        self.assertEqual(len(out), 1)
+        out, _ = run(tracker, [[] for _ in range(int(WALK_LOST_MS / FRAME_MS) + 5)], t)
+        self.assertEqual(out, [])
+
+    def test_someone_keeping_still_is_kept_through_a_gap_with_no_points(self):
+        tracker = Tracker(RADAR_H)
+        out, t = run(tracker, still(0.0, 2.0, 6))
+        self.assertEqual(len(out), 1)
+        out, t = run(tracker, [[] for _ in range(int(10_000 / FRAME_MS))], t)
+        self.assertEqual(len(out), 1)
+        self.assertLess(10_000, STILL_LOST_MS)
+
+    def test_track_numbers_stay_clear_of_the_node_summary_entries(self):
+        tracker = Tracker(RADAR_H)
+        tracker.next_id = MAX_ID
+        out, _ = run(tracker, still(0.0, 2.0, STILL_BIRTH_MS / 1000 + 2))
+        self.assertLessEqual(out[0]["id"], MAX_ID)
+
+
+class Merges(unittest.TestCase):
+    def test_two_tracks_on_one_body_lying_down_become_one(self):
+        tracker = Tracker(RADAR_H)
+        _, t = run(tracker, still(-.4, 2.0, 6, height=.25) + [])
+        tracker.tracks[0].confirmed = True
+        rng = random.Random(4)
+        frames = [body(-.4, 2.0, n=4, height=.25, rng=rng) + body(.6, 2.0, n=4, height=.25, rng=rng) for _ in range(80)]
+        out, _ = run(tracker, frames, t)
+        self.assertEqual(len(out), 1)
+
+    def test_someone_lying_down_beside_someone_standing_stays_two(self):
+        """11/18 classroom: one lay down 0.85 m from someone standing; a lying body's reach is for two low tracks only"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(10)
+        walk_in = [body(-2.5 + 1.65 * k / 40, 2.4, speed=.8, rng=rng) + body(2.0 - 2.0 * k / 40, 2.6, speed=.8, rng=rng) for k in range(41)]
+        out, t = run(tracker, walk_in + [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, rng=rng) for _ in range(40)])
+        self.assertEqual(len(out), 2)
+        down = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=4, height=1.2 - .95 * k / 40, rng=rng) for k in range(41)]
+        lying = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=4, height=.25, rng=rng) for _ in range(200)]
+        out, _ = run(tracker, down + lying, t)
+        self.assertEqual(len(out), 2)
+        self.assertLess(min(o["z_mm"] for o in out) / 1000 + RADAR_H, .6)
+
+
+class Points(unittest.TestCase):
+    def test_points_at_the_radar_above_the_ceiling_or_under_the_floor_are_left_out(self):
+        tracker = Tracker(RADAR_H)
+        bad = [[0, round(RANGE_MIN_M * 500), -500, 0, 88], [0, 2000, round((CEILING_M + .2) * 1000), 0, 88],
+               [0, 2000, round(-(RADAR_H + .5) * 1000), 0, 88]]
+        out, _ = run(tracker, [bad * 3 for _ in range(100)])
+        self.assertEqual(out, [])
+
+    def test_the_summary_of_a_track_is_the_nodes(self):
+        target = {"id": 3, "x_mm": 0, "y_mm": 2000}
+        points = [[0, 2000, -400, 0, 80], [100, 2100, -600, 500, 80], [0, 2000, 600, -400, 80], [0, 2000 + round(NEAR_M * 1000) + 10, 0, 0, 80]]
+        m = summarise(target, points)
+        self.assertEqual(m["track"], 3)
+        self.assertEqual(m["near"], 3)
+        self.assertEqual((m["toward"], m["away"]), (1, 1))
+        self.assertAlmostEqual(m["height_m"], -0.133, places=3)
+        self.assertAlmostEqual(m["top_m"], 0.6, places=3)
+        self.assertEqual((m["raised"], m["raised_moving"]), (1, 1))
+        self.assertAlmostEqual(m["mean_m_s"], 0.05, places=3)
+
+    def test_the_summary_of_a_track_with_no_points_is_empty(self):
+        m = summarise({"id": 1, "x_mm": 0, "y_mm": 2000}, [])
+        self.assertEqual(m["near"], 0)
+        self.assertEqual(m["top_m"], 0.0)
+
+    def test_targets_come_nearest_first(self):
+        rng = random.Random(11)
+        frames = [body(.9, 3.0, rng=rng) + body(-.9, 1.2, rng=rng) for _ in range(60)]
+        out, _ = run(Tracker(RADAR_H), frames)
+        self.assertEqual(len(out), 2)
+        ranges = [math.hypot(t["x_mm"], t["y_mm"]) for t in out]
+        self.assertEqual(ranges, sorted(ranges))
+
+
+if __name__ == "__main__":
+    unittest.main()
