@@ -211,6 +211,14 @@ class Floor(unittest.TestCase):
         run(self.tracker, frames, self.t, self.floor)
         self.assertIn(self.id, [t.id for t in self.tracker.tracks])
 
+    def test_arms_moving_on_the_floor_make_no_new_track_beside_someone_down(self):
+        """11/18 17:25: falling, someone's arms made two tracks beside them and the fall was not seen as one"""
+        rng = self.rng
+        frames = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=4, height=.25, rng=rng) + body(.7, 2.7, n=4, height=.3, speed=1.0, rng=rng)
+                  for _ in range(40)]
+        out, _ = run(self.tracker, frames, self.t, self.floor)
+        self.assertEqual(len(out), 2)
+
     def test_read_up_again_they_are_followed_again(self):
         rng = self.rng
         _, t = run(self.tracker, [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=.25 + .95 * k / 40, rng=rng) for k in range(41)],
@@ -292,6 +300,78 @@ class FarOff(unittest.TestCase):
         frames = [body(.1, 1.8, n=1, height=.9, rng=rng) if i % 3 == 0 else [] for i in range(int(60_000 / FRAME_MS))]
         out, _ = run(tracker, frames)
         self.assertEqual(out, [])
+
+
+class FallSpeed(unittest.TestCase):
+    def test_a_fall_gives_the_speed_the_radar_reads_and_none_once_still(self):
+        """the Hub's care sees a fall in a speed of 1.4 m/s or more that stops within 1.5 s"""
+        tracker = Tracker(RADAR_H)
+        out, t = run(tracker, still(0.0, 2.0, STILL_BIRTH_MS / 1000 + 1))
+        rng = random.Random(51)
+        speeds = []
+        for i in range(8):   # going down fast: points moving 1.8 m/s
+            out, _ = tracker.frame(t, body(0.0, 2.0, n=6, height=1.0 - i * .1, speed=1.8, rng=rng))
+            t += FRAME_MS
+            speeds.append(math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000)
+        for i in range(20):  # still on the floor
+            out, _ = tracker.frame(t, body(0.0, 2.0, n=4, height=.25, rng=rng))
+            t += FRAME_MS
+        self.assertGreaterEqual(max(speeds), 1.4)
+        self.assertLessEqual(max(speeds), 2.5)   # the radar's 1.8 m/s across the floor, not a thousand times it
+        self.assertLess(math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000, .2)
+
+
+    def test_a_speed_read_down_to_the_floor_is_given_across_it(self):
+        """the radar reads speed along its line of sight; 11/18 17:25, 1.35 m/s read 2.9 m off and 1.2 m down"""
+        tracker = Tracker(RADAR_H)
+        out, t = run(tracker, still(0.0, 2.9, STILL_BIRTH_MS / 1000 + 1, height=.3))
+        out, _ = tracker.frame(t, [[0, 2900, round((.3 - RADAR_H) * 1000), 1350, 88]] * 5)
+        across = 1.35 * math.hypot(2.9, .3 - RADAR_H) / 2.9
+        self.assertAlmostEqual(math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000, across, delta=.02)
+        self.assertGreaterEqual(across, 1.4)
+
+    @staticmethod
+    def down(tracker, rng):
+        """someone standing 2.6 m off who goes down and lies there, read on the floor: their track and the time after"""
+        out, t = run(tracker, still(0.0, 2.6, STILL_BIRTH_MS / 1000 + 2))
+        number = out[0]["id"]
+        _, t = run(tracker, [body(0.0, 2.6, n=6, height=1.2 - .95 * k / 30, rng=rng) for k in range(31)], t)
+        _, t = run(tracker, [body(0.0, 2.6, n=6, height=.25, rng=rng) for _ in range(20)], t, {number})
+        return number, t
+
+    def test_someone_down_who_moves_one_way_on_the_floor_is_given_that_speed(self):
+        """11/18 17:25: lying down took 4 s, then the body moved 1.35 m/s one way and stopped; the chip's track gave 1.69"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(53)
+        number, t = self.down(tracker, rng)
+        out, _ = tracker.frame(t, body(0.0, 2.6, n=5, height=.25, speed=1.35, rng=rng), {number})
+        self.assertGreaterEqual(math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000, 1.4)
+
+    def test_someone_down_waving_from_the_floor_is_not_made_fast(self):
+        """11/4 19:55: a wave from the floor went +1.75 then -1.75 m/s half a second apart, and has to read as a wave"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(54)
+        number, t = self.down(tracker, rng)
+        top = 0.0
+        for i in range(20):
+            out, _ = tracker.frame(t, body(0.0, 2.6, n=5, height=.35, speed=1.75 if (i // 3) % 2 else -1.75, rng=rng), {number})
+            t += FRAME_MS
+            if i >= 3:   # once it has gone both ways
+                top = max(top, math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000)
+        self.assertLess(top, 1.4)
+
+    def test_a_waving_arm_does_not_make_someone_fast(self):
+        """the Hub's wave reading takes a fast track for someone walking"""
+        tracker = Tracker(RADAR_H)
+        out, t = run(tracker, still(0.0, 2.0, STILL_BIRTH_MS / 1000 + 1))
+        rng = random.Random(52)
+        top = 0.0
+        for i in range(30):   # standing, an arm up moving 1.2 m/s
+            pts = body(0.0, 2.0, n=6, height=1.1, rng=rng) + body(.25, 2.0, n=2, height=1.8, speed=1.2 if i % 2 else -1.2, rng=rng)
+            out, _ = tracker.frame(t, pts)
+            t += FRAME_MS
+            top = max(top, math.hypot(out[0]["vx_mm_s"], out[0]["vy_mm_s"]) / 1000)
+        self.assertLess(top, .7)
 
 
 class NotDown(unittest.TestCase):

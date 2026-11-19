@@ -81,7 +81,8 @@ LEVEL_M, LEVEL_FROM_M = .03, 2.0   # (and one at the radar's own height this far
                           # 15.8 dB at the median, where a person 2.5 m off gave 5.5 to 9 at 20 to 25 dB)
 STILL_FAINT_MS = 30_000   # ...and one with fewer than that goes after this long
 FAR_FROM_M = 2.5          # further off, people give fewer points: both rates fall with the cube of the range, and a
-FAR_WALK_LOST_MS = 15_000 # walker's track waits that much longer for points, at most this long
+FAR_WALK_LOST_MS = 15_000 # walker's track waits that much longer for points, at most this long,
+FAR_WALK_BEARING_DEG = 55 # and only this far either side of straight ahead (the view is 70)
 RULES_LOW_M = .17         # heights as the Hub's posture rules take them, the radar this much lower (state.py)
 UPRIGHT_M = .9            # someone held down on the floor was once this high with points: on the morning of 11/10, with
                           # the room empty, two tracks born low and still 3.6 and 4.2 m off were read on the floor, held
@@ -97,6 +98,11 @@ DOWN_OWN_M = .6           # points this close to someone down can be theirs howe
 DOWN_POINT_M = .5         # ...further off, only points under this height (a lying body's; standing legs reach 0.9 m)...
 DOWN_REACH_M = .9         # ...up to this far
 WALKED_OFF_M = .8         # someone got up and walked off: a track begun beside them got this much further from them
+DOWN_SETTLE_MS = 10_000   # and nobody new is begun beside someone this soon after they went down
+DESCENT_WINDOW_MS, DESCENT_DROP_M = 1000, .25   # going down: the height fell this much within this long,
+FAST_LOW_M = .9           # or its fast points are this low on average (a waving arm's are over the head or shoulder),
+FAST_SHARE = .5           # and this share of its points are fast
+ACROSS_MAX = 2.0          # a speed read along the line of sight is at most this much more across the floor (60 degrees down)
 RANGE_MIN_M = .15         # nearer the radar is its own clutter
 CEILING_M = .95           # higher than this above the radar is a reflection (postures.CEILING_M)
 FLOOR_BELOW_M = .3        # lower than this under the floor is a reflection too
@@ -138,6 +144,8 @@ class Track:
         self.confirmed = False
         self.moving = True         # people come in walking
         self.fast_ms = None        # when it last had fast points
+        self.heights = []          # (t_ms, z) over DESCENT_WINDOW_MS
+        self.ways = []             # (t_ms, going away) of its fast points over DESCENT_WINDOW_MS
         self.walk_from = (x, y)    # where it began, for 'walked'
         self.walked_ms = None
         self.close_ms = {}         # other track: since when the two have been within MERGE_M
@@ -259,9 +267,44 @@ class Tracker:
         self.tracks = [t for t in self.tracks if not self._lost(t, t_ms)]
         shown = {t.id: t for t in self.tracks if t.confirmed}
         targets = [{"id": t.id, "x_mm": round(t.x * 1000), "y_mm": round(t.y * 1000), "z_mm": round(t.z * 1000),
-                    "vx_mm_s": round(t.ax.v * 1000), "vy_mm_s": round(t.ay.v * 1000), "vz_mm_s": 0} for t in shown.values()]
+                    **self._speed(t), "vz_mm_s": 0} for t in shown.values()]
         targets.sort(key=lambda t: math.hypot(t["x_mm"], t["y_mm"]))
         return targets, [summarise(t, shown[t["id"]].mine) for t in targets]
+
+    def _speed(self, track):
+        """The speed given for a track: the filter's, but no slower than the radar's own reading of its fast points this
+        frame. The Hub's care sees a fall in a speed of 1.4 m/s or more that stops within 1.5 s (care.HARD_STOP_M_S), as
+        the chip's tracks give it; the filter, made to follow people walking, never got there, and on 11/18 at 17:25 and
+        in a drill on 11/4 a fall was asked about 17 and 2 s late."""
+        vx, vy = track.ax.v, track.ay.v
+        moving = [p for p in track.mine if abs(p[3]) / 1000 > FAST_M_S]   # (the protocol's points: mm and mm/s)
+        # the radar reads a point's speed along its line of sight, down to the point; the Hub's speeds are across the floor
+        # (the chip's tracks'), and a body going down or moving on the floor moves across it. On 11/18 at 17:25 the radar
+        # read 1.35 m/s 2.9 m off and 1.2 m below it: 1.47 m/s across the floor
+        fast = [abs(p[3]) / 1000 * min(ACROSS_MAX, math.hypot(p[0], p[1], p[2]) / max(1.0, math.hypot(p[0], p[1])))
+                for p in moving]
+        # only going down: a waving arm gives fast points too, high up, and the Hub's wave reading takes a track this fast
+        # for someone walking (v20 saw none of 23 waves). Going down: the height fell, or the fast points are low, as a
+        # falling body's are (the height of a track with a fall's points spread about lags behind)
+        descending = bool(track.heights) and max(z for _, z in track.heights) - track.z >= DESCENT_DROP_M
+        low = bool(moving) and sum(p[2] for p in moving) / len(moving) / 1000 + self.radar_h - RULES_LOW_M < FAST_LOW_M
+        # and the body, not an arm: most of its points fast, as falling (an arm waving sitting down is low as well, and
+        # in v21 three in five waves sitting were lost)
+        whole = bool(track.mine) and len(fast) >= FAST_SHARE * len(track.mine)
+        # someone down moving on the floor, but not waving from it: a wave goes both ways, one way and back within the second
+        # (11/4 19:55, +1.75 then -1.75 m/s half a second apart), and a wave from the floor has to read as a wave; on 11/18
+        # at 17:25 the body moved one way, +0.4 then +1.35 m/s, after lying down, and the Hub asked 20 s on, as on the chip
+        waving = track.down_ms is not None and len({away for _, away in track.ways}) > 1
+        if fast and whole and (descending or low) and not waving:
+            radial = sum(fast) / len(fast)
+            v = math.hypot(vx, vy)
+            if v < radial:
+                if v > 1e-6:
+                    vx, vy = vx / v * radial, vy / v * radial
+                else:
+                    r = math.hypot(track.x, track.y) or 1.0
+                    vx, vy = track.x / r * radial, track.y / r * radial
+        return {"vx_mm_s": round(vx * 1000), "vy_mm_s": round(vy * 1000)}
 
     def _got_up(self, t_ms):
         """Someone down who got up a step from where the track holds them, and walked off under a track of their own
@@ -283,14 +326,21 @@ class Tracker:
     def _associate(self, pts):
         owned = [[] for _ in self.tracks]
         for p in pts:
-            best, best_d = None, None
+            best, best_d, low = None, None, p[2] + self.radar_h - RULES_LOW_M < DOWN_POINT_M
             for i, t in enumerate(self.tracks):
                 d = math.hypot(p[0] - t.x, p[1] - t.y)
-                if t.down_ms is not None:   # someone on the floor takes low points near them, or any right on them
-                    reach = DOWN_OWN_M if p[2] + self.radar_h - RULES_LOW_M >= DOWN_POINT_M else DOWN_REACH_M
+                down = t.down_ms is not None
+                if down:   # someone on the floor takes low points near them, or any right on them
+                    reach = DOWN_REACH_M if low else DOWN_OWN_M
                 else:
                     reach = GATE_M + 2 * t.spread()
-                if d <= reach and (best_d is None or d < best_d):
+                if d > reach:
+                    continue
+                # low points within their reach are theirs before anyone upright's: on 11/4 a stray track drawn by a
+                # fall's points onto someone down was taken for them a moment, and the Hub asked 2.4 s late
+                first = down and low
+                taken_first = best is not None and self.tracks[best].down_ms is not None and low
+                if best is None or (first and not taken_first) or (first == taken_first and d < best_d):
                     best, best_d = i, d
             if best is not None:
                 owned[best].append(p)
@@ -314,9 +364,11 @@ class Tracker:
                 track.ax.update(mx, r)
                 track.ay.update(my, r)
             track.z = .8 * track.z + .2 * sum(p[2] for p in mine) / n
+            track.heights = [h for h in track.heights if t_ms - h[0] <= DESCENT_WINDOW_MS] + [(t_ms, track.z)]
             track.seen_ms = t_ms
             if any(abs(p[3]) > FAST_M_S for p in mine):
                 track.fast_ms = t_ms
+            track.ways = [w for w in track.ways if t_ms - w[0] <= DESCENT_WINDOW_MS] + [(t_ms, p[3] > 0) for p in mine if abs(p[3]) > FAST_M_S]
             # moving is the radar's own word, fast points: a sitter's points spread 0.9 m across, their middle jumped
             # about, and the filter's speed for them reached 0.9 m/s, so the track coasted 1.5 m onto the person sitting
             # beside them (11/18 t2-sit). Keeping still, a track's speed is nothing.
@@ -384,7 +436,14 @@ class Tracker:
                 still = False
             if not (walking or still):
                 continue
-            if any(math.hypot(x - t.x, y - t.y) < BIRTH_APART_M for t in self.tracks if not (walking and t.down_ms is not None)):
+            upright = sum(m[3] for m in members) / len(members) + self.radar_h - RULES_LOW_M >= UPRIGHT_M
+            # beside someone down only someone up and walking is new (they got up a step away): on 11/18 at 17:25 the
+            # arms of someone falling made two tracks beside them, the falling points were shared out, and the fall
+            # was not seen as one
+            # nor in the first seconds after they went down: on 11/4 in a fall drill the body flung points up beside them,
+            # a track began there, the person's was taken for part of it a moment, and the Hub asked 2.4 s late
+            if any(math.hypot(x - t.x, y - t.y) < BIRTH_APART_M for t in self.tracks
+                   if not (walking and upright and t.down_ms is not None and t_ms - t.down_ms >= DOWN_SETTLE_MS)):
                 continue
             if self._mirrored(x, y, len(recent), t_ms):
                 continue
@@ -426,10 +485,16 @@ class Tracker:
         d = math.hypot(a.x - b.x, a.y - b.y)
         if d <= MERGE_M:
             return True
-        if (a.down_ms is None) != (b.down_ms is None):
-            return False   # someone on the floor beside someone upright are two
-        if d <= LYING_REACH_M and max(a.z, b.z) + self.radar_h < LYING_M:
-            return True   # both low: one body lying. One low beside one upright is someone lying beside someone standing
+        down = a.down_ms is not None or b.down_ms is not None
+        if down:
+            if max(a.z, b.z) + self.radar_h - RULES_LOW_M >= LYING_M:   # (heights as the posture rules take them)
+                return False   # someone on the floor beside someone upright are two
+            if d <= LYING_REACH_M:
+                return True    # a second low track on someone fallen, never seen upright and so never held down itself, was
+                               # asked and told about as well (11/18 17:25)
+        elif d <= LYING_REACH_M and max(a.z, b.z) + self.radar_h < LYING_M:
+            return True        # both low: one body lying (people sitting low read low too as the posture rules take height:
+                               # two sitting 1.5 m apart on 11/18 were made one when this was taken that way, v20)
         mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
         r = math.hypot(mx, my)
         if r <= 0:
@@ -465,6 +530,10 @@ class Tracker:
         if track.down_ms is not None:
             return quiet > DOWN_KEEP_MS
         if track.moving:
-            return quiet > min(WALK_LOST_MS / _nearness(track.x, track.y), FAR_WALK_LOST_MS)   # (11/18: walking to a seat
-            # 3.9 m off, the points stopped there for longer than 2.5 s, and the track went with its person sitting there)
+            wait = WALK_LOST_MS
+            if abs(math.degrees(math.atan2(track.x, track.y))) <= FAR_WALK_BEARING_DEG:
+                # far off, well inside the view: walking to a seat 3.9 m off on 11/18, the points stopped there longer
+                # than 2.5 s, and the track went with its person sitting there. Not at the sides, where people walk out
+                wait = min(WALK_LOST_MS / _nearness(track.x, track.y), FAR_WALK_LOST_MS)
+            return quiet > wait
         return quiet > STILL_LOST_MS or (track.faint_ms is not None and t_ms - track.faint_ms > STILL_FAINT_MS)
