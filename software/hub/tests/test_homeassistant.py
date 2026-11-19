@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 import tempfile
 import threading
-import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -689,14 +688,12 @@ class FramePath(Bridge):
             return real(*args, **kwargs)
         client.publish = stuck
         publishing = asyncio.create_task(self.step())
-        started = time.monotonic()
-        beats = 0
-        while time.monotonic() - started < .2:
+        # the loop goes on, frames and all, while the broker holds the publish (counted in turns of the loop, not
+        # timed: on a busy machine 0.2 s held only 3 turns, and a test of more than 5 in 0.2 s failed)
+        for _ in range(20):
             await asyncio.sleep(.01)
             self.frame(SOMEONE)
-            beats += 1
         self.assertFalse(publishing.done())
-        self.assertGreater(beats, 5)
         release.set()
         await publishing
 

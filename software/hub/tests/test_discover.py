@@ -62,14 +62,18 @@ class Probe(unittest.IsolatedAsyncioTestCase):
         server.close()
 
     async def test_the_first_gateway_to_answer_ends_the_search(self):
+        answered = []
+
         async def probe(host, port):
             await asyncio.sleep(.05 if host == "10.0.0.9" else 5)
+            answered.append(host)
             return host == "10.0.0.9"
-        started = asyncio.get_running_loop().time()
         with mock.patch.object(discover, "_is_gateway", probe):
             found = await discover.find_first(["10.0.0.9", *(f"10.0.0.{n}" for n in range(10, 200))], 7402)
         self.assertEqual(found, "10.0.0.9")
-        self.assertLess(asyncio.get_running_loop().time() - started, 1)
+        # none of the slow ones was waited for. (Not timed: on a busy machine, starting and stopping 191 probes took
+        # 1.66 s, and a 1 s limit failed.)
+        self.assertEqual(answered, ["10.0.0.9"])
 
     async def test_no_answer_finds_nothing(self):
         async def probe(host, port):
