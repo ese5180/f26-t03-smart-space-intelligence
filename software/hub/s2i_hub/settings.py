@@ -36,8 +36,9 @@ DEFAULTS = {
     # learned: s2i_hub/presence.py, the trained check on which tracks are people. heard_down: someone heard going down to
     # the floor is kept shown and may read on the floor with no points on them (people.py, postures.py); off until the
     # user says. own_tracker: the tracks made on the Hub from the point cloud (tracker.py) instead of the chip's; off
-    # until the evidence says and the user agrees
-    "tracking": {"learned": False, "heard_down": False, "own_tracker": False},
+    # until the evidence says and the user agrees. own_summaries: each chip track's summary made on the Hub from the points
+    # nearest it, for the wave detector (state.py); off until the evidence says
+    "tracking": {"learned": False, "heard_down": False, "own_tracker": False, "own_summaries": False},
 }
 
 

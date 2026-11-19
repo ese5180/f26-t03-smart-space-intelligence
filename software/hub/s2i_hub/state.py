@@ -17,7 +17,7 @@ from .rest import RestWatch
 from .postures import FLOOR, Bodies, Facing, Postures
 from . import presence as learned
 from .stature import Statures
-from .tracker import Tracker
+from .tracker import Tracker, summarise
 WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting down: the arms move getting up, and on 11/3
 # one was heard 2 s after a stand-up was read
 from .rooms import DEFAULT_RADAR, in_room
@@ -291,9 +291,13 @@ class GatewayState:
         return self._serve(notes, now_ms)
 
     def packet(self, p, now_ms):
-        if self.settings["tracking"].get("own_tracker") or self.held is not None:
+        if self._waits_for_cloud() or self.held is not None:
             return self._own_packet(p, now_ms)
         return self._one(p, now_ms)
+
+    def _waits_for_cloud(self):
+        tracking = self.settings["tracking"]
+        return bool(tracking.get("own_tracker") or tracking.get("own_summaries"))
 
     def _one(self, p, now_ms):
         return self._serve(self._packet(p, now_ms) + self._review(now_ms), now_ms)
@@ -303,7 +307,7 @@ class GatewayState:
         waits for its cloud, and so does whatever comes meanwhile, kept in order (a packet behind one already had would
         be dropped as out of order)."""
         notes = []
-        on = self.settings["tracking"].get("own_tracker")
+        on = self._waits_for_cloud()
         live = p.get("kind") == protocol.TARGETS and p.get("source") == "live_radar" and "invalid" not in p
         if self.held is not None and (live or not on or now_ms - self.held["t_ms"] > CLOUD_PARTS_MS):
             notes += self._let_go()
@@ -332,6 +336,8 @@ class GatewayState:
         paused = self.settings["privacy"]["paused"] and self.kind != "replay"
         if clouds and not paused and self.settings["tracking"].get("own_tracker"):
             p = self._own_frame(p, held["points"], now_ms)
+        elif clouds and not paused and self.settings["tracking"].get("own_summaries"):
+            p = self._own_summaries(p, held["points"])
         notes = self._one(p, now_ms)
         for q, t_ms in held["after"]:
             notes += self._one(q, t_ms)
@@ -346,6 +352,23 @@ class GatewayState:
         floor = {track for track, entry in self.postures.tracks.items() if entry.posture == FLOOR}
         targets, motions = self.own.frame(now_ms, points, floor)
         return {**p, "targets": targets, "motions": motions, "motion": motions[0] if motions else None, "own": True}
+
+    @staticmethod
+    def _own_summaries(p, points):
+        """tracking.own_summaries: for the wave detector only, each chip track summed up here from the points nearest it
+        alone. The node sums up every point within NEAR_M of a track, so whoever is beside them lends them their arm: of
+        31 waves outside wave steps, 23 came while two or three people were in the class on 11/18. Postures, People and
+        the floor keep the node's own: given only the nearest points, the second of two chip tracks on one person
+        sitting kept their legs alone, read on the floor and was told about (11/11 17:07)."""
+        targets = [t for t in p.get("targets") or []]
+        if not targets:
+            return {**p, "wave_motions": []}
+        own = {t["id"]: [] for t in targets}
+        for point in points:
+            nearest = min(targets, key=lambda t: (point[0] - t.get("x_mm", 0)) ** 2 + (point[1] - t.get("y_mm", 0)) ** 2)
+            own[nearest["id"]].append(point)
+        ordered = sorted(targets, key=lambda t: math.hypot(t.get("x_mm", 0), t.get("y_mm", 0)))
+        return {**p, "wave_motions": [summarise(t, own[t["id"]]) for t in ordered]}
 
     def _serve(self, notes, now_ms):
         """Rules read the same notes the timeline gets, and their decisions join them."""
@@ -574,6 +597,8 @@ class GatewayState:
             self.motion_ms = now_ms
             motions = [motion for motion in motions if not steady.holding(motion["track"])]
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
+            if "wave_motions" in p:
+                p["wave_motions"] = [m for m in p["wave_motions"] if not steady.holding(m["track"])]
         self.people.radar_m = self._rules_m()
         self.people.heard_down = self.postures.heard_down = bool(self.settings["tracking"].get("heard_down"))
         self.postures.fall_within_ms = self.settings["care"].get("fall_within_s", 0) * 1000 or None
@@ -638,7 +663,7 @@ class GatewayState:
     def _wave(self, p, now_ms):
         """Each track the node speaks of has a detector of its own; one it falls silent about starts again."""
         notes, heard = [], set()
-        for motion in p.get("motions") or []:
+        for motion in p["wave_motions"] if "wave_motions" in p else p.get("motions") or []:
             target = next((t for t in self.frame["targets"] if t["id"] == motion["track"]), None)
             if target is None:
                 continue

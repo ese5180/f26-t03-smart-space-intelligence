@@ -552,6 +552,50 @@ class OwnTracker(unittest.TestCase):
         self.assertEqual(state.frame["frame"], 3)
 
 
+class OwnSummaries(unittest.TestCase):
+    """tracking.own_summaries: the chip's tracks, each one's summary made on the Hub from the points nearest it alone"""
+
+    A = {"id": 7, "x_mm": 0, "y_mm": 2000, "z_mm": -400}
+    B = {"id": 8, "x_mm": 600, "y_mm": 2000, "z_mm": -400}
+
+    @staticmethod
+    def cloud():
+        """A sitting still, B beside them waving an arm high (0.65 m to the side of A: within the node's 0.8 m of both)"""
+        a = [[dx, 2000 + dy, -600 + dz, 0, 88] for dx, dy, dz in ((-50, 0, 0), (40, 30, 100), (0, -40, -100), (30, 20, 50))]
+        b = [[600 + dx, 2000 + dy, -600 + dz, 0, 88] for dx, dy, dz in ((-50, 0, 0), (40, 30, 100), (0, -40, -100))]
+        arm = [[650, 2000, 900, 900, 88], [660, 2010, 920, -900, 88]]   # 1.5 m over the others' middle
+        return a + b + arm
+
+    def test_a_neighbours_arm_is_not_summed_up_as_theirs(self):
+        p = {"targets": [dict(self.A), dict(self.B)], "motions": ["the node's"]}
+        out = GatewayState._own_summaries(p, self.cloud())
+        self.assertEqual(out["motions"], ["the node's"])   # postures, People and the floor keep the node's summaries
+        motions = {m["track"]: m for m in out["wave_motions"]}
+        self.assertEqual(motions[7]["raised_moving"], 0)
+        self.assertGreater(motions[8]["raised_moving"], 0)
+        self.assertEqual(motions[7]["near"], 4)
+
+    def state(self, on):
+        state = GatewayState("g", "gateway", settings=merged(DEFAULTS, {"tracking": {"own_summaries": on}}))
+        state.connection(True, 0)
+        return state
+
+    def test_off_by_default_and_on_a_frame_waits_for_its_cloud_with_the_chips_tracks(self):
+        self.assertFalse(DEFAULTS["tracking"]["own_summaries"])
+        shown = {}
+        for on in (False, True):
+            state = self.state(on)
+            state.packet({**packet(p.TARGETS, seq=1), "source": "live_radar", "seq": 0, "frame": 1,
+                          "targets": [dict(self.A), dict(self.B)]}, 1000)
+            self.assertEqual(state.held is not None, on)
+            state.packet(packet(p.POINTS, seq=2, frame=1, part=0, parts=1, points=self.cloud()), 1005)
+            self.assertIsNone(state.held)
+            self.assertEqual(state.frame["frame"], 1)
+            self.assertIsNone(state.own)   # the chip's tracks, not our tracker's
+            shown[on] = sorted(t["id"] for t in state.frame["targets"])
+        self.assertEqual(shown[True], shown[False])
+
+
 class HeardDownSetting(unittest.TestCase):
     def flags(self, settings):
         state = GatewayState("g", "gateway", settings=settings)
