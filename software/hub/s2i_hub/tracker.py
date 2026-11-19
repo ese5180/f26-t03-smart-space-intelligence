@@ -81,15 +81,17 @@ DOWN_M, UP_M = .6, .75    # with points, a track's height under this is someone 
 RULES_LOW_M = .17         # its height taken as the Hub's posture rules take it, the radar this much lower (state.py), so
                           # down here and on the floor there begin together: from the real height, v6 was down seconds
                           # after the floor was read, and the track wandered meanwhile
-DESCENT_MS, DESCENT_M = 15_000, 1.0   # going down: upright this recently, this close to where it is down
+DESCENT_MS, DESCENT_M = 8000, 1.6     # going down where they stood: upright this recently, and all of that time within
+                          # a lying body's length (people.LYING_MM, postures.DESCENT_M): walking out is not going down
 DOWN_KEEP_MS = 600_000    # someone down is kept this long without points (the Hub asks at 20 to 40 s, alerts at 60 to
                           # 120, and keeps watching where a lost one was)
-DOWN_SD_M = .5            # held still: a lying body's points spread along it, and the Hub's care timer starts again when
-                          # a track moves 0.45 m (care.STILL_M); v5 let it wander and asked 35 s late in a fall drill
+                          # Held still where they went down: a lying body's points spread along it, the Hub's care timer
+                          # starts again when a track moves 0.45 m (care.STILL_M; v5 let it wander and asked 35 s late in
+                          # a fall drill), and a neighbour's legs pulled it over to them in v7
 DOWN_OWN_M = .6           # points this close to someone down can be theirs however high (getting up beside where the
                           # middle of the lying body was), the nearest track's as always; someone standing beside them is
                           # further off (0.85 m in class), and at 0.9 m (v6) took the track of someone lying down...
-DOWN_POINT_M = .9         # ...further off, only points under this height...
+DOWN_POINT_M = .5         # ...further off, only points under this height (a lying body's; standing legs reach 0.9 m)...
 DOWN_REACH_M = .9         # ...up to this far
 UP_HOLD_MS = 2000         # up again once over UP_M this long: someone walking past them lifts it for a moment
 RANGE_MIN_M = .15         # nearer the radar is its own clutter
@@ -140,7 +142,7 @@ class Track:
         self.faint_ms = None       # since when that has been under KEEP_RATE
         self.down_ms = None        # since when it has been down on the floor (DOWN_M), or None
         self.up_ms = None          # since when, down, its height has been over UP_M
-        self.upright = []          # (t_ms, x, y) when its height was over UP_M with points, over DESCENT_MS
+        self.path = []             # (t_ms, x, y, upright: height over UP_M) in frames with points, over DESCENT_MS
         self.mine = []             # the points it took this frame, as the protocol lists them
 
     @property
@@ -232,12 +234,22 @@ class Tracker:
         self.pool = [p for p in self.pool if t_ms - p[0] <= STILL_BIRTH_MS]
         self._births(t_ms)
         self._merge(t_ms)
+        self._got_up(t_ms)
         self.tracks = [t for t in self.tracks if not self._lost(t, t_ms)]
         shown = {t.id: t for t in self.tracks if t.confirmed}
         targets = [{"id": t.id, "x_mm": round(t.x * 1000), "y_mm": round(t.y * 1000), "z_mm": round(t.z * 1000),
                     "vx_mm_s": round(t.ax.v * 1000), "vy_mm_s": round(t.ay.v * 1000), "vz_mm_s": 0} for t in shown.values()]
         targets.sort(key=lambda t: math.hypot(t["x_mm"], t["y_mm"]))
         return targets, [summarise(t, shown[t["id"]].mine) for t in targets]
+
+    def _got_up(self, t_ms):
+        """Someone down who got up a step from where the track holds them, and walked off under a track of their own
+        begun beside it since, is not down there any more: the old track goes."""
+        walkers = [t for t in self.tracks if t.confirmed and t.down_ms is None and t.walked_ms is not None]
+        for down in [t for t in self.tracks if t.down_ms is not None]:
+            if any(w.born_ms > down.down_ms and math.hypot(w.walk_from[0] - down.x, w.walk_from[1] - down.y) <= LYING_REACH_M
+                   for w in walkers):
+                down.down_ms, down.confirmed, down.seen_ms = None, False, t_ms - 10 * TENTATIVE_LOST_MS
 
     def walked(self, number):
         """When this track first walked 0.8 m from where it began, or None (People.walked)."""
@@ -272,19 +284,19 @@ class Tracker:
         if mine:
             n = len(mine)
             mx, my = sum(p[0] for p in mine) / n, sum(p[1] for p in mine) / n
-            r = DOWN_SD_M ** 2 if track.down_ms is not None else max(MIN_SD_M, POINT_SD_M / math.sqrt(n)) ** 2
-            track.ax.update(mx, r)
-            track.ay.update(my, r)
+            if track.down_ms is None:
+                r = max(MIN_SD_M, POINT_SD_M / math.sqrt(n)) ** 2
+                track.ax.update(mx, r)
+                track.ay.update(my, r)
             track.z = .8 * track.z + .2 * sum(p[2] for p in mine) / n
             track.seen_ms = t_ms
             track.moving = track.speed() >= MOVING_M_S or any(abs(p[3]) > FAST_M_S for p in mine)
             height = track.z + self.radar_h - RULES_LOW_M
-            if height > UP_M:
-                track.upright.append((t_ms, track.x, track.y))
-            track.upright = [u for u in track.upright if t_ms - u[0] <= DESCENT_MS]
+            track.path = [u for u in track.path if t_ms - u[0] <= DESCENT_MS] + [(t_ms, track.x, track.y, height > UP_M)]
             if track.down_ms is not None:
                 track.ax.v = track.ay.v = 0.0
-            if track.down_ms is None and height < DOWN_M and any(math.hypot(track.x - x, track.y - y) <= DESCENT_M for _, x, y in track.upright):
+            if (track.down_ms is None and height < DOWN_M and any(up for *_, up in track.path)
+                    and all(math.hypot(track.x - x, track.y - y) <= DESCENT_M for _, x, y, _ in track.path)):
                 track.down_ms = t_ms
             elif track.down_ms is not None and height > UP_M:
                 track.up_ms = track.up_ms or t_ms
@@ -350,7 +362,7 @@ class Tracker:
                 still = False
             if not (walking or still):
                 continue
-            if any(math.hypot(x - t.x, y - t.y) < BIRTH_APART_M for t in self.tracks):
+            if any(math.hypot(x - t.x, y - t.y) < BIRTH_APART_M for t in self.tracks if not (walking and t.down_ms is not None)):
                 continue
             if self._mirrored(x, y, len(recent), t_ms):
                 continue

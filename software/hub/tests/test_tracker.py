@@ -190,6 +190,15 @@ class Floor(unittest.TestCase):
         now = self.lying(out)[0]
         self.assertLess(math.hypot(now["x_mm"] - lying["x_mm"], now["y_mm"] - lying["y_mm"]) / 1000, .45)
 
+    def test_someone_getting_up_a_step_away_and_walking_off_leaves_nobody_down(self):
+        rng = self.rng
+        frames = [body(-.85, 2.4, rng=rng) for _ in range(10)]
+        frames += [body(-.85, 2.4, rng=rng) + body(1.0 + .8 * k * FRAME_MS / 1000, 2.6, speed=.8, rng=rng) for k in range(60)]
+        out, _ = run(self.tracker, frames, self.t)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(all(t.down_ms is None for t in self.tracker.tracks))
+        self.assertGreater(max(o["x_mm"] for o in out), 2000)
+
     def test_someone_getting_up_is_up_again(self):
         rng = self.rng
         frames = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=.25 + .95 * k / 40, rng=rng) for k in range(41)]
