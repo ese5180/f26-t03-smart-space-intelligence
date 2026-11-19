@@ -23,8 +23,9 @@
 | 独立录音、传输、指令和播放任务 | 部分：播放已是独立线程；采集仍运行在 Zephyr main 线程 |
 | BLE → gateway → 电脑识别 | 待开发，协议需与队友约定 |
 | 电脑指令 → gateway → XIAO 播放提示音 | 待开发 |
+| 外壳：3D 打印底壳 + 盖板，另有激光切割亚克力盖板 | 设计完成，打印文件已生成；待 RPL 打印，扬声器安装孔距待实测，见[外壳](#外壳) |
 
-2026-11-11 加入实时 PCM 串流后已在本机完成干净编译，生成 UF2。Flash 使用 64564 B，RAM 使用 64668 B；见 [构建记录](docs/verification.md)。真实采集与声学效果仍需在板上测试。原窗帘/电机应用已取消。
+2026-11-19 加入 I²S 扬声器测试后已完成干净编译，无警告。Flash 使用 77548 B，RAM 使用 71968 B；见[验证记录](docs/verification.md)。麦克风采集和 PCM 串流已上板验证；扬声器的实际声音要等接上功放再测。原窗帘/电机应用已取消。
 
 ## 本地与 GitHub
 
@@ -36,6 +37,7 @@
 - 网页源码：[docs/wiring.html](docs/wiring.html)；[部署与更新记录](docs/site-hosting.md)。
 - 静态接线图：[PNG](docs/assets/wiring.png) · [SVG](docs/assets/wiring.svg)。
 - 模板来源与改动：[docs/template-origin.md](docs/template-origin.md)。
+- 外壳 3D 模型（下载后用浏览器打开）：[docs/enclosure/enclosure-model.html](docs/enclosure/enclosure-model.html)；打印提交说明：[docs/enclosure/print/README.md](docs/enclosure/print/README.md)。
 
 ## 文件结构
 
@@ -61,9 +63,19 @@ xiao_audio_node/
 │   ├── verification.md
 │   ├── site-hosting.md
 │   ├── wiring.html
-│   └── assets/
-│       ├── wiring.png
-│       └── wiring.svg
+│   ├── assets/
+│   │   ├── wiring.png
+│   │   └── wiring.svg
+│   └── enclosure/
+│       ├── enclosure-model.html # 可旋转的外壳 3D 模型：零件位置、接线、开口
+│       ├── cad/
+│       │   ├── build_enclosure.py # 参数化生成 STL 和 DXF
+│       │   └── requirements.txt
+│       └── print/
+│           ├── README.md                       # RPL 提交说明、邮件模板、装配用料
+│           ├── zhaiwy_ESE5180_Base.STL         # 底壳
+│           ├── zhaiwy_ESE5180_Lid.STL          # 盖板
+│           └── zhaiwy_ESE5180_LaserLid_mm.dxf  # 激光切割亚克力盖板
 └── LICENSE
 ```
 
@@ -422,9 +434,44 @@ XIAO 从电脑 USB-C 供电；外部 +5V 只接功放，不接已插电脑 USB �
 
 D8/D9/D10 默认是板级 SPI2 的引脚，overlay 已关闭 SPI2，并把这三个脚分给 I2S0（SCK=P1.13，LRCK=P1.14，SDOUT=P1.15，不输出 MCK）。麦克风用的是 PDM 外设和板内引脚，和 I²S 互不占用。
 
+上面是桌面调试时的接法。装进外壳后改由 USB-C PD 诱骗板统一供电，见下一节。
+
+## 外壳
+
+四个部件装进一个 86 × 42 × 38 mm 的盒子（底壳 36 mm + 盖板 2 mm），用 PLA 3D 打印。
+
+- **3D 模型**：[docs/enclosure/enclosure-model.html](docs/enclosure/enclosure-model.html)，用浏览器打开，可以用鼠标旋转。点零件或开口能看尺寸和说明，也可以打开盖板、切换使用姿态。
+- **打印文件**：[docs/enclosure/print/](docs/enclosure/print/)，里面的 README 写了 RPL 的提交规定、邮件模板、打印参数和装配用料。
+- **参数化源文件**：[docs/enclosure/cad/build_enclosure.py](docs/enclosure/cad/build_enclosure.py)。改尺寸后重新生成 STL 和 DXF：
+
+  ```sh
+  pip install -r docs/enclosure/cad/requirements.txt
+  python docs/enclosure/cad/build_enclosure.py --pennkey zhaiwy --out docs/enclosure/print
+  ```
+
+布局：
+
+- **XIAO 翻面放**，元件面朝下，麦克风正对底板上的 Ø2.2 mm 收音孔，中间垫一块打了孔的 2 mm 泡棉。功放和诱骗板正面朝上。
+- **扬声器**装在盖板内侧，盖板上开出声孔。
+- **使用时盒子侧放**：底板（麦克风孔）朝前，盖板（出声孔）朝后，避免扬声器的声音直接灌进麦克风。
+- **开口 A**：电源 USB-C，接 PD 充电头或 5V 适配器。**开口 B**：XIAO 的 USB-C，刷机和看串口用，是开到底边的 U 形槽。
+
+装进外壳后的供电：
+
+| 起点 | 终点 |
+|---|---|
+| 诱骗板 5V | MAX98357A VIN |
+| 诱骗板 5V | 肖特基二极管（1N5819 / SS14）→ XIAO 5V 脚，色环（阴极）朝 XIAO |
+| 诱骗板 GND | MAX98357A GND、XIAO GND |
+
+- 诱骗板的 DIP 开关设成 5V，装之前先用万用表确认输出是 5V。
+- 二极管防止插电脑刷机时，电脑的 VBUS 倒灌进诱骗板。I²S 三根线和桌面调试时一样。
+
+待确认：扬声器安装孔距现在用的是估计值 62 × 22 mm。实测后改 `build_enclosure.py` 里的 `SPK_HOLES`，然后重新生成。
+
 ## 后续实施顺序
 
-1. 在板上确认麦克风统计有响应，并用实时波形确认说话/拍手有波形。
+1. 在板上确认麦克风统计有响应，并用实时波形确认说话/拍手有波形（已完成）。
 2. 在波形工具中截取片段保存 WAV 并回放，确认采样率和音质。
 3. 独立验证 MAX98357A 的 I²S 播放（固件与触发已完成，待接功放试听并用麦克风回录核对）。
 4. 分离采集、传输与播放/控制任务，用串口模拟内部命令。
