@@ -67,6 +67,7 @@ TENTATIVE_LOST_MS = 600   # one never shown, after this
 MOVING_M_S = .3           # faster than this a track is moving
 MOVING_MS = 1000          # a track is moving while it has had fast points this recently
 ACCEL_M_S2 = 1.5          # how fast a person's speed can change (the filter's process noise)
+NEW_SD_M = .3             # how sure a new track is of its place
 POINT_SD_M = .18          # one point's place about its person's middle
 MIN_SD_M = .05
 STILL_HOLD = .9           # with no points a track's speed fades by this much a frame: people stop
@@ -104,6 +105,16 @@ FAST_LOW_M = .9           # or its fast points are this low on average (a waving
 FAST_SHARE = .5           # and this share of its points are fast
 ACROSS_MAX = 2.0          # a speed read along the line of sight is at most this much more across the floor (60 degrees down)
 RANGE_MIN_M = .15         # nearer the radar is its own clutter
+RANGE_M = 4.0             # the radar sees this far (rangeSelCfg 0.1 4.0, the near-tall profile; 11/10, every point within
+                          # 3.98 m): nobody is further, and a track its filter carries on past it is held at the edge,
+                          # where its person stopped or went out. On 11/10 a track walked out of the far door went on to
+                          # 4.55 m; on 11/18 at 16:13 one walked to the far spot, 3.93 m off, went on to 4.46 m, and came
+                          # back with its person's points 10 s later (ended there, she was not shown for 20 s). Held at
+                          # the edge, it is as sure of the place as of a new track's and has no speed: on 11/10 at 12:08 a
+                          # track held there, ever less sure, took a stray point 1.7 m in, read on the floor and asked about
+STATIC_BOX = (-3.0, 3.0, .5, 7.5)   # x from, to, y from, to (m): outside it the chip keeps nobody still (staticBoundaryBox);
+                          # ours waits for points there only as long as for a walker. On 11/10, 2519 frames with nobody in
+                          # the picture showed someone beside the radar, where people walked out past it
 CEILING_M = .95           # higher than this above the radar is a reflection (postures.CEILING_M)
 FLOOR_BELOW_M = .3        # lower than this under the floor is a reflection too
 ARM_ABOVE_M, ARM_MOVING_M_S, FAST_M_S, NEAR_M = .7, .1, .3, .8   # the radar node's summary (ti_frame.c)
@@ -115,7 +126,7 @@ class Axis:
 
     def __init__(self, p):
         self.p, self.v = p, 0.0
-        self.pp, self.pv, self.vv = .3 ** 2, 0.0, 1.0
+        self.pp, self.pv, self.vv = NEW_SD_M ** 2, 0.0, 1.0
 
     def predict(self, dt):
         q = ACCEL_M_S2 ** 2
@@ -146,6 +157,7 @@ class Track:
         self.fast_ms = None        # when it last had fast points
         self.heights = []          # (t_ms, z) over DESCENT_WINDOW_MS
         self.ways = []             # (t_ms, going away) of its fast points over DESCENT_WINDOW_MS
+        self.at_edge = False       # held at the edge of the radar's range (RANGE_M) since its points stopped
         self.walk_from = (x, y)    # where it began, for 'walked'
         self.walked_ms = None
         self.close_ms = {}         # other track: since when the two have been within MERGE_M
@@ -191,6 +203,11 @@ def _nearness(x, y):
 
 def _middle(members):
     return sum(m[1] for m in members) / len(members), sum(m[2] for m in members) / len(members)
+
+
+def _keeps_still(x, y):
+    """inside the chip's staticBoundaryBox"""
+    return STATIC_BOX[0] <= x <= STATIC_BOX[1] and STATIC_BOX[2] <= y <= STATIC_BOX[3]
 
 
 def _usable(point, radar_h):
@@ -255,6 +272,14 @@ class Tracker:
         pts = [(p[0] / 1000, p[1] / 1000, p[2] / 1000, p[3] / 1000, _weight(p), p) for p in points if _usable(p, self.radar_h)]
         for track in self.tracks:
             track.predict(t_ms)
+            r = math.hypot(track.x, track.y)
+            if r > RANGE_M:
+                track.ax.p, track.ay.p = track.x / r * RANGE_M, track.y / r * RANGE_M
+                track.at_edge = True
+            if track.at_edge:   # until its points come back
+                for axis in (track.ax, track.ay):
+                    axis.v = axis.pv = axis.vv = 0.0
+                    axis.pp = min(axis.pp, NEW_SD_M ** 2)
         owned = self._associate(pts)
         for track, mine in zip(self.tracks, owned):
             self._update(track, mine, t_ms)
@@ -357,6 +382,7 @@ class Tracker:
         elif track.faint_ms is None:
             track.faint_ms = t_ms
         if mine:
+            track.at_edge = False
             n = len(mine)
             mx, my = sum(p[0] for p in mine) / n, sum(p[1] for p in mine) / n
             if track.down_ms is None:
@@ -433,6 +459,8 @@ class Tracker:
             if beside and not self._travelled(recent):
                 walking = False
             if beside and t_ms - self.first_ms > COLD_MS:
+                still = False
+            if not _keeps_still(x, y):
                 still = False
             if not (walking or still):
                 continue
@@ -529,6 +557,8 @@ class Tracker:
             return quiet > TENTATIVE_LOST_MS
         if track.down_ms is not None:
             return quiet > DOWN_KEEP_MS
+        if not track.moving and not _keeps_still(track.x, track.y):
+            return quiet > WALK_LOST_MS
         if track.moving:
             wait = WALK_LOST_MS
             if abs(math.degrees(math.atan2(track.x, track.y))) <= FAR_WALK_BEARING_DEG:

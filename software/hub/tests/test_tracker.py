@@ -5,8 +5,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2i_hub.tracker import (CEILING_M, COLD_MS, MAX_ID, NEAR_M, RANGE_MIN_M, STILL_BIRTH_MS, STILL_LOST_MS,
-                             WALK_LOST_MS, Axis, Tracker, summarise)
+from s2i_hub.tracker import (CEILING_M, COLD_MS, FAR_WALK_LOST_MS, MAX_ID, NEAR_M, RANGE_M, RANGE_MIN_M, STILL_BIRTH_MS,
+                             STILL_LOST_MS, WALK_LOST_MS, Axis, Tracker, summarise)
 
 FRAME_MS = 80
 RADAR_H = 1.63
@@ -197,8 +197,8 @@ class Floor(unittest.TestCase):
     def test_someone_getting_up_a_step_away_and_walking_off_leaves_nobody_down(self):
         rng = self.rng
         frames = [body(-.85, 2.4, rng=rng) for _ in range(10)]
-        frames += [body(-.85, 2.4, rng=rng) + body(1.0 + .8 * k * FRAME_MS / 1000, 2.6, speed=.8, rng=rng) for k in range(60)]
-        out, _ = run(self.tracker, frames, self.t, self.floor)
+        frames += [body(-.85, 2.4, rng=rng) + body(1.0 + .8 * k * FRAME_MS / 1000, 2.6, speed=.8, rng=rng) for k in range(30)]
+        out, _ = run(self.tracker, frames, self.t, self.floor)   # (to 2.9 m across, 3.9 m off: the radar sees 4 m)
         self.assertEqual(len(out), 2)
         self.assertNotIn(self.id, [t.id for t in self.tracker.tracks])
         self.assertGreater(max(o["x_mm"] for o in out), 2000)
@@ -282,7 +282,9 @@ class FarOff(unittest.TestCase):
         out, _ = run(tracker, frames)
         self.assertEqual(len(out), 1)
 
-    def test_someone_who_walks_to_a_seat_far_off_and_goes_quiet_is_kept(self):
+    def test_someone_who_walks_to_a_seat_far_off_and_goes_quiet_is_shown_there(self):
+        """11/18 16:09, the '3 m' seat 4.0 m off: a track carried on past the radar's range is ended (11/10, people walking
+        out), and the one sitting there is found again (on 11/18 a new track began on the spot 0.8 s later)"""
         tracker = Tracker(RADAR_H)
         rng = random.Random(42)
         walk = [body(0.0, 1.5 + 2.4 * k / 40, speed=.8, rng=rng) for k in range(41)]
@@ -290,9 +292,45 @@ class FarOff(unittest.TestCase):
         sitting = [body(0.0, 3.9, n=1, height=.9, rng=rng) for _ in range(int(20_000 / FRAME_MS))]
         out, t = run(tracker, walk)
         self.assertEqual(len(out), 1)
-        me = out[0]["id"]
         out, _ = run(tracker, quiet + sitting, t)
-        self.assertEqual([o["id"] for o in out], [me])
+        self.assertEqual(len(out), 1)
+        self.assertAlmostEqual(math.hypot(out[0]["x_mm"], out[0]["y_mm"] - 3900) / 1000, 0, delta=.5)
+
+    def test_a_walker_is_not_carried_past_the_radars_range_and_goes_when_nobody_comes_back(self):
+        """11/10 12:07: walking out of the far door, the points ended 3.7 m off and the track went on to 4.55 m"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(43)
+        out, t = run(tracker, [body(-1.0, 2.0 + 1.7 * k / 30, speed=.8, rng=rng) for k in range(31)])
+        self.assertEqual(len(out), 1)
+        for _ in range(int(3000 / FRAME_MS)):
+            out, _ = tracker.frame(t, [])
+            t += FRAME_MS
+            for o in out:
+                self.assertLessEqual(math.hypot(o["x_mm"], o["y_mm"]) / 1000, RANGE_M + .01)
+        out, _ = run(tracker, [[] for _ in range(int(FAR_WALK_LOST_MS / FRAME_MS))], t)
+        self.assertEqual(out, [])
+
+    def test_a_walker_held_at_the_edge_of_the_range_takes_no_stray_point_inside(self):
+        """11/10 12:08: held at the edge, ever less sure of the place, the track took a stray point 1.7 m in"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(45)
+        out, t = run(tracker, [body(-1.0, 2.0 + 1.7 * k / 30, speed=.8, rng=rng) for k in range(31)])
+        number = out[0]["id"]
+        out, t = run(tracker, [[] for _ in range(int(2000 / FRAME_MS))], t)
+        out, _ = run(tracker, [[[150, 2490, -1400, 0, 88]] * 2 for _ in range(3)], t)
+        self.assertNotIn(number, [o["id"] for o in out if math.hypot(o["x_mm"] - 150, o["y_mm"] - 2490) < 500])
+        self.assertTrue(all(math.hypot(tr.x - .15, tr.y - 2.49) > 1.0 for tr in tracker.tracks if tr.id == number))
+
+    def test_nobody_is_kept_still_beside_the_radar(self):
+        """11/10: walking out past the radar's side, the points stopped 0.15 m in front of it and the track was shown 30 s;
+        the chip keeps nobody still there (staticBoundaryBox from 0.5 m)"""
+        tracker = Tracker(RADAR_H)
+        rng = random.Random(44)
+        out, t = run(tracker, [body(-1.0, 1.5 - 1.2 * k / 20, speed=.8, rng=rng) for k in range(21)])
+        out, t = run(tracker, [body(-1.0, .3, n=3, rng=rng) for _ in range(int(2000 / FRAME_MS))], t)   # a moment there
+        self.assertEqual(len(out), 1)
+        out, _ = run(tracker, [[] for _ in range(int(4000 / FRAME_MS))], t)
+        self.assertEqual(out, [])
 
     def test_as_few_points_close_by_are_nobody(self):
         tracker = Tracker(RADAR_H)
@@ -384,7 +422,7 @@ class NotDown(unittest.TestCase):
     def test_a_track_never_upright_is_not_held_down_however_the_hub_reads_it(self):
         """11/10 morning, the room empty: tracks born low and still 4 m off, read on the floor, were held and asked about"""
         tracker = Tracker(RADAR_H)
-        out, t = run(tracker, still(-1.0, 4.2, STILL_BIRTH_MS / 1000 + 2, height=.3))
+        out, t = run(tracker, still(-1.0, 3.7, STILL_BIRTH_MS / 1000 + 2, height=.3))
         self.assertTrue(out)
         run(tracker, [[]], t, {o["id"] for o in out})
         self.assertTrue(all(tr.down_ms is None for tr in tracker.tracks))
