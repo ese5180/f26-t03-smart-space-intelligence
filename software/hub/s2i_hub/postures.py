@@ -139,7 +139,15 @@ sitting 2.7 m off that evening lifted the body from 0.75 to 0.96 m for under 2 s
 they sat: a body risen so must still be up 2 s after the move. Replayed, the evening's coached round read posture right,
 one person shown, in 91.1% of frames against 75.8%, standing far off in all of it against a quarter; the round at noon
 came out as before, the rehearsals and seat trials no worse, and sitting and standing about the room on 11/4 and 11/5
-against the camera exactly as before."""
+against the camera exactly as before.
+
+Someone upright goes on the floor only with points on them now (_floor_reading), for the tracks left behind of 11/5. But
+someone lying still with others standing near gives next to none: in class on 11/11 a person who lay down 1.7 m from
+someone standing had none from 8 s on, and read sitting, then nothing. Their going down was heard, as a track left
+behind's is not: upright (UPRIGHT_FROM_M), then the track and the mean of its points both under FLOOR_M, with points
+all the way and all of it within DESCENT_M over DESCENT_MS (walking out is not going down where they stood). So with tracking.heard_down on, a track heard going down may go on the
+floor with no points on it now; the body's still points and the highest points still say no as before, and the tracks
+left behind of 11/5 (going down with no points, or with points at walking height) never were heard going down."""
 from collections import deque
 import math
 from statistics import mean, median
@@ -165,6 +173,8 @@ FLOOR_TOP_M = .8         # with its highest points above this, a track is not on
 HEARD_NOW_MS = 1500      # and with no drop seen, someone upright only goes down with TOP_MIN frames of points this recently
 FLOOR_BODY_M = .4        # nor with the body's still points this high, where they tell (_body_reads)
 FLOOR_HELD_MS = 2000     # and every reading this long must say so (_on_the_floor)
+DESCENT_MS, DESCENT_M = 8000, 1.6     # heard going down: upright, then on the floor, all within this long and this far (a
+UPRIGHT_FROM_M = .9      # lying body's length, people.LYING_MM: lying back moved its middle 1.0 m on 11/11), this high
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -304,11 +314,14 @@ class Track:
         self.dropped_ms = None
         self.heard_ms = None
         self.floor_from_ms = None   # when an upright track, with no drop seen, began to read on the floor
+        self.descent = deque()   # (t_ms, track height, x, y) in frames with points on it, over DESCENT_MS
+        self.down_heard = False  # heard going down to the floor, and not seen up since
 
 
 class Postures:
     grid = GRID   # the radar's own, which its status says
     rate = 1.0    # frames a second over 10; the counts of frames and fast points were tuned at 10
+    heard_down = False   # tracking.heard_down, which the caller says: someone heard going down needs no points to be on the floor
 
     def __init__(self):
         self.tracks = {}
@@ -365,6 +378,20 @@ class Postures:
             entry.floor_from_ms = self.t_ms
         return self.t_ms - entry.floor_from_ms >= FLOOR_HELD_MS
 
+    @staticmethod
+    def _heard_going_down(entry, motion, height, radar_height_m, t_ms, x, y):
+        """Notes whether the track has been heard going down to the floor (the module's last paragraph)."""
+        if not motion["near"]:
+            return
+        entry.descent.append((t_ms, height, x, y))
+        while t_ms - entry.descent[0][0] > DESCENT_MS:
+            entry.descent.popleft()
+        if height > OFF_FLOOR_M:
+            entry.down_heard = False
+        elif (height < FLOOR_M and motion["height_m"] + radar_height_m < FLOOR_M and any(h >= UPRIGHT_FROM_M for _, h, _, _ in entry.descent)
+              and all(math.hypot(hx - x, hy - y) <= DESCENT_M for _, _, hx, hy in entry.descent)):
+            entry.down_heard = True   # down where they stood: someone walking out goes further than a body's length
+
     def _dropped(self, entry):
         return entry.dropped_ms is not None and self.t_ms - entry.dropped_ms <= DROP_KEPT_MS
 
@@ -373,7 +400,8 @@ class Postures:
             return height < OFF_FLOOR_M
         heard = len(entry.tops) >= frames_at(TOP_MIN, self.rate)
         now = sum(self.t_ms - seen_ms <= HEARD_NOW_MS for seen_ms, _ in entry.tops) >= frames_at(TOP_MIN, self.rate)
-        if entry.has_motion and entry.posture in UPRIGHT and not now and not self._dropped(entry):
+        if (entry.has_motion and entry.posture in UPRIGHT and not now and not self._dropped(entry)
+                and not (self.heard_down and entry.down_heard)):
             # someone upright goes down with points, falling or lowering themselves: with next to none, and no drop seen,
             # the track's height is the tracker's guess. On 11/5 someone walked from a desk to 2.5 m away, their track was
             # left 2.1 m off with them gone on, its height 0.22 m and 3 or 4 frames of points in 5 s, and it read on the
@@ -776,6 +804,7 @@ class Postures:
             if track in told:
                 self._points(entry, told[track], radar_height_m, t_ms, hand_up(track))
                 self._went_down(entry, t_ms)
+                self._heard_going_down(entry, told[track], z_m + radar_height_m, radar_height_m, t_ms, x, y)
             elif entry.has_motion and told:
                 entry.heard_ms = t_ms  # it spoke of someone else, so this says nothing about this track
             self._trim(entry, t_ms)

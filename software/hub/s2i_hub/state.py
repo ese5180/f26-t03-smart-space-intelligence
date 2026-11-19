@@ -497,6 +497,7 @@ class GatewayState:
             motions = [motion for motion in motions if not self.steady.holding(motion["track"])]
             p = {**p, "motion": p.get("motion") if p.get("motion") in motions else None, "motions": motions}
         self.people.radar_m = self._rules_m()
+        self.people.heard_down = self.postures.heard_down = bool(self.settings["tracking"].get("heard_down"))
         people = self.people.among(inside, now_ms, told, p["targets"])
         self.presence.trees = self._learned()
         people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,

@@ -484,6 +484,21 @@ class NotReportingTests(unittest.TestCase):
         self.assertNotIn("routine.raised", kinds(notes))
 
 
+class HeardDownSetting(unittest.TestCase):
+    def flags(self, settings):
+        state = GatewayState("g", "gateway", settings=settings)
+        state.connection(True, 0)
+        state.packet(targets(), 100)
+        return state.people.heard_down, state.postures.heard_down
+
+    def test_it_is_off_by_default(self):
+        self.assertFalse(DEFAULTS["tracking"]["heard_down"])
+        self.assertEqual(self.flags(DEFAULTS), (False, False))
+
+    def test_turned_on_it_reaches_people_and_postures(self):
+        self.assertEqual(self.flags(merged(DEFAULTS, {"tracking": {"heard_down": True}})), (True, True))
+
+
 class DemoTimerTests(unittest.TestCase):
     def quiet(self, settings):
         state = GatewayState("g", "gateway", settings=settings)

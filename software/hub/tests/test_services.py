@@ -686,6 +686,13 @@ class HubServices(unittest.TestCase):
         self.assertEqual(changed["room_name"], "Room 412")
         self.assertEqual(self.hub.settings["care"]["check_s"], 30)
 
+    def test_heard_down_is_off_until_turned_on_through_the_api(self):
+        self.assertFalse(self.client.get("/api/settings").json()["tracking"]["heard_down"])
+        self.assertEqual(self.client.put("/api/settings", json={"tracking": {"heard_down": True}}).status_code, 200)
+        self.assertTrue(self.hub.settings["tracking"]["heard_down"])
+        self.assertFalse(self.hub.settings["tracking"]["learned"])
+        self.assertEqual(self.client.put("/api/settings", json={"tracking": {"heard_down": "yes please"}}).status_code, 422)
+
     def test_bad_settings_are_refused(self):
         for change in ({"care": {"check_s": 0}}, {"care": {"check_s": 90, "alert_s": 30}}, {"night_path": {"from": "25:00"}},
                        {"night_path": {"brightness": 400}}, {"notify": {"ntfy_url": "ftp://x"}}):

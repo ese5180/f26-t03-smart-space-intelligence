@@ -278,6 +278,99 @@ def summed(*counts):
     return [{"track": track_id, "near": near, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": 0, "top_m": 0} for track_id, near in counts]
 
 
+class HeardDown(unittest.TestCase):
+    """11/11 in class: someone lay down 1.7 m from a person standing, and from 8 s on their track had no points; it was
+    hidden as hollow for the rest of the 40 s. With tracking.heard_down on, a track heard going down is kept."""
+    RADAR = 1.46
+    LYING = (-740, 2000)
+    STANDER = (970, 2460)
+
+    def at(self, track_id, spot, height_m):
+        return {"id": track_id, "x_mm": spot[0], "y_mm": spot[1], "z_mm": round((height_m - self.RADAR) * 1000)}
+
+    def told(self, track_id, near, points_m):
+        return {"track": track_id, "near": near, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": points_m - self.RADAR, "top_m": 0}
+
+    def room(self, people, lying):
+        """Both in, the stander walking in, then the other going down as lying(ms from going down) says: (track height,
+        points on it, their mean height). Returns the ids shown at the end."""
+        t, seen = 0, []
+        for i in range(30):   # the stander walks in from 3 m to the side; the other stands with points
+            x = 3000 - i * (3000 - self.STANDER[0]) // 29
+            people.among([self.at(1, self.LYING, 1.2), self.at(2, (x, self.STANDER[1]), 1.2)], t,
+                         [self.told(1, 8, 1.1), {**self.told(2, 8, 1.1), "toward": 3}])
+            t += PERIOD_MS
+        for i in range(20):
+            people.among([self.at(1, self.LYING, 1.2), self.at(2, self.STANDER, 1.2)], t, [self.told(1, 8, 1.1), self.told(2, 8, 1.1)])
+            t += PERIOD_MS
+        for k in range(int((GHOST_MS + 5000) / PERIOD_MS)):
+            height, near, points = lying(k * PERIOD_MS)
+            seen = [x["id"] for x in people.among([self.at(1, self.LYING, height), self.at(2, self.STANDER, 1.2)], t,
+                                                  [self.told(1, near, points), self.told(2, 8, 1.1)])]
+            t += PERIOD_MS
+        return seen
+
+    @staticmethod
+    def lay_down(ms):
+        """down with points in 2 s, the body's points low too, then none"""
+        if ms < 2000:
+            return 1.2 - ms / 2000 * 1.1, 8, 1.1 - ms / 2000 * .9
+        return (.1, 4, .2) if ms < 2500 else (.07, 0, .2)
+
+    @staticmethod
+    def left_sinking(ms):
+        """a track left behind: its points stop, then its height sinks with none on it"""
+        return max(.07, 1.2 - ms / 2000 * 1.1), 0, 1.1
+
+    @staticmethod
+    def walked_off_low(ms):
+        """11/5 21:46: walking off, a second of points at walking height while the track reads low, then none"""
+        return (.3, 3, .9) if ms < 1000 else (.3, 0, .9)
+
+    def people(self, on):
+        people = People()
+        people.heard_down = on
+        return people
+
+    def test_off_someone_lying_with_no_points_beside_another_is_hidden_as_before(self):
+        self.assertEqual(self.room(self.people(False), self.lay_down), [2])
+
+    def test_on_someone_heard_going_down_is_kept_with_no_points(self):
+        self.assertEqual(sorted(self.room(self.people(True), self.lay_down)), [1, 2])
+
+    def test_on_a_track_left_behind_that_sinks_with_no_points_is_hidden_as_before(self):
+        self.assertEqual(self.room(self.people(True), self.left_sinking), [2])
+
+    def test_on_a_track_low_with_points_at_walking_height_is_hidden_as_before(self):
+        self.assertEqual(self.room(self.people(True), self.walked_off_low), [2])
+
+    def test_on_walking_out_to_the_edge_low_is_hidden_as_before(self):
+        """11/18 16:29 in class: someone walked 3 m out to the side of the radar's view, upright now and then, and the
+        track was left there 0.5 m up with low points; it is not someone gone down where they stood"""
+        people = self.people(True)
+        t = 0
+        for i in range(30):
+            people.among([self.at(1, self.LYING, 1.2), self.at(2, self.STANDER, 1.2)], t, [self.told(1, 8, 1.1), self.told(2, 8, 1.1)])
+            t += PERIOD_MS
+        for i in range(int((GHOST_MS + 8000) / PERIOD_MS)):
+            walked = min(i, 60)
+            spot = (self.LYING[0] - walked * 50, self.LYING[1] - walked * 15)
+            height, near, points = (1.0 if walked % 4 else .9, 6, .9) if walked < 60 else (.5, 0, .5)
+            if 55 <= walked < 60:
+                height, points = .5, .4
+            people.among([self.at(1, spot, height), self.at(2, self.STANDER, 1.2)], t, [self.told(1, near, points), self.told(2, 8, 1.1)])
+            t += PERIOD_MS
+        self.assertFalse(people.tracks[1].down_heard)
+        self.assertFalse(people._kept_down({"id": 1, "z_mm": round((.5 - self.RADAR) * 1000)}))
+
+    def test_on_getting_up_again_clears_it(self):
+        people = self.people(True)
+        self.room(people, self.lay_down)
+        self.assertTrue(people.tracks[1].down_heard)
+        people.among([self.at(1, self.LYING, 1.2), self.at(2, self.STANDER, 1.2)], 10 ** 6, [self.told(1, 8, 1.1), self.told(2, 8, 1.1)])
+        self.assertFalse(people.tracks[1].down_heard)
+
+
 class Mirror(unittest.TestCase):
     """11/3 from 18:51, alone at home: a track 3.8 to 4.3 m off in the bearing of someone sitting 1.7 m away, with 0 to 3
     points a frame against their 10 or so, showed as a second person in a fifth of the frames."""

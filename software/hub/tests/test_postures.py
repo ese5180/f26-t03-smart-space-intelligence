@@ -893,6 +893,88 @@ class GoingDown(unittest.TestCase):
         self.assertTrue(postures.dropped(2))
 
 
+class HeardDown(unittest.TestCase):
+    """tracking.heard_down: someone heard going down needs no points now to be on the floor (11/11 class: lying 1.7 m
+    from someone standing gave none from 8 s on)."""
+
+    @staticmethod
+    def told(near, level_m=0.0, top_m=0.0):
+        return {"track": 1, "near": near, "toward": 0, "away": 0, "mean_m_s": 0, "height_m": level_m - RADAR_M if near else 0,
+                "top_m": top_m - RADAR_M if near else 0}
+
+    def go_down(self, postures, body=lambda track: None):
+        """standing with points, lowering themselves with points (theirs low too) over 5 s, too slow for a drop, half a
+        second of points down there, then none"""
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        t = 8000
+        for i in range(50):
+            level = 1.3 - i / 49 * .68
+            postures.frame([target(level, 0, 1.7)], RADAR_M, t, self.told(6, level - .1, level + .1))
+            t += FRAME_MS
+        for i in range(5):
+            postures.frame([target(.3, 0, 1.7)], RADAR_M, t, self.told(4, .25, .4))
+            t += FRAME_MS
+        for i in range(300):
+            postures.frame([target(.3, 0, 1.7)], RADAR_M, t, self.told(0), body=body)
+            t += FRAME_MS
+
+    def postures(self, on):
+        postures = Postures()
+        postures.heard_down = on
+        return postures
+
+    def test_off_their_points_stopping_on_the_way_down_keeps_them_off_the_floor_as_before(self):
+        postures = self.postures(False)
+        self.go_down(postures)
+        self.assertFalse(postures.dropped(1))
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_on_someone_heard_going_down_is_on_the_floor_with_no_points(self):
+        postures = self.postures(True)
+        self.go_down(postures)
+        self.assertFalse(postures.dropped(1))
+        self.assertEqual(postures.of(1), FLOOR)
+
+    def test_on_a_track_left_behind_that_sinks_with_no_points_is_not_on_the_floor(self):
+        postures = self.postures(True)
+        hold(postures, 1.3, seconds=8, y=2.1, top=1.6)
+        for i in range(300):
+            postures.frame([target(.3, 0, 2.1)], RADAR_M, 8000 + i * FRAME_MS, self.told(0))
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_on_walking_off_low_at_walking_height_is_not_on_the_floor(self):
+        """11/5 21:46, as in GoingDown: a second of points at walking height while the track reads low"""
+        postures = self.postures(True)
+        hold(postures, 1.3, seconds=8, y=1.7, top=1.6)
+        for i in range(10):
+            postures.frame([target(.3, 0, 1.7)], RADAR_M, 8000 + i * FRAME_MS, self.told(3, .9, .7))
+        for i in range(100):
+            postures.frame([target(.3, 0, 1.7)], RADAR_M, 9000 + i * FRAME_MS, self.told(0))
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_on_walking_out_with_low_points_at_the_end_is_not_on_the_floor(self):
+        """11/18 16:29: 3 m walked out to the edge of the view, the points low for the last half second, then none"""
+        postures = self.postures(True)
+        t = 0
+        for i in range(80):
+            postures.frame([target(1.0 if i % 4 else .9, -.05 * i, 1.7 + .01 * i)], RADAR_M, t, self.told(6, .9, 1.2), walked=lambda track: 0)
+            t += FRAME_MS
+        for i in range(5):
+            postures.frame([target(.5, -4.0, 2.5)], RADAR_M, t, self.told(4, .4, .55))
+            t += FRAME_MS
+        for i in range(300):
+            postures.frame([target(.5, -4.0, 2.5)], RADAR_M, t, self.told(0))
+            t += FRAME_MS
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+    def test_on_the_body_still_up_still_says_no(self):
+        """on the 16-bin grid, where the body's still points tell (Bodies): 0.41 to 0.64 m on a chair"""
+        postures = self.postures(True)
+        postures.grid = 16
+        self.go_down(postures, body=lambda track: .6)
+        self.assertNotEqual(postures.of(1), FLOOR)
+
+
 class Heard(unittest.TestCase):
     def test_a_source_that_says_nothing_of_its_points_is_believed(self):
         postures = Postures()

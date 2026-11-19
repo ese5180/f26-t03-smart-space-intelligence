@@ -110,7 +110,19 @@ counts only while there is nobody else, nobody is taken for part of it or seen a
 second person, and Steady never puts anyone there. Replayed, frames showing only the track at the radar while the
 camera saw the person went from 3,152 to 315 that evening, the radar holding no other track then, and frames showing
 two from 237 to none; nothing else changed, the class recordings, rehearsals, seat trials and every check and alert of
-11/4 and 11/5 included."""
+11/4 and 11/5 included.
+
+Someone lying still with others standing near gives the radar next to no points: in class on 11/11 the track of a
+person who lay down 1.7 m from someone standing had none from 8 s on, and was hidden as hollow for the rest of the 40 s
+they lay there. A track left on a seat or where someone walked off has none either, and sinks; what a person lying down
+has, and those have not, is the going down heard: upright (UPRIGHT_FROM_M), then the track and its points both under
+LYING_M, with points all the way and all of it within a lying body's length over DESCENT_MS (someone walking out to the
+edge of the view on 11/18 left a track 0.5 m up with low points 3 m from where they had been upright, which is not
+going down where they stood). With tracking.heard_down on, a track heard
+going down is not hidden as hollow while it is down, until its points show it up again (UP_AGAIN_M). Replayed on every
+recording from 11/3 to 11/18 with the posture rule that goes with it (postures.py), the person lying 1.7 m from someone
+standing was shown in all of those 40 s and on the floor in 80%, and nothing else changed: no check or alert more or
+later, an empty room shown as often as before."""
 from collections import deque
 import math
 from statistics import median
@@ -143,6 +155,8 @@ TWIN_APART_MM = 700   # and they are two again once this far apart
 SAME_BODY_MM = 1000   # a track that began this close to someone counted is them until it is further off than this...
 CLEAR_MS = 3000       # ...for this long: the two tracks of one body wander past it now and then
 LYING_MM, LYING_M = 1600, .6           # someone lying down is this long: with either track this low, SAME_BODY_MM grows to it
+DESCENT_MS, UPRIGHT_FROM_M = 8000, .9    # heard going down: this high, then under LYING_M, all of it within LYING_MM
+UP_AGAIN_M = .75                       # up again with points over this (postures.OFF_FLOOR_M)
 UPRIGHT_M = .8        # a doubtful track counts once it has walked with its middle this high, as people walk in upright
 LEFT_STILL_MM = 300   # a track that has stayed this close to where it was while one beside it walked off was left behind
 SPLIT_UP_M = 1.6      # a track centred this far off the floor is an arm or a head, not the middle of a body...
@@ -195,6 +209,8 @@ class Track:
         self.raw_ms = None
         self.moves = deque()      # when the radar moved it, over STALE_MS
         self.recent = deque()     # (t_ms, moved by the radar, points the node counted or None) over LIVE_MS
+        self.descent = deque()    # (t_ms, height m, x_mm, y_mm) in frames with points on it, over DESCENT_MS
+        self.down_heard = False   # heard going down to the floor, and not seen up since
 
     def note_points(self, motion, t_ms):
         if motion is not None:
@@ -347,6 +363,7 @@ class Steady:
 class People:
     rate = 1.0       # frames a second over 10; the counts here were tuned at 10
     radar_m = 1.46   # how high the radar is, which the caller says
+    heard_down = False   # tracking.heard_down: someone heard going down is not hidden as hollow, which the caller says
 
     def __init__(self):
         self.tracks = {}
@@ -399,7 +416,27 @@ class People:
                     if close[pair] >= frames_at(TWIN_FRAMES, self.rate):
                         hidden.add(max(was, key=was.get))
         self.close = close
-        return [target for target in shown if target["id"] not in hidden]
+        return [target for target in shown if target["id"] not in hidden or self._kept_down(target)]
+
+    def _heard_going_down(self, track, target, motion, t_ms):
+        """Notes whether the track has been heard going down to the floor: see the module's last paragraph."""
+        if not motion or not motion.get("near"):
+            return
+        height = target.get("z_mm", 0) / 1000 + self.radar_m
+        points = motion.get("height_m", 0) + self.radar_m
+        x_mm, y_mm = spot(target)
+        track.descent.append((t_ms, height, x_mm, y_mm))
+        while t_ms - track.descent[0][0] > DESCENT_MS:
+            track.descent.popleft()
+        if height > UP_AGAIN_M:
+            track.down_heard = False
+        elif (height < LYING_M and points < LYING_M and any(h >= UPRIGHT_FROM_M for _, h, _, _ in track.descent)
+              and all(math.hypot(x - x_mm, y - y_mm) <= LYING_MM for _, _, x, y in track.descent)):
+            track.down_heard = True   # down where they stood: someone walking out goes further than a body's length
+
+    def _kept_down(self, target):
+        track = self.tracks[target["id"]]
+        return self.heard_down and track.down_heard and target.get("z_mm", 0) / 1000 + self.radar_m < LYING_M
 
     def _split(self, shown, t_ms):
         """One person held as two tracks, one of them on a raised arm or the head.
@@ -556,6 +593,7 @@ class People:
             while t_ms - track.heights[0][0] > SPLIT_MS:
                 track.heights.popleft()
             track.note_points(told.get(target["id"]), t_ms)
+            self._heard_going_down(track, target, told.get(target["id"]), t_ms)
             track.person = (track.person or (math.hypot(x_mm - track.x_mm, y_mm - track.y_mm) >= MOVED_MM and self._upright(target["id"]))
                             or self._heard(track, target, targets, told.get(target["id"])))
             if track.person and track.beside is None and track.left is None:   # part of someone, or left behind, is nobody to find

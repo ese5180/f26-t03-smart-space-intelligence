@@ -351,6 +351,7 @@ class PersonSettings(BaseModel):
 
 class TrackingSettings(BaseModel):
     learned: bool
+    heard_down: bool = False
 
 
 class AllSettings(BaseModel):
