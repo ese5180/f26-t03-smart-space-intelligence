@@ -143,6 +143,17 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: self.kinds().count("link.connected") == 2)
         self.assertEqual(self.state.restarts, 0)
 
+    async def test_the_light_strip_is_driven_again_after_the_gateway_reconnects(self):
+        await self.start_hub()
+        director = self.hub.directors["gw-1"]
+        await wait_for(lambda: director.online and self.fake.lights)
+        self.fake.drop_client()   # the strip stays connected to the gateway all the while
+        await wait_for(lambda: "link.lost" in self.kinds())
+        await wait_for(lambda: self.kinds().count("link.connected") == 2)
+        await wait_for(lambda: director.online)
+        self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
+        await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
+
     async def test_second_receiver_is_told_the_gateway_is_busy(self):
         await self.start_hub()
         await wait_for(lambda: self.state.frame)

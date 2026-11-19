@@ -262,6 +262,9 @@ class GatewayState:
             if self.connected:
                 notes.append(("link.lost", {"reason": detail}))
                 self.link_health.lost(now_ms)
+            # What the gateway said of its nodes held for that connection only. Kept, a light strip that stayed connected
+            # to the gateway through a 4 s Wi-Fi drop on 11/18 was never reported again, and took no commands for two hours.
+            self.radar.link = self.light.link = None
             self.error = detail
             notes += self._unobserved(now_ms)
         self.connected = connected
