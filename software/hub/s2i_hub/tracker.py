@@ -80,6 +80,9 @@ LEVEL_M, LEVEL_FROM_M = .03, 2.0   # (and one at the radar's own height this far
                           # 15.8 dB at the median, where a person 2.5 m off gave 5.5 to 9 at 20 to 25 dB)
 STILL_FAINT_MS = 30_000   # ...and one with fewer than that goes after this long
 RULES_LOW_M = .17         # heights as the Hub's posture rules take them, the radar this much lower (state.py)
+UPRIGHT_M = .9            # someone held down on the floor was once this high with points: on the morning of 11/10, with
+                          # the room empty, two tracks born low and still 3.6 and 4.2 m off were read on the floor, held
+                          # for 5 and 10 minutes, and asked and told about
 DOWN_KEEP_MS = 600_000    # someone down is kept this long without points (the Hub asks at 20 to 40 s, alerts at 60 to
                           # 120, and keeps watching where a lost one was)
                           # Held still where they went down: a lying body's points spread along it, the Hub's care timer
@@ -137,6 +140,7 @@ class Track:
         self.rate = 3.0            # its points a frame, weighted (KEEP_RATE), smoothed over KEEP_S
         self.faint_ms = None       # since when that has been under KEEP_RATE
         self.down_ms = None        # since when the Hub has read it on the floor, or None
+        self.upright = False       # seen upright with points (UPRIGHT_M): only someone who was up can go down
         self.mine = []             # the points it took this frame, as the protocol lists them
 
     @property
@@ -216,7 +220,7 @@ class Tracker:
         the tracks the Hub's posture rules read on the floor now. Returns the people shown, as the radar's tracks are
         given (id, x_mm, y_mm, z_mm, vx_mm_s, vy_mm_s, vz_mm_s), and the node's summary of each (motions), nearest first."""
         for track in self.tracks:
-            if track.id in floor:
+            if track.id in floor and track.upright:
                 track.down_ms = track.down_ms or t_ms
             else:
                 track.down_ms = None
@@ -292,6 +296,7 @@ class Tracker:
             track.moving = track.speed() >= MOVING_M_S or any(abs(p[3]) > FAST_M_S for p in mine)
             if track.down_ms is not None:
                 track.ax.v = track.ay.v = 0.0
+            track.upright = track.upright or track.z + self.radar_h - RULES_LOW_M > UPRIGHT_M
         elif track.down_ms is not None:
             track.ax.v = track.ay.v = 0.0
         else:

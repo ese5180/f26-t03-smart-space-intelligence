@@ -220,6 +220,14 @@ class NotDown(unittest.TestCase):
         self.assertTrue(tracker.tracks)
         self.assertTrue(all(t.down_ms is None for t in tracker.tracks))
 
+    def test_a_track_never_upright_is_not_held_down_however_the_hub_reads_it(self):
+        """11/10 morning, the room empty: tracks born low and still 4 m off, read on the floor, were held and asked about"""
+        tracker = Tracker(RADAR_H)
+        out, t = run(tracker, still(-1.0, 4.2, STILL_BIRTH_MS / 1000 + 2, height=.3))
+        self.assertTrue(out)
+        run(tracker, [[]], t, {o["id"] for o in out})
+        self.assertTrue(all(tr.down_ms is None for tr in tracker.tracks))
+
     def test_points_behind_the_radar_are_reflections(self):
         tracker = Tracker(RADAR_H)
         out, _ = run(tracker, [[[1200, -400, -1300, 0, 88]] * 8 for _ in range(100)])
