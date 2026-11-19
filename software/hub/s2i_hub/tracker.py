@@ -21,6 +21,15 @@ shown once it has had points in enough frames (CONFIRM_HITS of the last CONFIRM_
 none for as long as what it was last doing allows: moments when walking (people leave), much longer when still (a
 still person can give no points for a while).
 
+Someone who goes down to the floor is kept there. In class on 11/11 and 11/18, once someone lay still with others
+standing 0.85 m away, the radar gave them almost no points (0.3 to 0.4 low points a frame, against 1.9 to 3.6 lying
+alone), while the chip's track was hidden as empty (people.py) or slid onto a neighbour within 5 to 10 s. So a track
+that came down under DOWN_M with points stays where it went down, with or without points, until its points show it up
+again over UP_M or DOWN_KEEP_MS pass; further than DOWN_OWN_M from it only low points can be its, so a neighbour's body
+cannot take it away; and it is never one body with an upright track. Each track's summary (the node's motions) is of
+the points it took, not of everything within NEAR_M: the posture rules read a neighbour's head 0.85 m away as the
+highest point of someone lying, and so never called them on the floor.
+
 Nothing in the Hub uses it yet: it is scored offline against the radar's tracks first, and only shown people once the
 results say so and the user agrees.
 """
@@ -66,6 +75,12 @@ LEVEL_M, LEVEL_FROM_M = .03, 2.0   # (and one at the radar's own height this far
                           # the door that held a track after the person left gave 1 point a frame, half of them there,
                           # 15.8 dB at the median, where a person 2.5 m off gave 5.5 to 9 at 20 to 25 dB)
 STILL_FAINT_MS = 30_000   # ...and one with fewer than that goes after this long
+DOWN_M, UP_M = .6, .75    # with points, a track's height under this is someone down on the floor, over this up again
+DOWN_KEEP_MS = 1_800_000  # someone down is kept this long without points (the Hub asks at 20 to 40 s, alerts at 60 to 120)
+DOWN_OWN_M = .35          # points this close to someone down are theirs however high (getting up)...
+DOWN_POINT_M = .9         # ...further off, only points under this height
+DOWN_REACH_M = .6         # ...and no further than this: someone standing still 0.85 m off has low points too (legs)
+UP_HOLD_MS = 2000         # up again once over UP_M this long: someone walking past them lifts it for a moment
 RANGE_MIN_M = .15         # nearer the radar is its own clutter
 CEILING_M = .95           # higher than this above the radar is a reflection (postures.CEILING_M)
 FLOOR_BELOW_M = .3        # lower than this under the floor is a reflection too
@@ -112,6 +127,9 @@ class Track:
         self.counts = []           # (t_ms, points it took) over BIRTH_MS
         self.rate = 3.0            # its points a frame, weighted (KEEP_RATE), smoothed over KEEP_S
         self.faint_ms = None       # since when that has been under KEEP_RATE
+        self.down_ms = None        # since when it has been down on the floor (DOWN_M), or None
+        self.up_ms = None          # since when, down, its height has been over UP_M
+        self.mine = []             # the points it took this frame, as the protocol lists them
 
     @property
     def x(self):
@@ -191,23 +209,23 @@ class Tracker:
         and the node's summary of each (motions), nearest first."""
         self.t_ms = t_ms
         self.first_ms = t_ms if self.first_ms is None else self.first_ms
-        pts = [(p[0] / 1000, p[1] / 1000, p[2] / 1000, p[3] / 1000, _weight(p)) for p in points if _usable(p, self.radar_h)]
+        pts = [(p[0] / 1000, p[1] / 1000, p[2] / 1000, p[3] / 1000, _weight(p), p) for p in points if _usable(p, self.radar_h)]
         for track in self.tracks:
             track.predict(t_ms)
         owned = self._associate(pts)
         for track, mine in zip(self.tracks, owned):
             self._update(track, mine, t_ms)
         claimed = {id(p) for mine in owned for p in mine}
-        self.pool += [(t_ms, *p) for p in pts if id(p) not in claimed]
+        self.pool += [(t_ms, *p[:5]) for p in pts if id(p) not in claimed]
         self.pool = [p for p in self.pool if t_ms - p[0] <= STILL_BIRTH_MS]
         self._births(t_ms)
         self._merge(t_ms)
         self.tracks = [t for t in self.tracks if not self._lost(t, t_ms)]
-        shown = [t for t in self.tracks if t.confirmed]
+        shown = {t.id: t for t in self.tracks if t.confirmed}
         targets = [{"id": t.id, "x_mm": round(t.x * 1000), "y_mm": round(t.y * 1000), "z_mm": round(t.z * 1000),
-                    "vx_mm_s": round(t.ax.v * 1000), "vy_mm_s": round(t.ay.v * 1000), "vz_mm_s": 0} for t in shown]
+                    "vx_mm_s": round(t.ax.v * 1000), "vy_mm_s": round(t.ay.v * 1000), "vz_mm_s": 0} for t in shown.values()]
         targets.sort(key=lambda t: math.hypot(t["x_mm"], t["y_mm"]))
-        return targets, [summarise(t, points) for t in targets]
+        return targets, [summarise(t, shown[t["id"]].mine) for t in targets]
 
     def walked(self, number):
         """When this track first walked 0.8 m from where it began, or None (People.walked)."""
@@ -219,13 +237,18 @@ class Tracker:
             best, best_d = None, None
             for i, t in enumerate(self.tracks):
                 d = math.hypot(p[0] - t.x, p[1] - t.y)
-                if d <= GATE_M + 2 * t.spread() and (best_d is None or d < best_d):
+                if t.down_ms is not None:   # someone on the floor takes low points near them, or any right on them
+                    reach = DOWN_OWN_M if p[2] + self.radar_h >= DOWN_POINT_M else DOWN_REACH_M
+                else:
+                    reach = GATE_M + 2 * t.spread()
+                if d <= reach and (best_d is None or d < best_d):
                     best, best_d = i, d
             if best is not None:
                 owned[best].append(p)
         return owned
 
     def _update(self, track, mine, t_ms):
+        track.mine = [p[5] for p in mine]
         track.hits = (track.hits + [1 if mine else 0])[-CONFIRM_FRAMES:]
         track.counts = [c for c in track.counts if t_ms - c[0] <= BIRTH_MS] + [(t_ms, len(mine))]
         weight = sum(p[4] for p in mine)
@@ -243,6 +266,17 @@ class Tracker:
             track.z = .8 * track.z + .2 * sum(p[2] for p in mine) / n
             track.seen_ms = t_ms
             track.moving = track.speed() >= MOVING_M_S or any(abs(p[3]) > FAST_M_S for p in mine)
+            height = track.z + self.radar_h
+            if track.down_ms is None and height < DOWN_M:
+                track.down_ms = t_ms
+            elif track.down_ms is not None and height > UP_M:
+                track.up_ms = track.up_ms or t_ms
+                if t_ms - track.up_ms >= UP_HOLD_MS:
+                    track.down_ms = track.up_ms = None
+            else:
+                track.up_ms = None
+        elif track.down_ms is not None:
+            track.ax.v = track.ay.v = 0.0
         else:
             track.ax.v *= STILL_HOLD
             track.ay.v *= STILL_HOLD
@@ -341,6 +375,8 @@ class Tracker:
         d = math.hypot(a.x - b.x, a.y - b.y)
         if d <= MERGE_M:
             return True
+        if (a.down_ms is None) != (b.down_ms is None):
+            return False   # someone on the floor beside someone upright are two
         if d <= LYING_REACH_M and max(a.z, b.z) + self.radar_h < LYING_M:
             return True   # both low: one body lying. One low beside one upright is someone lying beside someone standing
         mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
@@ -362,6 +398,8 @@ class Tracker:
                     since = a.close_ms.setdefault(b.id, t_ms)
                     if t_ms - since >= MERGE_MS:
                         older, younger = (a, b) if a.born_ms <= b.born_ms else (b, a)
+                        if younger.down_ms is not None and older.down_ms is None:
+                            older, younger = younger, older   # whoever is on the floor stays
                         gone.add(id(younger))
                         older.confirmed = older.confirmed or younger.confirmed
                 else:
@@ -373,6 +411,8 @@ class Tracker:
         quiet = t_ms - track.seen_ms
         if not track.confirmed:
             return quiet > TENTATIVE_LOST_MS
+        if track.down_ms is not None:
+            return quiet > DOWN_KEEP_MS
         if track.moving:
             return quiet > WALK_LOST_MS
         return quiet > STILL_LOST_MS or (track.faint_ms is not None and t_ms - track.faint_ms > STILL_FAINT_MS)

@@ -145,6 +145,53 @@ class Merges(unittest.TestCase):
         self.assertLess(min(o["z_mm"] for o in out) / 1000 + RADAR_H, .6)
 
 
+class Floor(unittest.TestCase):
+    """11/11 and 11/18 classrooms: lying still beside people standing, someone gives the radar almost no points"""
+
+    def setUp(self):
+        self.tracker = Tracker(RADAR_H)
+        self.rng = random.Random(12)
+        rng = self.rng
+        walk_in = [body(-2.5 + 1.65 * k / 40, 2.4, speed=.8, rng=rng) + body(2.0 - 2.0 * k / 40, 2.6, speed=.8, rng=rng) for k in range(41)]
+        down = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=1.2 - .95 * k / 40, rng=rng) for k in range(41)]
+        _, self.t = run(self.tracker, walk_in + [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, rng=rng) for _ in range(40)] + down)
+
+    def lying(self, out):
+        return [o for o in out if abs(o["x_mm"]) < 400]
+
+    def test_someone_down_is_kept_where_they_went_down_with_no_points_beside_someone_standing(self):
+        rng = self.rng
+        frames = [body(-.85, 2.4, rng=rng) + body(2.5 - 1.65 * k / 40, 2.6, speed=.8, rng=rng) for k in range(41)]
+        frames += [body(-.85, 2.4, rng=rng) + body(.85, 2.6, rng=rng) for _ in range(int(120_000 / FRAME_MS))]
+        out, _ = run(self.tracker, frames, self.t)
+        self.assertEqual(len(out), 3)
+        lying = self.lying(out)
+        self.assertEqual(len(lying), 1)
+        self.assertAlmostEqual(lying[0]["y_mm"] / 1000, 2.6, delta=.3)
+        self.assertLess(lying[0]["z_mm"] / 1000 + RADAR_H, .6)
+
+    def test_the_summary_of_someone_lying_is_of_their_own_points_not_their_neighbours(self):
+        frames = [body(-.85, 2.4, rng=self.rng) + body(0.0, 2.6, n=4, height=.25, rng=self.rng) for _ in range(20)]
+        out, motions = None, None
+        t = self.t
+        for points in frames:
+            out, motions = self.tracker.frame(t, points)
+            t += FRAME_MS
+        k = next(i for i, o in enumerate(out) if abs(o["x_mm"]) < 400)
+        self.assertGreater(motions[k]["near"], 0)
+        self.assertLess(motions[k]["top_m"] + RADAR_H, .8)
+
+    def test_someone_getting_up_is_up_again(self):
+        rng = self.rng
+        frames = [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, n=6, height=.25 + .95 * k / 40, rng=rng) for k in range(41)]
+        frames += [body(-.85, 2.4, rng=rng) + body(0.0, 2.6, rng=rng) for _ in range(40)]
+        out, _ = run(self.tracker, frames, self.t)
+        lying = self.lying(out)
+        self.assertEqual(len(lying), 1)
+        self.assertGreater(lying[0]["z_mm"] / 1000 + RADAR_H, .75)
+        self.assertTrue(all(t.down_ms is None for t in self.tracker.tracks))
+
+
 class Points(unittest.TestCase):
     def test_points_at_the_radar_above_the_ceiling_or_under_the_floor_are_left_out(self):
         tracker = Tracker(RADAR_H)
