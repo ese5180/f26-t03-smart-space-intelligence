@@ -58,11 +58,13 @@ def open_window():
 
 
 def windows_open():
+    """How many pages are open on the Hub, or None when it does not answer: a Hub too busy to answer is not one with no
+    window. Counted as none, a computer kept busy by replays on 11/19 had this stop the Hub after 30 slow answers."""
     try:
         with urllib.request.urlopen(URL + "api/windows", timeout=1) as response:
             return json.load(response)["open"]
     except (urllib.error.URLError, OSError, ValueError, KeyError):
-        return 0
+        return None
 
 
 def wait_for_windows_to_close(hub):
@@ -72,7 +74,10 @@ def wait_for_windows_to_close(hub):
     quiet_s, limit_s = 0, OPEN_TIMEOUT_S
     while hub.poll() is None and quiet_s < limit_s:
         time.sleep(POLL_S)
-        if windows_open():
+        pages = windows_open()
+        if pages is None:
+            continue   # no answer says nothing about the windows
+        if pages:
             quiet_s, limit_s = 0, CLOSE_GRACE_S
         else:
             quiet_s += POLL_S

@@ -36,6 +36,10 @@ class WaitingForWindows(unittest.TestCase):
         """11/2: reopened 3 s after closing, the window found the Hub gone and nothing started another."""
         self.assertEqual(self.wait([1, *[0] * 10, 1, 1]), 13 + app.CLOSE_GRACE_S)
 
+    def test_a_hub_too_busy_to_answer_is_not_stopped(self):
+        """11/19: replays filled the computer, the Hub answered too slowly 30 times, and the launcher stopped it."""
+        self.assertEqual(self.wait([1, *[None] * 200, 0]), 1 + 200 + app.CLOSE_GRACE_S)
+
     def test_a_window_that_never_connects_does_not_keep_the_hub(self):
         self.assertEqual(self.wait([]), app.OPEN_TIMEOUT_S)
 
