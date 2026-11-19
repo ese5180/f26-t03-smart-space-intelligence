@@ -358,6 +358,42 @@ class TrackingSettings(BaseModel):
     own_fill: bool = False
 
 
+class VoiceSettings(BaseModel):
+    enabled: bool
+    port: str = Field(pattern=r"^(auto|COM\d{1,3}|/dev/[\w./-]{1,60})$")
+    gateway: str = Field(min_length=1, max_length=40)
+    wake_words: list[str] = Field(min_length=1, max_length=8)
+    awake_s: int = Field(ge=3, le=60)
+    language: Literal["auto", "zh", "en"]
+    volume: int = Field(ge=0, le=100)
+    speed: float = Field(ge=.6, le=1.6)
+    ask_on_check: bool
+    max_asks: int = Field(ge=1, le=5)
+    alarm_sound: bool
+    help_anytime: bool
+    light_control: bool
+    understand_with_llm: bool
+    llm_url: str = Field(pattern=r"^http://(127\.0\.0\.1|localhost)(:\d{1,5})?(/[\w./-]*)?$")
+    llm_model: str = Field(min_length=1, max_length=120)
+    keep_text: bool
+
+    @model_validator(mode="after")
+    def words_are_words(self):
+        if any(not 2 <= len(word.strip()) <= 40 for word in self.wake_words):
+            raise ValueError("Each wake word must be 2 to 40 characters")
+        return self
+
+
+class VoiceSay(BaseModel):
+    text: str = Field(default="", max_length=200)
+    key: Literal["", "test", "ask", "awake"] = ""
+    lang: Literal["zh", "en"] = "zh"
+
+
+class VoiceSound(BaseModel):
+    sound: Literal["chime", "alarm", "test", "heard"]
+
+
 class AllSettings(BaseModel):
     room_name: str = Field(min_length=1, max_length=40)
     night_path: NightPathSettings
@@ -372,6 +408,7 @@ class AllSettings(BaseModel):
     guest: GuestSettings
     person: PersonSettings
     tracking: TrackingSettings
+    voice: VoiceSettings
     demo_timer: bool
 
 
@@ -638,6 +675,42 @@ def create_app(hub):
         if request.gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
         hub.acknowledge_care(request.gateway)
+        return {"accepted": True}
+
+    def voice_or_409():
+        if hub.voice is None:
+            raise HTTPException(409, "The voice assistant is off")
+        return hub.voice
+
+    @app.get("/api/voice")
+    async def voice_state():
+        if hub.voice is None:
+            return {"enabled": hub.settings["voice"]["enabled"], "running": False,
+                    "problem": None if hub.config.voice_models is not None else "The Hub was started without the voice assistant"}
+        return {"running": True, **hub.voice.snapshot()}
+
+    @app.post("/api/voice/wake", status_code=202)
+    async def voice_wake():
+        voice_or_409().wake()
+        return {"accepted": True}
+
+    @app.post("/api/voice/say", status_code=202)
+    async def voice_say(request: VoiceSay):
+        voice = voice_or_409()
+        if request.text:
+            voice.say("custom", request.lang, text=request.text)
+        else:
+            voice.say(request.key or "test", request.lang)
+        return {"accepted": True}
+
+    @app.post("/api/voice/sound", status_code=202)
+    async def voice_sound(request: VoiceSound):
+        voice_or_409().sound(request.sound)
+        return {"accepted": True}
+
+    @app.post("/api/voice/stop", status_code=202)
+    async def voice_stop():
+        voice_or_409().stop()
         return {"accepted": True}
 
     @app.post("/api/coach", status_code=202)

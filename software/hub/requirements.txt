@@ -6,3 +6,6 @@ smpclient[ble]==7.3.0
 pyserial==3.5
 # Optional, only for the Home Assistant link in Settings. The Hub runs without it, and Settings says if it is missing:
 # paho-mqtt==2.1.0
+# Optional, only for the voice assistant on the speaker node. The Hub runs without them, and Settings says if they are missing:
+# sherpa-onnx==2.0.2
+# numpy

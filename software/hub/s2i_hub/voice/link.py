@@ -1,0 +1,262 @@
+"""The speaker node's USB link: its microphone up, speech and sounds down (firmware/audio_node/src/audio_link.h).
+
+Every frame ends with CRC-16/CCITT-FALSE over the bytes after its two sync bytes; all fields are little endian.
+  up    microphone  A5 5A | seq u16 | n u16 | flags u16 | int16 * n | crc   (100 ms of 16 kHz)
+  up    status      A5 5B | seq u16 | len u16 | payload | crc            (once a second and on every change)
+  down  command     5A A5 | seq u16 | len u16 | kind u16 | payload | crc
+"""
+import struct
+import threading
+import time
+
+RATE = 16000
+MIC_SYNC, STATUS_SYNC, DOWN_SYNC = b"\xa5\x5a", b"\xa5\x5b", b"\x5a\xa5"
+MIC_GAP, MIC_PLAYING = 1, 2
+PCM, END, STOP, SOUND, VOLUME = range(5)
+SOUNDS = {"chime": 0, "alarm": 1, "test": 2, "heard": 3}
+FOREVER = 255
+MAX_PAYLOAD = 4096
+STATES = ("idle", "speaking", "sound")
+STATUS = struct.Struct("<BBBBHIIIIII")
+STATUS_FIELDS = ("version", "state", "sound", "volume", "buffered_ms", "underruns", "overruns", "played", "mic_dropped",
+                 "bad_frames", "uptime_s")
+USB_VID, USB_PID = 0x2FE3, 0x0004
+LINK_INTERFACE = "x.2"   # the node's second USB serial port; the radar node's XIAO has only x.0
+CHUNK_MS = 40            # speech goes down in pieces this long...
+LEAD_S = .25             # ...kept this far ahead of real time, inside the node's one-second buffer
+
+
+def _table():
+    table = []
+    for byte in range(256):
+        crc = byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+        table.append(crc)
+    return table
+
+
+CRC_TABLE = _table()
+
+
+def crc16(data, crc=0xFFFF):
+    for byte in data:
+        crc = ((crc << 8) & 0xFFFF) ^ CRC_TABLE[(crc >> 8) ^ byte]
+    return crc
+
+
+def encode_command(seq, kind, payload=b""):
+    if len(payload) > MAX_PAYLOAD:
+        raise ValueError("payload too long")
+    body = struct.pack("<HHH", seq & 0xFFFF, len(payload), kind) + bytes(payload)
+    return DOWN_SYNC + body + struct.pack("<H", crc16(body))
+
+
+def decode_status(payload):
+    if len(payload) < STATUS.size:
+        raise ValueError("short status")
+    status = dict(zip(STATUS_FIELDS, STATUS.unpack_from(payload)))
+    raw = status["state"]
+    status["state"] = STATES[raw & 0x3F] if raw & 0x3F < len(STATES) else "unknown"
+    status["speaker_ok"] = bool(raw & 0x40)
+    status["mic_ok"] = bool(raw & 0x80)
+    return status
+
+
+class Parser:
+    """Bytes from the node in, frames out. Anything that is not a whole, intact frame is skipped a byte at a time."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.bad = 0
+
+    def feed(self, data):
+        self.buf += data
+        out = []
+        buf = self.buf
+        while True:
+            i = buf.find(b"\xa5")
+            if i < 0:
+                buf.clear()
+                break
+            del buf[:i]
+            if len(buf) < 6:
+                break
+            if buf[1] == 0x5A:
+                if len(buf) < 8:
+                    break
+                seq, n, flags = struct.unpack_from("<HHH", buf, 2)
+                size = 8 + 2 * n + 2
+            elif buf[1] == 0x5B:
+                seq, n = struct.unpack_from("<HH", buf, 2)
+                size = 6 + n + 2
+            else:
+                del buf[:1]
+                continue
+            if n > MAX_PAYLOAD:
+                del buf[:1]
+                continue
+            if len(buf) < size:
+                break
+            body = bytes(buf[2:size - 2])
+            if struct.unpack_from("<H", buf, size - 2)[0] != crc16(body):
+                self.bad += 1
+                del buf[:1]
+                continue
+            if buf[1] == 0x5A:
+                out.append(("mic", seq, flags, body[6:]))
+            else:
+                try:
+                    out.append(("status", seq, decode_status(body[4:])))
+                except ValueError:
+                    self.bad += 1
+            del buf[:size]
+        return out
+
+
+def _is_link(port):
+    return port.vid == USB_VID and port.pid == USB_PID and (port.location or "").endswith(LINK_INTERFACE)
+
+
+def find_port(wanted="auto", ports=None):
+    """The node's audio port, by its USB IDs and interface. A port named in Settings is used only if it is one too:
+    the radar node's XIAO has the same IDs, and opening it must never happen by mistake."""
+    if ports is None:
+        from serial.tools import list_ports
+        ports = list_ports.comports()
+    for port in ports:
+        if _is_link(port) and wanted in ("auto", port.device):
+            return port.device
+    return None
+
+
+class NodeLink:
+    """Owns the serial port in a thread of its own. on_mic(seq, flags, pcm bytes) and on_status(dict) are called from
+    that thread; the caller hands them on to wherever they belong."""
+
+    def __init__(self, port="auto", on_mic=None, on_status=None, opener=None, finder=find_port):
+        self.port_setting = port
+        self.on_mic = on_mic or (lambda *a: None)
+        self.on_status = on_status or (lambda status: None)
+        self.opener = opener or self._open
+        self.finder = finder
+        self.serial = None
+        self.port = None
+        self.status = None
+        self.status_at = 0.0
+        self.seq = 0
+        self.write_lock = threading.Lock()
+        self.running = False
+        self.thread = None
+        self.speech = None        # the thread streaming speech, and its stop flag
+        self.speech_stop = threading.Event()
+        self.error = None
+
+    @staticmethod
+    def _open(port):
+        import serial
+        s = serial.Serial(port, 115200, timeout=.05, write_timeout=1)
+        s.dtr = True
+        return s
+
+    @property
+    def connected(self):
+        return self.serial is not None and time.monotonic() - self.status_at < 3
+
+    def start(self):
+        self.running = True
+        self.thread = threading.Thread(target=self._run, name="voice-link", daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.running = False
+        self.speech_stop.set()
+        if self.thread:
+            self.thread.join(2)
+
+    def _run(self):
+        while self.running:
+            port = self.finder(self.port_setting)
+            if not port:
+                self.error = ("The speaker node is not plugged in" if self.port_setting == "auto" else
+                              f"{self.port_setting} is not the speaker node's audio port")
+                time.sleep(2)
+                continue
+            try:
+                self.serial = self.opener(port)
+                self.port, self.error = port, None
+                parser = Parser()
+                while self.running:
+                    data = self.serial.read(8192)
+                    for frame in parser.feed(data) if data else ():
+                        if frame[0] == "mic":
+                            self.on_mic(frame[1], frame[2], frame[3])
+                        else:
+                            self.status, self.status_at = frame[2], time.monotonic()
+                            self.on_status(frame[2])
+            except Exception as exc:   # unplugged, or the port taken: try again
+                self.error = f"{port}: {exc}"
+            finally:
+                if self.serial is not None:
+                    try:
+                        self.serial.close()
+                    except Exception:
+                        pass
+                self.serial = None
+            time.sleep(1)
+
+    def send(self, kind, payload=b""):
+        with self.write_lock:
+            if self.serial is None:
+                return False
+            frame = encode_command(self.seq, kind, payload)
+            self.seq = (self.seq + 1) & 0xFFFF
+            try:
+                self.serial.write(frame)
+            except Exception as exc:
+                self.error = str(exc)
+                return False
+            return True
+
+    def sound(self, name, repeat=0):
+        self.cancel_speech()
+        return self.send(SOUND, bytes([SOUNDS[name], repeat]))
+
+    def stop_sound(self):
+        self.cancel_speech()
+        return self.send(STOP)
+
+    def volume(self, level):
+        return self.send(VOLUME, bytes([max(0, min(100, int(level)))]))
+
+    def cancel_speech(self):
+        if self.speech and self.speech.is_alive():
+            self.speech_stop.set()
+            self.speech.join(1)
+
+    def speak(self, pcm, done=None):
+        """Streams 16 kHz mono int16 speech, paced to stay a little ahead of the node, replacing any still going."""
+        self.cancel_speech()
+        self.speech_stop = stop = threading.Event()
+
+        def run():
+            chunk = RATE * CHUNK_MS // 1000 * 2
+            start = time.monotonic()
+            for k in range(0, len(pcm), chunk):
+                if stop.is_set():
+                    return
+                ahead = k / 2 / RATE - (time.monotonic() - start)
+                if ahead > LEAD_S:
+                    stop.wait(ahead - LEAD_S)
+                if stop.is_set() or not self.send(PCM, pcm[k:k + chunk]):
+                    return
+            self.send(END)
+            stop.wait(max(0.0, len(pcm) / 2 / RATE - (time.monotonic() - start)) + .2)
+            if done and not stop.is_set():
+                done()
+
+        self.speech = threading.Thread(target=run, name="voice-speech", daemon=True)
+        self.speech.start()
+
+    def snapshot(self):
+        return {"port": self.port, "connected": self.connected, "error": self.error, "status": self.status}

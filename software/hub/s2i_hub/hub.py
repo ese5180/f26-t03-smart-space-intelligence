@@ -50,6 +50,7 @@ class Config:
     images: list = field(default_factory=list)      # folders of signed gateway images
     test_images: Path = None                        # folders of images that must fail, for the safety tests
     private: Path = None                            # where this computer keeps its signing key
+    voice_models: Path = None                       # the voice assistant's models; None runs the Hub without it
 
 
 class Hub:
@@ -82,6 +83,7 @@ class Hub:
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
         self.homeassistant = HomeAssistant(self.settings, self.states, self.workshop.private / PASSWORD_FILE)
+        self.voice = None
 
     # Sources call these. t_ms is the recorded time during replay.
 
@@ -166,6 +168,8 @@ class Hub:
                 self._send_routine(state, kind, detail)
             if kind == "care.waved":
                 self._send_wave(state)
+            if self.voice and kind.startswith("care."):
+                self.voice.care(state.id, kind, detail, now)
             if kind == "care.said_fine" and detail.get("stage") == "alert":
                 self._send_spoken(state, "They have since said out loud that they are fine. Please still go and look.")
             if kind == "care.called_again":
@@ -369,7 +373,9 @@ class Hub:
         self._notes(self.states[gateway_id], [(kind, {"ssid": ssid})], wall_ms())
 
     def update_settings(self, change):
+        was = dict(self.settings["voice"])
         values = self.settings.update(change)
+        self._voice_settings(was, values["voice"])
         for state in self.states.values():
             state.configure_care()
             now = self._clock(state, wall_ms())
@@ -391,6 +397,36 @@ class Hub:
             notes += state.rest.said_fine(now)
         self._notes(state, notes, now)
         return notes
+
+    def voice_note(self, gateway_id, detail, text):
+        """What the assistant heard: what it meant goes on the timeline, the words to the page only (keep_text aside)."""
+        state = self.states[gateway_id]
+        self._notes(state, [("voice.heard", detail)], self._clock(state, wall_ms()))
+        self._publish({"type": "voice", "text": text, **detail})
+
+    async def _start_voice(self):
+        from .voice.service import VoiceService
+        self.voice = VoiceService(self, self.config.voice_models)
+        await self.voice.start()
+
+    async def _stop_voice(self):
+        if self.voice:
+            voice, self.voice = self.voice, None
+            await voice.stop()
+
+    def _voice_settings(self, was, now):
+        """Turning the assistant on or off, or picking another port, starts or stops it; the volume goes to the node."""
+        if self.config.voice_models is None:
+            return
+        restart = was["enabled"] != now["enabled"] or was["port"] != now["port"]
+        if restart:
+            async def again():
+                await self._stop_voice()
+                if now["enabled"]:
+                    await self._start_voice()
+            self.tasks.append(asyncio.create_task(again()))
+        elif self.voice and self.voice.link and was["volume"] != now["volume"]:
+            self.voice.link.volume(now["volume"])
 
     def acknowledge_care(self, gateway_id):
         state = self.states[gateway_id]
@@ -636,6 +672,8 @@ class Hub:
                     self.directors[state.id].tick(now)
                 if state.kind == "gateway":
                     self._tally(state, now)
+            if self.voice:
+                self.voice.tick(now)
             if ticks % TIDY_EVERY_S == 0:
                 self.tidy_records()
             self._publish({"type": "state", **self.snapshot()})
@@ -691,6 +729,8 @@ class Hub:
         self.tidy_records()
         self.tasks.append(asyncio.create_task(self._ticker()))
         self.tasks.append(asyncio.create_task(self.homeassistant.run()))
+        if self.config.voice_models is not None and self.settings["voice"]["enabled"]:
+            self.tasks.append(asyncio.create_task(self._start_voice()))
 
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""
@@ -724,6 +764,7 @@ class Hub:
 
     async def stop(self):
         self.workshop.stop()
+        await self._stop_voice()
         pending = [*self.tasks, *self.sending, *(t for t in (self.replay_task, self.update_task, self.updater.task, self.workshop.task) if t)]
         for task in pending:
             task.cancel()

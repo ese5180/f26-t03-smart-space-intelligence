@@ -1,0 +1,395 @@
+"""The voice assistant: the node's link, wake words, what sentences mean, the conversation, and its place in the Hub.
+The models are not needed: the recogniser and the voice are stood in for."""
+import asyncio
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub.api import create_app
+from s2i_hub.hub import Config, Hub
+from s2i_hub.settings import DEFAULTS, Settings, merged
+from s2i_hub.voice import link as L
+from s2i_hub.voice import understand as U
+from s2i_hub.voice import wake as W
+from s2i_hub.voice.assistant import ANSWER_WAIT_MS, Assistant
+
+
+def mic_frame(seq, samples, flags=0):
+    body = struct.pack("<HHH", seq, len(samples), flags) + struct.pack(f"<{len(samples)}h", *samples)
+    return L.MIC_SYNC + body + struct.pack("<H", L.crc16(body))
+
+
+def status_frame(seq=0, state=0x40 | 0x80 | 1):
+    payload = L.STATUS.pack(1, state, 0, 70, 120, 0, 0, 3, 0, 0, 42)
+    body = struct.pack("<HH", seq, len(payload)) + payload
+    return L.STATUS_SYNC + body + struct.pack("<H", L.crc16(body))
+
+
+class LinkTests(unittest.TestCase):
+    def test_the_crc_is_ccitt_false(self):
+        self.assertEqual(L.crc16(b"123456789"), 0x29B1)
+
+    def test_commands_are_framed_as_the_node_reads_them(self):
+        frame = L.encode_command(7, L.SOUND, bytes([1, 255]))
+        self.assertEqual(frame[:2], b"\x5a\xa5")
+        self.assertEqual(struct.unpack_from("<HHH", frame, 2), (7, 2, L.SOUND))
+        self.assertEqual(struct.unpack_from("<H", frame, len(frame) - 2)[0], L.crc16(frame[2:-2]))
+
+    def test_microphone_and_status_frames_come_out_whole(self):
+        parser = L.Parser()
+        data = b"junk" + mic_frame(1, [1, -2, 3], L.MIC_PLAYING) + status_frame()
+        frames = []
+        for i in range(0, len(data), 5):   # in pieces, as USB delivers them
+            frames += parser.feed(data[i:i + 5])
+        self.assertEqual([f[0] for f in frames], ["mic", "status"])
+        self.assertEqual(struct.unpack("<3h", frames[0][3]), (1, -2, 3))
+        self.assertEqual(frames[0][2], L.MIC_PLAYING)
+        status = frames[1][2]
+        self.assertEqual((status["state"], status["speaker_ok"], status["mic_ok"], status["uptime_s"]), ("speaking", True, True, 42))
+
+    def test_a_damaged_frame_is_skipped_and_the_next_one_kept(self):
+        parser = L.Parser()
+        bad = bytearray(mic_frame(1, [5, 5]))
+        bad[9] ^= 0xFF
+        frames = parser.feed(bytes(bad) + mic_frame(2, [6]))
+        self.assertEqual([f[1] for f in frames], [2])
+        self.assertEqual(parser.bad, 1)
+
+    def test_only_the_nodes_second_port_is_ever_picked(self):
+        port = lambda device, location, vid=L.USB_VID: types.SimpleNamespace(device=device, location=location, vid=vid, pid=L.USB_PID)
+        ports = [port("COM8", "1-1.2:x.0"), port("COM14", None), port("COM13", "1-1.1.4:x.2"), port("COM9", "1-2.3:x.2", vid=0x1366)]
+        self.assertEqual(L.find_port("auto", ports), "COM13")
+        self.assertEqual(L.find_port("COM13", ports), "COM13")
+        self.assertIsNone(L.find_port("COM8", ports), "the radar node's port, named by mistake")
+        self.assertIsNone(L.find_port("auto", ports[:2]))
+
+
+class WakeTests(unittest.TestCase):
+    def test_the_three_wake_words_in_the_ways_they_get_written(self):
+        for said in ("Hi S2I", "hi, S two I", "Hey S2I", "hi S square I", "High S squared I", "嗨 S 平方 I", "hi stoi",
+                     "你好小i", "你好，小爱", "您好小艺"):
+            self.assertTrue(W.find(said)[0], said)
+
+    def test_greetings_alone_do_not_wake_it(self):
+        for said in ("hello", "你好", "hi", "你好呀", "小爱同学", "his eye"):
+            self.assertFalse(W.find(said)[0], said)
+
+    def test_what_follows_the_wake_word_is_kept(self):
+        self.assertEqual(W.find("你好小i，把灯调成蓝色"), (True, "把灯调成蓝色"))
+        self.assertEqual(W.find("Hi S2I, turn off the lights."), (True, "turn off the lights"))
+
+    def test_a_wake_word_the_user_added(self):
+        self.assertTrue(W.find("小管家，开灯", ["小管家"])[0])
+        self.assertFalse(W.find("管家", ["小管家"])[0])
+
+
+class MeaningTests(unittest.TestCase):
+    def kinds(self, sentences, asking=True):
+        return {s: U.by_rules(s, asking).kind for s in sentences}
+
+    def test_answers_that_mean_fine(self):
+        said = ["我没事", "我没关系", "不用不用，我自己能起来", "我很好，别担心", "I'm fine, thank you", "I’m okay", "no thanks",
+                "不需要帮助", "我不疼", "我摔了一下，没事", "大丈夫です", "괜찮아요", "冇事", "estoy bien", "没事没事，我在看电视"]
+        self.assertEqual(set(self.kinds(said).values()), {U.FINE}, self.kinds(said))
+
+    def test_answers_that_mean_help(self):
+        said = ["救命", "救命啊", "帮帮我", "我需要帮助", "好痛，我起不来", "快叫人来", "Help me, please", "I can't get up",
+                "我没事，就是有点疼", "不疼，但是起不来", "助けて", "도와주세요", "好痛", "me duele"]
+        self.assertEqual(set(self.kinds(said).values()), {U.HELP}, self.kinds(said))
+
+    def test_a_bare_yes_or_no_answers_the_question_but_ok_is_unclear(self):
+        self.assertEqual(self.kinds(["是", "要", "yes"]), {"是": U.HELP, "要": U.HELP, "yes": U.HELP})
+        self.assertEqual(self.kinds(["不", "不用", "no"]), {"不": U.FINE, "不用": U.FINE, "no": U.FINE})
+        self.assertEqual(self.kinds(["好", "ok", "嗯"]), {"好": U.UNCLEAR, "ok": U.UNCLEAR, "嗯": U.UNCLEAR})
+
+    def test_a_bare_yes_means_nothing_when_nobody_was_asked(self):
+        self.assertEqual(U.by_rules("是", asking=False).kind, U.NONE)
+
+    def test_talk_that_is_not_an_answer(self):
+        self.assertEqual(set(self.kinds(["今天天气不错", "我想喝水", "电视声音大一点"]).values()), {U.UNCLEAR})
+        self.assertEqual(U.by_rules("今天天气不错", asking=False).kind, U.NONE)
+
+    def test_light_commands(self):
+        cases = {"开灯": {"on": True}, "关灯": {"on": False}, "Turn off the lights": {"on": False},
+                 "把灯调成蓝色": {"on": True, "color": [0, 60, 255]}, "灯亮一点": {"on": True, "brighter": 20},
+                 "灯暗一点": {"on": True, "brighter": -20}, "亮度调到30": {"on": True, "brightness": 30},
+                 "灯变成彩虹": {"on": True, "effect": "wave"}, "跟着我": {"on": True, "effect": "follow"},
+                 "把灯调成红色呼吸": {"on": True, "effect": "breathe", "color": [255, 0, 0]},
+                 "turn the lights green": {"on": True, "color": [0, 255, 0]}}
+        for said, change in cases.items():
+            meaning = U.by_rules(said, asking=False)
+            self.assertEqual((meaning.kind, meaning.light), (U.LIGHT, change), said)
+
+    def test_a_colour_in_ordinary_talk_is_not_a_command(self):
+        self.assertEqual(U.by_rules("我喜欢蓝色的衣服", asking=False).kind, U.NONE)
+
+    def test_stop(self):
+        self.assertEqual(U.by_rules("停", asking=False).kind, U.STOP)
+
+
+class Act:
+    """Stands in for VoiceService: records what the assistant asked of the room."""
+
+    def __init__(self, notes=None, lights_online=True, llm=None):
+        self.done = []
+        self.notes = notes or {}
+        self.lights_online = lights_online
+        self.llm_answer = llm
+        self.llm_asked = []
+
+    def say(self, key, lang, chime=False, then=None, text=None):
+        self.done.append(("say", key, lang) + (("chime",) if chime else ()))
+        if then:
+            then()
+
+    def sound(self, name, repeat=0):
+        self.done.append(("sound", name))
+
+    def stop(self):
+        self.done.append(("stop",))
+
+    def spoken(self, answer):
+        self.done.append(("spoken", answer))
+        return self.notes.get(answer, [])
+
+    def lights(self, change):
+        self.done.append(("lights", change))
+        return self.lights_online
+
+    def understood(self, meaning, text, lang, woke):
+        pass
+
+    async def llm(self, text, asking):
+        self.llm_asked.append(text)
+        return self.llm_answer
+
+
+def settings(**voice):
+    return merged(DEFAULTS, {"voice": voice})
+
+
+def hear(assistant, text, now, lang="zh"):
+    return asyncio.run(assistant.heard(text, lang, now))
+
+
+CHECK = {"track": 1, "floor": False}
+FLOOR = {"track": 1, "floor": True}
+
+
+class AssistantTests(unittest.TestCase):
+    def assistant(self, act=None, **voice):
+        act = act or Act()
+        return Assistant(settings(**voice), act), act
+
+    def test_quiet_until_woken(self):
+        a, act = self.assistant()
+        self.assertEqual(hear(a, "开灯", 0).kind, U.LIGHT)
+        self.assertEqual(act.done, [])
+
+    def test_woken_by_name_it_answers_and_takes_a_command(self):
+        a, act = self.assistant()
+        hear(a, "你好小i", 0)
+        self.assertEqual(act.done, [("say", "awake", "zh")])
+        self.assertEqual(a.state(1000), "awake")
+        hear(a, "把灯调成蓝色", 2000)
+        self.assertEqual(act.done[1:], [("lights", {"on": True, "color": [0, 60, 255]}), ("say", "ok", "zh")])
+
+    def test_wake_word_and_command_in_one_breath(self):
+        a, act = self.assistant()
+        hear(a, "Hi S2I, turn off the lights", 0, lang="en")
+        self.assertEqual(act.done, [("lights", {"on": False}), ("say", "ok", "en")])
+
+    def test_it_falls_asleep_again(self):
+        a, act = self.assistant(awake_s=8)
+        hear(a, "你好小i", 0)
+        a.tick(8500)
+        self.assertEqual(a.state(8500), "idle")
+        hear(a, "开灯", 9000)
+        self.assertEqual(len(act.done), 1)
+
+    def test_the_wake_button(self):
+        a, act = self.assistant()
+        a.wake(0)
+        self.assertEqual(a.state(100), "awake")
+
+    def test_a_light_command_with_no_strip_says_so(self):
+        a, act = self.assistant(Act(lights_online=False))
+        hear(a, "你好小i，开灯", 0)
+        self.assertEqual(act.done[-1], ("say", "lights_away", "zh"))
+
+    def test_a_question_from_the_hub_is_asked_out_loud(self):
+        a, act = self.assistant()
+        a.care("care.check", CHECK, 0)
+        self.assertEqual(act.done, [("say", "ask", "zh", "chime")])
+        self.assertEqual(a.state(0), "asking")
+
+    def test_an_answer_needs_no_wake_word(self):
+        a, act = self.assistant(Act(notes={"fine": [("care.cleared", {"reason": "said_fine"})]}))
+        a.care("care.check", CHECK, 0)
+        hear(a, "我没事", 3000)
+        self.assertEqual(act.done[1:], [("spoken", "fine"), ("say", "fine", "zh")])
+        self.assertEqual(a.state(3000), "idle")
+
+    def test_fine_from_the_floor_is_answered_as_such(self):
+        a, act = self.assistant(Act(notes={"fine": [("care.said_fine", {"stage": "check"})]}))
+        a.care("care.check", FLOOR, 0)
+        hear(a, "我没关系", 3000)
+        self.assertEqual(act.done[-1], ("say", "fine_floor", "zh"))
+
+    def test_help_tells_staff(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        hear(a, "好痛，我起不来", 3000)
+        self.assertEqual(act.done[1:], [("spoken", "help"), ("say", "help", "zh")])
+
+    def test_a_call_for_help_needs_no_question_and_no_wake_word(self):
+        a, act = self.assistant()
+        hear(a, "救命啊", 0)
+        self.assertEqual(act.done, [("spoken", "help"), ("say", "help", "zh")])
+
+    def test_help_anytime_can_be_turned_off(self):
+        a, act = self.assistant(help_anytime=False)
+        hear(a, "救命", 0)
+        self.assertEqual(act.done, [])
+
+    def test_pain_said_with_nobody_asking_is_not_a_call(self):
+        """"好痛" to someone else in the room is not for the assistant; a call has to be a call."""
+        a, act = self.assistant()
+        hear(a, "我腿好痛", 0)
+        self.assertEqual(act.done, [])
+
+    def test_unclear_is_asked_again_then_left_to_the_hubs_timers(self):
+        a, act = self.assistant(Act(llm=U.Meaning(U.UNCLEAR, source="llm")), max_asks=2)
+        a.care("care.check", CHECK, 0)
+        hear(a, "嗯……", 3000)
+        self.assertEqual(act.done[-1], ("say", "ask_again", "zh"))
+        hear(a, "嗯……", 6000)
+        self.assertEqual(len([d for d in act.done if d[0] == "say"]), 2)
+        self.assertNotIn(("spoken", "fine"), act.done)
+
+    def test_silence_asks_again_once_then_waits(self):
+        a, act = self.assistant(max_asks=2)
+        a.care("care.check", CHECK, 0)
+        a.tick(ANSWER_WAIT_MS + 1)
+        self.assertEqual(act.done[-1], ("say", "ask_again", "zh"))
+        a.tick(3 * ANSWER_WAIT_MS)
+        self.assertEqual(len(act.done), 2)
+
+    def test_the_model_is_asked_only_what_the_rules_cannot_place(self):
+        act = Act(notes={"fine": []}, llm=U.Meaning(U.FINE, source="llm"))
+        a, _ = self.assistant(act)
+        a.care("care.check", CHECK, 0)
+        hear(a, "我没事", 1000)
+        self.assertEqual(act.llm_asked, [])
+        a.care("care.check", {"track": 2, "floor": False}, 2000)
+        a.answered = False
+        hear(a, "我刚才在找眼镜呢", 3000)
+        self.assertEqual(act.llm_asked, ["我刚才在找眼镜呢"])
+        self.assertEqual(act.done[-2], ("spoken", "fine"))
+
+    def test_the_model_is_never_asked_about_talk_nobody_meant_for_it(self):
+        act = Act(llm=U.Meaning(U.HELP, source="llm"))
+        a, _ = self.assistant(act)
+        hear(a, "今天天气不错", 0)
+        self.assertEqual((act.llm_asked, act.done), ([], []))
+
+    def test_staff_told_is_said_and_the_alarm_sounds_until_it_ends(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.care("care.alert", FLOOR, 60_000)
+        self.assertEqual(act.done[1:], [("say", "told", "zh"), ("sound", "alarm")])
+        a.care("care.cleared", FLOOR, 90_000)
+        self.assertEqual(act.done[-1], ("stop",))
+        self.assertEqual(a.state(90_000), "idle")
+
+    def test_stop_quiets_the_alarm_but_staff_still_come(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.care("care.alert", FLOOR, 60_000)
+        hear(a, "别响了", 61_000)
+        self.assertEqual(act.done[-1], ("stop",))
+        self.assertNotIn(("spoken", "fine"), act.done)
+
+    def test_it_answers_in_the_language_it_heard(self):
+        a, act = self.assistant()
+        hear(a, "Hi S2I", 0, lang="en")
+        a.care("care.check", CHECK, 5000)
+        self.assertEqual(act.done, [("say", "awake", "en"), ("say", "ask", "en", "chime")])
+
+    def test_a_chosen_language_is_always_used(self):
+        a, act = self.assistant(language="en")
+        hear(a, "你好小i", 0)
+        self.assertEqual(act.done, [("say", "awake", "en")])
+
+    def test_off_means_off(self):
+        a, act = self.assistant(enabled=False)
+        a.care("care.check", CHECK, 0)
+        hear(a, "救命", 1000)
+        self.assertEqual(act.done, [])
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.hub = Hub(Config(Path(self.dir.name)))
+        from s2i_hub.voice.service import VoiceService
+        self.service = VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), listener=mock.Mock(), speaker=mock.Mock())
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_what_the_node_hears_itself_say_is_dropped(self):
+        self.service._mic(1, L.MIC_PLAYING, b"\x00\x00")
+        self.service._mic(2, 0, b"\x01\x00")
+        self.assertIsNone(self.service.audio.get_nowait())
+        self.assertEqual(self.service.audio.get_nowait(), b"\x01\x00")
+
+    def test_a_spoken_light_command_changes_the_lights_scene(self):
+        self.service.lights({"on": True, "color": [0, 60, 255]})
+        scene = self.hub.settings["lights"]["scene"]
+        self.assertEqual((scene["on"], scene["color"]), (True, [0, 60, 255]))
+        self.service.lights({"on": True, "brighter": 20})
+        self.assertEqual(self.hub.settings["lights"]["scene"]["brightness"], 80)
+        self.service.lights({"on": True, "brighter": 50})
+        self.assertEqual(self.hub.settings["lights"]["scene"]["brightness"], 100)
+        self.service.lights({"on": False})
+        self.assertFalse(self.hub.settings["lights"]["scene"]["on"])
+
+    def test_a_colour_ends_a_rainbow(self):
+        self.service.lights({"on": True, "effect": "wave"})
+        self.service.lights({"on": True, "color": [255, 0, 0]})
+        self.assertEqual(self.hub.settings["lights"]["scene"]["effect"], "static")
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.hub = Hub(Config(Path(self.dir.name), simulate=True))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_the_page_hears_that_the_hub_runs_without_the_assistant(self):
+        with TestClient(create_app(self.hub)) as client:
+            state = client.get("/api/voice").json()
+            self.assertFalse(state["running"])
+            self.assertIn("without", state["problem"])
+            self.assertEqual(client.post("/api/voice/wake").status_code, 409)
+
+    def test_voice_settings_are_checked(self):
+        with TestClient(create_app(self.hub)) as client:
+            self.assertEqual(client.put("/api/settings", json={"voice": {"volume": 40, "wake_words": ["hi S2I", "小管家"]}}).status_code, 200)
+            self.assertEqual(self.hub.settings["voice"]["wake_words"], ["hi S2I", "小管家"])
+            self.assertEqual(client.put("/api/settings", json={"voice": {"port": "COM8 && x"}}).status_code, 422)
+            self.assertEqual(client.put("/api/settings", json={"voice": {"llm_url": "http://example.com/v1"}}).status_code, 422)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,87 @@
+"""A local language model for sentences the rules cannot place (understand.py), through LM Studio's OpenAI-style API
+on this computer. Nothing leaves the computer. When it is off, slow or answers nonsense, the sentence is "unclear"."""
+import json
+
+import httpx
+
+from . import understand as U
+
+TIMEOUT_S = 4.0
+EFFECTS = ["static", "breathe", "blink", "spectrum", "wave", "chase", "twinkle", "follow"]
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "intent": {"type": "string", "enum": [U.FINE, U.HELP, U.LIGHT, U.STOP, U.UNCLEAR, U.NONE]},
+        "light": {"type": "object", "properties": {
+            "on": {"type": ["boolean", "null"]},
+            "color": {"type": ["array", "null"], "items": {"type": "integer", "minimum": 0, "maximum": 255}},
+            "brightness": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
+            "effect": {"type": ["string", "null"], "enum": EFFECTS + [None]}}},
+    },
+    "required": ["intent"],
+}
+PROMPT = """You read one sentence that someone said out loud in their room, in any language, and say what it asks of the
+room's assistant. Reply with JSON only.
+intent:
+- "help": they are hurt, in pain, cannot get up, feel unwell, or ask for help or for someone to come.
+- "fine": they clearly say they are all right or need no help. Never guess "fine"; if in doubt it is "unclear".
+- "light": they ask to change the light strip (on, off, a colour, brighter, dimmer, an effect).
+- "stop": they ask the assistant to stop talking or stop the sound.
+- "unclear": it may be an answer but you cannot tell which.
+- "none": it is not meant for the assistant at all.
+If both pain or help and fine are said, it is "help".
+{context}"""
+ASKING = "The assistant has just asked them: are you all right, do you need help?"
+AWAKE = "They have just called the assistant by name, so the sentence is meant for it."
+
+
+async def ask(text, url, model, asking=False, client=None):
+    """The meaning of text, or Meaning("unclear") if the model cannot say."""
+    context = ASKING if asking else AWAKE
+    body = {"model": model, "temperature": 0, "max_tokens": 120,
+            "messages": [{"role": "system", "content": PROMPT.format(context=context)}, {"role": "user", "content": text}],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "meaning", "schema": SCHEMA}}}
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=TIMEOUT_S)
+    try:
+        reply = await client.post(url.rstrip("/") + "/chat/completions", json=body)
+        reply.raise_for_status()
+        answer = json.loads(reply.json()["choices"][0]["message"]["content"])
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        return U.Meaning(U.UNCLEAR, source="llm-failed")
+    finally:
+        if own:
+            await client.aclose()
+    intent = answer.get("intent") if isinstance(answer, dict) else None
+    if intent not in (U.FINE, U.HELP, U.LIGHT, U.STOP, U.UNCLEAR, U.NONE):
+        return U.Meaning(U.UNCLEAR, source="llm-failed")
+    light = {}
+    if intent == U.LIGHT and isinstance(answer.get("light"), dict):
+        given = answer["light"]
+        if isinstance(given.get("on"), bool):
+            light["on"] = given["on"]
+        colour = given.get("color")
+        if isinstance(colour, list) and len(colour) == 3 and all(isinstance(c, int) and 0 <= c <= 255 for c in colour):
+            light["color"] = colour
+        if isinstance(given.get("brightness"), int) and 1 <= given["brightness"] <= 100:
+            light["brightness"] = given["brightness"]
+        if given.get("effect") in EFFECTS:
+            light["effect"] = given["effect"]
+        if light and "on" not in light:
+            light["on"] = True
+        if not light:
+            intent = U.UNCLEAR
+    return U.Meaning(intent, light, source="llm")
+
+
+async def available(url, client=None):
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=2.0)
+    try:
+        reply = await client.get(url.rstrip("/") + "/models")
+        return [m["id"] for m in reply.json().get("data", [])] if reply.status_code == 200 else []
+    except (httpx.HTTPError, ValueError, KeyError):
+        return []
+    finally:
+        if own:
+            await client.aclose()

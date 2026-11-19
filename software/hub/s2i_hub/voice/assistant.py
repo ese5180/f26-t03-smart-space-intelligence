@@ -1,0 +1,190 @@
+"""The voice assistant's side of the conversation. Pure logic on the times it is given; act does the speaking.
+
+It is quiet until woken ("hi S2I", "你好小i", or the Hub's Wake button), and then takes one command, or a few in a row,
+for awake_s. Two things need no wake word: an answer while the Hub is asking after someone, and a call for help
+("救命", "help me"), which is acted on at any time when help_anytime is on.
+
+When the Hub asks after someone (care.check) it says so out loud and listens. An answer goes to the Hub's care rules
+(Hub.spoken), which decide what it may end: "fine" from someone off the floor ends the question; from the floor, or
+once staff have been told, it ends nothing. Whatever it cannot understand it asks about again, at most max_asks times;
+silence changes nothing, and the Hub's own timers still tell staff. When staff are told (care.alert) it says so and
+sounds the alarm, which stops when the concern ends.
+
+act needs: say(key, lang, chime=False, then=None), sound(name, repeat), stop(), spoken(answer) -> notes,
+lights(change) -> bool, understood(meaning, text, lang, woke), and llm(text, asking) -> awaitable Meaning or None.
+"""
+from . import understand as U
+from . import wake
+from .replies import HEARD
+
+ANSWER_WAIT_MS = 12_000   # no answer this long after the question has been said: ask again
+AWAKE_MS = 8_000
+ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
+
+
+class Assistant:
+    def __init__(self, settings, act):
+        self.settings = settings     # all settings; the assistant's are under "voice"
+        self.act = act
+        self.concerns = {}           # (rule, track, zone) -> "check" or "alert"
+        self.awake_until = None
+        self.asks = 0                # questions said about the present concern
+        self.asked_ms = None         # when the last one finished, or None while it is being said or none is pending
+        self.answered = False        # an answer came; nothing more is asked about this concern
+        self.alarm = False
+        self.lang = None             # the language the resident last spoke, for questions nobody has answered yet
+        self.last = None             # what was last heard, for the page
+        self._clock = 0              # the latest time given, for callbacks that come with none
+
+    @property
+    def voice(self):
+        return self.settings["voice"]
+
+    def _lang(self, heard=None):
+        """With language "auto", the language just heard, else the one last heard, else Chinese; else the one chosen."""
+        if heard in HEARD:
+            self.lang = heard
+        chosen = self.voice["language"]
+        return (self.lang or "zh") if chosen == "auto" else chosen
+
+    @property
+    def asking(self):
+        return any(stage == "check" for stage in self.concerns.values()) and not self.answered
+
+    def state(self, now):
+        if any(stage == "alert" for stage in self.concerns.values()):
+            return "alarm"
+        if self.asking:
+            return "asking"
+        if self.awake_until is not None and now < self.awake_until:
+            return "awake"
+        return "idle"
+
+    # What the Hub says about the room
+
+    def care(self, kind, detail, now):
+        if not self.voice["enabled"]:
+            return
+        key = (detail.get("rule"), detail.get("track"), detail.get("zone"))
+        if kind == "care.check":
+            fresh = not self.concerns
+            self.concerns[key] = "check"
+            if fresh and self.voice["ask_on_check"]:
+                self.answered, self.asks = False, 0
+                self._ask(now)
+        elif kind == "care.alert":
+            self.concerns[key] = "alert"
+            if self.voice["alarm_sound"] and not self.alarm:
+                self.alarm = True
+                self.asked_ms = None
+                self.act.say("told", self._lang(), then=lambda: self.alarm and self.act.sound("alarm", ALARM_REPEATS))
+        elif kind in ("care.cleared", "care.unknown"):
+            self.concerns.pop(key, None)
+            if not self.concerns:
+                self._calm()
+
+    def _calm(self):
+        if self.alarm or self.asked_ms is not None or self.asks:
+            self.act.stop()
+        self.alarm, self.asks, self.asked_ms, self.answered = False, 0, None, False
+
+    def _ask(self, now):
+        self.asks += 1
+        self.asked_ms = None
+        key = "ask" if self.asks == 1 else "ask_again"
+        self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked)
+
+    def _asked(self):
+        """Called once the question has been said; the wait for an answer starts then."""
+        if self.asking:
+            self.asked_ms = self._clock
+
+    def tick(self, now):
+        self._clock = now
+        if self.asking and self.asked_ms is not None and now - self.asked_ms >= ANSWER_WAIT_MS:
+            if self.asks < self.voice["max_asks"]:
+                self._ask(now)
+            else:
+                self.asked_ms = None   # silence: the Hub's own timers decide when staff are told
+        if self.awake_until is not None and now >= self.awake_until:
+            self.awake_until = None
+
+    def wake(self, now, lang=None):
+        """Woken by name, or by the Wake button."""
+        self.awake_until = now + self.voice["awake_s"] * 1000
+        self.act.say("awake", self._lang(lang))
+
+    # What it hears
+
+    async def heard(self, text, lang, now):
+        """One sentence the recogniser wrote down. Returns the meaning it was given."""
+        self._clock = now
+        if not self.voice["enabled"]:
+            return None
+        woke, rest = wake.find(text, self.voice["wake_words"])
+        awake = self.awake_until is not None and now < self.awake_until
+        if woke and not rest:
+            self.wake(now, lang)
+            self._note(U.Meaning("wake"), text, lang, True)
+            return U.Meaning("wake")
+        said = rest if woke else text
+        asking = self.asking or self.alarm
+        meaning = U.by_rules(said, asking=asking)
+        listening = asking or awake or woke
+        if meaning.kind in (U.UNCLEAR, U.NONE) and listening and self.voice["understand_with_llm"] and said:
+            better = await self.act.llm(said, asking)
+            if better is not None and better.kind not in (U.NONE,):
+                meaning = better
+        if woke:
+            self.awake_until = now + self.voice["awake_s"] * 1000
+        self._note(meaning, text, lang, woke)
+        reply_lang = self._lang(lang)
+        if meaning.kind == U.HELP and (listening or (self.voice["help_anytime"] and U.CALLS.search(U.clean(said)))):
+            self.act.spoken("help")
+            self.answered = True
+            self.asked_ms = None
+            self.act.say("help", reply_lang)
+            return meaning
+        if asking:
+            return self._answer(meaning, reply_lang, now)
+        if not (awake or woke):
+            return meaning
+        self.awake_until = now + self.voice["awake_s"] * 1000   # a conversation keeps it awake
+        if meaning.kind == U.LIGHT and self.voice["light_control"]:
+            self.act.say("ok" if self.act.lights(meaning.light) else "lights_away", reply_lang)
+        elif meaning.kind == U.STOP:
+            self.act.stop()
+        elif meaning.kind == U.FINE:
+            self.act.say("ok", reply_lang)
+        else:
+            self.act.say("not_understood", reply_lang)
+        return meaning
+
+    def _answer(self, meaning, lang, now):
+        if meaning.kind == U.FINE:
+            notes = self.act.spoken("fine")
+            kinds = {kind: detail for kind, detail in notes}
+            if "care.said_fine" in kinds:
+                key = "fine_told" if kinds["care.said_fine"].get("stage") == "alert" else "fine_floor"
+            else:
+                key = "fine"
+            self.answered = True
+            self.asked_ms = None
+            self.act.say(key, lang)
+        elif meaning.kind == U.STOP and self.alarm:
+            self.act.stop()   # quiet, but staff are still on their way
+        elif meaning.kind == U.LIGHT and self.voice["light_control"]:
+            self.act.lights(meaning.light)
+        elif not self.alarm and self.asks < self.voice["max_asks"]:
+            self._ask(now)
+        return meaning
+
+    def _note(self, meaning, text, lang, woke):
+        self.last = {"text": text, "lang": lang, "meaning": meaning.kind, "light": meaning.light, "source": meaning.source,
+                     "woke": woke, "t_ms": self._clock}
+        self.act.understood(meaning, text, lang, woke)
+
+    def snapshot(self, now):
+        left = None if self.awake_until is None else max(0, round((self.awake_until - now) / 1000))
+        return {"state": self.state(now), "awake_s": left, "asks": self.asks, "alarm": self.alarm, "last": self.last,
+                "concerns": len(self.concerns)}
