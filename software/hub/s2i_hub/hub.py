@@ -95,22 +95,24 @@ class Hub:
         now = wall_ms() if t_ms is None else t_ms
         if state.kind == "gateway" and self._keeps(packet):
             self.recorder.write(gateway_id, {**packet, "received_unix_ms": now})
-        accepted, cloud = state.packets, state.cloud
+        cloud, frame = state.cloud, state.frame
         self._notes(state, state.packet(packet, now), now)
         if state.cloud is not cloud and state.cloud:
             self._publish({"type": "points", "gateway": gateway_id, **state.cloud})
-        new_frame = packet.get("kind") == protocol.TARGETS and state.packets != accepted and state.frame
+        # Not this packet's kind: with tracking.own_* on, a tracks packet waits for its points (GatewayState._own_packet),
+        # so the frame is made while the last points packet is in hand
+        new_frame = state.frame is not frame and state.frame
         if new_frame and state.kind == "gateway":
             self.insights.frame(self._countable(state), now)
         if new_frame and gateway_id == self.drill_gateway:
-            self._drill_frame(state, packet, now)
+            self._drill_frame(state, now)
         director = self.directors.get(gateway_id)
         if director and packet.get("kind") == protocol.LIGHT_ACK:
             director.acked(packet["command_seq"], packet["result"], now)
         if director and new_frame:
             director.frame(state.frame["targets"], now)
         if new_frame:
-            self._publish({"type": "frame", "gateway": gateway_id, "source": packet["source"],
+            self._publish({"type": "frame", "gateway": gateway_id, "source": state.source,
                            **state.frame, "bursts": state.wave_building})
 
     def _keeps(self, packet):
@@ -444,15 +446,15 @@ class Hub:
             self.drill = self.drill_gateway = None
         self._publish({"type": "state", **self.snapshot()})
 
-    def _drill_frame(self, state, packet, now):
+    def _drill_frame(self, state, now):
         drill = self.drill
         if not drill or not drill.running:
             return
         before = drill.snapshot()
         if drill.kind in ("seat", "full"):   # these score the raised hand drawn too
-            drill.frame(state.frame["targets"], packet.get("motion"), now, (state.cloud or {}).get("hands", ()))
+            drill.frame(state.frame["targets"], state.frame_motion, now, (state.cloud or {}).get("hands", ()))
         else:
-            drill.frame(state.frame["targets"], packet.get("motion"), now)
+            drill.frame(state.frame["targets"], state.frame_motion, now)
         self._drill_moved(state, before)
 
     def review_drill(self, now):

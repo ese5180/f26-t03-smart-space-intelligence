@@ -151,6 +151,7 @@ class GatewayState:
         self.health = None
         self.light_ack = None
         self.frame = None
+        self.frame_motion = None   # the radar node's motion summary in the tracks packet that made the frame
         self.cloud = self.cloud_parts = None   # the last whole point cloud, and the frame's parts so far
         self.hands = Hands()
         self.bodies = Bodies()
@@ -534,7 +535,7 @@ class GatewayState:
                         "back_ms": now_ms, "version_before": self.version, "version_after": None,
                         "confirmed_before": self.confirmed, "settled_before": self.settled,
                         "version_ms": None, "frame_ms": None, "updated": None}
-        self.frame = None
+        self.frame = self.frame_motion = None
         self.cloud = self.cloud_parts = None
         self.frame_times.clear()
         self.health = None
@@ -705,6 +706,7 @@ class GatewayState:
     def _targets(self, p, now_ms):
         notes = self._lapsed(now_ms)
         self.source = p["source"]
+        self.frame_motion = p.get("motion")
         self.radar.last_report_ms = now_ms
         self.frame_times.append(now_ms)
         self.link_health.frame(now_ms)

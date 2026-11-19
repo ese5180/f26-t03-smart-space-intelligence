@@ -17,6 +17,7 @@ from s2i_hub.hub import Config, Hub
 from s2i_hub.sources.fake_gateway import FakeGateway
 from s2i_hub.sources.gateway import GatewaySource
 from s2i_hub.rooms import DEFAULT_RADAR
+from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import GatewayState
 
 
@@ -379,6 +380,32 @@ class PrivateAreas(unittest.TestCase):
         while not queue.empty():
             sent.append(queue.get_nowait())
         self.assertEqual([(m["frame"], len(m["points"])) for m in sent if m["type"] == "points"], [(9, 2)])
+
+    def test_a_frame_made_when_its_points_arrive_still_goes_to_the_page(self):
+        """tracking.own_fill and own_summaries hold a live tracks packet until its points come, so the frame is made
+        while a points packet is handled; on 11/19 the page showed the radar as stopped all day because of it"""
+        for i, tracking in enumerate(({}, {"own_fill": True}, {"own_summaries": True})):
+            with self.subTest(tracking=tracking):
+                hub = Hub(Config(data_dir=Path(self.folder.name, f"hub{i}")))
+                self.addCleanup(hub.recorder.close)
+                state = hub.states["g"] = GatewayState("g", "gateway", settings=merged(DEFAULTS, {"tracking": tracking}))
+                state.connection(True, 0)
+                queue = hub.subscribe()
+                motion = {"track": 1, "near": 3, "toward": 0, "away": 0, "mean_m_s": 0.0, "height_m": -0.3, "top_m": 0.1, "raised": 0,
+                          "raised_moving": 0}   # as the radar node sent it on 11/19
+                for k in range(3):
+                    hub.on_packet("g", {"kind": p.TARGETS, "gateway_boot_id": 1, "gateway_seq": 1 + 2 * k, "gateway_uptime_ms": 1,
+                                        "source": "live_radar", "seq": k, "frame": k, "targets": [{"id": 1, "x_mm": 0, "y_mm": 2000, "z_mm": -300}],
+                                        "motions": [motion], "motion": motion}, 5000 + 80 * k)
+                    hub.on_packet("g", {"kind": p.POINTS, "gateway_boot_id": 1, "gateway_seq": 2 + 2 * k, "gateway_uptime_ms": 1, "frame": k,
+                                        "part": 0, "parts": 1, "points": [[0, 2000, -300, 0, 20]]}, 5005 + 80 * k)
+                sent = []
+                while not queue.empty():
+                    sent.append(queue.get_nowait())
+                frames = [m for m in sent if m["type"] == "frame"]
+                self.assertEqual([m["frame"] for m in frames], [0, 1, 2])
+                self.assertTrue(all(m["source"] == "live_radar" and m["gateway"] == "g" for m in frames))
+                self.assertEqual(state.frame_motion["track"], 1)
 
     def test_turning_on_the_lights_from_a_bed_stays_out_of_the_records(self):
         self.assertFalse(self.kept("service.light", cause="left the bed"))
