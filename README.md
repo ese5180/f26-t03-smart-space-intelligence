@@ -111,6 +111,18 @@ west flash -r uf2 -d /Users/master/ESE5180/Final_Project/xiao_audio_node/build
 
 - 盘已经在时脚本直接放行；10 秒内没出现盘则退出码 1，`west flash` 不会执行。
 - 波形查看器开着也能烧：触发走日志口，烧完后查看器自动重连。
+- **Windows**：脚本只认 macOS 和 Linux 上挂载的 UF2 盘，这个流程没在 Windows 上测过。Windows 上照样运行 `enter_bootloader.py`，触发会发出去，板子会出现一个 `XIAO-SENSE` 盘。脚本等不到盘会报错退出，这个报错可以忽略，然后手动把 `build/zephyr/zephyr.uf2` 拷进那个盘。拷完板子会自动重启，运行新程序。
+
+### 装进外壳后：按不到 RESET
+
+XIAO 在外壳里是翻面装的，RESET 键朝下，外壳上也没开 RESET 孔。下面"需要双击 RESET 的情况"在外壳里做不了，**只能开盖把 XIAO 取出来**。所以只要节点装在外壳里，任何要刷进去的固件都必须遵守：
+
+1. **保留 `src/usb_device.c` 和两个 USB 串口**，包括 `prj.conf` 里的 `CONFIG_USB_DEVICE_STACK_NEXT`、`CONFIG_USBD_CDC_ACM_CLASS`，以及 overlay 里的两个 CDC-ACM 节点。1200 波特率触发靠的就是它们。
+2. **在 USB 起来之前不能阻塞或崩溃。** 启动早期的死循环、断言失败、硬件错误，都会让下一次触发收不到。新外设的初始化失败时，要像 `speaker_init()` 那样记一条日志后继续运行，不要让 `main` 返回或卡住。
+3. **长时间运行的任务不能占满 CPU。** 触发要靠 USB 的工作队列处理，优先级更高的线程长期忙等，会让触发没反应。
+4. **每次刷完新固件，先确认还能免按 RESET 进烧录模式**（跑一次 `enter_bootloader.py`，看到盘出现再拔插或重烧），再去测新功能。
+
+真的进不去时还有一条不用拆板的路：开盖后 XIAO 背面朝上，背面的 SWD 焊盘可以接 J-Link 或 nRF DK 的 Debug out 直接烧，见[限制与排查](#6-限制与排查)最后一行。
 
 ### 需要双击 RESET 的情况
 
@@ -294,7 +306,7 @@ sequenceDiagram
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 脚本 10 秒后报“没有出现 XIAO-SENSE 盘” | 板上程序不含此功能（如首次烧入、回退到 `a26e56f` 及更早版本），或程序死机、USB 没起来 | 双击 RESET，然后单独运行 `west flash -r uf2 ...` |
+| 脚本 10 秒后报“没有出现 XIAO-SENSE 盘” | 板上程序不含此功能（如首次烧入、回退到 `a26e56f` 及更早版本），或程序死机、USB 没起来；在 Windows 上则是脚本认不出盘 | 双击 RESET，然后单独运行 `west flash -r uf2 ...`（装在外壳里时要先开盖，见[装进外壳后](#装进外壳后按不到-reset)）；Windows 上看盘是否已经出现，出现了就手动拷 UF2 |
 | 脚本报“没找到 XIAO 的串口” | 线没插好、用了只能充电的线、程序没启动 | 换数据线；双击 RESET |
 | 用串口工具以 1200 波特率打开日志口后，板子“消失”并出现 U 盘 | 正是本功能被触发 | 拔插 USB 或按一次 RESET，即回到原程序 |
 | 想彻底绕开 bootloader | — | 用 J-Link 或 DK 的 Debug out 接 XIAO 背面的 SWD 焊盘；注意全片擦除会把出厂 UF2 bootloader 一起擦掉 |
