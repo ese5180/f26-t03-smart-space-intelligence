@@ -19,8 +19,9 @@ def ago(ms):
     return f"{s / 3600:.1f} h"
 
 
-def people(state, now_ms):
-    """One line per person the radar sees, or why it sees nobody."""
+def people(state, now_ms, last_change=None):
+    """One line per person the radar sees, or why it sees nobody. last_change: (t_ms, posture) of the newest posture
+    change on the timeline, which outlasts a restart of the Hub, when the posture tracker's own memory does not."""
     if not state.connected:
         return ["The radar's gateway is not connected, so the Hub cannot see the room right now"]
     frame = state.frame or {}
@@ -39,7 +40,10 @@ def people(state, now_ms):
         track = target["id"]
         posture = POSTURES.get(target.get("posture"), "posture not known yet")
         entry = state.postures.tracks.get(track)
-        since = f" for about {ago(now_ms - entry.swapped_ms)}" if entry and entry.swapped_ms and target.get("posture") else ""
+        since_ms = entry.swapped_ms if entry and entry.swapped_ms and target.get("posture") else None
+        if since_ms is not None and len(targets) == 1 and last_change and last_change[1] == target.get("posture"):
+            since_ms = min(since_ms, last_change[0])
+        since = f" for about {ago(now_ms - since_ms)}" if since_ms is not None else ""
         x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
         away = math.hypot(x - radar["x"], y - radar["y"])
         speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
@@ -49,9 +53,13 @@ def people(state, now_ms):
     return lines
 
 
-def events(hub, gateway, now_ms, limit=6):
+def history(hub, gateway, limit=6):
+    return hub.timeline.history(gateway, EVENT_KINDS, limit) if hub.timeline else []
+
+
+def events(entries, now_ms):
     lines = []
-    for entry in hub.timeline.history(gateway, EVENT_KINDS, limit) if hub.timeline else []:
+    for entry in entries:
         d = entry["detail"]
         kind = entry["kind"]
         if kind == "posture.changed":
@@ -66,7 +74,7 @@ def events(hub, gateway, now_ms, limit=6):
             what = "someone waved"
         else:
             what = f"someone {'came into' if kind == 'zone.entered' else 'left'} the {d.get('name') or d.get('kind')} area"
-        lines.append(f"{ago(now_ms - entry['t_ms'])} ago: {what}")
+        lines.append(f"{len(lines) + 1}) {ago(now_ms - entry['t_ms'])} ago, {what}")
     return lines
 
 
@@ -75,7 +83,9 @@ def describe(hub, gateway, voice_state, now_ms):
     state = hub.states.get(gateway)
     lines = [f"Local time: {datetime.now().strftime('%A %d %B %Y, %H:%M')}", f"Room: {hub.settings['room_name']}"]
     if state is not None:
-        lines += people(state, now_ms)
+        entries = history(hub, gateway)
+        change = next(((e["t_ms"], e["detail"].get("posture")) for e in entries if e["kind"] == "posture.changed"), None)
+        lines += people(state, now_ms, change)
         occupancy = state.occupancy(now_ms).get("state")
         if occupancy:
             lines.append(f"The room looks {occupancy}")
@@ -84,9 +94,9 @@ def describe(hub, gateway, voice_state, now_ms):
             lines.append(f"Concern: the Hub is {'calling staff about' if concern.get('stage') == 'alert' else 'asking after'} "
                          f"someone{' on the floor' if concern.get('floor') else ''}")
         lines.append(f"Radar: {state.radar.snapshot(state.connected)['state']}")
-        recent = events(hub, gateway, now_ms)
+        recent = events(entries, now_ms)
         if recent:
-            lines.append("Lately: " + "; ".join(recent))
+            lines.append("What happened lately, 1) being the most recent: " + "; ".join(recent))
     scene = hub.settings["lights"]["scene"]
     director = hub.directors.get(gateway)
     online = bool(director and director.online)

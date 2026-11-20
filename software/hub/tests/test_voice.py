@@ -547,6 +547,15 @@ class RoomFactsTests(unittest.TestCase):
         self.assertEqual(lines[0], "Person 1: sitting for about 5 min, keeping still, about 2.0 m from the radar")
         self.assertEqual(lines[1], "Person 2: lying down, on a bed or sofa, keeping still, about 3.0 m from the radar, in the Bed area")
 
+    def test_how_long_outlasts_a_restart_of_the_hub(self):
+        """The tracker's memory starts again with the Hub; the timeline's newest posture change does not."""
+        from s2i_hub.voice.room_facts import people
+        targets = [{"id": 1, "posture": "sit", "x_mm": 0, "y_mm": 1000, "vx_mm_s": 0, "vy_mm_s": 0}]
+        line = people(self.state(targets, swapped_ms=100_000 - 120_000), 100_000, last_change=(100_000 - 1_860_000, "sit"))[0]
+        self.assertIn("sitting for about 31 min", line)
+        line = people(self.state(targets, swapped_ms=100_000 - 120_000), 100_000, last_change=(100_000 - 1_860_000, "stand"))[0]
+        self.assertIn("sitting for about 2 min", line)
+
     def test_walking_and_on_the_floor(self):
         from s2i_hub.voice.room_facts import people
         line = people(self.state([{"id": 3, "posture": "floor", "x_mm": 0, "y_mm": 1000, "vx_mm_s": 600, "vy_mm_s": 0}]), 100_000)[0]
