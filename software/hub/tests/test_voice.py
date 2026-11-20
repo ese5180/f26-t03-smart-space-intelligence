@@ -113,6 +113,22 @@ class LinkTests(unittest.TestCase):
         self.assertIsNone(L.find_port("auto", ports[:2]))
 
 
+class ClauseTests(unittest.TestCase):
+    """With a slow GPU a reply is made clause by clause (worker.stream_speech)."""
+
+    def test_clauses_end_at_commas_and_full_stops(self):
+        from s2i_hub.voice.worker import clauses_of
+        self.assertEqual(clauses_of("那我把灯调暗成暖光啦，早点休息吧。", "zh"), ["那我把灯调暗成暖光啦，", "早点休息吧。"])
+        self.assertEqual(clauses_of("Sure. I have turned the lights down for you. Sleep well.", "en"),
+                         ["Sure. I have turned the lights down for you.", "Sleep well."])
+
+    def test_a_number_is_not_split_and_a_word_or_two_is_not_said_alone(self):
+        from s2i_hub.voice.worker import clauses_of
+        self.assertEqual(clauses_of("The time is 3.5 hours, okay, thanks.", "en"), ["The time is 3.5 hours,", "okay, thanks."])
+        self.assertEqual(clauses_of("好，没问题。我在帮你照顾，随时听你吩咐。", "zh"), ["好，没问题。我在帮你照顾，", "随时听你吩咐。"])
+        self.assertEqual(clauses_of("我叫小i。", "zh"), ["我叫小i。"])
+
+
 class VolumeRuleTests(unittest.TestCase):
     def test_its_own_voice(self):
         for text, way in (("大声一点", "up"), ("我听不清你说话", "up"), ("Speak up, please.", "up"), ("你声音大一点", "up"),

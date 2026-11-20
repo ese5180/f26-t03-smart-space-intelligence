@@ -55,6 +55,7 @@ SLOW_S_PER_CHAR = .42         # speech slower than this per character (after pau
 STREAM_CHUNK = 8              # codec frames per streamed piece: first sound in 0.3-0.4 s, pieces of about 0.6 s
 STREAM_GAIN = 2.9             # streamed speech cannot be scaled to its peak; the voice's own peaks are about 0.3
 STREAM_MARGIN_S = .3          # held speech is let go this much before it would otherwise run out
+SPLIT_BELOW_RATE = .9         # speech made slower than this is made clause by clause (see stream_speech)
 TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
 # Tested 11/19 on 32 synthetic samples: 25 caught at :2.0 #0.15 and no false alarm in 142 s of the user's own speech.
@@ -174,6 +175,23 @@ class Stretch:
 
     def finish(self, a=()):
         return self.push(a, end_of_input=True)
+
+
+def clauses_of(text, lang):
+    """A reply in clauses, each ending at a comma or a full stop, short ones joined to the next (a clause of a word or
+    two said on its own sounds clipped). Not split inside a number like 3.5."""
+    pieces = [p.strip() for p in re.split(r"(?<=[，。！？；、!?;,])|(?<=\.)(?=\s)", text) if p.strip()]
+    cjk = lang in ("zh", "yue", "ja", "ko")
+    out = []
+    for piece in pieces:
+        if out:
+            prev = out[-1]
+            size = len(re.sub(r"\W", "", prev)) if cjk else len(prev.split())
+            if size < (5 if cjk else 3):
+                out[-1] = prev + ("" if cjk else " ") + piece
+                continue
+        out.append(piece)
+    return out or [text]
 
 
 def stretch_pcm(np, pcm, speed):
@@ -568,20 +586,30 @@ class Worker:
 
     def stream_speech(self, job_id, text, lang):
         """Speech sent piece by piece as the voice makes it, pauses cut as tighten() cuts them. The GPU makes speech
-        faster than it is spoken (about 2x the 1.7B voice at full power), so pieces go out as they come; when it is
-        slower (the laptop held the GPU to 33 W on 11/20: 0.4x), the start is held back until what is left can be made
-        while what is held is spoken, so the voice never stops in the middle of a sentence."""
+        faster than it is spoken (about 2x the 1.7B voice at full power), so pieces go out as they come. When it is
+        slower (the laptop held the GPU to 33 W on 11/20: 0.36x), the reply is made clause by clause, and each clause
+        is held back until what is left of it can be made while what is ready (and what is still playing) is spoken:
+        the first clause starts early and no clause stops in the middle; the pauses fall between clauses."""
         np = self.np
         import soxr
         started = time.perf_counter()
         first = None
-        expected = self.expected_s(text, lang)
-        held, made, first_at, first_len, going = [], 0.0, None, 0.0, False
+        playing_until = 0.0   # when what has been sent will have been spoken
+        state = {"held": [], "held_s": 0.0, "made": 0.0, "first_at": None, "first_len": 0.0, "going": False,
+                 "expected": 0.0, "making": started}
         stretch = None
-        making = [started]   # when the voice started on it, once loaded
+
+        def send_held():
+            nonlocal first, playing_until
+            if not state["held"]:
+                return
+            now = time.perf_counter()
+            first = first if first is not None else now - started
+            self.send("speech_part", job_id, b"".join(state["held"]))
+            playing_until = max(playing_until, now) + state["held_s"]
+            state["held"], state["held_s"] = [], 0.0
 
         def out(pcm, last=False):
-            nonlocal first, made, first_at, first_len, going
             if stretch is not None:
                 a = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
                 a = stretch.finish(a) if last else stretch.push(a)
@@ -589,53 +617,60 @@ class Worker:
             if not pcm:
                 return
             now = time.perf_counter()
-            made += len(pcm) / 2 / RATE
-            if first_at is None:
-                first_at, first_len = now, made
+            seconds = len(pcm) / 2 / RATE
+            state["made"] += seconds
+            if state["first_at"] is None:
+                state["first_at"], state["first_len"] = now, state["made"]
                 # the first piece alone already tells a slow GPU
-                self.stream_rate = min(self.stream_rate, made / max(now - making[0], 1e-3))
-            elif now - first_at > .05:
-                self.stream_rate = (made - first_len) / (now - first_at)
-            held.append(pcm)
-            if not going:
-                left = max(0.0, expected - made)
-                going = self.stream_rate >= 1.2 or made >= left / max(self.stream_rate, .05) + STREAM_MARGIN_S
-            if going:
-                first = first if first is not None else now - started
-                self.send("speech_part", job_id, b"".join(held))
-                held.clear()
+                self.stream_rate = min(self.stream_rate, state["made"] / max(now - state["making"], 1e-3))
+            elif now - state["first_at"] > .05:
+                self.stream_rate = (state["made"] - state["first_len"]) / (now - state["first_at"])
+            state["held"].append(pcm)
+            state["held_s"] += seconds
+            if not state["going"]:
+                left = max(0.0, state["expected"] - state["made"])
+                ready = max(0.0, playing_until - now) + state["held_s"]
+                state["going"] = (self.stream_rate >= 1.2
+                                  or ready >= left / max(self.stream_rate, .05) + STREAM_MARGIN_S)
+            if state["going"]:
+                send_held()
 
+        parts = clauses_of(text, lang) if self.stream_rate < SPLIT_BELOW_RATE else [text]
         try:
             self.load_tts()
             cut = Tightener(np)
             stretch = Stretch(np, self.speed) if abs(self.speed - 1) >= .02 else None
             resample = None
-            making[0] = time.perf_counter()
             # inference_mode: unlike generate_custom_voice, the streaming generator does not set it itself, and without
             # it each piece took 1.6 s for 0.6 s of speech (11/20)
             with self.tts_lock, self.torch.inference_mode():
-                self.tts_used = time.monotonic()
-                for audio, sr, _ in self.tts.generate_custom_voice_streaming(
-                        text=text, speaker=self.voice(lang), language=TTS_LANGUAGES.get(lang, "Chinese"),
-                        instruct=self.style or None, temperature=TTS_TEMPERATURE, chunk_size=STREAM_CHUNK):
-                    if resample is None:
-                        resample = soxr.ResampleStream(sr, RATE, 1, dtype="float32")
+                for part in parts:
                     if job_id in self.cancelled:
-                        break   # interrupted: the voice is wanted for what comes next
-                    out(cut.push(resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN))
+                        break
+                    state.update(held=[], held_s=0.0, made=0.0, first_at=None, first_len=0.0, going=False,
+                                 expected=self.expected_s(part, lang), making=time.perf_counter())
+                    self.tts_used = time.monotonic()
+                    for audio, sr, _ in self.tts.generate_custom_voice_streaming(
+                            text=part, speaker=self.voice(lang), language=TTS_LANGUAGES.get(lang, "Chinese"),
+                            instruct=self.style or None, temperature=TTS_TEMPERATURE, chunk_size=STREAM_CHUNK):
+                        if resample is None:
+                            resample = soxr.ResampleStream(sr, RATE, 1, dtype="float32")
+                        if job_id in self.cancelled:
+                            break   # interrupted: the voice is wanted for what comes next
+                        out(cut.push(resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN))
+                    send_held()   # the clause is whole: nothing of it can be cut off any more
                 rest = resample.resample_chunk(np.zeros(0, np.float32), last=True) if resample else np.zeros(0)
-                going = True
+                state["going"] = True
                 out(cut.finish(np.asarray(rest, np.float32) * STREAM_GAIN), last=True)
+                send_held()
                 self.tts_used = time.monotonic()
         except Exception as exc:
             self.send("error", f"speech: {exc!r}")
-        if held:
-            first = first if first is not None else time.perf_counter() - started
-            self.send("speech_part", job_id, b"".join(held))
+        send_held()
         self.cancelled.discard(job_id)
         self.send("speech_end", job_id, {"first_ms": round(1000 * first) if first is not None else None,
                                          "ms": round(1000 * (time.perf_counter() - started)),
-                                         "rate": round(self.stream_rate, 2)})
+                                         "rate": round(self.stream_rate, 2), "clauses": len(parts)})
 
     def at_speed(self, pcm):
         return stretch_pcm(self.np, pcm, self.speed) if pcm else pcm
