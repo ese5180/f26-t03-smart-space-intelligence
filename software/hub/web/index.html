@@ -37,6 +37,7 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l11-6.500-11-6.500Z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-voice" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M8.500 21h7"/></symbol>
 </svg>
 
 <nav class="rail" aria-label="Sections">
@@ -45,6 +46,7 @@
   <a href="#areas" data-page="areas"><svg class="icon" aria-hidden="true"><use href="#i-areas"/></svg>Areas</a>
   <a href="#room" data-page="room"><svg class="icon" aria-hidden="true"><use href="#i-room"/></svg>Room</a>
   <a href="#lights" data-page="lights"><svg class="icon" aria-hidden="true"><use href="#i-light"/></svg>Lights</a>
+  <a href="#voice" data-page="voice"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>Voice</a>
   <a href="#devices" data-page="devices"><svg class="icon" aria-hidden="true"><use href="#i-radar"/></svg>Devices</a>
   <a href="#software" data-page="software"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Software</a>
   <a href="#history" data-page="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</a>
@@ -57,6 +59,7 @@
     <p class="room-name" id="room-name">Demo room</p>
     <nav class="sources" id="sources" aria-label="Data source" hidden></nav>
     <time class="clock" id="clock"></time>
+    <button type="button" class="wake-button" id="wake-voice" hidden aria-label="Wake the voice assistant"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><span id="wake-voice-label">Wake</span></button>
     <p class="source-plate" id="source-label" data-source="none">Not connected</p>
   </header>
   <p class="banner" id="hub-lost" role="alert" hidden>Reconnecting to S²I Hub.</p>
@@ -343,6 +346,90 @@
           <p class="hint" id="light-follow-hint"></p>
           <label class="switch"><input type="checkbox" id="light-flip"> The wire is at the other end of the strip</label>
           <p class="hint">Turn this on if a glow moves the opposite way to the person. When and how bright the night path is: <a href="#settings">Settings</a>.</p>
+        </section>
+      </div>
+    </section>
+
+    <section class="page" id="page-voice" aria-label="Voice" hidden>
+      <header class="page-head">
+        <h2>Voice</h2>
+        <p class="page-sum" id="voice-sum" role="status"></p>
+      </header>
+      <div class="settings voice">
+        <section class="card voice-now">
+          <div class="voice-now-head">
+            <span class="voice-orb" id="voice-orb" data-state="off" aria-hidden="true"></span>
+            <div>
+              <h3 id="voice-state">Assistant</h3>
+              <p class="hint" id="voice-state-hint"></p>
+            </div>
+          </div>
+          <dl class="voice-facts">
+            <dt>Speaker node</dt><dd id="voice-node">-</dd>
+            <dt>Heard</dt><dd id="voice-heard">Nothing yet</dd>
+            <dt>Saying</dt><dd id="voice-saying">-</dd>
+          </dl>
+          <div class="line">
+            <button type="button" class="button primary" id="voice-wake"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>Wake it</button>
+            <button type="button" class="button" id="voice-test">Say hello</button>
+            <button type="button" class="button" id="voice-chime">Chime</button>
+            <button type="button" class="button" id="voice-alarm">Alarm</button>
+            <button type="button" class="button" id="voice-stop">Stop</button>
+          </div>
+          <p class="hint" id="voice-said" role="status"></p>
+        </section>
+        <section class="card">
+          <h3>Waking it</h3>
+          <label class="switch"><input type="checkbox" id="voice-on"> Voice assistant on</label>
+          <p class="hint">Say its name, then what you want. It keeps listening for a few seconds after its name and after each thing you say. The Wake button above, and the microphone at the top of every page, do the same from here.</p>
+          <div class="chips" id="voice-words"></div>
+          <div class="line voice-add">
+            <label class="field">Add a name <input id="voice-word" maxlength="40" placeholder="e.g. 小管家"></label>
+            <button type="button" class="button" id="voice-word-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add</button>
+          </div>
+          <label class="field"><span class="field-head">Listens after its name for <output id="voice-awake-value"></output></span>
+            <input type="range" id="voice-awake" min="3" max="30"></label>
+        </section>
+        <section class="card">
+          <h3>When someone may need help</h3>
+          <label class="switch"><input type="checkbox" id="voice-ask"> Ask out loud when the Hub asks if they are all right</label>
+          <p class="hint">The answer needs no name. "I'm fine" from someone off the floor ends the question, as a wave does. From the floor, or once staff have been told, it ends nothing: staff still come, and hear what was said.</p>
+          <label class="field">Ask again if there is no clear answer, times <input type="number" id="voice-asks" min="1" max="5"></label>
+          <label class="switch"><input type="checkbox" id="voice-alarm-on"> Sound the alarm on the speaker once staff are told</label>
+          <label class="switch"><input type="checkbox" id="voice-help"> "Help!" tells staff at any time, with no name first</label>
+        </section>
+        <section class="card">
+          <h3>Talking</h3>
+          <div class="segmented" id="voice-lang" role="group" aria-label="Language it answers in">
+            <button type="button" data-lang="auto" aria-pressed="false">Same as spoken to</button>
+            <button type="button" data-lang="zh" aria-pressed="false">中文</button>
+            <button type="button" data-lang="en" aria-pressed="false">English</button>
+          </div>
+          <p class="hint">It understands Mandarin, Cantonese, English, Japanese and Korean, and answers in Mandarin or English.</p>
+          <label class="field"><span class="field-head">Volume <output id="voice-volume-value"></output></span>
+            <input type="range" id="voice-volume" min="0" max="100"></label>
+          <label class="field"><span class="field-head">Speaking speed <output id="voice-speed-value"></output></span>
+            <input type="range" id="voice-speed" min="60" max="160" step="5"></label>
+        </section>
+        <section class="card">
+          <h3>What it can do</h3>
+          <label class="switch"><input type="checkbox" id="voice-lights"> Turn the light strip on, off, brighter, dimmer, to a colour or an effect</label>
+          <p class="hint">"你好小i，把灯调成蓝色", "Hi S2I, lights off", "灯亮一点", "跟着我".</p>
+          <label class="switch"><input type="checkbox" id="voice-llm"> Use a language model on this computer for what the rules do not catch</label>
+          <p class="hint" id="voice-llm-state">Through LM Studio. Nothing leaves this computer, and it is only asked about what was said to the assistant.</p>
+          <div class="edges">
+            <label class="field">LM Studio address <input id="voice-llm-url" placeholder="http://127.0.0.1:1234/v1"></label>
+            <label class="field">Model <input id="voice-llm-model"></label>
+          </div>
+        </section>
+        <section class="card">
+          <h3>Privacy</h3>
+          <label class="switch"><input type="checkbox" id="voice-keep-text"> Keep the words in History, not only what they meant</label>
+          <p class="hint">Sound never leaves this computer and is never stored. This page shows the last thing heard; History keeps only what it meant (fine, help, a light command) unless this is on.</p>
+          <div class="edges">
+            <label class="field">Speaker node port <input id="voice-port" placeholder="auto"></label>
+            <label class="field">Room it answers for <input id="voice-gateway" placeholder="auto"></label>
+          </div>
         </section>
       </div>
     </section>

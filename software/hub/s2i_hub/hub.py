@@ -286,7 +286,8 @@ class Hub:
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
                 "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"], "demo_timer": self.settings["demo_timer"],
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
-                "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None}
+                "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
+                "voice": self.voice.brief() if self.voice else {"running": False}}
 
     def devices(self):
         now = wall_ms()

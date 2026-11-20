@@ -204,6 +204,13 @@ class VoiceService:
             return None
         return await llm.ask(text, self.settings["llm_url"], self.settings["llm_model"], asking)
 
+    def brief(self):
+        """For the microphone on every page."""
+        now = wall_ms()
+        state = self.assistant.state(now)
+        left = None if self.assistant.awake_until is None else max(0, round((self.assistant.awake_until - now) / 1000))
+        return {"running": self.problem is None, "state": state, "awake_s": left}
+
     def snapshot(self):
         now = wall_ms()
         return {"enabled": self.settings["enabled"], "problem": self.problem, "loading": self.loading,

@@ -151,6 +151,7 @@ class NodeLink:
         self.speech = None        # the thread streaming speech, and its stop flag
         self.speech_stop = threading.Event()
         self.error = None
+        self.wanted_volume = None
 
     @staticmethod
     def _open(port):
@@ -185,6 +186,8 @@ class NodeLink:
             try:
                 self.serial = self.opener(port)
                 self.port, self.error = port, None
+                if self.wanted_volume is not None:
+                    self.send(VOLUME, bytes([self.wanted_volume]))
                 parser = Parser()
                 while self.running:
                     data = self.serial.read(8192)
@@ -227,7 +230,9 @@ class NodeLink:
         return self.send(STOP)
 
     def volume(self, level):
-        return self.send(VOLUME, bytes([max(0, min(100, int(level)))]))
+        """Sent now if the node is there, and again each time it is plugged back in."""
+        self.wanted_volume = max(0, min(100, int(level)))
+        return self.send(VOLUME, bytes([self.wanted_volume]))
 
     def cancel_speech(self):
         if self.speech and self.speech.is_alive():

@@ -1,6 +1,7 @@
 import {Activity} from './activity.js';
 import {DeviceString, icon} from './devices.js';
 import {LightsPage} from './lights-page.js';
+import {VoicePage, wakeButton} from './voice-page.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
@@ -25,7 +26,7 @@ const UPDATE_WAIT_MS = 3 * 60 * 1000;
 const HUB_PATIENCE_MS = 8000;
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
-const PAGES = ['home', 'areas', 'room', 'lights', 'devices', 'software', 'history', 'settings'];
+const PAGES = ['home', 'areas', 'room', 'lights', 'voice', 'devices', 'software', 'history', 'settings'];
 const ROUTINE_WORDS = {
   bathroom: (d) => `In the bathroom for ${d.minutes} min`,
   night: (d) => `Up for ${d.minutes} min at night`,
@@ -189,6 +190,8 @@ const settingsPage = new SettingsPage((values) => { $('room-name').textContent =
 const wifiPanel = new WifiPanel(() => current());
 const softwarePage = new SoftwarePage(() => hub?.gateways.find((g) => g.kind === 'gateway') ?? current());
 const lightsPage = new LightsPage(() => liveSource());
+const voicePage = new VoicePage();
+const showWake = wakeButton($('wake-voice'), $('wake-voice-label'));
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -1150,6 +1153,7 @@ function renderLater() {
 function render() {
   const g = current();
   renderSources();
+  showWake(hub?.voice);
   renderNotices(g);
   renderZones(g);
   renderSoon(g);
@@ -1237,6 +1241,7 @@ function setPage(next) {
   $('page-devices').hidden = page !== 'devices';
   $('page-software').hidden = page !== 'software';
   $('page-lights').hidden = page !== 'lights';
+  $('page-voice').hidden = page !== 'voice';
   $('page-history').hidden = page !== 'history';
   $('page-settings').hidden = page !== 'settings';
   stage.setActive(onStage);
@@ -1245,6 +1250,7 @@ function setPage(next) {
   if (leaving === 'areas' && page !== 'areas') editor.hide();
   if (leaving === 'room' && page !== 'room') roomPage.close();
   if (leaving === 'lights' && page !== 'lights') lightsPage.close();
+  if (leaving === 'voice' && page !== 'voice') voicePage.close();
   if (drawing) stage.setView('plan');
   else if (leaving === 'areas' || leaving === 'room') stage.setView(view);
   if (page === 'areas') openEditor();
@@ -1254,6 +1260,7 @@ function setPage(next) {
   if (page === 'history') loadRecordings();
   if (page === 'software') softwarePage.open();
   if (page === 'lights') lightsPage.open();
+  if (page === 'voice') voicePage.open();
   render();
   renderEvents();
 }
@@ -1320,6 +1327,8 @@ function connect() {
       hub = message;
       chooseDefault();
       render();
+    } else if (message.type === 'voice') {
+      voicePage.heard(message);
     } else if (message.type === 'shape') {
       if (page !== 'room') loadShape();
     } else if (message.type === 'frame' && message.gateway === selected) {

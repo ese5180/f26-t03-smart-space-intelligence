@@ -1,0 +1,240 @@
+// The Voice page: what the assistant on the speaker node is doing, what it last heard, and every setting it has.
+// Settings save as they change, as on the Settings page.
+const $ = (id) => document.getElementById(id);
+const API = '/api/voice';
+const POLL_MS = 1000;
+const SAVE_AFTER_MS = 350;
+
+const STATES = {
+  off: ['Off', 'Turn it on below.'],
+  problem: ['Not running', ''],
+  loading: ['Starting', 'Loading the speech models, about ten seconds.'],
+  idle: ['Listening for its name', 'Say "hi S2I" or "你好小i", or press Wake it.'],
+  awake: ['Awake', 'Say what you want.'],
+  asking: ['Asking if they are all right', 'Whatever they answer goes to the Hub. No name needed.'],
+  alarm: ['Staff have been told', 'The alarm sounds on the speaker until someone looks or they get up.'],
+};
+const MEANINGS = {
+  wake: 'its name', fine: 'they are fine', help: 'asks for help', light: 'a light command', stop: 'stop',
+  unclear: 'not clear', none: 'not for the assistant',
+};
+const LANGS = {zh: 'Mandarin', yue: 'Cantonese', en: 'English', ja: 'Japanese', ko: 'Korean'};
+
+async function post(path, body) {
+  const reply = await fetch(`${API}/${path}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body ?? {})});
+  if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).detail ?? reply.statusText);
+}
+
+export class VoicePage {
+  constructor() {
+    this.values = null;
+    this.timer = null;
+    this.saveTimer = null;
+    this.pending = {};
+    this.lastHeard = null;
+    this.bind();
+  }
+
+  bind() {
+    const check = (id, key) => $(id).addEventListener('change', () => this.change({[key]: $(id).checked}));
+    check('voice-on', 'enabled');
+    check('voice-ask', 'ask_on_check');
+    check('voice-alarm-on', 'alarm_sound');
+    check('voice-help', 'help_anytime');
+    check('voice-lights', 'light_control');
+    check('voice-llm', 'understand_with_llm');
+    check('voice-keep-text', 'keep_text');
+    const slide = (id, key, scale = 1) => $(id).addEventListener('input', () => {
+      this.showRanges();
+      this.change({[key]: Number($(id).value) / scale}, true);
+    });
+    slide('voice-awake', 'awake_s');
+    slide('voice-volume', 'volume');
+    slide('voice-speed', 'speed', 100);
+    const text = (id, key, blank) => $(id).addEventListener('change', () => this.change({[key]: $(id).value.trim() || blank}));
+    text('voice-llm-url', 'llm_url', 'http://127.0.0.1:1234/v1');
+    text('voice-llm-model', 'llm_model', 'qwen3-4b-instruct-2507');
+    text('voice-port', 'port', 'auto');
+    text('voice-gateway', 'gateway', 'auto');
+    $('voice-asks').addEventListener('change', () => this.change({max_asks: Number($('voice-asks').value)}));
+    for (const button of $('voice-lang').querySelectorAll('button')) {
+      button.addEventListener('click', () => this.change({language: button.dataset.lang}));
+    }
+    $('voice-word-add').addEventListener('click', () => this.addWord());
+    $('voice-word').addEventListener('keydown', (event) => { if (event.key === 'Enter') this.addWord(); });
+    const action = (id, path, body, words) => $(id).addEventListener('click', async () => {
+      try {
+        await post(path, body);
+        this.said(words);
+      } catch (error) {
+        this.said(error.message, true);
+      }
+    });
+    action('voice-wake', 'wake', null, 'Woken. Say what you want.');
+    action('voice-test', 'say', {key: 'test', lang: 'zh'}, 'Saying hello on the speaker.');
+    action('voice-chime', 'sound', {sound: 'chime'}, 'Chime.');
+    action('voice-alarm', 'sound', {sound: 'alarm'}, 'Alarm, once. Stop ends it.');
+    action('voice-stop', 'stop', null, 'Stopped.');
+  }
+
+  said(words, bad = false) {
+    const line = $('voice-said');
+    line.textContent = words;
+    line.dataset.tone = bad ? 'bad' : '';
+  }
+
+  async open() {
+    const settings = await (await fetch('/api/settings')).json();
+    this.values = settings.voice;
+    this.fill();
+    await this.poll();
+    this.timer = setInterval(() => this.poll(), POLL_MS);
+  }
+
+  close() {
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  fill() {
+    const v = this.values;
+    $('voice-on').checked = v.enabled;
+    $('voice-ask').checked = v.ask_on_check;
+    $('voice-alarm-on').checked = v.alarm_sound;
+    $('voice-help').checked = v.help_anytime;
+    $('voice-lights').checked = v.light_control;
+    $('voice-llm').checked = v.understand_with_llm;
+    $('voice-keep-text').checked = v.keep_text;
+    $('voice-awake').value = v.awake_s;
+    $('voice-volume').value = v.volume;
+    $('voice-speed').value = Math.round(v.speed * 100);
+    $('voice-asks').value = v.max_asks;
+    $('voice-llm-url').value = v.llm_url;
+    $('voice-llm-model').value = v.llm_model;
+    $('voice-port').value = v.port;
+    $('voice-gateway').value = v.gateway;
+    for (const button of $('voice-lang').querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.lang === v.language));
+    }
+    this.showRanges();
+    this.showWords();
+  }
+
+  showRanges() {
+    $('voice-awake-value').textContent = `${$('voice-awake').value} s`;
+    $('voice-volume-value').textContent = `${$('voice-volume').value}%`;
+    $('voice-speed-value').textContent = `${(Number($('voice-speed').value) / 100).toFixed(2)}×`;
+  }
+
+  showWords() {
+    $('voice-words').replaceChildren(...this.values.wake_words.map((word) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'button';
+      chip.textContent = this.values.wake_words.length > 1 ? `${word}  ×` : word;
+      chip.title = this.values.wake_words.length > 1 ? `Remove "${word}"` : 'It needs at least one name';
+      chip.disabled = this.values.wake_words.length <= 1;
+      chip.addEventListener('click', () => this.change({wake_words: this.values.wake_words.filter((w) => w !== word)}));
+      return chip;
+    }));
+  }
+
+  addWord() {
+    const word = $('voice-word').value.trim();
+    if (word.length < 2 || this.values.wake_words.includes(word)) return;
+    $('voice-word').value = '';
+    this.change({wake_words: [...this.values.wake_words, word]});
+  }
+
+  change(part, later = false) {
+    Object.assign(this.values, part);
+    Object.assign(this.pending, part);
+    this.fill();
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.save(), later ? SAVE_AFTER_MS : 0);
+  }
+
+  async save() {
+    const change = this.pending;
+    this.pending = {};
+    const reply = await fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({voice: change})});
+    if (reply.ok) {
+      this.values = (await reply.json()).voice;
+      this.said('Saved.');
+    } else {
+      const detail = (await reply.json().catch(() => ({}))).detail;
+      this.said(Array.isArray(detail) ? detail.map((d) => d.msg).join(' ') : 'That was not saved.', true);
+      this.values = (await (await fetch('/api/settings')).json()).voice;
+    }
+    this.fill();
+  }
+
+  async poll() {
+    try {
+      this.show(await (await fetch(API)).json());
+    } catch {
+      this.show({running: false, problem: 'The Hub is not answering.'});
+    }
+  }
+
+  heard(message) {
+    this.lastHeard = message;
+    this.showHeard(message);
+  }
+
+  showHeard(heard) {
+    if (!heard) return;
+    const meaning = MEANINGS[heard.meaning] ?? heard.meaning;
+    const lang = LANGS[heard.lang] ? `, ${LANGS[heard.lang]}` : '';
+    $('voice-heard').textContent = heard.text ? `“${heard.text}” (${meaning}${lang})` : `(${meaning}${lang})`;
+  }
+
+  show(s) {
+    let state = 'off';
+    let hint = '';
+    if (s.running && s.problem) {
+      state = 'problem';
+      hint = s.problem;
+    } else if (s.running && s.loading) {
+      state = 'loading';
+    } else if (s.running) {
+      state = s.state ?? 'idle';
+    } else if (s.problem) {
+      state = 'problem';
+      hint = s.problem;
+    }
+    const [title, words] = STATES[state] ?? STATES.idle;
+    $('voice-orb').dataset.state = state;
+    $('voice-state').textContent = state === 'awake' && s.awake_s != null ? `${title}, ${s.awake_s} s` : title;
+    $('voice-state-hint').textContent = hint || words;
+    const node = s.node;
+    $('voice-node').textContent = !node ? '-' : node.connected
+      ? `On ${node.port}. Speaker ${node.status?.speaker_ok ? 'ready' : 'not ready'}, microphone ${node.status?.mic_ok ? 'on' : 'off'}`
+      : node.error ?? 'Looking for it';
+    const sum = $('voice-sum');
+    sum.textContent = state === 'problem' ? 'Not running' : state === 'off' ? 'Off' : node?.connected ? 'Speaker node connected' : 'Speaker node not found';
+    sum.dataset.tone = state === 'problem' || (s.running && !node?.connected) ? 'warn' : '';
+    $('voice-saying').textContent = s.saying?.text ?? '-';
+    if (s.last && (!this.lastHeard || (s.last.t_ms ?? 0) >= (this.lastHeard.t_ms ?? 0))) this.showHeard(s.last);
+    // Waking and talking need the models; the node's own sounds need only the node
+    for (const id of ['voice-wake', 'voice-test']) $(id).disabled = !s.running || !s.models_ready;
+    for (const id of ['voice-chime', 'voice-alarm', 'voice-stop']) $(id).disabled = !s.running || !node?.connected;
+  }
+}
+
+// The microphone at the top of every page: hidden while the assistant is off; one press wakes it.
+export function wakeButton(button, label) {
+  button.addEventListener('click', async () => {
+    try {
+      await post('wake');
+    } catch {
+      // the next state message shows why
+    }
+  });
+  return (voice) => {
+    button.hidden = !voice?.running;
+    if (!voice?.running) return;
+    button.dataset.state = voice.state ?? 'idle';
+    label.textContent = voice.state === 'awake' ? `Listening ${voice.awake_s ?? ''} s` : voice.state === 'asking' ? 'Asking' : voice.state === 'alarm' ? 'Help called' : 'Wake';
+  };
+}

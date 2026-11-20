@@ -453,7 +453,7 @@ td .button .icon { width: 16px; height: 16px; fill: currentColor; }
 .swatch:hover { transform: scale(1.1); }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--cream), 0 0 0 5px var(--walnut); }
 .swatch[data-none] { background: linear-gradient(135deg, var(--cream) 45%, var(--clay) 45%, var(--clay) 55%, var(--cream) 55%); }
-.lights input[type="range"] { padding: 0; border: 0; background: none; accent-color: var(--clay); height: 28px; }
+.lights input[type="range"], .voice input[type="range"] { padding: 0; border: 0; background: none; accent-color: var(--clay); height: 28px; }
 .field-head { display: flex; justify-content: space-between; color: var(--walnut); font-weight: 700; }
 .field-head output, .field-head .ends { font-weight: 400; color: var(--walnut-soft); }
 .segments legend { font-size: 16px; font-weight: 400; color: var(--walnut-soft); margin-bottom: var(--space-2); }
@@ -464,3 +464,29 @@ td .button .icon { width: 16px; height: 16px; fill: currentColor; }
 .segment input:checked + span { background: var(--clay); border-color: var(--clay); color: var(--cream); }
 .segment input:focus-visible + span { outline: 3px solid var(--walnut); outline-offset: 2px; }
 .lights-room .hint { margin-top: -4px; }
+
+/* Voice page and the microphone on every page */
+.wake-button { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-weight: 700; color: var(--walnut); background: var(--oat); border: 2px solid var(--honey-deep); border-radius: 999px; padding: 3px 14px 3px 10px; cursor: pointer; white-space: nowrap; transition: background-color 150ms, border-color 150ms; }
+.wake-button:hover { background: var(--honey); }
+.wake-button .icon { width: 20px; height: 20px; }
+.wake-button[data-state="awake"] { background: var(--sage-ground); border-color: var(--sage); color: var(--sage-deep); }
+.wake-button[data-state="awake"] .icon { animation: breathe 1.6s ease-in-out infinite; }
+.wake-button[data-state="asking"] { background: var(--mustard); border-color: var(--honey-deep); }
+.wake-button[data-state="alarm"] { background: var(--clay); border-color: var(--clay-deep); color: var(--cream); }
+.voice-now { grid-column: 1 / -1; }
+.voice-now-head { display: flex; align-items: center; gap: var(--space-4); }
+.voice-now-head .hint { margin: 0; }
+.voice-orb { width: 56px; height: 56px; flex: none; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--cream), var(--line) 70%); box-shadow: 0 0 0 6px var(--oat); }
+.voice-orb[data-state="idle"] { background: radial-gradient(circle at 35% 35%, var(--cream), var(--honey) 70%); }
+.voice-orb[data-state="awake"] { background: radial-gradient(circle at 35% 35%, var(--cream), var(--sage) 70%); animation: voice-pulse 1.4s ease-in-out infinite; }
+.voice-orb[data-state="asking"] { background: radial-gradient(circle at 35% 35%, var(--cream), var(--mustard) 70%); animation: voice-pulse 2s ease-in-out infinite; }
+.voice-orb[data-state="alarm"] { background: radial-gradient(circle at 35% 35%, var(--clay-ground), var(--clay) 70%); animation: voice-pulse .8s ease-in-out infinite; }
+.voice-orb[data-state="problem"] { background: radial-gradient(circle at 35% 35%, var(--cream), var(--clay-ground) 70%); }
+@keyframes voice-pulse { 50% { box-shadow: 0 0 0 14px var(--oat); } }
+.voice-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0; font-size: 17px; }
+.voice-facts dt { color: var(--walnut-soft); }
+.voice-facts dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.voice-add { align-items: flex-end; }
+.voice-add .field { flex: 1 1 200px; }
+#voice-said[data-tone="bad"] { color: var(--clay-deep); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .voice-orb, .wake-button .icon { animation: none !important; } }
