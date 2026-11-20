@@ -136,9 +136,10 @@ class NodeLink:
     """Owns the serial port in a thread of its own. on_mic(seq, flags, pcm bytes) and on_status(dict) are called from
     that thread; the caller hands them on to wherever they belong."""
 
-    def __init__(self, port="auto", on_mic=None, on_status=None, opener=None, finder=find_port):
+    def __init__(self, port="auto", on_mic=None, on_status=None, opener=None, finder=find_port, on_far=None):
         self.port_setting = port
         self.on_mic = on_mic or (lambda *a: None)
+        self.on_far = on_far or (lambda pcm: None)   # each piece of speech as it goes to the speaker
         self.on_status = on_status or (lambda status: None)
         self.opener = opener or self._open
         self.finder = finder
@@ -265,6 +266,7 @@ class NodeLink:
                     stop.wait(ahead - LEAD_S)
                 if stop.is_set() or not self.send(PCM, pcm[k:k + chunk]):
                     return False
+                self.on_far(pcm[k:k + chunk])
             self.send(END)
             stop.wait(max(0.0, len(pcm) / 2 / RATE - (time.monotonic() - start)) + .2)
             return not stop.is_set()

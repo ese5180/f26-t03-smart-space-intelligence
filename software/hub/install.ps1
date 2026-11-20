@@ -3,7 +3,7 @@
 # Add -Voice for the voice assistant on the speaker node. It makes a second environment (%USERPROFILE%\.s2i\venvs\voice)
 # that runs the speech models apart from the Hub, about 11 GB in all:
 #   PyTorch 2.15 for CUDA 13.2 (RTX 50 cards need CUDA 12.8 or later), transformers 5.15.1, faster-qwen3-tts 0.5.4,
-#   silero-vad 6.2.3, sherpa-onnx 2.0.2;
+#   silero-vad 6.2.3, sherpa-onnx 2.0.2, pywebrtc-audio 0.2.0 (WebRTC echo cancelling);
 #   Qwen3-ASR-0.6B and Qwen3-TTS-12Hz-0.6B-CustomVoice from Hugging Face; sherpa-onnx's zh-en keyword spotter and
 #   SenseVoice-Small from its GitHub releases, into %USERPROFILE%\.s2i\voice-models;
 #   Qwen3.5-4B (Q4_K_M) for LM Studio, if LM Studio is installed.
@@ -33,7 +33,7 @@ if ($Voice) {
     & $vpy -m pip install --quiet "torch==2.15.0" --index-url https://download.pytorch.org/whl/cu132
     if ($LASTEXITCODE -ne 0) { throw "Installing PyTorch failed." }
     # transformers is held at 5.15.1: the Qwen3-TTS code breaks on 5.23 (Mimi's upsample became read-only)
-    & $vpy -m pip install --quiet "faster-qwen3-tts==0.5.4" "transformers==5.15.1" "silero-vad==6.2.3" "onnxruntime==1.32.0" "sherpa-onnx==2.0.2" numpy scipy soundfile soxr accelerate
+    & $vpy -m pip install --quiet "faster-qwen3-tts==0.5.4" "transformers==5.15.1" "silero-vad==6.2.3" "onnxruntime==1.32.0" "sherpa-onnx==2.0.2" "pywebrtc-audio==0.2.0" numpy scipy soundfile soxr accelerate
     if ($LASTEXITCODE -ne 0) { throw "Installing the speech packages failed." }
     $models = Join-Path $env:USERPROFILE ".s2i\voice-models"
     New-Item -ItemType Directory -Force $models | Out-Null

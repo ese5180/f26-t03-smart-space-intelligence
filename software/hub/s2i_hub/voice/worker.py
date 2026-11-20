@@ -8,7 +8,8 @@ model leaves the GPU when idle. Standalone on purpose: it imports nothing from t
 these packages.
 
 Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
-  Hub -> here: ("audio", pcm16 bytes), ("echo", pcm16 bytes) heard while the node talks, ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
+  Hub -> here: ("audio", pcm16 bytes), ("echo", pcm16 bytes) heard while the node talks, ("far", pcm16 bytes) what
+               it is about to say, ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
                ("warm",) to have the voice ready for a reply in its own words, ("quit",)
   here -> Hub: ("ready", info), ("wake", info) with alone: true when nothing followed it, ("sentence", info),
                ("speech", id, pcm16 bytes or None, info),
@@ -36,6 +37,8 @@ SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
 TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while speaking
               "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}   # 4.4 GB, and can be told how to speak (style)
+FAR_MAX_S = 3.0               # the echo canceller's reference never holds more than this
+AEC_DELAY_MS = 150            # where the echo is expected after its reference (node start + its buffer + the mic's frames)
 TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused
 TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
@@ -65,6 +68,11 @@ class Worker:
         # touched the GPU meanwhile, if recognition runs at the same time: the worker died that way on 11/19 when the
         # user spoke just after waking it. Both hold this lock.
         self.gpu_lock = threading.Lock()
+        self.aec = None                   # WebRTC AEC3, if pywebrtc-audio is installed
+        self.far = bytearray()            # the reference, int16, consumed as the microphone's samples come in
+        self.near_at = 0.0                # when the last microphone samples came
+        self.echoing = False              # the node is talking
+        self.echo_in = self.echo_out = 0.0   # energy into and out of the echo canceller, for its report
         self.cache = self.models / "phrases"
         self.cache.mkdir(parents=True, exist_ok=True)
 
@@ -93,6 +101,13 @@ class Worker:
             joiner=str(kws / "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"), keywords_file=str(keywords),
             num_threads=1)
         self.kws_stream = self.kws.create_stream()
+        try:
+            # Its reference is what the Hub sends the speaker, which since the 11/20 firmware plays at 16 kHz exactly
+            # like the microphone: before that it drifted 0.8 % and nothing could be cancelled.
+            from pywebrtc_audio import EchoCanceller
+            self.aec = EchoCanceller(RATE, 1, stream_delay_ms=AEC_DELAY_MS)
+        except Exception:
+            self.aec = None
         if self.mode == "full" and torch.cuda.is_available():
             from transformers import AutoModelForMultimodalLM, AutoProcessor
             self.processor = AutoProcessor.from_pretrained(ASR_MODEL, cache_dir=self.models / "hf")
@@ -107,7 +122,7 @@ class Worker:
                 language="auto")
             self.asr = None
             self.asr_name = "SenseVoice-Small (CPU)"
-        self.send("ready", {"mode": self.mode, "asr": self.asr_name, "load_s": round(time.perf_counter() - started, 1),
+        self.send("ready", {"mode": self.mode, "asr": self.asr_name, "echo_cancel": self.aec is not None, "load_s": round(time.perf_counter() - started, 1),
                             "gpu_gb": self.gpu_gb()})
 
     def gpu_gb(self):
@@ -160,10 +175,29 @@ class Worker:
             if kind == "prepare":
                 self.speech_jobs.put(("prepare", message[1]))
                 continue
+            if kind == "far":
+                if not self.far and time.perf_counter() - self.near_at < .5:
+                    # A new stream: line its start up with the microphone sample heard as it arrived, not with
+                    # wherever the microphone's next frame happens to begin
+                    self.far += bytes(2 * int(min(.2, time.perf_counter() - self.near_at) * RATE))
+                self.far += message[1]
+                del self.far[:max(0, len(self.far) - int(FAR_MAX_S * RATE) * 2)]
+                continue
             if kind == "echo":
                 # The node is talking: only the keyword spotter listens, so the wake word can interrupt it
-                x = np.frombuffer(message[1], "<i2").astype(np.float32) / 32768
-                y, hp_state = lfilter(hp_b, hp_a, x, zi=hp_state)
+                self.near_at = time.perf_counter()
+                self.echoing = True
+                near = np.frombuffer(message[1], "<i2")
+                if self.aec is not None:
+                    take = min(len(self.far), len(message[1]))
+                    far = np.frombuffer(bytes(self.far[:take]) + bytes(len(message[1]) - take), "<i2")
+                    del self.far[:take]
+                    clean = self.aec.process(near, far)
+                    self.echo_in += float(np.square(near.astype(np.float32)).sum())
+                    self.echo_out += float(np.square(clean.astype(np.float32)).sum())
+                    y = clean.astype(np.float32) / 32768
+                else:
+                    y, hp_state = lfilter(hp_b, hp_a, near.astype(np.float32) / 32768, zi=hp_state)
                 self.kws_stream.accept_waveform(RATE, y.astype(np.float32))
                 while self.kws.is_ready(self.kws_stream):
                     self.kws.decode_stream(self.kws_stream)
@@ -180,6 +214,11 @@ class Worker:
                 continue
             if kind != "audio":
                 continue
+            self.near_at = time.perf_counter()
+            if self.echoing:
+                self.echoing = False
+                self.far.clear()   # the node has stopped: what was left of the reference was never played
+                self.report_echo()
             x = np.frombuffer(message[1], "<i2").astype(np.float32) / 32768
             y, hp_state = lfilter(hp_b, hp_a, x, zi=hp_state)
             y = y.astype(np.float32)
@@ -222,6 +261,13 @@ class Worker:
                     if not ended:
                         self.vad.reset_states()
                 history = np.concatenate([history, chunk])[-int(PREROLL_S * RATE):]
+
+    def report_echo(self):
+        """How much of the node's own voice the echo canceller took out of the microphone, for the Voice page."""
+        if self.echo_in > 0 and self.echo_out > 0:
+            import math
+            self.send("echo", {"reduced_db": round(10 * math.log10(self.echo_in / self.echo_out), 1)})
+        self.echo_in = self.echo_out = 0.0
 
     # Speaking
 

@@ -70,6 +70,7 @@ class VoiceService:
         self.llm_problem = None
         self.muted = False
         self.cache = {}                 # (text, lang) -> speech made this run
+        self.echo = None                # the echo canceller's last report: how much of its own voice it took out
         self.pending = {}               # speech request id -> future
         self.ids = itertools.count(1)
         self.heard_count = 0
@@ -95,7 +96,7 @@ class VoiceService:
     async def start(self):
         self.loop = asyncio.get_running_loop()
         if self.link is None:
-            self.link = NodeLink(self.settings["port"], on_mic=self._mic)
+            self.link = NodeLink(self.settings["port"], on_mic=self._mic, on_far=self._far)
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:
@@ -138,6 +139,11 @@ class VoiceService:
         self.muted = False
         self.worker.send(("audio", pcm))
 
+    def _far(self, pcm):
+        """What the speaker is about to say, for the worker's echo canceller."""
+        if self.worker and self.settings["enabled"]:
+            self.worker.send(("far", pcm))
+
     # The worker's thread, handed to the Hub's loop
 
     def _from_worker(self, message):
@@ -164,6 +170,8 @@ class VoiceService:
         elif kind == "prepared":
             self.prepared = message[1]
             self.loop.create_task(self._remember_replies())
+        elif kind == "echo":
+            self.echo = {**message[1], "t": time.time()}
 
     async def _remember_replies(self):
         """Every fixed reply into memory, so that none waits on the worker when it is needed."""
@@ -324,5 +332,5 @@ class VoiceService:
                 "models_ready": bool(self.worker and self.worker.ready), "mode": self.mode, "worker": worker,
                 "llm_problem": self.llm_problem, "prepared": self.prepared,
                 "node": self.link.snapshot() if self.link else None, "gateway": self.gateway(),
-                "heard": self.heard_count, "saying": self.saying, "recent": list(self.recent),
+                "heard": self.heard_count, "saying": self.saying, "recent": list(self.recent), "echo": self.echo,
                 **self.assistant.snapshot(now)}

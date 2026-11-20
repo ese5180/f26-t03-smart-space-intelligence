@@ -66,7 +66,8 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(parser.bad, 1)
 
     def test_a_reply_in_parts_plays_each_part_in_order_as_it_comes(self):
-        link = L.NodeLink()
+        far = []
+        link = L.NodeLink(on_far=far.append)
         sent = []
         link.send = lambda kind, payload=b"": sent.append((kind, bytes(payload))) or True
         parts, done = queue.Queue(), threading.Event()
@@ -79,6 +80,7 @@ class LinkTests(unittest.TestCase):
         parts.put(None)
         self.assertTrue(done.wait(2))
         self.assertEqual([kind for kind, _ in sent], [L.PCM, L.END, L.PCM, L.END])
+        self.assertEqual(far, [b"\x01\x00" * 160, b"\x02\x00" * 160], "the echo canceller gets what the speaker got")
 
     def test_a_reply_in_parts_cut_short_never_says_it_finished(self):
         link = L.NodeLink()
@@ -450,6 +452,12 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(s.saying["text"], words + " 我在这儿陪着你。")
 
         asyncio.run(go())
+
+    def test_what_the_speaker_says_goes_to_the_echo_canceller_and_its_report_comes_back(self):
+        self.service._far(b"\x01\x00")
+        self.assertEqual(self.worker.send.call_args.args[0], ("far", b"\x01\x00"))
+        self.service._handle(("echo", {"reduced_db": 20.4}))
+        self.assertEqual(self.service.snapshot()["echo"]["reduced_db"], 20.4)
 
     def test_every_reply_is_made_ahead_in_every_language(self):
         from s2i_hub.voice.replies import REPLIES

@@ -28,9 +28,23 @@
 
 LOG_MODULE_REGISTER(speaker, LOG_LEVEL_INF);
 
+/*
+ * The I2S clock is 32 MHz divided by whole numbers, so the nearest it gets to
+ * 16 kHz is 32 MHz / 63 / 32 = 16000 * 125 / 126 Hz (15873 Hz). Played as it
+ * came, speech was 0.8 % slow and its echo slid against the microphone (which
+ * runs at 16 kHz exactly) by 13 ms every second, faster than echo cancellation
+ * can follow (19 Nov). So the stream is resampled: each 125 frames out take
+ * 126 samples in, interpolated between the four nearest (Catmull-Rom), and the
+ * Hub's 16 kHz is played at 16 kHz. Notes are made at the real rate directly.
+ */
+#define OUT_NUM       125U
+#define OUT_DEN       126U
+#define OUT_RATE_HZ   (SPEAKER_RATE_HZ * OUT_NUM / OUT_DEN)
+
 #define CHANNELS      2U
 #define BLOCK_MS      20U
 #define BLOCK_FRAMES  (SPEAKER_RATE_HZ * BLOCK_MS / 1000U)
+#define BLOCK_IN_MAX  ((OUT_NUM - 1U + OUT_DEN * BLOCK_FRAMES) / OUT_NUM)
 #define BLOCK_SIZE    (BLOCK_FRAMES * CHANNELS * sizeof(int16_t))
 #define BLOCK_COUNT   4U
 #define PRIME_BLOCKS  2U
@@ -40,7 +54,7 @@ LOG_MODULE_REGISTER(speaker, LOG_LEVEL_INF);
 #define START_MS       120U           /* a stream starts with this much waiting, to ride out USB hiccups */
 #define STREAM_IDLE_MS 400U           /* a stream with nothing new for this long has ended */
 #define ECHO_TAIL_MS   300U           /* the room still rings this long after the last sound */
-#define FADE_SAMPLES   (SPEAKER_RATE_HZ * 5U / 1000U)
+#define FADE_SAMPLES   (OUT_RATE_HZ * 5U / 1000U)
 
 #define SINE_BITS 8U
 #define SINE_SIZE BIT(SINE_BITS)
@@ -99,6 +113,10 @@ static int16_t sine[SINE_SIZE];
 static atomic_t state_now, sound_now, volume = ATOMIC_INIT(70), ready;
 static atomic_t underruns, overruns, played;
 static atomic_t loud_until_ms;  /* speaker_sounding() is true until then */
+/* The stream resampler: the last four samples in, and where the next frame out falls after the second of them, in
+ * 1/OUT_NUM of a sample. Used by the speaker thread only. */
+static int32_t rs_hist[4];
+static uint32_t rs_frac;
 static speaker_change_cb change_cb;
 
 static void load_note(struct player *p)
@@ -107,8 +125,8 @@ static void load_note(struct player *p)
 
 	p->pos = 0;
 	p->phase = 0;
-	p->length = SPEAKER_RATE_HZ * n->ms / 1000U;
-	p->step = (uint32_t)(((uint64_t)n->freq_hz << 32) / SPEAKER_RATE_HZ);
+	p->length = OUT_RATE_HZ * n->ms / 1000U;
+	p->step = (uint32_t)(((uint64_t)n->freq_hz << 32) / OUT_RATE_HZ);
 }
 
 static void player_start(struct player *p, const struct sound_def *def, uint8_t repeat)
@@ -154,7 +172,7 @@ static int32_t player_next(struct player *p, bool *loud)
 			}
 			p->in_gap = true;
 			p->pos = 0;
-			p->length = SPEAKER_RATE_HZ * p->def->gap_ms / 1000U;
+			p->length = OUT_RATE_HZ * p->def->gap_ms / 1000U;
 		} else {
 			p->done = true;
 		}
@@ -182,6 +200,37 @@ static size_t stream_buffered_bytes(void)
 	return n;
 }
 
+static void resampler_reset(void)
+{
+	memset(rs_hist, 0, sizeof(rs_hist));
+	rs_frac = 0;
+}
+
+/* Samples in needed for one block out, from where the resampler is now. */
+static size_t resampler_need(void)
+{
+	return (rs_frac + OUT_DEN * BLOCK_FRAMES) / OUT_NUM;
+}
+
+/* One frame out, between rs_hist[1] and rs_hist[2]; takes the samples in it moves past from in. */
+static int32_t resampler_next(const int16_t *in, size_t *used)
+{
+	int32_t p0 = rs_hist[0], p1 = rs_hist[1], p2 = rs_hist[2], p3 = rs_hist[3];
+	int64_t t = ((int64_t)rs_frac << 15) / OUT_NUM;   /* Q15 */
+	int64_t a = -p0 + 3 * p1 - 3 * p2 + p3;
+	int64_t b = 2 * p0 - 5 * p1 + 4 * p2 - p3;
+	int64_t c = p2 - p0;
+	int64_t y = p1 + ((((((a * t) >> 15) + b) * t >> 15) + c) * t >> 16);
+
+	for (rs_frac += OUT_DEN; rs_frac >= OUT_NUM; rs_frac -= OUT_NUM) {
+		rs_hist[0] = rs_hist[1];
+		rs_hist[1] = rs_hist[2];
+		rs_hist[2] = rs_hist[3];
+		rs_hist[3] = in[(*used)++];
+	}
+	return (int32_t)CLAMP(y, INT16_MIN, INT16_MAX);
+}
+
 enum outcome { GOING, FINISHED, INTERRUPTED };
 
 /* Fills one block. Returns FINISHED after the last block of the sound or stream. */
@@ -200,16 +249,18 @@ static enum outcome render(int16_t *block, struct player *p, bool streaming)
 		return INTERRUPTED;
 	}
 	if (streaming) {
-		int16_t mono[BLOCK_FRAMES];
+		int16_t mono[BLOCK_IN_MAX];
+		size_t need = resampler_need();
+		size_t used = 0;
 
 		key = k_spin_lock(&lock);
-		uint32_t got = ring_buf_get(&stream_ring, (uint8_t *)mono, sizeof(mono));
+		uint32_t got = ring_buf_get(&stream_ring, (uint8_t *)mono, need * sizeof(int16_t));
 
 		k_spin_unlock(&lock, key);
 		size_t n = got / sizeof(int16_t);
 
-		if (n < BLOCK_FRAMES) {
-			memset(&mono[n], 0, (BLOCK_FRAMES - n) * sizeof(int16_t));
+		if (n < need) {
+			memset(&mono[n], 0, (need - n) * sizeof(int16_t));
 			if (ended || k_uptime_get() - fed > STREAM_IDLE_MS) {
 				out = FINISHED;
 			} else {
@@ -217,10 +268,11 @@ static enum outcome render(int16_t *block, struct player *p, bool streaming)
 			}
 		}
 		for (size_t i = 0; i < BLOCK_FRAMES; i++) {
-			int16_t s = (int16_t)((int32_t)mono[i] * g / 32768);
+			int32_t v = resampler_next(mono, &used);
+			int16_t s = (int16_t)(v * g / 32768);
 
 			block[2 * i] = block[2 * i + 1] = s;
-			any_loud |= mono[i] > 64 || mono[i] < -64;
+			any_loud |= v > 64 || v < -64;
 		}
 	} else {
 		for (size_t i = 0; i < BLOCK_FRAMES; i++) {
@@ -351,6 +403,7 @@ static void speaker_main(void *a, void *b, void *c)
 		}
 		if (buffered >= START_MS * SPEAKER_RATE_HZ / 1000U * sizeof(int16_t) || (buffered && ended)) {
 			set_state(SPEAKER_STREAM, 0);
+			resampler_reset();
 			play(&p, true);
 			key = k_spin_lock(&lock);
 			if (stream_ended && !ring_buf_size_get(&stream_ring)) {
@@ -469,6 +522,7 @@ int speaker_init(void)
 	k_thread_create(&spk_thread, spk_stack, K_THREAD_STACK_SIZEOF(spk_stack), speaker_main, NULL, NULL, NULL,
 			4, 0, K_NO_WAIT);
 	k_thread_name_set(&spk_thread, "speaker");
-	LOG_INF("speaker ready: I2S %u Hz on D8/D9/D10, level cap %d%%", SPEAKER_RATE_HZ, CONFIG_S2I_AUDIO_MAX_LEVEL);
+	LOG_INF("speaker ready: I2S %u Hz (really %u, streams resampled) on D8/D9/D10, level cap %d%%", SPEAKER_RATE_HZ,
+		OUT_RATE_HZ, CONFIG_S2I_AUDIO_MAX_LEVEL);
 	return 0;
 }
