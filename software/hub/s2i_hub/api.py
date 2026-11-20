@@ -361,6 +361,8 @@ class TrackingSettings(BaseModel):
 class VoiceSettings(BaseModel):
     enabled: bool
     gpu: bool = True
+    tts: Literal["0.6B", "1.7B"] = "0.6B"
+    style: str = Field(default="", max_length=200)
     port: str = Field(pattern=r"^(auto|COM\d{1,3}|/dev/[\w./-]{1,60})$")
     gateway: str = Field(min_length=1, max_length=40)
     wake_words: list[str] = Field(min_length=1, max_length=8)

@@ -33,7 +33,8 @@ WAKE_ALONE_S = .7             # this little speech after the keyword spotter fir
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
-TTS_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while speaking
+              "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}   # 4.4 GB, and can be told how to speak (style)
 TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused
 TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
@@ -48,10 +49,12 @@ ASR_LANGUAGES = {"chinese": "zh", "cantonese": "yue", "english": "en", "japanese
 
 
 class Worker:
-    def __init__(self, conn, models, mode):
+    def __init__(self, conn, models, mode, tts="0.6B", style=""):
         self.conn = conn
         self.models = Path(models)
         self.mode = mode                  # "full": recognition on the GPU; "light": nothing on the GPU
+        self.tts_model = TTS_MODELS.get(tts, TTS_MODELS["0.6B"])
+        self.style = style if tts == "1.7B" else ""   # the 0.6B model takes no instruction
         self.send_lock = threading.Lock()
         self.speech_jobs = queue.Queue()
         self.tts = None
@@ -200,7 +203,7 @@ class Worker:
     # Speaking
 
     def phrase_path(self, text, lang):
-        key = hashlib.sha1(f"{TTS_MODEL}|{self.voice(lang)}|{lang}|{text}".encode("utf-8")).hexdigest()[:20]
+        key = hashlib.sha1(f"{self.tts_model}|{self.style}|{TTS_TEMPERATURE}|{self.voice(lang)}|{lang}|{text}".encode("utf-8")).hexdigest()[:20]
         return self.cache / f"{key}.pcm"
 
     @staticmethod
@@ -212,7 +215,7 @@ class Worker:
         with self.tts_lock:
             if self.tts is None:
                 from faster_qwen3_tts import FasterQwen3TTS
-                self.tts = FasterQwen3TTS.from_pretrained(TTS_MODEL, cache_dir=self.models / "hf")
+                self.tts = FasterQwen3TTS.from_pretrained(self.tts_model, cache_dir=self.models / "hf")
                 self.tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
             self.tts_used = time.monotonic()
 
@@ -230,7 +233,7 @@ class Worker:
             self.tts_used = time.monotonic()
             audio, sr = self.tts.generate_custom_voice(text=text, speaker=self.voice(lang),
                                                        language=TTS_LANGUAGES.get(lang, "Chinese"),
-                                                       temperature=TTS_TEMPERATURE)
+                                                       instruct=self.style or None, temperature=TTS_TEMPERATURE)
         import soxr
         a = soxr.resample(np.asarray(audio[0], np.float32), sr, RATE)
         peak = float(np.abs(a).max()) if len(a) else 0.0
@@ -289,9 +292,11 @@ def main():
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--models", required=True)
     ap.add_argument("--mode", choices=("full", "light"), default="full")
+    ap.add_argument("--tts", choices=tuple(TTS_MODELS), default="0.6B")
+    ap.add_argument("--style", default="", help="how to speak, for the 1.7B voice")
     args = ap.parse_args()
     conn = Client(("127.0.0.1", args.port), authkey=bytes.fromhex(os.environ["S2I_VOICE_KEY"]))
-    worker = Worker(conn, args.models, args.mode)
+    worker = Worker(conn, args.models, args.mode, args.tts, args.style)
     try:
         worker.load()
         threading.Thread(target=worker.speaking, name="speaking", daemon=True).start()

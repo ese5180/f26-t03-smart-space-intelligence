@@ -419,6 +419,16 @@
             </select>
           </label>
           <p class="hint">It understands 30 languages and 22 Chinese dialects, and answers in these seven; Cantonese is answered in Mandarin.</p>
+          <label class="field">Voice
+            <select id="voice-tts">
+              <option value="0.6B">Light: Qwen3-TTS 0.6B, 2.4 GB while speaking</option>
+              <option value="1.7B">Natural: Qwen3-TTS 1.7B, 4.4 GB while speaking, can be told how to speak</option>
+            </select>
+          </label>
+          <label class="field" id="voice-style-row">How it speaks (Natural voice only)
+            <input id="voice-style" maxlength="200" placeholder="用温柔亲切的语气，像家人一样关心对方，语速稍慢，语调自然有起伏。">
+          </label>
+          <p class="hint">Changing the voice remakes every reply once, in a few minutes; it uses the graphics card only while speaking something new.</p>
           <label class="field"><span class="field-head">Volume <output id="voice-volume-value"></output></span>
             <input type="range" id="voice-volume" min="0" max="100"></label>
           <label class="field"><span class="field-head">Speaking speed <output id="voice-speed-value"></output></span>

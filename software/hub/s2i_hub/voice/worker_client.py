@@ -26,8 +26,9 @@ def missing(python, models):
 class WorkerClient:
     """on_message(message) is called from the reader thread for everything the worker says."""
 
-    def __init__(self, python, models, mode, on_message, popen=subprocess.Popen):
+    def __init__(self, python, models, mode, on_message, popen=subprocess.Popen, tts="0.6B", style=""):
         self.python, self.models, self.mode = str(python), str(models), mode
+        self.tts, self.style = tts, style
         self.on_message = on_message
         self.popen = popen
         self.conn = None
@@ -77,7 +78,8 @@ class WorkerClient:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
                 self.proc = self.popen([self.python, "-X", "utf8", str(WORKER), "--port", str(listener.address[1]),
-                                        "--models", self.models, "--mode", self.mode], env=env, creationflags=flags,
+                                        "--models", self.models, "--mode", self.mode, "--tts", self.tts,
+                                        "--style", self.style], env=env, creationflags=flags,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 self.starts += 1
                 conn = listener.accept()
