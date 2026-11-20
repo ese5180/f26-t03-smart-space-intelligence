@@ -168,7 +168,7 @@ class VoiceService:
             self.worker.send(("prepare", self.phrases()))
         elif kind == "wake" and message[1].get("barge"):
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
-                self.assistant.barge(now)
+                self.assistant.barge(now, stop=bool(message[1].get("stop")))
         elif kind == "wake":
             self.assistant.keyword(now, alone=bool(message[1].get("alone")), voice=message[1].get("voice"))
         elif kind == "sentence":

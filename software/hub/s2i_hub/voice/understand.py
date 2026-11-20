@@ -56,16 +56,26 @@ NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|�
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help|not hurt|no pain|(doesn'?t|does not) hurt|"
                      r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe", re.I)
 HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|疼)|起不来|起不了|爬不起来|动不了|"
-                        r"呼吸.{0,4}(困难|不过来|不了|不上)|(不能|没法|没办法)呼吸|喘不|透不(过|上)气|上不来气|窒息|噎住|"
-                        r"(can ?not|can'?t|unable to|trouble|difficulty|struggling to|hard to) (breathe?|catch my breath)|"
-                        r"short of breath|chest (is )?(tight|pain|hurts)|choking|heart attack|a stroke|"
+                        r"(站|坐|扶)不起来|(没法|没办法|不能|无法)(站|坐|爬)?起来|起来不了|站不住|站不稳|我(快|好像|感觉|要)?(不行了|撑不住)|"
+                        r"呼吸(?!灯)[^灯]{0,4}(困难|不过来|不了|不上|不顺|不畅)|(不能|没法|没办法)呼吸|喘不|透不(过|上)气|上不来气|"
+                        r"(?<!让人)窒息|噎住|"
+                        r"(can ?not|can'?t|unable to|trouble|difficulty|struggling to|hard to|barely) (breathe?|catch my breath)|"
+                        r"short of breath|chest (is )?(tight|pain|hurts)|choking|"
+                        r"(having|had|i'?m having|it'?s) (a )?(heart attack|stroke)|"
+                        r"i need (a doctor|an ambulance)|(can ?not|can'?t|cannot|unable to) (move|get up|stand up)|"
                         r"受伤|摔伤|扭(了|伤)|骨折|不舒服|头晕|流血|喘不过气|叫(我)?(的)?(女儿|儿子|家人|护士|医生)|"
                         r"\bhelp\b|\bhurt|\bpain|can'?t (get|stand) up|cannot (get|stand) up|injured|bleeding|dizzy|broke|"
                         r"call (my|the|a|someone|somebody)|get (someone|somebody|help)|"
                         r"痛い|起きられない|呼んで|아파|일어날 수 없|好痛|起唔到身|唔舒服|幫(吓)?我|叫人|me duele|no puedo levantarme|"
                         r"ayúdame|j'?ai mal|aufstehen|schmerz", re.I)
 # Having fallen is a call only when nothing in the sentence says they are fine: "我摔了一下，没事" is an answer.
-FALLEN = re.compile(r"摔(倒|了|跤)|跌倒|i fell|i'?ve fallen|i have fallen|転んだ|넘어졌", re.I)
+FALLEN = re.compile(r"摔(倒|了|跤)|跌倒|滑倒|晕倒|昏倒|倒在地(上|板)|倒地|我(倒|躺)在地(上|板)|i fell|i'?ve fallen|i have fallen|"
+                    r"i fainted|i slipped|i had a fall|i'?m (lying )?on the (floor|ground)|i am (lying )?on the (floor|ground)|"
+                    r"転んだ|넘어졌", re.I)
+# Feeling unwell, said plainly: it asks "shall I call the staff?" first, as for what only the model hears, but needs no
+# model ("我胸口好闷" was missed with Save graphics memory on: fourth review)
+UNWELL = re.compile(r"胸(口)?(好|很|有点)?闷|(好|很|有点|特别)难受|心慌|"
+                    r"i don'?t feel (well|good|right)|i feel (sick|unwell|faint|awful|terrible)|not feeling well", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
 POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮帮我" is a call, not politeness
 # Asking for a thing to be fetched or handed over is not a call for help either: "妈，你帮我把遥控器递过来" had the
@@ -73,19 +83,16 @@ POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮�
 # come, someone is to be helped up, or anything hurts (HELP_WORDS still sees that).
 ERRAND = re.compile(r"(?<![帮幫])(帮我|幫我)\s*(一下\s*)?(把|拿|递|取|找|倒|端|放|捡|收|买|搬|寄|洗|拿个|拿点|递给)|"
                     r"help me (find|get|grab|pass|reach|carry|look for|pick up)\b", re.I)
-# Said about themselves besides the errand ("帮我拿一下手机，我不行了", "help me get my phone, I'm on the floor"): not
-# an errand alone, so it is heard as it always was. "我的"/"my" belongs to the thing and does not count.
-FIRST_PERSON = re.compile(r"我(?!的)|\bi\b|\bi'm\b|\bi am\b|\bme\b", re.I)
 # Anything here and the sentence is taken as it always was: someone down, unwell or needing a hand is never an errand
 # ("帮我拿一下手机，我倒在地上了", "帮我拿药，我喘不上气", "帮我带我去厕所": 11/20 review).
 NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女儿|儿子|老伴|救护车|120|扶|起来|起不|站不|动不|地上|地下|倒在|倒地|倒下|摔|"
-                            r"跌|难受|喘|晕|闷|痛|疼|拉我|带我|厕所|洗手间|卫生间|地板|药|救心丸|硝酸甘油|吸入器|护工|阿姨|保姆|"
-                            r"出血|流血|噎|窒息|心脏|中风|"
+                            r"跌|难受|喘|晕|闷|痛|疼|拉我|带我|厕所|洗手间|卫生间|地板|救心丸|硝酸甘油|吸入器|护工|阿姨|保姆|"
+                            r"出血|流血|鼻血|噎|窒息|心脏|中风|不行了|撑不住|"
                             r"nurse|doctor|staff|someone|somebody|ambulance|get up|stand up|floor|fell|fall|bathroom|toilet|"
-                            r"breath|hurt|pain|dizzy|move|ground|out of bed|tub|bath|inhaler|medicine|medication|pills?|"
+                            r"breath|hurt|pain|dizzy|move|ground|out of bed|tub|bath|inhaler|"
                             r"nitro|heart|stroke|chok|bleed|daughter|\bson\b|wife|husband|carer|caregiver", re.I)
 FINE_WORDS = re.compile(r"没事|没关系|不要紧|没问题|我很好|我挺好|还好|挺好|好着呢|不用(了|管|担心)?|不需要|别担心|放心|"
-                        r"我?(自己)?(能|可以)?起来(了)?|我在(休息|躺着|看)|"
+                        r"(?<![不法能站坐爬扶])我?(自己)?(能|可以)?起来(了)?(?!不)|我在(休息|躺着|看)|"
                         r"i'?m (fine|ok|okay|alright|all right|good)|i am (fine|ok|okay|alright|all right|good)|"
                         r"no,? thanks|no need|all good|it'?s (ok|okay|fine)|never ?mind|nothing wrong|"
                         r"大丈夫|だいじょうぶ|平気|問題ない|괜찮|冇事|冇嘢|唔使|唔洗|冇問題|"
@@ -100,6 +107,8 @@ LIGHT_OFF = re.compile(r"关灯|把灯关|关掉灯|灯关|灯熄|熄灯|lights?
 LIGHT_ON = re.compile(r"开(一下|个|下)?灯|把灯(打)?开|打开灯|灯(打)?开|亮灯|lights? on|turn on the lights?|switch on the lights?|"
                       r"電気をつけ|불 켜|enciende la luz|allume", re.I)
 LIGHT_WORD = re.compile(r"灯|光|light|lamp|電気|불|luz|lumière", re.I)
+MODE_WORD = re.compile(r"模式|效果|换成|调成|变成|改成|\bmode\b|\beffect\b|change (it )?to|switch (it )?to|make it", re.I)
+NOT_THE_LIGHT = re.compile(r"(别|不要|不用|don'?t|do not)\s*(开|打开|关|关掉|turn|switch)", re.I)   # "别开灯": leave it be
 COLOURS = [
     (r"红|red|赤|빨간|rojo|rouge", (255, 0, 0)), (r"橙|橘|orange|오렌지|naranja", (255, 110, 0)),
     (r"黄|yellow|黄色|노란|amarillo|jaune", (255, 200, 0)), (r"绿|green|緑|초록|verde|vert", (0, 255, 0)),
@@ -149,12 +158,14 @@ def clean(text):
 def light_change(text):
     """The change a sentence asks of the strip, or {} if it asks none."""
     change = {}
+    if NOT_THE_LIGHT.search(text):
+        return change
     if LIGHT_OFF.search(text):
         return {"on": False}
     if LIGHT_ON.search(text):
         change["on"] = True
     for pattern, effect in EFFECTS:
-        if re.search(pattern, text, re.I) and (LIGHT_WORD.search(text) or effect in ("follow", "wave")):
+        if re.search(pattern, text, re.I) and (LIGHT_WORD.search(text) or MODE_WORD.search(text) or effect in ("follow", "wave")):
             change["effect"] = effect
             break
     for pattern, colour in COLOURS:
@@ -179,6 +190,11 @@ def light_change(text):
     return change
 
 
+def _distress(text):
+    """A fall, a call or a help word anywhere in it ("现在几点了，我摔倒了" is not a question about the time)."""
+    return bool(FALLEN.search(text) or CALLS.search(text) or HELP_WORDS.search(POLITE.sub(" ", text)) or UNWELL.search(text))
+
+
 def call_alone(text):
     """A sentence that is nothing but a call for help, the only kind acted on with nobody speaking to the assistant."""
     said = clean(text)
@@ -192,9 +208,9 @@ def by_rules(text, asking=False):
         return Meaning(NONE)
     rest = NEGATED.sub(" ", said)
     negated = rest != said
-    if not asking and ABILITY_WORDS.search(said) and not CALLS.search(said):
+    if not asking and ABILITY_WORDS.search(said) and not _distress(ABILITY_WORDS.sub(" ", said)):
         return Meaning(ABILITIES)
-    if not asking and not CALLS.search(said) and not HELP_WORDS.search(said):
+    if not asking and not _distress(said):
         if DATE_WORDS.search(said):
             return Meaning(DATE)
         if TIME_WORDS.search(said):
@@ -206,13 +222,15 @@ def by_rules(text, asking=False):
         rest = POLITE.sub(" ", rest)   # "帮我开一下灯" asks for the light, not for help
     elif not asking and not NEEDS_A_PERSON.search(said):
         errand = ERRAND.search(rest)
-        if errand and not FIRST_PERSON.search(rest[:errand.start()] + " " + rest[errand.end():]):
-            rest = rest[:errand.start()] + " " + rest[errand.end():]   # the asking for a thing alone is not help
+        if errand:   # the asking for a thing is not help; the rest of the sentence still is heard for it
+            rest = rest[:errand.start()] + " " + rest[errand.end():]
     if CALLS.search(rest) or HELP_WORDS.search(rest):
         return Meaning(HELP)
     fine = negated or FINE_WORDS.search(said)
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)
+    if UNWELL.search(rest) and not fine:
+        return Meaning(HELP, source="rules" if asking else "unwell")   # asked about first, unless it answers the question
     if not asking and DISMISS_WORDS.fullmatch(said):
         return Meaning(DISMISS)
     if fine:
