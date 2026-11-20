@@ -3,8 +3,9 @@ install.ps1 -Voice). It hears the room through the Hub and answers with sentence
 
 In it: Silero VAD 6.2 finds sentences; sherpa-onnx's open-vocabulary keyword spotter (zh-en, 2025-12-20) listens
 for the wake words all the time; Qwen3-ASR-0.6B (GPU) or, saving graphics memory, SenseVoice-Small (CPU) writes
-each sentence down with its language; Qwen3-TTS-0.6B makes speech, kept on disk so that it is made once and the
-model leaves the GPU when idle. Standalone on purpose: it imports nothing from the Hub, whose environment has none of
+each sentence down with its language; Qwen3-TTS (0.6B or 1.7B) makes speech, kept on disk so that it is made once;
+the speech model leaves the GPU when idle and waits in the PC's memory; WebRTC AEC3 takes the node's own voice out of
+the microphone while it talks, so that the wake word can interrupt it. Standalone on purpose: it imports nothing from the Hub, whose environment has none of
 these packages.
 
 Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
@@ -39,7 +40,11 @@ TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while s
               "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}   # 4.4 GB, and can be told how to speak (style)
 FAR_MAX_S = 3.0               # the echo canceller's reference never holds more than this
 AEC_DELAY_MS = 150            # where the echo is expected after its reference (node start + its buffer + the mic's frames)
-TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused
+TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused, and waits in the PC's memory
+PAUSE_MAX_S = .45             # a pause longer than this inside speech is cut down to PAUSE_KEEP_S: with "speak a
+PAUSE_KEEP_S = .35            # little slower" the 1.7B voice left up to 1.4 s between sentences (11/20)
+EDGE_KEEP_S = .06             # silence kept before and after speech
+SLOW_S_PER_CHAR = .42         # speech slower than this per character (after pauses are cut) is made again, once
 TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
 # Tested 11/19 on 32 synthetic samples: 25 caught at :2.0 #0.15 and no false alarm in 142 s of the user's own speech.
@@ -62,6 +67,7 @@ class Worker:
         self.send_lock = threading.Lock()
         self.speech_jobs = queue.Queue()
         self.tts = None
+        self.tts_parked = None            # the speech model in the PC's memory while it is off the GPU
         self.tts_used = 0.0
         self.tts_lock = threading.Lock()
         # Capturing CUDA graphs (the speech model's first sentence after loading) fails, and takes down whatever else
@@ -165,7 +171,7 @@ class Worker:
                 # Speech made before comes straight off the disk, never queued behind the voice being loaded
                 path = self.phrase_path(message[2], message[3])
                 if path.exists():
-                    self.send("speech", message[1], path.read_bytes(), {"ms": 0})
+                    self.send("speech", message[1], self.tighten(path.read_bytes()), {"ms": 0})
                 else:
                     self.speech_jobs.put(message[1:])
                 continue
@@ -280,12 +286,19 @@ class Worker:
         return TTS_VOICES.get(lang, "serena")
 
     def load_tts(self):
-        """The speech model onto the GPU, with one short sentence to set up its kernels: about 4 s once loaded before."""
+        """The speech model onto the GPU, with one short sentence to capture its CUDA graphs: about 2 s from the PC's
+        memory, 5-9 s from the disk."""
         with self.tts_lock:
             if self.tts is None:
                 from faster_qwen3_tts import FasterQwen3TTS
                 started = time.perf_counter()
-                tts = FasterQwen3TTS.from_pretrained(self.tts_model, cache_dir=self.models / "hf")
+                if self.tts_parked is not None:
+                    # Back from the PC's memory: 0.9 s, against 5-9 s from the disk (1.7B, 11/20)
+                    base, self.tts_parked = self.tts_parked, None
+                    self.move_tts(base, "cuda")
+                    tts = self.tts_graphs(base)
+                else:
+                    tts = FasterQwen3TTS.from_pretrained(self.tts_model, cache_dir=self.models / "hf")
                 loaded = time.perf_counter()
                 with self.gpu_lock:
                     tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
@@ -299,9 +312,20 @@ class Worker:
         mode."""
         path = self.phrase_path(text, lang)
         if path.exists():
-            return path.read_bytes()
+            return self.tighten(path.read_bytes())
         if self.mode != "full":
             return None
+        pcm = self.tighten(self.synthesise(text, lang))
+        units = len(text.split()) * 2.5 if lang in ("en", "es", "fr", "de") else sum(ch.isalnum() for ch in text)
+        if len(pcm) / 2 / RATE > SLOW_S_PER_CHAR * max(units, 4) + 2 * EDGE_KEEP_S:
+            # Now and then the voice drags a sentence out; a second take is nearly always natural
+            again = self.tighten(self.synthesise(text, lang))
+            pcm = min(pcm, again, key=len)
+        if keep:
+            path.write_bytes(pcm)
+        return pcm
+
+    def synthesise(self, text, lang):
         np = self.np
         self.load_tts()
         with self.tts_lock:
@@ -314,15 +338,73 @@ class Worker:
         peak = float(np.abs(a).max()) if len(a) else 0.0
         if peak > 0:
             a = a * (.9 / peak)
-        pcm = (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
-        if keep:
-            path.write_bytes(pcm)
-        return pcm
+        return (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
+
+    def tighten(self, pcm):
+        """Speech without long pauses: silence (20 ms frames under -40 dBFS) at the ends cut to EDGE_KEEP_S, and
+        inside to PAUSE_KEEP_S where it was longer than PAUSE_MAX_S. Speech is always made at a peak of 0.9, so the
+        threshold is the same for every sentence. Doing it again changes nothing."""
+        np = self.np
+        a = np.frombuffer(pcm, "<i2")
+        frame = RATE // 50
+        n = len(a) // frame
+        if n < 3:
+            return pcm
+        energy = np.sqrt(np.mean(np.square(a[: n * frame].reshape(n, frame).astype(np.float32) / 32768), axis=1))
+        loud = np.where(energy >= .01)[0]
+        if not len(loud):
+            return pcm
+        edge = int(EDGE_KEEP_S * RATE)
+        keep_gap, max_gap = int(PAUSE_KEEP_S * 50), int(PAUSE_MAX_S * 50)
+        pieces = []
+        start = loud[0]
+        for prev, nxt in zip(loud[:-1], loud[1:]):
+            if nxt - prev - 1 > max_gap:
+                pieces.append((start, prev + 1 + keep_gap // 2))
+                start = nxt - (keep_gap - keep_gap // 2)
+        pieces.append((start, loud[-1] + 1))
+        out = [a[max(0, loud[0] * frame - edge):loud[0] * frame]]
+        for s, e in pieces:
+            out.append(a[s * frame:e * frame])
+        out.append(a[(loud[-1] + 1) * frame:(loud[-1] + 1) * frame + edge])
+        return np.concatenate(out).astype("<i2").tobytes()
+
+    def move_tts(self, base, device):
+        """The qwen-tts model and its speech tokenizer (which keeps its own device) onto device."""
+        torch = self.torch
+        base.model.to(device)
+        base.device = torch.device(device)
+        tokenizer = getattr(base.model, "speech_tokenizer", None)
+        if tokenizer is not None and hasattr(tokenizer, "model"):
+            tokenizer.model.to(device)
+            tokenizer.device = torch.device(device)
+
+    def tts_graphs(self, base):
+        """faster-qwen3-tts around a model already on the GPU, as its from_pretrained builds it; the graphs are captured
+        by the first sentence."""
+        from faster_qwen3_tts import FasterQwen3TTS
+        from faster_qwen3_tts.predictor_graph import PredictorGraph
+        from faster_qwen3_tts.talker_graph import TalkerGraph
+        dtype = self.torch.bfloat16
+        talker = base.model.talker
+        config = base.model.config.talker_config
+        predictor = PredictorGraph(talker.code_predictor, talker.code_predictor.model.config, config.hidden_size,
+                                   device="cuda", dtype=dtype, do_sample=True, top_k=50, temperature=0.9)
+        decode = TalkerGraph(talker.model, config, device="cuda", dtype=dtype, max_seq_len=2048)
+        return FasterQwen3TTS(base_model=base, predictor_graph=predictor, talker_graph=decode, device="cuda",
+                              dtype=dtype, max_seq_len=2048)
 
     def free_tts(self):
+        """Off the GPU; the model itself waits in the PC's memory (about 3.9 GB for 1.7B) for the next sentence."""
         with self.tts_lock:
             if self.tts is not None:
-                self.tts = None
+                base, self.tts = self.tts.model, None
+                try:
+                    self.move_tts(base, "cpu")
+                    self.tts_parked = base
+                except Exception as exc:   # then it is loaded from the disk next time
+                    self.tts_parked = None
+                    print(f"speech model not kept in memory: {exc!r}", file=sys.stderr, flush=True)
                 import gc
                 gc.collect()
                 self.torch.cuda.empty_cache()
