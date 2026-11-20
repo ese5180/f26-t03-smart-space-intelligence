@@ -660,6 +660,19 @@ class ServiceTests(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
+    def test_talk_not_meant_for_it_stays_off_history(self):
+        """11/20: the television and people talking to each other filled History with "voice.heard"."""
+        notes, published = [], []
+        self.hub.states = {"gw": mock.Mock()}
+        self.hub._notes = lambda state, items, now: notes.extend(items)
+        self.hub._clock = lambda state, now: now
+        self.hub._publish = published.append
+        self.hub.voice_note("gw", {"meaning": "none", "woke": False}, "今天天气不错")
+        self.assertEqual(notes, [])
+        self.hub.voice_note("gw", {"meaning": "light", "woke": True}, "开灯")
+        self.assertEqual([kind for kind, _ in notes], ["voice.heard"])
+        self.assertEqual(len(published), 2, "both still reach the Voice page")
+
     def test_every_page_hears_whether_the_speaker_is_there(self):
         """The Devices page shows the speaker beside the light node (11/20)."""
         self.service.link.snapshot.return_value = {"port": "COM26", "connected": True, "error": None,

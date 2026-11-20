@@ -173,9 +173,16 @@ const TIMELINE_TEXT = {
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
   'room.radar_height': (d) => `Radar height set to ${d.height} m (was ${d.was} m)`,
+  'voice.heard': (d) => `${d.text ? `Heard “${d.text}”: ` : 'Heard '}${HEARD_WORDS[d.meaning] ?? d.meaning}`,
   'room.saved': (d) => `Room layout saved with ${areaCount(d.zones)}`,
   'room.restored': (d) => `Went back to an earlier layout with ${areaCount(d.zones)}`,
 };
+// What the assistant heard, by what it meant (the words are kept only if Voice says so)
+const HEARD_WORDS = {wake: 'its name', fine: '"I am fine"', help: 'a call for help', light: 'a light command', stop: '"stop"',
+  unclear: 'something it did not understand', none: 'talk not meant for it', room: 'a room service request',
+  chat: 'a question or a chat', dismiss: 'being sent away', others: 'talk to someone else, not answered',
+  other_voice: 'another voice, not answered', volume: 'a change of its volume', abilities: 'a question about what it can do',
+  time: 'a question about the time', date: 'a question about the date', yes: '"yes"', no: '"no"'};
 const describe = (entry) => TIMELINE_TEXT[entry.kind]?.(entry.detail) ?? entry.kind;
 const eventGroup = (kind) => {
   if (kind.startsWith('alert.') || kind.startsWith('care.')) return 'alert';

@@ -569,6 +569,14 @@ class RadarNode(Bench):
     def test_the_files_are_offered(self):
         self.assertEqual(self.workshop().details()["radar_images"], ["radar.uf2"])
 
+    async def test_another_boards_software_is_neither_offered_nor_written(self):
+        (self.private / workshop.XIAO_FOLDER / "light-node-1c03841-2026-11-16.uf2").write_bytes(b"light")
+        self.assertEqual(self.workshop().details()["radar_images"], ["radar.uf2"])
+        self.plugged(["COM8"])
+        result = await self.finish(self.workshop(), "radar", image="light-node-1c03841-2026-11-16.uf2")
+        self.assertFalse(result["good"])
+        self.assertEqual(self.touched, [])
+
 
 class Recovery(Bench):
     async def test_the_image_goes_through_the_bootloader(self):

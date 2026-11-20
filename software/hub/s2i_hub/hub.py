@@ -417,9 +417,12 @@ class Hub:
         return notes
 
     def voice_note(self, gateway_id, detail, text):
-        """What the assistant heard: what it meant goes on the timeline, the words to the page only (keep_text aside)."""
+        """What the assistant heard: what it meant goes on the timeline, the words to the page only (keep_text aside).
+        Talk that was not for it (the television, people talking to each other) goes to the Voice page only: on 11/20
+        it was most of History, dozens of lines an hour saying nothing."""
         state = self.states[gateway_id]
-        self._notes(state, [("voice.heard", detail)], self._clock(state, wall_ms()))
+        if detail.get("meaning") != "none" or detail.get("woke"):
+            self._notes(state, [("voice.heard", detail)], self._clock(state, wall_ms()))
         self._publish({"type": "voice", "text": text, **detail})
 
     async def _start_voice(self):
