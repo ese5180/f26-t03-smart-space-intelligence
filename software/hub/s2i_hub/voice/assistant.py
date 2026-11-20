@@ -15,7 +15,7 @@ room (brain.py): other ways of asking for the light, the room's services, questi
 language spoken. It listens again for awake_s from when it has finished speaking, not from when it was spoken to.
 
 act needs: say(key, lang, chime=False, then=None), sound(name, repeat), stop(), spoken(answer) -> notes,
-lights(change) -> bool, room(change), understood(meaning, text, lang, woke), warm(), llm(text, asking) -> awaitable
+lights(change) -> bool, room(change), volume("up" or "down"), understood(meaning, text, lang, woke), warm(), llm(text, asking) -> awaitable
 Meaning or None, and think(text, lang) -> awaitable dict (intent, light, room, say) or None.
 """
 from . import understand as U
@@ -176,7 +176,8 @@ class Assistant:
         elif meaning.kind in (U.UNCLEAR, U.NONE) and (awake or woke) and said:
             thought = await self.act.think(said, lang)
             if thought is not None:
-                kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
+                kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "volume": "volume",
+                        "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
                 meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain")
         if woke:
             self.awake_until = now + self.voice["awake_s"] * 1000
@@ -201,6 +202,9 @@ class Assistant:
                 self._reply("lights_away", reply_lang)
         elif meaning.kind == "room":
             self.act.room(thought["room"])
+            self._reply("ok", reply_lang, own)
+        elif meaning.kind == "volume":
+            self.act.volume(thought["volume"])
             self._reply("ok", reply_lang, own)
         elif meaning.kind == U.STOP:
             self.act.stop()

@@ -490,6 +490,12 @@ class BrainTests(unittest.TestCase):
         hear(a, "我要睡觉了", 1000)
         self.assertEqual(act.done[0], ("lights", {"on": True, "color": [255, 110, 25], "brightness": 10}))
 
+    def test_louder(self):
+        a, act = self.awake({"intent": "volume", "light": {}, "room": {}, "volume": "up", "say": "好的，我大声一点。"})
+        act.volume = lambda way: act.done.append(("volume", way))
+        hear(a, "你说话大声一点", 1000)
+        self.assertEqual(act.done[0], ("volume", "up"))
+
     def test_the_rooms_services_only_when_asked_for(self):
         a, act = self.awake({"intent": "room", "light": {}, "room": {"do_not_disturb": True}, "say": "好的，已为您开启勿扰模式。"})
         hear(a, "请不要打扰我", 1000)
@@ -520,6 +526,38 @@ class BrainTests(unittest.TestCase):
         asyncio.run(a.heard("你好，小安。", "zh", 900, keyword="xiao_i"))
         self.assertEqual(a.act.done, [("say", "awake", "zh")])
         self.assertEqual(W.after_wake_word("你好，小安，现在几点了？"), "现在几点了")
+
+
+class RoomFactsTests(unittest.TestCase):
+    """What the language model is told about the people in the room."""
+
+    @staticmethod
+    def state(targets, connected=True, frame_age_ms=0, swapped_ms=None):
+        return types.SimpleNamespace(
+            connected=connected, frame={"t_ms": 100_000 - frame_age_ms, "targets": targets},
+            zones=types.SimpleNamespace(snapshot=lambda: [{"name": "Bed", "kind": "bed", "tracks": [2]}]),
+            radar_pose={"x": 0.0, "y": 0.0},
+            postures=types.SimpleNamespace(tracks={1: types.SimpleNamespace(swapped_ms=swapped_ms)}))
+
+    def test_each_person_with_posture_how_long_and_where(self):
+        from s2i_hub.voice.room_facts import people
+        targets = [{"id": 1, "posture": "sit", "x_mm": 1200, "y_mm": 1600, "vx_mm_s": 0, "vy_mm_s": 0},
+                   {"id": 2, "posture": "lie", "x_mm": 0, "y_mm": 3000, "vx_mm_s": 0, "vy_mm_s": 0}]
+        lines = people(self.state(targets, swapped_ms=100_000 - 300_000), 100_000)
+        self.assertEqual(lines[0], "Person 1: sitting for about 5 min, keeping still, about 2.0 m from the radar")
+        self.assertEqual(lines[1], "Person 2: lying down, on a bed or sofa, keeping still, about 3.0 m from the radar, in the Bed area")
+
+    def test_walking_and_on_the_floor(self):
+        from s2i_hub.voice.room_facts import people
+        line = people(self.state([{"id": 3, "posture": "floor", "x_mm": 0, "y_mm": 1000, "vx_mm_s": 600, "vy_mm_s": 0}]), 100_000)[0]
+        self.assertIn("on the floor", line)
+        self.assertIn("walking", line)
+
+    def test_it_says_when_it_cannot_see(self):
+        from s2i_hub.voice.room_facts import people
+        self.assertIn("not connected", people(self.state([], connected=False), 100_000)[0])
+        self.assertIn("has not reported", people(self.state([], frame_age_ms=9000), 100_000)[0])
+        self.assertIn("nobody", people(self.state([]), 100_000)[0])
 
 
 class ApiTests(unittest.TestCase):

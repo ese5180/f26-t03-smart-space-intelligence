@@ -17,7 +17,7 @@ NULLABLE_BOOL = {"type": ["boolean", "null"]}
 SCHEMA = {
     "type": "object",
     "properties": {
-        "intent": {"type": "string", "enum": ["light", "room", "help", "stop", "chat", "unclear"]},
+        "intent": {"type": "string", "enum": ["light", "room", "volume", "help", "stop", "chat", "unclear"]},
         "light_on": NULLABLE_BOOL,
         "color": {"type": ["string", "null"], "enum": list(COLOURS) + [None]},
         "brightness": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
@@ -25,9 +25,11 @@ SCHEMA = {
         "effect": {"type": ["string", "null"], "enum": EFFECTS + [None]},
         "do_not_disturb": NULLABLE_BOOL,
         "make_up_room": NULLABLE_BOOL,
+        "volume": {"type": ["string", "null"], "enum": ["up", "down", None]},
         "say": {"type": "string", "maxLength": 160},
     },
-    "required": ["intent", "light_on", "color", "brightness", "brighter", "effect", "do_not_disturb", "make_up_room", "say"],
+    "required": ["intent", "light_on", "color", "brightness", "brighter", "effect", "do_not_disturb", "make_up_room",
+                 "volume", "say"],
 }
 PROMPT = """You are 小i (S2I), the voice assistant of a room in a care home or hotel. Someone in the room has just called
 you by name and said the sentence below. Answer with JSON only.
@@ -38,10 +40,14 @@ What you can do:
   effect (static, breathe, blink, spectrum = colour cycle, wave = rainbow, chase, twinkle = stars, follow = a glow
   that follows them). Going to sleep: candle colour, brightness 10.
 - "room": do_not_disturb (true or false) or make_up_room (true asks housekeeping to clean the room).
+- "volume": your own voice louder ("up") or quieter ("down").
 - "help": they are hurt, unwell, have fallen or want someone to come. Staff will be told at once.
 - "stop": they want you to stop talking or stop a sound.
-- "chat": anything else: a question about the room, the time or the date, or ordinary small talk. Answer it from the
-  facts below or common knowledge. Never make up facts about the room that are not below. You cannot browse, call
+- "chat": anything else: a question about the room, the people in it, the time or the date, or ordinary small talk.
+  Questions about the person (their posture, where they are, how long, whether they are moving, what happened lately)
+  are answered from the radar's facts below, as what the radar shows: "the radar shows you sitting, for about five
+  minutes". "You" is the person speaking; if the radar sees more than one person, say what it sees of each. Never make
+  up facts about the room that are not below; if they do not say, say you cannot tell. You cannot browse, call
   people other than staff, play music or set alarms; say so kindly if asked.
 - "unclear": you cannot tell what they want.
 
@@ -50,26 +56,8 @@ they used; for Cantonese use standard written Chinese; for a language other than
 Spanish, French or German, use English. For light and room, confirm what you did in a few words, and only what you
 filled in.
 
-Facts about the room right now:
+Facts about the room right now, from the Hub:
 {facts}"""
-
-
-def facts(now_text, room_name, people, occupancy, light, guest, care):
-    """The room as the Hub sees it, in short lines for the prompt."""
-    lines = [f"- Local time: {now_text}", f"- Room: {room_name}"]
-    if people is not None:
-        lines.append(f"- The radar sees {people} {'person' if people == 1 else 'people'} in the room now")
-    if occupancy:
-        lines.append(f"- The room looks {occupancy}")
-    if light:
-        state = "off" if not light.get("on") else f"on, {light.get('effect')}, colour {light.get('color')}, brightness {light.get('brightness')}%"
-        lines.append(f"- Light strip: {state}{'' if light.get('online') else ' (the strip is not connected right now)'}")
-    if guest:
-        lines.append(f"- Do not disturb: {'on' if guest.get('do_not_disturb') else 'off'}; housekeeping asked for: "
-                     f"{'yes' if guest.get('make_up_room') else 'no'}")
-    if care:
-        lines.append(f"- The Hub is {care} someone in the room")
-    return "\n".join(lines)
 
 
 async def think(text, url, model, room_facts, client=None):
@@ -104,10 +92,13 @@ async def think(text, url, model, room_facts, client=None):
     if light and "on" not in light:
         light["on"] = True
     room = {key: answer[key] for key in ("do_not_disturb", "make_up_room") if isinstance(answer.get(key), bool)}
+    volume = answer.get("volume") if answer.get("volume") in ("up", "down") else None
     intent = answer["intent"]
     if intent == "light" and not light:
         intent = "unclear"
     if intent == "room" and not room:
         intent = "unclear"
+    if intent == "volume" and not volume:
+        intent = "unclear"
     say = answer.get("say") if isinstance(answer.get("say"), str) else ""
-    return {"intent": intent, "light": light, "room": room, "say": say.strip()[:160]}
+    return {"intent": intent, "light": light, "room": room, "volume": volume, "say": say.strip()[:160]}

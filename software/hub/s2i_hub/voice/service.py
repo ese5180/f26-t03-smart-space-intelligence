@@ -14,13 +14,12 @@ What was said stays in memory for the page; the timeline keeps what it meant, an
 import array
 import asyncio
 from collections import deque
-from datetime import datetime
 import itertools
 import math
 from pathlib import Path
 import time
 
-from . import brain, llm, lmstudio, replies
+from . import brain, llm, lmstudio, replies, room_facts
 from .assistant import Assistant
 from .link import MIC_PLAYING, NodeLink, RATE
 from .worker_client import WorkerClient, missing
@@ -228,22 +227,20 @@ class VoiceService:
     async def think(self, text, lang):
         if not self.settings["understand_with_llm"] or self.mode != "full":
             return None
-        gateway = self.gateway()
-        state = self.hub.states.get(gateway)
-        people = occupancy = None
-        if state is not None and state.connected and state.frame:
-            people = len([t for t in state.frame.get("targets", []) if t.get("id", 0) < 250])
-        if state is not None:
-            occupancy = state.occupancy(wall_ms()).get("state")
-        director = self.hub.directors.get(gateway)
-        scene = self.hub.settings["lights"]["scene"]
-        light = {**scene, "online": bool(director and director.online)}
-        care = {"asking": "asking after", "alarm": "calling staff for"}.get(self.assistant.state(wall_ms()))
-        facts = brain.facts(datetime.now().strftime("%A %Y-%m-%d %H:%M"), self.hub.settings["room_name"], people, occupancy,
-                            light, self.hub.settings["guest"], care)
+        now = wall_ms()
+        facts = room_facts.describe(self.hub, self.gateway(), self.assistant.state(now), now)
         language = self.settings["language"]
         prompt_text = text if language == "auto" else f"{text}\n(Answer in {replies.LANGUAGES.get(language, language)}.)"
         return await brain.think(prompt_text, self.settings["llm_url"], self.settings["llm_model"], facts)
+
+    def facts(self):
+        now = wall_ms()
+        return room_facts.describe(self.hub, self.gateway(), self.assistant.state(now), now)
+
+    def volume(self, way):
+        """Its own voice louder or quieter, by a fifth, as the Voice page's slider would."""
+        level = max(10, min(100, self.settings["volume"] + (20 if way == "up" else -20)))
+        self.hub.update_settings({"voice": {"volume": level}})
 
     def spoken(self, answer):
         gateway = self.gateway()

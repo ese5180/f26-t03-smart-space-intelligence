@@ -1,0 +1,102 @@
+"""What the Hub knows about the room right now, as short lines the language model can answer from (brain.py): each
+person the radar sees, with their posture, how long, where and whether they are moving; any concern the Hub has;
+what happened lately; the light, the services, the devices and the time. Only what the Hub itself shows on its pages,
+and none of it leaves this computer."""
+from datetime import datetime
+import math
+
+POSTURES = {"stand": "standing", "sit": "sitting", "lie": "lying down, on a bed or sofa", "floor": "on the floor"}
+WALKING_M_S = .3
+EVENT_KINDS = ("posture.changed", "care.check", "care.alert", "care.cleared", "gesture.wave", "zone.entered", "zone.left")
+
+
+def ago(ms):
+    s = max(0, round(ms / 1000))
+    if s < 90:
+        return f"{s} s"
+    if s < 5400:
+        return f"{round(s / 60)} min"
+    return f"{s / 3600:.1f} h"
+
+
+def people(state, now_ms):
+    """One line per person the radar sees, or why it sees nobody."""
+    if not state.connected:
+        return ["The radar's gateway is not connected, so the Hub cannot see the room right now"]
+    frame = state.frame or {}
+    if not frame or now_ms - frame.get("t_ms", 0) > 5000:
+        return ["The radar has not reported for a few seconds, so who is in the room is not known right now"]
+    targets = frame.get("targets", [])
+    if not targets:
+        return ["The radar sees nobody in the room right now"]
+    zones = {}
+    for zone in state.zones.snapshot():
+        for track in zone.get("tracks", []):
+            zones.setdefault(track, []).append(zone.get("name") or zone.get("kind"))
+    radar = state.radar_pose
+    lines = []
+    for n, target in enumerate(targets, 1):
+        track = target["id"]
+        posture = POSTURES.get(target.get("posture"), "posture not known yet")
+        entry = state.postures.tracks.get(track)
+        since = f" for about {ago(now_ms - entry.swapped_ms)}" if entry and entry.swapped_ms and target.get("posture") else ""
+        x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
+        away = math.hypot(x - radar["x"], y - radar["y"])
+        speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
+        moving = "walking" if speed >= WALKING_M_S else "keeping still"
+        where = f", in the {' and '.join(zones[track])} area" if track in zones else ""
+        lines.append(f"Person {n}: {posture}{since}, {moving}, about {away:.1f} m from the radar{where}")
+    return lines
+
+
+def events(hub, gateway, now_ms, limit=6):
+    lines = []
+    for entry in hub.timeline.history(gateway, EVENT_KINDS, limit) if hub.timeline else []:
+        d = entry["detail"]
+        kind = entry["kind"]
+        if kind == "posture.changed":
+            what = f"someone went from {POSTURES.get(d.get('was'), 'unknown')} to {POSTURES.get(d.get('posture'), 'unknown')}"
+        elif kind == "care.check":
+            what = "the Hub started asking if someone was all right"
+        elif kind == "care.alert":
+            what = "the Hub told staff someone may need help"
+        elif kind == "care.cleared":
+            what = f"a concern ended ({d.get('reason', 'ended')})"
+        elif kind == "gesture.wave":
+            what = "someone waved"
+        else:
+            what = f"someone {'came into' if kind == 'zone.entered' else 'left'} the {d.get('name') or d.get('kind')} area"
+        lines.append(f"{ago(now_ms - entry['t_ms'])} ago: {what}")
+    return lines
+
+
+def describe(hub, gateway, voice_state, now_ms):
+    """Everything above as one block of lines."""
+    state = hub.states.get(gateway)
+    lines = [f"Local time: {datetime.now().strftime('%A %d %B %Y, %H:%M')}", f"Room: {hub.settings['room_name']}"]
+    if state is not None:
+        lines += people(state, now_ms)
+        occupancy = state.occupancy(now_ms).get("state")
+        if occupancy:
+            lines.append(f"The room looks {occupancy}")
+        concern = state.care.snapshot(now_ms) or state.rest.snapshot(now_ms)
+        if concern:
+            lines.append(f"Concern: the Hub is {'calling staff about' if concern.get('stage') == 'alert' else 'asking after'} "
+                         f"someone{' on the floor' if concern.get('floor') else ''}")
+        lines.append(f"Radar: {state.radar.snapshot(state.connected)['state']}")
+        recent = events(hub, gateway, now_ms)
+        if recent:
+            lines.append("Lately: " + "; ".join(recent))
+    scene = hub.settings["lights"]["scene"]
+    director = hub.directors.get(gateway)
+    online = bool(director and director.online)
+    light = "off" if not scene["on"] else f"on, {scene['effect']}, colour {scene['color']}, brightness {scene['brightness']}%"
+    lines.append(f"Light strip: {light}{'' if online else ' (the strip itself is not connected right now)'}")
+    guest = hub.settings["guest"]
+    lines.append(f"Do not disturb: {'on' if guest['do_not_disturb'] else 'off'}; housekeeping asked for: "
+                 f"{'yes' if guest['make_up_room'] else 'no'}")
+    lines.append(f"Your own speaker volume: {hub.settings['voice']['volume']}%")
+    if voice_state in ("asking", "alarm"):
+        lines.append("You are in the middle of " + ("asking someone if they are all right" if voice_state == "asking"
+                                                     else "calling staff for someone"))
+    return "\n".join(f"- {line}" for line in lines)

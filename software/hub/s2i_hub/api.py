@@ -690,6 +690,11 @@ def create_app(hub):
                     "problem": None if hub.config.voice_models is not None else "The Hub was started without the voice assistant"}
         return {"running": True, **hub.voice.snapshot()}
 
+    @app.get("/api/voice/facts")
+    async def voice_facts():
+        """What the assistant's language model is told about the room, as it would be told now."""
+        return {"facts": voice_or_409().facts()}
+
     @app.post("/api/voice/wake", status_code=202)
     async def voice_wake():
         voice_or_409().wake()
