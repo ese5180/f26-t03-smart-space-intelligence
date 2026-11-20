@@ -139,7 +139,7 @@ class Assistant:
             self.awake_until = now + self.voice["awake_s"] * 1000
         self._note(meaning, text, lang, woke)
         reply_lang = self._lang(lang)
-        if meaning.kind == U.HELP and (listening or (self.voice["help_anytime"] and U.CALLS.search(U.clean(said)))):
+        if meaning.kind == U.HELP and (listening or (self.voice["help_anytime"] and U.call_alone(said))):
             self.act.spoken("help")
             self.answered = True
             self.asked_ms = None

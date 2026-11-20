@@ -2,7 +2,8 @@
 
 Rules come first: they are instant and never invent anything. A call for help wins over everything else in the
 sentence, since "I'm fine, it just hurts" is not fine. A help word that is negated ("不需要帮忙", "not hurt") is taken
-out before the rest is read. What the rules cannot place is handed to a local language model when one is set up
+out before the rest is read. With nobody speaking to the assistant only a sentence that is nothing but a call counts
+(call_alone), so a television or a joke does not call staff. What the rules cannot place is handed to a local language model when one is set up
 (llm.py); what neither can place is "unclear", which the assistant answers by asking again, and which never cancels
 anything.
 """
@@ -11,18 +12,27 @@ import re
 
 FINE, HELP, LIGHT, STOP, YES, NO, UNCLEAR, NONE = "fine", "help", "light", "stop", "yes", "no", "unclear", "none"
 
-# A call for help in any context, even with nobody asked about.
+# A call for help in a conversation with the assistant.
 CALLS = re.compile(r"救命|救救我|快来人|叫救护车|打120|help me|call (an )?ambulance|call 911|call 999|emergency|"
                    r"助けて|살려|도와주세요|도와줘|socorro|ayuda|au secours|hilfe", re.I)
+# With nobody speaking to the assistant, only a sentence that is nothing but a call counts: "help me find the remote" or
+# "这个电视剧救命啊太好笑了" is not one.
+CALL_ALONE = re.compile(r"((救命|救救我|快来人|来人|快来|help|help me|somebody help( me)?|someone help( me)?|please|"
+                        r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
 # Help words that are negated mean the opposite, and are taken out first.
-NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事)|"
+NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|叫)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事)|"
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help|not hurt|no pain|(doesn'?t|does not) hurt|"
-                     r"痛くない|안 아파|no me duele|pas mal", re.I)
-# Having fallen is not on its own a call for help: "我摔了一下，没事" is an answer, and the radar already knows they are down.
+                     r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe", re.I)
 HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|疼)|起不来|起不了|爬不起来|动不了|"
-                        r"受伤|摔伤|不舒服|头晕|流血|喘不过气|"
-                        r"\bhelp\b|\bhurt|\bpain|can'?t (get|stand) up|cannot (get|stand) up|injured|bleeding|dizzy|"
-                        r"痛い|起きられない|아파|일어날 수 없|好痛|起唔到身|唔舒服|me duele|no puedo levantarme|j'?ai mal", re.I)
+                        r"受伤|摔伤|扭(了|伤)|骨折|不舒服|头晕|流血|喘不过气|叫(我)?(的)?(女儿|儿子|家人|护士|医生)|"
+                        r"\bhelp\b|\bhurt|\bpain|can'?t (get|stand) up|cannot (get|stand) up|injured|bleeding|dizzy|broke|"
+                        r"call (my|the|a|someone|somebody)|get (someone|somebody|help)|"
+                        r"痛い|起きられない|呼んで|아파|일어날 수 없|好痛|起唔到身|唔舒服|幫(吓)?我|叫人|me duele|no puedo levantarme|"
+                        r"ayúdame|j'?ai mal|aufstehen|schmerz", re.I)
+# Having fallen is a call only when nothing in the sentence says they are fine: "我摔了一下，没事" is an answer.
+FALLEN = re.compile(r"摔(倒|了|跤)|跌倒|i fell|i'?ve fallen|i have fallen|転んだ|넘어졌", re.I)
+# Asking for something done, not for help: "帮我开一下灯".
+POLITE = re.compile(r"帮我|幫我|麻烦|请|please", re.I)
 FINE_WORDS = re.compile(r"没事|没关系|不要紧|没问题|我很好|我挺好|还好|挺好|好着呢|不用(了|管|担心)?|不需要|别担心|放心|"
                         r"我?(自己)?(能|可以)?起来(了)?|我在(休息|躺着|看)|"
                         r"i'?m (fine|ok|okay|alright|all right|good)|i am (fine|ok|okay|alright|all right|good)|"
@@ -30,8 +40,8 @@ FINE_WORDS = re.compile(r"没事|没关系|不要紧|没问题|我很好|我挺�
                         r"大丈夫|だいじょうぶ|平気|問題ない|괜찮|冇事|冇嘢|唔使|唔洗|冇問題|"
                         r"estoy bien|todo bien|no necesito|ça va|je vais bien|pas besoin|mir geht'?s gut|alles gut", re.I)
 # "好" and "ok" are left out: after "are you all right? do you need help?" they could answer either question.
-YES_WORDS = re.compile(r"^(是|是的|对|对的|要|需要|yes|yeah|yep|yup|please|はい|네|예|sí|si|oui|ja)$", re.I)
-NO_WORDS = re.compile(r"^(不|不是|不要|不用|不需要|没有|no|nope|nah|not really|いいえ|아니|아니요|no gracias|non|nein)$", re.I)
+YES_WORDS = re.compile(r"^(是|是的|对|对的|要|需要|yes|yeah|yep|yup|please|はい|네|예|sí|si|oui|ja)( please| 谢谢| 吧)?$", re.I)
+NO_WORDS = re.compile(r"^(不|不是|不要|不用|不需要|没有|no|nope|nah|いいえ|아니|아니요|no gracias|non|nein)( thanks| 谢谢| 了)?$", re.I)
 STOP_WORDS = re.compile(r"^(停|停下|停止|别响了|别说了|安静|闭嘴|关掉声音|stop|quiet|be quiet|shut up|enough|やめて|그만|basta)$", re.I)
 
 LIGHT_OFF = re.compile(r"关灯|把灯关|关掉灯|灯关|灯熄|熄灯|lights? off|turn (off|out) the lights?|switch off the lights?|"
@@ -52,8 +62,8 @@ EFFECTS = [
     (r"闪烁|一闪|闪|blink|flash", "blink"), (r"跑马|追逐|流水|chase|running", "chase"), (r"星星|星光|twinkle|stars?", "twinkle"),
     (r"跟着我|跟随|follow( me)?", "follow"), (r"常亮|不要动|不闪|steady|static|still", "static"),
 ]
-BRIGHTER = re.compile(r"亮一点|亮点|调亮|更亮|再亮|brighter|turn (it )?up|more light", re.I)
-DIMMER = re.compile(r"暗一点|暗点|调暗|更暗|再暗|dimmer|dim |turn (it )?down|less light", re.I)
+BRIGHTER = re.compile(r"亮一点|亮点|亮一些|调亮|更亮|再亮|太暗|有点暗|好暗|brighter|turn (it )?up|more light|too dark", re.I)
+DIMMER = re.compile(r"暗一点|暗点|暗一些|调暗|更暗|再暗|太亮|太刺眼|dimmer|\bdim\b|turn (it )?down|less light|too bright", re.I)
 BRIGHTEST = re.compile(r"最亮|全亮|maximum|full brightness|as bright", re.I)
 DIMMEST = re.compile(r"最暗|一点点亮|夜灯|night ?light|dimmest", re.I)
 LEVEL = re.compile(r"(亮度|brightness)\D{0,6}(\d{1,3})")
@@ -97,9 +107,17 @@ def light_change(text):
         change["brighter"] = 20
     elif DIMMER.search(text):
         change["brighter"] = -20
+    if not change and re.search(r"有点黑|好黑|太黑|看不见|it'?s dark|can'?t see", text, re.I):
+        change["on"] = True
     if change and "on" not in change:
         change["on"] = True   # asking for a colour or a brightness means the light should be on
     return change
+
+
+def call_alone(text):
+    """A sentence that is nothing but a call for help, the only kind acted on with nobody speaking to the assistant."""
+    said = clean(text)
+    return bool(said) and CALL_ALONE.fullmatch(said) is not None and not re.fullmatch(r"(please\s*)+", said)
 
 
 def by_rules(text, asking=False):
@@ -107,13 +125,17 @@ def by_rules(text, asking=False):
     said = clean(text)
     if not said:
         return Meaning(NONE)
-    if CALLS.search(said):
-        return Meaning(HELP)
     rest = NEGATED.sub(" ", said)
     negated = rest != said
-    if HELP_WORDS.search(rest):
+    change = light_change(said)
+    if change and not CALLS.search(rest):
+        rest = POLITE.sub(" ", rest)   # "帮我开一下灯" asks for the light, not for help
+    if CALLS.search(rest) or HELP_WORDS.search(rest):
         return Meaning(HELP)
-    if negated or FINE_WORDS.search(said):
+    fine = negated or FINE_WORDS.search(said)
+    if FALLEN.search(rest) and not fine:
+        return Meaning(HELP)
+    if fine:
         return Meaning(FINE)
     if STOP_WORDS.match(said):
         return Meaning(STOP)
@@ -121,7 +143,6 @@ def by_rules(text, asking=False):
         return Meaning(HELP)
     if asking and NO_WORDS.match(said):
         return Meaning(FINE)
-    change = light_change(said)
     if change:
         return Meaning(LIGHT, change)
     return Meaning(UNCLEAR if asking else NONE)

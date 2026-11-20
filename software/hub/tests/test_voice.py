@@ -133,6 +133,25 @@ class MeaningTests(unittest.TestCase):
     def test_stop(self):
         self.assertEqual(U.by_rules("停", asking=False).kind, U.STOP)
 
+    def test_negated_calls_are_answers(self):
+        self.assertEqual(self.kinds(["不用叫人", "No necesito ayuda", "I don't need help"]),
+                         {"不用叫人": U.FINE, "No necesito ayuda": U.FINE, "I don't need help": U.FINE})
+
+    def test_asking_for_the_light_politely_is_not_a_call(self):
+        self.assertEqual(U.by_rules("有点黑，帮我开一下灯").kind, U.LIGHT)
+        self.assertEqual(U.by_rules("太暗了").light, {"on": True, "brighter": 20})
+        self.assertEqual(U.by_rules("太亮了").light, {"on": True, "brighter": -20})
+
+    def test_having_fallen_is_help_unless_they_say_they_are_fine(self):
+        self.assertEqual(U.by_rules("我摔倒了").kind, U.HELP)
+        self.assertEqual(U.by_rules("我摔了一下，没事").kind, U.FINE)
+
+    def test_with_nobody_spoken_to_only_a_call_alone_counts(self):
+        for said in ("救命", "救命啊", "快来人啊，救命", "Help me", "Somebody help", "助けて"):
+            self.assertTrue(U.call_alone(said), said)
+        for said in ("这个电视剧救命啊太好笑了", "can you help me find the remote", "please", "我腿好痛"):
+            self.assertFalse(U.call_alone(said), said)
+
 
 class Act:
     """Stands in for VoiceService: records what the assistant asked of the room."""
