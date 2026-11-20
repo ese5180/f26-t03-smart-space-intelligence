@@ -507,9 +507,10 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(act.done[0], ("room", {"do_not_disturb": True}))
 
     def test_help_heard_only_by_the_model_is_asked_about_first(self):
-        """11/19: the model read "What can you do for me?" as help, and staff were called."""
+        """11/19: the model read "What can you do for me?" as help, and staff were called. That one the rules now answer;
+        anything else only the model takes for help is asked about."""
         a, act = self.awake({"intent": "help", "light": {}, "room": {}, "say": "I've told the staff."})
-        hear(a, "What can you do for me?", 1000, lang="en")
+        hear(a, "My chest feels a bit tight", 1000, lang="en")
         self.assertEqual(act.done, [("say", "confirm_help", "en")])
         self.assertNotIn(("spoken", "help"), act.done)
         hear(a, "No, I'm fine", 3000, lang="en")
