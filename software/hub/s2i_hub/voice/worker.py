@@ -10,7 +10,8 @@ these packages.
 Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
   Hub -> here: ("audio", pcm16 bytes), ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
                ("warm",) to have the voice ready for a reply in its own words, ("quit",)
-  here -> Hub: ("ready", info), ("wake", info), ("sentence", info), ("speech", id, pcm16 bytes or None, info),
+  here -> Hub: ("ready", info), ("wake", info) with alone: true when nothing followed it, ("sentence", info),
+               ("speech", id, pcm16 bytes or None, info),
                ("prepared", info), ("error", text)
 """
 import argparse
@@ -28,6 +29,7 @@ PREROLL_S = .25               # kept from before the start of speech
 MIN_SPEECH_S = .3
 MAX_SPEECH_S = 8.0
 MIN_SILENCE_MS = 450          # a pause this long ends a sentence
+WAKE_ALONE_S = .7             # this little speech after the keyword spotter fired: the wake word was said on its own
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
@@ -126,6 +128,7 @@ class Worker:
         history = np.zeros(0, np.float32)     # the last PREROLL_S, for the start of a sentence
         speech = None                         # samples of the sentence being heard
         kws_hit = None
+        kws_at = None                         # where in it the keyword spotter fired
         from scipy.signal import lfilter
         alpha = 1 / (1 + 2 * np.pi * 80 / RATE)   # first-order high-pass at 80 Hz: the mic's low rumble
         hp_b, hp_a, hp_state = [alpha, -alpha], [1.0, -alpha], np.zeros(1)
@@ -135,7 +138,12 @@ class Worker:
             if kind == "quit":
                 return
             if kind == "speak":
-                self.speech_jobs.put(message[1:])
+                # Speech made before comes straight off the disk, never queued behind the voice being loaded
+                path = self.phrase_path(message[2], message[3])
+                if path.exists():
+                    self.send("speech", message[1], path.read_bytes(), {"ms": 0})
+                else:
+                    self.speech_jobs.put(message[1:])
                 continue
             if kind == "warm":
                 self.speech_jobs.put(("warm",))
@@ -161,6 +169,7 @@ class Worker:
                 if found:
                     self.kws.reset_stream(self.kws_stream)
                     kws_hit = found
+                    kws_at = len(speech) if speech is not None else 0
                     self.send("wake", {"by": "keyword", "word": found})
             pending = np.concatenate([pending, y])
             while len(pending) >= WINDOW:
@@ -172,14 +181,17 @@ class Worker:
                     speech = np.concatenate([history, chunk])
                 ended = event and "end" in event and speech is not None
                 if speech is not None and (ended or len(speech) >= MAX_SPEECH_S * RATE):
-                    if len(speech) >= MIN_SPEECH_S * RATE:
+                    if kws_hit and ended and len(speech) - (kws_at or 0) < WAKE_ALONE_S * RATE:
+                        # Only the wake word: say so at once, without writing it down
+                        self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True})
+                    elif len(speech) >= MIN_SPEECH_S * RATE:
                         started = time.perf_counter()
                         text, lang = self.recognise(speech)
                         if text:
                             self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
                                                    "asr_ms": round(1000 * (time.perf_counter() - started)),
                                                    "keyword": kws_hit})
-                    speech, kws_hit = None, None
+                    speech, kws_hit, kws_at = None, None, None
                     if not ended:
                         self.vad.reset_states()
                 history = np.concatenate([history, chunk])[-int(PREROLL_S * RATE):]

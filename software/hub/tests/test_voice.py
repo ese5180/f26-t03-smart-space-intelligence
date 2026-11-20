@@ -77,6 +77,13 @@ class WakeTests(unittest.TestCase):
                      "你好小i", "你好，小爱", "您好小艺", "Hi S. Two I.", "Hi, Square Eye.", "嗨，是Square I。", "Hi, square I."):
             self.assertTrue(W.find(said)[0], said)
 
+    def test_the_name_alone_after_a_pause_wakes_it(self):
+        """"hi S two I" was split at the pause into "Hi." and "S two I." (11/19 test)."""
+        for said in ("S two I.", "S square I", "S2I", "two I"):
+            self.assertEqual(W.find(said), (True, ""), said)
+        for said in ("I need two eyes", "is two I", "square"):
+            self.assertFalse(W.find(said)[0], said)
+
     def test_greetings_alone_do_not_wake_it(self):
         for said in ("hello", "你好", "hi", "你好呀", "小爱同学", "his eye"):
             self.assertFalse(W.find(said)[0], said)

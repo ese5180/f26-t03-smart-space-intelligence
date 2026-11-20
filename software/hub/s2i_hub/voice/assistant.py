@@ -119,10 +119,15 @@ class Assistant:
         if self.awake_until is not None and now >= self.awake_until:
             self.awake_until = None
 
-    def keyword(self, now):
+    def keyword(self, now, alone=False):
         """The keyword spotter heard a wake word, before the sentence it is in has ended. It listens from now, but says
-        nothing yet: what follows in the same breath is the command, and the sentence brings it."""
+        nothing yet: what follows in the same breath is the command, and the sentence brings it. alone: the sentence
+        ended with nothing after the wake word, so it answers at once."""
         if not self.voice["enabled"]:
+            return
+        if alone:
+            self.keyword_ms = None
+            self.wake(now)
             return
         self.awake_until = now + self.voice["awake_s"] * 1000
         self.keyword_ms = now

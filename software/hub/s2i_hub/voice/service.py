@@ -140,7 +140,7 @@ class VoiceService:
         if kind == "ready":
             self.worker.send(("prepare", self.phrases()))
         elif kind == "wake":
-            self.assistant.keyword(now)
+            self.assistant.keyword(now, alone=bool(message[1].get("alone")))
         elif kind == "sentence":
             info = message[1]
             self.heard_count += 1
@@ -151,6 +151,12 @@ class VoiceService:
                 future.set_result(message[2])
         elif kind == "prepared":
             self.prepared = message[1]
+            self.loop.create_task(self._remember_replies())
+
+    async def _remember_replies(self):
+        """Every fixed reply into memory, so that none waits on the worker when it is needed."""
+        for text, lang in self.phrases():
+            await self._speech(text, lang)
 
     @staticmethod
     def phrases():

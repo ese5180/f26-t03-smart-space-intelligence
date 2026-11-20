@@ -12,6 +12,9 @@ S2I = (GREETING + r"\s*(s|es|ess|是|斯|艾斯|爱死|埃斯)\s*(2|two|to|too|t
        GREETING + r"\s*(s|是|斯)?\s*(square|squared|平方)\s*(i|eye|ai|ay|爱|艾|哎)\b|" +
        GREETING + r"\s*(stoi|stwoi|stooi|stewie|stuey|stowey|s2i|s²i|sti)\b")
 XIAO_I = r"(你好|您好|嗨|哈喽)\s*(小|晓|筱)\s*(i|eye|ai|爱|艾|一|衣|伊|依|医|姨|亿|艺|意|易|益|宜|爷)"
+# The recogniser sometimes splits "hi S two I" at the pause: "Hi." then "S two I." The name alone, as a whole sentence,
+# wakes it too.
+NAME_ALONE = re.compile(r"(s|es|是|斯)?\s*(2|two|to|too|square|squared|平方)\s*(i|eye|ai|爱|艾)|s2i|stoi|stwoi", re.I)
 DEFAULTS = ("hi S2I", "hi S square I", "你好小i")
 BUILT_IN = re.compile(S2I + "|" + XIAO_I, re.I)
 
@@ -47,6 +50,8 @@ def after_wake_word(text):
 def find(text, extra=()):
     """Returns (woke, the rest of the sentence after the wake word)."""
     plain = _plain(text)
+    if NAME_ALONE.fullmatch(plain.replace(" ", "")) or NAME_ALONE.fullmatch(plain):
+        return True, ""
     patterns = [BUILT_IN] + [re.compile(_loose(word), re.I) for word in extra if word and word not in DEFAULTS]
     for pattern in patterns:
         match = pattern.search(plain)
