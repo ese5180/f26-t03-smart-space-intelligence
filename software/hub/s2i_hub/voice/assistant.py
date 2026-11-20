@@ -18,6 +18,9 @@ act needs: say(key, lang, chime=False, then=None), sound(name, repeat), stop(), 
 lights(change) -> bool, room(change), volume("up" or "down"), understood(meaning, text, lang, woke), warm(), llm(text, asking) -> awaitable
 Meaning or None, and think(text, lang) -> awaitable dict (intent, light, room, say) or None.
 """
+from datetime import datetime
+
+from . import replies
 from . import understand as U
 from . import wake
 from .replies import HEARD
@@ -168,75 +171,130 @@ class Assistant:
             return U.Meaning("wake")
         said = rest if woke else text
         asking = self.asking or self.alarm
-        meaning = U.by_rules(said, asking=asking)
-        listening = asking or awake or woke
-        thought = None
-        if meaning.kind in (U.UNCLEAR, U.NONE) and asking and self.voice["understand_with_llm"] and said:
-            better = await self.act.llm(said, asking)
-            if better is not None and better.kind not in (U.NONE,):
-                meaning = better
-        elif meaning.kind in (U.UNCLEAR, U.NONE) and (awake or woke) and said:
-            thought = await self.act.think(said, lang)
-            if thought is not None:
-                kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "volume": "volume",
-                        "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
-                meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain")
-        if woke:
-            self.awake_until = now + self.voice["awake_s"] * 1000
-        self._note(meaning, text, lang, woke)
         reply_lang = self._lang(lang)
+        awake = awake or woke
+        if asking:
+            return await self._care_answer(said, text, lang, reply_lang, woke, now)
+        if U.filler(said):
+            return U.Meaning(U.NONE)   # a cough or a hesitation: no request, and no answer to anything
+        if not awake:
+            meaning = U.by_rules(said)
+            self._note(meaning, text, lang, woke)
+            if meaning.kind == U.HELP and self.voice["help_anytime"] and U.call_alone(said):
+                self.act.spoken("help")
+                self.act.say("help", reply_lang)
+            return meaning
+        # A conversation: each sentence of what was said in turn, answered together
+        self.awake_until = now + self.voice["awake_s"] * 1000
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
         self.confirming_ms = None
-        if confirming and not asking:
-            # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
-            answer = U.by_rules(said, asking=True)
-            if answer.kind == U.HELP:
-                self.act.spoken("help")
-                self._reply("help", reply_lang)
-                return answer
-            if answer.kind == U.FINE:
-                self._reply("ok", reply_lang)
-                return answer
-        if meaning.kind == U.HELP and meaning.source == "brain" and not asking:
-            # Only the model heard a call for help in it: ask before telling staff (11/19, "what can you do for me?")
-            self.confirming_ms = now
-            self.awake_until = now + self.voice["awake_s"] * 1000
-            self._reply("confirm_help", reply_lang)
-            return meaning
-        if meaning.kind == U.HELP and (listening or (self.voice["help_anytime"] and U.call_alone(said))):
+        pieces, first = [], None
+        for n, clause in enumerate(U.clauses(said)):
+            if confirming and n == 0:
+                # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
+                answer = U.by_rules(clause, asking=True)
+                if answer.kind == U.HELP:
+                    self.act.spoken("help")
+                    first = answer
+                    pieces.append(("help", None))
+                    break
+                if answer.kind == U.FINE:
+                    first = answer
+                    pieces.append(("ok", None))
+                    continue
+            meaning, piece, last = await self._command(clause, lang, reply_lang, now)
+            first = first or meaning
+            if piece:
+                pieces.append(piece)
+            if last:
+                break
+        first = first or U.Meaning(U.NONE)
+        self._note(first, text, lang, woke)
+        self._say_pieces(pieces, reply_lang)
+        return first
+
+    async def _care_answer(self, said, text, lang, reply_lang, woke, now):
+        """What was said while the Hub asks after someone (or has called staff): an answer, which needs no name."""
+        meaning = U.by_rules(said, asking=True)
+        if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:
+            better = await self.act.llm(said, True)
+            if better is not None and better.kind not in (U.NONE,):
+                meaning = better
+        self._note(meaning, text, lang, woke)
+        if meaning.kind == U.HELP:
             self.act.spoken("help")
             self.answered = True
             self.asked_ms = None
             self.act.say("help", reply_lang)
             return meaning
-        if asking:
-            return self._answer(meaning, reply_lang, now)
-        if not (awake or woke):
-            return meaning
-        self.awake_until = now + self.voice["awake_s"] * 1000   # a conversation keeps it awake
+        return self._answer(meaning, reply_lang, now)
+
+    async def _command(self, clause, lang, reply_lang, now):
+        """One sentence said to it while awake. Returns its meaning, what to say back as (reply key, own words), and
+        whether nothing after it should be done."""
+        meaning = U.by_rules(clause)
+        thought = None
+        if meaning.kind in (U.UNCLEAR, U.NONE):
+            thought = await self.act.think(clause, lang)
+            if thought is not None:
+                kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "volume": "volume",
+                        "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
+                meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain")
+        if meaning.kind == U.HELP and meaning.source == "brain":
+            # Only the model heard a call for help in it: ask before telling staff (11/19, "what can you do for me?")
+            self.confirming_ms = now
+            return meaning, ("confirm_help", None), True
+        if meaning.kind == U.HELP:
+            self.act.spoken("help")
+            self.answered = True
+            self.asked_ms = None
+            return meaning, ("help", None), True
         own = thought["say"] if thought and thought.get("say") else None
         if meaning.kind == U.LIGHT and self.voice["light_control"]:
-            if self.act.lights(meaning.light):
-                self._reply("ok", reply_lang, own)
-            else:
-                self._reply("lights_away", reply_lang)
+            piece = ("ok", own) if self.act.lights(meaning.light) else ("lights_away", None)
         elif meaning.kind == "room":
             self.act.room(thought["room"])
-            self._reply("ok", reply_lang, own)
+            piece = ("ok", own)
         elif meaning.kind == "volume":
             self.act.volume(thought["volume"])
-            self._reply("ok", reply_lang, own)
+            piece = ("ok", own)
         elif meaning.kind == U.STOP:
             self.act.stop()
+            piece = None
         elif meaning.kind == U.ABILITIES:
-            self._reply("abilities", reply_lang)
+            piece = ("abilities", None)
+        elif meaning.kind in (U.TIME, U.DATE):
+            piece = ("custom", replies.clock(meaning.kind, reply_lang, datetime.now()))
         elif meaning.kind == U.FINE:
-            self._reply("ok", reply_lang)
+            piece = ("ok", None)
         elif own:
-            self._reply("custom", reply_lang, own)
+            piece = ("custom", own)
         else:
-            self._reply("not_understood", reply_lang)
-        return meaning
+            piece = ("not_understood", None)
+        return meaning, piece, False
+
+    def _say_pieces(self, pieces, lang):
+        """One reply for everything asked: a single fixed reply as it is, several as one sentence after another."""
+        if not pieces:
+            return
+        if len(pieces) == 1:
+            key, own = pieces[0]
+            self._reply(key, lang, own)
+            return
+        words = []
+        for key, own in pieces:
+            said = own or replies.reply(key, lang)[0]
+            if not words or words[-1] != said:
+                words.append(said)
+        self._reply("custom", lang, " ".join(words))
+
+    def barge(self, now):
+        """The wake word, heard while it was talking: it stops at once and listens."""
+        if not self.voice["enabled"]:
+            return
+        self.act.stop()
+        self.keyword_ms = None
+        self.awake_until = now + self.voice["awake_s"] * 1000
 
     def _answer(self, meaning, lang, now):
         if meaning.kind == U.FINE:

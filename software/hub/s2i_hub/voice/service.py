@@ -30,6 +30,12 @@ RECENT = 20                  # the conversation shown on the Voice page, kept in
 DEFAULT_PYTHON = Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe"
 
 
+def wake_words_in(saying):
+    """Whether what it is saying holds its own name, which the spotter would hear (the test phrase does)."""
+    text = (saying or {}).get("text", "").lower()
+    return any(word in text for word in ("小i", "s2i", "小爱"))
+
+
 def wall_ms():
     return int(time.time() * 1000)
 
@@ -125,6 +131,8 @@ class VoiceService:
             if not self.muted:
                 self.worker.send(("reset",))   # what the node said itself: start again after it
                 self.muted = True
+            if self.settings["enabled"]:
+                self.worker.send(("echo", pcm))   # but the wake word may interrupt it
             return
         self.muted = False
         self.worker.send(("audio", pcm))
@@ -139,6 +147,9 @@ class VoiceService:
         kind, now = message[0], wall_ms()
         if kind == "ready":
             self.worker.send(("prepare", self.phrases()))
+        elif kind == "wake" and message[1].get("barge"):
+            if not wake_words_in(self.saying):
+                self.assistant.barge(now)
         elif kind == "wake":
             self.assistant.keyword(now, alone=bool(message[1].get("alone")))
         elif kind == "sentence":

@@ -8,7 +8,7 @@ model leaves the GPU when idle. Standalone on purpose: it imports nothing from t
 these packages.
 
 Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
-  Hub -> here: ("audio", pcm16 bytes), ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
+  Hub -> here: ("audio", pcm16 bytes), ("echo", pcm16 bytes) heard while the node talks, ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
                ("warm",) to have the voice ready for a reply in its own words, ("quit",)
   here -> Hub: ("ready", info), ("wake", info) with alone: true when nothing followed it, ("sentence", info),
                ("speech", id, pcm16 bytes or None, info),
@@ -154,6 +154,18 @@ class Worker:
                 continue
             if kind == "prepare":
                 self.speech_jobs.put(("prepare", message[1]))
+                continue
+            if kind == "echo":
+                # The node is talking: only the keyword spotter listens, so the wake word can interrupt it
+                x = np.frombuffer(message[1], "<i2").astype(np.float32) / 32768
+                y, hp_state = lfilter(hp_b, hp_a, x, zi=hp_state)
+                self.kws_stream.accept_waveform(RATE, y.astype(np.float32))
+                while self.kws.is_ready(self.kws_stream):
+                    self.kws.decode_stream(self.kws_stream)
+                    found = self.kws.get_result(self.kws_stream)
+                    if found:
+                        self.kws.reset_stream(self.kws_stream)
+                        self.send("wake", {"by": "keyword", "word": found, "barge": True})
                 continue
             if kind == "reset":
                 self.vad.reset_states()

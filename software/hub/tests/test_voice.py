@@ -393,7 +393,9 @@ class ServiceTests(unittest.TestCase):
         self.service._mic(1, L.MIC_PLAYING, b"\x00\x00")
         self.service._mic(2, L.MIC_PLAYING, b"\x00\x00")
         self.service._mic(3, 0, b"\x01\x00")
-        self.assertEqual([c.args[0] for c in self.worker.send.call_args_list], [("reset",), ("audio", b"\x01\x00")])
+        self.assertEqual([c.args[0] for c in self.worker.send.call_args_list],
+                         [("reset",), ("echo", b"\x00\x00"), ("echo", b"\x00\x00"), ("audio", b"\x01\x00")],
+                         "while it talks only the wake word is listened for, so it can be interrupted")
 
     def test_every_reply_is_made_ahead_in_every_language(self):
         from s2i_hub.voice.replies import REPLIES
@@ -484,10 +486,10 @@ class BrainTests(unittest.TestCase):
         return a, act
 
     def test_a_question_is_answered_in_its_own_words(self):
-        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "现在是晚上九点十分。"})
-        hear(a, "现在几点了", 1000)
-        self.assertEqual(act.thought_asked, ["现在几点了"])
-        self.assertEqual(act.done, [("say", "custom", "zh", "现在是晚上九点十分。")])
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})
+        hear(a, "给我讲个笑话", 1000)
+        self.assertEqual(act.thought_asked, ["给我讲个笑话"])
+        self.assertEqual(act.done, [("say", "custom", "zh", "为什么电脑怕水？因为它会死机呀。")])
 
     def test_another_way_of_asking_for_the_light(self):
         a, act = self.awake({"intent": "light", "light": {"on": True, "color": [255, 110, 25], "brightness": 10}, "room": {},
@@ -528,6 +530,45 @@ class BrainTests(unittest.TestCase):
         hear(a, "救命", 1000)
         self.assertEqual(act.done[0], ("spoken", "help"))
 
+    def test_two_requests_in_one_breath_are_both_answered(self):
+        """11/19: "呃，不需要。现在几点了？" got only "好，没问题"."""
+        a, act = self.awake({"intent": "help", "light": {}, "room": {}, "say": "x"})
+        hear(a, "我胸口闷", 1000)
+        hear(a, "呃，不需要。现在几点了？", 3000)
+        said = act.done[-1]
+        self.assertEqual(said[:3], ("say", "custom", "zh"))
+        self.assertTrue(said[3].startswith("好，没问题。 现在是"), said[3])
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_a_light_and_a_question_together(self):
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})
+        hear(a, "把灯关了。给我讲个笑话。", 1000)
+        self.assertEqual(act.done[0], ("lights", {"on": False}))
+        self.assertEqual(act.done[-1], ("say", "custom", "zh", "好，没问题。 为什么电脑怕水？因为它会死机呀。"))
+
+    def test_a_cough_is_nobodys_request(self):
+        """11/19: a cough was taken for a call for help."""
+        a, act = self.awake({"intent": "help", "light": {}, "room": {}, "say": "x"})
+        for sound in ("咳。", "嗯……", "呃", "Hmm."):
+            hear(a, sound, 1000)
+        self.assertEqual((act.done, act.thought_asked), ([], []))
+
+    def test_the_time_comes_off_the_clock(self):
+        """11/19: the model said the 26th on the 19th."""
+        a, act = self.awake(None)
+        hear(a, "现在几点了？", 1000)
+        hear(a, "今天星期几", 2000)
+        self.assertTrue(act.done[0][3].startswith("现在是"), act.done)
+        self.assertTrue(act.done[1][3].startswith("今天是"), act.done)
+        self.assertEqual(act.thought_asked, [])
+
+    def test_the_wake_word_while_it_talks_stops_it_and_it_listens(self):
+        a, act = self.awake(None)
+        a.awake_until = None
+        a.barge(5000)
+        self.assertEqual(act.done, [("stop",)])
+        self.assertEqual(a.state(6000), "awake")
+
     def test_plain_commands_never_wait_for_the_model(self):
         a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "x"})
         hear(a, "关灯", 1000)
@@ -535,7 +576,7 @@ class BrainTests(unittest.TestCase):
 
     def test_without_the_model_it_says_it_did_not_understand(self):
         a, act = self.awake(None)
-        hear(a, "现在几点了", 1000)
+        hear(a, "给我讲个笑话", 1000)
         self.assertEqual(act.done, [("say", "not_understood", "zh")])
 
     def test_it_listens_again_from_when_it_has_finished_speaking(self):

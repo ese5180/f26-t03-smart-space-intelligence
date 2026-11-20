@@ -125,3 +125,39 @@ def reply(key, lang, default="zh"):
     lang = HEARD.get(lang, lang)
     table = REPLIES.get(lang) or REPLIES.get(default) or REPLIES["zh"]
     return table[key], (lang if lang in REPLIES else default if default in REPLIES else "zh")
+
+
+WEEKDAYS = {"zh": "星期一 星期二 星期三 星期四 星期五 星期六 星期日", "ja": "月曜日 火曜日 水曜日 木曜日 金曜日 土曜日 日曜日",
+            "ko": "월요일 화요일 수요일 목요일 금요일 토요일 일요일",
+            "en": "Monday Tuesday Wednesday Thursday Friday Saturday Sunday",
+            "es": "lunes martes miércoles jueves viernes sábado domingo",
+            "fr": "lundi mardi mercredi jeudi vendredi samedi dimanche",
+            "de": "Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag"}
+MONTHS = {"en": "January February March April May June July August September October November December",
+          "es": "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+          "fr": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+          "de": "Januar Februar März April Mai Juni Juli August September Oktober November Dezember"}
+
+
+def _zh_part(hour):
+    return ("凌晨" if hour < 5 else "早上" if hour < 8 else "上午" if hour < 11 else "中午" if hour < 13 else
+            "下午" if hour < 18 else "晚上")
+
+
+def clock(kind, lang, now):
+    """The time or the date in words, from the computer's clock: the model once said the 26th on the 19th."""
+    lang = HEARD.get(lang, lang)
+    lang = lang if lang in WEEKDAYS else "zh"
+    h, m = now.hour, now.minute
+    h12 = h % 12 or 12
+    weekday = WEEKDAYS[lang].split()[now.weekday()]
+    month = MONTHS[lang].split()[now.month - 1] if lang in MONTHS else now.month
+    if kind == "time":
+        return {"zh": f"现在是{_zh_part(h)}{h12}点{m:02d}分。", "ja": f"今は{h}時{m}分です。",
+                "ko": f"지금은 {'오전' if h < 12 else '오후'} {h12}시 {m}분이에요.",
+                "en": f"It's {h12}:{m:02d} {'in the morning' if h < 12 else 'in the afternoon' if h < 18 else 'in the evening'}.",
+                "es": f"Son las {h}:{m:02d}.", "fr": f"Il est {h} h {m:02d}.", "de": f"Es ist {h}:{m:02d} Uhr."}[lang]
+    return {"zh": f"今天是{now.month}月{now.day}日，{weekday}。", "ja": f"今日は{now.month}月{now.day}日、{weekday}です。",
+            "ko": f"오늘은 {now.month}월 {now.day}일 {weekday}이에요.", "en": f"Today is {weekday}, {month} {now.day}.",
+            "es": f"Hoy es {weekday}, {now.day} de {month}.", "fr": f"Nous sommes le {weekday} {now.day} {month}.",
+            "de": f"Heute ist {weekday}, der {now.day}. {month}."}[lang]

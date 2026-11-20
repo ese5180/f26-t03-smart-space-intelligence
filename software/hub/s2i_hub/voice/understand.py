@@ -11,7 +11,13 @@ from dataclasses import dataclass, field
 import re
 
 FINE, HELP, LIGHT, STOP, YES, NO, UNCLEAR, NONE = "fine", "help", "light", "stop", "yes", "no", "unclear", "none"
-ABILITIES = "abilities"
+ABILITIES, TIME, DATE = "abilities", "time", "date"
+# A cough, "嗯", "啊": nothing anyone asked for (a cough was taken for a call for help, 11/19)
+FILLERS = re.compile(r"(嗯|啊|呃|哦|噢|喔|咳|哈|嘿|哎|唉|诶|欸|喂|呀|uh|um|umm|hmm|mm|oh|ah|eh|huh|ha|hey)+", re.I)
+TIME_WORDS = re.compile(r"几点|什么时间|现在时间|what time|time is it|何時|몇 시|qué hora|quelle heure|wie spät", re.I)
+DATE_WORDS = re.compile(r"几号|几月几|什么日子|今天日期|星期几|礼拜几|周几|what('?s| is) the date|what day|today'?s date|"
+                        r"何日|何曜日|며칠|무슨 요일|qué día|quel jour|welcher tag|welches datum", re.I)
+SENTENCE_END = re.compile(r"[。？！?!；;\n]+")
 # "What can you do?" is a question about the assistant, never a call: the model read "What can you do for me?" as one
 ABILITY_WORDS = re.compile(r"你(都)?(能|会|可以)(帮我)?(做|干)(些)?(什么|啥)|你有(什么|哪些)(功能|本事)|你能帮(我|上)(什么|啥)|"
                            r"what (else )?can you do|what do you do|what are you able to do|how can you help|"
@@ -82,6 +88,18 @@ class Meaning:
     source: str = "rules"
 
 
+def filler(text):
+    """Nothing but a cough or a sound of hesitation."""
+    said = re.sub(r"[\s,.!?;:，。！？；：、~～…'\"“”()（）-]+", "", (text or "").lower())
+    return not said or FILLERS.fullmatch(said) is not None
+
+
+def clauses(text):
+    """What was said, one sentence at a time: "呃，不需要。现在几点了？" is two requests."""
+    parts = [part.strip() for part in SENTENCE_END.split(text or "")]
+    return [part for part in parts if part and not filler(part)] or ([text] if text and not filler(text) else [])
+
+
 def clean(text):
     return PUNCTUATION.sub(" ", (text or "").replace("’", "'").replace("‘", "'")).strip().lower()
 
@@ -134,6 +152,11 @@ def by_rules(text, asking=False):
     negated = rest != said
     if not asking and ABILITY_WORDS.search(said) and not CALLS.search(said):
         return Meaning(ABILITIES)
+    if not asking and not CALLS.search(said) and not HELP_WORDS.search(said):
+        if DATE_WORDS.search(said):
+            return Meaning(DATE)
+        if TIME_WORDS.search(said):
+            return Meaning(TIME)
     change = light_change(said)
     if change and not CALLS.search(rest):
         rest = POLITE.sub(" ", rest)   # "帮我开一下灯" asks for the light, not for help
