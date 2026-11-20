@@ -35,6 +35,7 @@ SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
 TTS_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused
+TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
 # Tested 11/19 on 32 synthetic samples: 25 caught at :2.0 #0.15 and no false alarm in 142 s of the user's own speech.
 KEYWORDS = ["HH AY1 EH1 S T UW1 AY1 :2.0 #0.15 @hi_s2i", "HH AY1 EH1 S S K W EH1 R AY1 :2.0 #0.15 @hi_s2i",
@@ -228,7 +229,8 @@ class Worker:
         with self.tts_lock:
             self.tts_used = time.monotonic()
             audio, sr = self.tts.generate_custom_voice(text=text, speaker=self.voice(lang),
-                                                       language=TTS_LANGUAGES.get(lang, "Chinese"), temperature=.7)
+                                                       language=TTS_LANGUAGES.get(lang, "Chinese"),
+                                                       temperature=TTS_TEMPERATURE)
         import soxr
         a = soxr.resample(np.asarray(audio[0], np.float32), sr, RATE)
         peak = float(np.abs(a).max()) if len(a) else 0.0

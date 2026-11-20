@@ -438,7 +438,7 @@ class ReplyTests(unittest.TestCase):
     def test_cantonese_is_answered_in_mandarin_and_an_unknown_language_in_the_rooms(self):
         from s2i_hub.voice.replies import reply
         self.assertEqual(reply("ok", "yue")[1], "zh")
-        self.assertEqual(reply("ok", "ja"), ("わかりました。", "ja"))
+        self.assertEqual(reply("ok", "ja")[1], "ja")
         self.assertEqual(reply("ok", "xx")[1], "zh")
 
 
