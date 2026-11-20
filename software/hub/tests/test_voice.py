@@ -472,6 +472,24 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(act.done[-1], ("stop",))
         self.assertEqual(a.state(90_000), "idle")
 
+    def test_the_alarm_ends_when_the_concern_ends_under_a_new_track(self):
+        """11/20: the radar gave the person a new track; the concern ended under it and the alarm sounded on."""
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.care("care.alert", FLOOR, 60_000)
+        a.care("care.adopted", {"track": 2, "floor": True, "was": 1}, 70_000)
+        self.assertEqual(a.state(70_000), "alarm")
+        a.care("care.cleared", {"track": 2, "floor": True, "reason": "someone_there"}, 90_000)
+        self.assertEqual(act.done[-1], ("stop",))
+        self.assertEqual(a.state(90_000), "idle")
+
+    def test_a_concern_carried_over_is_not_ended_by_the_old_track(self):
+        a, act = self.assistant()
+        a.care("care.alert", FLOOR, 60_000)
+        a.care("care.adopted", {"track": 2, "floor": True, "was": 1}, 70_000)
+        a.care("care.cleared", FLOOR, 80_000)   # nothing of the old track is left to end
+        self.assertEqual(a.state(80_000), "alarm")
+
     def test_stop_quiets_the_alarm_but_staff_still_come(self):
         a, act = self.assistant()
         a.care("care.check", FLOOR, 0)

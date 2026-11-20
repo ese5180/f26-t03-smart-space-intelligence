@@ -91,6 +91,18 @@ class Director(unittest.TestCase):
         self.director.note("care.cleared", {"track": 4, "reason": "moving"}, self.now)
         self.assertEqual(self.sent[-1]["effect"], "spectrum")
 
+    def test_the_strip_leaves_the_alarm_when_it_ends_under_a_new_track(self):
+        self.online()
+        self.scene(effect="spectrum")
+        self.answer()
+        self.answer()
+        self.director.note("care.alert", {"track": 4, "floor": True}, self.now)
+        self.answer()
+        self.director.note("care.adopted", {"track": 6, "floor": True, "was": 4}, self.now)
+        self.assertEqual(self.director.snapshot()["showing"], "alarm")
+        self.director.note("care.cleared", {"track": 6, "reason": "someone_there"}, self.now)
+        self.assertEqual(self.sent[-1]["effect"], "spectrum")
+
     def test_one_alarm_keeps_the_strip_red_while_another_concern_ends(self):
         self.online()
         self.answer()

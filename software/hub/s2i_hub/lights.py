@@ -68,6 +68,10 @@ class LightDirector:
             self.concerns[key] = "check"
         elif kind == "care.alert":
             self.concerns[key] = "alert"
+        elif kind == "care.adopted":   # the same person under a new track: the concern goes with them
+            old = (detail.get("rule"), detail.get("was"), detail.get("zone"))
+            if old in self.concerns:
+                self.concerns[key] = self.concerns.pop(old)
         elif kind in ("care.cleared", "care.unknown"):
             self.concerns.pop(key, None)
         elif kind == "service.light":

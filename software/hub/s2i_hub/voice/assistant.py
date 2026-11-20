@@ -96,6 +96,10 @@ class Assistant:
                 self.asked_ms = None
                 self._interrupt()
                 self.act.say("told", self._lang(), then=lambda: self.alarm and self.act.sound("alarm", ALARM_REPEATS))
+        elif kind == "care.adopted":   # the same person under a new track: the concern goes with them
+            old = (detail.get("rule"), detail.get("was"), detail.get("zone"))
+            if old in self.concerns:
+                self.concerns[key] = self.concerns.pop(old)
         elif kind in ("care.cleared", "care.unknown"):
             self.concerns.pop(key, None)
             if not self.concerns:

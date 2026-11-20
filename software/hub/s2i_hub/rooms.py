@@ -21,7 +21,7 @@ TEMPLATE = [
 ITEM_TYPES = ("bed", "nightstand", "desk", "chair", "armchair", "sofa", "wardrobe", "table", "tv", "plant", "lamp", "rug",
               "bath", "shower", "toilet", "sink")
 OPENING_TYPES = ("door", "window")
-DEFAULT_RADAR = {"x": 0.0, "y": 0.0, "heading": 0.0, "range": 6.2, "fov": 140.0, "height": 1.63}   # measured 11/4
+DEFAULT_RADAR = {"x": 0.0, "y": 0.0, "heading": 0.0, "range": 6.2, "fov": 140.0, "height": 1.59}   # 62.5 in, moved 11/20 (1.63 m on 11/4)
 
 
 def in_room(outline, x, y, margin=0):

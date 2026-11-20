@@ -583,8 +583,9 @@ class CareMachine(RuleBasedStateMachine):
 
         def adopting(track, x, y):
             before = dict(self.care.watches)
-            adopt(track, x, y)
+            notes = adopt(track, x, y)
             self.renamed += [(old, track) for old in before if old not in self.care.watches]
+            return notes
         self.care._adopt = adopting
 
     def take(self, notes):
@@ -610,6 +611,8 @@ class CareMachine(RuleBasedStateMachine):
             elif kind in ("care.cleared", "care.unknown"):
                 assert track in self.stages, "ended a concern nobody was told of"
                 del self.stages[track]
+            elif kind == "care.adopted":
+                assert track in self.stages and detail["was"] not in self.stages, "a concern carried over without a note"
             else:
                 assert kind == "care.waved" and track in self.stages
                 self.told.add(track)

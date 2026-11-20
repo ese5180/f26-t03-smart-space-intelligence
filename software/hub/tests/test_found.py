@@ -119,6 +119,19 @@ class Care(unittest.TestCase):
         self.care.frame([person(track=0, x_mm=1200), person()], None, lambda track: False, NOON + 12_100)
         self.assertEqual(self.care.snapshot(NOON + 12_100)["track"], 1)
 
+    def test_a_concern_carried_to_a_new_track_is_told(self):
+        """11/20: the voice and the strip kept the concern under the old track, and stayed in the alarm once it ended."""
+        self.still(12, NOON, "floor")
+        self.blink(NOON + 12_000)
+        notes = self.care.frame([person(track=7)], None, lambda track: False, NOON + 12_100, posture=lambda track: "floor")
+        self.assertEqual([(kind, d["track"], d.get("was")) for kind, d in notes], [("care.adopted", 7, 1)])
+
+    def test_a_track_taken_over_with_no_concern_says_nothing(self):
+        self.still(1, NOON)
+        self.blink(NOON + 1000)
+        self.blink(NOON + 30_000)
+        self.assertEqual(self.care.frame([person(track=7)], None, lambda track: False, NOON + 30_100), [])
+
     def test_a_blink_after_someone_has_looked_asks_nobody(self):
         self.still(12, NOON)
         self.care.acknowledge()

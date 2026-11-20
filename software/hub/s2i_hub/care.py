@@ -212,14 +212,17 @@ class CareWatch:
                    for target in targets)
 
     def _adopt(self, track, x, y):
-        """A track appearing where one vanished is the same person, with the same concern."""
+        """A track appearing where one vanished is the same person, with the same concern. A concern carried over is
+        told in a note, for what keeps concerns by their track (the voice and the strip): on 11/20 they were not told,
+        the concern ended under the new track, and the speaker stayed in its alarm and the strip flashed red after."""
         for old, watch in self.watches.items():
             if watch.lost and math.hypot(x - watch.x, y - watch.y) <= SAME_PLACE_M:
                 del self.watches[old]
                 watch.lost = False
                 watch.adopted = True
                 self.watches[track] = watch
-                return
+                return [("care.adopted", {**self._detail(track, watch), "was": old})] if watch.stage != OK else []
+        return []
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
               dropped=lambda track: False, heard=lambda track: True):
@@ -238,7 +241,7 @@ class CareWatch:
                 since, peak = self.recent.get(track, (0, 0))
                 self.recent[track] = (t_ms, max(speed, peak if t_ms - since <= HARD_STOP_MS else 0))
             if track not in self.watches:
-                self._adopt(track, x, y)
+                notes += self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
             watch.seen_ms = t_ms
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
