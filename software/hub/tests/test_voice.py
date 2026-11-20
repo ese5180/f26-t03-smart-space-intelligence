@@ -490,6 +490,36 @@ class AssistantTests(unittest.TestCase):
         a.care("care.cleared", FLOOR, 80_000)   # nothing of the old track is left to end
         self.assertEqual(a.state(80_000), "alarm")
 
+    def test_sent_away_it_says_so_and_stops_listening(self):
+        """11/20: "让他退下，或者退出，他就要自己退出"."""
+        for words in ("退下", "你退下吧", "退出", "好的，你可以走了", "没别的事了，谢谢", "That's all, thanks", "Goodbye"):
+            a, act = self.assistant()
+            a.wake(0)
+            hear(a, words, 1000)
+            self.assertEqual(act.done[-1][:2], ("say", "bye"), words)
+            self.assertEqual(a.state(1500), "idle", words)
+            self.assertIsNone(a.awake_until, words)
+
+    def test_sent_away_it_does_not_take_what_is_said_next(self):
+        a, act = self.assistant()
+        a.wake(0)
+        hear(a, "退下吧", 1000)
+        said = len(act.done)
+        hear(a, "把灯调成蓝色", 3000)
+        self.assertEqual(len([d for d in act.done[said:] if d[0] == "lights"]), 0)
+
+    def test_going_away_is_never_an_answer_to_whether_they_are_alright(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        hear(a, "退下", 20_000)
+        self.assertNotIn("care.said_fine", [k for d in act.done if d[0] == "spoken" for k in [d[1]]])
+        self.assertNotEqual(U.by_rules("退下", asking=True).kind, U.FINE)
+        self.assertNotEqual(U.by_rules("退下", asking=True).kind, U.DISMISS)
+
+    def test_a_request_with_a_goodbye_word_in_it_is_still_the_request(self):
+        for words in ("退出勿扰模式", "把灯关了再走", "别走开", "我要去休息了，把灯关了"):
+            self.assertNotEqual(U.by_rules(words).kind, U.DISMISS, words)
+
     def test_stop_quiets_the_alarm_but_staff_still_come(self):
         a, act = self.assistant()
         a.care("care.check", FLOOR, 0)

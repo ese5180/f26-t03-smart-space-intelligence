@@ -12,6 +12,7 @@ import re
 
 FINE, HELP, LIGHT, STOP, YES, NO, UNCLEAR, NONE = "fine", "help", "light", "stop", "yes", "no", "unclear", "none"
 ABILITIES, TIME, DATE, VOLUME = "abilities", "time", "date", "volume"
+DISMISS = "dismiss"   # the conversation is over: it stops listening until its name is said again
 # A cough, "嗯", "啊": nothing anyone asked for (a cough was taken for a call for help, 11/19)
 FILLERS = re.compile(r"(嗯|啊|呃|哦|噢|喔|咳|哈|嘿|哎|唉|诶|欸|喂|呀|uh|um|umm|hmm|mm|oh|ah|eh|huh|ha|hey)+", re.I)
 # Its own voice louder or quieter. The model missed "我听不清你说话" now and then (11/20), and these are common; anything
@@ -27,6 +28,14 @@ SOMEONE_ELSES = re.compile(r"电视|音乐|歌|广播|tv|television|music|radio|
 TIME_WORDS = re.compile(r"几点|什么时间|现在时间|what time|time is it|何時|몇 시|qué hora|quelle heure|wie spät", re.I)
 DATE_WORDS = re.compile(r"几号|几月几|什么日子|今天日期|星期几|礼拜几|周几|what('?s| is) the date|what day|today'?s date|"
                         r"何日|何曜日|며칠|무슨 요일|qué día|quel jour|welcher tag|welches datum", re.I)
+# Telling it to go, the whole sentence, with a word of politeness either side (11/20: "退下", "退出"). Never while the
+# Hub is asking after someone: "退下" is not "I'm fine".
+DISMISS_WORDS = re.compile(
+    r"(好|好的|行|ok|okay|嗯|那)?\s*(你\s*)?(可以\s*)?(先\s*)?"
+    r"(退下|退出|退出对话|下去|走|走开|回去|休息|去休息|睡吧|去睡|再见|拜拜|没(有)?(别的|其他|什么)(事|事情)?了|(就|先)这样|不用了|"
+    r"bye|bye bye|goodbye|good bye|that'?s all|that'?ll be all|never ?mind|dismissed|go away|go to sleep|you can go|see you|"
+    r"that'?s it|さようなら|もういいよ|下がって|잘 가|됐어|그만 가|adiós|eso es todo|au revoir|c'?est tout|tschüss|das wär'?s)"
+    r"\s*(吧|了|啦|呀|吧你|一下|了吧|一下吧)?\s*(谢谢|谢谢你|thanks|thank you)?$", re.I)
 SENTENCE_END = re.compile(r"[。？！?!；;\n]+")
 # "What can you do?" is a question about the assistant, never a call: the model read "What can you do for me?" as one
 ABILITY_WORDS = re.compile(r"你(都)?(能|会|可以)(帮我)?(做|干)(些)?(什么|啥)|你有(什么|哪些)(功能|本事)|你能帮(我|上)(什么|啥)|"
@@ -176,6 +185,8 @@ def by_rules(text, asking=False):
     fine = negated or FINE_WORDS.search(said)
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)
+    if not asking and DISMISS_WORDS.fullmatch(said):
+        return Meaning(DISMISS)
     if fine:
         return Meaning(FINE)
     if STOP_WORDS.match(said):

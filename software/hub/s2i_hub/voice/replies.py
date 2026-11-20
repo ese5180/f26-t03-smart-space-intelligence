@@ -18,6 +18,7 @@ REPLIES = {
         "lights_away": "灯带现在好像没连上，暂时调不了。",
         "not_understood": "不好意思，我没听明白，你能再说一遍吗？",
         "thinking": "嗯，我想一下。",
+        "bye": "好的，有需要再叫我。",
         "test": "你好呀，我是小i。",
     },
     "en": {
@@ -35,6 +36,7 @@ REPLIES = {
         "lights_away": "Looks like the light strip isn't connected right now.",
         "not_understood": "Sorry, I didn't quite get that. Could you say it again?",
         "thinking": "Hmm, let me think.",
+        "bye": "Okay, just call me if you need me.",
         "test": "Hi there, I'm S2I.",
     },
     "ja": {
@@ -52,6 +54,7 @@ REPLIES = {
         "lights_away": "今、ライトがつながっていません。",
         "not_understood": "すみません、もう一度言ってください。",
         "thinking": "ええと、ちょっと考えますね。",
+        "bye": "わかりました。また呼んでくださいね。",
         "test": "こんにちは、S2Iです。",
     },
     "ko": {
@@ -69,6 +72,7 @@ REPLIES = {
         "lights_away": "지금 조명이 연결되어 있지 않아요.",
         "not_understood": "죄송해요, 다시 말씀해 주시겠어요?",
         "thinking": "음, 잠깐 생각해 볼게요.",
+        "bye": "네, 필요하면 또 불러 주세요.",
         "test": "안녕하세요, S2I입니다.",
     },
     "es": {
@@ -86,6 +90,7 @@ REPLIES = {
         "lights_away": "La tira de luz no está conectada ahora.",
         "not_understood": "Perdone, no le he entendido. ¿Puede repetirlo?",
         "thinking": "Mmm, déjeme pensar.",
+        "bye": "De acuerdo, llámeme si me necesita.",
         "test": "Hola, soy S2I.",
     },
     "fr": {
@@ -103,6 +108,7 @@ REPLIES = {
         "lights_away": "Le ruban lumineux n'est pas connecté pour le moment.",
         "not_understood": "Pardon, je n'ai pas compris. Pouvez-vous répéter ?",
         "thinking": "Hmm, laissez-moi réfléchir.",
+        "bye": "D'accord, appelez-moi si vous avez besoin.",
         "test": "Bonjour, je suis S2I.",
     },
     "de": {
@@ -120,6 +126,7 @@ REPLIES = {
         "lights_away": "Der Lichtstreifen ist gerade nicht verbunden.",
         "not_understood": "Entschuldigung, das habe ich nicht verstanden. Können Sie es wiederholen?",
         "thinking": "Hm, einen Moment, ich überlege.",
+        "bye": "Gut, rufen Sie mich, wenn Sie mich brauchen.",
         "test": "Hallo, ich bin S2I.",
     },
 }

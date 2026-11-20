@@ -207,7 +207,7 @@ class Assistant:
         epoch = self.interrupts
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
         self.confirming_ms = None
-        pieces, first = [], None
+        pieces, first, dismissed = [], None, False
         for n, clause in enumerate(U.clauses(said)):
             if confirming and n == 0:
                 # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
@@ -223,6 +223,7 @@ class Assistant:
                     continue
             meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch)
             first = first or meaning
+            dismissed = meaning.kind == U.DISMISS
             if piece:
                 pieces.append(piece)
             if last:
@@ -234,7 +235,9 @@ class Assistant:
         await self._after_thinking()
         if self.interrupts != epoch:
             return first
-        self._say_pieces(pieces, reply_lang)
+        if dismissed:
+            self.awake_until = None   # sent away: from now on only its name starts a conversation
+        self._say_pieces(pieces, reply_lang, listen=not dismissed)
         return first
 
     async def _care_answer(self, said, text, lang, reply_lang, woke, now):
@@ -292,6 +295,9 @@ class Assistant:
         elif meaning.kind == U.STOP:
             self.act.stop()
             piece = None
+        elif meaning.kind == U.DISMISS:
+            self.act.stop()
+            return meaning, ("bye", None), True
         elif meaning.kind == U.ABILITIES:
             piece = ("abilities", None)
         elif meaning.kind in (U.TIME, U.DATE):
@@ -313,20 +319,24 @@ class Assistant:
             except asyncio.TimeoutError:
                 pass
 
-    def _say_pieces(self, pieces, lang):
-        """One reply for everything asked: a single fixed reply as it is, several as one sentence after another."""
+    def _say_pieces(self, pieces, lang, listen=True):
+        """One reply for everything asked: a single fixed reply as it is, several as one sentence after another.
+        listen: it goes on listening once it has said it (not once sent away)."""
         if not pieces:
             return
         if len(pieces) == 1:
             key, own = pieces[0]
-            self._reply(key, lang, own)
+            if listen:
+                self._reply(key, lang, own)
+            else:
+                self.act.say(key, lang, text=own)
             return
         words = []
         for key, own in pieces:
             said = own or replies.reply(key, lang)[0]
             if not words or words[-1] != said:
                 words.append(said)
-        self.act.say("custom", lang, text=" ".join(words), then=self._listen_again, parts=pieces)
+        self.act.say("custom", lang, text=" ".join(words), then=self._listen_again if listen else None, parts=pieces)
 
     def barge(self, now):
         """The wake word, heard while it was talking: it stops at once and listens."""
