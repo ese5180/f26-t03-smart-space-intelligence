@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import shutil
+import sys
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol, strips
@@ -424,9 +425,15 @@ class Hub:
         restart = any(was[key] != now[key] for key in ("enabled", "port", "gpu", "tts", "style"))
         if restart:
             async def again():
-                await self._stop_voice()
+                try:
+                    await asyncio.wait_for(self._stop_voice(), 20)
+                except Exception as exc:   # whatever happened to the old one, the new one starts
+                    print(f"voice: stopping the assistant failed: {exc!r}", file=sys.stderr, flush=True)
                 if now["enabled"]:
-                    await self._start_voice()
+                    try:
+                        await self._start_voice()
+                    except Exception as exc:
+                        print(f"voice: starting the assistant failed: {exc!r}", file=sys.stderr, flush=True)
             self.tasks.append(asyncio.create_task(again()))
         elif self.voice and self.voice.link and was["volume"] != now["volume"]:
             self.voice.link.volume(now["volume"])

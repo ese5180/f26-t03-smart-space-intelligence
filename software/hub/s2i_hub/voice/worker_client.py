@@ -10,6 +10,28 @@ import time
 
 WORKER = Path(__file__).with_name("worker.py")
 RESTART_S = 5
+ACCEPT_S = 120   # the worker connects before it loads its models; a worker that never does is ended
+LOG = Path.home() / ".s2i" / "hub" / "voice-worker.log"
+
+
+def end_tree(proc):
+    """Ends the worker and what it started. On Windows a venv's python.exe is a launcher with the real interpreter as
+    its child, and killing the launcher alone left the worker running, holding the GPU and the speaker (11/19)."""
+    if proc is None or proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        proc.kill()
+
+
+def last_line(path):
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").strip().splitlines()
+    except OSError:
+        return ""
+    return lines[-1][:300] if lines else ""
 
 
 def missing(python, models):
@@ -56,7 +78,13 @@ class WorkerClient:
             try:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
+                end_tree(self.proc)
+        with self.lock:
+            if self.conn is not None:
+                try:
+                    self.conn.close()
+                except OSError:
+                    pass
         if self.thread:
             self.thread.join(3)
 
@@ -77,14 +105,19 @@ class WorkerClient:
             env = {**os.environ, "S2I_VOICE_KEY": key.hex(), "PYTHONIOENCODING": "utf-8", "HF_HUB_DISABLE_TELEMETRY": "1"}
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
-                self.proc = self.popen([self.python, "-X", "utf8", str(WORKER), "--port", str(listener.address[1]),
-                                        "--models", self.models, "--mode", self.mode, "--tts", self.tts,
-                                        "--style", self.style], env=env, creationflags=flags,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                LOG.parent.mkdir(parents=True, exist_ok=True)
+                # Its messages go to a file: a pipe nobody reads fills up and stops the worker
+                with open(LOG, "ab") as log:
+                    self.proc = self.popen([self.python, "-X", "utf8", str(WORKER), "--port", str(listener.address[1]),
+                                            "--models", self.models, "--mode", self.mode, "--tts", self.tts,
+                                            "--style", self.style], env=env, creationflags=flags,
+                                           stdout=log, stderr=log)
                 self.starts += 1
+                listener._listener._socket.settimeout(ACCEPT_S)
                 conn = listener.accept()
             except Exception as exc:
-                self.error = f"The voice worker did not start: {exc}"
+                self.error = f"The voice worker did not start: {last_line(LOG) or exc}"
+                end_tree(self.proc)
                 listener.close()
                 time.sleep(RESTART_S)
                 continue
@@ -104,16 +137,9 @@ class WorkerClient:
             with self.lock:
                 self.conn = None
             self.info = None
-            if self.proc and self.proc.poll() is None:
-                self.proc.kill()
+            end_tree(self.proc)
             if self.running:
-                tail = b""
-                try:
-                    tail = self.proc.stderr.read()[-600:] if self.proc and self.proc.stderr else b""
-                except Exception:
-                    pass
-                last = tail.decode("utf-8", "replace").strip().splitlines()[-1:] or ["it stopped"]
-                self.error = self.error or f"The voice worker stopped: {last[0][:300]}"
+                self.error = self.error or f"The voice worker stopped: {last_line(LOG) or 'it stopped'}"
                 time.sleep(RESTART_S)
 
     def snapshot(self):
