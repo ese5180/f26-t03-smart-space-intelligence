@@ -10,7 +10,7 @@ const STATES = {
   problem: ['Not running', ''],
   loading: ['Starting', 'Loading the speech models, about ten seconds.'],
   idle: ['Listening for its name', 'Say "hi S2I" or "你好小i", or press Wake it. While it talks, its name or "别说了" stops it.'],
-  awake: ['Awake', 'Say what you want.'],
+  awake: ['Awake', 'Say what you want. "退下" or "that’s all" sends it away.'],
   asking: ['Asking if they are all right', 'Whatever they answer goes to the Hub. No name needed.'],
   alarm: ['Staff have been told', 'The alarm sounds on the speaker until someone looks or they get up.'],
 };
@@ -245,6 +245,7 @@ export class VoicePage {
     $('voice-engines').textContent = !s.running ? '-' : info
       ? `${info.asr}; understanding by ${llm}; ${info.echo_cancel ? 'echo cancelling on' : 'no echo cancelling'}`
         + (s.echo ? `, ${s.echo.reduced_db} dB of its own voice taken out last time` : '')
+        + (info.speaker ? '; tells voices apart' : '; cannot tell voices apart (no speaker model)')
       : s.mode === 'light' ? 'Starting, without the graphics card' : 'Starting';
     // How fast the graphics card made its voice last time: under 1x it is slower than speaking (a power limit)
     const made = s.speech_made;

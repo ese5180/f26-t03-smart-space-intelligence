@@ -1,5 +1,5 @@
 import {Activity} from './activity.js';
-import {DeviceString, icon} from './devices.js';
+import {BRANCH, DeviceString, icon} from './devices.js';
 import {LightsPage} from './lights-page.js';
 import {VoicePage, wakeButton} from './voice-page.js';
 import {radarView} from './geometry.js';
@@ -185,6 +185,7 @@ const eventGroup = (kind) => {
 const stage = new RoomStage($('stage'), $('zone-overlay'));
 const editor = new ZoneEditor(stage, $('zone-overlay'), renderZoneForm);
 const beads = new DeviceString($('beads'), selectDevice);
+const branch = new DeviceString($('beads-branch'), selectDevice, BRANCH);
 const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? [], () => startDrill('strip'));
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
@@ -315,17 +316,20 @@ async function play(recording) {
 
 function renderSources() {
   const tabs = [];
+  // Two gateways were both called "Gateway", one of them never found (11/20): numbered, and the missing one greyed
+  const gateways = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway');
   for (const g of hub?.gateways ?? []) {
-    if (g.kind === 'gateway') tabs.push([g.id, 'Gateway']);
-    if (g.kind === 'simulator') tabs.push([g.id, 'Practice']);
+    if (g.kind === 'gateway') tabs.push([g.id, `Gateway${gateways.length > 1 ? ` ${gateways.indexOf(g) + 1}` : ''}`, !g.connected]);
+    if (g.kind === 'simulator') tabs.push([g.id, 'Practice', false]);
   }
   const nav = $('sources');
   nav.hidden = tabs.length < 2;
   const signature = tabs.map((t) => t.join('=')).join('|');
   if (nav.dataset.tabs !== signature) {
     nav.dataset.tabs = signature;
-    nav.replaceChildren(...tabs.map(([id, label]) => {
+    nav.replaceChildren(...tabs.map(([id, label, away]) => {
       const button = Object.assign(document.createElement('button'), {type: 'button', textContent: label});
+      if (away) Object.assign(button, {title: `${label} is not connected`}).dataset.away = 'true';
       button.dataset.id = id;
       button.addEventListener('click', () => selectSource(id));
       return button;
@@ -1056,6 +1060,25 @@ function deviceDetail(g) {
       ['Bluetooth MTU', radar?.diag?.mtu || 'Not sure'], ['Sequence gaps', known(radar?.diag?.node_seq_gaps)], ['Parse errors', known(radar?.status?.parse_errors)], ['Serial errors', known(radar?.status?.uart_errors)]]};
     case 'gateway': return {title: 'Gateway', kind: 'nRF7002 DK', note: 'Collects everything over Bluetooth and sends it here over Wi-Fi. From 0.3.0 it sends a health report to Memfault every hour, and whenever one is started by hand.', rows: [['Software', gw?.version ?? (gw?.version_state === 'waiting' ? 'Asking' : 'Not reported')],
       ['Software state', gw?.confirmed === null || !gw ? 'Not reported' : gw.confirmed ? 'Permanent' : 'On trial'], ['Running for', gw?.boot_id == null ? 'Not sure' : uptime(gw.uptime_ms)], ['Restarts seen', gw?.restarts ?? 'Not sure'], ['Address', g?.address || 'Searching'], ['Build', gw?.build_id ?? 'Not reported']]};
+    case 'light': {
+      const light = g?.light;
+      const lights = g?.lights;
+      const ack = light?.last_ack;
+      const showing = {off: 'Off', scene: 'A scene from the Lights page', path: 'Lighting the way', asking: 'Breathing amber: asking', alarm: 'Blinking red: calling for help'};
+      return {title: 'Light node', kind: 'Seeed XIAO nRF52840 with a WS2812B strip', note: 'Drives the light strip. It takes each command from the gateway over Bluetooth and answers that it was shown.',
+        rows: [['Status', lights?.online ? 'Connected' : light?.state === 'online' ? 'Connected, not answering yet' : 'Not connected'],
+          ['Showing', showing[lights?.showing] ?? 'Not sure'], ['Last command', ack ? `${ack.result === 0 ? 'Shown' : `Refused (${ack.result})`}, ${moment(ack.t_ms)}` : 'None yet'],
+          ['Bluetooth MTU', light?.diag?.mtu || 'Not sure'], ['Messages from it', known(light?.diag?.packets_rx)], ['Times connected', known(light?.diag?.link_epoch)]]};
+    }
+    case 'speaker': {
+      const voice = hub?.voice;
+      const node = voice?.node;
+      return {title: 'Speaker', kind: 'Seeed XIAO nRF52840 Sense with a speaker', note: 'The voice assistant\'s speaker and microphone, plugged into this computer by USB. More on the Voice page.',
+        rows: [['Status', !voice?.enabled ? 'Voice assistant off' : node?.connected ? 'Connected' : node?.error ? `Not connected: ${node.error}` : 'Not found'],
+          ['Port', node?.port ?? 'Not sure'], ['Speaker', node?.speaker_ok == null ? 'Not sure' : node.speaker_ok ? 'Ready' : 'Not working'],
+          ['Microphone', node?.mic_ok == null ? 'Not sure' : node.mic_ok ? 'On' : 'Not working'], ['Volume', node?.volume == null ? 'Not sure' : `${node.volume}%`],
+          ['Sound gaps', known(node?.underruns)]]};
+    }
     default: return {title: 'This computer', kind: 'S²I Hub', note: 'Records everything and works out the areas. Room positions stay on this computer.', rows: [['Messages', gw?.packets ?? 'Not sure'], ['Gaps', gw?.gaps ?? 'Not sure'],
       ['Repeats', gw?.duplicates ?? 'Not sure'], ['Rejected', gw?.invalid ?? 'Not sure'], ['Queue drops', known(health.queue_drops)], ['Wi-Fi errors', known(health.wifi_errors)]]};
   }
@@ -1086,8 +1109,15 @@ function renderDevices(g) {
   const states = {radar, radio: radar, gateway: g?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not reachable'},
     hub: hubLostMs === null ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not responding'}};
   beads.update(states, device);
+  const voice = hub?.voice;
+  const more = {
+    light: g?.lights?.online ? {tone: 'good', word: 'Working'} : g?.connected ? {tone: 'down', word: 'Not connected'} : {tone: 'down', word: 'Not sure'},
+    speaker: !voice?.enabled ? {tone: 'warn', word: 'Off'} : voice?.node?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not found'},
+  };
+  branch.update(more, device);
   const sum = $('devices-sum');
-  const issues = [radar, states.gateway].filter((s) => s.tone !== 'good').length;
+  const issues = [radar, states.gateway, ...(g?.kind === 'gateway' ? [more.light] : []), ...(voice?.enabled ? [more.speaker] : [])]
+    .filter((s) => s.tone !== 'good').length;
   sum.dataset.tone = issues ? 'warn' : 'good';
   sum.textContent = g?.kind === 'replay' ? 'Showing a recording' : issues ? 'Something needs a look' : 'Everything is connected';
   renderDetail(g);
@@ -1148,7 +1178,7 @@ function renderLater() {
     item.append(token, Object.assign(document.createElement('span'), {textContent: name}));
     return item;
   };
-  $('later').replaceChildren(row('light', 'Light strip'), row('curtain', 'Curtains'), row('bed', 'Bed sensor'), row('bathroom', 'Bathroom sensor'), row('door', 'Door sensor'));
+  $('later').replaceChildren(row('curtain', 'Curtains'), row('bed', 'Bed sensor'), row('bathroom', 'Bathroom sensor'), row('door', 'Door sensor'));
 }
 
 function render() {

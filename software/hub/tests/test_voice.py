@@ -660,6 +660,17 @@ class ServiceTests(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
+    def test_every_page_hears_whether_the_speaker_is_there(self):
+        """The Devices page shows the speaker beside the light node (11/20)."""
+        self.service.link.snapshot.return_value = {"port": "COM26", "connected": True, "error": None,
+                                                   "status": {"speaker_ok": True, "mic_ok": True, "volume": 90, "underruns": 0}}
+        node = self.service.brief()["node"]
+        self.assertEqual((node["connected"], node["port"], node["volume"]), (True, "COM26", 90))
+        self.service.link.snapshot.return_value = {"port": "auto", "connected": False, "error": "no node", "status": None}
+        self.assertEqual(self.service.brief()["node"]["speaker_ok"], None)
+        self.service.link = None
+        self.assertIsNone(self.service.brief()["node"])
+
     def test_what_the_node_hears_itself_say_is_not_sent_and_listening_starts_again_after(self):
         self.service._mic(1, L.MIC_PLAYING, b"\x00\x00")
         self.service._mic(2, L.MIC_PLAYING, b"\x00\x00")

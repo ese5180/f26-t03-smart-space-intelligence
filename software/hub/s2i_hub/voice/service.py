@@ -420,8 +420,13 @@ class VoiceService:
         """For the microphone on every page."""
         now = wall_ms()
         left = None if self.assistant.awake_until is None else max(0, round((self.assistant.awake_until - now) / 1000))
+        node = self.link.snapshot() if self.link else None
+        status = (node or {}).get("status") or {}
         return {"running": self.problem is None and bool(self.worker and self.worker.ready),
-                "state": self.assistant.state(now), "awake_s": left}
+                "state": self.assistant.state(now), "awake_s": left, "enabled": self.settings["enabled"],
+                "node": node and {"connected": node["connected"], "port": node["port"], "error": node.get("error"),
+                                  "speaker_ok": status.get("speaker_ok"), "mic_ok": status.get("mic_ok"),
+                                  "volume": status.get("volume"), "underruns": status.get("underruns")}}
 
     def snapshot(self):
         now = wall_ms()

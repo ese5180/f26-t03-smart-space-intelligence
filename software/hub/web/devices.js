@@ -1,5 +1,8 @@
 // The system as wooden beads on a string, from the radar to this computer. A small bead runs along it as updates arrive.
 const BEADS = [['radar', 'Radar', 'radar'], ['radio', 'Radio board', 'radio'], ['gateway', 'Gateway', 'gateway'], ['hub', 'This computer', 'computer']];
+// What hangs off the string: the light node from the gateway (Bluetooth), the speaker from this computer (USB).
+// The fourth item is the column it sits under.
+export const BRANCH = [['light', 'Light node', 'light', 3], ['speaker', 'Speaker', 'voice', 4]];
 const RUN_MS = 1500;
 const RUN_LIMIT = 8;
 
@@ -14,15 +17,16 @@ export function icon(name) {
 }
 
 export class DeviceString {
-  constructor(host, onSelect) {
+  constructor(host, onSelect, beads = BEADS) {
     this.host = host;
     this.items = new Map();
     this.runs = document.createElement('li');
     this.runs.className = 'runs';
     this.runs.setAttribute('aria-hidden', 'true');
     host.append(this.runs);
-    for (const [id, name, glyph] of BEADS) {
+    for (const [id, name, glyph, column] of beads) {
       const item = document.createElement('li');
+      if (column) item.dataset.col = column;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'bead';
@@ -47,7 +51,7 @@ export class DeviceString {
 
   update(states, selected) {
     for (const [id, {button, word}] of this.items) {
-      const state = states[id];
+      const state = states[id] ?? {tone: 'down', word: 'Not sure'};
       button.dataset.state = state.tone;
       button.setAttribute('aria-pressed', String(id === selected));
       word.textContent = state.word;
