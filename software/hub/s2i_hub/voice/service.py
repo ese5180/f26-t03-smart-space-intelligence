@@ -28,6 +28,9 @@ from .worker_client import WorkerClient, missing
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
 PIECE_WAIT_S = 10            # and then each piece of streamed speech for no longer than this
+HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
+LANGUAGE_NAMES = {"zh": "simplified Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish",
+                  "fr": "French", "de": "German"}
 RECENT = 20                  # the conversation shown on the Voice page, kept in memory only
 DEFAULT_PYTHON = Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe"
 
@@ -311,9 +314,20 @@ class VoiceService:
             return None
         now = wall_ms()
         facts = room_facts.describe(self.hub, self.gateway(), self.assistant.state(now), now)
+        # The language to answer in, said outright: left to itself the model answered English and Spanish in Chinese
         language = self.settings["language"]
-        prompt_text = text if language == "auto" else f"{text}\n(Answer in {replies.LANGUAGES.get(language, language)}.)"
-        return await brain.think(prompt_text, self.settings["llm_url"], self.settings["llm_model"], facts)
+        answer_in = replies.HEARD.get(lang) if language == "auto" else language
+        prompt_text = f"{text}\n(Answer in {LANGUAGE_NAMES[answer_in]}.)" if answer_in in LANGUAGE_NAMES else text
+        return await brain.think(prompt_text, self.settings["llm_url"], self.settings["llm_model"], facts,
+                                 history=self.conversation())
+
+    def conversation(self):
+        """The last two exchanges, if they were in the last two minutes: what was said, what it meant, what was said
+        back (the sentence being answered now is noted only once it has been understood, so it is not among them)."""
+        cutoff = time.time() - HISTORY_S
+        turns = [r for r in self.recent
+                 if r["t"] >= cutoff and r.get("reply") and r.get("meaning") not in ("wake", "none", None)]
+        return [(r["text"], r.get("meaning") or "chat", r["reply"]) for r in turns[-2:]]
 
     def facts(self):
         now = wall_ms()

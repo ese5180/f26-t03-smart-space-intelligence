@@ -10,6 +10,16 @@ WALKING_M_S = .3
 EVENT_KINDS = ("posture.changed", "care.check", "care.alert", "care.cleared", "gesture.wave", "zone.entered", "zone.left")
 
 
+def colour_name(rgb):
+    """The nearest of the brain's colour names: with numbers the model told an orange strip it was blue (11/20)."""
+    from .brain import COLOURS
+    try:
+        r, g, b = (int(v) for v in rgb)
+    except (TypeError, ValueError):
+        return "unknown"
+    return min(COLOURS, key=lambda name: sum((x - y) ** 2 for x, y in zip(COLOURS[name], (r, g, b))))
+
+
 def ago(ms):
     s = max(0, round(ms / 1000))
     if s < 90:
@@ -100,7 +110,8 @@ def describe(hub, gateway, voice_state, now_ms):
     scene = hub.settings["lights"]["scene"]
     director = hub.directors.get(gateway)
     online = bool(director and director.online)
-    light = "off" if not scene["on"] else f"on, {scene['effect']}, colour {scene['color']}, brightness {scene['brightness']}%"
+    light = "off" if not scene["on"] else (f"on, {scene['effect']}, colour {colour_name(scene['color'])}, "
+                                            f"brightness {scene['brightness']}%")
     lines.append(f"Light strip: {light}{'' if online else ' (the strip itself is not connected right now)'}")
     guest = hub.settings["guest"]
     lines.append(f"Do not disturb: {'on' if guest['do_not_disturb'] else 'off'}; housekeeping asked for: "

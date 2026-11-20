@@ -497,6 +497,31 @@ class ServiceTests(unittest.TestCase):
         self.service._handle(("wake", {"by": "keyword", "word": "xiao_i", "barge": True, "stop": False}))
         self.assertEqual(self.service.assistant.barge.call_count, 2)
 
+    def test_the_brain_is_told_the_language_and_the_last_exchanges(self):
+        """11/20: asked in English or Spanish it answered in Chinese; "turn it off again" needs what came before."""
+        import time as _time
+        s = self.service
+        s.settings["gpu"] = True
+        s.settings["understand_with_llm"] = True
+        now = _time.time()
+        s.recent.extend([
+            {"t": now - 500, "text": "太久以前", "meaning": "chat", "reply": "x"},
+            {"t": now - 30, "text": "你好小i", "meaning": "wake", "reply": "我在。"},
+            {"t": now - 20, "text": "Turn on do not disturb.", "meaning": "room", "reply": "Do not disturb is on."}])
+        with mock.patch("s2i_hub.voice.service.brain.think", new=mock.AsyncMock(return_value=None)) as think:
+            asyncio.run(s.think("Actually, turn it off again.", "en"))
+        text, history = think.call_args.args[0], think.call_args.kwargs["history"]
+        self.assertTrue(text.endswith("(Answer in English.)"), text)
+        self.assertEqual(history, [("Turn on do not disturb.", "room", "Do not disturb is on.")])
+
+    def test_cantonese_is_answered_in_mandarin_writing(self):
+        s = self.service
+        s.settings["gpu"] = True
+        s.settings["understand_with_llm"] = True
+        with mock.patch("s2i_hub.voice.service.brain.think", new=mock.AsyncMock(return_value=None)) as think:
+            asyncio.run(s.think("今日天氣點呀？", "yue"))
+        self.assertTrue(think.call_args.args[0].endswith("(Answer in simplified Chinese.)"))
+
     def test_the_speaking_speed_goes_to_the_worker_and_speech_kept_at_the_old_speed_goes(self):
         self.service.cache[("好", "zh")] = b"\x01\x00"
         self.service.speed(1.3)
@@ -751,6 +776,14 @@ class BrainTests(unittest.TestCase):
 
 
 class RoomFactsTests(unittest.TestCase):
+    def test_the_light_colour_is_given_by_name(self):
+        """With the numbers the model told an orange strip it was blue (11/20)."""
+        from s2i_hub.voice.room_facts import colour_name
+        self.assertEqual(colour_name([255, 110, 25]), "candle")
+        self.assertEqual(colour_name([0, 60, 255]), "blue")
+        self.assertEqual(colour_name([250, 5, 5]), "red")
+        self.assertEqual(colour_name(None), "unknown")
+
     """What the language model is told about the people in the room."""
 
     @staticmethod

@@ -64,8 +64,13 @@ What you can do:
 "say" is what you say back, out loud: talk like a kind carer who knows them well, in warm everyday spoken words, not
 written ones (in Chinese, 呢, 呀, 啦, 哦 where they come naturally), one or two short sentences, no lists, no emoji. Say it in the language
 they used; write Chinese in simplified characters, Cantonese included; for a language other than Chinese, English, Japanese, Korean,
-Spanish, French or German, use English. For light and room, confirm what you did in a few words, and only what you
-filled in.
+Spanish, French or German, use English. Dates and times the way people say them in that language (2026年11月20日,
+星期五, 晚上八点半).
+
+What you say and what you do must match: say you changed something only if this same answer changes it, and only
+what you filled in. With "chat", "unclear", "help" or "stop", every light, room and volume field is null. When they hint
+at something you can do (sleepy, cold, the room too bright), just do the sensible thing and say so; do not ask them a
+question back. A question about how the room is ("is the light on?") changes nothing: answer it from the facts.
 
 Facts about the room right now, from the Hub:
 {facts}"""
@@ -84,16 +89,27 @@ EXAMPLES = [
     ("帮我叫一下护士", _example("help", "好的。")),
     ("Could you help me with the lights? Make them blue", _example("light", "Done, the lights are blue now.", light_on=True,
                                                                    color="blue")),
+    ("呃，我好困啊", _example("light", "那我把灯调暗成暖光啦，早点休息吧。", light_on=True, color="candle", brightness=10)),
+    ("我有点冷", _example("light", "我把灯换成暖暖的颜色啦。房间温度我调不了，记得加件衣服哦。", light_on=True,
+                      color="warm white")),
+    ("勿扰先关掉吧", _example("room", "好，勿扰已经关掉啦。", do_not_disturb=False)),
     ("我现在是坐着还是站着？", _example("chat", "雷达显示你坐着。")),
 ]
 
 
-async def think(text, url, model, room_facts, client=None):
-    """The model's answer as a dict with intent, light, room and say, or None if it could not give one."""
+async def think(text, url, model, room_facts, client=None, history=()):
+    """The model's answer as a dict with intent, light, room and say, or None if it could not give one. history is
+    the conversation just before, as (what they said, intent, what it said back), oldest first, so that "and make it
+    brighter" or "yes, do that" follow on."""
+    earlier = [m for said, intent, back in history
+               for m in ({"role": "user", "content": said},
+                         {"role": "assistant", "content": _example(intent if intent in SCHEMA["properties"]["intent"]["enum"]
+                                                                   else "chat", back)})]
     body = {"model": model, "temperature": .3, "max_tokens": 200, "reasoning_effort": "none",
             "messages": [{"role": "system", "content": PROMPT.format(facts=room_facts)},
                          *[m for said, answer in EXAMPLES for m in ({"role": "user", "content": said},
                                                                      {"role": "assistant", "content": answer})],
+                         *earlier,
                          {"role": "user", "content": text}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": SCHEMA}}}
     own = client is None
