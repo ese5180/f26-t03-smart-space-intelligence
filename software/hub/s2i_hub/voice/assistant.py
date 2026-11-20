@@ -46,6 +46,7 @@ class Assistant:
         self.answered = False        # an answer came; nothing more is asked about this concern
         self.alarm = False
         self.thinking = None   # an Event set once "let me think" has been said, while it is being said
+        self.interrupts = 0          # counts what took the speaker from a conversation (see _interrupt)
         self.lang = None             # the language the resident last spoke, for questions nobody has answered yet
         self.last = None             # what was last heard, for the page
         self._clock = 0              # the latest time given, for callbacks that come with none
@@ -93,11 +94,19 @@ class Assistant:
             if self.voice["alarm_sound"] and not self.alarm:
                 self.alarm = True
                 self.asked_ms = None
+                self._interrupt()
                 self.act.say("told", self._lang(), then=lambda: self.alarm and self.act.sound("alarm", ALARM_REPEATS))
         elif kind in ("care.cleared", "care.unknown"):
             self.concerns.pop(key, None)
             if not self.concerns:
                 self._calm()
+
+    def _interrupt(self):
+        """Something that matters more takes the speaker: the Hub asking after someone, staff being told, or its name
+        or "别说了" while it talks. A conversation still being answered (the model can take seconds) then says
+        nothing more, so its "let me think" or late answer never cuts off the question or the alarm (11/20 review)."""
+        self.interrupts += 1
+        self.thinking = None
 
     def _calm(self):
         if self.alarm or self.asked_ms is not None or self.asks:
@@ -105,6 +114,7 @@ class Assistant:
         self.alarm, self.asks, self.asked_ms, self.answered = False, 0, None, False
 
     def _ask(self, now):
+        self._interrupt()
         self.asks += 1
         self.asked_ms = None
         key = "ask" if self.asks == 1 else "ask_again"
@@ -190,6 +200,7 @@ class Assistant:
             return meaning
         # A conversation: each sentence of what was said in turn, answered together
         self.awake_until = now + self.voice["awake_s"] * 1000
+        epoch = self.interrupts
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
         self.confirming_ms = None
         pieces, first = [], None
@@ -206,7 +217,7 @@ class Assistant:
                     first = answer
                     pieces.append(("ok", None))
                     continue
-            meaning, piece, last = await self._command(clause, lang, reply_lang, now)
+            meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch)
             first = first or meaning
             if piece:
                 pieces.append(piece)
@@ -214,7 +225,11 @@ class Assistant:
                 break
         first = first or U.Meaning(U.NONE)
         self._note(first, text, lang, woke)
+        if self.interrupts != epoch:
+            return first   # the speaker was taken for something that matters more; this answer is let go
         await self._after_thinking()
+        if self.interrupts != epoch:
+            return first
         self._say_pieces(pieces, reply_lang)
         return first
 
@@ -234,7 +249,7 @@ class Assistant:
             return meaning
         return self._answer(meaning, reply_lang, now)
 
-    async def _command(self, clause, lang, reply_lang, now):
+    async def _command(self, clause, lang, reply_lang, now, epoch=None):
         """One sentence said to it while awake. Returns its meaning, what to say back as (reply key, own words), and
         whether nothing after it should be done."""
         meaning = U.by_rules(clause)
@@ -242,7 +257,8 @@ class Assistant:
         if meaning.kind in (U.UNCLEAR, U.NONE):
             job = asyncio.ensure_future(self.act.think(clause, lang))
             done, _ = await asyncio.wait({job}, timeout=THINK_FILLER_S)
-            if not done and self.thinking is None:
+            quiet = (epoch is not None and self.interrupts != epoch) or self.asking or self.alarm
+            if not done and self.thinking is None and not quiet:
                 self.thinking = said = asyncio.Event()
                 self.act.say("thinking", reply_lang, then=said.set)
             thought = await job
@@ -312,6 +328,7 @@ class Assistant:
         """The wake word, heard while it was talking: it stops at once and listens."""
         if not self.voice["enabled"]:
             return
+        self._interrupt()
         self.act.stop()
         self.keyword_ms = None
         self.awake_until = now + self.voice["awake_s"] * 1000

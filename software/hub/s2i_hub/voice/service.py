@@ -27,7 +27,7 @@ from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
-PIECE_WAIT_S = 10            # and then each piece of streamed speech for no longer than this
+PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clause can take this long
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
 LANGUAGE_NAMES = {"zh": "simplified Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish",
@@ -77,6 +77,7 @@ class VoiceService:
         self.muted = False
         self.cache = {}                 # (text, lang) -> speech made this run
         self.echo = None                # the echo canceller's last report: how much of its own voice it took out
+        self.speed_changes = 0          # speech asked for before a speed change is not kept
         self.speech_made = None         # the last streamed sentence: first sound, and how fast the voice was made
         self.pending = {}               # speech request id -> future
         self.streams = {}               # streamed speech request id -> asyncio.Queue of pieces, ended by None
@@ -222,13 +223,14 @@ class VoiceService:
         job = next(self.ids)
         future = self.loop.create_future()
         self.pending[job] = future
+        speed_changes = self.speed_changes
         self.worker.send(("speak", job, words, lang, keep))
         try:
             speech = await asyncio.wait_for(future, SPEECH_WAIT_S)
         except asyncio.TimeoutError:
             self.pending.pop(job, None)
             return None
-        if speech and keep:
+        if speech and keep and speed_changes == self.speed_changes:
             self.cache[(words, lang)] = speech
         return speech
 
@@ -363,6 +365,7 @@ class VoiceService:
         """The speaking speed setting: the worker stretches speech to it, so what was kept here at the old speed goes."""
         if self.worker:
             self.worker.send(("speed", factor))
+        self.speed_changes += 1
         self.cache.clear()
         if self.worker and self.worker.ready and self.loop:
             self.loop.create_task(self._remember_replies())

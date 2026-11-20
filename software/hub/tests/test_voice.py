@@ -113,6 +113,28 @@ class LinkTests(unittest.TestCase):
         self.assertIsNone(L.find_port("auto", ports[:2]))
 
 
+class BrainHistoryTests(unittest.TestCase):
+    def test_the_conversation_before_goes_in_as_words(self):
+        import httpx
+        from s2i_hub.voice import brain
+        seen = {}
+
+        def handler(request):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+        async def go():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                await brain.think("再亮一点", "http://llm/v1", "m", "facts", client=client,
+                                  history=[("把灯调成蓝色", "light", "好啦，灯变成蓝色啦。")])
+        asyncio.run(go())
+        last = seen["body"]["messages"][-1]
+        self.assertEqual(last["role"], "user")
+        self.assertIn("把灯调成蓝色", last["content"])
+        self.assertTrue(last["content"].endswith("再亮一点"))
+        self.assertEqual(len(seen["body"]["messages"]), 1 + 2 * len(brain.EXAMPLES) + 1, "no made-up answers added")
+
+
 class ClauseTests(unittest.TestCase):
     """With a slow GPU a reply is made clause by clause (worker.stream_speech)."""
 
@@ -132,13 +154,17 @@ class ClauseTests(unittest.TestCase):
 class VolumeRuleTests(unittest.TestCase):
     def test_its_own_voice(self):
         for text, way in (("大声一点", "up"), ("我听不清你说话", "up"), ("Speak up, please.", "up"), ("你声音大一点", "up"),
-                          ("你说话太大声了", "down"), ("小声点", "down"), ("Too loud!", "down"), ("吵死了", "down")):
+                          ("你说话太大声了", "down"), ("小声点", "down"), ("You're too loud!", "down"), ("你太吵了", "down")):
             meaning = U.by_rules(text)
             self.assertEqual((meaning.kind, meaning.volume), ("volume", way), text)
 
     def test_someone_elses_volume_is_not_its_own(self):
-        for text in ("电视声音大一点", "Turn the TV louder", "音乐太吵了"):
+        for text in ("电视声音大一点", "Turn the TV louder", "音乐太吵了", "隔壁太吵了", "It's too loud outside"):
             self.assertNotEqual(U.by_rules(text).kind, "volume", text)
+
+    def test_losing_hearing_is_not_a_volume_command(self):
+        """11/20 review: "听不见" alone may be someone unwell; the model hears that, not the volume rule."""
+        self.assertNotEqual(U.by_rules("我突然听不见了，好难受").kind, "volume")
 
     def test_a_light_command_is_still_a_light_command(self):
         self.assertEqual(U.by_rules("把灯调亮一点").kind, "light")
@@ -814,6 +840,65 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(act.done[0], ("say", "thinking", "zh"))
         self.assertEqual(act.done[-1], ("say", "custom", "zh", "为什么电脑怕水？因为它会死机呀。"))
         self.assertIsNone(a.thinking)
+
+    def slow_brain(self, act, delay=.05):
+        async def slow(text, lang):
+            act.thought_asked.append(text)
+            await asyncio.sleep(delay)
+            return act.thought
+        act.think = slow
+
+    def test_the_fall_question_is_never_cut_off_by_a_slow_answer(self):
+        """11/20 review: a chat answer coming late replaced the question (or "staff are told" and the siren)."""
+        from s2i_hub.voice import assistant as A
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})
+        self.slow_brain(act, .1)
+
+        async def go():
+            with mock.patch.object(A, "THINK_FILLER_S", .05):
+                talk = asyncio.ensure_future(a.heard("给我讲个笑话", "zh", 1000))
+                await asyncio.sleep(.02)
+                a.care("care.check", {"rule": "floor", "track": 1, "zone": None}, 1100)
+                await talk
+        asyncio.run(go())
+        said = [d for d in act.done if d[0] == "say"]
+        self.assertEqual(said[-1][:2], ("say", "ask"), said)
+        self.assertNotIn("thinking", [d[1] for d in said])
+        self.assertNotIn("custom", [d[1] for d in said])
+
+    def test_staff_told_and_the_siren_win_over_a_slow_answer(self):
+        from s2i_hub.voice import assistant as A
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "x"})
+        self.slow_brain(act, .1)
+
+        async def go():
+            with mock.patch.object(A, "THINK_FILLER_S", .02):
+                talk = asyncio.ensure_future(a.heard("给我讲个笑话", "zh", 1000))
+                await asyncio.sleep(.05)   # "let me think" has started
+                a.care("care.alert", {"rule": "floor", "track": 1, "zone": None}, 1100)
+                await talk
+        asyncio.run(go())
+        said = [d[1] for d in act.done if d[0] == "say"]
+        self.assertEqual(said[-1], "told", act.done)
+        self.assertIn(("sound", "alarm"), act.done)
+
+    def test_its_name_while_it_thinks_drops_the_answer_without_a_wait(self):
+        from s2i_hub.voice import assistant as A
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "x"})
+        self.slow_brain(act, .1)
+        act.say = lambda key, lang, chime=False, then=None, text=None, parts=None: act.done.append(("say", key))
+
+        async def go():
+            with mock.patch.object(A, "THINK_FILLER_S", .02):
+                talk = asyncio.ensure_future(a.heard("给我讲个笑话", "zh", 1000))
+                await asyncio.sleep(.05)   # "let me think" is being said, and will not finish
+                a.barge(1100)
+                started = asyncio.get_running_loop().time()
+                await talk
+                return asyncio.get_running_loop().time() - started
+        waited = asyncio.run(go())
+        self.assertEqual([d for d in act.done if d[0] == "say"], [("say", "thinking")])
+        self.assertLess(waited, 1, "no wait for a filler that was cut off")
 
     def test_a_quick_model_answers_straight_away(self):
         a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})

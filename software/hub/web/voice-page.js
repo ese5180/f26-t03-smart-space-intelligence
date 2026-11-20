@@ -246,8 +246,9 @@ export class VoicePage {
     const made = s.speech_made;
     const voice = $('voice-made');
     voice.textContent = !made ? 'Not measured yet' : made.rate >= 1
-      ? `Made ${made.rate.toFixed(1)}x faster than it is spoken; first sound after ${(made.first_ms / 1000).toFixed(1)} s`
-      : `Made at only ${made.rate.toFixed(2)}x speaking speed: the graphics card is being held back (a quiet or power-saving mode?), so replies in its own words wait ${(made.first_ms / 1000).toFixed(1)} s before they start`;
+      ? `Made ${made.rate.toFixed(1)}x faster than it is spoken` + (made.first_ms != null ? `; first sound after ${(made.first_ms / 1000).toFixed(1)} s` : '')
+      : `Made at only ${made.rate.toFixed(2)}x speaking speed: the graphics card is being held back (a quiet or power-saving mode?), so replies in its own words start late`
+        + (made.first_ms != null ? ` (${(made.first_ms / 1000).toFixed(1)} s last time)` : '');
     voice.dataset.tone = made && made.rate < 1 ? 'warn' : '';
     if (s.last && (!this.lastHeard || (s.last.t_ms ?? 0) >= (this.lastHeard.t_ms ?? 0))) this.showHeard(s.last);
     this.showRecent(s.recent ?? []);

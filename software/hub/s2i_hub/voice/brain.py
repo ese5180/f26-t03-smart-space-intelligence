@@ -101,15 +101,15 @@ async def think(text, url, model, room_facts, client=None, history=()):
     """The model's answer as a dict with intent, light, room and say, or None if it could not give one. history is
     the conversation just before, as (what they said, intent, what it said back), oldest first, so that "and make it
     brighter" or "yes, do that" follow on."""
-    earlier = [m for said, intent, back in history
-               for m in ({"role": "user", "content": said},
-                         {"role": "assistant", "content": _example(intent if intent in SCHEMA["properties"]["intent"]["enum"]
-                                                                   else "chat", back)})]
+    # As words before the request, not as earlier answers: rebuilt answers had every field null next to "the lights
+    # are blue now", the very mismatch the prompt forbids (11/20 review)
+    if history:
+        before = "\n".join(f"- They said: {said} / You answered: {back}" for said, _, back in history)
+        text = f"Just before this, in the same conversation:\n{before}\nNow they say: {text}"
     body = {"model": model, "temperature": .3, "max_tokens": 200, "reasoning_effort": "none",
             "messages": [{"role": "system", "content": PROMPT.format(facts=room_facts)},
                          *[m for said, answer in EXAMPLES for m in ({"role": "user", "content": said},
                                                                      {"role": "assistant", "content": answer})],
-                         *earlier,
                          {"role": "user", "content": text}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": SCHEMA}}}
     own = client is None

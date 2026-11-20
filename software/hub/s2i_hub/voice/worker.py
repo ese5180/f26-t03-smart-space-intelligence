@@ -648,7 +648,7 @@ class Worker:
                     if job_id in self.cancelled:
                         break
                     state.update(held=[], held_s=0.0, made=0.0, first_at=None, first_len=0.0, going=False,
-                                 expected=self.expected_s(part, lang), making=time.perf_counter())
+                                 expected=self.expected_s(part, lang) / self.speed, making=time.perf_counter())
                     self.tts_used = time.monotonic()
                     for audio, sr, _ in self.tts.generate_custom_voice_streaming(
                             text=part, speaker=self.voice(lang), language=TTS_LANGUAGES.get(lang, "Chinese"),
