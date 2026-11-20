@@ -170,11 +170,12 @@ class VoiceService:
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
                 self.assistant.barge(now)
         elif kind == "wake":
-            self.assistant.keyword(now, alone=bool(message[1].get("alone")))
+            self.assistant.keyword(now, alone=bool(message[1].get("alone")), voice=message[1].get("voice"))
         elif kind == "sentence":
             info = message[1]
             self.heard_count += 1
-            self.loop.create_task(self.assistant.heard(info["text"], info["lang"], now, keyword=info.get("keyword")))
+            self.loop.create_task(self.assistant.heard(info["text"], info["lang"], now, keyword=info.get("keyword"),
+                                                       voice=info.get("voice")))
         elif kind == "speech":
             future = self.pending.pop(message[1], None)
             if future and not future.done():

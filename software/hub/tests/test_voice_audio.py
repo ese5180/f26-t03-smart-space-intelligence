@@ -125,5 +125,24 @@ class KeepWarmTests(unittest.TestCase):
         self.assertGreater(w.warm_at, 0.0)
 
 
+@unittest.skipIf(np is None, "needs numpy (the voice environment)")
+class VoiceprintTests(unittest.TestCase):
+    def test_no_speaker_model_no_voiceprint(self):
+        w = W.Worker(None, ".", "full")
+        w.np = np
+        self.assertIsNone(w.voiceprint(tone(1.0)))
+
+    @unittest.skipUnless((W.Path.home() / ".s2i" / "voice-models" / W.SPEAKER_MODEL).is_file(), "speaker model not here")
+    def test_a_voiceprint_is_a_unit_vector(self):
+        import sherpa_onnx
+        w = W.Worker(None, ".", "full")
+        w.np = np
+        w.speaker = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+            model=str(W.Path.home() / ".s2i" / "voice-models" / W.SPEAKER_MODEL), num_threads=1))
+        v = np.array(w.voiceprint(tone(1.5) + .05 * tone(1.5, 1300)))
+        self.assertEqual(v.shape, (192,))
+        self.assertAlmostEqual(float(np.linalg.norm(v)), 1, delta=1e-3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -113,6 +113,27 @@ class LinkTests(unittest.TestCase):
         self.assertIsNone(L.find_port("auto", ports[:2]))
 
 
+class BrainOthersTests(unittest.TestCase):
+    def answer(self, content):
+        import httpx
+        from s2i_hub.voice import brain
+
+        def handler(request):
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(content)}}]})
+
+        async def go():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await brain.think("x", "http://llm/v1", "m", "facts", client=client)
+        return asyncio.run(go())
+
+    def test_talk_meant_for_someone_else_is_told(self):
+        blank = dict.fromkeys(("light_on", "color", "brightness", "brighter", "effect", "do_not_disturb", "make_up_room",
+                               "volume"))
+        self.assertEqual(self.answer({"intent": "others", **blank, "say": ""})["intent"], "others")
+        self.assertEqual(self.answer({"intent": "others", **blank, "light_on": False, "say": ""})["intent"], "unclear",
+                         "a request filled in is not talk for someone else")
+
+
 class BrainHistoryTests(unittest.TestCase):
     def test_the_conversation_before_goes_in_as_words(self):
         import httpx
@@ -342,6 +363,18 @@ def hear(assistant, text, now, lang="zh"):
     return asyncio.run(assistant.heard(text, lang, now))
 
 
+def heard(assistant, text, now, voice, lang="zh"):
+    return asyncio.run(assistant.heard(text, lang, now, voice=voice))
+
+
+def unit(*xs):
+    size = sum(x * x for x in xs) ** .5
+    return [x / size for x in xs]
+
+
+ME, ME_AGAIN, SOMEONE = unit(1, .2, 0), unit(.9, .3, .1), unit(0, .1, 1)   # alike .98; me and someone .07
+
+
 CHECK = {"track": 1, "floor": False}
 FLOOR = {"track": 1, "floor": True}
 
@@ -519,6 +552,57 @@ class AssistantTests(unittest.TestCase):
     def test_a_request_with_a_goodbye_word_in_it_is_still_the_request(self):
         for words in ("退出勿扰模式", "把灯关了再走", "别走开", "我要去休息了，把灯关了"):
             self.assertNotEqual(U.by_rules(words).kind, U.DISMISS, words)
+
+    def test_in_a_conversation_another_voice_is_not_answered(self):
+        """11/20: "多人下肯定很吵，需要分别声音"."""
+        a, act = self.assistant()
+        a.keyword(0, alone=True, voice=ME)
+        before = len(act.done)
+        self.assertEqual(heard(a, "把灯调成蓝色", 2000, SOMEONE).kind, U.OTHER_VOICE)
+        self.assertEqual(act.done[before:], [])
+        heard(a, "把灯调成蓝色", 3000, ME_AGAIN)
+        self.assertEqual(act.done[before][0], "lights")
+
+    def test_another_voice_calling_for_help_is_always_heard(self):
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        heard(a, "救命", 2000, SOMEONE)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_anyone_can_still_start_a_conversation_by_name(self):
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        heard(a, "你好小i，把灯关了", 2000, SOMEONE)
+        self.assertIn(("lights", {"on": False}), act.done)
+        self.assertEqual(heard(a, "开灯", 3000, ME).kind, U.OTHER_VOICE, "now it listens to the one who called it last")
+
+    def test_voices_are_not_told_apart_when_that_is_off_or_unknown(self):
+        a, act = self.assistant(only_waker=False)
+        heard(a, "你好小i", 0, ME)
+        self.assertEqual(heard(a, "开灯", 2000, SOMEONE).kind, U.LIGHT)
+        a, act = self.assistant()
+        a.wake(0)   # the Wake button: nobody's voice
+        self.assertEqual(heard(a, "开灯", 2000, SOMEONE).kind, U.LIGHT)
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        self.assertEqual(heard(a, "开灯", 2000, None).kind, U.LIGHT, "no voiceprint (no speaker model)")
+
+    def test_the_answer_to_whether_they_are_alright_is_taken_from_any_voice(self):
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        a.care("care.check", FLOOR, 1000)
+        heard(a, "我没事", 20_000, SOMEONE)
+        self.assertIn(("spoken", "fine"), act.done)
+
+    def test_talk_to_someone_else_after_its_name_is_not_answered(self):
+        act = Act(thought={"intent": "others", "light": {}, "room": {}, "volume": None, "say": ""})
+        a, _ = self.assistant(act)
+        heard(a, "你好小i", 0, ME)
+        before = len(act.done)
+        heard(a, "老王你先坐一下", 2000, ME)
+        self.assertEqual(act.done[before:], [])
+        heard(a, "你好小i，老王你先坐", 3000, ME)
+        self.assertEqual(act.done[-1][:2], ("say", "not_understood"), "with its name it was for it")
 
     def test_stop_quiets_the_alarm_but_staff_still_come(self):
         a, act = self.assistant()

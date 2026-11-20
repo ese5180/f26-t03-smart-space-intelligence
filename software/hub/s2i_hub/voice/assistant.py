@@ -20,6 +20,7 @@ Meaning or None, and think(text, lang) -> awaitable dict (intent, light, room, s
 """
 import asyncio
 from datetime import datetime
+import math
 
 from . import replies
 from . import understand as U
@@ -33,6 +34,7 @@ AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
 THINK_FILLER_S = 1.5      # the model has not answered this long: "let me think", so the room knows it was heard
 FILLER_WAIT_S = 4.0       # an answer waits at most this long for "let me think" to finish
+VOICES_KEPT = 4           # the voiceprints of the person talking with it, averaged: more than one tells better
 
 
 class Assistant:
@@ -47,6 +49,8 @@ class Assistant:
         self.alarm = False
         self.thinking = None   # an Event set once "let me think" has been said, while it is being said
         self.interrupts = 0          # counts what took the speaker from a conversation (see _interrupt)
+        self.voices = []             # voiceprints of whoever started this conversation, newest last
+        self.voice_match = None      # how alike the last voice was to theirs, for the Voice page
         self.lang = None             # the language the resident last spoke, for questions nobody has answered yet
         self.last = None             # what was last heard, for the page
         self._clock = 0              # the latest time given, for callbacks that come with none
@@ -142,7 +146,7 @@ class Assistant:
         if self.awake_until is not None and now >= self.awake_until:
             self.awake_until = None
 
-    def keyword(self, now, alone=False):
+    def keyword(self, now, alone=False, voice=None):
         """The keyword spotter heard a wake word, before the sentence it is in has ended. It listens from now, but says
         nothing yet: what follows in the same breath is the command, and the sentence brings it. alone: the sentence
         ended with nothing after the wake word, so it answers at once."""
@@ -150,14 +154,15 @@ class Assistant:
             return
         if alone:
             self.keyword_ms = None
-            self.wake(now)
+            self.wake(now, voice=voice)
             return
         self.awake_until = now + self.voice["awake_s"] * 1000
         self.keyword_ms = now
         self.act.warm()   # a reply in its own words will need the voice soon
 
-    def wake(self, now, lang=None):
-        """Woken by name, or by the Wake button."""
+    def wake(self, now, lang=None, voice=None):
+        """Woken by name, or by the Wake button. Whoever said the name is the one it listens to (see _someone_else)."""
+        self.voices = [voice] if voice else []
         self.awake_until = now + self.voice["awake_s"] * 1000
         self.act.warm()
         self._reply("awake", self._lang(lang))
@@ -172,9 +177,9 @@ class Assistant:
 
     # What it hears
 
-    async def heard(self, text, lang, now, keyword=None):
-        """One sentence the recogniser wrote down; keyword is the wake word the spotter heard in it, if any. Returns the
-        meaning it was given."""
+    async def heard(self, text, lang, now, keyword=None, voice=None):
+        """One sentence the recogniser wrote down; keyword is the wake word the spotter heard in it, if any, and voice
+        its voiceprint, if the speaker model is there. Returns the meaning it was given."""
         self._clock = now
         if not self.voice["enabled"]:
             return None
@@ -183,8 +188,10 @@ class Assistant:
             woke, rest = True, wake.after_wake_word(text)   # heard by sound though written down otherwise
         self.keyword_ms = None
         awake = self.awake_until is not None and now < self.awake_until
+        if woke:
+            self.voices = [voice] if voice else []
         if woke and not rest:
-            self.wake(now, lang)
+            self.wake(now, lang, voice)
             self._note(U.Meaning("wake"), text, lang, True)
             return U.Meaning("wake")
         said = rest if woke else text
@@ -202,6 +209,13 @@ class Assistant:
                 self.act.spoken("help")
                 self.act.say("help", reply_lang)
             return meaning
+        if not woke and self._someone_else(voice) and U.by_rules(said).kind != U.HELP:
+            # Another voice while it talks with someone: not for it. A call for help is never let go this way.
+            meaning = U.Meaning(U.OTHER_VOICE)
+            self._note(meaning, text, lang, woke)
+            return meaning
+        if voice and not woke and self.voices:
+            self.voices = (self.voices + [voice])[-VOICES_KEPT:]
         # A conversation: each sentence of what was said in turn, answered together
         self.awake_until = now + self.voice["awake_s"] * 1000
         epoch = self.interrupts
@@ -221,7 +235,7 @@ class Assistant:
                     first = answer
                     pieces.append(("ok", None))
                     continue
-            meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch)
+            meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke)
             first = first or meaning
             dismissed = meaning.kind == U.DISMISS
             if piece:
@@ -256,7 +270,7 @@ class Assistant:
             return meaning
         return self._answer(meaning, reply_lang, now)
 
-    async def _command(self, clause, lang, reply_lang, now, epoch=None):
+    async def _command(self, clause, lang, reply_lang, now, epoch=None, woke=True):
         """One sentence said to it while awake. Returns its meaning, what to say back as (reply key, own words), and
         whether nothing after it should be done."""
         meaning = U.by_rules(clause)
@@ -271,7 +285,7 @@ class Assistant:
             thought = await job
             if thought is not None:
                 kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "volume": "volume",
-                        "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
+                        "chat": "chat", "others": U.OTHERS}.get(thought["intent"], U.UNCLEAR)
                 meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain",
                                     volume=thought.get("volume"))
         if meaning.kind == U.HELP and meaning.source == "brain":
@@ -284,6 +298,10 @@ class Assistant:
             self.asked_ms = None
             return meaning, ("help", None), True
         own = thought["say"] if thought and thought.get("say") else None
+        if meaning.kind == U.OTHERS and not woke:
+            return meaning, None, False   # said to someone else in the room, after the name: no answer
+        if meaning.kind == U.OTHERS:
+            meaning = U.Meaning("chat", source="brain")   # said with its name, it was meant for it after all
         if meaning.kind == U.LIGHT and self.voice["light_control"]:
             piece = ("ok", own) if self.act.lights(meaning.light) else ("lights_away", None)
         elif meaning.kind == "room":
@@ -366,6 +384,17 @@ class Assistant:
             self._ask(now)
         return meaning
 
+    def _someone_else(self, voice):
+        """Whether this voice is not the voice of whoever started the conversation. Only clearly different voices count
+        (same_voice_min is low): this microphone tells people apart only roughly, and turning the person away who is
+        talking to it is worse than answering someone else now and then."""
+        if not (self.voice.get("only_waker", True) and voice and self.voices):
+            return False
+        mean = [sum(column) / len(self.voices) for column in zip(*self.voices)]
+        size = math.sqrt(sum(x * x for x in mean)) or 1
+        self.voice_match = round(sum(x * y for x, y in zip(mean, voice)) / size, 2)
+        return self.voice_match < self.voice.get("same_voice_min", .12)
+
     def _note(self, meaning, text, lang, woke):
         self.last = {"text": text, "lang": lang, "meaning": meaning.kind, "light": meaning.light, "source": meaning.source,
                      "woke": woke, "t_ms": self._clock}
@@ -374,4 +403,5 @@ class Assistant:
     def snapshot(self, now):
         left = None if self.awake_until is None else max(0, round((self.awake_until - now) / 1000))
         return {"state": self.state(now), "awake_s": left, "asks": self.asks, "alarm": self.alarm, "last": self.last,
+                "voices": len(self.voices), "voice_match": self.voice_match,
                 "concerns": len(self.concerns)}

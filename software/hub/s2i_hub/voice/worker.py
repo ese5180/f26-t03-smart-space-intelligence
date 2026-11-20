@@ -47,6 +47,7 @@ TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while s
               "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}   # 4.4 GB, and can be told how to speak (style)
 FAR_MAX_S = 3.0               # the echo canceller's reference never holds more than this
 AEC_DELAY_MS = 150            # where the echo is expected after its reference (node start + its buffer + the mic's frames)
+SPEAKER_MODEL = "speaker/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"   # CAM++, 28 MB, CPU
 TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused, and waits in the PC's memory
 KEEP_WARM_S = 60              # and while it waits there, its memory is read through this often (see touch_pages)
 PAGE = 4096
@@ -297,6 +298,7 @@ class Worker:
         self.gpu_lock = threading.Lock()
         self.aec = None                   # WebRTC AEC3, if pywebrtc-audio is installed
         self.asr_cpu = self.asr = self.sensevoice = None
+        self.speaker = None               # who is speaking, if the speaker model is there
         self.far = bytearray()            # the reference, int16, consumed as the microphone's samples come in
         self.near_at = 0.0                # when the last microphone samples came
         self.echoing = False              # the node is talking
@@ -365,7 +367,15 @@ class Worker:
                 language="auto")
             self.asr = None
             self.asr_name = "SenseVoice-Small (CPU)"
-        self.send("ready", {"mode": self.mode, "asr": self.asr_name, "echo_cancel": self.aec is not None, "load_s": round(time.perf_counter() - started, 1),
+        speaker = self.models / SPEAKER_MODEL
+        if speaker.is_file():
+            try:
+                self.speaker = sherpa_onnx.SpeakerEmbeddingExtractor(
+                    sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(speaker), num_threads=1))
+            except Exception as exc:
+                self.send("error", f"speaker model: {exc!r}")
+        self.send("ready", {"mode": self.mode, "asr": self.asr_name, "echo_cancel": self.aec is not None,
+                            "speaker": self.speaker is not None, "load_s": round(time.perf_counter() - started, 1),
                             "gpu_gb": self.gpu_gb()})
 
     def gpu_gb(self):
@@ -373,6 +383,23 @@ class Worker:
         return round(torch.cuda.memory_allocated() / 2**30, 2) if torch.cuda.is_available() else 0.0
 
     # Hearing
+
+    def voiceprint(self, samples):
+        """Who said it, as a unit vector (192 numbers, about 20 ms on one CPU thread), or None without the model. It
+        tells people apart only roughly through this microphone: two sentences of the user's, half a metre to two metres
+        away, matched each other no better than 0.14 in one case in twenty (eval/speaker_test.py, 11/20)."""
+        if self.speaker is None:
+            return None
+        np = self.np
+        try:
+            stream = self.speaker.create_stream()
+            stream.accept_waveform(RATE, np.asarray(samples, np.float32))
+            stream.input_finished()
+            e = np.asarray(self.speaker.compute(stream), np.float32)
+        except Exception:
+            return None
+        size = float(np.linalg.norm(e))
+        return [round(float(x), 4) for x in e / size] if size > 0 else None
 
     def recognise(self, samples):
         np = self.np
@@ -512,7 +539,7 @@ class Worker:
                 if speech is not None and (ended or len(speech) >= MAX_SPEECH_S * RATE):
                     if kws_hit and ended and len(speech) - (kws_at or 0) < WAKE_ALONE_S * RATE:
                         # Only the wake word: say so at once, without writing it down
-                        self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True})
+                        self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True, "voice": self.voiceprint(speech)})
                     elif len(speech) >= MIN_SPEECH_S * RATE:
                         started = time.perf_counter()
                         try:
@@ -525,7 +552,7 @@ class Worker:
                         if text:
                             self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
                                                    "asr_ms": round(1000 * (time.perf_counter() - started)),
-                                                   "keyword": kws_hit})
+                                                   "keyword": kws_hit, "voice": self.voiceprint(speech)})
                     speech, kws_hit, kws_at = None, None, None
                     if not ended:
                         self.vad.reset_states()

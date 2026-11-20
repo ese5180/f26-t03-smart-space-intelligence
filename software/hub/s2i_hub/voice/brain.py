@@ -21,7 +21,7 @@ NULLABLE_BOOL = {"type": ["boolean", "null"]}
 SCHEMA = {
     "type": "object",
     "properties": {
-        "intent": {"type": "string", "enum": ["light", "room", "volume", "help", "stop", "chat", "unclear"]},
+        "intent": {"type": "string", "enum": ["light", "room", "volume", "help", "stop", "chat", "others", "unclear"]},
         "light_on": NULLABLE_BOOL,
         "color": {"type": ["string", "null"], "enum": list(COLOURS) + [None]},
         "brightness": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
@@ -60,6 +60,9 @@ What you can do:
   at the moment, whatever happened earlier. Give numbers exactly as the facts give them. "You" is the person speaking; if the radar sees more than one person, say what it sees of each. Never make
   up facts about the room that are not below; if they do not say, say you cannot tell. You cannot browse, call
   people other than staff, play music or set alarms; say so kindly if asked.
+- "others": they are plainly talking to someone else in the room, not to you: they name or call another person
+  ("妈", "老王", "honey") or ask them for something only a person there can do (pass something, sit down, come here).
+  "say" is empty then. Anything that could be meant for you is not "others".
 - "unclear": you cannot tell what they want.
 
 "say" is what you say back, out loud: talk like a kind carer who knows them well, in warm everyday spoken words, not
@@ -69,7 +72,7 @@ Spanish, French or German, use English. Dates and times the way people say them 
 星期五, 晚上八点半).
 
 What you say and what you do must match: say you changed something only if this same answer changes it, and only
-what you filled in. With "chat", "unclear", "help" or "stop", every light, room and volume field is null. When they hint
+what you filled in. With "chat", "others", "unclear", "help" or "stop", every light, room and volume field is null. When they hint
 at something you can do (sleepy, cold, the room too bright), just do the sensible thing and say so; do not ask them a
 question back. A question about how the room is ("is the light on?") changes nothing: answer it from the facts.
 
@@ -94,6 +97,7 @@ EXAMPLES = [
     ("我有点冷", _example("light", "我把灯换成暖暖的颜色啦。房间温度我调不了，记得加件衣服哦。", light_on=True,
                       color="warm white")),
     ("勿扰先关掉吧", _example("room", "好，勿扰已经关掉啦。", do_not_disturb=False)),
+    ("妈，遥控器在你那边吗？", _example("others", "")),
 ]
 
 
@@ -141,6 +145,8 @@ async def think(text, url, model, room_facts, client=None, history=()):
     room = {key: answer[key] for key in ("do_not_disturb", "make_up_room") if isinstance(answer.get(key), bool)}
     volume = answer.get("volume") if answer.get("volume") in ("up", "down") else None
     intent = answer["intent"]
+    if intent == "others" and (light or room or volume):
+        intent = "unclear"   # a request filled in is not talk meant for someone else
     if intent in ("chat", "unclear") and not light:
         # Filled in but called chat ("Please clean my room" -> "I'll ask housekeeping", with make_up_room true and
         # intent chat, 11/20): it would say it had done what it had not. A volume step or a room service asked for is

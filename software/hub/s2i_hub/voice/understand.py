@@ -13,6 +13,8 @@ import re
 FINE, HELP, LIGHT, STOP, YES, NO, UNCLEAR, NONE = "fine", "help", "light", "stop", "yes", "no", "unclear", "none"
 ABILITIES, TIME, DATE, VOLUME = "abilities", "time", "date", "volume"
 DISMISS = "dismiss"   # the conversation is over: it stops listening until its name is said again
+OTHERS = "others"           # said to someone else in the room (the model's view), so not answered
+OTHER_VOICE = "other_voice"   # not the voice of whoever started the conversation, so not answered
 # A cough, "嗯", "啊": nothing anyone asked for (a cough was taken for a call for help, 11/19)
 FILLERS = re.compile(r"(嗯|啊|呃|哦|噢|喔|咳|哈|嘿|哎|唉|诶|欸|喂|呀|uh|um|umm|hmm|mm|oh|ah|eh|huh|ha|hey)+", re.I)
 # Its own voice louder or quieter. The model missed "我听不清你说话" now and then (11/20), and these are common; anything

@@ -17,6 +17,8 @@ const STATES = {
 const MEANINGS = {
   wake: 'its name', fine: 'they are fine', help: 'asks for help', light: 'a light command', stop: 'stop',
   unclear: 'not clear', none: 'not for the assistant', room: 'room service', chat: 'a question or a chat',
+  dismiss: 'sent it away', others: 'said to someone else', other_voice: 'another voice, not answered',
+  volume: 'its volume', abilities: 'what it can do', time: 'the time', date: 'the date',
 };
 const LANGS = {zh: 'Mandarin', yue: 'Cantonese', en: 'English', ja: 'Japanese', ko: 'Korean'};
 
@@ -43,6 +45,7 @@ export class VoicePage {
     check('voice-help', 'help_anytime');
     check('voice-lights', 'light_control');
     check('voice-llm', 'understand_with_llm');
+    check('voice-only-waker', 'only_waker');
     check('voice-keep-text', 'keep_text');
     $('voice-save-gpu').addEventListener('change', () => this.change({gpu: !$('voice-save-gpu').checked}));
     $('voice-lang').addEventListener('change', () => this.change({language: $('voice-lang').value}));
@@ -105,6 +108,7 @@ export class VoicePage {
     $('voice-help').checked = v.help_anytime;
     $('voice-lights').checked = v.light_control;
     $('voice-llm').checked = v.understand_with_llm;
+    $('voice-only-waker').checked = v.only_waker ?? true;
     $('voice-keep-text').checked = v.keep_text;
     $('voice-save-gpu').checked = !v.gpu;
     $('voice-lang').value = v.language;

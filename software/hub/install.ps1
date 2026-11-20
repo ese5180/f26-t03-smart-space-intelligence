@@ -49,6 +49,13 @@ if ($Voice) {
         if ($LASTEXITCODE -ne 0) { throw "Unpacking $download failed" }
         Remove-Item $download
     }
+    # Who is speaking (CAM++, Chinese and English, 28 MB, CPU): a conversation answers the voice that started it
+    $speaker = Join-Path $models "speaker\3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+    if (-not (Test-Path $speaker)) {
+        New-Item -ItemType Directory -Force (Split-Path $speaker) | Out-Null
+        Write-Output "  fetching the speaker model"
+        Invoke-WebRequest -Uri "$base/speaker-recongition-models/$(Split-Path $speaker -Leaf)" -OutFile $speaker -UseBasicParsing
+    }
     Write-Output "  fetching Qwen3-TTS-0.6B from Hugging Face"
     & $vpy -c "from huggingface_hub import snapshot_download as s; s('Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice')"
     if ($LASTEXITCODE -ne 0) { throw "Fetching the speech models failed." }
