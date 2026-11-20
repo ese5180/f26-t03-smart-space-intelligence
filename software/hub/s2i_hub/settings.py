@@ -48,7 +48,7 @@ DEFAULTS = {
     "voice": {"enabled": True, "gpu": True, "port": "auto", "gateway": "auto", "wake_words": ["hi S2I", "hi S square I", "你好小i"],
               "awake_s": 8, "language": "auto", "volume": 70, "speed": 1.0, "ask_on_check": True, "max_asks": 2,
               "alarm_sound": True, "help_anytime": True, "light_control": True, "understand_with_llm": True,
-              "llm_url": "http://127.0.0.1:1234/v1", "llm_model": "qwen3-4b-instruct-2507", "keep_text": False},
+              "llm_url": "http://127.0.0.1:1234/v1", "llm_model": "qwen3.5-4b", "keep_text": False},
 }
 
 

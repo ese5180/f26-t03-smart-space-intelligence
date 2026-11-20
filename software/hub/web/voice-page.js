@@ -55,7 +55,7 @@ export class VoicePage {
     slide('voice-speed', 'speed', 100);
     const text = (id, key, blank) => $(id).addEventListener('change', () => this.change({[key]: $(id).value.trim() || blank}));
     text('voice-llm-url', 'llm_url', 'http://127.0.0.1:1234/v1');
-    text('voice-llm-model', 'llm_model', 'qwen3-4b-instruct-2507');
+    text('voice-llm-model', 'llm_model', 'qwen3.5-4b');
     text('voice-port', 'port', 'auto');
     text('voice-gateway', 'gateway', 'auto');
     $('voice-asks').addEventListener('change', () => this.change({max_asks: Number($('voice-asks').value)}));
