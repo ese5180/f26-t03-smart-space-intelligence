@@ -31,10 +31,11 @@ RECENT = 20                  # the conversation shown on the Voice page, kept in
 DEFAULT_PYTHON = Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe"
 
 
-def wake_words_in(saying):
-    """Whether what it is saying holds its own name, which the spotter would hear (the test phrase does)."""
+def wake_words_in(saying, stop=False):
+    """Whether what it is saying holds its own name (or, for stop, "别说了"), which the spotter would hear in its own
+    voice (the test phrase does)."""
     text = (saying or {}).get("text", "").lower()
-    return any(word in text for word in ("小i", "s2i", "小爱"))
+    return any(word in text for word in (("别说了",) if stop else ("小i", "s2i", "小爱")))
 
 
 def wall_ms():
@@ -155,7 +156,7 @@ class VoiceService:
         if kind == "ready":
             self.worker.send(("prepare", self.phrases()))
         elif kind == "wake" and message[1].get("barge"):
-            if not wake_words_in(self.saying):
+            if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
                 self.assistant.barge(now)
         elif kind == "wake":
             self.assistant.keyword(now, alone=bool(message[1].get("alone")))

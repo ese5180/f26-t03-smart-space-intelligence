@@ -50,6 +50,11 @@ TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9
 # Tested 11/19 on 32 synthetic samples: 25 caught at :2.0 #0.15 and no false alarm in 142 s of the user's own speech.
 KEYWORDS = ["HH AY1 EH1 S T UW1 AY1 :2.0 #0.15 @hi_s2i", "HH AY1 EH1 S S K W EH1 R AY1 :2.0 #0.15 @hi_s2i",
             "n ǐ h ǎo x iǎo AY1 :2.0 #0.15 @xiao_i", "n ǐ h ǎo x iǎo ài :2.0 #0.15 @xiao_i"]
+# Listened for only while the node talks, by a spotter of their own (in the same one they cost the wake words a
+# few catches): "别说了" stops it. Tested 11/20 on 12 takes in 6 voices: 11 caught in a quiet room, 9 over the speaker
+# after echo cancelling, none in the user's session or its own 98 replies. "停一下", "停" and "stop" were missed or
+# set off by its own replies.
+STOP_KEYWORDS = ["b ié sh uō l e :2.0 #0.15 @stop"]
 TTS_LANGUAGES = {"zh": "Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish", "fr": "French",
                  "de": "German"}
 TTS_VOICES = {"ja": "ono_anna", "ko": "sohee"}   # anyone else: serena, a warm, gentle voice
@@ -99,14 +104,19 @@ class Worker:
         self.vad = VADIterator(self.vad_model, sampling_rate=RATE, threshold=.5, min_silence_duration_ms=MIN_SILENCE_MS,
                                speech_pad_ms=60)
         kws = self.models / KWS_DIR
-        keywords = self.models / "wake-keywords.txt"
-        keywords.write_text("\n".join(KEYWORDS) + "\n", encoding="utf-8")
-        self.kws = sherpa_onnx.KeywordSpotter(
-            tokens=str(kws / "tokens.txt"), encoder=str(kws / "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx"),
-            decoder=str(kws / "decoder-epoch-13-avg-2-chunk-16-left-64.onnx"),
-            joiner=str(kws / "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"), keywords_file=str(keywords),
-            num_threads=1)
+
+        def spotter(name, lines):
+            keywords = self.models / name
+            keywords.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return sherpa_onnx.KeywordSpotter(
+                tokens=str(kws / "tokens.txt"), encoder=str(kws / "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx"),
+                decoder=str(kws / "decoder-epoch-13-avg-2-chunk-16-left-64.onnx"),
+                joiner=str(kws / "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"), keywords_file=str(keywords),
+                num_threads=1)
+        self.kws = spotter("wake-keywords.txt", KEYWORDS)
         self.kws_stream = self.kws.create_stream()
+        self.stop_kws = spotter("stop-keywords.txt", STOP_KEYWORDS)
+        self.stop_stream = self.stop_kws.create_stream()
         try:
             # Its reference is what the Hub sends the speaker, which since the 11/20 firmware plays at 16 kHz exactly
             # like the microphone: before that it drifted 0.8 % and nothing could be cancelled.
@@ -204,19 +214,23 @@ class Worker:
                     y = clean.astype(np.float32) / 32768
                 else:
                     y, hp_state = lfilter(hp_b, hp_a, near.astype(np.float32) / 32768, zi=hp_state)
-                self.kws_stream.accept_waveform(RATE, y.astype(np.float32))
-                while self.kws.is_ready(self.kws_stream):
-                    self.kws.decode_stream(self.kws_stream)
-                    found = self.kws.get_result(self.kws_stream)
-                    if found:
-                        self.kws.reset_stream(self.kws_stream)
-                        self.send("wake", {"by": "keyword", "word": found, "barge": True})
+                y = y.astype(np.float32)
+                for spotter, stream, stop in ((self.kws, self.kws_stream, False),
+                                              (self.stop_kws, self.stop_stream, True)):
+                    stream.accept_waveform(RATE, y)
+                    while spotter.is_ready(stream):
+                        spotter.decode_stream(stream)
+                        found = spotter.get_result(stream)
+                        if found:
+                            spotter.reset_stream(stream)
+                            self.send("wake", {"by": "keyword", "word": found, "barge": True, "stop": stop})
                 continue
             if kind == "reset":
                 self.vad.reset_states()
                 pending = np.zeros(0, np.float32)
                 speech, kws_hit = None, None
                 self.kws.reset_stream(self.kws_stream)
+                self.stop_kws.reset_stream(self.stop_stream)
                 continue
             if kind != "audio":
                 continue

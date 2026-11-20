@@ -453,6 +453,17 @@ class ServiceTests(unittest.TestCase):
 
         asyncio.run(go())
 
+    def test_bie_shuo_le_while_it_talks_stops_it_unless_it_is_saying_that_itself(self):
+        self.service.assistant = mock.Mock()
+        self.service.saying = {"text": "好的，我马上帮你看看。", "lang": "zh"}
+        self.service._handle(("wake", {"by": "keyword", "word": "stop", "barge": True, "stop": True}))
+        self.assertEqual(self.service.assistant.barge.call_count, 1)
+        self.service.saying = {"text": "你说“别说了”我就停下。", "lang": "zh"}
+        self.service._handle(("wake", {"by": "keyword", "word": "stop", "barge": True, "stop": True}))
+        self.assertEqual(self.service.assistant.barge.call_count, 1, "its own words do not stop it")
+        self.service._handle(("wake", {"by": "keyword", "word": "xiao_i", "barge": True, "stop": False}))
+        self.assertEqual(self.service.assistant.barge.call_count, 2)
+
     def test_what_the_speaker_says_goes_to_the_echo_canceller_and_its_report_comes_back(self):
         self.service._far(b"\x01\x00")
         self.assertEqual(self.worker.send.call_args.args[0], ("far", b"\x01\x00"))
