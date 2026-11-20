@@ -1,50 +1,79 @@
-"""The voice assistant inside the Hub: the speaker node's link, the models, and the conversation, joined up.
+"""The voice assistant inside the Hub: the speaker node's link, the voice worker with the models, and the
+conversation, joined up.
 
-The microphone comes in on the link's thread and goes to a worker thread that finds sentences and writes them down;
-each sentence comes back to the Hub's event loop for the assistant. Speech goes the other way: written on a worker
-thread (phrases the assistant says often are kept once made) and streamed to the node. Whatever the node hears while
-its own speaker is sounding is dropped, so the assistant never answers itself. What was said stays in memory for the
-page; the timeline keeps what it meant, and the words only when keep_text is on.
+The microphone comes in on the link's thread and goes straight to the worker (worker_client.py), a process of its
+own in the voice environment; what the node hears while its own speaker sounds is not sent, and the worker is told to
+start afresh after it, so the assistant never answers itself. Sentences and wake words come back to the Hub's event
+loop for the assistant. Speech goes the other way: the worker makes it once and keeps it on disk; the Hub keeps the
+phrases it has used in memory too, and streams them to the node.
+
+With voice.gpu off (Save graphics memory) the worker hears with SenseVoice on the CPU, speaks only phrases already
+made, and the language model is unloaded from LM Studio; the rules alone decide what was meant.
+What was said stays in memory for the page; the timeline keeps what it meant, and the words only with keep_text.
 """
+import array
 import asyncio
-import queue
-import threading
+import itertools
+import math
+from pathlib import Path
 import time
 
-from . import engines, llm, replies
+from . import llm, lmstudio, replies
 from .assistant import Assistant
-from .link import MIC_PLAYING, NodeLink
+from .link import MIC_PLAYING, NodeLink, RATE
+from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
+SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
+DEFAULT_PYTHON = Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe"
 
 
 def wall_ms():
     return int(time.time() * 1000)
 
 
+def chime():
+    """C5 E5 G5 C6, made here so that a question follows it without a gap."""
+    out = array.array("h")
+    for freq, ms in ((523, 140), (659, 140), (784, 140), (1047, 260)):
+        n = RATE * ms // 1000
+        fade = RATE * 5 // 1000
+        for i in range(n):
+            edge = min(i, n - 1 - i, fade) / fade
+            out.append(int(16000 * edge * math.sin(2 * math.pi * freq * i / RATE)))
+    out.extend([0] * (RATE * 150 // 1000))
+    return out.tobytes()
+
+
+CHIME = chime()
+
+
 class VoiceService:
-    def __init__(self, hub, models_dir, link=None, listener=None, speaker=None):
+    def __init__(self, hub, models_dir, python=None, link=None, worker=None):
         self.hub = hub
-        self.models = models_dir
+        self.models = Path(models_dir)
+        self.python = Path(python) if python else DEFAULT_PYTHON
         self.loop = None
         self.link = link
-        self.listener = listener
-        self.speaker = speaker
+        self.worker = worker
         self.assistant = Assistant(hub.settings, self)
         self.problem = None
-        self.loading = False
-        self.audio = queue.Queue(maxsize=200)   # 20 s of microphone; more means the recogniser has fallen behind
-        self.worker = None
-        self.running = False
-        self.cache = {}                 # (text, lang) -> speech
+        self.llm_problem = None
+        self.muted = False
+        self.cache = {}                 # (text, lang) -> speech made this run
+        self.pending = {}               # speech request id -> future
+        self.ids = itertools.count(1)
         self.heard_count = 0
-        self.dropped = 0
         self.saying = None              # what is being said now, for the page
-        self.models_ready = False
+        self.prepared = None
 
     @property
     def settings(self):
         return self.hub.settings["voice"]
+
+    @property
+    def mode(self):
+        return "full" if self.settings["gpu"] else "light"
 
     def gateway(self):
         wanted = self.settings["gateway"]
@@ -55,76 +84,75 @@ class VoiceService:
 
     async def start(self):
         self.loop = asyncio.get_running_loop()
-        self.running = True
         if self.link is None:
-            self.link = NodeLink(self.settings["port"], on_mic=self._mic, on_status=self._status)
+            self.link = NodeLink(self.settings["port"], on_mic=self._mic)
         self.link.start()
         self.link.volume(self.settings["volume"])
-        if self.listener is None or self.speaker is None:
-            gaps = engines.missing(self.models)
+        if self.worker is None:
+            gaps = missing(self.python, self.models)
             if gaps:
                 self.problem = "Missing " + "; ".join(gaps)
                 return
-            self.loading = True
-            try:
-                self.listener, self.speaker = await asyncio.to_thread(self._load)
-            except Exception as exc:   # a broken model file says so on the page rather than stopping the Hub
-                self.problem = f"The models did not load: {exc}"
-                return
-            finally:
-                self.loading = False
-        self.models_ready = True
-        self.worker = threading.Thread(target=self._work, name="voice-listen", daemon=True)
+            self.worker = WorkerClient(self.python, self.models, self.mode, self._from_worker)
         self.worker.start()
+        self.loop.create_task(self._language_model())
 
-    def _load(self):
-        return engines.Listener(self.models), engines.Speaker(self.models)
+    async def _language_model(self):
+        """Loaded while it may be asked, unloaded when graphics memory is to be saved."""
+        url, model = self.settings["llm_url"], self.settings["llm_model"]
+        if self.mode == "full" and self.settings["understand_with_llm"]:
+            self.llm_problem = await asyncio.to_thread(lmstudio.ensure, url, model)
+        else:
+            self.llm_problem = None
+            await asyncio.to_thread(lmstudio.release, url, model)
 
     async def stop(self):
-        self.running = False
+        if self.worker:
+            await asyncio.to_thread(self.worker.stop)
         if self.link:
             await asyncio.to_thread(self.link.stop)
 
     # The link's thread
 
-    def _status(self, status):
-        pass
-
     def _mic(self, seq, flags, pcm):
-        if flags & MIC_PLAYING or not self.settings["enabled"]:
-            try:
-                self.audio.put_nowait(None)   # what the node said itself: start again after it
-            except queue.Full:
-                pass
+        if not self.worker:
             return
-        try:
-            self.audio.put_nowait(pcm)
-        except queue.Full:
-            self.dropped += 1
+        if flags & MIC_PLAYING or not self.settings["enabled"]:
+            if not self.muted:
+                self.worker.send(("reset",))   # what the node said itself: start again after it
+                self.muted = True
+            return
+        self.muted = False
+        self.worker.send(("audio", pcm))
 
-    # The worker thread
+    # The worker's thread, handed to the Hub's loop
 
-    def _work(self):
-        reset = False
-        while self.running:
-            try:
-                pcm = self.audio.get(timeout=.5)
-            except queue.Empty:
-                continue
-            if pcm is None:
-                if not reset:
-                    self.listener.reset()
-                    reset = True
-                continue
-            reset = False
-            for sentence in self.listener.feed(pcm):
-                self.heard_count += 1
-                self.loop.call_soon_threadsafe(self._sentence, sentence)
+    def _from_worker(self, message):
+        if self.loop:
+            self.loop.call_soon_threadsafe(self._handle, message)
+
+    def _handle(self, message):
+        kind, now = message[0], wall_ms()
+        if kind == "ready":
+            self.worker.send(("prepare", self.phrases()))
+        elif kind == "wake":
+            self.assistant.keyword(now)
+        elif kind == "sentence":
+            info = message[1]
+            self.heard_count += 1
+            self.loop.create_task(self.assistant.heard(info["text"], info["lang"], now, keyword=info.get("keyword")))
+        elif kind == "speech":
+            future = self.pending.pop(message[1], None)
+            if future and not future.done():
+                future.set_result(message[2])
+        elif kind == "prepared":
+            self.prepared = message[1]
+
+    @staticmethod
+    def phrases():
+        return [(text, lang) for lang, table in replies.REPLIES.items() for text in table.values()]
 
     # The Hub's loop
-
-    def _sentence(self, sentence):
-        self.loop.create_task(self.assistant.heard(sentence["text"], sentence["lang"], wall_ms()))
 
     def care(self, gateway_id, kind, detail, now):
         if gateway_id == self.gateway():
@@ -136,26 +164,37 @@ class VoiceService:
     def wake(self):
         self.assistant.wake(wall_ms())
 
+    async def _speech(self, words, lang):
+        speech = self.cache.get((words, lang))
+        if speech is not None or not (self.worker and self.worker.ready):
+            return speech
+        job = next(self.ids)
+        future = self.loop.create_future()
+        self.pending[job] = future
+        self.worker.send(("speak", job, words, lang))
+        try:
+            speech = await asyncio.wait_for(future, SPEECH_WAIT_S)
+        except asyncio.TimeoutError:
+            self.pending.pop(job, None)
+            return None
+        if speech:
+            self.cache[(words, lang)] = speech
+        return speech
+
     # What the assistant asks of the room (act)
 
     def say(self, key, lang, chime=False, then=None, text=None):
         words, voice = (text, lang) if text else replies.reply(key, lang)
         self.saying = {"text": words, "lang": voice}
-        if not self.models_ready or self.speaker is None:
-            if then:
-                then()
-            return
+        done = (lambda: self.loop.call_soon_threadsafe(then)) if then else None
 
         async def run():
-            speech = self.cache.get((words, voice))
-            if speech is None:
-                speech = await asyncio.to_thread(self.speaker.say, words, voice, self.settings["speed"])
-                if key and key != "custom":
-                    self.cache[(words, voice)] = speech
-            if chime:
-                speech = engines.chime() + speech
-            done = (lambda: self.loop.call_soon_threadsafe(then)) if then else None
-            self.link.speak(speech, done=done)
+            speech = await self._speech(words, voice)
+            if not speech:
+                # No voice for it: the chime at least says the assistant is there.
+                self.link.speak(CHIME, done=done)
+                return
+            self.link.speak((CHIME if chime else b"") + speech, done=done)
 
         self.loop.create_task(run())
 
@@ -200,20 +239,23 @@ class VoiceService:
         self.hub.voice_note(gateway, detail, text)
 
     async def llm(self, text, asking):
-        if not self.settings["understand_with_llm"]:
+        if not self.settings["understand_with_llm"] or self.mode != "full":
             return None
         return await llm.ask(text, self.settings["llm_url"], self.settings["llm_model"], asking)
 
     def brief(self):
         """For the microphone on every page."""
         now = wall_ms()
-        state = self.assistant.state(now)
         left = None if self.assistant.awake_until is None else max(0, round((self.assistant.awake_until - now) / 1000))
-        return {"running": self.problem is None, "state": state, "awake_s": left}
+        return {"running": self.problem is None and bool(self.worker and self.worker.ready),
+                "state": self.assistant.state(now), "awake_s": left}
 
     def snapshot(self):
         now = wall_ms()
-        return {"enabled": self.settings["enabled"], "problem": self.problem, "loading": self.loading,
-                "models_ready": self.models_ready, "node": self.link.snapshot() if self.link else None,
-                "gateway": self.gateway(), "heard": self.heard_count, "dropped": self.dropped, "saying": self.saying,
-                **self.assistant.snapshot(now)}
+        worker = self.worker.snapshot() if self.worker else None
+        return {"enabled": self.settings["enabled"], "problem": self.problem or (worker or {}).get("error"),
+                "loading": bool(self.worker and not self.worker.ready and not (worker or {}).get("error")),
+                "models_ready": bool(self.worker and self.worker.ready), "mode": self.mode, "worker": worker,
+                "llm_problem": self.llm_problem, "prepared": self.prepared,
+                "node": self.link.snapshot() if self.link else None, "gateway": self.gateway(),
+                "heard": self.heard_count, "saying": self.saying, **self.assistant.snapshot(now)}

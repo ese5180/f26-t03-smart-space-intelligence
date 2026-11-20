@@ -366,6 +366,7 @@
           </div>
           <dl class="voice-facts">
             <dt>Speaker node</dt><dd id="voice-node">-</dd>
+            <dt>Listening with</dt><dd id="voice-engines">-</dd>
             <dt>Heard</dt><dd id="voice-heard">Nothing yet</dd>
             <dt>Saying</dt><dd id="voice-saying">-</dd>
           </dl>
@@ -400,12 +401,19 @@
         </section>
         <section class="card">
           <h3>Talking</h3>
-          <div class="segmented" id="voice-lang" role="group" aria-label="Language it answers in">
-            <button type="button" data-lang="auto" aria-pressed="false">Same as spoken to</button>
-            <button type="button" data-lang="zh" aria-pressed="false">中文</button>
-            <button type="button" data-lang="en" aria-pressed="false">English</button>
-          </div>
-          <p class="hint">It understands Mandarin, Cantonese, English, Japanese and Korean, and answers in Mandarin or English.</p>
+          <label class="field">Answers in
+            <select id="voice-lang">
+              <option value="auto">The language spoken to it</option>
+              <option value="zh">中文</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+              <option value="ko">한국어</option>
+              <option value="es">Español</option>
+              <option value="fr">Français</option>
+              <option value="de">Deutsch</option>
+            </select>
+          </label>
+          <p class="hint">It understands 30 languages and 22 Chinese dialects, and answers in these seven; Cantonese is answered in Mandarin.</p>
           <label class="field"><span class="field-head">Volume <output id="voice-volume-value"></output></span>
             <input type="range" id="voice-volume" min="0" max="100"></label>
           <label class="field"><span class="field-head">Speaking speed <output id="voice-speed-value"></output></span>
@@ -421,6 +429,11 @@
             <label class="field">LM Studio address <input id="voice-llm-url" placeholder="http://127.0.0.1:1234/v1"></label>
             <label class="field">Model <input id="voice-llm-model"></label>
           </div>
+        </section>
+        <section class="card">
+          <h3>Graphics memory</h3>
+          <label class="switch"><input type="checkbox" id="voice-save-gpu"> Save graphics memory</label>
+          <p class="hint">Uses none of the graphics card: it hears with a smaller recogniser on the processor, understands by its rules alone, and says only what it has said before. Everything that keeps someone safe still works. Normally it uses about 5 GB: 1.5 GB to hear, 3.2 GB for the language model, and its voice only while making new phrases.</p>
         </section>
         <section class="card">
           <h3>Privacy</h3>

@@ -1,0 +1,278 @@
+"""The voice assistant's models, in a process of their own (started by service.py with the voice environment's Python:
+install.ps1 -Voice). It hears the room through the Hub and answers with sentences, wake words and speech.
+
+In it: Silero VAD 6.2 finds sentences; sherpa-onnx's open-vocabulary keyword spotter (zh-en, 2025-12-20) listens
+for the wake words all the time; Qwen3-ASR-0.6B (GPU) or, saving graphics memory, SenseVoice-Small (CPU) writes
+each sentence down with its language; Qwen3-TTS-0.6B makes speech, kept on disk so that it is made once and the
+model leaves the GPU when idle. Standalone on purpose: it imports nothing from the Hub, whose environment has none of
+these packages.
+
+Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
+  Hub -> here: ("audio", pcm16 bytes), ("reset",), ("speak", id, text, lang), ("prepare", [(text, lang), ...]), ("quit",)
+  here -> Hub: ("ready", info), ("wake", info), ("sentence", info), ("speech", id, pcm16 bytes or None, info),
+               ("prepared", info), ("error", text)
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import queue
+import threading
+import time
+import traceback
+
+RATE = 16000
+WINDOW = 512                  # Silero's step at 16 kHz
+PREROLL_S = .25               # kept from before the start of speech
+MIN_SPEECH_S = .3
+MAX_SPEECH_S = 8.0
+MIN_SILENCE_MS = 450          # a pause this long ends a sentence
+KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
+SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
+ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
+TTS_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused
+# The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
+# Tested 11/19 on 32 synthetic samples: 25 caught at :2.0 #0.15 and no false alarm in 142 s of the user's own speech.
+KEYWORDS = ["HH AY1 EH1 S T UW1 AY1 :2.0 #0.15 @hi_s2i", "HH AY1 EH1 S S K W EH1 R AY1 :2.0 #0.15 @hi_s2i",
+            "n ǐ h ǎo x iǎo AY1 :2.0 #0.15 @xiao_i", "n ǐ h ǎo x iǎo ài :2.0 #0.15 @xiao_i"]
+TTS_LANGUAGES = {"zh": "Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish", "fr": "French",
+                 "de": "German"}
+TTS_VOICES = {"ja": "ono_anna", "ko": "sohee"}   # anyone else: serena, a warm, gentle voice
+ASR_LANGUAGES = {"chinese": "zh", "cantonese": "yue", "english": "en", "japanese": "ja", "korean": "ko", "spanish": "es",
+                 "french": "fr", "german": "de"}
+
+
+class Worker:
+    def __init__(self, conn, models, mode):
+        self.conn = conn
+        self.models = Path(models)
+        self.mode = mode                  # "full": recognition on the GPU; "light": nothing on the GPU
+        self.send_lock = threading.Lock()
+        self.speech_jobs = queue.Queue()
+        self.tts = None
+        self.tts_used = 0.0
+        self.tts_lock = threading.Lock()
+        self.cache = self.models / "phrases"
+        self.cache.mkdir(parents=True, exist_ok=True)
+
+    def send(self, *message):
+        with self.send_lock:
+            self.conn.send(message)
+
+    # Loading
+
+    def load(self):
+        import numpy as np
+        import sherpa_onnx
+        import torch
+        from silero_vad import VADIterator, load_silero_vad
+        self.np, self.torch = np, torch
+        started = time.perf_counter()
+        self.vad_model = load_silero_vad(onnx=True)
+        self.vad = VADIterator(self.vad_model, sampling_rate=RATE, threshold=.5, min_silence_duration_ms=MIN_SILENCE_MS,
+                               speech_pad_ms=60)
+        kws = self.models / KWS_DIR
+        keywords = self.models / "wake-keywords.txt"
+        keywords.write_text("\n".join(KEYWORDS) + "\n", encoding="utf-8")
+        self.kws = sherpa_onnx.KeywordSpotter(
+            tokens=str(kws / "tokens.txt"), encoder=str(kws / "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx"),
+            decoder=str(kws / "decoder-epoch-13-avg-2-chunk-16-left-64.onnx"),
+            joiner=str(kws / "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"), keywords_file=str(keywords),
+            num_threads=1)
+        self.kws_stream = self.kws.create_stream()
+        if self.mode == "full" and torch.cuda.is_available():
+            from transformers import AutoModelForMultimodalLM, AutoProcessor
+            self.processor = AutoProcessor.from_pretrained(ASR_MODEL, cache_dir=self.models / "hf")
+            self.asr = AutoModelForMultimodalLM.from_pretrained(ASR_MODEL, cache_dir=self.models / "hf",
+                                                                dtype=torch.bfloat16, device_map="cuda")
+            self.asr_name = "Qwen3-ASR-0.6B (GPU)"
+            self.recognise(np.zeros(RATE, np.float32))   # the first run sets up the GPU kernels
+        else:
+            d = self.models / SENSEVOICE_DIR
+            self.sensevoice = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+                model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"), num_threads=4, use_itn=True,
+                language="auto")
+            self.asr = None
+            self.asr_name = "SenseVoice-Small (CPU)"
+        self.send("ready", {"mode": self.mode, "asr": self.asr_name, "load_s": round(time.perf_counter() - started, 1),
+                            "gpu_gb": self.gpu_gb()})
+
+    def gpu_gb(self):
+        torch = self.torch
+        return round(torch.cuda.memory_allocated() / 2**30, 2) if torch.cuda.is_available() else 0.0
+
+    # Hearing
+
+    def recognise(self, samples):
+        np = self.np
+        if self.asr is not None:
+            torch = self.torch
+            inputs = self.processor.apply_transcription_request(audio=samples).to(self.asr.device, self.asr.dtype)
+            with torch.inference_mode():
+                out = self.asr.generate(**inputs, max_new_tokens=96, do_sample=False)
+            parsed = self.processor.decode(out[:, inputs["input_ids"].shape[1]:], return_format="parsed")[0]
+            lang = (parsed.get("language") or "").strip().lower()
+            return (parsed.get("transcription") or "").strip(), ASR_LANGUAGES.get(lang, lang[:2])
+        s = self.sensevoice.create_stream()
+        s.accept_waveform(RATE, np.asarray(samples, np.float32))
+        self.sensevoice.decode_stream(s)
+        return s.result.text.strip(), (getattr(s.result, "lang", "") or "").strip("<|>")
+
+    def listen(self):
+        np, torch = self.np, self.torch
+        pending = np.zeros(0, np.float32)
+        history = np.zeros(0, np.float32)     # the last PREROLL_S, for the start of a sentence
+        speech = None                         # samples of the sentence being heard
+        kws_hit = None
+        from scipy.signal import lfilter
+        alpha = 1 / (1 + 2 * np.pi * 80 / RATE)   # first-order high-pass at 80 Hz: the mic's low rumble
+        hp_b, hp_a, hp_state = [alpha, -alpha], [1.0, -alpha], np.zeros(1)
+        while True:
+            message = self.conn.recv()
+            kind = message[0]
+            if kind == "quit":
+                return
+            if kind == "speak":
+                self.speech_jobs.put(message[1:])
+                continue
+            if kind == "prepare":
+                self.speech_jobs.put(("prepare", message[1]))
+                continue
+            if kind == "reset":
+                self.vad.reset_states()
+                pending = np.zeros(0, np.float32)
+                speech, kws_hit = None, None
+                self.kws.reset_stream(self.kws_stream)
+                continue
+            if kind != "audio":
+                continue
+            x = np.frombuffer(message[1], "<i2").astype(np.float32) / 32768
+            y, hp_state = lfilter(hp_b, hp_a, x, zi=hp_state)
+            y = y.astype(np.float32)
+            self.kws_stream.accept_waveform(RATE, y)
+            while self.kws.is_ready(self.kws_stream):
+                self.kws.decode_stream(self.kws_stream)
+                found = self.kws.get_result(self.kws_stream)
+                if found:
+                    self.kws.reset_stream(self.kws_stream)
+                    kws_hit = found
+                    self.send("wake", {"by": "keyword", "word": found})
+            pending = np.concatenate([pending, y])
+            while len(pending) >= WINDOW:
+                chunk, pending = pending[:WINDOW], pending[WINDOW:]
+                event = self.vad(torch.from_numpy(chunk))
+                if speech is not None:
+                    speech = np.concatenate([speech, chunk])
+                if event and "start" in event and speech is None:
+                    speech = np.concatenate([history, chunk])
+                ended = event and "end" in event and speech is not None
+                if speech is not None and (ended or len(speech) >= MAX_SPEECH_S * RATE):
+                    if len(speech) >= MIN_SPEECH_S * RATE:
+                        started = time.perf_counter()
+                        text, lang = self.recognise(speech)
+                        if text:
+                            self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
+                                                   "asr_ms": round(1000 * (time.perf_counter() - started)),
+                                                   "keyword": kws_hit})
+                    speech, kws_hit = None, None
+                    if not ended:
+                        self.vad.reset_states()
+                history = np.concatenate([history, chunk])[-int(PREROLL_S * RATE):]
+
+    # Speaking
+
+    def phrase_path(self, text, lang):
+        key = hashlib.sha1(f"{TTS_MODEL}|{self.voice(lang)}|{lang}|{text}".encode("utf-8")).hexdigest()[:20]
+        return self.cache / f"{key}.pcm"
+
+    @staticmethod
+    def voice(lang):
+        return TTS_VOICES.get(lang, "serena")
+
+    def make_speech(self, text, lang):
+        """16 kHz int16 speech, from the disk if made before. None if it cannot be made in this mode."""
+        path = self.phrase_path(text, lang)
+        if path.exists():
+            return path.read_bytes()
+        if self.mode != "full":
+            return None
+        np = self.np
+        with self.tts_lock:
+            if self.tts is None:
+                from faster_qwen3_tts import FasterQwen3TTS
+                self.tts = FasterQwen3TTS.from_pretrained(TTS_MODEL, cache_dir=self.models / "hf")
+            self.tts_used = time.monotonic()
+            audio, sr = self.tts.generate_custom_voice(text=text, speaker=self.voice(lang),
+                                                       language=TTS_LANGUAGES.get(lang, "Chinese"), temperature=.7)
+        import soxr
+        a = soxr.resample(np.asarray(audio[0], np.float32), sr, RATE)
+        peak = float(np.abs(a).max()) if len(a) else 0.0
+        if peak > 0:
+            a = a * (.9 / peak)
+        pcm = (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
+        path.write_bytes(pcm)
+        return pcm
+
+    def free_tts(self):
+        with self.tts_lock:
+            if self.tts is not None:
+                self.tts = None
+                import gc
+                gc.collect()
+                self.torch.cuda.empty_cache()
+
+    def speaking(self):
+        while True:
+            try:
+                job = self.speech_jobs.get(timeout=5)
+            except queue.Empty:
+                if self.tts is not None and time.monotonic() - self.tts_used > TTS_IDLE_S:
+                    self.free_tts()
+                continue
+            try:
+                if job[0] == "prepare":
+                    started, made = time.perf_counter(), 0
+                    for text, lang in job[1]:
+                        if not self.phrase_path(text, lang).exists():
+                            self.make_speech(text, lang)
+                            made += 1
+                    self.free_tts()
+                    self.send("prepared", {"made": made, "seconds": round(time.perf_counter() - started, 1),
+                                           "gpu_gb": self.gpu_gb()})
+                    continue
+                job_id, text, lang = job
+                started = time.perf_counter()
+                pcm = self.make_speech(text, lang)
+                self.send("speech", job_id, pcm, {"ms": round(1000 * (time.perf_counter() - started))})
+            except Exception as exc:
+                self.send("error", f"speech: {exc!r}")
+                if job[0] != "prepare":
+                    self.send("speech", job[0], None, {"error": repr(exc)})
+
+
+def main():
+    from multiprocessing.connection import Client
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--models", required=True)
+    ap.add_argument("--mode", choices=("full", "light"), default="full")
+    args = ap.parse_args()
+    conn = Client(("127.0.0.1", args.port), authkey=bytes.fromhex(os.environ["S2I_VOICE_KEY"]))
+    worker = Worker(conn, args.models, args.mode)
+    try:
+        worker.load()
+        threading.Thread(target=worker.speaking, name="speaking", daemon=True).start()
+        worker.listen()
+    except (EOFError, ConnectionError):
+        pass
+    except Exception:
+        try:
+            worker.send("error", traceback.format_exc())
+        except Exception:
+            pass
+        raise
+
+
+if __name__ == "__main__":
+    main()

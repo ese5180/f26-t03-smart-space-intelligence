@@ -360,11 +360,12 @@ class TrackingSettings(BaseModel):
 
 class VoiceSettings(BaseModel):
     enabled: bool
+    gpu: bool = True
     port: str = Field(pattern=r"^(auto|COM\d{1,3}|/dev/[\w./-]{1,60})$")
     gateway: str = Field(min_length=1, max_length=40)
     wake_words: list[str] = Field(min_length=1, max_length=8)
     awake_s: int = Field(ge=3, le=60)
-    language: Literal["auto", "zh", "en"]
+    language: Literal["auto", "zh", "en", "ja", "ko", "es", "fr", "de"]
     volume: int = Field(ge=0, le=100)
     speed: float = Field(ge=.6, le=1.6)
     ask_on_check: bool
@@ -387,7 +388,7 @@ class VoiceSettings(BaseModel):
 class VoiceSay(BaseModel):
     text: str = Field(default="", max_length=200)
     key: Literal["", "test", "ask", "awake"] = ""
-    lang: Literal["zh", "en"] = "zh"
+    lang: Literal["zh", "en", "ja", "ko", "es", "fr", "de"] = "zh"
 
 
 class VoiceSound(BaseModel):

@@ -51,6 +51,7 @@ class Config:
     test_images: Path = None                        # folders of images that must fail, for the safety tests
     private: Path = None                            # where this computer keeps its signing key
     voice_models: Path = None                       # the voice assistant's models; None runs the Hub without it
+    voice_python: Path = None                       # the voice environment's Python, which runs the models (voice/worker.py)
 
 
 class Hub:
@@ -407,7 +408,7 @@ class Hub:
 
     async def _start_voice(self):
         from .voice.service import VoiceService
-        self.voice = VoiceService(self, self.config.voice_models)
+        self.voice = VoiceService(self, self.config.voice_models, self.config.voice_python)
         await self.voice.start()
 
     async def _stop_voice(self):
@@ -416,10 +417,11 @@ class Hub:
             await voice.stop()
 
     def _voice_settings(self, was, now):
-        """Turning the assistant on or off, or picking another port, starts or stops it; the volume goes to the node."""
+        """Turning the assistant on or off, Save graphics memory, or another port restarts it; the volume goes to the
+        node; the language model is loaded or let go as it is turned on or off."""
         if self.config.voice_models is None:
             return
-        restart = was["enabled"] != now["enabled"] or was["port"] != now["port"]
+        restart = was["enabled"] != now["enabled"] or was["port"] != now["port"] or was["gpu"] != now["gpu"]
         if restart:
             async def again():
                 await self._stop_voice()
@@ -428,6 +430,8 @@ class Hub:
             self.tasks.append(asyncio.create_task(again()))
         elif self.voice and self.voice.link and was["volume"] != now["volume"]:
             self.voice.link.volume(now["volume"])
+        if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
+            self.tasks.append(asyncio.create_task(self.voice._language_model()))
 
     def acknowledge_care(self, gateway_id):
         state = self.states[gateway_id]

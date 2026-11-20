@@ -359,16 +359,34 @@ class ServiceTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.hub = Hub(Config(Path(self.dir.name)))
         from s2i_hub.voice.service import VoiceService
-        self.service = VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), listener=mock.Mock(), speaker=mock.Mock())
+        self.worker = mock.Mock()
+        self.service = VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=self.worker)
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def test_what_the_node_hears_itself_say_is_dropped(self):
+    def test_what_the_node_hears_itself_say_is_not_sent_and_listening_starts_again_after(self):
         self.service._mic(1, L.MIC_PLAYING, b"\x00\x00")
-        self.service._mic(2, 0, b"\x01\x00")
-        self.assertIsNone(self.service.audio.get_nowait())
-        self.assertEqual(self.service.audio.get_nowait(), b"\x01\x00")
+        self.service._mic(2, L.MIC_PLAYING, b"\x00\x00")
+        self.service._mic(3, 0, b"\x01\x00")
+        self.assertEqual([c.args[0] for c in self.worker.send.call_args_list], [("reset",), ("audio", b"\x01\x00")])
+
+    def test_every_reply_is_made_ahead_in_every_language(self):
+        from s2i_hub.voice.replies import REPLIES
+        phrases = self.service.phrases()
+        self.assertEqual(len(phrases), sum(len(table) for table in REPLIES.values()))
+        self.assertEqual({lang for _, lang in phrases}, {"zh", "en", "ja", "ko", "es", "fr", "de"})
+
+    def test_save_graphics_memory_runs_the_worker_without_the_gpu(self):
+        self.assertEqual(self.service.mode, "full")
+        self.hub.settings.update({"voice": {"gpu": False}})
+        self.assertEqual(self.service.mode, "light")
+
+    def test_the_worker_needs_its_environment_and_models(self):
+        from s2i_hub.voice.worker_client import missing
+        gaps = missing(Path(self.dir.name) / "no-python.exe", Path(self.dir.name))
+        self.assertEqual(len(gaps), 3)
+        self.assertIn("install.ps1 -Voice", gaps[0])
 
     def test_a_spoken_light_command_changes_the_lights_scene(self):
         self.service.lights({"on": True, "color": [0, 60, 255]})
@@ -385,6 +403,50 @@ class ServiceTests(unittest.TestCase):
         self.service.lights({"on": True, "effect": "wave"})
         self.service.lights({"on": True, "color": [255, 0, 0]})
         self.assertEqual(self.hub.settings["lights"]["scene"]["effect"], "static")
+
+
+class ReplyTests(unittest.TestCase):
+    def test_every_language_says_everything(self):
+        from s2i_hub.voice.replies import REPLIES
+        for lang, table in REPLIES.items():
+            self.assertEqual(set(table), set(REPLIES["zh"]), lang)
+
+    def test_cantonese_is_answered_in_mandarin_and_an_unknown_language_in_the_rooms(self):
+        from s2i_hub.voice.replies import reply
+        self.assertEqual(reply("ok", "yue")[1], "zh")
+        self.assertEqual(reply("ok", "ja"), ("わかりました。", "ja"))
+        self.assertEqual(reply("ok", "xx")[1], "zh")
+
+
+class KeywordTests(unittest.TestCase):
+    """The keyword spotter hears a wake word before its sentence ends; the sentence brings the command."""
+
+    def assistant(self):
+        act = Act()
+        return Assistant(settings(), act), act
+
+    def test_wake_word_heard_by_sound_listens_without_speaking_over_the_command(self):
+        a, act = self.assistant()
+        a.keyword(0)
+        self.assertEqual((a.state(100), act.done), ("awake", []))
+        asyncio.run(a.heard("嗨，I two I，开灯", "zh", 1200, keyword="hi_s2i"))
+        self.assertEqual(act.done, [("lights", {"on": True}), ("say", "ok", "zh")])
+
+    def test_wake_word_alone_is_answered_once_the_sentence_ends(self):
+        a, act = self.assistant()
+        a.keyword(0)
+        asyncio.run(a.heard("你好，小爱。", "zh", 900, keyword="xiao_i"))
+        self.assertEqual(act.done, [("say", "awake", "zh")])
+        a.tick(5000)
+        self.assertEqual(len(act.done), 1)
+
+    def test_wake_word_with_no_sentence_after_it_is_answered_anyway(self):
+        a, act = self.assistant()
+        a.keyword(0)
+        a.tick(1000)
+        self.assertEqual(act.done, [])
+        a.tick(3500)
+        self.assertEqual(act.done, [("say", "awake", "zh")])
 
 
 class ApiTests(unittest.TestCase):

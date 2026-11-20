@@ -44,6 +44,8 @@ export class VoicePage {
     check('voice-lights', 'light_control');
     check('voice-llm', 'understand_with_llm');
     check('voice-keep-text', 'keep_text');
+    $('voice-save-gpu').addEventListener('change', () => this.change({gpu: !$('voice-save-gpu').checked}));
+    $('voice-lang').addEventListener('change', () => this.change({language: $('voice-lang').value}));
     const slide = (id, key, scale = 1) => $(id).addEventListener('input', () => {
       this.showRanges();
       this.change({[key]: Number($(id).value) / scale}, true);
@@ -57,9 +59,6 @@ export class VoicePage {
     text('voice-port', 'port', 'auto');
     text('voice-gateway', 'gateway', 'auto');
     $('voice-asks').addEventListener('change', () => this.change({max_asks: Number($('voice-asks').value)}));
-    for (const button of $('voice-lang').querySelectorAll('button')) {
-      button.addEventListener('click', () => this.change({language: button.dataset.lang}));
-    }
     $('voice-word-add').addEventListener('click', () => this.addWord());
     $('voice-word').addEventListener('keydown', (event) => { if (event.key === 'Enter') this.addWord(); });
     const action = (id, path, body, words) => $(id).addEventListener('click', async () => {
@@ -105,6 +104,8 @@ export class VoicePage {
     $('voice-lights').checked = v.light_control;
     $('voice-llm').checked = v.understand_with_llm;
     $('voice-keep-text').checked = v.keep_text;
+    $('voice-save-gpu').checked = !v.gpu;
+    $('voice-lang').value = v.language;
     $('voice-awake').value = v.awake_s;
     $('voice-volume').value = v.volume;
     $('voice-speed').value = Math.round(v.speed * 100);
@@ -113,9 +114,6 @@ export class VoicePage {
     $('voice-llm-model').value = v.llm_model;
     $('voice-port').value = v.port;
     $('voice-gateway').value = v.gateway;
-    for (const button of $('voice-lang').querySelectorAll('button')) {
-      button.setAttribute('aria-pressed', String(button.dataset.lang === v.language));
-    }
     this.showRanges();
     this.showWords();
   }
@@ -215,6 +213,11 @@ export class VoicePage {
     sum.textContent = state === 'problem' ? 'Not running' : state === 'off' ? 'Off' : node?.connected ? 'Speaker node connected' : 'Speaker node not found';
     sum.dataset.tone = state === 'problem' || (s.running && !node?.connected) ? 'warn' : '';
     $('voice-saying').textContent = s.saying?.text ?? '-';
+    const info = s.worker?.info;
+    const llm = s.mode === 'light' ? 'rules only' : s.llm_problem ? `rules only (${s.llm_problem})` : 'rules and the language model';
+    $('voice-engines').textContent = !s.running ? '-' : info
+      ? `${info.asr}, ${info.gpu_gb} GB of graphics memory; understanding by ${llm}`
+      : s.mode === 'light' ? 'Starting, without the graphics card' : 'Starting';
     if (s.last && (!this.lastHeard || (s.last.t_ms ?? 0) >= (this.lastHeard.t_ms ?? 0))) this.showHeard(s.last);
     // Waking and talking need the models; the node's own sounds need only the node
     for (const id of ['voice-wake', 'voice-test']) $(id).disabled = !s.running || !s.models_ready;

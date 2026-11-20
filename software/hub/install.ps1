@@ -1,7 +1,12 @@
 # Set up S2I Hub on a Windows computer: a Python environment, its packages and a desktop icon.
 # Run from anywhere: powershell -ExecutionPolicy Bypass -File software\hub\install.ps1
-# Add -Voice for the voice assistant on the speaker node: sherpa-onnx and its models, about 320 MB from the
-# k2-fsa/sherpa-onnx releases on GitHub (Apache-2.0), into %USERPROFILE%\.s2i\voice-models.
+# Add -Voice for the voice assistant on the speaker node. It makes a second environment (%USERPROFILE%\.s2i\venvs\voice)
+# that runs the speech models apart from the Hub, about 11 GB in all:
+#   PyTorch 2.15 for CUDA 13.2 (RTX 50 cards need CUDA 12.8 or later), transformers 5.15.1, faster-qwen3-tts 0.5.4,
+#   silero-vad 6.2.3, sherpa-onnx 2.0.2;
+#   Qwen3-ASR-0.6B and Qwen3-TTS-12Hz-0.6B-CustomVoice from Hugging Face; sherpa-onnx's zh-en keyword spotter and
+#   SenseVoice-Small from its GitHub releases, into %USERPROFILE%\.s2i\voice-models;
+#   Qwen3.5-4B (Q4_K_M) for LM Studio, if LM Studio is installed.
 param([switch]$Voice)
 
 $ErrorActionPreference = "Stop"
@@ -21,28 +26,37 @@ Write-Output "Installing packages"
 if ($LASTEXITCODE -ne 0) { throw "Installing the packages failed. Check the internet connection and run this again." }
 
 if ($Voice) {
-    Write-Output "Installing the voice assistant"
-    & (Join-Path $venv "Scripts\python.exe") -m pip install --quiet --no-cache-dir "sherpa-onnx==2.0.2" numpy
-    if ($LASTEXITCODE -ne 0) { throw "Installing sherpa-onnx failed. Check the internet connection and run this again." }
+    Write-Output "Installing the voice assistant (about 11 GB)"
+    $voiceVenv = Join-Path $env:USERPROFILE ".s2i\venvs\voice"
+    $vpy = Join-Path $voiceVenv "Scripts\python.exe"
+    if (-not (Test-Path $vpy)) { & $make[0] $make[1..($make.Length - 1)] -m venv $voiceVenv }
+    & $vpy -m pip install --quiet "torch==2.15.0" --index-url https://download.pytorch.org/whl/cu132
+    if ($LASTEXITCODE -ne 0) { throw "Installing PyTorch failed." }
+    # transformers is held at 5.15.1: the Qwen3-TTS code breaks on 5.23 (Mimi's upsample became read-only)
+    & $vpy -m pip install --quiet "faster-qwen3-tts==0.5.4" "transformers==5.15.1" "silero-vad==6.2.3" "onnxruntime==1.32.0" "sherpa-onnx==2.0.2" numpy scipy soundfile soxr accelerate
+    if ($LASTEXITCODE -ne 0) { throw "Installing the speech packages failed." }
     $models = Join-Path $env:USERPROFILE ".s2i\voice-models"
     New-Item -ItemType Directory -Force $models | Out-Null
     $base = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
-    $files = @(
-        @{url = "$base/asr-models/silero_vad.onnx"; name = "silero_vad.onnx"},
-        @{url = "$base/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"; name = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"},
-        @{url = "$base/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"; name = "kokoro-int8-multi-lang-v1_1"}
-    )
-    foreach ($file in $files) {
-        $target = Join-Path $models $file.name
-        if (Test-Path $target) { Write-Output "  have $($file.name)"; continue }
-        $download = Join-Path $models ([IO.Path]::GetFileName($file.url))
-        Write-Output "  fetching $($file.url)"
-        Invoke-WebRequest -Uri $file.url -OutFile $download -UseBasicParsing
-        if ($download.EndsWith(".tar.bz2")) {
-            tar -xjf $download -C $models
-            if ($LASTEXITCODE -ne 0) { throw "Unpacking $download failed" }
-            Remove-Item $download
-        }
+    foreach ($file in @("kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20", "asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09")) {
+        $name = Split-Path $file -Leaf
+        if (Test-Path (Join-Path $models $name)) { Write-Output "  have $name"; continue }
+        $download = Join-Path $models "$name.tar.bz2"
+        Write-Output "  fetching $name"
+        Invoke-WebRequest -Uri "$base/$file.tar.bz2" -OutFile $download -UseBasicParsing
+        tar -xjf $download -C $models
+        if ($LASTEXITCODE -ne 0) { throw "Unpacking $download failed" }
+        Remove-Item $download
+    }
+    Write-Output "  fetching Qwen3-ASR-0.6B and Qwen3-TTS-0.6B from Hugging Face"
+    & $vpy -c "from huggingface_hub import snapshot_download as s; d=r'$models\hf'; s('Qwen/Qwen3-ASR-0.6B-hf', cache_dir=d); s('Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice', cache_dir=d)"
+    if ($LASTEXITCODE -ne 0) { throw "Fetching the speech models failed." }
+    $lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
+    if (Test-Path $lms) {
+        Write-Output "  fetching Qwen3.5-4B for LM Studio"
+        & $lms get "https://huggingface.co/lmstudio-community/Qwen3.5-4B-GGUF@Q4_K_M" --gguf -y
+    } else {
+        Write-Output "  LM Studio is not installed: the assistant will understand by its rules alone"
     }
 }
 

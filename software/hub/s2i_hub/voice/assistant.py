@@ -18,6 +18,7 @@ from . import wake
 from .replies import HEARD
 
 ANSWER_WAIT_MS = 12_000   # no answer this long after the question has been said: ask again
+KEYWORD_ALONE_MS = 3_000  # the wake word was heard but no sentence followed this long: it was said on its own
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
 
@@ -35,6 +36,7 @@ class Assistant:
         self.lang = None             # the language the resident last spoke, for questions nobody has answered yet
         self.last = None             # what was last heard, for the page
         self._clock = 0              # the latest time given, for callbacks that come with none
+        self.keyword_ms = None       # when the keyword spotter last heard a wake word that no sentence has used yet
 
     @property
     def voice(self):
@@ -106,8 +108,19 @@ class Assistant:
                 self._ask(now)
             else:
                 self.asked_ms = None   # silence: the Hub's own timers decide when staff are told
+        if self.keyword_ms is not None and now - self.keyword_ms >= KEYWORD_ALONE_MS:
+            self.keyword_ms = None
+            self.act.say("awake", self._lang())
         if self.awake_until is not None and now >= self.awake_until:
             self.awake_until = None
+
+    def keyword(self, now):
+        """The keyword spotter heard a wake word, before the sentence it is in has ended. It listens from now, but says
+        nothing yet: what follows in the same breath is the command, and the sentence brings it."""
+        if not self.voice["enabled"]:
+            return
+        self.awake_until = now + self.voice["awake_s"] * 1000
+        self.keyword_ms = now
 
     def wake(self, now, lang=None):
         """Woken by name, or by the Wake button."""
@@ -116,12 +129,16 @@ class Assistant:
 
     # What it hears
 
-    async def heard(self, text, lang, now):
-        """One sentence the recogniser wrote down. Returns the meaning it was given."""
+    async def heard(self, text, lang, now, keyword=None):
+        """One sentence the recogniser wrote down; keyword is the wake word the spotter heard in it, if any. Returns the
+        meaning it was given."""
         self._clock = now
         if not self.voice["enabled"]:
             return None
         woke, rest = wake.find(text, self.voice["wake_words"])
+        if not woke and (keyword or self.keyword_ms is not None):
+            woke, rest = True, wake.find(text)[1]   # heard by sound though written down otherwise: the rest is the command
+        self.keyword_ms = None
         awake = self.awake_until is not None and now < self.awake_until
         if woke and not rest:
             self.wake(now, lang)

@@ -1,4 +1,5 @@
-"""What the assistant says, in each language it can speak. A language with no voice yet is answered in the room's own."""
+"""What the assistant says, in each language its voice speaks (Qwen3-TTS: worker.py). Cantonese is answered in
+Mandarin, which has no Cantonese voice yet; a language with no table at all is answered in the room's own."""
 
 REPLIES = {
     "zh": {
@@ -29,10 +30,80 @@ REPLIES = {
         "not_understood": "Sorry, I didn't get that. Could you say it again?",
         "test": "Hello, I'm S2I.",
     },
+    "ja": {
+        "ask": "大丈夫ですか？助けが必要ですか？大丈夫なら、「大丈夫」と言ってください。",
+        "ask_again": "よく聞こえませんでした。助けが必要ですか？大丈夫なら、「大丈夫」と言ってください。",
+        "fine": "わかりました。大丈夫でよかったです。",
+        "fine_floor": "わかりました。まだ床にいるようなので、見守っています。起き上がれなければスタッフに知らせます。",
+        "fine_told": "わかりました。スタッフに伝えます。もう向かっています。",
+        "help": "わかりました。すぐにスタッフに知らせます。動かずに待っていてください。",
+        "told": "スタッフに知らせました。すぐに来ますので、お待ちください。",
+        "awake": "はい。",
+        "ok": "わかりました。",
+        "lights_away": "今、ライトがつながっていません。",
+        "not_understood": "すみません、もう一度言ってください。",
+        "test": "こんにちは、S2Iです。",
+    },
+    "ko": {
+        "ask": "괜찮으세요? 도움이 필요하세요? 괜찮으시면 \"괜찮아요\"라고 말해 주세요.",
+        "ask_again": "잘 못 들었어요. 도움이 필요하세요? 괜찮으시면 \"괜찮아요\"라고 말해 주세요.",
+        "fine": "알겠습니다. 괜찮으시다니 다행이에요.",
+        "fine_floor": "알겠습니다. 아직 바닥에 계신 것 같아서 계속 지켜볼게요. 일어나지 못하시면 직원에게 알릴게요.",
+        "fine_told": "알겠습니다. 직원에게 전할게요. 이미 오고 있어요.",
+        "help": "알겠습니다. 지금 바로 직원에게 알릴게요. 움직이지 말고 기다려 주세요.",
+        "told": "직원에게 알렸어요. 곧 올 거예요. 잠시만 기다려 주세요.",
+        "awake": "네.",
+        "ok": "알겠습니다.",
+        "lights_away": "지금 조명이 연결되어 있지 않아요.",
+        "not_understood": "죄송해요, 다시 말씀해 주시겠어요?",
+        "test": "안녕하세요, S2I입니다.",
+    },
+    "es": {
+        "ask": "¿Está bien? ¿Necesita ayuda? Si está bien, diga «estoy bien».",
+        "ask_again": "No le he entendido. ¿Necesita ayuda? Si está bien, diga «estoy bien».",
+        "fine": "De acuerdo. Me alegro de que esté bien.",
+        "fine_floor": "De acuerdo. Parece que sigue en el suelo; seguiré atento y avisaré al personal si no se levanta.",
+        "fine_told": "De acuerdo, se lo diré al personal. Ya vienen de camino.",
+        "help": "De acuerdo, aviso al personal ahora mismo. No se mueva, llegarán pronto.",
+        "told": "He avisado al personal. Espere, por favor, ya vienen.",
+        "awake": "¿Sí?",
+        "ok": "De acuerdo.",
+        "lights_away": "La tira de luz no está conectada ahora.",
+        "not_understood": "Perdone, no le he entendido. ¿Puede repetirlo?",
+        "test": "Hola, soy S2I.",
+    },
+    "fr": {
+        "ask": "Ça va ? Avez-vous besoin d'aide ? Si tout va bien, dites « ça va ».",
+        "ask_again": "Je n'ai pas bien entendu. Avez-vous besoin d'aide ? Si tout va bien, dites « ça va ».",
+        "fine": "D'accord. Content que tout aille bien.",
+        "fine_floor": "D'accord. Vous semblez toujours au sol ; je reste attentif et je préviendrai le personnel si vous ne vous relevez pas.",
+        "fine_told": "D'accord, je le dirai au personnel. Ils sont déjà en route.",
+        "help": "D'accord, je préviens le personnel tout de suite. Ne bougez pas, ils arrivent.",
+        "told": "J'ai prévenu le personnel. Patientez, ils arrivent.",
+        "awake": "Oui ?",
+        "ok": "D'accord.",
+        "lights_away": "Le ruban lumineux n'est pas connecté pour le moment.",
+        "not_understood": "Pardon, je n'ai pas compris. Pouvez-vous répéter ?",
+        "test": "Bonjour, je suis S2I.",
+    },
+    "de": {
+        "ask": "Geht es Ihnen gut? Brauchen Sie Hilfe? Wenn alles in Ordnung ist, sagen Sie „mir geht's gut“.",
+        "ask_again": "Ich habe Sie nicht verstanden. Brauchen Sie Hilfe? Wenn alles in Ordnung ist, sagen Sie „mir geht's gut“.",
+        "fine": "In Ordnung. Schön, dass es Ihnen gut geht.",
+        "fine_floor": "In Ordnung. Sie scheinen noch am Boden zu sein; ich passe weiter auf und sage dem Personal Bescheid, wenn Sie nicht aufstehen.",
+        "fine_told": "In Ordnung, ich sage es dem Personal. Es ist schon unterwegs.",
+        "help": "In Ordnung, ich sage dem Personal sofort Bescheid. Bitte bewegen Sie sich nicht, es kommt gleich.",
+        "told": "Ich habe dem Personal Bescheid gesagt. Bitte warten Sie, es ist unterwegs.",
+        "awake": "Ja?",
+        "ok": "In Ordnung.",
+        "lights_away": "Der Lichtstreifen ist gerade nicht verbunden.",
+        "not_understood": "Entschuldigung, das habe ich nicht verstanden. Können Sie es wiederholen?",
+        "test": "Hallo, ich bin S2I.",
+    },
 }
-LANGUAGES = {"zh": "中文", "en": "English"}
-# What the recogniser hears, and the voice used to answer each (a language with no voice of its own borrows one).
-HEARD = {"zh": "zh", "yue": "zh", "en": "en", "ja": "en", "ko": "en"}
+LANGUAGES = {"zh": "中文", "en": "English", "ja": "日本語", "ko": "한국어", "es": "Español", "fr": "Français", "de": "Deutsch"}
+# What the recogniser hears, and the voice used to answer each.
+HEARD = {"zh": "zh", "yue": "zh", "en": "en", "ja": "ja", "ko": "ko", "es": "es", "fr": "fr", "de": "de"}
 
 
 def reply(key, lang, default="zh"):
