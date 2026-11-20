@@ -486,6 +486,25 @@ class ServiceTests(unittest.TestCase):
 
         asyncio.run(go())
 
+    def test_an_interrupted_reply_stops_being_made(self):
+        """A reply cut short by its name or "别说了" must not keep the voice busy for the next one."""
+        async def go():
+            s = self.service
+            s.loop = asyncio.get_running_loop()
+            self.worker.ready = True
+            s.say("custom", "zh", text="这是一个很长的回答。")
+            await asyncio.sleep(.02)
+            asked = self.worker.send.call_args.args[0]
+            self.assertEqual(asked[0], "stream")
+            s._handle(("speech_part", asked[1], b"\x01\x00"))
+            await asyncio.sleep(.02)
+            s.stop()
+            await asyncio.sleep(.02)
+            self.assertEqual(self.worker.send.call_args.args[0], ("cancel", asked[1]))
+            self.assertNotIn(asked[1], s.streams)
+
+        asyncio.run(go())
+
     def test_bie_shuo_le_while_it_talks_stops_it_unless_it_is_saying_that_itself(self):
         self.service.assistant = mock.Mock()
         self.service.saying = {"text": "好的，我马上帮你看看。", "lang": "zh"}

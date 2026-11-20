@@ -11,7 +11,7 @@ these packages.
 Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
   Hub -> here: ("audio", pcm16 bytes), ("echo", pcm16 bytes) heard while the node talks, ("far", pcm16 bytes) what
                it is about to say, ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
-               ("stream", id, text, lang) speech made and sent piece by piece,
+               ("stream", id, text, lang) speech made and sent piece by piece, ("cancel", id) to stop making it,
                ("warm",) to have the voice ready for a reply in its own words, ("speed", factor), ("quit",)
   here -> Hub: ("ready", info), ("wake", info) with alone: true when nothing followed it, ("sentence", info),
                ("speech", id, pcm16 bytes or None, info), ("speech_part", id, pcm16 bytes) ... ("speech_end", id, info),
@@ -244,6 +244,7 @@ class Worker:
         self.tts_parked = None            # the speech model in the PC's memory while it is off the GPU
         self.stream_rate = 2.0            # seconds of speech made per second, as last measured
         self.speed = 1.0                  # the speaking speed setting: speech is stretched to it as it is sent
+        self.cancelled = set()            # streamed speech the Hub no longer wants
         self.tts_used = 0.0
         self.tts_lock = threading.Lock()
         # Capturing CUDA graphs (the speech model's first sentence after loading) fails, and takes down whatever else
@@ -372,6 +373,9 @@ class Worker:
                     self.send("speech", message[1], self.at_speed(self.tighten(path.read_bytes())), {"ms": 0})
                 else:
                     self.speech_jobs.put(message[1:])
+                continue
+            if kind == "cancel":
+                self.cancelled.add(message[1])
                 continue
             if kind == "speed":
                 self.speed = min(1.6, max(.6, float(message[1])))
@@ -616,6 +620,8 @@ class Worker:
                         instruct=self.style or None, temperature=TTS_TEMPERATURE, chunk_size=STREAM_CHUNK):
                     if resample is None:
                         resample = soxr.ResampleStream(sr, RATE, 1, dtype="float32")
+                    if job_id in self.cancelled:
+                        break   # interrupted: the voice is wanted for what comes next
                     out(cut.push(resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN))
                 rest = resample.resample_chunk(np.zeros(0, np.float32), last=True) if resample else np.zeros(0)
                 going = True
@@ -626,6 +632,7 @@ class Worker:
         if held:
             first = first if first is not None else time.perf_counter() - started
             self.send("speech_part", job_id, b"".join(held))
+        self.cancelled.discard(job_id)
         self.send("speech_end", job_id, {"first_ms": round(1000 * first) if first is not None else None,
                                          "ms": round(1000 * (time.perf_counter() - started)),
                                          "rate": round(self.stream_rate, 2)})
@@ -716,7 +723,11 @@ class Worker:
                         self.load_tts()
                     continue
                 if job[0] == "stream":
-                    self.stream_speech(*job[1:4])
+                    if job[1] in self.cancelled:
+                        self.cancelled.discard(job[1])
+                        self.send("speech_end", job[1], {"cancelled": True})
+                    else:
+                        self.stream_speech(*job[1:4])
                     continue
                 if job[0] == "prepare":
                     started, made = time.perf_counter(), 0

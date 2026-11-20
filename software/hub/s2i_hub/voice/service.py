@@ -79,6 +79,7 @@ class VoiceService:
         self.speech_made = None         # the last streamed sentence: first sound, and how fast the voice was made
         self.pending = {}               # speech request id -> future
         self.streams = {}               # streamed speech request id -> asyncio.Queue of pieces, ended by None
+        self.saying_task = None         # what say() is still fetching, cancelled by the next say or a stop
         self.ids = itertools.count(1)
         self.heard_count = 0
         self.saying = None              # what is being said now, for the page
@@ -239,10 +240,12 @@ class VoiceService:
         self.streams[job] = pieces
         self.worker.send(("stream", job, words, lang))
         wait = SPEECH_WAIT_S
+        ended = False
         try:
             while True:
                 piece = await asyncio.wait_for(pieces.get(), wait)
                 if piece is None:
+                    ended = True
                     return
                 wait = PIECE_WAIT_S
                 yield piece
@@ -250,6 +253,9 @@ class VoiceService:
             return
         finally:
             self.streams.pop(job, None)
+            if not ended and self.worker:
+                # Interrupted or given up on: the worker stops making it, so the next reply is not queued behind it
+                self.worker.send(("cancel", job))
 
     # What the assistant asks of the room (act)
 
@@ -292,13 +298,20 @@ class VoiceService:
                 stream.put(CHIME)   # no voice for it: the chime at least says the assistant is there
             stream.put(None)
 
-        self.loop.create_task(run())
+        self._cancel_saying()
+        self.saying_task = self.loop.create_task(run())
+
+    def _cancel_saying(self):
+        if self.saying_task is not None and not self.saying_task.done():
+            self.saying_task.cancel()
+        self.saying_task = None
 
     def sound(self, name, repeat=0):
         self.link.sound(name, repeat)
 
     def stop(self):
         self.link.stop_sound()
+        self._cancel_saying()
 
     def warm(self):
         if self.worker and self.mode == "full":
