@@ -735,6 +735,10 @@ class Worker:
                         if not self.phrase_path(text, lang).exists():
                             self.make_speech(text, lang)
                             made += 1
+                    if self.mode == "full" and self.tts is None and self.tts_parked is None:
+                        # Loaded once now and kept in the PC's memory, so that the first reply in its own words after
+                        # a start waits about 2 s for the voice rather than 9 s from the disk (11/20)
+                        self.load_tts()
                     self.free_tts()
                     self.send("prepared", {"made": made, "seconds": round(time.perf_counter() - started, 1),
                                            "gpu_gb": self.gpu_gb()})
