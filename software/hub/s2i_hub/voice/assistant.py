@@ -10,8 +10,13 @@ once staff have been told, it ends nothing. Whatever it cannot understand it ask
 silence changes nothing, and the Hub's own timers still tell staff. When staff are told (care.alert) it says so and
 sounds the alarm, which stops when the concern ends.
 
+Once woken, what the rules do not place goes to act.think, the local language model with what the Hub knows of the
+room (brain.py): other ways of asking for the light, the room's services, questions and small talk, answered in the
+language spoken. It listens again for awake_s from when it has finished speaking, not from when it was spoken to.
+
 act needs: say(key, lang, chime=False, then=None), sound(name, repeat), stop(), spoken(answer) -> notes,
-lights(change) -> bool, understood(meaning, text, lang, woke), and llm(text, asking) -> awaitable Meaning or None.
+lights(change) -> bool, room(change), understood(meaning, text, lang, woke), warm(), llm(text, asking) -> awaitable
+Meaning or None, and think(text, lang) -> awaitable dict (intent, light, room, say) or None.
 """
 from . import understand as U
 from . import wake
@@ -121,11 +126,21 @@ class Assistant:
             return
         self.awake_until = now + self.voice["awake_s"] * 1000
         self.keyword_ms = now
+        self.act.warm()   # a reply in its own words will need the voice soon
 
     def wake(self, now, lang=None):
         """Woken by name, or by the Wake button."""
         self.awake_until = now + self.voice["awake_s"] * 1000
-        self.act.say("awake", self._lang(lang))
+        self.act.warm()
+        self._reply("awake", self._lang(lang))
+
+    def _reply(self, key, lang, text=None):
+        """Says something while awake, and listens again for awake_s once it has been said."""
+        self.act.say(key, lang, text=text, then=self._listen_again)
+
+    def _listen_again(self):
+        if self.awake_until is not None:
+            self.awake_until = max(self.awake_until, self._clock + self.voice["awake_s"] * 1000)
 
     # What it hears
 
@@ -137,7 +152,7 @@ class Assistant:
             return None
         woke, rest = wake.find(text, self.voice["wake_words"])
         if not woke and (keyword or self.keyword_ms is not None):
-            woke, rest = True, wake.find(text)[1]   # heard by sound though written down otherwise: the rest is the command
+            woke, rest = True, wake.after_wake_word(text)   # heard by sound though written down otherwise
         self.keyword_ms = None
         awake = self.awake_until is not None and now < self.awake_until
         if woke and not rest:
@@ -148,10 +163,16 @@ class Assistant:
         asking = self.asking or self.alarm
         meaning = U.by_rules(said, asking=asking)
         listening = asking or awake or woke
-        if meaning.kind in (U.UNCLEAR, U.NONE) and listening and self.voice["understand_with_llm"] and said:
+        thought = None
+        if meaning.kind in (U.UNCLEAR, U.NONE) and asking and self.voice["understand_with_llm"] and said:
             better = await self.act.llm(said, asking)
             if better is not None and better.kind not in (U.NONE,):
                 meaning = better
+        elif meaning.kind in (U.UNCLEAR, U.NONE) and (awake or woke) and said:
+            thought = await self.act.think(said, lang)
+            if thought is not None:
+                kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
+                meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain")
         if woke:
             self.awake_until = now + self.voice["awake_s"] * 1000
         self._note(meaning, text, lang, woke)
@@ -167,14 +188,23 @@ class Assistant:
         if not (awake or woke):
             return meaning
         self.awake_until = now + self.voice["awake_s"] * 1000   # a conversation keeps it awake
+        own = thought["say"] if thought and thought.get("say") else None
         if meaning.kind == U.LIGHT and self.voice["light_control"]:
-            self.act.say("ok" if self.act.lights(meaning.light) else "lights_away", reply_lang)
+            if self.act.lights(meaning.light):
+                self._reply("ok", reply_lang, own)
+            else:
+                self._reply("lights_away", reply_lang)
+        elif meaning.kind == "room":
+            self.act.room(thought["room"])
+            self._reply("ok", reply_lang, own)
         elif meaning.kind == U.STOP:
             self.act.stop()
         elif meaning.kind == U.FINE:
-            self.act.say("ok", reply_lang)
+            self._reply("ok", reply_lang)
+        elif own:
+            self._reply("custom", reply_lang, own)
         else:
-            self.act.say("not_understood", reply_lang)
+            self._reply("not_understood", reply_lang)
         return meaning
 
     def _answer(self, meaning, lang, now):

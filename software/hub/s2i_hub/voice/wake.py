@@ -28,6 +28,22 @@ def _loose(word):
     return r"\s*".join(letters)
 
 
+LEADING_GREETING = re.compile(r"^\s*" + GREETING + r"[\s,，、]*|^\s*(你好|您好|哈喽)[\s,，、]*", re.I)
+FIRST_CLAUSE = re.compile(r"^([^,，。.!！?？]{0,8})[,，。.!！?？]\s*")
+
+
+def after_wake_word(text):
+    """What follows a wake word the keyword spotter heard but the recogniser wrote down otherwise ("你好，小安。",
+    "嗨，I two I，开灯"): the greeting and the short clause after it are the wake word."""
+    plain = (text or "").strip()
+    greeting = LEADING_GREETING.match(plain)
+    if greeting:
+        plain = plain[greeting.end():]
+        clause = FIRST_CLAUSE.match(plain)
+        plain = plain[clause.end():] if clause else ("" if len(plain) <= 8 else plain)
+    return _plain(plain)
+
+
 def find(text, extra=()):
     """Returns (woke, the rest of the sentence after the wake word)."""
     plain = _plain(text)

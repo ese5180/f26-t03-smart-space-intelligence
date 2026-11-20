@@ -8,7 +8,8 @@ model leaves the GPU when idle. Standalone on purpose: it imports nothing from t
 these packages.
 
 Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
-  Hub -> here: ("audio", pcm16 bytes), ("reset",), ("speak", id, text, lang), ("prepare", [(text, lang), ...]), ("quit",)
+  Hub -> here: ("audio", pcm16 bytes), ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
+               ("warm",) to have the voice ready for a reply in its own words, ("quit",)
   here -> Hub: ("ready", info), ("wake", info), ("sentence", info), ("speech", id, pcm16 bytes or None, info),
                ("prepared", info), ("error", text)
 """
@@ -136,6 +137,9 @@ class Worker:
             if kind == "speak":
                 self.speech_jobs.put(message[1:])
                 continue
+            if kind == "warm":
+                self.speech_jobs.put(("warm",))
+                continue
             if kind == "prepare":
                 self.speech_jobs.put(("prepare", message[1]))
                 continue
@@ -190,18 +194,26 @@ class Worker:
     def voice(lang):
         return TTS_VOICES.get(lang, "serena")
 
-    def make_speech(self, text, lang):
-        """16 kHz int16 speech, from the disk if made before. None if it cannot be made in this mode."""
+    def load_tts(self):
+        """The speech model onto the GPU, with one short sentence to set up its kernels: about 4 s once loaded before."""
+        with self.tts_lock:
+            if self.tts is None:
+                from faster_qwen3_tts import FasterQwen3TTS
+                self.tts = FasterQwen3TTS.from_pretrained(TTS_MODEL, cache_dir=self.models / "hf")
+                self.tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
+            self.tts_used = time.monotonic()
+
+    def make_speech(self, text, lang, keep=True):
+        """16 kHz int16 speech, from the disk if made before; kept there if keep. None if it cannot be made in this
+        mode."""
         path = self.phrase_path(text, lang)
         if path.exists():
             return path.read_bytes()
         if self.mode != "full":
             return None
         np = self.np
+        self.load_tts()
         with self.tts_lock:
-            if self.tts is None:
-                from faster_qwen3_tts import FasterQwen3TTS
-                self.tts = FasterQwen3TTS.from_pretrained(TTS_MODEL, cache_dir=self.models / "hf")
             self.tts_used = time.monotonic()
             audio, sr = self.tts.generate_custom_voice(text=text, speaker=self.voice(lang),
                                                        language=TTS_LANGUAGES.get(lang, "Chinese"), temperature=.7)
@@ -211,7 +223,8 @@ class Worker:
         if peak > 0:
             a = a * (.9 / peak)
         pcm = (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
-        path.write_bytes(pcm)
+        if keep:
+            path.write_bytes(pcm)
         return pcm
 
     def free_tts(self):
@@ -231,6 +244,10 @@ class Worker:
                     self.free_tts()
                 continue
             try:
+                if job[0] == "warm":
+                    if self.mode == "full":
+                        self.load_tts()
+                    continue
                 if job[0] == "prepare":
                     started, made = time.perf_counter(), 0
                     for text, lang in job[1]:
@@ -241,9 +258,10 @@ class Worker:
                     self.send("prepared", {"made": made, "seconds": round(time.perf_counter() - started, 1),
                                            "gpu_gb": self.gpu_gb()})
                     continue
-                job_id, text, lang = job
+                job_id, text, lang = job[:3]
+                keep = job[3] if len(job) > 3 else True
                 started = time.perf_counter()
-                pcm = self.make_speech(text, lang)
+                pcm = self.make_speech(text, lang, keep)
                 self.send("speech", job_id, pcm, {"ms": round(1000 * (time.perf_counter() - started))})
             except Exception as exc:
                 self.send("error", f"speech: {exc!r}")

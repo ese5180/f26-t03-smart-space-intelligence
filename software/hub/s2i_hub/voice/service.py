@@ -13,18 +13,21 @@ What was said stays in memory for the page; the timeline keeps what it meant, an
 """
 import array
 import asyncio
+from collections import deque
+from datetime import datetime
 import itertools
 import math
 from pathlib import Path
 import time
 
-from . import llm, lmstudio, replies
+from . import brain, llm, lmstudio, replies
 from .assistant import Assistant
 from .link import MIC_PLAYING, NodeLink, RATE
 from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
+RECENT = 20                  # the conversation shown on the Voice page, kept in memory only
 DEFAULT_PYTHON = Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe"
 
 
@@ -66,6 +69,7 @@ class VoiceService:
         self.heard_count = 0
         self.saying = None              # what is being said now, for the page
         self.prepared = None
+        self.recent = deque(maxlen=RECENT)
 
     @property
     def settings(self):
@@ -164,32 +168,34 @@ class VoiceService:
     def wake(self):
         self.assistant.wake(wall_ms())
 
-    async def _speech(self, words, lang):
+    async def _speech(self, words, lang, keep=True):
         speech = self.cache.get((words, lang))
         if speech is not None or not (self.worker and self.worker.ready):
             return speech
         job = next(self.ids)
         future = self.loop.create_future()
         self.pending[job] = future
-        self.worker.send(("speak", job, words, lang))
+        self.worker.send(("speak", job, words, lang, keep))
         try:
             speech = await asyncio.wait_for(future, SPEECH_WAIT_S)
         except asyncio.TimeoutError:
             self.pending.pop(job, None)
             return None
-        if speech:
+        if speech and keep:
             self.cache[(words, lang)] = speech
         return speech
 
     # What the assistant asks of the room (act)
 
     def say(self, key, lang, chime=False, then=None, text=None):
-        words, voice = (text, lang) if text else replies.reply(key, lang)
+        words, voice = (text, replies.HEARD.get(lang, "en")) if text else replies.reply(key, lang)
         self.saying = {"text": words, "lang": voice}
+        if self.recent and self.recent[-1].get("reply") is None and time.time() - self.recent[-1]["t"] < 15:
+            self.recent[-1]["reply"] = words
         done = (lambda: self.loop.call_soon_threadsafe(then)) if then else None
 
         async def run():
-            speech = await self._speech(words, voice)
+            speech = await self._speech(words, voice, keep=not text)
             if not speech:
                 # No voice for it: the chime at least says the assistant is there.
                 self.link.speak(CHIME, done=done)
@@ -203,6 +209,35 @@ class VoiceService:
 
     def stop(self):
         self.link.stop_sound()
+
+    def warm(self):
+        if self.worker and self.mode == "full":
+            self.worker.send(("warm",))
+
+    def room(self, change):
+        """Do not disturb or ask housekeeping, as the guest buttons do."""
+        if change:
+            self.hub.update_settings({"guest": change})
+
+    async def think(self, text, lang):
+        if not self.settings["understand_with_llm"] or self.mode != "full":
+            return None
+        gateway = self.gateway()
+        state = self.hub.states.get(gateway)
+        people = occupancy = None
+        if state is not None and state.connected and state.frame:
+            people = len([t for t in state.frame.get("targets", []) if t.get("id", 0) < 250])
+        if state is not None:
+            occupancy = state.occupancy(wall_ms()).get("state")
+        director = self.hub.directors.get(gateway)
+        scene = self.hub.settings["lights"]["scene"]
+        light = {**scene, "online": bool(director and director.online)}
+        care = {"asking": "asking after", "alarm": "calling staff for"}.get(self.assistant.state(wall_ms()))
+        facts = brain.facts(datetime.now().strftime("%A %Y-%m-%d %H:%M"), self.hub.settings["room_name"], people, occupancy,
+                            light, self.hub.settings["guest"], care)
+        language = self.settings["language"]
+        prompt_text = text if language == "auto" else f"{text}\n(Answer in {replies.LANGUAGES.get(language, language)}.)"
+        return await brain.think(prompt_text, self.settings["llm_url"], self.settings["llm_model"], facts)
 
     def spoken(self, answer):
         gateway = self.gateway()
@@ -234,6 +269,7 @@ class VoiceService:
         detail = {"meaning": meaning.kind, "lang": lang, "woke": woke, "by": meaning.source}
         if meaning.light:
             detail["light"] = meaning.light
+        self.recent.append({"t": time.time(), "text": text, **detail, "reply": None})
         if self.settings["keep_text"]:
             detail["text"] = text
         self.hub.voice_note(gateway, detail, text)
@@ -258,4 +294,5 @@ class VoiceService:
                 "models_ready": bool(self.worker and self.worker.ready), "mode": self.mode, "worker": worker,
                 "llm_problem": self.llm_problem, "prepared": self.prepared,
                 "node": self.link.snapshot() if self.link else None, "gateway": self.gateway(),
-                "heard": self.heard_count, "saying": self.saying, **self.assistant.snapshot(now)}
+                "heard": self.heard_count, "saying": self.saying, "recent": list(self.recent),
+                **self.assistant.snapshot(now)}

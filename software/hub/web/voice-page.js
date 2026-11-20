@@ -16,7 +16,7 @@ const STATES = {
 };
 const MEANINGS = {
   wake: 'its name', fine: 'they are fine', help: 'asks for help', light: 'a light command', stop: 'stop',
-  unclear: 'not clear', none: 'not for the assistant',
+  unclear: 'not clear', none: 'not for the assistant', room: 'room service', chat: 'a question or a chat',
 };
 const LANGS = {zh: 'Mandarin', yue: 'Cantonese', en: 'English', ja: 'Japanese', ko: 'Korean'};
 
@@ -187,6 +187,24 @@ export class VoicePage {
     $('voice-heard').textContent = heard.text ? `“${heard.text}” (${meaning}${lang})` : `(${meaning}${lang})`;
   }
 
+  showRecent(recent) {
+    const key = JSON.stringify(recent.map((r) => [r.t, r.reply]));
+    if (key === this.recentKey) return;
+    this.recentKey = key;
+    $('voice-log').replaceChildren(...[...recent].reverse().map((r) => {
+      const item = document.createElement('li');
+      const when = new Date(r.t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+      const head = document.createElement('div');
+      head.className = 'voice-log-head';
+      head.append(Object.assign(document.createElement('time'), {textContent: when}),
+                  Object.assign(document.createElement('span'), {className: 'voice-chip', textContent: MEANINGS[r.meaning] ?? r.meaning}));
+      if (r.by === 'brain' || r.by === 'llm') head.append(Object.assign(document.createElement('span'), {className: 'voice-by', textContent: 'language model'}));
+      item.append(head, Object.assign(document.createElement('p'), {className: 'voice-said-text', textContent: `“${r.text}”`}));
+      if (r.reply) item.append(Object.assign(document.createElement('p'), {className: 'voice-reply', textContent: r.reply}));
+      return item;
+    }));
+  }
+
   show(s) {
     let state = 'off';
     let hint = '';
@@ -219,6 +237,7 @@ export class VoicePage {
       ? `${info.asr}, ${info.gpu_gb} GB of graphics memory; understanding by ${llm}`
       : s.mode === 'light' ? 'Starting, without the graphics card' : 'Starting';
     if (s.last && (!this.lastHeard || (s.last.t_ms ?? 0) >= (this.lastHeard.t_ms ?? 0))) this.showHeard(s.last);
+    this.showRecent(s.recent ?? []);
     // Waking and talking need the models; the node's own sounds need only the node
     for (const id of ['voice-wake', 'voice-test']) $(id).disabled = !s.running || !s.models_ready;
     for (const id of ['voice-chime', 'voice-alarm', 'voice-stop']) $(id).disabled = !s.running || !node?.connected;

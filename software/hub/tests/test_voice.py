@@ -156,17 +156,29 @@ class MeaningTests(unittest.TestCase):
 class Act:
     """Stands in for VoiceService: records what the assistant asked of the room."""
 
-    def __init__(self, notes=None, lights_online=True, llm=None):
+    def __init__(self, notes=None, lights_online=True, llm=None, thought=None):
         self.done = []
         self.notes = notes or {}
         self.lights_online = lights_online
         self.llm_answer = llm
         self.llm_asked = []
+        self.thought = thought
+        self.thought_asked = []
 
     def say(self, key, lang, chime=False, then=None, text=None):
-        self.done.append(("say", key, lang) + (("chime",) if chime else ()))
+        self.done.append(("say", key, lang) + (("chime",) if chime else ()) + ((text,) if key == "custom" else ()))
         if then:
             then()
+
+    def warm(self):
+        pass
+
+    def room(self, change):
+        self.done.append(("room", change))
+
+    async def think(self, text, lang):
+        self.thought_asked.append(text)
+        return self.thought
 
     def sound(self, name, repeat=0):
         self.done.append(("sound", name))
@@ -447,6 +459,60 @@ class KeywordTests(unittest.TestCase):
         self.assertEqual(act.done, [])
         a.tick(3500)
         self.assertEqual(act.done, [("say", "awake", "zh")])
+
+
+class BrainTests(unittest.TestCase):
+    """Once woken, what the rules do not place goes to the local model with the room's facts."""
+
+    def awake(self, thought):
+        act = Act(thought=thought)
+        a = Assistant(settings(), act)
+        a.wake(0)
+        act.done.clear()
+        return a, act
+
+    def test_a_question_is_answered_in_its_own_words(self):
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "现在是晚上九点十分。"})
+        hear(a, "现在几点了", 1000)
+        self.assertEqual(act.thought_asked, ["现在几点了"])
+        self.assertEqual(act.done, [("say", "custom", "zh", "现在是晚上九点十分。")])
+
+    def test_another_way_of_asking_for_the_light(self):
+        a, act = self.awake({"intent": "light", "light": {"on": True, "color": [255, 110, 25], "brightness": 10}, "room": {},
+                             "say": "好的，灯光已调成柔和模式。"})
+        hear(a, "我要睡觉了", 1000)
+        self.assertEqual(act.done[0], ("lights", {"on": True, "color": [255, 110, 25], "brightness": 10}))
+
+    def test_the_rooms_services_only_when_asked_for(self):
+        a, act = self.awake({"intent": "room", "light": {}, "room": {"do_not_disturb": True}, "say": "好的，已为您开启勿扰模式。"})
+        hear(a, "请不要打扰我", 1000)
+        self.assertEqual(act.done[0], ("room", {"do_not_disturb": True}))
+
+    def test_plain_commands_never_wait_for_the_model(self):
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "x"})
+        hear(a, "关灯", 1000)
+        self.assertEqual(act.thought_asked, [])
+
+    def test_without_the_model_it_says_it_did_not_understand(self):
+        a, act = self.awake(None)
+        hear(a, "现在几点了", 1000)
+        self.assertEqual(act.done, [("say", "not_understood", "zh")])
+
+    def test_it_listens_again_from_when_it_has_finished_speaking(self):
+        act = Act(thought={"intent": "chat", "light": {}, "room": {}, "say": "好的"})
+        a = Assistant(settings(awake_s=8), act)
+        a.wake(0)
+        a.tick(7000)
+        hear(a, "给我讲个笑话", 7500)
+        a.tick(14000)
+        self.assertEqual(a.state(14000), "awake", "8 s from the answer, not from the wake word")
+
+    def test_a_wake_word_written_down_otherwise_is_still_a_wake_word(self):
+        a, act = Assistant(settings(), Act()), None
+        a.keyword(0)
+        asyncio.run(a.heard("你好，小安。", "zh", 900, keyword="xiao_i"))
+        self.assertEqual(a.act.done, [("say", "awake", "zh")])
+        self.assertEqual(W.after_wake_word("你好，小安，现在几点了？"), "现在几点了")
 
 
 class ApiTests(unittest.TestCase):
