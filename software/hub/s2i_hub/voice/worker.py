@@ -21,6 +21,7 @@ import hashlib
 import os
 from pathlib import Path
 import queue
+import re
 import sys
 import threading
 import time
@@ -36,6 +37,11 @@ WAKE_ALONE_S = .7             # this little speech after the keyword spotter fir
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
+# The same model as int8 ONNX for sherpa-onnx, on the CPU. On the user's 24 takes (11/20) it wrote the same words as
+# the GPU one but for one character, in 485 ms (median, 4 threads) against 509 ms, and with no graphics memory at all
+# (1.46 GB saved) and nothing to share the GPU with while the speech model captures its graphs. Used when present.
+ASR_CPU_DIR = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"
+ASR_HOTWORDS = "小i,S2I"       # the wake words written down right: 14 of 16 samples, against 10 without
 TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while speaking
               "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}   # 4.4 GB, and can be told how to speak (style)
 FAR_MAX_S = 3.0               # the echo canceller's reference never holds more than this
@@ -58,6 +64,42 @@ STOP_KEYWORDS = ["b ié sh uō l e :2.0 #0.15 @stop"]
 TTS_LANGUAGES = {"zh": "Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish", "fr": "French",
                  "de": "German"}
 TTS_VOICES = {"ja": "ono_anna", "ko": "sohee"}   # anyone else: serena, a warm, gentle voice
+HAN = re.compile(r"[\u4e00-\u9fff]")
+KANA = re.compile(r"[\u3040-\u30ff]")
+HANGUL = re.compile(r"[\uac00-\ud7af\u1100-\u11ff]")
+CANTONESE = set("嘅喺咗唔哋冇嘢啲佢乜嚟睇噉咁嗰")
+LATIN_WORDS = {
+    "en": set("the i i'm you is are it please turn on off light lights what how help me my can fine okay ok thank thanks "
+              "need stop yes no am don't do to and time now hey hi".split()),
+    "es": set("el la los las de que y por favor luz luces ayuda estoy bien apaga enciende qué hora sí gracias necesito "
+              "es una un mi con para está".split()),
+    "fr": set("le la les de je tu vous est lumière aide moi ça bien éteins allume quelle heure oui non merci besoin "
+              "suis une et pas il s'il plaît".split()),
+    "de": set("der die das und ich du ist bitte licht hilfe mir mach aus an wie spät ja nein danke brauche bin gut "
+              "ein eine nicht es mein".split()),
+}
+ACCENTS = {"es": set("ñ¿¡áíóú"), "fr": set("èêàçœëîïôûù"), "de": set("äöüß")}
+
+
+def guess_language(text):
+    """The language of a sentence from its writing, for a recogniser that does not say: kana is Japanese, hangul
+    Korean, Chinese characters Mandarin (Cantonese with its own characters), and Latin letters by their accents and
+    commonest words. "" when there is nothing to tell by."""
+    if KANA.search(text):
+        return "ja"
+    if HANGUL.search(text):
+        return "ko"
+    if HAN.search(text):
+        return "yue" if CANTONESE & set(text) else "zh"
+    words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text.lower())
+    if not words:
+        return ""
+    scores = {lang: sum(w in vocab for w in words) + 2 * sum(ch in ACCENTS.get(lang, ()) for ch in text.lower())
+              for lang, vocab in LATIN_WORDS.items()}
+    best = max(scores, key=lambda lang: (scores[lang], lang == "en"))
+    return best if scores[best] else "en"
+
+
 ASR_LANGUAGES = {"chinese": "zh", "cantonese": "yue", "english": "en", "japanese": "ja", "korean": "ko", "spanish": "es",
                  "french": "fr", "german": "de"}
 
@@ -80,6 +122,7 @@ class Worker:
         # user spoke just after waking it. Both hold this lock.
         self.gpu_lock = threading.Lock()
         self.aec = None                   # WebRTC AEC3, if pywebrtc-audio is installed
+        self.asr_cpu = self.asr = self.sensevoice = None
         self.far = bytearray()            # the reference, int16, consumed as the microphone's samples come in
         self.near_at = 0.0                # when the last microphone samples came
         self.echoing = False              # the node is talking
@@ -124,7 +167,17 @@ class Worker:
             self.aec = EchoCanceller(RATE, 1, stream_delay_ms=AEC_DELAY_MS)
         except Exception:
             self.aec = None
-        if self.mode == "full" and torch.cuda.is_available():
+        self.asr_cpu = None
+        if (self.models / ASR_CPU_DIR).exists():
+            d = self.models / ASR_CPU_DIR
+            self.asr_cpu = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
+                conv_frontend=str(d / "conv_frontend.onnx"), encoder=str(d / "encoder.int8.onnx"),
+                decoder=str(d / "decoder.int8.onnx"), tokenizer=str(d / "tokenizer"), num_threads=4,
+                max_new_tokens=96, hotwords=ASR_HOTWORDS)
+            self.asr = None
+            self.asr_name = "Qwen3-ASR-0.6B int8 (CPU)"
+            self.recognise(np.zeros(RATE, np.float32))
+        elif self.mode == "full" and torch.cuda.is_available():
             from transformers import AutoModelForMultimodalLM, AutoProcessor
             self.processor = AutoProcessor.from_pretrained(ASR_MODEL, cache_dir=self.models / "hf")
             self.asr = AutoModelForMultimodalLM.from_pretrained(ASR_MODEL, cache_dir=self.models / "hf",
@@ -149,6 +202,12 @@ class Worker:
 
     def recognise(self, samples):
         np = self.np
+        if self.asr_cpu is not None:
+            s = self.asr_cpu.create_stream()
+            s.accept_waveform(RATE, np.asarray(samples, np.float32))
+            self.asr_cpu.decode_stream(s)
+            text = s.result.text.strip()
+            return text, guess_language(text)
         if self.asr is not None:
             torch = self.torch
             inputs = self.processor.apply_transcription_request(audio=samples).to(self.asr.device, self.asr.dtype)

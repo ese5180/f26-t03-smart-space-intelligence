@@ -4,8 +4,9 @@
 # that runs the speech models apart from the Hub, about 11 GB in all:
 #   PyTorch 2.15 for CUDA 13.2 (RTX 50 cards need CUDA 12.8 or later), transformers 5.15.1, faster-qwen3-tts 0.5.4,
 #   silero-vad 6.2.3, sherpa-onnx 2.0.2, pywebrtc-audio 0.2.0 (WebRTC echo cancelling);
-#   Qwen3-ASR-0.6B and Qwen3-TTS-12Hz-0.6B-CustomVoice from Hugging Face; sherpa-onnx's zh-en keyword spotter and
-#   SenseVoice-Small from its GitHub releases, into %USERPROFILE%\.s2i\voice-models;
+#   Qwen3-TTS-12Hz-0.6B-CustomVoice from Hugging Face (into its usual cache, where faster-qwen3-tts looks);
+#   sherpa-onnx's zh-en keyword spotter and Qwen3-ASR-0.6B as int8 ONNX (recognition on the CPU) from its GitHub
+#   releases, into %USERPROFILE%\.s2i\voice-models;
 #   Qwen3.5-4B (Q4_K_M) for LM Studio, if LM Studio is installed.
 param([switch]$Voice)
 
@@ -38,7 +39,7 @@ if ($Voice) {
     $models = Join-Path $env:USERPROFILE ".s2i\voice-models"
     New-Item -ItemType Directory -Force $models | Out-Null
     $base = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
-    foreach ($file in @("kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20", "asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09")) {
+    foreach ($file in @("kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20", "asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25")) {
         $name = Split-Path $file -Leaf
         if (Test-Path (Join-Path $models $name)) { Write-Output "  have $name"; continue }
         $download = Join-Path $models "$name.tar.bz2"
@@ -48,8 +49,8 @@ if ($Voice) {
         if ($LASTEXITCODE -ne 0) { throw "Unpacking $download failed" }
         Remove-Item $download
     }
-    Write-Output "  fetching Qwen3-ASR-0.6B and Qwen3-TTS-0.6B from Hugging Face"
-    & $vpy -c "from huggingface_hub import snapshot_download as s; d=r'$models\hf'; s('Qwen/Qwen3-ASR-0.6B-hf', cache_dir=d); s('Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice', cache_dir=d)"
+    Write-Output "  fetching Qwen3-TTS-0.6B from Hugging Face"
+    & $vpy -c "from huggingface_hub import snapshot_download as s; s('Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice')"
     if ($LASTEXITCODE -ne 0) { throw "Fetching the speech models failed." }
     $lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
     if (Test-Path $lms) {

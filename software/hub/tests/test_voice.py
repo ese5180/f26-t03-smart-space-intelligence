@@ -101,6 +101,25 @@ class LinkTests(unittest.TestCase):
         self.assertIsNone(L.find_port("auto", ports[:2]))
 
 
+class LanguageGuessTests(unittest.TestCase):
+    """The CPU recogniser writes no language down, so the worker tells it from the writing (11/20)."""
+
+    def test_every_language_the_assistant_answers_in(self):
+        from s2i_hub.voice.worker import guess_language
+        cases = {"我没事": "zh", "佢喺度食緊嘢": "yue", "大丈夫です": "ja", "괜찮아요": "ko", "Turn off the lights": "en",
+                 "Apaga la luz, por favor": "es", "Éteins la lumière": "fr", "Mach das Licht aus": "de",
+                 "¿Qué hora es?": "es", "Quelle heure est-il ?": "fr", "Wie spät ist es?": "de", "Help me, please.": "en",
+                 "Hilfe": "de", "Ayuda": "es", "merci": "fr"}
+        for text, lang in cases.items():
+            self.assertEqual(guess_language(text), lang, text)
+
+    def test_the_wake_word_in_chinese_or_english_writing(self):
+        from s2i_hub.voice.worker import guess_language
+        self.assertEqual(guess_language("嗨，Square I。"), "zh")
+        self.assertEqual(guess_language("Hi, Square I."), "en")
+        self.assertEqual(guess_language("..."), "")
+
+
 class WakeTests(unittest.TestCase):
     def test_the_three_wake_words_in_the_ways_they_get_written(self):
         for said in ("Hi S2I", "hi, S two I", "Hey S2I", "hi S square I", "High S squared I", "嗨 S 平方 I", "hi stoi",
