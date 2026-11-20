@@ -73,9 +73,9 @@ const UNITS = {m: {per: 1, digits: 2, step: .01, name: 'm'}, cm: {per: .01, digi
 const HEIGHT_M = [.3, 4];
 const HEIGHT_API = '/api/rooms/default/radar-height';
 
-export function inUnit(metres, unit) {
+export function inUnit(metres, unit, round = Math.round) {
   const {per, digits} = UNITS[unit];
-  return Number((metres / per).toFixed(digits));
+  return round(metres / per * 10 ** digits) / 10 ** digits;
 }
 
 export function toMetres(value, unit) {
@@ -117,7 +117,7 @@ export class SettingsPage {
     const {height, unit, entered} = this.radar;
     const field = $('set-radar-height');
     const {step, name} = UNITS[unit];
-    Object.assign(field, {value: inUnit(height, unit), step, min: inUnit(HEIGHT_M[0], unit), max: inUnit(HEIGHT_M[1], unit)});
+    Object.assign(field, {value: inUnit(height, unit), step, min: inUnit(HEIGHT_M[0], unit, Math.ceil), max: inUnit(HEIGHT_M[1], unit, Math.floor)});
     $('set-radar-unit').value = unit;
     const other = unit === 'in' || unit === 'ft' ? `${inUnit(height, 'm')} m` : `${inUnit(height, 'in')} in`;
     $('set-radar-note').textContent = entered
@@ -129,6 +129,11 @@ export class SettingsPage {
     const unit = $('set-radar-unit').value;
     const typed = Number($('set-radar-height').value);
     const changingUnit = unit !== this.radar.unit;
+    if (changingUnit && !this.radar.entered) {
+      this.radar = {...this.radar, unit};   // only shown another way: nobody has measured it yet
+      this.showRadar();
+      return;
+    }
     const height = changingUnit ? this.radar.height : toMetres(typed, unit);
     if (!(height >= HEIGHT_M[0] && height <= HEIGHT_M[1])) {
       this.showRadar();

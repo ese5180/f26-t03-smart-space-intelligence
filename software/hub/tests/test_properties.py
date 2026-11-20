@@ -589,7 +589,9 @@ class CareMachine(RuleBasedStateMachine):
         self.care._adopt = adopting
 
     def take(self, notes):
+        told = {(detail["was"], detail["track"]) for kind, detail in notes if kind == "care.adopted"}
         for old, new in self.renamed:
+            assert old not in self.stages or (old, new) in told, "a concern carried to a new track with no note"
             if old in self.stages:
                 self.stages[new] = self.stages.pop(old)
             if old in self.quiet:

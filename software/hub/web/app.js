@@ -172,6 +172,7 @@ const TIMELINE_TEXT = {
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
+  'care.adopted': () => 'The radar lost someone and found them again: still watching them',
   'room.radar_height': (d) => `Radar height set to ${d.height} m (was ${d.was} m)`,
   'voice.heard': (d) => `${d.text ? `Heard “${d.text}”: ` : 'Heard '}${HEARD_WORDS[d.meaning] ?? d.meaning}`,
   'room.saved': (d) => `Room layout saved with ${areaCount(d.zones)}`,

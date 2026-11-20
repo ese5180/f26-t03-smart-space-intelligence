@@ -33,11 +33,11 @@ DATE_WORDS = re.compile(r"几号|几月几|什么日子|今天日期|星期几|�
 # Telling it to go, the whole sentence, with a word of politeness either side (11/20: "退下", "退出"). Never while the
 # Hub is asking after someone: "退下" is not "I'm fine".
 DISMISS_WORDS = re.compile(
-    r"(好|好的|行|ok|okay|嗯|那)?\s*(你\s*)?(可以\s*)?(先\s*)?"
+    r"((好了|好的|好|行了|行|可以了|ok|okay|嗯|那|谢谢你?|thanks|thank you)\s*)*(你\s*)?(可以\s*)?(先\s*)?"
     r"(退下|退一下|退下去|推下|退出|退出对话|下去|走|走开|回去|休息|去休息|睡吧|去睡|再见|拜拜|没(有)?(别的|其他|什么)(事|事情)?了|(就|先)这样|不用了|"
     r"bye|bye bye|goodbye|good bye|that'?s all|that'?ll be all|never ?mind|dismissed|go away|go to sleep|you can go|see you|"
     r"that'?s it|さようなら|もういいよ|下がって|잘 가|됐어|그만 가|adiós|eso es todo|au revoir|c'?est tout|tschüss|das wär'?s)"
-    r"\s*(吧|了|啦|呀|吧你|一下|了吧|一下吧)?\s*(谢谢|谢谢你|thanks|thank you)?$", re.I)
+    r"\s*(吧|了|啦|呀|吧你|一下|了吧|一下吧)?\s*((谢谢|谢谢你|thanks|thank you|bye)\s*)*$", re.I)
 SENTENCE_END = re.compile(r"[。？！?!；;\n]+")
 # "What can you do?" is a question about the assistant, never a call: the model read "What can you do for me?" as one
 ABILITY_WORDS = re.compile(r"你(都)?(能|会|可以)(帮我)?(做|干)(些)?(什么|啥)|你有(什么|哪些)(功能|本事)|你能帮(我|上)(什么|啥)|"
@@ -56,6 +56,8 @@ NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|�
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help|not hurt|no pain|(doesn'?t|does not) hurt|"
                      r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe", re.I)
 HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|疼)|起不来|起不了|爬不起来|动不了|"
+                        r"喘不上气|呼吸困难|透不过气|"
+                        r"can'?t breathe|cannot breathe|hard to breathe|short of breath|chest (pain|hurts)|"
                         r"受伤|摔伤|扭(了|伤)|骨折|不舒服|头晕|流血|喘不过气|叫(我)?(的)?(女儿|儿子|家人|护士|医生)|"
                         r"\bhelp\b|\bhurt|\bpain|can'?t (get|stand) up|cannot (get|stand) up|injured|bleeding|dizzy|broke|"
                         r"call (my|the|a|someone|somebody)|get (someone|somebody|help)|"
@@ -64,14 +66,18 @@ HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮�
 # Having fallen is a call only when nothing in the sentence says they are fine: "我摔了一下，没事" is an answer.
 FALLEN = re.compile(r"摔(倒|了|跤)|跌倒|i fell|i'?ve fallen|i have fallen|転んだ|넘어졌", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
-POLITE = re.compile(r"帮我|幫我|麻烦|请|please", re.I)
+POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮帮我" is a call, not politeness
 # Asking for a thing to be fetched or handed over is not a call for help either: "妈，你帮我把遥控器递过来" had the
 # Hub calling staff (11/20, "帮我拿东西不算求助"). Not while the Hub asks after someone, and never when a person is to
 # come, someone is to be helped up, or anything hurts (HELP_WORDS still sees that).
-ERRAND = re.compile(r"(帮我|幫我|麻烦你?|请你?)\s*(一下\s*)?(把|拿|递|取|找|倒|端|放|捡|收|买|搬|拉|带|寄|洗|"
-                    r"倒杯|拿个|拿点|递给)|help me (find|get|grab|pass|reach|carry|look for|pick up|move)", re.I)
-NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女儿|儿子|老伴|救护车|120|扶|起来|起不|站不|动不|"
-                            r"nurse|doctor|staff|someone|somebody|ambulance|get up|stand up", re.I)
+ERRAND = re.compile(r"(?<!帮)(帮我|幫我)\s*(一下\s*)?(把|拿|递|取|找|倒|端|放|捡|收|买|搬|寄|洗|拿个|拿点|递给)|"
+                    r"help me (find|get|grab|pass|reach|carry|look for|pick up)", re.I)
+# Anything here and the sentence is taken as it always was: someone down, unwell or needing a hand is never an errand
+# ("帮我拿一下手机，我倒在地上了", "帮我拿药，我喘不上气", "帮我带我去厕所": 11/20 review).
+NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女儿|儿子|老伴|救护车|120|扶|起来|起不|站不|动不|地上|地下|倒在|倒地|倒下|摔|"
+                            r"跌|难受|喘|晕|闷|痛|疼|拉我|带我|厕所|洗手间|卫生间|"
+                            r"nurse|doctor|staff|someone|somebody|ambulance|get up|stand up|floor|fell|fall|bathroom|toilet|"
+                            r"breath|hurt|pain|dizzy|move", re.I)
 FINE_WORDS = re.compile(r"没事|没关系|不要紧|没问题|我很好|我挺好|还好|挺好|好着呢|不用(了|管|担心)?|不需要|别担心|放心|"
                         r"我?(自己)?(能|可以)?起来(了)?|我在(休息|躺着|看)|"
                         r"i'?m (fine|ok|okay|alright|all right|good)|i am (fine|ok|okay|alright|all right|good)|"
@@ -189,8 +195,10 @@ def by_rules(text, asking=False):
     change = light_change(said)
     if change and not CALLS.search(rest):
         rest = POLITE.sub(" ", rest)   # "帮我开一下灯" asks for the light, not for help
-    elif not asking and ERRAND.search(said) and not NEEDS_A_PERSON.search(said):
-        rest = re.sub(r"\bhelp me\b", " ", POLITE.sub(" ", rest), flags=re.I)   # a thing fetched, not help
+    elif not asking and not NEEDS_A_PERSON.search(said):
+        errand = ERRAND.search(rest)
+        if errand:   # the asking for a thing is not help; anything else in the sentence still is
+            rest = rest[:errand.start()] + " " + rest[errand.end():]
     if CALLS.search(rest) or HELP_WORDS.search(rest):
         return Meaning(HELP)
     fine = negated or FINE_WORDS.search(said)

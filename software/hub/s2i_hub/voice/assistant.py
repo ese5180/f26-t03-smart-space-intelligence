@@ -34,6 +34,8 @@ AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
 THINK_FILLER_S = 1.5      # the model has not answered this long: "let me think", so the room knows it was heard
 FILLER_WAIT_S = 4.0       # an answer waits at most this long for "let me think" to finish
+# After "bye" in the same breath, these are acted on and the goodbye is dropped; small talk is not answered
+AFTER_GOODBYE = (U.HELP, U.LIGHT, U.VOLUME, U.STOP, U.TIME, U.DATE, U.ABILITIES, "room")
 VOICES_KEPT = 4           # the voiceprints of the person talking with it, averaged: more than one tells better
 
 
@@ -158,6 +160,7 @@ class Assistant:
             return
         self.awake_until = now + self.voice["awake_s"] * 1000
         self.keyword_ms = now
+        self.voices = []   # a new conversation: whoever says what follows is the one it listens to
         self.act.warm()   # a reply in its own words will need the voice soon
 
     def wake(self, now, lang=None, voice=None):
@@ -209,13 +212,13 @@ class Assistant:
                 self.act.spoken("help")
                 self.act.say("help", reply_lang)
             return meaning
-        if not woke and self._someone_else(voice) and U.by_rules(said).kind != U.HELP:
+        if not woke and self._someone_else(voice) and not await self._may_be_help(said, now):
             # Another voice while it talks with someone: not for it. A call for help is never let go this way.
             meaning = U.Meaning(U.OTHER_VOICE)
             self._note(meaning, text, lang, woke)
             return meaning
-        if voice and not woke and self.voices:
-            self.voices = (self.voices + [voice])[-VOICES_KEPT:]
+        if voice and not woke:
+            self.voices = (self.voices + [voice])[-VOICES_KEPT:]   # after the Wake button or a barge, the first voice
         # A conversation: each sentence of what was said in turn, answered together
         self.awake_until = now + self.voice["awake_s"] * 1000
         epoch = self.interrupts
@@ -223,6 +226,8 @@ class Assistant:
         self.confirming_ms = None
         pieces, first, dismissed = [], None, False
         for n, clause in enumerate(U.clauses(said)):
+            if self.interrupts != epoch:
+                break   # the Hub began asking after someone (or told staff) while a clause waited on the model
             if confirming and n == 0:
                 # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
                 answer = U.by_rules(clause, asking=True)
@@ -236,8 +241,15 @@ class Assistant:
                     pieces.append(("ok", None))
                     continue
             meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke)
-            first = first or meaning
-            dismissed = meaning.kind == U.DISMISS
+            first = meaning if meaning.kind == U.HELP else first or meaning   # History says help if any of it was
+            if meaning.kind == U.DISMISS:
+                dismissed = True
+            elif dismissed and meaning.kind in AFTER_GOODBYE:
+                # "拜拜。哎呀我摔倒了": what comes after the goodbye is acted on (11/20 review)
+                dismissed = False
+                pieces = [p for p in pieces if p != ("bye", None)]
+            elif dismissed:
+                piece = None   # small talk after the goodbye is not answered
             if piece:
                 pieces.append(piece)
             if last:
@@ -251,6 +263,7 @@ class Assistant:
             return first
         if dismissed:
             self.awake_until = None   # sent away: from now on only its name starts a conversation
+            self._interrupt()         # and an answer still being thought out for an earlier sentence is let go
         self._say_pieces(pieces, reply_lang, listen=not dismissed)
         return first
 
@@ -311,11 +324,13 @@ class Assistant:
             self.act.volume(meaning.volume)
             piece = ("ok", own)
         elif meaning.kind == U.STOP:
-            self.act.stop()
+            if not (self.asking or self.alarm):   # the question or the alarm that came meanwhile is not cut off
+                self.act.stop()
             piece = None
         elif meaning.kind == U.DISMISS:
-            self.act.stop()
-            return meaning, ("bye", None), True
+            if not (self.asking or self.alarm):
+                self.act.stop()
+            piece = ("bye", None)
         elif meaning.kind == U.ABILITIES:
             piece = ("abilities", None)
         elif meaning.kind in (U.TIME, U.DATE):
@@ -363,6 +378,7 @@ class Assistant:
         self._interrupt()
         self.act.stop()
         self.keyword_ms = None
+        self.voices = []   # whoever said its name now is the one it listens to (their next sentence brings the voice)
         self.awake_until = now + self.voice["awake_s"] * 1000
 
     def _answer(self, meaning, lang, now):
@@ -383,6 +399,19 @@ class Assistant:
         elif not self.alarm and self.asks < self.voice["max_asks"]:
             self._ask(now)
         return meaning
+
+    async def _may_be_help(self, said, now):
+        """Whether what another voice said may be a call for help, or the answer to "shall I call the staff?": then it
+        is not let go for the voice (11/20 review). The model is asked about what the rules cannot place."""
+        if self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS:
+            return True
+        parts = U.clauses(said) or [said]
+        if any(U.by_rules(p).kind == U.HELP or U.by_rules(p, asking=True).kind == U.HELP for p in parts):
+            return True
+        if self.voice["understand_with_llm"] and any(U.by_rules(p).kind in (U.UNCLEAR, U.NONE) for p in parts):
+            better = await self.act.llm(said, True)
+            return better is not None and better.kind == U.HELP
+        return False
 
     def _someone_else(self, voice):
         """Whether this voice is not the voice of whoever started the conversation. Only clearly different voices count

@@ -545,7 +545,7 @@ class AssistantTests(unittest.TestCase):
         a, act = self.assistant()
         a.care("care.check", FLOOR, 0)
         hear(a, "退下", 20_000)
-        self.assertNotIn("care.said_fine", [k for d in act.done if d[0] == "spoken" for k in [d[1]]])
+        self.assertNotIn(("spoken", "fine"), act.done)
         self.assertNotEqual(U.by_rules("退下", asking=True).kind, U.FINE)
         self.assertNotEqual(U.by_rules("退下", asking=True).kind, U.DISMISS)
 
@@ -562,6 +562,14 @@ class AssistantTests(unittest.TestCase):
     def test_help_with_a_thing_in_it_is_still_help_when_it_is(self):
         for words in ("帮我把护士叫来", "帮我拿药，我好疼", "帮我扶起来", "帮我拿手机，我起不来了", "帮帮我",
                       "Help me get up", "Help me, call the nurse"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+
+    def test_someone_down_or_unwell_asking_for_a_thing_is_still_help(self):
+        """11/20 review: the errand rule hid these, which were calls for help before it."""
+        for words in ("帮我拿一下手机，我倒在地上了", "帮我把手机拿过来，我在地上", "帮我拿一下药，我好难受", "帮我拿药，我喘不上气",
+                      "帮我拿一下药，我头好晕", "帮我拿一下手机，帮帮我", "帮我拉我一把", "帮我带我去厕所",
+                      "help me get my phone, I'm on the floor", "help me get to the bathroom", "help me move",
+                      "Help me find my phone. Help me", "help me find my inhaler, I can't breathe", "I can't breathe"):
             self.assertEqual(U.by_rules(words).kind, U.HELP, words)
 
     def test_while_it_asks_after_someone_a_thing_asked_for_is_still_help(self):
@@ -587,6 +595,101 @@ class AssistantTests(unittest.TestCase):
         heard(a, "你好小i", 0, ME)
         heard(a, "救命", 2000, SOMEONE)
         self.assertIn(("spoken", "help"), act.done)
+
+    def test_another_voice_the_rules_cannot_place_is_asked_about_before_it_is_let_go(self):
+        """11/20 review: "我胸口好闷" from a voice judged different was dropped without the model being asked."""
+        act = Act(llm=U.Meaning(U.HELP, source="llm"), thought={"intent": "help", "light": {}, "room": {}, "say": "x"})
+        a, _ = self.assistant(act)
+        heard(a, "你好小i", 0, ME)
+        self.assertNotEqual(heard(a, "我胸口好闷", 2000, SOMEONE).kind, U.OTHER_VOICE)
+        self.assertEqual(act.llm_asked, ["我胸口好闷"])
+        self.assertEqual(act.done[-1][:2], ("say", "confirm_help"))
+
+    def test_yes_to_shall_i_call_the_staff_from_another_voice_calls_them(self):
+        act = Act(thought={"intent": "help", "light": {}, "room": {}, "say": "x"})
+        a, _ = self.assistant(act)
+        heard(a, "你好小i", 0, ME)
+        heard(a, "我胸口好闷", 2000, ME)
+        heard(a, "是的", 4000, SOMEONE)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_what_comes_after_the_goodbye_is_still_heard(self):
+        """11/20 review: "拜拜。哎呀我摔倒了" said bye and stopped listening; the fall was never read."""
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        self.assertEqual(heard(a, "拜拜。哎呀我摔倒了", 2000, ME).kind, U.HELP)
+        self.assertIn(("spoken", "help"), act.done)
+        self.assertNotIn("bye", [d[1] for d in act.done if d[0] == "say"])
+
+    def test_small_talk_after_the_goodbye_is_not_answered(self):
+        a, act = self.assistant(Act(thought={"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "不客气呀"}))
+        heard(a, "你好小i", 0, ME)
+        heard(a, "退下吧。谢谢你呀小朋友", 2000, ME)
+        self.assertEqual(act.done[-1][:2], ("say", "bye"))
+        self.assertIsNone(a.awake_until)
+
+    def test_going_away_never_cuts_off_the_question_that_came_meanwhile(self):
+        """11/20 review: a clause waiting on the model, the Hub then asked after someone, and "退下吧" stopped the question
+        for good (and with an alert, the siren)."""
+        from s2i_hub.voice import assistant as A
+        a, act = self.assistant(Act(thought={"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "晴天"}))
+
+        async def slow(text, lang):
+            await asyncio.sleep(.05)
+            return act.thought
+        act.think = slow
+
+        async def go():
+            with mock.patch.object(A, "THINK_FILLER_S", 1):
+                talk = asyncio.ensure_future(a.heard("今天天气怎么样？退下吧", "zh", 1000, voice=ME))
+                await asyncio.sleep(.01)
+                a.care("care.check", FLOOR, 1100)
+                await talk
+        a.wake(0, voice=ME)
+        asyncio.run(go())
+        self.assertNotIn(("stop",), act.done[act.done.index(("say", "ask", "zh", "chime")):])
+        self.assertNotIn("bye", [d[1] for d in act.done if d[0] == "say"])
+        self.assertTrue(a.asking)
+
+    def test_going_away_lets_go_of_an_answer_still_being_thought_out(self):
+        a, act = self.assistant(Act(thought={"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "从前有座山"}))
+
+        async def slow(text, lang):
+            await asyncio.sleep(.05)
+            return act.thought
+        act.think = slow
+
+        async def go():
+            story = asyncio.ensure_future(a.heard("讲个故事", "zh", 1000, voice=ME))
+            await asyncio.sleep(.01)
+            await a.heard("退下", "zh", 1500, voice=ME)
+            await story
+        a.wake(0, voice=ME)
+        asyncio.run(go())
+        said = [d[1] for d in act.done if d[0] == "say"]
+        self.assertEqual(said[-1], "bye")
+        self.assertNotIn("custom", said)
+
+    def test_someone_who_interrupts_by_name_is_then_listened_to(self):
+        """11/20 review: after a barge the earlier speaker's voice was kept and the new one filtered."""
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        a.barge(2000)
+        heard(a, "把灯关了", 3000, SOMEONE)
+        self.assertIn(("lights", {"on": False}), act.done)
+        self.assertEqual(heard(a, "开灯", 5000, ME).kind, U.OTHER_VOICE, "and it now listens to them")
+
+    def test_a_new_wake_word_forgets_the_last_conversations_voice(self):
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        a.keyword(60_000)            # the name heard, but nothing written down after it:
+        a.tick(64_000)               # it says it is listening
+        heard(a, "把灯关了", 65_000, SOMEONE)
+        self.assertIn(("lights", {"on": False}), act.done)
+
+    def test_more_ways_of_sending_it_away(self):
+        for words in ("好了，退下吧", "行了，退下", "谢谢，没别的事了", "Thank you, that's all", "ok thanks bye"):
+            self.assertEqual(U.by_rules(words).kind, U.DISMISS, words)
 
     def test_anyone_can_still_start_a_conversation_by_name(self):
         a, act = self.assistant()

@@ -117,7 +117,10 @@ class KeepWarmTests(unittest.TestCase):
             pass
         base = Base()
         base.model = self.model()
-        w = W.Worker(None, ".", "full")
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        w = W.Worker(None, folder.name, "full")
         w.keep_warm()   # nothing parked: nothing to do
         self.assertEqual(w.warm_at, 0.0)
         w.tts_parked = base
@@ -127,15 +130,20 @@ class KeepWarmTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "needs numpy (the voice environment)")
 class VoiceprintTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.folder = tempfile.TemporaryDirectory()   # the worker makes a phrases folder where it is pointed
+        self.addCleanup(self.folder.cleanup)
+
     def test_no_speaker_model_no_voiceprint(self):
-        w = W.Worker(None, ".", "full")
+        w = W.Worker(None, self.folder.name, "full")
         w.np = np
         self.assertIsNone(w.voiceprint(tone(1.0)))
 
     @unittest.skipUnless((W.Path.home() / ".s2i" / "voice-models" / W.SPEAKER_MODEL).is_file(), "speaker model not here")
     def test_a_voiceprint_is_a_unit_vector(self):
         import sherpa_onnx
-        w = W.Worker(None, ".", "full")
+        w = W.Worker(None, self.folder.name, "full")
         w.np = np
         w.speaker = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(
             model=str(W.Path.home() / ".s2i" / "voice-models" / W.SPEAKER_MODEL), num_threads=1))

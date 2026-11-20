@@ -3,6 +3,7 @@ Each different layout is one numbered file that never changes. Going back moves 
 earlier file, so it adds nothing, and a layout that already exists is used again."""
 import json
 import math
+import os
 from pathlib import Path
 
 ROOM_ID = "default"
@@ -81,6 +82,13 @@ def _good_layout(layout, path):
             and all(_numbers(zone, ("x0", "y0", "x1", "y1")) and all(isinstance(zone.get(key), str) for key in ("id", "name", "kind")) for zone in layout["zones"]))
 
 
+def _write(path, text):
+    """Whole or not at all: a power cut mid-write leaves the old file, not half a new one that reads as no room."""
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(text, encoding="utf-8")
+    os.replace(temp, path)
+
+
 def _good_height(row):
     return (_numbers(row, ("height",)) and RADAR_HEIGHT_M[0] <= row["height"] <= RADAR_HEIGHT_M[1]
             and row.get("unit") in HEIGHT_UNITS)
@@ -106,6 +114,8 @@ class Rooms:
         self.height_path = self.directory / "radar.json"
         height = _stored(self.height_path) if self.height_path.is_file() else None
         self.height = height if _good_height(height) else None
+        if self.height is None and self.shape:
+            self.height = {"height": self.shape["radar"]["height"], "unit": "m"}   # entered with the room, before radar.json
 
     def _paths(self):
         return [path for path in sorted(self.directory.glob("v*.json")) if self._read(path)]
@@ -141,10 +151,10 @@ class Rooms:
     def set_height(self, height, unit):
         """The radar's height in metres, and the unit it was entered in. A drawn room takes it too."""
         self.height = {"height": round(height, 4), "unit": unit}
-        self.height_path.write_text(json.dumps(self.height), encoding="utf-8")
+        _write(self.height_path, json.dumps(self.height))
         if self.shape:
             self.shape = {**self.shape, "radar": {**self.shape["radar"], "height": self.height["height"]}}
-            self.shape_path.write_text(json.dumps(self.shape, indent=1), encoding="utf-8")
+            _write(self.shape_path, json.dumps(self.shape, indent=1))
         return self.height
 
     def walls(self):
@@ -157,7 +167,7 @@ class Rooms:
         if shape is None:
             self.shape_path.unlink(missing_ok=True)
         else:
-            self.shape_path.write_text(json.dumps(shape, indent=1), encoding="utf-8")
+            _write(self.shape_path, json.dumps(shape, indent=1))
             if not self.height or self.height["height"] != shape["radar"]["height"]:
                 self.set_height(shape["radar"]["height"], self.height["unit"] if self.height else "m")
         return shape

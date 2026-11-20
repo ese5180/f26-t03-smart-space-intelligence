@@ -37,6 +37,19 @@ class RoomFiles(unittest.TestCase):
         self.assertIsNone(Rooms(self.path).height)
         self.assertEqual(Rooms(self.path).radar(), DEFAULT_RADAR)
 
+    def test_a_drawn_room_from_before_counts_as_its_height_entered(self):
+        """11/20 review: an install with a drawn room and no radar.json failed the self check."""
+        rooms = Rooms(self.path)
+        rooms.save_shape({"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "height": 1.7}})
+        (self.path / "default" / "radar.json").unlink()
+        self.assertEqual(Rooms(self.path).height, {"height": 1.7, "unit": "m"})
+
+    def test_room_files_are_written_whole(self):
+        rooms = Rooms(self.path)
+        rooms.set_height(1.6, "m")
+        rooms.save_shape({"outline": L_ROOM, "radar": DEFAULT_RADAR})
+        self.assertEqual(sorted(p.name for p in (self.path / "default").glob("*.tmp")), [])
+
     def test_a_new_room_has_no_saved_version(self):
         self.assertEqual(Rooms(self.path).current()["version"], 0)
 
@@ -174,6 +187,8 @@ class Api(unittest.TestCase):
     def test_a_radar_height_out_of_reach_or_in_an_unknown_unit_is_refused(self):
         for body in ({"height": .1}, {"height": 5}, {"height": 1.6, "unit": "yd"}, {"unit": "m"}):
             self.assertEqual(self.client.put(HEIGHT, json=body).status_code, 422, body)
+        low = {"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "height": .25}}
+        self.assertEqual(self.client.put(SHAPE, json=low).status_code, 422, "a drawn room has the same limits")
         self.assertFalse(self.client.get(HEIGHT).json()["entered"])
 
     def test_a_drawn_room_and_the_entered_height_are_one_height(self):

@@ -85,7 +85,7 @@ class RadarPlace(BaseModel):
     heading: float = Field(ge=-360, le=360)
     range: float = Field(gt=0, le=20)
     fov: float = Field(gt=0, le=180)
-    height: float = Field(ge=0, le=4)
+    height: float = Field(ge=RADAR_HEIGHT_M[0], le=RADAR_HEIGHT_M[1])   # the same limits as entering it in Settings
 
 
 class RadarHeight(BaseModel):
