@@ -355,6 +355,40 @@ class Act:
         return self.llm_answer
 
 
+class HubLikeAct(Act):
+    """As the real Hub and speaker do it: a call told to the Hub becomes an alert at once (care.alert comes straight
+    back), and whatever is said next cuts off what was being said, whose 'then' (the siren after "staff are told") never
+    comes. finish() lets the last thing said end. Fifth review: Act could not show the siren being lost."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.assistant = None
+        self.pending = None
+
+    def say(self, key, lang, chime=False, then=None, text=None, parts=None):
+        self.done.append(("say", key))
+        self.pending = then
+
+    def stop(self):
+        self.done.append(("stop",))
+        self.pending = None
+
+    def sound(self, name, repeat=0):
+        self.done.append(("sound", name))
+        self.pending = None
+
+    def spoken(self, answer):
+        self.done.append(("spoken", answer))
+        if answer == "help":
+            self.assistant.care("care.alert", {"track": None, "floor": False}, self.assistant._clock)
+        return []
+
+    def finish(self):
+        then, self.pending = self.pending, None
+        if then:
+            then()
+
+
 def settings(**voice):
     return merged(DEFAULTS, {"voice": voice})
 
@@ -1015,6 +1049,143 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn(("spoken", "help"), act.done)
         heard(a, "要", 3000, ME)
         self.assertIn(("spoken", "help"), act.done)
+
+    # Fifth review (11/20)
+
+    def hub_like(self, **voice):
+        act = HubLikeAct(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""},
+                         llm=U.Meaning(U.HELP, source="llm"))
+        a, _ = self.assistant(act, **voice)
+        act.assistant = a
+        return a, act
+
+    def test_every_way_of_calling_for_help_ends_with_the_siren(self):
+        """Saying "help" after the Hub raised the alarm cut "staff are told" off, and the siren never came."""
+        def alone(a, act):
+            hear(a, "救命", 1000)
+
+        def answering(a, act):
+            a.care("care.check", FLOOR, 0)
+            act.finish()
+            hear(a, "救命", 2000)
+
+        def talking(a, act):
+            heard(a, "你好小i", 0, ME)
+            act.finish()
+            heard(a, "救命", 1000, ME)
+
+        def yes_in_talk(a, act):
+            heard(a, "你好小i", 0, ME)
+            heard(a, "我好难受", 1000, ME)
+            act.finish()
+            heard(a, "要", 2000, ME)
+
+        def yes_after_talk(a, act):
+            heard(a, "你好小i", 0, ME)
+            heard(a, "我好难受", 1000, ME)
+            act.finish()
+            a.awake_until = None
+            heard(a, "好", 2000, ME)
+
+        def another_voice(a, act):
+            heard(a, "你好小i", 0, ME)
+            act.finish()
+            heard(a, "救命", 1000, SOMEONE)
+        for name, how in (("a call alone", alone), ("an answer to the question", answering), ("in a conversation", talking),
+                          ("yes to shall I call", yes_in_talk), ("yes after the conversation", yes_after_talk),
+                          ("another voice", another_voice)):
+            a, act = self.hub_like()
+            how(a, act)
+            self.assertIn(("spoken", "help"), act.done, name)
+            act.finish()   # "staff are told" ends
+            self.assertIn(("sound", "alarm"), act.done, f"{name}: {act.done}")
+
+    def test_with_the_siren_off_it_says_it_is_calling_them(self):
+        a, act = self.hub_like(alarm_sound=False)
+        hear(a, "救命", 1000)
+        self.assertEqual(act.done[-1], ("say", "help"))
+
+    def test_a_question_about_the_time_never_hides_a_call(self):
+        for words in ("现在几点了，麻烦帮我叫一下护士", "几点了，帮我叫个人", "今天几号，帮我找个人来", "现在几点了？快帮我"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+        self.assertEqual(U.by_rules("现在几点了，请帮我开灯").kind, U.LIGHT)
+
+    def test_distress_never_turns_into_a_light_mode(self):
+        for words in ("I can't make it to the door, I'm out of breath", "I can't make it to the bathroom, I'm still on the floor"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+        self.assertNotEqual(U.by_rules("我的呼吸变成很急").kind, U.LIGHT)
+
+    def test_help_me_up_is_never_i_am_fine(self):
+        for words in ("扶我起来", "快扶我起来", "拉我起来", "我还没起来"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
+
+    def test_fine_but_unwell_is_unwell(self):
+        for words in ("我没事，就是胸口有点闷", "还好，就是有点难受", "I'm okay but I feel faint"):
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
+
+    def test_stuck_beside_an_errand_is_help(self):
+        for words in ("help me grab the rail, I'm stuck", "帮我拿一下手机，我腿麻了", "help me get out of this chair, I can't"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+
+    def test_everyday_talk_calls_nobody_at_once(self):
+        for words in ("小心别滑倒", "差点晕倒", "我把水倒在地上了", "我要倒地铁", "这个架子站不稳", "I'm on the ground floor",
+                      "I can't move the sofa", "I need a doctor's appointment", "I had a fall last year",
+                      "it's a stroke of genius", "it's a stroke of luck", "别心慌", "我心慌慌的有点紧张", "I feel sick of this",
+                      "I feel terrible for him", "I don't feel good about this plan"):
+            self.assertNotEqual(U.by_rules(words).kind, U.HELP, words)
+        for words in ("笑得我快不行了", "我撑不住了太好笑了"):
+            self.assertEqual(U.by_rules(words).source, "unwell", f"{words}: asked about, nobody called at once")
+
+    def test_dont_turn_it_on_leaves_the_rest_of_the_request(self):
+        self.assertEqual(U.by_rules("别开着了，关灯吧").light, {"on": False})
+        self.assertEqual(U.by_rules("关灯，别开了").light, {"on": False})
+        self.assertEqual(U.by_rules("灯不要关，调成蓝色").light.get("color"), [0, 60, 255])
+        self.assertEqual(U.by_rules("don't turn it off, make it dimmer").light.get("brighter"), -20)
+        self.assertNotEqual(U.by_rules("别开灯").kind, U.LIGHT)
+
+    def test_more_distress_the_rules_hear_without_the_model(self):
+        for words in ("我头好晕", "我好晕", "我快晕了", "我难受", "我在地上", "我还在地上", "I'm still on the floor",
+                      "I can't get off the floor", "my chest feels tight", "get me a nurse", "I'm stuck"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
+
+    def test_a_later_goodbye_still_lets_the_model_hear_a_call(self):
+        """"讲个故事。我觉得不太对劲", then "拜拜" while the story waits on the model."""
+        act = Act(thought={"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "从前有座山"},
+                  llm=U.Meaning(U.HELP, source="llm"))
+        a, _ = self.assistant(act)
+
+        async def slow(text, lang):
+            await asyncio.sleep(.05)
+            return act.thought
+        act.think = slow
+
+        async def go():
+            talk = asyncio.ensure_future(a.heard("讲个故事。我觉得不太对劲", "zh", 1000, voice=ME))
+            await asyncio.sleep(.01)
+            await a.heard("拜拜", "zh", 1100, voice=ME)
+            await talk
+        heard(a, "你好小i", 0, ME)
+        asyncio.run(go())
+        self.assertEqual(act.llm_asked, ["我觉得不太对劲"])
+        self.assertIn(("say", "confirm_help", "zh"), act.done)
+
+    def test_overheard_unwell_while_a_concern_is_open_calls_nobody_at_once(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        hear(a, "我没事", 20_000)
+        hear(a, "这电视剧看得我好难受", 30_000)
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_a_plain_yes_answers_shall_i_call_the_staff(self):
+        for yes in ("好", "叫吧", "要的", "sure", "go ahead"):
+            a, act = self.assistant()
+            heard(a, "你好小i", 0, ME)
+            heard(a, "我好难受", 1000, ME)
+            a.awake_until = None
+            heard(a, yes, 2000, ME)
+            self.assertIn(("spoken", "help"), act.done, yes)
 
     def test_anyone_can_still_start_a_conversation_by_name(self):
         a, act = self.assistant()

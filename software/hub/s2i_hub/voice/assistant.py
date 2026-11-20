@@ -224,7 +224,8 @@ class Assistant:
             self._note(meaning, text, lang, woke)
             # A call alone at any time; and while the Hub is still concerned about someone, any call the rules hear
             # ("我没事" from the floor, then "其实我起不来了": fourth review)
-            if meaning.kind == U.HELP and ((self.voice["help_anytime"] and U.call_alone(said)) or self.concerns):
+            if meaning.kind == U.HELP and meaning.source != "unwell" and (
+                    (self.voice["help_anytime"] and U.call_alone(said)) or self.concerns):
                 self._call_for_help(reply_lang)
             return meaning
         if not woke and self._someone_else(voice):
@@ -252,19 +253,28 @@ class Assistant:
                 # Something that matters more took the speaker, or another sentence sent it away, while a clause waited
                 # on the model: the rest is not answered, but a call for help in it still counts
                 # ("今天天气怎么样？我摔倒了", third review)
-                if U.by_rules(clause).kind == U.HELP:
+                rules = U.by_rules(clause)
+                if rules.kind == U.HELP:
                     self.act.spoken("help")
                     first = U.Meaning(U.HELP)
-                    pieces = [("help", None)]
+                    pieces = [] if self.alarm else [("help", None)]
+                    break
+                if self.interrupts == epoch and await self._model_hears_a_call(clause, rules):
+                    # Only sent away by a later sentence: what the rules cannot place is still asked about
+                    # ("讲个故事。我觉得不太对劲", then "拜拜": fifth review)
+                    self.confirming_ms = now
+                    first = U.Meaning(U.HELP, source="brain")
+                    pieces = [("confirm_help", None)]
                     break
                 continue
             if confirming and n == 0:
                 # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
-                answer = U.by_rules(clause, asking=True)
+                answer = U.Meaning(U.HELP) if U.CONFIRM_YES.match(U.clean(clause)) else U.by_rules(clause, asking=True)
                 if answer.kind == U.HELP:
                     self.act.spoken("help")
                     first = answer
-                    pieces.append(("help", None))
+                    if not self.alarm:   # "staff are told" and the siren speak for it (see _call_for_help)
+                        pieces.append(("help", None))
                     break
                 if answer.kind == U.FINE:
                     first = answer
@@ -273,14 +283,12 @@ class Assistant:
             if dismissed and U.by_rules(clause).kind not in AFTER_GOODBYE:
                 # After the goodbye only a call for help is heard; the model is asked only whether it is one
                 # ("拜拜。我胸口好闷": fourth review)
-                if self.voice["understand_with_llm"] and U.by_rules(clause).kind in (U.UNCLEAR, U.NONE):
-                    better = await self.act.llm(clause, True)
-                    if better is not None and better.kind == U.HELP:
-                        dismissed = False
-                        self.confirming_ms = now
-                        first = U.Meaning(U.HELP, source="brain")
-                        pieces = [p for p in pieces if p != ("bye", None)] + [("confirm_help", None)]
-                        break
+                if await self._model_hears_a_call(clause, U.by_rules(clause)):
+                    dismissed = False
+                    self.confirming_ms = now
+                    first = U.Meaning(U.HELP, source="brain")
+                    pieces = [p for p in pieces if p != ("bye", None)] + [("confirm_help", None)]
+                    break
                 continue
             meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke, goodbyes)
             first = meaning if meaning.kind == U.HELP else first or meaning   # History says help if any of it was
@@ -322,17 +330,20 @@ class Assistant:
         return first
 
     def _call_for_help(self, lang):
-        """Staff are told, and it says so."""
+        """Staff are told, and it says so, unless the call raised the alarm or it is already sounding: "staff are told"
+        and the siren then speak for it. Said over them, "help" cut "told" off and the siren never came (fifth review:
+        the Hub turns a spoken call into an alert at once)."""
         self.act.spoken("help")
         self.answered = True
         self.asked_ms = None
         self.confirming_ms = None
-        self.act.say("help", lang)
+        if not self.alarm:
+            self.act.say("help", lang)
 
     def _confirm_answer(self, said, text, lang, reply_lang, woke):
         """Only the answer to "shall I call the staff?", once the conversation is over: anything else opens no
         conversation, and the question still waits for its answer (fourth review)."""
-        answer = U.by_rules(said, asking=True)
+        answer = U.Meaning(U.HELP) if U.CONFIRM_YES.match(U.clean(said)) else U.by_rules(said, asking=True)
         self._note(answer, text, lang, woke)
         if answer.kind == U.HELP:
             self._call_for_help(reply_lang)
@@ -482,6 +493,14 @@ class Assistant:
             self._ask(now)
         return meaning
 
+    async def _model_hears_a_call(self, clause, rules):
+        """Whether the model takes what the rules could not place for a call. Asked as ordinary talk, not as an answer to
+        "do you need help?", where "是的" reads as one."""
+        if not self.voice["understand_with_llm"] or rules.kind not in (U.UNCLEAR, U.NONE):
+            return False
+        better = await self.act.llm(clause, False)
+        return better is not None and better.kind == U.HELP
+
     async def _may_be_help(self, said, now):
         """Whether what another voice said may be a call for help, or the answer to "shall I call the staff?": then it
         is not let go for the voice (11/20 review). The model is asked about what the rules cannot place."""
@@ -491,7 +510,7 @@ class Assistant:
         if any(U.by_rules(p).kind == U.HELP or U.by_rules(p, asking=True).kind == U.HELP for p in parts):
             return True
         if self.voice["understand_with_llm"] and any(U.by_rules(p).kind in (U.UNCLEAR, U.NONE) for p in parts):
-            better = await self.act.llm(said, True)
+            better = await self.act.llm(said, False)   # as ordinary talk: asked as an answer, "是的" reads as a call
             return better is not None and better.kind == U.HELP
         return False
 
