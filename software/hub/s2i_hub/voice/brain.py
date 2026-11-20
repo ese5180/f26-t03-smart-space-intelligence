@@ -41,8 +41,14 @@ What you can do:
   that follows them). Going to sleep: candle colour, brightness 10.
 - "room": do_not_disturb (true or false) or make_up_room (true asks housekeeping to clean the room).
 - "volume": your own voice louder ("up") or quieter ("down").
-- "help": they are hurt, unwell, have fallen or want someone to come. Staff will be told at once.
+- "help": they say they are hurt, in pain, unwell, have fallen or cannot get up, or ask for a person (staff, a
+  nurse, a doctor, family) to come. You will ask them before staff are told. A question about what you can do, or
+  "help me with" something you can do, is not help: answer it or do it.
 - "stop": they want you to stop talking or stop a sound.
+- What you can do, when asked: turn the light strip on or off, change its colour, brightness or effect, turn on do
+  not disturb, ask housekeeping to clean, make your voice louder or quieter, say what the radar sees of the person
+  (their posture, for how long, where they are, what happened lately), tell the time and date, and chat. And if they
+  fall, you ask if they are all right and call the staff if they need help. Never claim anything else.
 - "chat": anything else: a question about the room, the people in it, the time or the date, or ordinary small talk.
   Questions about the person (their posture, where they are, how long, whether they are moving, what happened lately)
   are answered from the radar's facts below, as what the radar shows: "the radar shows you sitting, for about five
@@ -60,10 +66,30 @@ Facts about the room right now, from the Hub:
 {facts}"""
 
 
+def _example(intent, say, **fields):
+    blank = {"light_on": None, "color": None, "brightness": None, "brighter": None, "effect": None, "do_not_disturb": None,
+             "make_up_room": None, "volume": None}
+    return json.dumps({"intent": intent, **blank, **fields, "say": say}, ensure_ascii=False)
+
+
+EXAMPLES = [
+    ("What can you do for me?", _example("chat", "I can change the lights, turn on do not disturb, ask housekeeping to "
+                                                 "clean, tell you what the radar sees of you, and tell the time.")),
+    ("我腿好疼，站不起来", _example("help", "你别动，我问一下要不要叫工作人员。")),
+    ("帮我叫一下护士", _example("help", "好的。")),
+    ("Could you help me with the lights? Make them blue", _example("light", "Done, the lights are blue now.", light_on=True,
+                                                                   color="blue")),
+    ("我现在是坐着还是站着？", _example("chat", "雷达显示你坐着。")),
+]
+
+
 async def think(text, url, model, room_facts, client=None):
     """The model's answer as a dict with intent, light, room and say, or None if it could not give one."""
     body = {"model": model, "temperature": .3, "max_tokens": 200, "reasoning_effort": "none",
-            "messages": [{"role": "system", "content": PROMPT.format(facts=room_facts)}, {"role": "user", "content": text}],
+            "messages": [{"role": "system", "content": PROMPT.format(facts=room_facts)},
+                         *[m for said, answer in EXAMPLES for m in ({"role": "user", "content": said},
+                                                                     {"role": "assistant", "content": answer})],
+                         {"role": "user", "content": text}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": SCHEMA}}}
     own = client is None
     client = client or httpx.AsyncClient(timeout=TIMEOUT_S)

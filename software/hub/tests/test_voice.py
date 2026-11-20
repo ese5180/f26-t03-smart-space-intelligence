@@ -137,6 +137,11 @@ class MeaningTests(unittest.TestCase):
     def test_a_colour_in_ordinary_talk_is_not_a_command(self):
         self.assertEqual(U.by_rules("我喜欢蓝色的衣服", asking=False).kind, U.NONE)
 
+    def test_what_can_you_do_is_a_question_not_a_call(self):
+        for said in ("What can you do for me?", "你能做什么？", "你都会干啥", "qué puedes hacer"):
+            self.assertEqual(U.by_rules(said).kind, U.ABILITIES, said)
+        self.assertEqual(U.by_rules("救命，你能做什么").kind, U.HELP)
+
     def test_stop(self):
         self.assertEqual(U.by_rules("停", asking=False).kind, U.STOP)
 
@@ -500,6 +505,27 @@ class BrainTests(unittest.TestCase):
         a, act = self.awake({"intent": "room", "light": {}, "room": {"do_not_disturb": True}, "say": "好的，已为您开启勿扰模式。"})
         hear(a, "请不要打扰我", 1000)
         self.assertEqual(act.done[0], ("room", {"do_not_disturb": True}))
+
+    def test_help_heard_only_by_the_model_is_asked_about_first(self):
+        """11/19: the model read "What can you do for me?" as help, and staff were called."""
+        a, act = self.awake({"intent": "help", "light": {}, "room": {}, "say": "I've told the staff."})
+        hear(a, "What can you do for me?", 1000, lang="en")
+        self.assertEqual(act.done, [("say", "confirm_help", "en")])
+        self.assertNotIn(("spoken", "help"), act.done)
+        hear(a, "No, I'm fine", 3000, lang="en")
+        self.assertEqual(act.done[-1], ("say", "ok", "en"))
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_yes_to_shall_i_call_the_staff_calls_them(self):
+        a, act = self.awake({"intent": "help", "light": {}, "room": {}, "say": "x"})
+        hear(a, "我胸口闷", 1000)
+        hear(a, "要", 3000)
+        self.assertEqual(act.done[-2:], [("spoken", "help"), ("say", "help", "zh")])
+
+    def test_a_call_the_rules_hear_is_never_asked_about(self):
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "x"})
+        hear(a, "救命", 1000)
+        self.assertEqual(act.done[0], ("spoken", "help"))
 
     def test_plain_commands_never_wait_for_the_model(self):
         a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "x"})

@@ -11,6 +11,11 @@ from dataclasses import dataclass, field
 import re
 
 FINE, HELP, LIGHT, STOP, YES, NO, UNCLEAR, NONE = "fine", "help", "light", "stop", "yes", "no", "unclear", "none"
+ABILITIES = "abilities"
+# "What can you do?" is a question about the assistant, never a call: the model read "What can you do for me?" as one
+ABILITY_WORDS = re.compile(r"你(都)?(能|会|可以)(帮我)?(做|干)(些)?(什么|啥)|你有(什么|哪些)(功能|本事)|你能帮(我|上)(什么|啥)|"
+                           r"what (else )?can you do|what do you do|what are you able to do|how can you help|"
+                           r"何ができ|뭘 할 수 있|무엇을 할 수 있|qué puedes hacer|que (peux|sais)-tu faire|was kannst du", re.I)
 
 # A call for help in a conversation with the assistant.
 CALLS = re.compile(r"救命|救救我|快来人|叫救护车|打120|help me|call (an )?ambulance|call 911|call 999|emergency|"
@@ -127,6 +132,8 @@ def by_rules(text, asking=False):
         return Meaning(NONE)
     rest = NEGATED.sub(" ", said)
     negated = rest != said
+    if not asking and ABILITY_WORDS.search(said) and not CALLS.search(said):
+        return Meaning(ABILITIES)
     change = light_change(said)
     if change and not CALLS.search(rest):
         rest = POLITE.sub(" ", rest)   # "帮我开一下灯" asks for the light, not for help

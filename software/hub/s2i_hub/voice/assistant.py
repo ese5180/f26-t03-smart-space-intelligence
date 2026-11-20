@@ -24,6 +24,7 @@ from .replies import HEARD
 
 ANSWER_WAIT_MS = 12_000   # no answer this long after the question has been said: ask again
 KEYWORD_ALONE_MS = 3_000  # the wake word was heard but no sentence followed this long: it was said on its own
+CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
 
@@ -42,6 +43,7 @@ class Assistant:
         self.last = None             # what was last heard, for the page
         self._clock = 0              # the latest time given, for callbacks that come with none
         self.keyword_ms = None       # when the keyword spotter last heard a wake word that no sentence has used yet
+        self.confirming_ms = None    # when it asked whether to call the staff, the model having heard a call for help
 
     @property
     def voice(self):
@@ -183,6 +185,24 @@ class Assistant:
             self.awake_until = now + self.voice["awake_s"] * 1000
         self._note(meaning, text, lang, woke)
         reply_lang = self._lang(lang)
+        confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
+        self.confirming_ms = None
+        if confirming and not asking:
+            # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
+            answer = U.by_rules(said, asking=True)
+            if answer.kind == U.HELP:
+                self.act.spoken("help")
+                self._reply("help", reply_lang)
+                return answer
+            if answer.kind == U.FINE:
+                self._reply("ok", reply_lang)
+                return answer
+        if meaning.kind == U.HELP and meaning.source == "brain" and not asking:
+            # Only the model heard a call for help in it: ask before telling staff (11/19, "what can you do for me?")
+            self.confirming_ms = now
+            self.awake_until = now + self.voice["awake_s"] * 1000
+            self._reply("confirm_help", reply_lang)
+            return meaning
         if meaning.kind == U.HELP and (listening or (self.voice["help_anytime"] and U.call_alone(said))):
             self.act.spoken("help")
             self.answered = True
@@ -208,6 +228,8 @@ class Assistant:
             self._reply("ok", reply_lang, own)
         elif meaning.kind == U.STOP:
             self.act.stop()
+        elif meaning.kind == U.ABILITIES:
+            self._reply("abilities", reply_lang)
         elif meaning.kind == U.FINE:
             self._reply("ok", reply_lang)
         elif own:
