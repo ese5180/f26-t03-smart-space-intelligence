@@ -29,6 +29,7 @@ LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
 PIECE_WAIT_S = 10            # and then each piece of streamed speech for no longer than this
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
+LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
 LANGUAGE_NAMES = {"zh": "simplified Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish",
                   "fr": "French", "de": "German"}
 RECENT = 20                  # the conversation shown on the Voice page, kept in memory only
@@ -80,6 +81,7 @@ class VoiceService:
         self.pending = {}               # speech request id -> future
         self.streams = {}               # streamed speech request id -> asyncio.Queue of pieces, ended by None
         self.saying_task = None         # what say() is still fetching, cancelled by the next say or a stop
+        self.llm_checked = -LLM_CHECK_S  # when LM Studio was last checked after a failed answer
         self.ids = itertools.count(1)
         self.heard_count = 0
         self.saying = None              # what is being said now, for the page
@@ -331,8 +333,19 @@ class VoiceService:
         language = self.settings["language"]
         answer_in = replies.HEARD.get(lang) if language == "auto" else language
         prompt_text = f"{text}\n(Answer in {LANGUAGE_NAMES[answer_in]}.)" if answer_in in LANGUAGE_NAMES else text
-        return await brain.think(prompt_text, self.settings["llm_url"], self.settings["llm_model"], facts,
-                                 history=self.conversation())
+        answer = await brain.think(prompt_text, self.settings["llm_url"], self.settings["llm_model"], facts,
+                                   history=self.conversation())
+        if answer is None:
+            self._recover_language_model()
+        return answer
+
+    def _recover_language_model(self):
+        """No answer: if LM Studio has unloaded the model (or was closed), it is loaded again for the next request,
+        rather than everything from now on being "didn't understand"."""
+        now = time.monotonic()
+        if now - self.llm_checked >= LLM_CHECK_S and self.loop:
+            self.llm_checked = now
+            self.loop.create_task(self._language_model())
 
     def conversation(self):
         """The last two exchanges, if they were in the last two minutes: what was said, what it meant, what was said

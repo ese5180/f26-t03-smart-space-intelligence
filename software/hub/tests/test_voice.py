@@ -533,6 +533,22 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(text.endswith("(Answer in English.)"), text)
         self.assertEqual(history, [("Turn on do not disturb.", "room", "Do not disturb is on.")])
 
+    def test_no_answer_from_the_model_has_lm_studio_checked_once_a_minute(self):
+        s = self.service
+        s.settings["gpu"] = True
+        s.settings["understand_with_llm"] = True
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.brain.think", new=mock.AsyncMock(return_value=None)), \
+                    mock.patch("s2i_hub.voice.service.lmstudio.ensure", return_value=None) as ensure:
+                await s.think("讲个笑话", "zh")
+                await asyncio.sleep(.05)
+                await s.think("讲个笑话", "zh")
+                await asyncio.sleep(.05)
+            return ensure.call_count
+        self.assertEqual(asyncio.run(go()), 1)
+
     def test_cantonese_is_answered_in_mandarin_writing(self):
         s = self.service
         s.settings["gpu"] = True
