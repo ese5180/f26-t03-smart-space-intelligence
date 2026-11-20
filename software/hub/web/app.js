@@ -172,6 +172,7 @@ const TIMELINE_TEXT = {
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
+  'room.radar_height': (d) => `Radar height set to ${d.height} m (was ${d.was} m)`,
   'room.saved': (d) => `Room layout saved with ${areaCount(d.zones)}`,
   'room.restored': (d) => `Went back to an earlier layout with ${areaCount(d.zones)}`,
 };
@@ -1304,10 +1305,12 @@ function hubGone() {
 let savedShape = null;   // the room as last saved, for words about its walls
 
 async function loadShape() {
-  const {shape} = await (await fetch(`${ROOM_API}/shape`)).json();
+  const {shape, radar} = await (await fetch(`${ROOM_API}/shape`)).json();
   savedShape = shape;
   if (shape) stage.setShape(shape);
   else if (stage.outline !== stage.sampleOutline) stage.setShape(null);
+  // The height entered in Settings, drawn room or not: the points and hands are drawn up from it
+  if (radar && stage.radar.height !== radar.height) stage.setRadar({...stage.radar, height: radar.height});
 }
 
 function connect() {

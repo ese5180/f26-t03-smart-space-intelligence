@@ -561,6 +561,18 @@
         <section class="card">
           <h3>This room</h3>
           <label class="field">Name <input id="set-room-name" maxlength="40"></label>
+          <div class="edges">
+            <label class="field">Radar height <input id="set-radar-height" type="number" inputmode="decimal"></label>
+            <label class="field">Unit
+              <select id="set-radar-unit">
+                <option value="m">metres</option>
+                <option value="cm">centimetres</option>
+                <option value="in">inches</option>
+                <option value="ft">feet</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint" id="set-radar-note">Measure from the floor to the middle of the radar. Standing, sitting and being on the floor are told from it.</p>
         </section>
         <section class="card">
           <h3>Night path</h3>

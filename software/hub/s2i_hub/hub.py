@@ -23,7 +23,6 @@ from .workshop import Workshop
 from .zones import contains
 
 SOURCE = Path(__file__).resolve().parents[3]
-INSTALLED_RADAR_M = 1.63   # measured 11/4 with a phone and a ruler
 PRACTICE_LAP = ((-3.5, .5), (3.5, .5), (3.5, 5.5), (-3.5, 5.5))
 PRACTICE_PLACES = ((3.2, 1.2), (-1.6, 4.6), (-3, 2), (2.6, 3.8))
 PRACTICE_STRIP_STAYS = (16, 7, 7)   # the first stop outlasts the ten seconds to get there
@@ -325,6 +324,22 @@ class Hub:
             self._notes(state, [("room.shape", {"custom": saved is not None})], self._clock(state, wall_ms()))
         self._publish({"type": "shape"})
         return saved
+
+    def radar_height(self):
+        entered = self.rooms.height
+        return {"height": self.rooms.radar()["height"], "unit": entered["unit"] if entered else "m", "entered": entered is not None}
+
+    def set_radar_height(self, height, unit):
+        """Every source takes the new height at once: postures, the floor rules and the trackers all measure from it."""
+        before = self.rooms.radar()["height"]
+        self.rooms.set_height(height, unit)
+        now = self.rooms.radar()["height"]
+        for state in self.states.values():
+            state.radar_pose = self.rooms.radar()
+            if now != before:   # a change of unit alone is no news
+                self._notes(state, [("room.radar_height", {"height": now, "was": before})], self._clock(state, wall_ms()))
+        self._publish({"type": "shape"})
+        return self.radar_height()
 
     def images(self, gateway_id):
         """What this source could be updated to. Practice offers the next version, which needs no file."""
@@ -665,7 +680,7 @@ class Hub:
             check(f"At least {GOOD_FPS} radar updates a second", state.fps(now) >= GOOD_FPS, "Move the gateway closer to the radar")
             check("No warnings", not state.link_health.active(), "See Devices for what they say")
         height = self.rooms.radar()["height"]
-        check("Radar height is set", abs(height - INSTALLED_RADAR_M) < .02, f"The room says {height} m and the radar was measured at {INSTALLED_RADAR_M} m. Set it in Room, or standing and sitting will read wrongly")
+        check("Radar height is set", self.rooms.height is not None, f"Nobody has entered it, so it is taken as {height} m. Measure from the floor to the radar and enter it in Settings, or standing and sitting will read wrongly")
         check("Space for recordings", shutil.disk_usage(self.config.data_dir.parent if not self.config.data_dir.exists() else self.config.data_dir).free >= MIN_FREE_BYTES,
               "Free up some disk space")
         check("Sensing is not paused", not self.settings["privacy"]["paused"], "Turn it back on in Settings")

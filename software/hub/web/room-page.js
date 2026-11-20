@@ -91,10 +91,22 @@ export class RoomPage {
     this.editor.useShape(outline, {x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, heading: 0});
   }
 
+  // The sample room, with the radar at the height entered in Settings
+  sample() {
+    return this.height == null ? SAMPLE_ROOM : {...SAMPLE_ROOM, radar: {...SAMPLE_ROOM.radar, height: this.height}};
+  }
+
+  // The saved room on the live view; the sample room with the height entered in Settings
+  showSaved() {
+    this.stage.setShape(this.custom);
+    if (!this.custom && this.height != null) this.stage.setRadar({...this.stage.radar, height: this.height});
+  }
+
   async open() {
-    const {shape} = await (await fetch(API)).json();
+    const {shape, radar} = await (await fetch(API)).json();
     this.custom = shape;
-    if (!this.editor.shape || !this.editor.dirty) this.editor.load(shape ?? SAMPLE_ROOM);
+    this.height = radar?.height ?? null;
+    if (!this.editor.shape || !this.editor.dirty) this.editor.load(shape ?? this.sample());
     else this.stage.setShape(this.editor.shape);
     this.editor.show();
     this.note = shape ? 'Saved.' : 'This is the sample room. Change anything to make it yours.';
@@ -104,7 +116,7 @@ export class RoomPage {
   // Leaving with unsaved changes shows the saved room, and the draft waits here.
   close() {
     this.editor.hide();
-    if (this.editor.dirty) this.stage.setShape(this.custom);
+    if (this.editor.dirty) this.showSaved();
   }
 
   async save() {
@@ -126,8 +138,8 @@ export class RoomPage {
   }
 
   discard() {
-    this.editor.load(this.custom ?? SAMPLE_ROOM);
-    this.stage.setShape(this.custom);
+    this.editor.load(this.custom ?? this.sample());
+    this.showSaved();
     this.note = 'Changes undone.';
     this.render();
   }
@@ -135,8 +147,8 @@ export class RoomPage {
   async useSample() {
     await fetch(API, {method: 'DELETE'});
     this.custom = null;
-    this.editor.load(SAMPLE_ROOM);
-    this.stage.setShape(null);
+    this.editor.load(this.sample());
+    this.showSaved();
     this.note = 'Back to the sample room.';
     this.render();
   }

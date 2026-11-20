@@ -19,6 +19,7 @@ from s2i_hub.sources.fake_gateway import FakeGateway
 ZONE = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 2, "x1": 1, "y1": 4}
 LAYOUT = "/api/rooms/default/layout"
 SHAPE = "/api/rooms/default/shape"
+HEIGHT = "/api/rooms/default/radar-height"
 L_ROOM = [[0, 0], [5, 0], [5, 3], [3, 3], [3, 5], [0, 5]]
 
 
@@ -27,6 +28,14 @@ class RoomFiles(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.path = Path(self.folder.name)
+
+    def test_an_entered_radar_height_survives_a_restart_and_a_broken_one_is_passed_over(self):
+        Rooms(self.path).set_height(1.5875, "in")
+        self.assertEqual(Rooms(self.path).radar()["height"], 1.5875)
+        self.assertEqual(Rooms(self.path).height["unit"], "in")
+        (self.path / "default" / "radar.json").write_text('{"height": 99, "unit": "in"}', encoding="utf-8")
+        self.assertIsNone(Rooms(self.path).height)
+        self.assertEqual(Rooms(self.path).radar(), DEFAULT_RADAR)
 
     def test_a_new_room_has_no_saved_version(self):
         self.assertEqual(Rooms(self.path).current()["version"], 0)
@@ -150,6 +159,39 @@ class Api(unittest.TestCase):
         self.assertEqual(self.hub.states["sim"].radar_pose["heading"], 90)
         self.assertIsNone(self.client.delete(SHAPE).json()["shape"])
         self.assertEqual(self.hub.states["sim"].radar_pose, DEFAULT_RADAR)
+
+    def test_the_radar_height_is_entered_in_any_unit_and_every_source_takes_it(self):
+        self.assertEqual(self.client.get(HEIGHT).json(), {"height": DEFAULT_RADAR["height"], "unit": "m", "entered": False})
+        answer = self.client.put(HEIGHT, json={"height": 62.5 * .0254, "unit": "in"})
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"height": 1.5875, "unit": "in", "entered": True})
+        self.assertEqual(self.hub.states["sim"].radar_pose["height"], 1.5875)
+        self.assertEqual(self.client.get(SHAPE).json()["radar"]["height"], 1.5875)
+        self.assertIsNone(self.client.get(SHAPE).json()["shape"], "no room is drawn by it")
+        check = next(c for c in self.client.get("/api/check").json() if c["name"] == "Radar height is set")
+        self.assertTrue(check["good"])
+
+    def test_a_radar_height_out_of_reach_or_in_an_unknown_unit_is_refused(self):
+        for body in ({"height": .1}, {"height": 5}, {"height": 1.6, "unit": "yd"}, {"unit": "m"}):
+            self.assertEqual(self.client.put(HEIGHT, json=body).status_code, 422, body)
+        self.assertFalse(self.client.get(HEIGHT).json()["entered"])
+
+    def test_a_drawn_room_and_the_entered_height_are_one_height(self):
+        self.client.put(HEIGHT, json={"height": 2.0, "unit": "ft"})
+        self.client.put(SHAPE, json={"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "height": 1.2}})
+        self.assertEqual(self.client.get(HEIGHT).json(), {"height": 1.2, "unit": "ft", "entered": True})
+        self.client.put(HEIGHT, json={"height": 1.5, "unit": "ft"})
+        self.assertEqual(self.client.get(SHAPE).json()["shape"]["radar"]["height"], 1.5)
+        self.assertEqual(self.hub.states["sim"].radar_pose["height"], 1.5)
+        self.client.delete(SHAPE)
+        self.assertEqual(self.hub.states["sim"].radar_pose["height"], 1.5, "the sample room keeps the height entered")
+
+    def test_a_change_of_unit_alone_is_not_news(self):
+        self.client.put(HEIGHT, json={"height": 1.6, "unit": "m"})
+        self.client.put(HEIGHT, json={"height": 1.6, "unit": "cm"})
+        told = [e for e in self.hub.timeline.list("sim") if e["kind"] == "room.radar_height"]
+        self.assertEqual(len(told), 1, told)
+        self.assertEqual(self.client.get(HEIGHT).json()["unit"], "cm")
 
     def test_impossible_rooms_are_refused(self):
         radar = DEFAULT_RADAR

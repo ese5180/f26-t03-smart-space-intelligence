@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import gateway_wifi
-from .rooms import ITEM_TYPES, OPENING_TYPES, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area, shortest_wall, tangled
+from .rooms import (HEIGHT_UNITS, ITEM_TYPES, OPENING_TYPES, RADAR_HEIGHT_M, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area,
+                    shortest_wall, tangled)
 from .strips import DEFAULT_HEIGHT_M, DEFAULT_LEDS, walls_of
 from .lights import SCENE_EFFECTS
 from .settings import merged
@@ -85,6 +86,12 @@ class RadarPlace(BaseModel):
     range: float = Field(gt=0, le=20)
     fov: float = Field(gt=0, le=180)
     height: float = Field(ge=0, le=4)
+
+
+class RadarHeight(BaseModel):
+    """In metres, whatever unit it was typed in; the unit is kept to show it back that way."""
+    height: float = Field(ge=RADAR_HEIGHT_M[0], le=RADAR_HEIGHT_M[1])
+    unit: Literal[HEIGHT_UNITS] = "m"
 
 
 class RoomItem(BaseModel):
@@ -479,7 +486,17 @@ def create_app(hub):
     @app.get("/api/rooms/{room}/shape")
     async def get_shape(room: str):
         known_room(room)
-        return {"shape": hub.rooms.shape}
+        return {"shape": hub.rooms.shape, "radar": hub.rooms.radar()}
+
+    @app.get("/api/rooms/{room}/radar-height")
+    async def get_radar_height(room: str):
+        known_room(room)
+        return hub.radar_height()
+
+    @app.put("/api/rooms/{room}/radar-height")
+    async def put_radar_height(room: str, request: RadarHeight):
+        known_room(room)
+        return hub.set_radar_height(request.height, request.unit)
 
     @app.put("/api/rooms/{room}/shape")
     async def put_shape(room: str, shape: RoomShape):

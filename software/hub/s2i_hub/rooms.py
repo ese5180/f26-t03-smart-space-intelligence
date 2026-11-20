@@ -18,6 +18,10 @@ TEMPLATE = [
 ]
 
 
+HEIGHT_UNITS = ("m", "cm", "in", "ft")   # how the height was entered, to show it back the same way
+RADAR_HEIGHT_M = (.3, 4.0)
+
+
 ITEM_TYPES = ("bed", "nightstand", "desk", "chair", "armchair", "sofa", "wardrobe", "table", "tv", "plant", "lamp", "rug",
               "bath", "shower", "toilet", "sink")
 OPENING_TYPES = ("door", "window")
@@ -77,6 +81,11 @@ def _good_layout(layout, path):
             and all(_numbers(zone, ("x0", "y0", "x1", "y1")) and all(isinstance(zone.get(key), str) for key in ("id", "name", "kind")) for zone in layout["zones"]))
 
 
+def _good_height(row):
+    return (_numbers(row, ("height",)) and RADAR_HEIGHT_M[0] <= row["height"] <= RADAR_HEIGHT_M[1]
+            and row.get("unit") in HEIGHT_UNITS)
+
+
 def _good_shape(shape):
     return (isinstance(shape, dict) and _numbers(shape.get("radar"), DEFAULT_RADAR) and isinstance(shape.get("outline"), list)
             and all(isinstance(corner, list) and len(corner) == 2 and _numbers(dict(enumerate(corner)), (0, 1)) for corner in shape["outline"]))
@@ -93,6 +102,10 @@ class Rooms:
         self.shape_path = self.directory / "shape.json"
         shape = _stored(self.shape_path) if self.shape_path.is_file() else None
         self.shape = shape if _good_shape(shape) else None
+        # The radar's height as someone entered it, drawn room or not: standing, sitting and the floor are told from it
+        self.height_path = self.directory / "radar.json"
+        height = _stored(self.height_path) if self.height_path.is_file() else None
+        self.height = height if _good_height(height) else None
 
     def _paths(self):
         return [path for path in sorted(self.directory.glob("v*.json")) if self._read(path)]
@@ -120,19 +133,33 @@ class Rooms:
         return self.layout
 
     def radar(self):
-        """Where the radar stands in the room. The sample room has it at the origin, looking along y."""
-        return self.shape["radar"] if self.shape else DEFAULT_RADAR
+        """Where the radar stands in the room. The sample room has it at the origin, looking along y. The height is the
+        one entered, if one was."""
+        radar = self.shape["radar"] if self.shape else DEFAULT_RADAR
+        return {**radar, "height": self.height["height"]} if self.height else radar
+
+    def set_height(self, height, unit):
+        """The radar's height in metres, and the unit it was entered in. A drawn room takes it too."""
+        self.height = {"height": round(height, 4), "unit": unit}
+        self.height_path.write_text(json.dumps(self.height), encoding="utf-8")
+        if self.shape:
+            self.shape = {**self.shape, "radar": {**self.shape["radar"], "height": self.height["height"]}}
+            self.shape_path.write_text(json.dumps(self.shape, indent=1), encoding="utf-8")
+        return self.height
 
     def walls(self):
         """The outline of a room someone has drawn. The sample room has none worth trusting."""
         return [tuple(corner) for corner in self.shape["outline"]] if self.shape else None
 
     def save_shape(self, shape):
+        """Going back to the sample room keeps the height entered; a drawn room's height is the one entered from now."""
         self.shape = shape
         if shape is None:
             self.shape_path.unlink(missing_ok=True)
         else:
             self.shape_path.write_text(json.dumps(shape, indent=1), encoding="utf-8")
+            if not self.height or self.height["height"] != shape["radar"]["height"]:
+                self.set_height(shape["radar"]["height"], self.height["unit"] if self.height else "m")
         return shape
 
     def versions(self):

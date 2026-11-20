@@ -67,6 +67,21 @@ const FIELDS = [
   ['set-keep', 'privacy.keep_days', 'number'],
 ];
 
+// Radar height: kept in metres, shown in the unit it was entered in
+const UNITS = {m: {per: 1, digits: 2, step: .01, name: 'm'}, cm: {per: .01, digits: 1, step: .5, name: 'cm'},
+  in: {per: .0254, digits: 1, step: .5, name: 'in'}, ft: {per: .3048, digits: 2, step: .05, name: 'ft'}};
+const HEIGHT_M = [.3, 4];
+const HEIGHT_API = '/api/rooms/default/radar-height';
+
+export function inUnit(metres, unit) {
+  const {per, digits} = UNITS[unit];
+  return Number((metres / per).toFixed(digits));
+}
+
+export function toMetres(value, unit) {
+  return value * UNITS[unit].per;
+}
+
 const read = (values, path) => path.split('.').reduce((value, key) => value[key], values);
 
 function patch(path, value) {
@@ -93,6 +108,47 @@ export class SettingsPage {
     $('set-test').addEventListener('click', () => this.test());
     $('set-ha-password').addEventListener('change', (event) => { if (event.target.value) this.password(event.target.value); });
     $('set-ha-forget').addEventListener('click', () => this.password(''));
+    $('set-radar-height').addEventListener('change', () => this.radarHeight());
+    $('set-radar-unit').addEventListener('change', () => this.radarHeight());
+  }
+
+  // The unit alone changing keeps the height and shows it the new way.
+  showRadar() {
+    const {height, unit, entered} = this.radar;
+    const field = $('set-radar-height');
+    const {step, name} = UNITS[unit];
+    Object.assign(field, {value: inUnit(height, unit), step, min: inUnit(HEIGHT_M[0], unit), max: inUnit(HEIGHT_M[1], unit)});
+    $('set-radar-unit').value = unit;
+    const other = unit === 'in' || unit === 'ft' ? `${inUnit(height, 'm')} m` : `${inUnit(height, 'in')} in`;
+    $('set-radar-note').textContent = entered
+      ? `The radar is ${inUnit(height, unit)} ${name} (${other}) above the floor. Measure from the floor to the middle of the radar; standing, sitting and being on the floor are told from it.`
+      : `Not entered yet, so it is taken as ${inUnit(height, unit)} ${name} (${other}). Measure from the floor to the middle of the radar and enter it: standing, sitting and being on the floor are told from it.`;
+  }
+
+  async radarHeight() {
+    const unit = $('set-radar-unit').value;
+    const typed = Number($('set-radar-height').value);
+    const changingUnit = unit !== this.radar.unit;
+    const height = changingUnit ? this.radar.height : toMetres(typed, unit);
+    if (!(height >= HEIGHT_M[0] && height <= HEIGHT_M[1])) {
+      this.showRadar();
+      this.say(`A radar height is between ${inUnit(HEIGHT_M[0], unit)} and ${inUnit(HEIGHT_M[1], unit)} ${UNITS[unit].name}.`, true);
+      return;
+    }
+    try {
+      const response = await fetch(HEIGHT_API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({height, unit})});
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        this.showRadar();
+        this.say(this.reason(body?.detail), true);
+        return;
+      }
+      this.radar = body;
+      this.showRadar();
+      this.say(changingUnit ? 'Shown in the new unit.' : 'Saved. Postures use the new height from now.');
+    } catch {
+      this.say('S²I Hub is not responding. Try again in a moment.', true);
+    }
   }
 
   // The password only ever travels this way. The Hub says whether it has one, never what it is.
@@ -138,8 +194,9 @@ export class SettingsPage {
   }
 
   async open() {
-    this.values = await (await fetch(API)).json();
+    [this.values, this.radar] = await Promise.all([fetch(API), fetch(HEIGHT_API)].map(async (r) => (await r).json()));
     this.fill();
+    this.showRadar();
     this.say('');
   }
 
