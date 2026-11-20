@@ -7,7 +7,9 @@ the assistant and turns the light on in one breath.
 import re
 
 GREETING = r"(hi|hey|high|hai|hello|嗨|嘿|海|哈喽|hallo)"
-S2I = (GREETING + r"\s*(s|es|ess|艾斯|爱死|埃斯)\s*(2|two|to|too|tu|二|兔|square|squared|平方|方)\s*(i|eye|ai|ay|爱|艾|哎)\b|" +
+# "S" is also written 是 or 斯, and before "square" it is often lost: "Hi, square eye", "嗨，是Square I" (11/19 test)
+S2I = (GREETING + r"\s*(s|es|ess|是|斯|艾斯|爱死|埃斯)\s*(2|two|to|too|tu|二|兔|square|squared|平方|方)\s*(i|eye|ai|ay|爱|艾|哎)\b|" +
+       GREETING + r"\s*(s|是|斯)?\s*(square|squared|平方)\s*(i|eye|ai|ay|爱|艾|哎)\b|" +
        GREETING + r"\s*(stoi|stwoi|stooi|stewie|stuey|stowey|s2i|s²i|sti)\b")
 XIAO_I = r"(你好|您好|嗨|哈喽)\s*(小|晓|筱)\s*(i|eye|ai|爱|艾|一|衣|伊|依|医|姨|亿|艺|意|易|益|宜|爷)"
 DEFAULTS = ("hi S2I", "hi S square I", "你好小i")

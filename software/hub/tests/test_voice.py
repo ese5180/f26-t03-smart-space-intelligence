@@ -74,7 +74,7 @@ class LinkTests(unittest.TestCase):
 class WakeTests(unittest.TestCase):
     def test_the_three_wake_words_in_the_ways_they_get_written(self):
         for said in ("Hi S2I", "hi, S two I", "Hey S2I", "hi S square I", "High S squared I", "嗨 S 平方 I", "hi stoi",
-                     "你好小i", "你好，小爱", "您好小艺"):
+                     "你好小i", "你好，小爱", "您好小艺", "Hi S. Two I.", "Hi, Square Eye.", "嗨，是Square I。", "Hi, square I."):
             self.assertTrue(W.find(said)[0], said)
 
     def test_greetings_alone_do_not_wake_it(self):
