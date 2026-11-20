@@ -1178,6 +1178,18 @@ class BrainTests(unittest.TestCase):
         self.assertEqual([d for d in act.done if d[0] == "say"], [("say", "thinking")])
         self.assertLess(waited, 1, "no wait for a filler that was cut off")
 
+    def test_what_follows_its_name_waits_longer_before_let_me_think(self):
+        """11/20: talk to someone else, with a slow model, got "let me think" and then nothing."""
+        from s2i_hub.voice import assistant as A
+        a, act = self.awake({"intent": "others", "light": {}, "room": {}, "say": ""})
+        self.slow_brain(act, .08)
+        with mock.patch.object(A, "THINK_FILLER_S", .05):
+            hear(a, "老王你先坐一下", 1000)
+            self.assertNotIn("thinking", [d[1] for d in act.done if d[0] == "say"], "a follow-up waits twice as long")
+            act.thought = {"intent": "chat", "light": {}, "room": {}, "say": "好呀"}
+            hear(a, "你好小i，讲个笑话", 2000)
+            self.assertIn("thinking", [d[1] for d in act.done if d[0] == "say"], "after its name it says it is thinking")
+
     def test_a_quick_model_answers_straight_away(self):
         a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})
         hear(a, "给我讲个笑话", 1000)

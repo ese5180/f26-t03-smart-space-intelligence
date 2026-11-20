@@ -290,7 +290,9 @@ class Assistant:
         thought = None
         if meaning.kind in (U.UNCLEAR, U.NONE):
             job = asyncio.ensure_future(self.act.think(clause, lang))
-            done, _ = await asyncio.wait({job}, timeout=THINK_FILLER_S)
+            # After its name it says "let me think" soon; in what follows, which may be said to someone else, it waits
+            # longer first, or a slow model has it say "let me think" and then nothing (11/20)
+            done, _ = await asyncio.wait({job}, timeout=THINK_FILLER_S * (1 if woke else 2))
             quiet = (epoch is not None and self.interrupts != epoch) or self.asking or self.alarm
             if not done and self.thinking is None and not quiet:
                 self.thinking = said = asyncio.Event()
