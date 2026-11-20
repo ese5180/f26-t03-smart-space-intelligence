@@ -437,6 +437,8 @@ class Hub:
             self.tasks.append(asyncio.create_task(again()))
         elif self.voice and self.voice.link and was["volume"] != now["volume"]:
             self.voice.link.volume(now["volume"])
+        if self.voice and not restart and was.get("speed") != now.get("speed"):
+            self.voice.speed(now["speed"])
         if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
             self.tasks.append(asyncio.create_task(self.voice._language_model()))
 

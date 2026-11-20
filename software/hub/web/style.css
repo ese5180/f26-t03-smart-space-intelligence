@@ -499,3 +499,6 @@ td .button .icon { width: 16px; height: 16px; fill: currentColor; }
 .voice-said-text { margin: 2px 0 0; font-weight: 700; }
 .voice-reply { margin: 2px 0 0; color: var(--sage-deep); }
 .voice-reply::before { content: "→ "; }
+
+/* The Voice page: a fact that needs attention (its voice made slower than it is spoken) */
+dd[data-tone="warn"] { color: var(--clay-deep); font-weight: 600; }

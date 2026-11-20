@@ -12,7 +12,7 @@ Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
   Hub -> here: ("audio", pcm16 bytes), ("echo", pcm16 bytes) heard while the node talks, ("far", pcm16 bytes) what
                it is about to say, ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
                ("stream", id, text, lang) speech made and sent piece by piece,
-               ("warm",) to have the voice ready for a reply in its own words, ("quit",)
+               ("warm",) to have the voice ready for a reply in its own words, ("speed", factor), ("quit",)
   here -> Hub: ("ready", info), ("wake", info) with alone: true when nothing followed it, ("sentence", info),
                ("speech", id, pcm16 bytes or None, info), ("speech_part", id, pcm16 bytes) ... ("speech_end", id, info),
                ("prepared", info), ("error", text)
@@ -108,6 +108,83 @@ ASR_LANGUAGES = {"chinese": "zh", "cantonese": "yue", "english": "en", "japanese
                  "french": "fr", "german": "de"}
 
 
+class Stretch:
+    """Speech faster or slower without changing its pitch, for the speaking speed setting: WSOLA with 30 ms frames
+    15 ms apart in the output, each taken from where the input has got to (give or take 7.5 ms) wherever it best goes
+    on from the frame before. Takes float samples at RATE in pieces (push, then finish) and gives them back the same
+    way, so streamed speech is stretched as it comes."""
+    N, HOP, TOL = 480, 240, 120
+
+    def __init__(self, np, speed):
+        self.np = np
+        self.speed = float(speed)
+        self.x = np.zeros(0, np.float32)    # input from index x0 on
+        self.x0 = 0
+        self.n_in = 0                       # input samples had so far
+        self.k = 0                          # the next output frame
+        self.prev = None                    # where in the input the last frame was taken from
+        self.acc = np.zeros(self.N, np.float32)   # overlap-add, output from index (k * HOP) on
+        n = np.arange(self.N)
+        self.win = (.5 - .5 * np.cos(2 * np.pi * n / self.N)).astype(np.float32)   # periodic Hann: sums to 1
+
+    def _frame(self, end_of_input):
+        """One output frame: HOP finished samples, None until there is input enough, False once all input is used."""
+        np, N, HOP, TOL = self.np, self.N, self.HOP, self.TOL
+        nominal = int(round(self.k * HOP * self.speed))
+        if end_of_input and nominal >= self.n_in:
+            return False
+        natural = None if self.prev is None else self.prev + HOP
+        lo, hi = (nominal, nominal) if natural is None else (max(0, nominal - TOL), nominal + TOL)
+        need = max(hi, natural or 0) + N
+        if need > self.n_in and not end_of_input:
+            return None
+        x = self.x
+        if need - self.x0 > len(x):
+            x = np.concatenate([x, np.zeros(need - self.x0 - len(x), np.float32)])   # silence after the end
+        if natural is None:
+            take = nominal
+        else:
+            ref = x[natural - self.x0:natural - self.x0 + N]
+            take = lo + int(np.argmax(np.correlate(x[lo - self.x0:hi - self.x0 + N], ref, "valid")))
+        self.acc += x[take - self.x0:take - self.x0 + N] * self.win
+        done = self.acc[:HOP].copy()
+        self.acc = np.concatenate([self.acc[HOP:], np.zeros(HOP, np.float32)])
+        self.prev = take
+        self.k += 1
+        keep_from = min(int(round(self.k * HOP * self.speed)) - TOL, take + HOP, self.x0 + len(self.x))
+        if keep_from > self.x0:
+            self.x = self.x[keep_from - self.x0:]
+            self.x0 = keep_from
+        return done
+
+    def push(self, a, end_of_input=False):
+        np = self.np
+        a = np.asarray(a, np.float32)
+        self.x = np.concatenate([self.x, a])
+        self.n_in += len(a)
+        out = []
+        while True:
+            done = self._frame(end_of_input)
+            if done is None or done is False:
+                break
+            out.append(done)
+        if end_of_input:
+            out.append(self.acc[: self.HOP].copy())
+        return np.concatenate(out) if out else np.zeros(0, np.float32)
+
+    def finish(self, a=()):
+        return self.push(a, end_of_input=True)
+
+
+def stretch_pcm(np, pcm, speed):
+    """Whole int16 speech at another speed (1 leaves it as it is)."""
+    if not pcm or abs(speed - 1) < .02:
+        return pcm
+    s = Stretch(np, speed)
+    y = s.finish(np.frombuffer(pcm, "<i2").astype(np.float32) / 32768)
+    return (np.clip(y, -1, 1) * 32767).astype("<i2").tobytes()
+
+
 class Tightener:
     """Worker.tighten for speech that comes in pieces: silence is held back until speech goes on, then let through
     whole if short, cut to PAUSE_KEEP_S if longer than PAUSE_MAX_S, or at the start to EDGE_KEEP_S; at the end
@@ -166,6 +243,7 @@ class Worker:
         self.tts = None
         self.tts_parked = None            # the speech model in the PC's memory while it is off the GPU
         self.stream_rate = 2.0            # seconds of speech made per second, as last measured
+        self.speed = 1.0                  # the speaking speed setting: speech is stretched to it as it is sent
         self.tts_used = 0.0
         self.tts_lock = threading.Lock()
         # Capturing CUDA graphs (the speech model's first sentence after loading) fails, and takes down whatever else
@@ -291,14 +369,17 @@ class Worker:
                 # Speech made before comes straight off the disk, never queued behind the voice being loaded
                 path = self.phrase_path(message[2], message[3])
                 if path.exists():
-                    self.send("speech", message[1], self.tighten(path.read_bytes()), {"ms": 0})
+                    self.send("speech", message[1], self.at_speed(self.tighten(path.read_bytes())), {"ms": 0})
                 else:
                     self.speech_jobs.put(message[1:])
+                continue
+            if kind == "speed":
+                self.speed = min(1.6, max(.6, float(message[1])))
                 continue
             if kind == "stream":
                 path = self.phrase_path(message[2], message[3])
                 if path.exists():
-                    self.send("speech_part", message[1], self.tighten(path.read_bytes()))
+                    self.send("speech_part", message[1], self.at_speed(self.tighten(path.read_bytes())))
                     self.send("speech_end", message[1], {"ms": 0})
                 elif self.mode != "full":
                     self.send("speech_end", message[1], {"error": "no voice in this mode"})
@@ -492,10 +573,15 @@ class Worker:
         first = None
         expected = self.expected_s(text, lang)
         held, made, first_at, first_len, going = [], 0.0, None, 0.0, False
+        stretch = None
         making = [started]   # when the voice started on it, once loaded
 
-        def out(pcm):
+        def out(pcm, last=False):
             nonlocal first, made, first_at, first_len, going
+            if stretch is not None:
+                a = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+                a = stretch.finish(a) if last else stretch.push(a)
+                pcm = (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
             if not pcm:
                 return
             now = time.perf_counter()
@@ -518,6 +604,7 @@ class Worker:
         try:
             self.load_tts()
             cut = Tightener(np)
+            stretch = Stretch(np, self.speed) if abs(self.speed - 1) >= .02 else None
             resample = None
             making[0] = time.perf_counter()
             # inference_mode: unlike generate_custom_voice, the streaming generator does not set it itself, and without
@@ -532,7 +619,7 @@ class Worker:
                     out(cut.push(resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN))
                 rest = resample.resample_chunk(np.zeros(0, np.float32), last=True) if resample else np.zeros(0)
                 going = True
-                out(cut.finish(np.asarray(rest, np.float32) * STREAM_GAIN))
+                out(cut.finish(np.asarray(rest, np.float32) * STREAM_GAIN), last=True)
                 self.tts_used = time.monotonic()
         except Exception as exc:
             self.send("error", f"speech: {exc!r}")
@@ -542,6 +629,9 @@ class Worker:
         self.send("speech_end", job_id, {"first_ms": round(1000 * first) if first is not None else None,
                                          "ms": round(1000 * (time.perf_counter() - started)),
                                          "rate": round(self.stream_rate, 2)})
+
+    def at_speed(self, pcm):
+        return stretch_pcm(self.np, pcm, self.speed) if pcm else pcm
 
     def tighten(self, pcm):
         """Speech without long pauses: silence (20 ms frames under -40 dBFS) at the ends cut to EDGE_KEEP_S, and
@@ -641,7 +731,7 @@ class Worker:
                 job_id, text, lang = job[:3]
                 keep = job[3] if len(job) > 3 else True
                 started = time.perf_counter()
-                pcm = self.make_speech(text, lang, keep)
+                pcm = self.at_speed(self.make_speech(text, lang, keep))
                 self.send("speech", job_id, pcm, {"ms": round(1000 * (time.perf_counter() - started))})
             except Exception as exc:
                 self.send("error", f"speech: {exc!r}")

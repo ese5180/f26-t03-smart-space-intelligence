@@ -9,7 +9,7 @@ const STATES = {
   off: ['Off', 'Turn it on below.'],
   problem: ['Not running', ''],
   loading: ['Starting', 'Loading the speech models, about ten seconds.'],
-  idle: ['Listening for its name', 'Say "hi S2I" or "你好小i", or press Wake it.'],
+  idle: ['Listening for its name', 'Say "hi S2I" or "你好小i", or press Wake it. While it talks, its name or "别说了" stops it.'],
   awake: ['Awake', 'Say what you want.'],
   asking: ['Asking if they are all right', 'Whatever they answer goes to the Hub. No name needed.'],
   alarm: ['Staff have been told', 'The alarm sounds on the speaker until someone looks or they get up.'],
@@ -239,8 +239,16 @@ export class VoicePage {
     const info = s.worker?.info;
     const llm = s.mode === 'light' ? 'rules only' : s.llm_problem ? `rules only (${s.llm_problem})` : 'rules and the language model';
     $('voice-engines').textContent = !s.running ? '-' : info
-      ? `${info.asr}, ${info.gpu_gb} GB of graphics memory; understanding by ${llm}`
+      ? `${info.asr}; understanding by ${llm}; ${info.echo_cancel ? 'echo cancelling on' : 'no echo cancelling'}`
+        + (s.echo ? `, ${s.echo.reduced_db} dB of its own voice taken out last time` : '')
       : s.mode === 'light' ? 'Starting, without the graphics card' : 'Starting';
+    // How fast the graphics card made its voice last time: under 1x it is slower than speaking (a power limit)
+    const made = s.speech_made;
+    const voice = $('voice-made');
+    voice.textContent = !made ? 'Not measured yet' : made.rate >= 1
+      ? `Made ${made.rate.toFixed(1)}x faster than it is spoken; first sound after ${(made.first_ms / 1000).toFixed(1)} s`
+      : `Made at only ${made.rate.toFixed(2)}x speaking speed: the graphics card is being held back (a quiet or power-saving mode?), so replies in its own words wait ${(made.first_ms / 1000).toFixed(1)} s before they start`;
+    voice.dataset.tone = made && made.rate < 1 ? 'warn' : '';
     if (s.last && (!this.lastHeard || (s.last.t_ms ?? 0) >= (this.lastHeard.t_ms ?? 0))) this.showHeard(s.last);
     this.showRecent(s.recent ?? []);
     // Waking and talking need the models; the node's own sounds need only the node

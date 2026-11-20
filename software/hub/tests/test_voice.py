@@ -497,11 +497,36 @@ class ServiceTests(unittest.TestCase):
         self.service._handle(("wake", {"by": "keyword", "word": "xiao_i", "barge": True, "stop": False}))
         self.assertEqual(self.service.assistant.barge.call_count, 2)
 
+    def test_the_speaking_speed_goes_to_the_worker_and_speech_kept_at_the_old_speed_goes(self):
+        self.service.cache[("好", "zh")] = b"\x01\x00"
+        self.service.speed(1.3)
+        self.assertEqual(self.worker.send.call_args.args[0], ("speed", 1.3))
+        self.assertEqual(self.service.cache, {})
+
+    def test_a_new_worker_is_told_the_speed_before_anything_is_made(self):
+        self.service.settings["speed"] = 1.2
+        self.service._handle(("ready", {}))
+        sent = [c.args[0][0] for c in self.worker.send.call_args_list]
+        self.assertEqual(sent[:2], ["speed", "prepare"])
+
+    def test_changing_the_speed_in_settings_reaches_the_assistant_without_a_restart(self):
+        hub = self.hub
+        hub.config.voice_models = Path(self.dir.name)
+        hub.voice = mock.Mock()
+        was = dict(DEFAULTS["voice"])
+        hub._voice_settings(was, {**was, "speed": 1.3})
+        hub.voice.speed.assert_called_once_with(1.3)
+        self.assertEqual(hub.tasks, [], "nothing restarted")
+
     def test_what_the_speaker_says_goes_to_the_echo_canceller_and_its_report_comes_back(self):
         self.service._far(b"\x01\x00")
         self.assertEqual(self.worker.send.call_args.args[0], ("far", b"\x01\x00"))
         self.service._handle(("echo", {"reduced_db": 20.4}))
         self.assertEqual(self.service.snapshot()["echo"]["reduced_db"], 20.4)
+
+    def test_how_fast_the_voice_was_made_is_shown(self):
+        self.service._handle(("speech_end", 7, {"first_ms": 320, "ms": 1500, "rate": .38}))
+        self.assertEqual(self.service.snapshot()["speech_made"]["rate"], .38)
 
     def test_every_reply_is_made_ahead_in_every_language(self):
         from s2i_hub.voice.replies import REPLIES

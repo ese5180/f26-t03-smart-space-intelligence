@@ -73,6 +73,7 @@ class VoiceService:
         self.muted = False
         self.cache = {}                 # (text, lang) -> speech made this run
         self.echo = None                # the echo canceller's last report: how much of its own voice it took out
+        self.speech_made = None         # the last streamed sentence: first sound, and how fast the voice was made
         self.pending = {}               # speech request id -> future
         self.streams = {}               # streamed speech request id -> asyncio.Queue of pieces, ended by None
         self.ids = itertools.count(1)
@@ -156,6 +157,7 @@ class VoiceService:
     def _handle(self, message):
         kind, now = message[0], wall_ms()
         if kind == "ready":
+            self.worker.send(("speed", self.settings["speed"]))
             self.worker.send(("prepare", self.phrases()))
         elif kind == "wake" and message[1].get("barge"):
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
@@ -178,6 +180,8 @@ class VoiceService:
             pieces = self.streams.pop(message[1], None)
             if pieces is not None:
                 pieces.put_nowait(None)
+            if message[2].get("rate") is not None:
+                self.speech_made = {**message[2], "t": time.time()}
         elif kind == "prepared":
             self.prepared = message[1]
             self.loop.create_task(self._remember_replies())
@@ -315,6 +319,14 @@ class VoiceService:
         now = wall_ms()
         return room_facts.describe(self.hub, self.gateway(), self.assistant.state(now), now)
 
+    def speed(self, factor):
+        """The speaking speed setting: the worker stretches speech to it, so what was kept here at the old speed goes."""
+        if self.worker:
+            self.worker.send(("speed", factor))
+        self.cache.clear()
+        if self.worker and self.worker.ready and self.loop:
+            self.loop.create_task(self._remember_replies())
+
     def volume(self, way):
         """Its own voice louder or quieter, by a fifth, as the Voice page's slider would."""
         level = max(10, min(100, self.settings["volume"] + (20 if way == "up" else -20)))
@@ -376,4 +388,5 @@ class VoiceService:
                 "llm_problem": self.llm_problem, "prepared": self.prepared,
                 "node": self.link.snapshot() if self.link else None, "gateway": self.gateway(),
                 "heard": self.heard_count, "saying": self.saying, "recent": list(self.recent), "echo": self.echo,
+                "speech_made": self.speech_made,
                 **self.assistant.snapshot(now)}
