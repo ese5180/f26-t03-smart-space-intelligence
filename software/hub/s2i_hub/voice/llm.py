@@ -38,7 +38,9 @@ AWAKE = "They have just called the assistant by name, so the sentence is meant f
 async def ask(text, url, model, asking=False, client=None):
     """The meaning of text, or Meaning("unclear") if the model cannot say."""
     context = ASKING if asking else AWAKE
-    body = {"model": model, "temperature": 0, "max_tokens": 120,
+    # reasoning_effort "none": Qwen3.5 thinks by default, which took 3 to 9 s and left no answer within max_tokens;
+    # LM Studio ignores chat_template_kwargs and /no_think (tried 11/19), but honours this
+    body = {"model": model, "temperature": 0, "max_tokens": 120, "reasoning_effort": "none",
             "messages": [{"role": "system", "content": PROMPT.format(context=context)}, {"role": "user", "content": text}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "meaning", "schema": SCHEMA}}}
     own = client is None
