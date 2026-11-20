@@ -48,6 +48,8 @@ TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while s
 FAR_MAX_S = 3.0               # the echo canceller's reference never holds more than this
 AEC_DELAY_MS = 150            # where the echo is expected after its reference (node start + its buffer + the mic's frames)
 TTS_IDLE_S = 60               # the speech model leaves the GPU after this long unused, and waits in the PC's memory
+KEEP_WARM_S = 60              # and while it waits there, its memory is read through this often (see touch_pages)
+PAGE = 4096
 PAUSE_MAX_S = .45             # a pause longer than this inside speech is cut down to PAUSE_KEEP_S: with "speak a
 PAUSE_KEEP_S = .35            # little slower" the 1.7B voice left up to 1.4 s between sentences (11/20)
 EDGE_KEEP_S = .06             # silence kept before and after speech
@@ -177,6 +179,29 @@ class Stretch:
         return self.push(a, end_of_input=True)
 
 
+def tts_modules(base):
+    """The qwen-tts model and its speech tokenizer's model, which keeps its own device."""
+    tokenizer = getattr(base.model, "speech_tokenizer", None)
+    return [base.model] + ([tokenizer.model] if tokenizer is not None and hasattr(tokenizer, "model") else [])
+
+
+def touch_pages(modules):
+    """Reads one value from every memory page of these modules' weights, and returns how many bytes that went over.
+    Windows takes memory a process has not used for a while out of RAM: after some hours parked the voice took 4.8 s
+    rather than 1.2 s to come back to the GPU, and the first reply in its own words then started after 7.1 s rather
+    than 2.6 s (11/20). Read like this every minute, it is kept like memory in use. Page-locked memory (which the GPU
+    also copies faster) is not allowed this big on Windows: 2 GB of it was refused."""
+    seen, done = 0, set()
+    for module in modules:
+        for tensor in list(module.parameters()) + list(module.buffers()):
+            if tensor.device.type != "cpu" or not tensor.numel() or tensor.data_ptr() in done:
+                continue
+            done.add(tensor.data_ptr())
+            tensor.detach().reshape(-1)[::max(1, PAGE // tensor.element_size())].sum()
+            seen += tensor.numel() * tensor.element_size()
+    return seen
+
+
 def clauses_of(text, lang):
     """A reply in clauses, each ending at a comma or a full stop, short ones joined to the next (a clause of a word or
     two said on its own sounds clipped). Not split inside a number like 3.5."""
@@ -260,6 +285,7 @@ class Worker:
         self.speech_jobs = queue.Queue()
         self.tts = None
         self.tts_parked = None            # the speech model in the PC's memory while it is off the GPU
+        self.warm_at = 0.0                # when it was last read through there (see keep_warm)
         self.stream_rate = 2.0            # seconds of speech made per second, as last measured
         self.speed = 1.0                  # the speaking speed setting: speech is stretched to it as it is sent
         self.cancelled = set()            # streamed speech the Hub no longer wants
@@ -529,10 +555,12 @@ class Worker:
             if self.tts is None:
                 from faster_qwen3_tts import FasterQwen3TTS
                 started = time.perf_counter()
+                how = "from the disk"
                 if self.tts_parked is not None:
                     # Back from the PC's memory: 0.9 s, against 5-9 s from the disk (1.7B, 11/20)
                     base, self.tts_parked = self.tts_parked, None
                     self.move_tts(base, "cuda")
+                    how = f"from memory (moved in {time.perf_counter() - started:.1f} s)"
                     tts = self.tts_graphs(base)
                 else:
                     tts = FasterQwen3TTS.from_pretrained(self.tts_model, cache_dir=self.models / "hf")
@@ -540,7 +568,7 @@ class Worker:
                 with self.gpu_lock:
                     tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
                 self.tts = tts
-                print(f"speech model {self.tts_model}: loaded in {loaded - started:.1f} s, "
+                print(f"speech model {self.tts_model}: loaded {how} in {loaded - started:.1f} s, "
                       f"graphs in {time.perf_counter() - loaded:.1f} s", file=sys.stderr, flush=True)
             self.tts_used = time.monotonic()
 
@@ -714,6 +742,18 @@ class Worker:
             tokenizer.model.to(device)
             tokenizer.device = torch.device(device)
 
+    def keep_warm(self):
+        """The parked speech model read through, so that it stays in RAM (see touch_pages)."""
+        with self.tts_lock:
+            if self.tts_parked is None:
+                return
+            started = time.perf_counter()
+            touch_pages(tts_modules(self.tts_parked))
+            took = time.perf_counter() - started
+        self.warm_at = time.monotonic()
+        if took > 1:   # some of it had been taken out of RAM after all
+            print(f"speech model read back into memory in {took:.1f} s", file=sys.stderr, flush=True)
+
     def tts_graphs(self, base):
         """faster-qwen3-tts around a model already on the GPU, as its from_pretrained builds it; the graphs are captured
         by the first sentence."""
@@ -737,6 +777,7 @@ class Worker:
                 try:
                     self.move_tts(base, "cpu")
                     self.tts_parked = base
+                    self.warm_at = time.monotonic()
                 except Exception as exc:   # then it is loaded from the disk next time
                     self.tts_parked = None
                     print(f"speech model not kept in memory: {exc!r}", file=sys.stderr, flush=True)
@@ -751,6 +792,8 @@ class Worker:
             except queue.Empty:
                 if self.tts is not None and time.monotonic() - self.tts_used > TTS_IDLE_S:
                     self.free_tts()
+                elif self.tts_parked is not None and time.monotonic() - self.warm_at > KEEP_WARM_S:
+                    self.keep_warm()
                 continue
             try:
                 if job[0] == "warm":

@@ -85,5 +85,45 @@ class PauseTests(unittest.TestCase):
         self.assertAlmostEqual(len(pieces) / 2 / RATE, len(whole) / 2 / RATE, delta=.03)
 
 
+try:
+    import torch
+except ImportError:
+    torch = None
+
+
+@unittest.skipIf(torch is None, "needs torch (the voice environment)")
+class KeepWarmTests(unittest.TestCase):
+    def model(self):
+        layer = torch.nn.Linear(300, 200).to(torch.bfloat16)
+        model = torch.nn.Sequential(layer, torch.nn.LayerNorm(200))
+        model.register_buffer("table", torch.arange(5000, dtype=torch.float32))
+        return model
+
+    def test_every_weight_is_gone_over_once_and_left_as_it_was(self):
+        model = self.model()
+        before = [t.clone() for t in model.state_dict().values()]
+        size = sum(t.numel() * t.element_size() for t in model.state_dict().values())
+        self.assertEqual(W.touch_pages([model, model]), size, "shared modules once")
+        for old, new in zip(before, model.state_dict().values()):
+            self.assertTrue(torch.equal(old, new))
+
+    def test_what_is_on_the_gpu_is_left_alone(self):
+        model = self.model()
+        model.to("meta")   # stands in for anywhere but the PC's memory
+        self.assertEqual(W.touch_pages([model]), 0)
+
+    def test_the_parked_voice_is_read_through_and_the_time_noted(self):
+        class Base:
+            pass
+        base = Base()
+        base.model = self.model()
+        w = W.Worker(None, ".", "full")
+        w.keep_warm()   # nothing parked: nothing to do
+        self.assertEqual(w.warm_at, 0.0)
+        w.tts_parked = base
+        w.keep_warm()
+        self.assertGreater(w.warm_at, 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
