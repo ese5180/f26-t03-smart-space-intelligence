@@ -34,7 +34,7 @@ DATE_WORDS = re.compile(r"几号|几月几|什么日子|今天日期|星期几|�
 # Hub is asking after someone: "退下" is not "I'm fine".
 DISMISS_WORDS = re.compile(
     r"(好|好的|行|ok|okay|嗯|那)?\s*(你\s*)?(可以\s*)?(先\s*)?"
-    r"(退下|退出|退出对话|下去|走|走开|回去|休息|去休息|睡吧|去睡|再见|拜拜|没(有)?(别的|其他|什么)(事|事情)?了|(就|先)这样|不用了|"
+    r"(退下|退一下|退下去|推下|退出|退出对话|下去|走|走开|回去|休息|去休息|睡吧|去睡|再见|拜拜|没(有)?(别的|其他|什么)(事|事情)?了|(就|先)这样|不用了|"
     r"bye|bye bye|goodbye|good bye|that'?s all|that'?ll be all|never ?mind|dismissed|go away|go to sleep|you can go|see you|"
     r"that'?s it|さようなら|もういいよ|下がって|잘 가|됐어|그만 가|adiós|eso es todo|au revoir|c'?est tout|tschüss|das wär'?s)"
     r"\s*(吧|了|啦|呀|吧你|一下|了吧|一下吧)?\s*(谢谢|谢谢你|thanks|thank you)?$", re.I)
@@ -65,6 +65,13 @@ HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮�
 FALLEN = re.compile(r"摔(倒|了|跤)|跌倒|i fell|i'?ve fallen|i have fallen|転んだ|넘어졌", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
 POLITE = re.compile(r"帮我|幫我|麻烦|请|please", re.I)
+# Asking for a thing to be fetched or handed over is not a call for help either: "妈，你帮我把遥控器递过来" had the
+# Hub calling staff (11/20, "帮我拿东西不算求助"). Not while the Hub asks after someone, and never when a person is to
+# come, someone is to be helped up, or anything hurts (HELP_WORDS still sees that).
+ERRAND = re.compile(r"(帮我|幫我|麻烦你?|请你?)\s*(一下\s*)?(把|拿|递|取|找|倒|端|放|捡|收|买|搬|拉|带|寄|洗|"
+                    r"倒杯|拿个|拿点|递给)|help me (find|get|grab|pass|reach|carry|look for|pick up|move)", re.I)
+NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女儿|儿子|老伴|救护车|120|扶|起来|起不|站不|动不|"
+                            r"nurse|doctor|staff|someone|somebody|ambulance|get up|stand up", re.I)
 FINE_WORDS = re.compile(r"没事|没关系|不要紧|没问题|我很好|我挺好|还好|挺好|好着呢|不用(了|管|担心)?|不需要|别担心|放心|"
                         r"我?(自己)?(能|可以)?起来(了)?|我在(休息|躺着|看)|"
                         r"i'?m (fine|ok|okay|alright|all right|good)|i am (fine|ok|okay|alright|all right|good)|"
@@ -182,6 +189,8 @@ def by_rules(text, asking=False):
     change = light_change(said)
     if change and not CALLS.search(rest):
         rest = POLITE.sub(" ", rest)   # "帮我开一下灯" asks for the light, not for help
+    elif not asking and ERRAND.search(said) and not NEEDS_A_PERSON.search(said):
+        rest = re.sub(r"\bhelp me\b", " ", POLITE.sub(" ", rest), flags=re.I)   # a thing fetched, not help
     if CALLS.search(rest) or HELP_WORDS.search(rest):
         return Meaning(HELP)
     fine = negated or FINE_WORDS.search(said)

@@ -549,6 +549,25 @@ class AssistantTests(unittest.TestCase):
         self.assertNotEqual(U.by_rules("退下", asking=True).kind, U.FINE)
         self.assertNotEqual(U.by_rules("退下", asking=True).kind, U.DISMISS)
 
+    def test_a_misheard_go_away_still_sends_it_away(self):
+        """11/20: "退下" was written down as "退一下"."""
+        for words in ("退一下", "你退一下吧"):
+            self.assertEqual(U.by_rules(words).kind, U.DISMISS, words)
+
+    def test_asking_for_a_thing_is_not_a_call_for_help(self):
+        """11/20: "帮我拿东西不算求助"."""
+        for words in ("妈，你帮我把遥控器递过来", "帮我拿一下水杯", "麻烦你帮我倒杯水", "Help me find the remote"):
+            self.assertNotEqual(U.by_rules(words).kind, U.HELP, words)
+
+    def test_help_with_a_thing_in_it_is_still_help_when_it_is(self):
+        for words in ("帮我把护士叫来", "帮我拿药，我好疼", "帮我扶起来", "帮我拿手机，我起不来了", "帮帮我",
+                      "Help me get up", "Help me, call the nurse"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+
+    def test_while_it_asks_after_someone_a_thing_asked_for_is_still_help(self):
+        """Someone on the floor asking for their phone may well need a person: no change to how that is heard."""
+        self.assertEqual(U.by_rules("帮我拿一下手机", asking=True).kind, U.HELP)
+
     def test_a_request_with_a_goodbye_word_in_it_is_still_the_request(self):
         for words in ("退出勿扰模式", "把灯关了再走", "别走开", "我要去休息了，把灯关了"):
             self.assertNotEqual(U.by_rules(words).kind, U.DISMISS, words)
