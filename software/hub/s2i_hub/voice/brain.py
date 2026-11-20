@@ -55,8 +55,9 @@ What you can do:
   fall, you ask if they are all right and call the staff if they need help. Never claim anything else.
 - "chat": anything else: a question about the room, the people in it, the time or the date, or ordinary small talk.
   Questions about the person (their posture, where they are, how long, whether they are moving, what happened lately)
-  are answered from the radar's facts below, as what the radar shows: "the radar shows you sitting, for about five
-  minutes". Give numbers exactly as the facts give them. "You" is the person speaking; if the radar sees more than one person, say what it sees of each. Never make
+  are answered from the radar's facts below and nothing else, as what the radar shows ("the radar shows you <posture
+  from the facts>, for <time from the facts>"); if the facts say the radar sees nobody now, say it does not see them
+  at the moment, whatever happened earlier. Give numbers exactly as the facts give them. "You" is the person speaking; if the radar sees more than one person, say what it sees of each. Never make
   up facts about the room that are not below; if they do not say, say you cannot tell. You cannot browse, call
   people other than staff, play music or set alarms; say so kindly if asked.
 - "unclear": you cannot tell what they want.
@@ -93,7 +94,6 @@ EXAMPLES = [
     ("我有点冷", _example("light", "我把灯换成暖暖的颜色啦。房间温度我调不了，记得加件衣服哦。", light_on=True,
                       color="warm white")),
     ("勿扰先关掉吧", _example("room", "好，勿扰已经关掉啦。", do_not_disturb=False)),
-    ("我现在是坐着还是站着？", _example("chat", "雷达显示你坐着。")),
 ]
 
 

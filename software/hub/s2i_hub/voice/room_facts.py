@@ -39,7 +39,9 @@ def people(state, now_ms, last_change=None):
         return ["The radar has not reported for a few seconds, so who is in the room is not known right now"]
     targets = frame.get("targets", [])
     if not targets:
-        return ["The radar sees nobody in the room right now"]
+        # Said outright: told only this, the model answered "what posture am I in?" from an event 42 min old (11/20)
+        return ["The radar sees nobody in the room right now, so it cannot tell anyone's posture or place: say it does "
+                "not see them at the moment (the events below are history, not now)"]
     zones = {}
     for zone in state.zones.snapshot():
         for track in zone.get("tracks", []):
