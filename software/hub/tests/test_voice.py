@@ -82,6 +82,17 @@ class LinkTests(unittest.TestCase):
         self.assertEqual([kind for kind, _ in sent], [L.PCM, L.END, L.PCM, L.END])
         self.assertEqual(far, [b"\x01\x00" * 160, b"\x02\x00" * 160], "the echo canceller gets what the speaker got")
 
+    def test_speech_in_pieces_is_one_stream(self):
+        link = L.NodeLink()
+        sent = []
+        link.send = lambda kind, payload=b"": sent.append(kind) or True
+        parts, done = queue.Queue(), threading.Event()
+        link.speak_parts(parts, done=done.set)
+        for item in ((b"\x01\x00" * 160, False), (b"\x02\x00" * 160, False), (b"", True), None):
+            parts.put(item)
+        self.assertTrue(done.wait(2))
+        self.assertEqual(sent, [L.PCM, L.PCM, L.END], "no end between the pieces")
+
     def test_a_reply_in_parts_cut_short_never_says_it_finished(self):
         link = L.NodeLink()
         link.send = lambda kind, payload=b"": True
@@ -463,11 +474,14 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(stream.get_nowait(), b"\x01\x00")
             self.assertTrue(stream.empty())
             asked = self.worker.send.call_args.args[0]
-            self.assertEqual(asked[0], "speak")
-            self.assertEqual((asked[2], asked[4]), ("我在这儿陪着你。", False), "its own words are made, not kept")
-            s.pending.pop(asked[1]).set_result(b"\x02\x00")
+            self.assertEqual((asked[0], asked[2]), ("stream", "我在这儿陪着你。"), "its own words are streamed")
+            s._handle(("speech_part", asked[1], b"\x02\x00"))
             await asyncio.sleep(.05)
-            self.assertEqual([stream.get_nowait(), stream.get_nowait()], [b"\x02\x00", None])
+            self.assertEqual(stream.get_nowait(), (b"\x02\x00", False), "played as soon as it is made")
+            s._handle(("speech_part", asked[1], b"\x03\x00"))
+            s._handle(("speech_end", asked[1], {}))
+            await asyncio.sleep(.05)
+            self.assertEqual([stream.get_nowait() for _ in range(3)], [(b"\x03\x00", False), (b"", True), None])
             self.assertEqual(s.saying["text"], words + " 我在这儿陪着你。")
 
         asyncio.run(go())

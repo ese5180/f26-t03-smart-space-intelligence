@@ -27,6 +27,7 @@ from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
+PIECE_WAIT_S = 10            # and then each piece of streamed speech for no longer than this
 RECENT = 20                  # the conversation shown on the Voice page, kept in memory only
 DEFAULT_PYTHON = Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe"
 
@@ -73,6 +74,7 @@ class VoiceService:
         self.cache = {}                 # (text, lang) -> speech made this run
         self.echo = None                # the echo canceller's last report: how much of its own voice it took out
         self.pending = {}               # speech request id -> future
+        self.streams = {}               # streamed speech request id -> asyncio.Queue of pieces, ended by None
         self.ids = itertools.count(1)
         self.heard_count = 0
         self.saying = None              # what is being said now, for the page
@@ -168,6 +170,14 @@ class VoiceService:
             future = self.pending.pop(message[1], None)
             if future and not future.done():
                 future.set_result(message[2])
+        elif kind == "speech_part":
+            pieces = self.streams.get(message[1])
+            if pieces is not None:
+                pieces.put_nowait(message[2])
+        elif kind == "speech_end":
+            pieces = self.streams.pop(message[1], None)
+            if pieces is not None:
+                pieces.put_nowait(None)
         elif kind == "prepared":
             self.prepared = message[1]
             self.loop.create_task(self._remember_replies())
@@ -212,6 +222,28 @@ class VoiceService:
             self.cache[(words, lang)] = speech
         return speech
 
+    async def _speech_stream(self, words, lang):
+        """Speech in its own words, piece by piece as the worker makes it: the first sound comes in about 0.3 s
+        instead of after the whole sentence (1.2-2 s, 11/20)."""
+        if not (self.worker and self.worker.ready):
+            return
+        job = next(self.ids)
+        pieces = asyncio.Queue()
+        self.streams[job] = pieces
+        self.worker.send(("stream", job, words, lang))
+        wait = SPEECH_WAIT_S
+        try:
+            while True:
+                piece = await asyncio.wait_for(pieces.get(), wait)
+                if piece is None:
+                    return
+                wait = PIECE_WAIT_S
+                yield piece
+        except asyncio.TimeoutError:
+            return
+        finally:
+            self.streams.pop(job, None)
+
     # What the assistant asks of the room (act)
 
     def say(self, key, lang, chime=False, then=None, text=None, parts=None):
@@ -232,13 +264,23 @@ class VoiceService:
         self.link.speak_parts(stream, done=done)
 
         async def run():
-            jobs = [asyncio.ensure_future(self._speech(w, v, keep=k)) for w, v, k in spoken]
+            # Fixed replies are asked for at once (ready made, so they come at once); its own words are streamed
+            # when their turn comes, while what is before them plays
+            jobs = [asyncio.ensure_future(self._speech(w, v)) if fixed else None for w, v, fixed in spoken]
             heard = False
-            for job in jobs:
-                speech = await job
-                if speech:
-                    stream.put((CHIME if chime and not heard else b"") + speech)
-                    heard = True
+            for (w, v, fixed), job in zip(spoken, jobs):
+                if job is not None:
+                    speech = await job
+                    if speech:
+                        stream.put((CHIME if chime and not heard else b"") + speech)
+                        heard = True
+                    continue
+                started = False
+                async for piece in self._speech_stream(w, v):
+                    stream.put(((CHIME if chime and not heard else b"") + piece, False))
+                    started = heard = True
+                if started:
+                    stream.put((b"", True))
             if not heard:
                 stream.put(CHIME)   # no voice for it: the chime at least says the assistant is there
             stream.put(None)

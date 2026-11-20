@@ -11,9 +11,10 @@ these packages.
 Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
   Hub -> here: ("audio", pcm16 bytes), ("echo", pcm16 bytes) heard while the node talks, ("far", pcm16 bytes) what
                it is about to say, ("reset",), ("speak", id, text, lang, keep), ("prepare", [(text, lang), ...]),
+               ("stream", id, text, lang) speech made and sent piece by piece,
                ("warm",) to have the voice ready for a reply in its own words, ("quit",)
   here -> Hub: ("ready", info), ("wake", info) with alone: true when nothing followed it, ("sentence", info),
-               ("speech", id, pcm16 bytes or None, info),
+               ("speech", id, pcm16 bytes or None, info), ("speech_part", id, pcm16 bytes) ... ("speech_end", id, info),
                ("prepared", info), ("error", text)
 """
 import argparse
@@ -51,6 +52,9 @@ PAUSE_MAX_S = .45             # a pause longer than this inside speech is cut do
 PAUSE_KEEP_S = .35            # little slower" the 1.7B voice left up to 1.4 s between sentences (11/20)
 EDGE_KEEP_S = .06             # silence kept before and after speech
 SLOW_S_PER_CHAR = .42         # speech slower than this per character (after pauses are cut) is made again, once
+STREAM_CHUNK = 8              # codec frames per streamed piece: first sound in 0.3-0.4 s, pieces of about 0.6 s
+STREAM_GAIN = 2.9             # streamed speech cannot be scaled to its peak; the voice's own peaks are about 0.3
+STREAM_MARGIN_S = .3          # held speech is let go this much before it would otherwise run out
 TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
 # Tested 11/19 on 32 synthetic samples: 25 caught at :2.0 #0.15 and no false alarm in 142 s of the user's own speech.
@@ -104,6 +108,52 @@ ASR_LANGUAGES = {"chinese": "zh", "cantonese": "yue", "english": "en", "japanese
                  "french": "fr", "german": "de"}
 
 
+class Tightener:
+    """Worker.tighten for speech that comes in pieces: silence is held back until speech goes on, then let through
+    whole if short, cut to PAUSE_KEEP_S if longer than PAUSE_MAX_S, or at the start to EDGE_KEEP_S; at the end
+    EDGE_KEEP_S of it is kept. Takes float samples at RATE, gives int16 bytes."""
+
+    def __init__(self, np):
+        self.np = np
+        self.rest = np.zeros(0, np.float32)
+        self.quiet = []
+        self.started = False
+
+    def push(self, a):
+        np = self.np
+        frame = RATE // 50
+        a = np.concatenate([self.rest, np.asarray(a, np.float32)])
+        n = len(a) // frame
+        self.rest = a[n * frame:]
+        out = []
+        for f in a[: n * frame].reshape(n, frame):
+            if np.sqrt(np.mean(np.square(f))) < .01:
+                self.quiet.append(f)
+                continue
+            if not self.started:
+                out += self.quiet[len(self.quiet) - min(len(self.quiet), int(EDGE_KEEP_S * 50)):]
+            elif len(self.quiet) > int(PAUSE_MAX_S * 50):
+                keep = int(PAUSE_KEEP_S * 50)
+                out += self.quiet[:keep // 2] + self.quiet[len(self.quiet) - (keep - keep // 2):]
+            else:
+                out += self.quiet
+            out.append(f)
+            self.quiet, self.started = [], True
+        return self._pcm(out)
+
+    def finish(self, a):
+        tail = self.push(a)
+        end = self.quiet[:int(EDGE_KEEP_S * 50)] if self.started else []
+        self.quiet = []
+        return tail + self._pcm(end)
+
+    def _pcm(self, frames):
+        np = self.np
+        if not frames:
+            return b""
+        return (np.clip(np.concatenate(frames), -1, 1) * 32767).astype("<i2").tobytes()
+
+
 class Worker:
     def __init__(self, conn, models, mode, tts="0.6B", style=""):
         self.conn = conn
@@ -115,6 +165,7 @@ class Worker:
         self.speech_jobs = queue.Queue()
         self.tts = None
         self.tts_parked = None            # the speech model in the PC's memory while it is off the GPU
+        self.stream_rate = 2.0            # seconds of speech made per second, as last measured
         self.tts_used = 0.0
         self.tts_lock = threading.Lock()
         # Capturing CUDA graphs (the speech model's first sentence after loading) fails, and takes down whatever else
@@ -243,6 +294,16 @@ class Worker:
                     self.send("speech", message[1], self.tighten(path.read_bytes()), {"ms": 0})
                 else:
                     self.speech_jobs.put(message[1:])
+                continue
+            if kind == "stream":
+                path = self.phrase_path(message[2], message[3])
+                if path.exists():
+                    self.send("speech_part", message[1], self.tighten(path.read_bytes()))
+                    self.send("speech_end", message[1], {"ms": 0})
+                elif self.mode != "full":
+                    self.send("speech_end", message[1], {"error": "no voice in this mode"})
+                else:
+                    self.speech_jobs.put(message)
                 continue
             if kind == "warm":
                 self.speech_jobs.put(("warm",))
@@ -413,6 +474,75 @@ class Worker:
             a = a * (.9 / peak)
         return (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
 
+    @staticmethod
+    def expected_s(text, lang):
+        """About how long the sentence takes to say, from its length."""
+        if lang in ("zh", "yue", "ja", "ko"):
+            return max(1.0, .22 * sum(ch.isalnum() for ch in text) + .3 * len(re.findall(r"[，。！？,.!?]", text)))
+        return max(1.0, .38 * len(text.split()))
+
+    def stream_speech(self, job_id, text, lang):
+        """Speech sent piece by piece as the voice makes it, pauses cut as tighten() cuts them. The GPU makes speech
+        faster than it is spoken (about 2x the 1.7B voice at full power), so pieces go out as they come; when it is
+        slower (the laptop held the GPU to 33 W on 11/20: 0.4x), the start is held back until what is left can be made
+        while what is held is spoken, so the voice never stops in the middle of a sentence."""
+        np = self.np
+        import soxr
+        started = time.perf_counter()
+        first = None
+        expected = self.expected_s(text, lang)
+        held, made, first_at, first_len, going = [], 0.0, None, 0.0, False
+        making = [started]   # when the voice started on it, once loaded
+
+        def out(pcm):
+            nonlocal first, made, first_at, first_len, going
+            if not pcm:
+                return
+            now = time.perf_counter()
+            made += len(pcm) / 2 / RATE
+            if first_at is None:
+                first_at, first_len = now, made
+                # the first piece alone already tells a slow GPU
+                self.stream_rate = min(self.stream_rate, made / max(now - making[0], 1e-3))
+            elif now - first_at > .05:
+                self.stream_rate = (made - first_len) / (now - first_at)
+            held.append(pcm)
+            if not going:
+                left = max(0.0, expected - made)
+                going = self.stream_rate >= 1.2 or made >= left / max(self.stream_rate, .05) + STREAM_MARGIN_S
+            if going:
+                first = first if first is not None else now - started
+                self.send("speech_part", job_id, b"".join(held))
+                held.clear()
+
+        try:
+            self.load_tts()
+            cut = Tightener(np)
+            resample = None
+            making[0] = time.perf_counter()
+            # inference_mode: unlike generate_custom_voice, the streaming generator does not set it itself, and without
+            # it each piece took 1.6 s for 0.6 s of speech (11/20)
+            with self.tts_lock, self.torch.inference_mode():
+                self.tts_used = time.monotonic()
+                for audio, sr, _ in self.tts.generate_custom_voice_streaming(
+                        text=text, speaker=self.voice(lang), language=TTS_LANGUAGES.get(lang, "Chinese"),
+                        instruct=self.style or None, temperature=TTS_TEMPERATURE, chunk_size=STREAM_CHUNK):
+                    if resample is None:
+                        resample = soxr.ResampleStream(sr, RATE, 1, dtype="float32")
+                    out(cut.push(resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN))
+                rest = resample.resample_chunk(np.zeros(0, np.float32), last=True) if resample else np.zeros(0)
+                going = True
+                out(cut.finish(np.asarray(rest, np.float32) * STREAM_GAIN))
+                self.tts_used = time.monotonic()
+        except Exception as exc:
+            self.send("error", f"speech: {exc!r}")
+        if held:
+            first = first if first is not None else time.perf_counter() - started
+            self.send("speech_part", job_id, b"".join(held))
+        self.send("speech_end", job_id, {"first_ms": round(1000 * first) if first is not None else None,
+                                         "ms": round(1000 * (time.perf_counter() - started)),
+                                         "rate": round(self.stream_rate, 2)})
+
     def tighten(self, pcm):
         """Speech without long pauses: silence (20 ms frames under -40 dBFS) at the ends cut to EDGE_KEEP_S, and
         inside to PAUSE_KEEP_S where it was longer than PAUSE_MAX_S. Speech is always made at a peak of 0.9, so the
@@ -494,6 +624,9 @@ class Worker:
                 if job[0] == "warm":
                     if self.mode == "full":
                         self.load_tts()
+                    continue
+                if job[0] == "stream":
+                    self.stream_speech(*job[1:4])
                     continue
                 if job[0] == "prepare":
                     started, made = time.perf_counter(), 0

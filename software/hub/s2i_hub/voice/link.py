@@ -251,40 +251,52 @@ class NodeLink:
 
     def speak_parts(self, parts, done=None):
         """Plays speech that arrives in parts on a queue, ended by None: each part as soon as it is there and the one
-        before has been heard, so a reply made of a ready sentence and a new one starts at once."""
+        before has been heard, so a reply made of a ready sentence and a new one starts at once. A part is bytes, or
+        comes in pieces as (bytes, last) while it is being made, the pieces played as one stream."""
         self.cancel_speech()
         self.speech_stop = stop = threading.Event()
+        sent = [0, 0.0]   # samples of the part going out, and when it started
 
-        def play(pcm):
+        def play(pcm, last=True):
             chunk = RATE * CHUNK_MS // 1000 * 2
-            start = time.monotonic()
+            if not sent[0]:
+                sent[1] = time.monotonic()
+            elif sent[0] / RATE < time.monotonic() - sent[1]:
+                sent[1] = time.monotonic() - sent[0] / RATE   # the next piece came late: its clock starts from now
             for k in range(0, len(pcm), chunk):
                 if stop.is_set():
                     return False
-                ahead = k / 2 / RATE - (time.monotonic() - start)
+                ahead = (sent[0] + k // 2) / RATE - (time.monotonic() - sent[1])
                 if ahead > LEAD_S:
                     stop.wait(ahead - LEAD_S)
                 if stop.is_set() or not self.send(PCM, pcm[k:k + chunk]):
                     return False
                 self.on_far(pcm[k:k + chunk])
+            sent[0] += len(pcm) // 2
+            if not last:
+                return True
             self.send(END)
-            stop.wait(max(0.0, len(pcm) / 2 / RATE - (time.monotonic() - start)) + .2)
+            stop.wait(max(0.0, sent[0] / RATE - (time.monotonic() - sent[1])) + .2)
+            sent[0] = 0
             return not stop.is_set()
 
         def run():
             deadline = time.monotonic() + PART_WAIT_S
             while not stop.is_set():
                 try:
-                    pcm = parts.get(timeout=.1)
+                    item = parts.get(timeout=.1)
                 except queue.Empty:
                     if time.monotonic() > deadline:
                         break
                     continue
-                if pcm is None:
+                if item is None:
                     break
-                if pcm and not play(pcm):
+                pcm, last = item if isinstance(item, tuple) else (item, True)
+                if (pcm or (last and sent[0])) and not play(pcm, last):
                     return
                 deadline = time.monotonic() + PART_WAIT_S
+            if sent[0] and not stop.is_set() and not play(b"", True):
+                return
             if done and not stop.is_set():
                 done()
 
