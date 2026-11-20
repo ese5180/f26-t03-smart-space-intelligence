@@ -18,6 +18,7 @@ act needs: say(key, lang, chime=False, then=None), sound(name, repeat), stop(), 
 lights(change) -> bool, room(change), volume("up" or "down"), understood(meaning, text, lang, woke), warm(), llm(text, asking) -> awaitable
 Meaning or None, and think(text, lang) -> awaitable dict (intent, light, room, say) or None.
 """
+import asyncio
 from datetime import datetime
 
 from . import replies
@@ -30,6 +31,8 @@ KEYWORD_ALONE_MS = 3_000  # the wake word was heard but no sentence followed thi
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
+THINK_FILLER_S = 1.5      # the model has not answered this long: "let me think", so the room knows it was heard
+FILLER_WAIT_S = 4.0       # an answer waits at most this long for "let me think" to finish
 
 
 class Assistant:
@@ -42,6 +45,7 @@ class Assistant:
         self.asked_ms = None         # when the last one finished, or None while it is being said or none is pending
         self.answered = False        # an answer came; nothing more is asked about this concern
         self.alarm = False
+        self.thinking = None   # an Event set once "let me think" has been said, while it is being said
         self.lang = None             # the language the resident last spoke, for questions nobody has answered yet
         self.last = None             # what was last heard, for the page
         self._clock = 0              # the latest time given, for callbacks that come with none
@@ -210,6 +214,7 @@ class Assistant:
                 break
         first = first or U.Meaning(U.NONE)
         self._note(first, text, lang, woke)
+        await self._after_thinking()
         self._say_pieces(pieces, reply_lang)
         return first
 
@@ -235,7 +240,12 @@ class Assistant:
         meaning = U.by_rules(clause)
         thought = None
         if meaning.kind in (U.UNCLEAR, U.NONE):
-            thought = await self.act.think(clause, lang)
+            job = asyncio.ensure_future(self.act.think(clause, lang))
+            done, _ = await asyncio.wait({job}, timeout=THINK_FILLER_S)
+            if not done and self.thinking is None:
+                self.thinking = said = asyncio.Event()
+                self.act.say("thinking", reply_lang, then=said.set)
+            thought = await job
             if thought is not None:
                 kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "volume": "volume",
                         "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
@@ -272,6 +282,15 @@ class Assistant:
         else:
             piece = ("not_understood", None)
         return meaning, piece, False
+
+    async def _after_thinking(self):
+        """An answer waits for "let me think" to be said, rather than cutting it off."""
+        said, self.thinking = self.thinking, None
+        if said is not None:
+            try:
+                await asyncio.wait_for(said.wait(), FILLER_WAIT_S)
+            except asyncio.TimeoutError:
+                pass
 
     def _say_pieces(self, pieces, lang):
         """One reply for everything asked: a single fixed reply as it is, several as one sentence after another."""

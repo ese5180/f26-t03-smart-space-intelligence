@@ -671,6 +671,27 @@ class BrainTests(unittest.TestCase):
         self.assertTrue(said[3].startswith("好，没问题。 现在是"), said[3])
         self.assertNotIn(("spoken", "help"), act.done)
 
+    def test_a_slow_model_says_let_me_think_first_then_answers(self):
+        """11/20: with the GPU held to 33 W the model took 6-9 s and every answer timed out as "didn't understand"."""
+        from s2i_hub.voice import assistant as A
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})
+
+        async def slow(text, lang):
+            act.thought_asked.append(text)
+            await asyncio.sleep(.05)
+            return act.thought
+        act.think = slow
+        with mock.patch.object(A, "THINK_FILLER_S", .01):
+            hear(a, "给我讲个笑话", 1000)
+        self.assertEqual(act.done[0], ("say", "thinking", "zh"))
+        self.assertEqual(act.done[-1], ("say", "custom", "zh", "为什么电脑怕水？因为它会死机呀。"))
+        self.assertIsNone(a.thinking)
+
+    def test_a_quick_model_answers_straight_away(self):
+        a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})
+        hear(a, "给我讲个笑话", 1000)
+        self.assertEqual(act.done, [("say", "custom", "zh", "为什么电脑怕水？因为它会死机呀。")])
+
     def test_a_light_and_a_question_together(self):
         a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "为什么电脑怕水？因为它会死机呀。"})
         hear(a, "把灯关了。给我讲个笑话。", 1000)

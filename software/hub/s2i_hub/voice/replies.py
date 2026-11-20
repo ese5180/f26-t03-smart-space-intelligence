@@ -17,6 +17,7 @@ REPLIES = {
         "ok": "好，没问题。",
         "lights_away": "灯带现在好像没连上，暂时调不了。",
         "not_understood": "不好意思，我没听明白，你能再说一遍吗？",
+        "thinking": "嗯，我想一下。",
         "test": "你好呀，我是小i。",
     },
     "en": {
@@ -33,6 +34,7 @@ REPLIES = {
         "ok": "Sure thing.",
         "lights_away": "Looks like the light strip isn't connected right now.",
         "not_understood": "Sorry, I didn't quite get that. Could you say it again?",
+        "thinking": "Hmm, let me think.",
         "test": "Hi there, I'm S2I.",
     },
     "ja": {
@@ -49,6 +51,7 @@ REPLIES = {
         "ok": "はい、わかりました。",
         "lights_away": "今、ライトがつながっていません。",
         "not_understood": "すみません、もう一度言ってください。",
+        "thinking": "ええと、ちょっと考えますね。",
         "test": "こんにちは、S2Iです。",
     },
     "ko": {
@@ -65,6 +68,7 @@ REPLIES = {
         "ok": "네, 알겠어요.",
         "lights_away": "지금 조명이 연결되어 있지 않아요.",
         "not_understood": "죄송해요, 다시 말씀해 주시겠어요?",
+        "thinking": "음, 잠깐 생각해 볼게요.",
         "test": "안녕하세요, S2I입니다.",
     },
     "es": {
@@ -81,6 +85,7 @@ REPLIES = {
         "ok": "Claro que sí.",
         "lights_away": "La tira de luz no está conectada ahora.",
         "not_understood": "Perdone, no le he entendido. ¿Puede repetirlo?",
+        "thinking": "Mmm, déjeme pensar.",
         "test": "Hola, soy S2I.",
     },
     "fr": {
@@ -97,6 +102,7 @@ REPLIES = {
         "ok": "Très bien, c'est fait.",
         "lights_away": "Le ruban lumineux n'est pas connecté pour le moment.",
         "not_understood": "Pardon, je n'ai pas compris. Pouvez-vous répéter ?",
+        "thinking": "Hmm, laissez-moi réfléchir.",
         "test": "Bonjour, je suis S2I.",
     },
     "de": {
@@ -113,6 +119,7 @@ REPLIES = {
         "ok": "Alles klar.",
         "lights_away": "Der Lichtstreifen ist gerade nicht verbunden.",
         "not_understood": "Entschuldigung, das habe ich nicht verstanden. Können Sie es wiederholen?",
+        "thinking": "Hm, einen Moment, ich überlege.",
         "test": "Hallo, ich bin S2I.",
     },
 }
