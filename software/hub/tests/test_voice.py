@@ -677,7 +677,7 @@ class AssistantTests(unittest.TestCase):
         a.barge(2000)
         heard(a, "把灯关了", 3000, SOMEONE)
         self.assertIn(("lights", {"on": False}), act.done)
-        self.assertEqual(heard(a, "开灯", 5000, ME).kind, U.OTHER_VOICE, "and it now listens to them")
+        self.assertEqual(heard(a, "开灯", 5000, ME).kind, U.LIGHT, "nobody's voice is known after a barge: no filter")
 
     def test_a_new_wake_word_forgets_the_last_conversations_voice(self):
         a, act = self.assistant()
@@ -690,6 +690,165 @@ class AssistantTests(unittest.TestCase):
     def test_more_ways_of_sending_it_away(self):
         for words in ("好了，退下吧", "行了，退下", "谢谢，没别的事了", "Thank you, that's all", "ok thanks bye"):
             self.assertEqual(U.by_rules(words).kind, U.DISMISS, words)
+
+    # Third review (11/20)
+
+    def interrupted_while_thinking(self, sentence, interrupt):
+        """sentence waits on a slow model in its first clause; interrupt(a) comes meanwhile."""
+        a, act = self.assistant(Act(thought={"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "晴天"}))
+
+        async def slow(text, lang):
+            await asyncio.sleep(.05)
+            return act.thought
+        act.think = slow
+
+        async def go():
+            talk = asyncio.ensure_future(a.heard(sentence, "zh", 1000, voice=ME))
+            await asyncio.sleep(.01)
+            await interrupt(a)
+            await talk
+        heard(a, "你好小i", 0, ME)
+        asyncio.run(go())
+        return a, act
+
+    def test_a_fall_later_in_the_sentence_counts_whatever_came_meanwhile(self):
+        async def check(a):
+            a.care("care.check", FLOOR, 1100)
+
+        async def barge(a):
+            a.barge(1100)
+
+        async def goodbye(a):
+            await a.heard("退下", "zh", 1100, voice=ME)
+        for name, interrupt in (("the fall question", check), ("its name", barge), ("a goodbye", goodbye)):
+            _, act = self.interrupted_while_thinking("今天天气怎么样？我摔倒了", interrupt)
+            self.assertIn(("spoken", "help"), act.done, name)
+
+    def test_breathing_trouble_is_help_never_the_breathing_light(self):
+        for words in ("我呼吸不过来了", "呼吸不了", "我没法呼吸", "我不能呼吸", "呼吸很困难", "喘不过来气", "透不上气", "上不来气",
+                      "我快窒息了", "I can not breathe", "I can't breath", "trouble breathing", "I'm struggling to breathe",
+                      "I can't catch my breath", "my chest is tight"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
+        self.assertEqual(U.by_rules("把灯调成呼吸").light.get("effect"), "breathe", "with a light word it is still the light")
+
+    def test_an_answer_that_only_sounds_like_the_light_is_not_a_light_command(self):
+        for words in ("我眼前都是星星", "I see stars", "我突然看不见了"):
+            self.assertNotEqual(U.by_rules(words, asking=True).kind, U.LIGHT, words)
+        self.assertNotEqual(U.by_rules("我突然看不见了").kind, U.LIGHT)
+
+    def test_another_voice_asked_about_while_the_question_begins_is_an_answer(self):
+        act = Act(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""})
+        a, _ = self.assistant(act)
+
+        async def slow(text, asking):
+            await asyncio.sleep(.05)
+            return U.Meaning(U.HELP, source="llm")
+        act.llm = slow
+
+        async def go():
+            talk = asyncio.ensure_future(a.heard("我胸口好闷", "zh", 2000, voice=SOMEONE))
+            await asyncio.sleep(.01)
+            a.care("care.check", FLOOR, 2100)
+            await talk
+        heard(a, "你好小i", 0, ME)
+        asyncio.run(go())
+        said = [d[1] for d in act.done if d[0] == "say"]
+        self.assertNotIn("confirm_help", said, "nothing said over the question")
+        self.assertIn(("spoken", "help"), act.done, "taken as the answer: help")
+
+    def test_distress_beside_an_errand_is_still_help(self):
+        for words in ("帮我拿一下速效救心丸", "帮我拿一下药，我心脏不好", "帮我把手机拿过来，我躺在地板上", "帮我拿手机，我不行了",
+                      "帮我拿手机，我出血了", "帮我拿纸巾，我流鼻血了", "帮我拿杯水，我噎住了", "帮我找一下护工", "帮我找一下阿姨",
+                      "help me get my medicine, I'm having a heart attack", "help me get my phone, I think I'm having a stroke",
+                      "help me get some water, I'm choking", "help me get my phone, I'm on the ground", "help me get out of bed",
+                      "help me get out of the tub", "help me get my inhaler", "help me get my daughter", "幫幫我拿一下手機",
+                      "help me getting up is hard"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+        for words in ("妈，你帮我把遥控器递过来", "帮我把我的眼镜拿来", "help me find my glasses", "Help me find the remote"):
+            self.assertNotEqual(U.by_rules(words).kind, U.HELP, words)
+
+    def test_a_shall_i_call_the_staff_still_waiting_survives_a_later_goodbye(self):
+        act = Act(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""})
+        a, _ = self.assistant(act)
+
+        async def slow(text, lang):
+            await asyncio.sleep(.05)
+            return {"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""}
+        act.think = slow
+
+        async def go():
+            first = asyncio.ensure_future(a.heard("我胸口好闷", "zh", 1000, voice=ME))
+            await asyncio.sleep(.01)
+            await a.heard("退下吧", "zh", 1100, voice=ME)
+            await first
+            await a.heard("是的", "zh", 3000, voice=ME)
+        heard(a, "你好小i", 0, ME)
+        asyncio.run(go())
+        self.assertIn(("say", "confirm_help", "zh"), act.done)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def answers_while_a_filler_plays(self, then_sentence):
+        """A story waits on a slow model and its "let me think" is cut off (its 'then' never comes)."""
+        from s2i_hub.voice import assistant as A
+        act = Act(thought={"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "从前有座山"})
+        a, _ = self.assistant(act)
+        act.say = lambda key, lang, chime=False, then=None, text=None, parts=None: act.done.append(("say", key))
+
+        async def slow(text, lang):
+            await asyncio.sleep(.3)
+            return act.thought
+        act.think = slow
+
+        async def go():
+            with mock.patch.object(A, "THINK_FILLER_S", .05):
+                story = asyncio.ensure_future(a.heard("讲个故事", "zh", 1000, voice=ME))
+                await asyncio.sleep(.15)   # "let me think" is being said
+                started = asyncio.get_running_loop().time()
+                await a.heard(then_sentence, "zh", 1500, voice=ME)
+                said_at = asyncio.get_running_loop().time() - started
+                await story
+                return said_at
+        heard(a, "你好小i", 0, ME)
+        return asyncio.run(go()), act
+
+    def test_a_goodbye_while_let_me_think_plays_is_said_at_once_and_the_story_dropped(self):
+        waited, act = self.answers_while_a_filler_plays("退下")
+        self.assertLess(waited, 1)
+        said = [d[1] for d in act.done if d[0] == "say"]
+        self.assertEqual(said[-1], "bye")
+        self.assertNotIn("custom", said)
+
+    def test_a_call_for_help_while_let_me_think_plays_is_answered_at_once(self):
+        waited, act = self.answers_while_a_filler_plays("救命")
+        self.assertLess(waited, 1, "help is said at once, not after the filler's wait")
+        said = [d[1] for d in act.done if d[0] == "say"]
+        self.assertEqual(said[-1], "help")
+        self.assertNotIn("custom", said)
+
+    def test_the_first_voice_after_the_wake_button_does_not_lock_the_conversation(self):
+        a, act = self.assistant()
+        a.wake(0)   # the Wake button: nobody's voice
+        heard(a, "今天天气不错", 1000, SOMEONE)   # the television
+        self.assertEqual(heard(a, "开灯", 2000, ME).kind, U.LIGHT)
+
+    def test_its_name_while_it_asks_after_someone_does_not_cut_off_the_question(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        before = list(act.done)
+        heard(a, "你好小i", 2000, ME)
+        a.barge(3000)
+        self.assertEqual(act.done, before, "no stop and no 'I'm here' over the question")
+        self.assertTrue(a.asking)
+
+    def test_stop_after_a_goodbye_keeps_it_sent_away(self):
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        heard(a, "拜拜。别说了", 2000, ME)
+        self.assertIsNone(a.awake_until)
+
+    def test_a_light_asked_for_politely_is_a_light_command(self):
+        self.assertEqual(U.by_rules("帮我开一下灯").kind, U.LIGHT)
 
     def test_anyone_can_still_start_a_conversation_by_name(self):
         a, act = self.assistant()
@@ -771,10 +930,12 @@ class ServiceTests(unittest.TestCase):
         self.hub._clock = lambda state, now: now
         self.hub._publish = published.append
         self.hub.voice_note("gw", {"meaning": "none", "woke": False}, "今天天气不错")
+        self.hub.voice_note("gw", {"meaning": "other_voice", "woke": False}, "把灯关了")
+        self.hub.voice_note("gw", {"meaning": "others", "woke": False}, "老王你先坐")
         self.assertEqual(notes, [])
         self.hub.voice_note("gw", {"meaning": "light", "woke": True}, "开灯")
         self.assertEqual([kind for kind, _ in notes], ["voice.heard"])
-        self.assertEqual(len(published), 2, "both still reach the Voice page")
+        self.assertEqual(len(published), 4, "all still reach the Voice page")
 
     def test_every_page_hears_whether_the_speaker_is_there(self):
         """The Devices page shows the speaker beside the light node (11/20)."""
@@ -1163,13 +1324,13 @@ class BrainTests(unittest.TestCase):
     def test_its_name_while_it_thinks_drops_the_answer_without_a_wait(self):
         from s2i_hub.voice import assistant as A
         a, act = self.awake({"intent": "chat", "light": {}, "room": {}, "say": "x"})
-        self.slow_brain(act, .1)
+        self.slow_brain(act, .3)
         act.say = lambda key, lang, chime=False, then=None, text=None, parts=None: act.done.append(("say", key))
 
         async def go():
             with mock.patch.object(A, "THINK_FILLER_S", .02):
                 talk = asyncio.ensure_future(a.heard("给我讲个笑话", "zh", 1000))
-                await asyncio.sleep(.05)   # "let me think" is being said, and will not finish
+                await asyncio.sleep(.12)   # "let me think" is being said (from .04 s), and will not finish
                 a.barge(1100)
                 started = asyncio.get_running_loop().time()
                 await talk
@@ -1182,8 +1343,8 @@ class BrainTests(unittest.TestCase):
         """11/20: talk to someone else, with a slow model, got "let me think" and then nothing."""
         from s2i_hub.voice import assistant as A
         a, act = self.awake({"intent": "others", "light": {}, "room": {}, "say": ""})
-        self.slow_brain(act, .08)
-        with mock.patch.object(A, "THINK_FILLER_S", .05):
+        self.slow_brain(act, .15)   # between the two waits, with room either side for Windows' timers
+        with mock.patch.object(A, "THINK_FILLER_S", .1):
             hear(a, "老王你先坐一下", 1000)
             self.assertNotIn("thinking", [d[1] for d in act.done if d[0] == "say"], "a follow-up waits twice as long")
             act.thought = {"intent": "chat", "light": {}, "room": {}, "say": "好呀"}

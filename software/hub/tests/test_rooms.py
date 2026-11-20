@@ -43,6 +43,10 @@ class RoomFiles(unittest.TestCase):
         rooms.save_shape({"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "height": 1.7}})
         (self.path / "default" / "radar.json").unlink()
         self.assertEqual(Rooms(self.path).height, {"height": 1.7, "unit": "m"})
+        shape = json.loads((self.path / "default" / "shape.json").read_text(encoding="utf-8"))
+        shape["radar"]["height"] = .2   # saved by an older Hub with no lower limit
+        (self.path / "default" / "shape.json").write_text(json.dumps(shape), encoding="utf-8")
+        self.assertIsNone(Rooms(self.path).height, "an impossible height is not taken as entered")
 
     def test_room_files_are_written_whole(self):
         rooms = Rooms(self.path)

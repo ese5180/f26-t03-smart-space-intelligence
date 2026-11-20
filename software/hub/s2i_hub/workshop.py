@@ -48,7 +48,7 @@ NOT_WAITING = "The gateway is not waiting for recovery. Hold Button 1, press RES
 NO_XIAO = "Plug the radar's XIAO into this computer by USB first"
 XIAO_USB = (0x2FE3, 0x0004)
 XIAO_FOLDER = "releases-xiao"
-OTHER_BOARDS = ("light-node", "audio-node", "speaker-node")   # builds for the other XIAOs, never the radar's
+RADAR_BUILD = "radar"   # only files named for the radar are offered: a light or speaker build would end fall sensing
 UF2_INFO = "INFO_UF2.TXT"
 TOUCH_BAUD = 1200
 TOUCH_S = .3
@@ -270,7 +270,7 @@ class Workshop:
     def _radar_images(self):
         """The radar's software, and not another board's left in the same folder: a light node build sat in this list on
         11/20, one choice away from being written over the radar's."""
-        return sorted((path for path in (self.private / XIAO_FOLDER).glob("*.uf2") if not path.name.startswith(OTHER_BOARDS)),
+        return sorted((path for path in (self.private / XIAO_FOLDER).glob("*.uf2") if path.name.startswith(RADAR_BUILD)),
                       reverse=True)
 
     def _has_source(self):

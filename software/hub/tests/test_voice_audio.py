@@ -91,6 +91,54 @@ except ImportError:
     torch = None
 
 
+@unittest.skipIf(np is None, "needs numpy (the voice environment)")
+class StreamTests(unittest.TestCase):
+    """Streamed speech against a stand-in voice whose speed changes on the way, on a stand-in clock."""
+
+    def stream(self, rates, rehold):
+        import contextlib
+        import tempfile
+        import types
+        from unittest import mock
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        clock = [0.0]
+        sent = []
+
+        class Conn:
+            def send(self, message):
+                sent.append((clock[0], message))
+
+        class Voice:
+            def generate_custom_voice_streaming(self, **kw):
+                for rate in rates:   # half a second of speech per piece, made at this speed
+                    clock[0] += .5 / rate
+                    yield np.concatenate([tone(.4), np.zeros(int(.1 * RATE), np.float32)]), RATE, None   # with a breath
+
+        w = W.Worker(Conn(), folder.name, "full")
+        w.np, w.torch = np, types.SimpleNamespace(inference_mode=contextlib.nullcontext)
+        w.tts, w.stream_rate = Voice(), 2.0
+        w.load_tts = lambda: None
+        with mock.patch.object(W, "REHOLD_S", rehold), mock.patch.object(W.time, "perf_counter", lambda: clock[0]), \
+                mock.patch.object(W.Worker, "expected_s", staticmethod(lambda text, lang: .5 * len(rates))):
+            w.stream_speech(1, "x", "zh")
+        playing, breaks = 0.0, 0
+        for at, message in sent:
+            if message[0] == "speech_part":
+                breaks += bool(playing) and at > playing + .05
+                playing = max(playing, at) + len(message[2]) / 2 / RATE
+        return breaks
+
+    def test_a_gpu_that_slows_on_the_way_pauses_once_rather_than_at_every_piece(self):
+        """11/20: the laptop dropped to 35 W mid-sentence."""
+        rates = [3] * 4 + [.4] * 12
+        self.assertGreater(self.stream(rates, float("-inf")), 3, "without holding again it breaks again and again")
+        self.assertLessEqual(self.stream(rates, W.REHOLD_S), 1)
+
+    def test_a_quick_gpu_never_holds(self):
+        self.assertEqual(self.stream([3] * 12, W.REHOLD_S), 0)
+
+
 @unittest.skipIf(torch is None, "needs torch (the voice environment)")
 class KeepWarmTests(unittest.TestCase):
     def model(self):

@@ -106,9 +106,13 @@ export class RoomPage {
     const {shape, radar} = await (await fetch(API)).json();
     this.custom = shape;
     this.height = radar?.height ?? null;
-    if (!this.editor.shape || !this.editor.dirty) this.editor.load(shape ?? this.sample());
-    // A draft kept from before takes the height entered in Settings since, or saving it would put the old one back
-    else if (this.height != null && this.editor.shape.radar.height !== this.height) this.editor.setRadar({height: this.height});
+    if (!this.editor.shape || !this.editor.dirty) {
+      this.editor.load(shape ?? this.sample());
+    } else if (this.height != null && this.editor.shape.radar.height === this.draftHeight && this.height !== this.draftHeight) {
+      // A draft kept from before takes the height entered in Settings since, unless its own height was changed here
+      this.editor.setRadar({height: this.height});
+    }
+    this.draftHeight = this.height;
     else this.stage.setShape(this.editor.shape);
     this.editor.show();
     this.note = shape ? 'Saved.' : 'This is the sample room. Change anything to make it yours.';

@@ -114,7 +114,7 @@ class Rooms:
         self.height_path = self.directory / "radar.json"
         height = _stored(self.height_path) if self.height_path.is_file() else None
         self.height = height if _good_height(height) else None
-        if self.height is None and self.shape:
+        if self.height is None and self.shape and _good_height({"height": self.shape["radar"]["height"], "unit": "m"}):
             self.height = {"height": self.shape["radar"]["height"], "unit": "m"}   # entered with the room, before radar.json
 
     def _paths(self):

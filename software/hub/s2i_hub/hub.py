@@ -421,7 +421,7 @@ class Hub:
         Talk that was not for it (the television, people talking to each other) goes to the Voice page only: on 11/20
         it was most of History, dozens of lines an hour saying nothing."""
         state = self.states[gateway_id]
-        if detail.get("meaning") != "none" or detail.get("woke"):
+        if detail.get("meaning") not in ("none", "other_voice", "others") or detail.get("woke"):
             self._notes(state, [("voice.heard", detail)], self._clock(state, wall_ms()))
         self._publish({"type": "voice", "text": text, **detail})
 

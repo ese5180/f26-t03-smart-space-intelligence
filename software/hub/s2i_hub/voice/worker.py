@@ -58,6 +58,7 @@ SLOW_S_PER_CHAR = .42         # speech slower than this per character (after pau
 STREAM_CHUNK = 8              # codec frames per streamed piece: first sound in 0.3-0.4 s, pieces of about 0.6 s
 STREAM_GAIN = 2.9             # streamed speech cannot be scaled to its peak; the voice's own peaks are about 0.3
 STREAM_MARGIN_S = .3          # held speech is let go this much before it would otherwise run out
+REHOLD_S = .15               # sent speech this close to running out, with the GPU slower than speaking: hold again
 SPLIT_BELOW_RATE = .9         # speech made slower than this is made clause by clause (see stream_speech)
 TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
@@ -682,6 +683,10 @@ class Worker:
                 self.stream_rate = (state["made"] - state["first_len"]) / (now - state["first_at"])
             state["held"].append(pcm)
             state["held_s"] += seconds
+            if state["going"] and self.stream_rate < 1 and playing_until - now < REHOLD_S:
+                # The GPU slowed on the way (the laptop dropped to 35 W mid-sentence, 11/20: 7 gaps in one reply):
+                # hold again until the rest can follow without a break, so it pauses once rather than at every piece
+                state["going"] = False
             if not state["going"]:
                 left = max(0.0, state["expected"] - state["made"])
                 ready = max(0.0, playing_until - now) + state["held_s"]

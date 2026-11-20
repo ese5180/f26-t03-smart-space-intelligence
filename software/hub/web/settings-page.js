@@ -137,7 +137,7 @@ export class SettingsPage {
     const height = changingUnit ? this.radar.height : toMetres(typed, unit);
     if (!(height >= HEIGHT_M[0] && height <= HEIGHT_M[1])) {
       this.showRadar();
-      this.say(`A radar height is between ${inUnit(HEIGHT_M[0], unit)} and ${inUnit(HEIGHT_M[1], unit)} ${UNITS[unit].name}.`, true);
+      this.say(`A radar height is between ${inUnit(HEIGHT_M[0], unit, Math.ceil)} and ${inUnit(HEIGHT_M[1], unit, Math.floor)} ${UNITS[unit].name}.`, true);
       return;
     }
     try {

@@ -35,7 +35,7 @@ ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been tol
 THINK_FILLER_S = 1.5      # the model has not answered this long: "let me think", so the room knows it was heard
 FILLER_WAIT_S = 4.0       # an answer waits at most this long for "let me think" to finish
 # After "bye" in the same breath, these are acted on and the goodbye is dropped; small talk is not answered
-AFTER_GOODBYE = (U.HELP, U.LIGHT, U.VOLUME, U.STOP, U.TIME, U.DATE, U.ABILITIES, "room")
+AFTER_GOODBYE = (U.HELP, U.LIGHT, U.VOLUME, U.TIME, U.DATE, U.ABILITIES, "room")
 VOICES_KEPT = 4           # the voiceprints of the person talking with it, averaged: more than one tells better
 
 
@@ -51,6 +51,7 @@ class Assistant:
         self.alarm = False
         self.thinking = None   # an Event set once "let me think" has been said, while it is being said
         self.interrupts = 0          # counts what took the speaker from a conversation (see _interrupt)
+        self.goodbyes = 0            # counts sentences that ended the others' answers: sent away, or a call for help
         self.voices = []             # voiceprints of whoever started this conversation, newest last
         self.voice_match = None      # how alike the last voice was to theirs, for the Voice page
         self.lang = None             # the language the resident last spoke, for questions nobody has answered yet
@@ -190,19 +191,23 @@ class Assistant:
         if not woke and (keyword or self.keyword_ms is not None):
             woke, rest = True, wake.after_wake_word(text)   # heard by sound though written down otherwise
         self.keyword_ms = None
-        awake = self.awake_until is not None and now < self.awake_until
+        said = rest if woke else text
+        reply_lang = self._lang(lang)
+        if self.asking or self.alarm:
+            if woke and not rest:
+                # Its name alone while it asks after someone: the question goes on, not "I'm here" over it (third review)
+                self._note(U.Meaning("wake"), text, lang, True)
+                return U.Meaning("wake")
+            return await self._care_answer(said, text, lang, reply_lang, woke, now)
         if woke:
             self.voices = [voice] if voice else []
         if woke and not rest:
             self.wake(now, lang, voice)
             self._note(U.Meaning("wake"), text, lang, True)
             return U.Meaning("wake")
-        said = rest if woke else text
-        asking = self.asking or self.alarm
-        reply_lang = self._lang(lang)
-        awake = awake or woke
-        if asking:
-            return await self._care_answer(said, text, lang, reply_lang, woke, now)
+        confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
+        # The answer to "shall I call the staff?" needs no name, even once the conversation has ended
+        awake = (self.awake_until is not None and now < self.awake_until) or woke or confirming
         if U.filler(said):
             return U.Meaning(U.NONE)   # a cough or a hesitation: no request, and no answer to anything
         if not awake:
@@ -212,22 +217,32 @@ class Assistant:
                 self.act.spoken("help")
                 self.act.say("help", reply_lang)
             return meaning
-        if not woke and self._someone_else(voice) and not await self._may_be_help(said, now):
-            # Another voice while it talks with someone: not for it. A call for help is never let go this way.
-            meaning = U.Meaning(U.OTHER_VOICE)
-            self._note(meaning, text, lang, woke)
-            return meaning
-        if voice and not woke:
-            self.voices = (self.voices + [voice])[-VOICES_KEPT:]   # after the Wake button or a barge, the first voice
+        if not woke and self._someone_else(voice):
+            maybe_help = await self._may_be_help(said, now)
+            if self.asking or self.alarm:
+                # The Hub began asking after someone while the model was asked: this is an answer now (third review)
+                return await self._care_answer(said, text, lang, reply_lang, woke, now)
+            if not maybe_help:
+                # Another voice while it talks with someone: not for it. A call for help is never let go this way.
+                meaning = U.Meaning(U.OTHER_VOICE)
+                self._note(meaning, text, lang, woke)
+                return meaning
+        if voice and not woke and self.voices:
+            self.voices = (self.voices + [voice])[-VOICES_KEPT:]
         # A conversation: each sentence of what was said in turn, answered together
         self.awake_until = now + self.voice["awake_s"] * 1000
-        epoch = self.interrupts
-        confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
+        epoch, goodbyes = self.interrupts, self.goodbyes
         self.confirming_ms = None
         pieces, first, dismissed = [], None, False
         for n, clause in enumerate(U.clauses(said)):
             if self.interrupts != epoch:
-                break   # the Hub began asking after someone (or told staff) while a clause waited on the model
+                # Something that matters more took the speaker while a clause waited on the model: the rest is not
+                # answered, but a call for help in it still counts ("今天天气怎么样？我摔倒了", third review)
+                if U.by_rules(clause).kind == U.HELP:
+                    self.act.spoken("help")
+                    first = U.Meaning(U.HELP)
+                    break
+                continue
             if confirming and n == 0:
                 # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
                 answer = U.by_rules(clause, asking=True)
@@ -240,16 +255,16 @@ class Assistant:
                     first = answer
                     pieces.append(("ok", None))
                     continue
+            if dismissed and U.by_rules(clause).kind not in AFTER_GOODBYE:
+                continue   # small talk after the goodbye: not answered, and the model is not asked
             meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke)
             first = meaning if meaning.kind == U.HELP else first or meaning   # History says help if any of it was
             if meaning.kind == U.DISMISS:
                 dismissed = True
-            elif dismissed and meaning.kind in AFTER_GOODBYE:
+            elif dismissed:
                 # "拜拜。哎呀我摔倒了": what comes after the goodbye is acted on (11/20 review)
                 dismissed = False
                 pieces = [p for p in pieces if p != ("bye", None)]
-            elif dismissed:
-                piece = None   # small talk after the goodbye is not answered
             if piece:
                 pieces.append(piece)
             if last:
@@ -258,12 +273,19 @@ class Assistant:
         self._note(first, text, lang, woke)
         if self.interrupts != epoch:
             return first   # the speaker was taken for something that matters more; this answer is let go
-        await self._after_thinking()
-        if self.interrupts != epoch:
-            return first
+        if self.goodbyes != goodbyes and first.kind != U.HELP:
+            return first   # sent away since, by a later sentence; a call for help is still answered
+        if dismissed or first.kind == U.HELP:
+            # Answers still being thought out for other sentences are let go, and nothing waits on a "let me think"
+            # that this cuts off (a story was told before "bye", and "help" came 4 s late: third review)
+            self.goodbyes += 1
+            self.thinking = None
+        else:
+            await self._after_thinking()
+            if self.interrupts != epoch or (self.goodbyes != goodbyes and first.kind != U.HELP):
+                return first
         if dismissed:
             self.awake_until = None   # sent away: from now on only its name starts a conversation
-            self._interrupt()         # and an answer still being thought out for an earlier sentence is let go
         self._say_pieces(pieces, reply_lang, listen=not dismissed)
         return first
 
@@ -374,13 +396,14 @@ class Assistant:
         self.act.say("custom", lang, text=" ".join(words), then=self._listen_again if listen else None, parts=pieces)
 
     def barge(self, now):
-        """The wake word, heard while it was talking: it stops at once and listens."""
-        if not self.voice["enabled"]:
+        """The wake word, heard while it was talking: it stops at once and listens. Not while it asks after someone or
+        the alarm sounds: the question would be cut off and never asked again (third review); answers need no name."""
+        if not self.voice["enabled"] or self.asking or self.alarm:
             return
         self._interrupt()
         self.act.stop()
         self.keyword_ms = None
-        self.voices = []   # whoever said its name now is the one it listens to (their next sentence brings the voice)
+        self.voices = []   # nobody's voice is known: this conversation is not filtered by voice
         self.awake_until = now + self.voice["awake_s"] * 1000
 
     def _answer(self, meaning, lang, now):
