@@ -141,6 +141,14 @@ async def think(text, url, model, room_facts, client=None, history=()):
     room = {key: answer[key] for key in ("do_not_disturb", "make_up_room") if isinstance(answer.get(key), bool)}
     volume = answer.get("volume") if answer.get("volume") in ("up", "down") else None
     intent = answer["intent"]
+    if intent in ("chat", "unclear") and not light:
+        # Filled in but called chat ("Please clean my room" -> "I'll ask housekeeping", with make_up_room true and
+        # intent chat, 11/20): it would say it had done what it had not. A volume step or a room service asked for is
+        # a request; light is left alone, as answers to "is the light on?" copy the light's state into its fields.
+        if volume and not room:
+            intent = "volume"
+        elif room and any(room.values()) and not volume:
+            intent = "room"
     if intent == "light" and not light:
         intent = "unclear"
     if intent == "room" and not room:

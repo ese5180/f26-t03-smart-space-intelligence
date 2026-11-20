@@ -11,9 +11,16 @@ from dataclasses import dataclass, field
 import re
 
 FINE, HELP, LIGHT, STOP, YES, NO, UNCLEAR, NONE = "fine", "help", "light", "stop", "yes", "no", "unclear", "none"
-ABILITIES, TIME, DATE = "abilities", "time", "date"
+ABILITIES, TIME, DATE, VOLUME = "abilities", "time", "date", "volume"
 # A cough, "嗯", "啊": nothing anyone asked for (a cough was taken for a call for help, 11/19)
 FILLERS = re.compile(r"(嗯|啊|呃|哦|噢|喔|咳|哈|嘿|哎|唉|诶|欸|喂|呀|uh|um|umm|hmm|mm|oh|ah|eh|huh|ha|hey)+", re.I)
+# Its own voice louder or quieter. The model missed "我听不清你说话" now and then (11/20), and these are common; anything
+# about the television or music is someone else's volume ("电视声音大一点" in the user's own recording).
+VOLUME_UP = re.compile(r"大声(一)?点|说大声|听不(清|见|到)(你)?|你?(的)?声音(再)?大(一)?点|louder|speak up|can'?t hear you|"
+                       r"もっと大きな声|크게 말해|más alto|plus fort|lauter", re.I)
+VOLUME_DOWN = re.compile(r"小声(一)?点|你?(的)?声音(再)?小(一)?点|(说话|声音)?太(大声|吵|响)了?|吵死了|quieter|too loud|"
+                         r"(speak|talk) (more )?softly|小さい声|작게 말해|más bajo|moins fort|leiser", re.I)
+SOMEONE_ELSES = re.compile(r"电视|音乐|歌|广播|tv|television|music|radio|song", re.I)
 TIME_WORDS = re.compile(r"几点|什么时间|现在时间|what time|time is it|何時|몇 시|qué hora|quelle heure|wie spät", re.I)
 DATE_WORDS = re.compile(r"几号|几月几|什么日子|今天日期|星期几|礼拜几|周几|what('?s| is) the date|what day|today'?s date|"
                         r"何日|何曜日|며칠|무슨 요일|qué día|quel jour|welcher tag|welches datum", re.I)
@@ -86,6 +93,7 @@ class Meaning:
     kind: str
     light: dict = field(default_factory=dict)
     source: str = "rules"
+    volume: str = None   # "up" or "down", for its own voice
 
 
 def filler(text):
@@ -173,6 +181,11 @@ def by_rules(text, asking=False):
         return Meaning(HELP)
     if asking and NO_WORDS.match(said):
         return Meaning(FINE)
+    if not asking and not SOMEONE_ELSES.search(said):
+        if VOLUME_DOWN.search(said):
+            return Meaning(VOLUME, volume="down")
+        if VOLUME_UP.search(said):
+            return Meaning(VOLUME, volume="up")
     if change:
         return Meaning(LIGHT, change)
     return Meaning(UNCLEAR if asking else NONE)

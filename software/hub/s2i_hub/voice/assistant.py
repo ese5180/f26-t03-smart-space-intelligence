@@ -249,7 +249,8 @@ class Assistant:
             if thought is not None:
                 kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "volume": "volume",
                         "chat": "chat"}.get(thought["intent"], U.UNCLEAR)
-                meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain")
+                meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain",
+                                    volume=thought.get("volume"))
         if meaning.kind == U.HELP and meaning.source == "brain":
             # Only the model heard a call for help in it: ask before telling staff (11/19, "what can you do for me?")
             self.confirming_ms = now
@@ -265,8 +266,8 @@ class Assistant:
         elif meaning.kind == "room":
             self.act.room(thought["room"])
             piece = ("ok", own)
-        elif meaning.kind == "volume":
-            self.act.volume(thought["volume"])
+        elif meaning.kind == U.VOLUME and meaning.volume in ("up", "down"):
+            self.act.volume(meaning.volume)
             piece = ("ok", own)
         elif meaning.kind == U.STOP:
             self.act.stop()

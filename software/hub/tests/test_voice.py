@@ -1,6 +1,7 @@
 """The voice assistant: the node's link, wake words, what sentences mean, the conversation, and its place in the Hub.
 The models are not needed: the recogniser and the voice are stood in for."""
 import asyncio
+import json
 from pathlib import Path
 import queue
 import struct
@@ -110,6 +111,22 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(L.find_port("COM13", ports), "COM13")
         self.assertIsNone(L.find_port("COM8", ports), "the radar node's port, named by mistake")
         self.assertIsNone(L.find_port("auto", ports[:2]))
+
+
+class VolumeRuleTests(unittest.TestCase):
+    def test_its_own_voice(self):
+        for text, way in (("大声一点", "up"), ("我听不清你说话", "up"), ("Speak up, please.", "up"), ("你声音大一点", "up"),
+                          ("你说话太大声了", "down"), ("小声点", "down"), ("Too loud!", "down"), ("吵死了", "down")):
+            meaning = U.by_rules(text)
+            self.assertEqual((meaning.kind, meaning.volume), ("volume", way), text)
+
+    def test_someone_elses_volume_is_not_its_own(self):
+        for text in ("电视声音大一点", "Turn the TV louder", "音乐太吵了"):
+            self.assertNotEqual(U.by_rules(text).kind, "volume", text)
+
+    def test_a_light_command_is_still_a_light_command(self):
+        self.assertEqual(U.by_rules("把灯调亮一点").kind, "light")
+        self.assertEqual(U.by_rules("灯太亮了").kind, "light")
 
 
 class LanguageGuessTests(unittest.TestCase):
@@ -688,11 +705,46 @@ class BrainTests(unittest.TestCase):
         hear(a, "我要睡觉了", 1000)
         self.assertEqual(act.done[0], ("lights", {"on": True, "color": [255, 110, 25], "brightness": 10}))
 
+    def test_its_own_volume_by_the_rules_without_the_model(self):
+        a, act = self.awake(None)
+        act.volume = lambda way: act.done.append(("volume", way))
+        hear(a, "我听不清你说话", 1000)
+        hear(a, "你说话太大声了", 2000)
+        self.assertEqual([d for d in act.done if d[0] == "volume"], [("volume", "up"), ("volume", "down")])
+        self.assertEqual(act.thought_asked, [])
+
     def test_louder(self):
         a, act = self.awake({"intent": "volume", "light": {}, "room": {}, "volume": "up", "say": "好的，我大声一点。"})
         act.volume = lambda way: act.done.append(("volume", way))
         hear(a, "你说话大声一点", 1000)
         self.assertEqual(act.done[0], ("volume", "up"))
+
+    def answer(self, reply):
+        import httpx
+        from s2i_hub.voice import brain
+
+        def handler(request):
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(reply)}}]})
+
+        async def go():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await brain.think("x", "http://llm/v1", "m", "facts", client=client)
+        return asyncio.run(go())
+
+    def blank(self, **fields):
+        return {"intent": "chat", "light_on": None, "color": None, "brightness": None, "brighter": None, "effect": None,
+                "do_not_disturb": None, "make_up_room": None, "volume": None, "say": "x", **fields}
+
+    def test_a_request_filled_in_but_called_chat_is_done(self):
+        """11/20: "Please clean my room" came back as chat with make_up_room true, and "I'll ask housekeeping"."""
+        self.assertEqual(self.answer(self.blank(make_up_room=True))["intent"], "room")
+        self.assertEqual(self.answer(self.blank(volume="up"))["intent"], "volume")
+
+    def test_a_question_about_the_light_changes_nothing(self):
+        thought = self.answer(self.blank(light_on=True, color="candle"))
+        self.assertEqual(thought["intent"], "chat")
+        thought = self.answer(self.blank(do_not_disturb=False))
+        self.assertEqual(thought["intent"], "chat", "a state copied as false is not a request")
 
     def test_the_rooms_services_only_when_asked_for(self):
         a, act = self.awake({"intent": "room", "light": {}, "room": {"do_not_disturb": True}, "say": "好的，已为您开启勿扰模式。"})
