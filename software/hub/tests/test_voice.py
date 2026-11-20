@@ -2,9 +2,12 @@
 The models are not needed: the recogniser and the voice are stood in for."""
 import asyncio
 from pathlib import Path
+import queue
 import struct
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -61,6 +64,31 @@ class LinkTests(unittest.TestCase):
         frames = parser.feed(bytes(bad) + mic_frame(2, [6]))
         self.assertEqual([f[1] for f in frames], [2])
         self.assertEqual(parser.bad, 1)
+
+    def test_a_reply_in_parts_plays_each_part_in_order_as_it_comes(self):
+        link = L.NodeLink()
+        sent = []
+        link.send = lambda kind, payload=b"": sent.append((kind, bytes(payload))) or True
+        parts, done = queue.Queue(), threading.Event()
+        link.speak_parts(parts, done=done.set)
+        parts.put(b"\x01\x00" * 160)
+        time.sleep(.5)
+        self.assertEqual(sent, [(L.PCM, b"\x01\x00" * 160), (L.END, b"")], "the first part plays without waiting")
+        self.assertFalse(done.is_set(), "the reply is not over while a part is still coming")
+        parts.put(b"\x02\x00" * 160)
+        parts.put(None)
+        self.assertTrue(done.wait(2))
+        self.assertEqual([kind for kind, _ in sent], [L.PCM, L.END, L.PCM, L.END])
+
+    def test_a_reply_in_parts_cut_short_never_says_it_finished(self):
+        link = L.NodeLink()
+        link.send = lambda kind, payload=b"": True
+        parts, done = queue.Queue(), threading.Event()
+        link.speak_parts(parts, done=done.set)
+        link.cancel_speech()
+        parts.put(None)
+        self.assertFalse(link.speech.is_alive())
+        self.assertFalse(done.wait(.3))
 
     def test_only_the_nodes_second_port_is_ever_picked(self):
         port = lambda device, location, vid=L.USB_VID: types.SimpleNamespace(device=device, location=location, vid=vid, pid=L.USB_PID)
@@ -177,8 +205,9 @@ class Act:
         self.thought = thought
         self.thought_asked = []
 
-    def say(self, key, lang, chime=False, then=None, text=None):
+    def say(self, key, lang, chime=False, then=None, text=None, parts=None):
         self.done.append(("say", key, lang) + (("chime",) if chime else ()) + ((text,) if key == "custom" else ()))
+        self.parts = parts
         if then:
             then()
 
@@ -397,6 +426,31 @@ class ServiceTests(unittest.TestCase):
                          [("reset",), ("echo", b"\x00\x00"), ("echo", b"\x00\x00"), ("audio", b"\x01\x00")],
                          "while it talks only the wake word is listened for, so it can be interrupted")
 
+    def test_a_reply_in_parts_starts_with_the_ready_sentence_while_the_new_one_is_made(self):
+        """11/19: "算了，没事。你现在在干什么？" waited for all of "好，没问题。 我在…" to be made as one sentence."""
+        from s2i_hub.voice import replies
+
+        async def go():
+            s = self.service
+            s.loop = asyncio.get_running_loop()
+            self.worker.ready = True
+            words, voice = replies.reply("ok", "zh")
+            s.cache[(words, voice)] = b"\x01\x00"
+            s.say("custom", "zh", text=words + " 我在这儿陪着你。", parts=[("ok", None), ("custom", "我在这儿陪着你。")])
+            stream = s.link.speak_parts.call_args.args[0]
+            await asyncio.sleep(.05)
+            self.assertEqual(stream.get_nowait(), b"\x01\x00")
+            self.assertTrue(stream.empty())
+            asked = self.worker.send.call_args.args[0]
+            self.assertEqual(asked[0], "speak")
+            self.assertEqual((asked[2], asked[4]), ("我在这儿陪着你。", False), "its own words are made, not kept")
+            s.pending.pop(asked[1]).set_result(b"\x02\x00")
+            await asyncio.sleep(.05)
+            self.assertEqual([stream.get_nowait(), stream.get_nowait()], [b"\x02\x00", None])
+            self.assertEqual(s.saying["text"], words + " 我在这儿陪着你。")
+
+        asyncio.run(go())
+
     def test_every_reply_is_made_ahead_in_every_language(self):
         from s2i_hub.voice.replies import REPLIES
         phrases = self.service.phrases()
@@ -545,6 +599,8 @@ class BrainTests(unittest.TestCase):
         hear(a, "把灯关了。给我讲个笑话。", 1000)
         self.assertEqual(act.done[0], ("lights", {"on": False}))
         self.assertEqual(act.done[-1], ("say", "custom", "zh", "好，没问题。 为什么电脑怕水？因为它会死机呀。"))
+        self.assertEqual(act.parts, [("ok", None), ("custom", "为什么电脑怕水？因为它会死机呀。")],
+                         "said in parts, so the ready-made one starts at once")
 
     def test_a_cough_is_nobodys_request(self):
         """11/19: a cough was taken for a call for help."""

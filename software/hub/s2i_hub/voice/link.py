@@ -5,6 +5,7 @@ Every frame ends with CRC-16/CCITT-FALSE over the bytes after its two sync bytes
   up    status      A5 5B | seq u16 | len u16 | payload | crc            (once a second and on every change)
   down  command     5A A5 | seq u16 | len u16 | kind u16 | payload | crc
 """
+import queue
 import struct
 import threading
 import time
@@ -24,6 +25,7 @@ USB_VID, USB_PID = 0x2FE3, 0x0004
 LINK_INTERFACE = "x.2"   # the node's second USB serial port; the radar node's XIAO has only x.0
 CHUNK_MS = 40            # speech goes down in pieces this long...
 LEAD_S = .25             # ...kept this far ahead of real time, inside the node's one-second buffer
+PART_WAIT_S = 40         # how long a reply in parts waits for its next part (the Hub gives up on one after 30 s)
 
 
 def _table():
@@ -241,22 +243,46 @@ class NodeLink:
 
     def speak(self, pcm, done=None):
         """Streams 16 kHz mono int16 speech, paced to stay a little ahead of the node, replacing any still going."""
+        parts = queue.Queue()
+        parts.put(pcm)
+        parts.put(None)
+        self.speak_parts(parts, done)
+
+    def speak_parts(self, parts, done=None):
+        """Plays speech that arrives in parts on a queue, ended by None: each part as soon as it is there and the one
+        before has been heard, so a reply made of a ready sentence and a new one starts at once."""
         self.cancel_speech()
         self.speech_stop = stop = threading.Event()
 
-        def run():
+        def play(pcm):
             chunk = RATE * CHUNK_MS // 1000 * 2
             start = time.monotonic()
             for k in range(0, len(pcm), chunk):
                 if stop.is_set():
-                    return
+                    return False
                 ahead = k / 2 / RATE - (time.monotonic() - start)
                 if ahead > LEAD_S:
                     stop.wait(ahead - LEAD_S)
                 if stop.is_set() or not self.send(PCM, pcm[k:k + chunk]):
-                    return
+                    return False
             self.send(END)
             stop.wait(max(0.0, len(pcm) / 2 / RATE - (time.monotonic() - start)) + .2)
+            return not stop.is_set()
+
+        def run():
+            deadline = time.monotonic() + PART_WAIT_S
+            while not stop.is_set():
+                try:
+                    pcm = parts.get(timeout=.1)
+                except queue.Empty:
+                    if time.monotonic() > deadline:
+                        break
+                    continue
+                if pcm is None:
+                    break
+                if pcm and not play(pcm):
+                    return
+                deadline = time.monotonic() + PART_WAIT_S
             if done and not stop.is_set():
                 done()
 

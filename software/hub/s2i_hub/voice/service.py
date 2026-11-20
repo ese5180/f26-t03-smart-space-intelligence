@@ -16,6 +16,7 @@ import asyncio
 from collections import deque
 import itertools
 import math
+import queue
 from pathlib import Path
 import time
 
@@ -204,20 +205,34 @@ class VoiceService:
 
     # What the assistant asks of the room (act)
 
-    def say(self, key, lang, chime=False, then=None, text=None):
-        words, voice = (text, replies.HEARD.get(lang, "en")) if text else replies.reply(key, lang)
-        self.saying = {"text": words, "lang": voice}
+    def say(self, key, lang, chime=False, then=None, text=None, parts=None):
+        """Says a fixed reply (key), its own words (text), or several of either one after another (parts, as (key,
+        own words or None)). Fixed replies are ready-made, so a reply in parts starts with them while the new sentence
+        is still being made, rather than waiting for all of it to be made as one (11/19)."""
+        spoken = []
+        for part_key, own in parts or [(key, text)]:
+            words, voice = (own, replies.HEARD.get(lang, "en")) if own else replies.reply(part_key, lang)
+            if not spoken or spoken[-1][0] != words:
+                spoken.append((words, voice, not own))
+        words = " ".join(w for w, _, _ in spoken)
+        self.saying = {"text": words, "lang": spoken[0][1]}
         if self.recent and self.recent[-1].get("reply") is None and time.time() - self.recent[-1]["t"] < 15:
             self.recent[-1]["reply"] = words
         done = (lambda: self.loop.call_soon_threadsafe(then)) if then else None
+        stream = queue.Queue()
+        self.link.speak_parts(stream, done=done)
 
         async def run():
-            speech = await self._speech(words, voice, keep=not text)
-            if not speech:
-                # No voice for it: the chime at least says the assistant is there.
-                self.link.speak(CHIME, done=done)
-                return
-            self.link.speak((CHIME if chime else b"") + speech, done=done)
+            jobs = [asyncio.ensure_future(self._speech(w, v, keep=k)) for w, v, k in spoken]
+            heard = False
+            for job in jobs:
+                speech = await job
+                if speech:
+                    stream.put((CHIME if chime and not heard else b"") + speech)
+                    heard = True
+            if not heard:
+                stream.put(CHIME)   # no voice for it: the chime at least says the assistant is there
+            stream.put(None)
 
         self.loop.create_task(run())
 

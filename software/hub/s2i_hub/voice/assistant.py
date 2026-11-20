@@ -286,7 +286,7 @@ class Assistant:
             said = own or replies.reply(key, lang)[0]
             if not words or words[-1] != said:
                 words.append(said)
-        self._reply("custom", lang, " ".join(words))
+        self.act.say("custom", lang, text=" ".join(words), then=self._listen_again, parts=pieces)
 
     def barge(self, now):
         """The wake word, heard while it was talking: it stops at once and listens."""

@@ -19,6 +19,7 @@ import hashlib
 import os
 from pathlib import Path
 import queue
+import sys
 import threading
 import time
 import traceback
@@ -60,6 +61,10 @@ class Worker:
         self.tts = None
         self.tts_used = 0.0
         self.tts_lock = threading.Lock()
+        # Capturing CUDA graphs (the speech model's first sentence after loading) fails, and takes down whatever else
+        # touched the GPU meanwhile, if recognition runs at the same time: the worker died that way on 11/19 when the
+        # user spoke just after waking it. Both hold this lock.
+        self.gpu_lock = threading.Lock()
         self.cache = self.models / "phrases"
         self.cache.mkdir(parents=True, exist_ok=True)
 
@@ -116,7 +121,7 @@ class Worker:
         if self.asr is not None:
             torch = self.torch
             inputs = self.processor.apply_transcription_request(audio=samples).to(self.asr.device, self.asr.dtype)
-            with torch.inference_mode():
+            with self.gpu_lock, torch.inference_mode():
                 out = self.asr.generate(**inputs, max_new_tokens=96, do_sample=False)
             parsed = self.processor.decode(out[:, inputs["input_ids"].shape[1]:], return_format="parsed")[0]
             lang = (parsed.get("language") or "").strip().lower()
@@ -202,7 +207,13 @@ class Worker:
                         self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True})
                     elif len(speech) >= MIN_SPEECH_S * RATE:
                         started = time.perf_counter()
-                        text, lang = self.recognise(speech)
+                        try:
+                            text, lang = self.recognise(speech)
+                        except Exception as exc:
+                            if "CUDA" in repr(exc):
+                                raise   # the GPU is left unusable: the Hub starts a fresh worker
+                            self.send("error", f"recognition: {exc!r}")   # one sentence lost, not the assistant
+                            text, lang = "", ""
                         if text:
                             self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
                                                    "asr_ms": round(1000 * (time.perf_counter() - started)),
@@ -227,8 +238,14 @@ class Worker:
         with self.tts_lock:
             if self.tts is None:
                 from faster_qwen3_tts import FasterQwen3TTS
-                self.tts = FasterQwen3TTS.from_pretrained(self.tts_model, cache_dir=self.models / "hf")
-                self.tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
+                started = time.perf_counter()
+                tts = FasterQwen3TTS.from_pretrained(self.tts_model, cache_dir=self.models / "hf")
+                loaded = time.perf_counter()
+                with self.gpu_lock:
+                    tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
+                self.tts = tts
+                print(f"speech model {self.tts_model}: loaded in {loaded - started:.1f} s, "
+                      f"graphs in {time.perf_counter() - loaded:.1f} s", file=sys.stderr, flush=True)
             self.tts_used = time.monotonic()
 
     def make_speech(self, text, lang, keep=True):
