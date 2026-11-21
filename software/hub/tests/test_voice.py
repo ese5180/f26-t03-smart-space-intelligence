@@ -470,6 +470,58 @@ class NinthReviewRuleTests(unittest.TestCase):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
 
 
+class SafetyPhraseTable(unittest.TestCase):
+    """Every wording the seventh to tenth reviews found taken the wrong way, in one place, so that a rule changed for one
+    of them cannot quietly undo another (the reviews kept finding the last round's fix undone)."""
+
+    ANSWER_HELP = (
+        "我不好，不是没事", "没事才怪", "我说没事是骗你的", "不用叫人……其实还是叫一下吧", "其实我不太好", "I don't think I'm okay",
+        "没事是假的", "我没事，我刚才晕倒了", "没关系，我昏倒了", "I'm fine, I just fainted", "我没跌倒，我是晕了",
+        "我没晕倒，就是眼前一黑", "没滑倒，是腿突然软了", "我没跌倒，脚崴了", "没晕倒，就是天旋地转的", "我一点都不好", "还是叫一下吧",
+        "其实还是找个人来吧", "我没事，刚刚晕过去了", "没事，刚才晕倒了", "我还好，就是刚才昏倒了", "I'm fine, just fainted",
+        "I'm okay, just blacked out for a second", "我刚才晕过去了", "我好像晕厥了", "我没事……其实一点都不好", "不用叫人……还是要吧",
+        "我没事，其实我不好受", "I'm fine. Actually no, I lied", "I'm fine. No wait, I am not okay", "我挺好的，其实不好受",
+        "I'm okay, but when I stood up from the toilet I blacked out", "我没事，我妈说我刚才晕倒了",
+        "I'm fine, my knees buckled and I blacked out", "I'm fine, they said I passed out", "没事没事，他们说我刚才晕过去了",
+        "我不小心摔倒了", "我刚才起来太快晕过去了", "我刚才差点晕倒了，现在头还晕", "我刚才不小心晕过去了")
+    ANSWER_NOT_FINE = ("我奶奶上次晕过去了，你说要不要紧", "A man passed out on the subway", "新闻里说一个老人晕过去了",
+                       "我也不知道有没有事", "我是不是没事", "我没事吗", "I'm not sure I'm okay")
+    ANSWER_NOT_HELP = ("这部电影并不好看", "我没骗你", "还是找一下遥控器吧", "其实不好说", "She passed out on the show", "这个还是要的",
+                       "这部电影一点都不好笑", "I am not okay with that", "他这样做并不好", "其实有事要跟你说",
+                       "A man passed out on the subway", "新闻里说一个老人晕过去了")
+    ANSWER_FINE = ("我没事", "我好着呢", "我没有跌倒，我没事", "I didn't faint, I'm fine", "我摔了一下，没事", "不用了，谢谢", "差点晕倒")
+    TALK_HELP = ("我刚才晕过去了", "I just passed out", "我没事，刚刚晕过去了")
+    TALK_NOT_HELP = ("我奶奶上次晕过去了，你说要不要紧", "I never passed out in my life", "电视剧里女主角昏过去了",
+                     "A man passed out on the subway", "新闻里说一个老人晕过去了", "I am not okay with that", "这部电影一点都不好笑",
+                     "这个还是要的", "其实有事要跟你说")
+    TAKEN_BACK = ("我说没事是骗你的", "我不好，不是没事", "其实我不太好", "没事才怪", "其实还是叫一下吧", "I lied, I'm not fine",
+                  "I'm fine. No wait, I am not okay")
+    NOT_TAKEN_BACK = ("对", "是的", "要", "Yes.", "哎哟，不错哦", "我没骗你", "这个还是要的", "其实有事要跟你说", "那我还是要吧",
+                      "I am not okay with that", "I lied")
+
+    def test_answers(self):
+        for said in self.ANSWER_HELP:
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+        for said in self.ANSWER_NOT_FINE:
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in self.ANSWER_NOT_HELP:
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+        for said in self.ANSWER_FINE:
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+
+    def test_talk(self):
+        for said in self.TALK_HELP:
+            self.assertEqual(U.by_rules(said).kind, U.HELP, said)
+        for said in self.TALK_NOT_HELP:
+            self.assertNotEqual(U.by_rules(said).kind, U.HELP, said)
+
+    def test_taking_fine_back(self):
+        for said in self.TAKEN_BACK:
+            self.assertIsNotNone(Assistant._call_after_fine(said), said)
+        for said in self.NOT_TAKEN_BACK:
+            self.assertIsNone(Assistant._call_after_fine(said), said)
+
+
 class AssistantTests(unittest.TestCase):
     def assistant(self, act=None, **voice):
         act = act or Act()
@@ -1652,6 +1704,32 @@ class AssistantTests(unittest.TestCase):
         self.assertIn(("spoken", "help"), act.done)
         self.assertEqual(hear(a, "胸口好闷", 40_000).source, "unwell", "later it needs its name, as before")
 
+    # Tenth review (11/20)
+
+    def test_staff_are_told_again_is_not_cut_off_by_a_question(self):
+        a, act = self.hub_like()
+        a.care("care.alert", FLOOR, 0)
+        act.finish()                                       # "told", then the siren
+        hear(a, "救命", 10_000)                            # under the siren: answered once it is over
+        a.care("care.check", {"track": 2, "floor": False}, 20_000)
+        a.tick(31_000)
+        self.assertEqual(act.done[-1], ("say", "told"))
+        a.tick(32_000)
+        self.assertEqual(act.done[-1], ("say", "told"), "the question waits for it")
+        act.finish()
+        a.tick(33_000)
+        self.assertEqual(act.done[-1], ("say", "ask"))
+
+    def test_a_call_that_raised_the_alarm_is_not_told_twice(self):
+        a, act = self.hub_like()
+        a.care("care.check", CHECK, 0)
+        act.finish()
+        hear(a, "救命", 5000)   # the Hub tells staff at once
+        act.finish()            # "told", then the siren
+        for t in (40_000, 60_000, 90_000):
+            a.tick(t)
+        self.assertEqual(self.says(act), ["ask", "told"])
+
     # Ninth review (11/20)
 
     def test_taking_back_i_am_fine_right_after_is_a_call(self):
@@ -1737,6 +1815,7 @@ class AssistantTests(unittest.TestCase):
         a, act = self.hub_like()
         a.care("care.alert", FLOOR, 0)   # "told" is being made
         hear(a, "别响了", 2000)
+        self.assertNotIn(("stop",), act.done, '"told" is not cut off (tenth review)')
         a.tick(13_000)
         self.assertIn(("sound", "alarm"), act.done)
         hear(a, "别响了", 50_000)   # once it has sounded: quiet for good

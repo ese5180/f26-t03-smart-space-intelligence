@@ -70,6 +70,8 @@ class Assistant:
         self.calls_until = None      # until when a call needs no name, after "I'm fine"
         self.reminded_ms = None      # when "staff are told" was last said again (see _remind)
         self.remind_pending = False  # a call came while the siren sounded: "staff are told" once it is over
+        self.reminding_ms = None     # when that reminder began, until it has been said
+        self.raises = 0              # how often the alarm was raised, so a call knows whether it raised it
         self.held = None             # a reply waiting for someone to stop speaking: (key, lang, keywords, since)
         self.working = []            # when each sentence still being worked on (heard) came
         self.thinking = None   # an Event set once "let me think" has been said, while it is being said
@@ -157,16 +159,17 @@ class Assistant:
         self._interrupt()
         self.told_ms, self.siren_ms = now, None
         self.remind_pending = False
+        self.raises += 1
         self.act.say("told", self._lang(), then=self._siren)
 
-    def _quieted(self, for_good):
-        """The siren stopped: the room is quiet, though staff still come. For good when it was said and written down
-        ("别响了") or the siren already sounds; the keyword spotter's "别说了" over "staff are told" (the television can
-        sound like it) stops only what is being said, and the siren still comes (eighth review)."""
+    def _quieted(self):
+        """The siren stopped ("别响了", "别说了"): quiet, though staff still come. Not before it has sounded: the sentence
+        may be older than "staff are told", or the television's, so "told" is heard to its end and the siren sounds
+        (eighth to tenth reviews: cut off, "told" was never heard, and once the siren never came)."""
+        if not self.siren_on:
+            return
         self.act.stop()
         self.siren_ms = None
-        if for_good:
-            self.siren_on, self.told_ms = True, None
 
     def _interrupt(self):
         """Something that matters more takes the speaker: the Hub asking after someone, staff being told, or its name
@@ -228,6 +231,8 @@ class Assistant:
         off, was never asked (seventh review)."""
         if not self.voice["ask_on_check"] or self._loud(now) or self.question_ms is not None or self.asked_ms is not None:
             return
+        if self.reminding_ms is not None and now - self.reminding_ms < TOLD_MOST_MS:
+            return   # "staff are told" said again is heard to its end first (tenth review)
         if any(stage == "check" and key not in self.asked_about for key, stage in self.concerns.items()):
             self.answered, self.asks = False, 0
             self._ask(now)
@@ -336,7 +341,7 @@ class Assistant:
             # anyway, and again until the node takes it (seventh review)
             self.told_ms = now
             self._siren()
-        if self.remind_pending and not self._loud(now):
+        if self.remind_pending and not self._loud(now) and self.question_ms is None:
             self.remind_pending = False
             self._remind(now)
         self._release(now)   # a reply held back: said when they stop, or once it has waited long enough
@@ -397,8 +402,11 @@ class Assistant:
         and ninth reviews); not more than once in REMIND_MS."""
         if (self.alarm and not self._loud(now) and self.question_ms is None
                 and (self.reminded_ms is None or now - self.reminded_ms >= REMIND_MS)):
-            self.reminded_ms = now
-            self._say("told", self._lang())
+            self.reminded_ms = self.reminding_ms = now
+            self._say("told", self._lang(), then=self._reminded)
+
+    def _reminded(self):
+        self.reminding_ms = None
 
     def _reply(self, key, lang, text=None):
         """Says something while awake, and listens again for awake_s once it has been said."""
@@ -598,10 +606,13 @@ class Assistant:
         """Staff are told, and it says so, unless the call raised the alarm or it is already sounding: "staff are told"
         and the siren then speak for it. Said over them, "help" cut "told" off and the siren never came (fifth review:
         the Hub turns a spoken call into an alert at once)."""
+        raises = self.raises
         self.act.spoken("help")
         self._answered()
         self.confirming_ms = self.confirm_pending = None
         self.held = None
+        if self.raises != raises:
+            return   # the call raised the alarm itself: "staff are told" and the siren speak for it (tenth review)
         if not self.alarm:
             self.act.say("help", lang)
         elif self._loud(self._clock):
@@ -746,7 +757,7 @@ class Assistant:
         if self.asking or self.alarm:
             self.keyword_ms = None
             if self.alarm and stop:
-                self._quieted(for_good=self.siren_on)
+                self._quieted()
             return
         self._interrupt()
         self.act.stop()
@@ -771,7 +782,7 @@ class Assistant:
         elif meaning.kind == U.STOP and self.alarm:
             # quiet, but staff are still on their way. Before the siren has sounded the sentence may be older than
             # "told", or the television's: it stops what is said, and the siren still comes (ninth review)
-            self._quieted(for_good=self.siren_on)
+            self._quieted()
         elif meaning.kind == U.LIGHT and self.voice["light_control"]:
             self.act.lights(meaning.light)
         elif not self._loud(now) and self.asking and self.asks < self.voice["max_asks"]:
@@ -799,7 +810,7 @@ class Assistant:
     def _call_after_fine(said):
         """A call or feeling unwell as ordinary talk, or taking back "I'm fine" ("我说没事是骗你的", "其实还是叫一下吧":
         ninth review)."""
-        if U.NOT_FINE.search(U.clean(said)):
+        if U.RETRACT.search(U.clean(said)):
             return U.Meaning(U.HELP)
         meaning = U.by_rules(said)
         return meaning if meaning.kind == U.HELP else None

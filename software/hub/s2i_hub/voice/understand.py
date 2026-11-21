@@ -53,11 +53,11 @@ CALL_ALONE = re.compile(r"((救命|救救我|救我|快来人|来人|快来|有�
                         r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
 # Help words that are negated mean the opposite, and are taken out first.
 NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|叫)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事)|"
-                     r"(别|不要|小心|差点|差一点|险些)(别)?(滑倒|晕倒|摔倒|摔|跌倒)|"
+                     r"(别|不要|(?<!不)小心|差点|差一点|险些)(别)?(滑倒|晕倒|摔倒|摔|跌倒)|"
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help (needed|thanks|required|necessary)|need no help|not hurt|"
                      r"no pain|(doesn'?t|does not) hurt|"
                      r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe", re.I)
-HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|(?<!心)疼)|起不来|起不了|爬不起来|动不了|"
+HELP_WORDS = re.compile(r"头(还|还是|一直|老是)(有点|很|好)?晕(?!车|船|机)|(还|还是|一直|老是)(有点|很|好)晕(?!车|船|机)|帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|(?<!心)疼)|起不来|起不了|爬不起来|动不了|"
                         r"扶(我|一下我)|拉我一把|我?需要(医生|大夫|护士)|送我去医院|叫(救护车|医生)|我卡住了|下不了床|"
                         r"(浴缸|浴盆|床|马桶|椅子)(里|上)?(出不来|下不来|起不来)|我出血了|在流血|眼前发黑|(好|很|特别|有点)晕|"
                         r"烫伤|被烫|骨头断|(要|得)去医院|我出不来|被卡住|"
@@ -90,34 +90,47 @@ FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|
 UNWELL = re.compile(r"胸(口)?(好|很|有点)?闷|我(好|很|有点|特别)?难受|(好|很|有点|特别)难受|(?<!别)心慌(?!慌)|"
                     r"我(快|好像|感觉|要)?(不行了|撑不住)|想吐|恶心|没力气|浑身无力|腿软|腿没劲|不大舒服|觉得不(太)?对劲|"
                     r"感觉不(太)?好|要死了|吐了|发烧|说不出话|好冷|^我晕$|好害怕|尿裤子|"
-                    r"i'?m not feeling (so |very )?well|i'?m going to be sick|i'?m not (fine|okay|ok|alright|all right)|"
-                    r"i don'?t think i'?m (fine|okay|ok|alright|all right)|\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b|"
+                    r"i'?m not feeling (so |very )?well|i'?m going to be sick|i'?m not (fine|okay|ok|alright|all right)\b(?! (with|about|to|that|for|if)\b)|"
+                    r"i don'?t think i'?m (fine|okay|ok|alright|all right)|\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b(?! (with|about|to|that|for|if)\b)|"
                     r"i don'?t feel (so |very )?(well|good|right|okay|ok|alright|all right)(?! (about|with|for))|"
                     r"i (just |really |kind of )?feel (sick|unwell|faint|awful|terrible|weak|dizzy)(?! (of|for|about))|"
                     r"not feeling well|^(i'?m )?not (so |very )?(ok|okay|alright|all right|good|well)$", re.I)
 # Help only as an answer to "are you all right?": too common otherwise ("不好", "not really", "哎哟")
 ASKING_HELP = re.compile(r"^(我)?(很|好|特别)?不(太)?好(啊|呀)?$|^not (really|good|great|well)$|^no,? i'?m not$|"
                          r"come here,? please|please come|^哎哟|ouch|^ow$", re.I)
-# As an answer, not being fine said in words that also say fine: FINE_WORDS anywhere took "我不好，不是没事", "没事才怪",
-# "我说没事是骗你的" and "不用叫人……其实还是叫一下吧" for fine, and the question ended (seventh review)
-NOT_FINE = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还好|挺好|很好)(是|都是)?(骗|假)|"
-                      r"((其实|还是)我?|我?(并|一点(都|也)))(不太?好|有事)(?!看|吃|玩|听|用|说|意思|办|弄|找|过|像)|"
-                      r"(其实|还是)(得|要)?(叫|喊)(一下|人|个人|他们|工作人员|护士|吧)|(其实|还是)(得|要)?找(人|个人|他们|工作人员|护士)|"
-                      r"还是要(叫|人|吧)|\bi lied\b|i don'?t think i'?m (fine|ok|okay|alright|all right|good)|"
-                      r"(actually|on second thought|no wait),? (call|get|i need) (them|someone|somebody|the staff|help)|"
-                      r"\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b|^not (really )?(fine|okay|ok|alright|all right)$", re.I)
+# Taking back "fine", in words that also say fine: "我不好，不是没事", "没事才怪", "我说没事是骗你的", "其实我不太好",
+# "其实还是叫一下吧", "I'm fine. Actually no, I lied" (seventh to tenth reviews). Heard as an answer, and for a while after
+# "I'm fine" (RETRACT). "不好" only at the end of what is said of themselves: "这部电影一点都不好笑", "他这样做并不好" and
+# "其实有事要跟你说" are talk (tenth review).
+_END = r"(?=\s|$|了|啊|呀|吧|呢|的)"
+RETRACT = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还好|挺好|很好)(是|都是)?(骗|假)|"
+                     r"((其实|还是)我?|我)(并|一点(都|也))?(不太?好受|不太?好)" + _END + r"|"
+                     r"(其实|还是)(得|要)?(叫|喊)(一下|人|个人|他们|工作人员|护士)|(其实|还是)(得|要)?找(人|个人|他们|工作人员|护士)|"
+                     r"\bi lied\b.{0,24}\b(fine|okay|ok|alright|all right)\b|\b(fine|okay|ok|alright|all right)\b.{0,24}\bi lied\b|"
+                     r"i don'?t think i'?m (fine|ok|okay|alright|all right|good)|"
+                     r"(actually|on second thought|no wait),? (call|get|i need) (them|someone|somebody|the staff|help)|"
+                     r"\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b(?! (with|about|to|that|for|if)\b)", re.I)
+# And only as an answer to "do you want me to get someone?": "还是要吧", "其实我有事", "not fine"
+NOT_FINE = re.compile(RETRACT.pattern + r"|(其实|还是)我?有事" + _END + r"|还是要(叫|人|吧)|(其实|还是)(叫|喊)吧|"
+                      r"^not (really )?(fine|okay|ok|alright|all right)$", re.I)
 # Not knowing whether they are all right is no answer: asked again, the model first (seventh review)
 UNSURE = re.compile(r"是不是没事|不知道|不清楚|说不好|说不准|不确定|没事(吗|么)|(not|i'?m not) sure|i don'?t know|no idea", re.I)
-# Having fainted is a call even beside "fine", however it is said: "我没事，刚刚晕过去了", "I'm okay, just blacked out"
-# (seventh and ninth reviews). Not when someone else is named as having fainted ("我奶奶上次晕过去了", "She passed out on
-# the show": eighth review), nor when it is denied ("没晕倒", "差点晕倒", "I never passed out"). Falling is not a call when
-# they say they are fine ("我摔了一下，没事").
+# Fainting (seventh to tenth reviews). Said of themselves it is a call, beside "fine" or not ("我没事，刚刚晕过去了",
+# "I'm okay, but when I stood up I blacked out", "我刚才起来太快晕过去了"); denied it is nothing ("没晕倒", "差点晕倒",
+# "I never passed out"). When it may be about someone else ("我奶奶上次晕过去了", "A man passed out on the subway"), as an
+# answer it is never "fine" but asked about again, the model first; in talk it is nothing.
 FAINTED = re.compile(r"晕倒|昏倒|晕过去|昏过去|晕厥|昏厥|\bfainted\b|passed out|blacked out", re.I)
-NOT_FAINTED = re.compile(r"(没|没有|不会|差点|差一点|险些|别|不要|小心|快要|快)(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
+NOT_FAINTED = re.compile(r"(没|没有|不会|差点|差一点|险些|别|不要|(?<!不)小心|快要)(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
                          r"\b(didn'?t|did not|never|haven'?t|have not|almost|nearly) (faint|pass(ed)? out|black(ed)? out)", re.I)
+_WHEN = r"(刚才|刚刚|刚|之前|今天|早上|昨天|昨晚|晚上|只是|就是|又|好像|可能|突然|一下子|一下|还|也|估计)*"
+SELF_FAINTED = re.compile(r"我(?!奶奶|爷爷|妈|爸|姥|外婆|外公|老伴|老公|老婆|朋友|同事|邻居|孩子|儿子|女儿|哥|姐|弟|妹|们|家)" + _WHEN +
+                          r"(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
+                          r"\bi (just |had |have |think i |must have |probably |kind of |sort of |then |suddenly )*"
+                          r"(fainted|passed out|blacked out)", re.I)
 OTHERS_FAINTED = re.compile(r"(他|她|它|人家|女主|男主|主角|演员|奶奶|爷爷|姥姥|姥爷|外婆|外公|妈|爸|朋友|同事|邻居|老伴|老公|老婆|"
-                            r"孩子|儿子|女儿|哥|姐|弟|妹|别人|有人|电视|剧里|电影)[^，。！？,.!?]{0,6}(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
-                            r"\b(she|he|they|someone|somebody|my \w+|his \w+|her \w+|the \w+)\b[^.!?]{0,24}"
+                            r"孩子|儿子|女儿|哥|姐|弟|妹|别人|有人|有个|一个|老人|路人|新闻|电视|剧里|电影)\S{0,6}"
+                            r"(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
+                            r"\b(she|he|they|someone|somebody|my \w+|his \w+|her \w+|the \w+|a \w+|an \w+)\b.{0,24}"
                             r"\b(fainted|passed out|blacked out)", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
 POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮帮我" is a call, not politeness
@@ -288,11 +301,14 @@ def by_rules(text, asking=False):
         return Meaning(HELP)
     if UNWELL.search(rest):   # even beside "我没事": "我没事，就是胸口有点闷" is not fine (fifth review)
         return Meaning(HELP, source="rules" if asking else "unwell")   # asked about first, unless it answers the question
+    faint = FAINTED.search(rest) and not NOT_FAINTED.search(said)
+    if faint and (SELF_FAINTED.search(said) or not OTHERS_FAINTED.search(said)):
+        return Meaning(HELP)
+    if faint and asking:
+        return Meaning(UNCLEAR)   # perhaps someone else's: never "fine" as an answer, the model or the question again
     if asking and UNSURE.search(said) and not FALLEN.search(rest):
         return Meaning(UNCLEAR)
     fine = FINE_WORDS.search(said) or (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
-    if FAINTED.search(rest) and not NOT_FAINTED.search(said) and not OTHERS_FAINTED.search(said):
-        return Meaning(HELP)
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)
     if not asking and DISMISS_WORDS.fullmatch(said):
