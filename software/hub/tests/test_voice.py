@@ -1335,6 +1335,68 @@ class AssistantTests(unittest.TestCase):
         said = [d[1] for d in act.done if d[0] == "say"]
         self.assertEqual(said.count("ask") + said.count("ask_again"), 1, f"only the question at the check: {said}")
 
+    # Sixth review (11/20): following the Hub's open concerns
+
+    def test_a_bed_concern_ends_whatever_track_its_notes_name(self):
+        """The bed note named track 1, then None (lost in bed), then 7 (got up): the voice stayed in the alarm for good,
+        and the next fall got no question and no siren."""
+        a, act = self.hub_like()
+        a.care("care.check", {"rule": "still", "track": 1, "zone": "bed"}, 0)
+        a.care("care.alert", {"rule": "still", "track": None, "zone": "bed"}, 60_000)
+        a.care("care.cleared", {"rule": "still", "track": 7, "zone": "bed"}, 90_000)
+        self.assertEqual(a.state(90_000), "idle")
+        a.care("care.check", FLOOR, 100_000)
+        self.assertEqual(act.done[-1], ("say", "ask"))
+        a.care("care.alert", FLOOR, 160_000)
+        act.finish()
+        self.assertIn(("sound", "alarm"), act.done[-2:])
+
+    def test_what_the_hub_has_ended_is_let_go(self):
+        a, act = self.assistant()
+        a.care("care.alert", {"track": 4, "floor": True}, 0)
+        self.assertTrue(a.alarm)
+        a.sync({}, 1000)   # the Hub has no concern open: whatever key this held, it goes
+        self.assertEqual((a.alarm, a.concerns, a.state(1000)), (False, {}, "idle"))
+
+    def test_an_alert_ending_with_a_check_still_open_stops_the_siren_and_asks(self):
+        a, act = self.assistant()
+        a.care("care.alert", FLOOR, 0)
+        a.care("care.check", {"rule": "still", "track": 2, "zone": "bed"}, 1000)   # not asked: the alarm sounds
+        a.sync({("still", None, "bed"): "check"}, 5000)                              # the floor concern ended
+        self.assertFalse(a.alarm)
+        self.assertIn(("stop",), act.done)
+        self.assertEqual(act.done[-1][:2], ("say", "ask"))
+
+    def test_by_notes_alone_an_alert_ending_asks_the_check_still_open_and_its_alert_sounds(self):
+        """Sixth review (3d): the floor alert ended with a bed check open; the alarm stayed set, the check was never
+        asked, and the bed's own alert later got no "staff are told" and no siren."""
+        a, act = self.hub_like()
+        a.care("care.check", {"track": 1, "floor": True}, 0)
+        a.care("care.alert", {"track": 1, "floor": True}, 60_000)
+        act.finish()
+        a.care("care.check", {"rule": "still", "track": 2, "zone": "z1"}, 61_000)
+        a.care("care.cleared", {"track": 1, "reason": "upright"}, 70_000)
+        self.assertFalse(a.alarm)
+        self.assertEqual(act.done[-1], ("say", "ask"), "the bed check is asked once the alarm is over")
+        a.care("care.alert", {"rule": "still", "track": 2, "zone": "z1"}, 400_000)
+        act.finish()
+        self.assertEqual(act.done[-2:], [("say", "told"), ("sound", "alarm")])
+
+    def test_after_a_restart_what_is_open_is_taken_up(self):
+        a, act = self.hub_like()
+        a.sync({(None, 1, None): "alert"}, 0)
+        act.finish()
+        self.assertIn(("sound", "alarm"), act.done)
+        a, act = self.assistant()
+        a.sync({(None, 1, None): "check"}, 0)
+        self.assertEqual(act.done[-1][:2], ("say", "ask"))
+
+    def test_a_question_is_not_asked_twice_when_the_hub_agrees(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.sync({(None, 1, None): "check"}, 500)
+        self.assertEqual([d[1] for d in act.done if d[0] == "say"], ["ask"])
+
     def test_anyone_can_still_start_a_conversation_by_name(self):
         a, act = self.assistant()
         heard(a, "你好小i", 0, ME)

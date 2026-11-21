@@ -132,6 +132,22 @@ class Care(unittest.TestCase):
         self.blink(NOON + 30_000)
         self.assertEqual(self.care.frame([person(track=7)], None, lambda track: False, NOON + 30_100), [])
 
+    def test_an_alert_outlasts_a_gap_in_frames(self):
+        """Sixth review: a Wi-Fi blip ended the siren and the red light with someone still on the floor."""
+        self.still(12, NOON, "floor")   # on the floor: asked at 4 s, staff told at 10 s
+        self.assertEqual(self.care.snapshot(NOON + 12_000)["stage"], "alert")
+        self.assertEqual(self.care.no_data(), [], "staff were told: nothing ends")
+        self.assertEqual(self.care.snapshot(NOON + 13_000)["stage"], "alert")
+        self.assertTrue(self.care.watches[1].lost)
+        notes = self.care.frame([person(z_mm=-1500)], None, lambda track: False, NOON + 30_000, posture=lambda track: "stand")
+        notes += self.care.frame([person(z_mm=-1500)], None, lambda track: False, NOON + 40_000, posture=lambda track: "stand")
+        self.assertIn("care.cleared", kinds(notes), "seen up once frames came back")
+
+    def test_a_question_ends_with_the_frames(self):
+        self.still(6, NOON, "floor")
+        self.assertEqual(self.care.snapshot(NOON + 6000)["stage"], "check")
+        self.assertEqual(kinds(self.care.no_data()), ["care.unknown"])
+
     def test_a_blink_after_someone_has_looked_asks_nobody(self):
         self.still(12, NOON)
         self.care.acknowledge()

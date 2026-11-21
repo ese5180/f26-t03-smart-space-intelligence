@@ -23,6 +23,7 @@ from datetime import datetime
 import math
 import re
 
+from ..care import concern_key
 from . import replies
 from . import understand as U
 from . import wake
@@ -51,6 +52,7 @@ class Assistant:
         self.answered = False        # an answer came; nothing more is asked about this concern
         self.alarm = False
         self.siren_on = False        # the siren has started for this alarm (it may since have been quieted)
+        self.asked_about = set()     # the checks asked about, so one opened during an alarm is asked once it ends
         self.thinking = None   # an Event set once "let me think" has been said, while it is being said
         self.interrupts = 0          # counts what took the speaker from a conversation (see _interrupt)
         self.goodbyes = 0            # counts sentences that ended the others' answers: sent away, or a call for help
@@ -92,30 +94,22 @@ class Assistant:
     def care(self, kind, detail, now):
         if not self.voice["enabled"]:
             return
-        key = (detail.get("rule"), detail.get("track"), detail.get("zone"))
+        key = concern_key(detail)
         if kind == "care.check":
-            fresh = not self.concerns
             self.concerns[key] = "check"
-            if fresh and self.voice["ask_on_check"]:
-                self.answered, self.asks = False, 0
-                self._ask(now)
         elif kind == "care.alert":
             self.concerns[key] = "alert"
-            if self.voice["alarm_sound"] and not self.alarm:
-                self.alarm = True
-                self.asked_ms = None
-                self.keyword_ms = None   # a name heard just before says nothing over "staff are told"
-                self._interrupt()
-                self.siren_on = False
-                self.act.say("told", self._lang(), then=self._siren)
         elif kind == "care.adopted":   # the same person under a new track: the concern goes with them
-            old = (detail.get("rule"), detail.get("was"), detail.get("zone"))
+            old = concern_key({**detail, "track": detail.get("was")})
             if old in self.concerns:
                 self.concerns[key] = self.concerns.pop(old)
+                if old in self.asked_about:
+                    self.asked_about.add(key)
         elif kind in ("care.cleared", "care.unknown"):
             self.concerns.pop(key, None)
-            if not self.concerns:
-                self._calm()
+        else:
+            return
+        self._settle(now)
 
     def _siren(self):
         """After "staff are told", or whatever was said over it: the siren, once, while the alarm lasts."""
@@ -134,8 +128,44 @@ class Assistant:
         if self.alarm or self.asked_ms is not None or self.asks:
             self.act.stop()
         self.alarm, self.asks, self.asked_ms, self.answered = False, 0, None, False
+        self.siren_on = False
+        self.asked_about = set()
+
+    def sync(self, open_now, now):
+        """The Hub's open concerns, every second (sixth review). What is held here that the Hub has ended goes, so a key
+        that drifted can never leave it in the alarm; an alert that ended with another concern still open stops the
+        siren, and a question not yet asked is asked; and after a restart what is still open is taken up again."""
+        if open_now == self.concerns:
+            return
+        self.concerns = dict(open_now)
+        self._settle(now)
+
+    def _settle(self, now):
+        """After the concerns changed, by a note or by the Hub's own list: the alarm only while an alert is open (raised
+        with "staff are told" and the siren when one is), and a check not yet asked about asked once nothing louder is
+        going on. An alert ending with a bed check still open left the alarm set and the next alert silent (sixth
+        review)."""
+        self.asked_about &= set(self.concerns)
+        if not self.concerns:
+            self._calm()
+            return
+        alert = any(stage == "alert" for stage in self.concerns.values())
+        if self.alarm and not alert:
+            self.alarm = self.siren_on = False
+            self.act.stop()
+        elif alert and not self.alarm and self.voice["alarm_sound"]:
+            self.alarm, self.siren_on = True, False
+            self.asked_ms = self.keyword_ms = None   # a name heard just before says nothing over "staff are told"
+            self._interrupt()
+            self.act.say("told", self._lang(), then=self._siren)
+            return
+        unasked = [key for key, stage in self.concerns.items() if stage == "check" and key not in self.asked_about]
+        if unasked and not self.alarm and self.voice["ask_on_check"] and self.asked_ms is None:
+            self.answered, self.asks = False, 0
+            self._ask(now)
 
     def _ask(self, now):
+        self.asked_about |= {key for key, stage in self.concerns.items() if stage == "check"}
         self._interrupt()
         self.keyword_ms = None   # a name heard just before says nothing over the question
         self.asks += 1

@@ -122,6 +122,19 @@ class _AsGiven:
 
 AS_GIVEN = _AsGiven()
 
+def _open_concerns(care, rest):
+    """Every concern open now: (rule, track, zone) -> "check" or "alert", keyed as care.concern_key keys notes."""
+    out = {(None, track, None): watch.stage for track, watch in care.watches.items() if watch.stage in ("check", "alert")}
+    if care.called_ms is not None:
+        out[(None, None, None)] = "alert"   # a call for help out loud
+    for stay in rest.stays.values():
+        if stay.stage in ("check", "alert"):
+            out[(stay.rule, None, stay.zone["zone"])] = stay.stage
+    if rest.up and rest.up["stage"] in ("check", "alert"):
+        out[("night", None, None)] = rest.up["stage"]
+    return out
+
+
 class GatewayState:
     def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR, outline=None):
         self.id = gateway_id
@@ -190,6 +203,10 @@ class GatewayState:
         self.services = RoomServices(settings)
         self.routines = Routines(settings, shorten=PRACTICE_SHORTEN if kind == "simulator" else 1, practice=kind == "simulator")
         self._reset_info()
+
+    def open_concerns(self):
+        """The concerns the Hub has open now, for the voice and the strip to follow (see Assistant.sync)."""
+        return _open_concerns(self.care, self.rest)
 
     def configure_care(self):
         care = self.settings["care"]

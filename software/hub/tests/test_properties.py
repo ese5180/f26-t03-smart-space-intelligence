@@ -660,12 +660,13 @@ class CareMachine(RuleBasedStateMachine):
 
     @rule()
     def frames_stop(self):
-        count = len(self.stages)
+        alerts = {track for track, stage in self.stages.items() if stage == ALERT}
         notes = self.care.no_data()
-        assert kinds(notes) == ["care.unknown"] * count, "a concern ended without a word"
+        assert kinds(notes) == ["care.unknown"] * (len(self.stages) - len(alerts)), "a concern ended without a word"
         self.take(notes)
         self.quiet.clear()
-        assert self.care.snapshot(self.now) is None
+        assert set(self.stages) == alerts, "a concern staff were told of ended with the frames"
+        assert (self.care.snapshot(self.now) is None) == (not alerts)
 
     @rule(check=st.integers(1, 20), more=st.integers(1, 40), quick=st.integers(1, 5), quick_more=st.integers(1, 10))
     def settings_change(self, check, more, quick, quick_more):
@@ -1243,7 +1244,9 @@ class Pipeline(RuleBasedStateMachine):
         if self.drowsy:
             return
         if not self.fresh:
-            assert snapshot["care"] is None, "a concern without fresh frames"
+            # Only a concern staff were already told of outlasts a gap in frames (sixth review: a Wi-Fi blip ended the
+            # siren with someone still on the floor); nothing new is raised without frames
+            assert snapshot["care"] is None or snapshot["care"]["stage"] == "alert", "a concern without fresh frames"
             assert not self.state.routines.open.keys() - {"dnd", "morning", "silent", "service"}, "a routine open without fresh frames"
         if room == "vacant":
             assert self.run is not None and self.now - self.run >= VACANT_MS, f"vacant after {self.now - (self.run or self.now)} ms of looking"

@@ -120,6 +120,7 @@ class VoiceService:
                                        speaker=self.settings.get("speaker", "serena"))
         self.worker.start()
         self.loop.create_task(self._language_model())
+        self._follow_the_hub(wall_ms())   # a restart takes up what is still open (sixth review)
 
     async def _language_model(self):
         """Loaded while it may be asked, unloaded when graphics memory is to be saved."""
@@ -214,8 +215,15 @@ class VoiceService:
     def care(self, gateway_id, kind, detail, now):
         if gateway_id == self.gateway():
             self.assistant.care(kind, detail, now)
+            self._follow_the_hub(now)   # and at once the Hub's own list, so nothing waits for the next second
+
+    def _follow_the_hub(self, now):
+        state = self.hub.states.get(self.gateway())
+        if state is not None and hasattr(state, "open_concerns"):
+            self.assistant.sync(state.open_concerns(), now)
 
     def tick(self, now):
+        self._follow_the_hub(now)
         self.assistant.tick(now)
 
     def wake(self):

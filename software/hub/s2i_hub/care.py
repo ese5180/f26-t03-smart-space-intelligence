@@ -39,6 +39,17 @@ SAME_PLACE_M = 1.0       # a new track this close to a lost one is the same pers
 RETURN_MS = 30_000       # the tracker finds someone still again within this, so an acknowledged track is kept that long
 
 OK, CHECK, ALERT = "ok", "check", "alert"
+REST_RULES = ("sleep", "still", "sudden", "sofa", "night")   # rest.py's concerns: a place's, whoever is there
+
+
+def concern_key(detail):
+    """How the voice and the strip know one concern from another. A bed or sofa concern is the place's: its note names
+    whoever is first there, which changes as tracks come and go, and a key with the track in it stayed open for good
+    after the concern ended (sixth review). A floor concern is the track's (care.adopted carries it to a new one)."""
+    rule = detail.get("rule")
+    if rule in REST_RULES:
+        return rule, None, detail.get("zone")
+    return rule, detail.get("track"), detail.get("zone")
 
 
 class Watch:
@@ -73,9 +84,17 @@ class CareWatch:
         self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
 
     def no_data(self):
-        """Frames stopped: what the person is doing is unknown, so every concern ends without a verdict."""
-        notes = [("care.unknown", self._detail(track, watch)) for track, watch in self.watches.items() if watch.stage != OK]
-        self.watches.clear()
+        """Frames stopped: what the person is doing is unknown, so a question ends without a verdict. A concern staff
+        have been told of stays, kept as lost, until someone acknowledges it or the person is seen up: a Wi-Fi blip
+        ended the siren and the red light with someone still on the floor (sixth review)."""
+        notes = []
+        for track, watch in list(self.watches.items()):
+            if watch.stage == ALERT:
+                watch.lost = True
+                continue
+            if watch.stage != OK:
+                notes.append(("care.unknown", self._detail(track, watch)))
+            del self.watches[track]
         self.recent.clear()
         return notes
 

@@ -11,6 +11,7 @@ is sent again, sooner while the light node is there and only once it is back whe
 import math
 
 from . import protocol
+from .care import concern_key
 
 ALL_SEGMENTS = (1 << protocol.LIGHT_SEGMENTS) - 1
 OFF = {"effect": "static", "mask": 0, "brightness": 0, "color": (0, 0, 0), "color2": (0, 0, 0), "speed": 0, "param": 0}
@@ -63,13 +64,13 @@ class LightDirector:
     # What the room says
 
     def note(self, kind, detail, now):
-        key = (detail.get("rule"), detail.get("track"), detail.get("zone"))
+        key = concern_key(detail)
         if kind == "care.check":
             self.concerns[key] = "check"
         elif kind == "care.alert":
             self.concerns[key] = "alert"
         elif kind == "care.adopted":   # the same person under a new track: the concern goes with them
-            old = (detail.get("rule"), detail.get("was"), detail.get("zone"))
+            old = concern_key({**detail, "track": detail.get("was")})
             if old in self.concerns:
                 self.concerns[key] = self.concerns.pop(old)
         elif kind in ("care.cleared", "care.unknown"):
@@ -122,6 +123,12 @@ class LightDirector:
         else:
             self.retry_wait = RETRY_FIRST_MS
             self.update(now)   # something may have changed while it was on its way
+
+    def sync(self, open_now, now):
+        """The Hub's open concerns, every second: one held here that the Hub has ended goes, and the strip follows."""
+        if open_now != self.concerns:
+            self.concerns = dict(open_now)
+            self.update(now)
 
     def tick(self, now):
         if self.pending and now - self.pending[1] >= ANSWER_WAIT_MS:

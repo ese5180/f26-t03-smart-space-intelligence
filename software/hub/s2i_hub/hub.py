@@ -701,6 +701,7 @@ class Hub:
                 if state.kind != "replay":
                     self._notes(state, state.tick(now), now)
                 if state.id in self.directors:
+                    self.directors[state.id].sync(state.open_concerns(), now)
                     self.directors[state.id].tick(now)
                 if state.kind == "gateway":
                     self._tally(state, now)

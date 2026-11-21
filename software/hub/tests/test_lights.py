@@ -103,6 +103,25 @@ class Director(unittest.TestCase):
         self.director.note("care.cleared", {"track": 6, "reason": "someone_there"}, self.now)
         self.assertEqual(self.sent[-1]["effect"], "spectrum")
 
+    def test_a_bed_concern_ends_whatever_track_its_notes_name(self):
+        """Sixth review: the strip stayed red for good once a bed note named another track."""
+        self.online()
+        self.answer()
+        self.director.note("care.check", {"rule": "still", "track": 1, "zone": "bed"}, self.now)
+        self.director.note("care.alert", {"rule": "still", "track": None, "zone": "bed"}, self.now)
+        self.director.note("care.cleared", {"rule": "still", "track": 7, "zone": "bed"}, self.now)
+        self.assertNotEqual(self.director.snapshot()["showing"], "alarm")
+
+    def test_the_strip_follows_the_hubs_open_concerns(self):
+        self.online()
+        self.answer()
+        self.director.note("care.alert", {"track": 4}, self.now)
+        self.assertEqual(self.director.snapshot()["showing"], "alarm")
+        self.director.sync({}, self.now)
+        self.assertNotEqual(self.director.snapshot()["showing"], "alarm")
+        self.director.sync({(None, 5, None): "alert"}, self.now)
+        self.assertEqual(self.director.snapshot()["showing"], "alarm", "an alert the strip missed is shown")
+
     def test_one_alarm_keeps_the_strip_red_while_another_concern_ends(self):
         self.online()
         self.answer()
