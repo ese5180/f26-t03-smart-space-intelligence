@@ -50,6 +50,7 @@ export class VoicePage {
     $('voice-save-gpu').addEventListener('change', () => this.change({gpu: !$('voice-save-gpu').checked}));
     $('voice-lang').addEventListener('change', () => this.change({language: $('voice-lang').value}));
     $('voice-tts').addEventListener('change', () => this.change({tts: $('voice-tts').value}));
+    $('voice-speaker').addEventListener('change', () => this.change({speaker: $('voice-speaker').value}));
     $('voice-style').addEventListener('change', () => this.change({style: $('voice-style').value.trim()}));
     const slide = (id, key, scale = 1) => $(id).addEventListener('input', () => {
       this.showRanges();
@@ -113,6 +114,7 @@ export class VoicePage {
     $('voice-save-gpu').checked = !v.gpu;
     $('voice-lang').value = v.language;
     $('voice-tts').value = v.tts;
+    $('voice-speaker').value = v.speaker ?? 'serena';
     $('voice-style').value = v.style;
     $('voice-style').disabled = v.tts !== '1.7B';
     $('voice-awake').value = v.awake_s;

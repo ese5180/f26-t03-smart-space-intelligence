@@ -440,7 +440,7 @@ class Hub:
         node; the language model is loaded or let go as it is turned on or off."""
         if self.config.voice_models is None:
             return
-        restart = any(was[key] != now[key] for key in ("enabled", "port", "gpu", "tts", "style"))
+        restart = any(was[key] != now[key] for key in ("enabled", "port", "gpu", "tts", "style", "speaker"))
         if restart:
             async def again():
                 try:

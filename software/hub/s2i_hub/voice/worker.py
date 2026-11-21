@@ -72,7 +72,8 @@ KEYWORDS = ["HH AY1 EH1 S T UW1 AY1 :2.0 #0.15 @hi_s2i", "HH AY1 EH1 S S K W EH1
 STOP_KEYWORDS = ["b ié sh uō l e :2.0 #0.15 @stop"]
 TTS_LANGUAGES = {"zh": "Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish", "fr": "French",
                  "de": "German"}
-TTS_VOICES = {"ja": "ono_anna", "ko": "sohee"}   # anyone else: serena, a warm, gentle voice
+TTS_VOICES = {"ja": "ono_anna", "ko": "sohee"}   # anyone else: the speaker chosen on the Voice page (serena unless)
+SPEAKERS = ("serena", "vivian", "uncle_fu", "dylan", "eric")   # its Mandarin speakers (11/20: Serena "太温柔，太夹了")
 HAN = re.compile(r"[\u4e00-\u9fff]")
 KANA = re.compile(r"[\u3040-\u30ff]")
 HANGUL = re.compile(r"[\uac00-\ud7af\u1100-\u11ff]")
@@ -277,12 +278,13 @@ class Tightener:
 
 
 class Worker:
-    def __init__(self, conn, models, mode, tts="0.6B", style=""):
+    def __init__(self, conn, models, mode, tts="0.6B", style="", speaker="serena"):
         self.conn = conn
         self.models = Path(models)
         self.mode = mode                  # "full": recognition on the GPU; "light": nothing on the GPU
         self.tts_model = TTS_MODELS.get(tts, TTS_MODELS["0.6B"])
         self.style = style if tts == "1.7B" else ""   # the 0.6B model takes no instruction
+        self.tts_speaker = speaker if speaker in SPEAKERS else "serena"   # whose voice (self.speaker tells voices apart)
         self.send_lock = threading.Lock()
         self.speech_jobs = queue.Queue()
         self.tts = None
@@ -572,9 +574,8 @@ class Worker:
         key = hashlib.sha1(f"{self.tts_model}|{self.style}|{TTS_TEMPERATURE}|{self.voice(lang)}|{lang}|{text}".encode("utf-8")).hexdigest()[:20]
         return self.cache / f"{key}.pcm"
 
-    @staticmethod
-    def voice(lang):
-        return TTS_VOICES.get(lang, "serena")
+    def voice(self, lang):
+        return TTS_VOICES.get(lang, self.tts_speaker)
 
     def load_tts(self):
         """The speech model onto the GPU, with one short sentence to capture its CUDA graphs: about 2 s from the PC's
@@ -872,9 +873,10 @@ def main():
     ap.add_argument("--mode", choices=("full", "light"), default="full")
     ap.add_argument("--tts", choices=tuple(TTS_MODELS), default="0.6B")
     ap.add_argument("--style", default="", help="how to speak, for the 1.7B voice")
+    ap.add_argument("--speaker", choices=SPEAKERS, default="serena", help="whose voice, for everything but Japanese and Korean")
     args = ap.parse_args()
     conn = Client(("127.0.0.1", args.port), authkey=bytes.fromhex(os.environ["S2I_VOICE_KEY"]))
-    worker = Worker(conn, args.models, args.mode, args.tts, args.style)
+    worker = Worker(conn, args.models, args.mode, args.tts, args.style, args.speaker)
     try:
         worker.load()
         threading.Thread(target=worker.speaking, name="speaking", daemon=True).start()

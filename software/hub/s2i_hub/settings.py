@@ -46,7 +46,7 @@ DEFAULTS = {
     # not only what it meant. language "auto" answers in the language heard. gpu off is Save graphics memory: recognition
     # on the CPU, no language model, only speech already made. tts: the voice, "0.6B" (2.4 GB while speaking) or "1.7B"
     # (4.4 GB, more natural, and follows style, a way of speaking in words)
-    "voice": {"enabled": True, "gpu": True, "tts": "0.6B", "style": "", "port": "auto", "gateway": "auto", "wake_words": ["hi S2I", "hi S square I", "你好小i"],
+    "voice": {"enabled": True, "gpu": True, "tts": "0.6B", "style": "", "speaker": "serena", "port": "auto", "gateway": "auto", "wake_words": ["hi S2I", "hi S square I", "你好小i"],
               "awake_s": 12, "language": "auto", "volume": 70, "speed": 1.0, "ask_on_check": True, "max_asks": 2,
               "alarm_sound": True, "help_anytime": True, "light_control": True, "understand_with_llm": True,
               "only_waker": True, "same_voice_min": .12,

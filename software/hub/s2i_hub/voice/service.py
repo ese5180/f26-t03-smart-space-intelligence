@@ -116,7 +116,8 @@ class VoiceService:
                 self.problem = "Missing " + "; ".join(gaps)
                 return
             self.worker = WorkerClient(self.python, self.models, self.mode, self._from_worker,
-                                       tts=self.settings["tts"], style=self.settings["style"])
+                                       tts=self.settings["tts"], style=self.settings["style"],
+                                       speaker=self.settings.get("speaker", "serena"))
         self.worker.start()
         self.loop.create_task(self._language_model())
 

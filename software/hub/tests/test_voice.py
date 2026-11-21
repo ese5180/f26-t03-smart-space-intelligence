@@ -1815,6 +1815,26 @@ class ApiTests(unittest.TestCase):
             self.assertIn("without", state["problem"])
             self.assertEqual(client.post("/api/voice/wake").status_code, 409)
 
+    def test_whose_voice_can_be_chosen(self):
+        """11/20: Serena with the warm way of speaking was "太温柔，太夹了"."""
+        with TestClient(create_app(self.hub)) as client:
+            self.assertEqual(client.put("/api/settings", json={"voice": {"speaker": "vivian"}}).status_code, 200)
+            self.assertEqual(self.hub.settings["voice"]["speaker"], "vivian")
+            self.assertEqual(client.put("/api/settings", json={"voice": {"speaker": "nobody"}}).status_code, 422)
+
+    def test_the_worker_speaks_in_the_voice_chosen_but_japanese_and_korean_keep_theirs(self):
+        from s2i_hub.voice import worker as W
+        for speaker, zh in (("uncle_fu", "uncle_fu"), ("nobody", "serena")):
+            w = W.Worker(None, self.dir.name, "full", "1.7B", "", speaker)
+            self.assertEqual((w.voice("zh"), w.voice("en"), w.voice("ja"), w.voice("ko")), (zh, zh, "ono_anna", "sohee"))
+
+    def test_the_worker_is_started_with_the_voice_chosen(self):
+        from s2i_hub.voice.worker_client import WorkerClient
+        client = WorkerClient("python", self.dir.name, "full", lambda m: None, tts="1.7B", speaker="dylan")
+        self.assertEqual(client.speaker, "dylan")
+        source = Path(__file__).resolve().parents[1] / "s2i_hub" / "voice" / "worker_client.py"
+        self.assertIn('"--speaker", self.speaker', source.read_text(encoding="utf-8"))
+
     def test_voice_settings_are_checked(self):
         with TestClient(create_app(self.hub)) as client:
             self.assertEqual(client.put("/api/settings", json={"voice": {"volume": 40, "wake_words": ["hi S2I", "小管家"]}}).status_code, 200)

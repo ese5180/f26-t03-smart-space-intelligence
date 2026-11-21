@@ -48,9 +48,9 @@ def missing(python, models):
 class WorkerClient:
     """on_message(message) is called from the reader thread for everything the worker says."""
 
-    def __init__(self, python, models, mode, on_message, popen=subprocess.Popen, tts="0.6B", style=""):
+    def __init__(self, python, models, mode, on_message, popen=subprocess.Popen, tts="0.6B", style="", speaker="serena"):
         self.python, self.models, self.mode = str(python), str(models), mode
-        self.tts, self.style = tts, style
+        self.tts, self.style, self.speaker = tts, style, speaker
         self.on_message = on_message
         self.popen = popen
         self.conn = None
@@ -110,7 +110,7 @@ class WorkerClient:
                 with open(LOG, "ab") as log:
                     self.proc = self.popen([self.python, "-X", "utf8", str(WORKER), "--port", str(listener.address[1]),
                                             "--models", self.models, "--mode", self.mode, "--tts", self.tts,
-                                            "--style", self.style], env=env, creationflags=flags,
+                                            "--style", self.style, "--speaker", self.speaker], env=env, creationflags=flags,
                                            stdout=log, stderr=log)
                 self.starts += 1
                 listener._listener._socket.settimeout(ACCEPT_S)
