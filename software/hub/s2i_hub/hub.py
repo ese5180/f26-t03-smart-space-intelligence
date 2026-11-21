@@ -116,6 +116,11 @@ class Hub:
         self._notes(state, state.connection(connected, now, detail), now)
 
     def on_packet(self, gateway_id, packet, t_ms=None):
+        """One packet from a gateway or a replay. A fault in it is logged and the next packet still comes: raised to the
+        source, it ended the link, lost the rest of that read and the concerns being asked about (fourth review, 11/21)."""
+        self._guarded(f"{gateway_id} packet", self._packet, gateway_id, packet, t_ms)
+
+    def _packet(self, gateway_id, packet, t_ms):
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
         if state.kind == "gateway" and self._keeps(packet):
@@ -128,11 +133,11 @@ class Hub:
         # so the frame is made while the last points packet is in hand
         new_frame = state.frame is not frame and state.frame
         if new_frame and state.kind == "gateway":
-            self.insights.frame(self._countable(state), now)
+            self.insights.frame(self._countable(state), now, state.link_health.expected_fps)
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, now)
         director = self.directors.get(gateway_id)
-        if director and packet.get("kind") == protocol.LIGHT_ACK:
+        if director and packet.get("kind") == protocol.LIGHT_ACK and "invalid" not in packet:
             director.acked(packet["command_seq"], packet["result"], now)
         if director and new_frame:
             director.frame(state.frame["targets"], now)
@@ -232,8 +237,12 @@ class Hub:
         kind of concern: on the floor, a bed, sofa or chair rule, or not moving. Where, who and for how long stay here.
         Only a real room reports; replays and practice do not."""
         source = self.sources.get(state.id)
-        if state.kind != "gateway" or source is None or not state.connected or detail.get("track", 0) is None:
-            return   # a call for help with nobody on the radar has no cause the gateway knows yet
+        if state.kind != "gateway" or source is None or not state.connected:
+            return
+        if detail.get("voice") == "help" and detail.get("track") is None and not detail.get("rule"):
+            # a call for help with nobody on the radar has no cause the gateway knows yet. Only that: the night-up rule
+            # and a sleeper whose track was lost have no track either, and went unreported (fourth review, 11/21)
+            return
         cause = "floor" if detail.get("floor") else "rest" if detail.get("rule") else "still"
         sudden = bool(detail.get("abrupt")) or detail.get("rule") == "sudden"
         source.send(protocol.CARE_EVENT, protocol.encode_care_event(kind.split(".")[1], cause, sudden))

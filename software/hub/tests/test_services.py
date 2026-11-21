@@ -689,6 +689,17 @@ class WeekTests(unittest.TestCase):
 class InsightsTests(unittest.TestCase):
     NOON = 1_793_448_000_000   # some moment; the hour comes from local time
 
+    def test_an_hour_of_frames_every_80_ms_is_an_hour(self):
+        """Fourth review, 11/21: a fixed 0.1 s a frame counted 4498 s in an hour of a radar sending 12.5 a second."""
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            for i in range(45_000):   # 3600 s at 80 ms
+                insights.frame([{"x_mm": 1100, "y_mm": 2100}], self.NOON + i * 80, 12.5)
+            insights.flush()
+            report = Insights(Path(folder)).report(datetime.fromtimestamp(self.NOON / 1000).strftime("%Y-%m-%d"))
+            self.assertAlmostEqual(report["occupied_s"], 3600, delta=2)
+            self.assertEqual(report["expected_fps"], 12.5, "kept across a restart")
+
     def test_totals_add_up_and_survive_a_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             insights = Insights(Path(folder))
