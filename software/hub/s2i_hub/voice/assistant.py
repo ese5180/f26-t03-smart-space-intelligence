@@ -38,7 +38,7 @@ REPLY_HOLD_MOST_MS = 4_000   # and at most this long: with the television on, so
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
-SIREN_MS = 26_000         # how long that siren sounds
+SIREN_MS = 30_000         # how long that siren sounds: 6 rounds of 3.2 s and 5 gaps of 1.8 s (speaker.c), and a tick
 TOLD_MOST_MS = 12_000     # "staff are told" not over this long after it was begun: the siren sounds anyway
 ASK_MOST_MS = 25_000      # a question not over this long after it was begun was never heard: it is asked again
 CALLS_AFTER_FINE_MS = 20_000   # after "I'm fine", a call or "I feel unwell" needs no name this long
@@ -79,6 +79,7 @@ class Assistant:
         self._clock = 0              # the latest time given, for callbacks that come with none
         self.keyword_ms = None       # when the keyword spotter last heard a wake word that no sentence has used yet
         self.confirming_ms = None    # when it asked whether to call the staff, the model having heard a call for help
+        self.confirm_pending = None  # that question is to be said; the wait for its answer starts once it has been
         self.stretch_ms = None       # when the stretch of speech being heard (or last heard) began
         self.quiet_ms = 0            # when that speech stopped; None while someone is speaking
         self.stopped_ms = None       # when someone last stopped speaking, if anyone has
@@ -113,7 +114,7 @@ class Assistant:
     def care(self, kind, detail, now):
         if not self.voice["enabled"]:
             return
-        self._clock = max(self._clock, now)
+        now = self._clock = max(self._clock, now)   # a replay's notes carry the recorded time (eighth review)
         key = concern_key(detail)
         if kind == "care.check":
             self.concerns[key] = "check"
@@ -154,10 +155,14 @@ class Assistant:
         self.told_ms, self.siren_ms = now, None
         self.act.say("told", self._lang(), then=self._siren)
 
-    def _quieted(self):
-        """The siren stopped by "别响了": the room is quiet, though staff still come."""
+    def _quieted(self, for_good):
+        """The siren stopped: the room is quiet, though staff still come. For good when it was said and written down
+        ("别响了") or the siren already sounds; the keyword spotter's "别说了" over "staff are told" (the television can
+        sound like it) stops only what is being said, and the siren still comes (eighth review)."""
         self.act.stop()
         self.siren_ms = None
+        if for_good:
+            self.siren_on, self.told_ms = True, None
 
     def _interrupt(self):
         """Something that matters more takes the speaker: the Hub asking after someone, staff being told, or its name
@@ -179,7 +184,7 @@ class Assistant:
         """The Hub's open concerns, every second (sixth review). What is held here that the Hub has ended goes, so a key
         that drifted can never leave it in the alarm; an alert that ended with another concern still open stops the
         siren, and a question not yet asked is asked; and after a restart what is still open is taken up again."""
-        self._clock = max(self._clock, now)
+        now = self._clock = max(self._clock, now)
         if open_now == self.concerns:
             return
         self.concerns = dict(open_now)
@@ -198,9 +203,11 @@ class Assistant:
             self._calm()
             return
         if self.alarm and not alerts:
+            loud = self._loud(now)
             self.alarm = self.siren_on = False
             self.siren_ms = self.told_ms = None
-            self.act.stop()
+            if loud:   # what still sounds for it; another person's question being said is not cut off (eighth review)
+                self.act.stop()
         elif alerts - self.announced and self.voice["alarm_sound"]:
             # Every new alert is said and sounded, not only the first: with one alert still open long after its siren,
             # a second fall had neither (seventh review). One said while the siren still sounds is in it.
@@ -274,12 +281,19 @@ class Assistant:
         """A reply, not said over someone still speaking: playing mutes the microphone, and the rest of what they were
         saying ("我没事……就是起不来了") was lost (seventh review). It waits until they stop and what they said has been
         worked on; a newer reply, or anything that matters more, takes its place."""
+        since = self._clock
+        if self.held is not None and self._confirms(self.held[0], self.held[2]) and not self._confirms(key, kw):
+            key, lang, kw, since = self.held   # "shall I call the staff?" is not pushed out by a lesser reply (eighth review)
         if not self._quiet(self._clock):
-            self.held = (key, lang, kw, self._clock)
+            self.held = (key, lang, kw, since)
             self._release_later()
             return
         self.held = None
         self.act.say(key, lang, **kw)
+
+    @staticmethod
+    def _confirms(key, kw):
+        return key == "confirm_help" or any(part == "confirm_help" for part, _ in kw.get("parts") or ())
 
     def _release_later(self):
         later = getattr(self.act, "later", None)
@@ -421,11 +435,13 @@ class Assistant:
             return U.Meaning(U.HELP)
         if U.filler(said):
             return U.Meaning(U.NONE)   # a cough or a hesitation: no request, and no answer to anything
-        if self.concerns or (self.calls_until is not None and now < self.calls_until):
-            # Someone may still be down (they said they were fine, or staff were told with the siren off), or has just
-            # said they were fine: a call is heard as it is while the Hub asks, feeling unwell included (sixth and
-            # seventh reviews: "我没事……胸口好闷" without its name was let go)
-            call = await self._call_in(said)
+        after_fine = not self.concerns and self.calls_until is not None and now < self.calls_until
+        if self.concerns or after_fine:
+            # Someone may still be down (they said they were fine, or staff were told with the siren off): a call is
+            # heard as it is while the Hub asks, feeling unwell included (sixth review). Just after "I'm fine" with
+            # nothing open, a call or feeling unwell as ordinary talk ("我没事……胸口好闷" was let go: seventh review),
+            # not the answer-only rules, which took the television's "对" or "是的" for a call (eighth review)
+            call = await self._call_in(said) if self.concerns else self._call_after_fine(said)
             if call is not None:
                 self._note(call, text, lang, woke)
                 self._call_for_help(reply_lang)
@@ -479,7 +495,7 @@ class Assistant:
                 if self.interrupts == epoch and await self._model_hears_a_call(clause, rules):
                     # Only sent away by a later sentence: what the rules cannot place is still asked about
                     # ("讲个故事。我觉得不太对劲", then "拜拜": fifth review)
-                    self.confirming_ms = now
+                    self.confirm_pending = True
                     first = U.Meaning(U.HELP, source="brain")
                     pieces = [("confirm_help", None)]
                     break
@@ -488,14 +504,14 @@ class Assistant:
                 # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
                 answer = U.Meaning(U.HELP) if U.CONFIRM_YES.match(U.clean(clause)) else U.by_rules(clause, asking=True)
                 if answer.kind == U.HELP:
-                    self.confirming_ms = None
+                    self.confirming_ms = self.confirm_pending = None
                     self.act.spoken("help")
                     first = answer
                     if not self.alarm:   # "staff are told" and the siren speak for it (see _call_for_help)
                         pieces.append(("help", None))
                     break
                 if answer.kind == U.FINE:
-                    self.confirming_ms = None
+                    self.confirming_ms = self.confirm_pending = None
                     first = answer
                     pieces.append(("ok", None))
                     continue
@@ -505,7 +521,7 @@ class Assistant:
                 # ("拜拜。我胸口好闷": fourth review)
                 if await self._model_hears_a_call(clause, U.by_rules(clause)):
                     dismissed = False
-                    self.confirming_ms = now
+                    self.confirm_pending = True
                     first = U.Meaning(U.HELP, source="brain")
                     pieces = [p for p in pieces if p != ("bye", None)] + [("confirm_help", None)]
                     break
@@ -514,7 +530,7 @@ class Assistant:
             if last and meaning.kind == U.HELP and meaning.source in ("brain", "unwell") and any(
                     U.by_rules(later).kind == U.HELP and U.by_rules(later).source == "rules" for later in parts[n + 1:]):
                 # "我胸口好闷！救命！": the call after it is not waited on behind "shall I call the staff?" (sixth review)
-                self.confirming_ms = None
+                self.confirming_ms = self.confirm_pending = None
                 self.act.spoken("help")
                 first = U.Meaning(U.HELP)
                 pieces = [] if self.alarm else [("help", None)]
@@ -539,7 +555,7 @@ class Assistant:
                     # told rather than the call lost (fourth review)
                     self._call_for_help(reply_lang)
                 else:
-                    self.confirming_ms = None   # "shall I call the staff?" was never said
+                    self.confirming_ms = self.confirm_pending = None   # "shall I call the staff?" was never said
             return first   # the speaker was taken for something that matters more; this answer is let go
         if self.goodbyes != goodbyes and first.kind != U.HELP:
             return first   # sent away since, by a later sentence; a call for help is still answered
@@ -557,18 +573,19 @@ class Assistant:
         self._say_pieces(pieces, reply_lang, listen=not dismissed)
         return first
 
-    def _call_for_help(self, lang):
+    def _call_for_help(self, lang, again=False):
         """Staff are told, and it says so, unless the call raised the alarm or it is already sounding: "staff are told"
         and the siren then speak for it. Said over them, "help" cut "told" off and the siren never came (fifth review:
         the Hub turns a spoken call into an alert at once)."""
         self.act.spoken("help")
         self._answered()
-        self.confirming_ms = None
+        self.confirming_ms = self.confirm_pending = None
         self.held = None
         if not self.alarm:
             self.act.say("help", lang)
-        elif not self._loud(self._clock):
-            # Called again once the siren is over: "staff are told" and the siren again, not silence (seventh review)
+        elif again and self.voice["alarm_sound"] and not self._loud(self._clock):
+            # Called again once the siren is over: "staff are told" and the siren again, not silence (seventh review).
+            # Only for what is a call in itself: every "是的" from the television restarted them (eighth review)
             self._raise_alarm(self._clock)
 
     def _confirm_answer(self, said, text, lang, reply_lang, woke):
@@ -579,7 +596,7 @@ class Assistant:
         if answer.kind == U.HELP:
             self._call_for_help(reply_lang)
         elif answer.kind == U.FINE:
-            self.confirming_ms = None
+            self.confirming_ms = self.confirm_pending = None
             self._say("ok", reply_lang)
         return answer
 
@@ -592,7 +609,7 @@ class Assistant:
                 meaning = better
         self._note(meaning, text, lang, woke)
         if meaning.kind == U.HELP:
-            self._call_for_help(reply_lang)
+            self._call_for_help(reply_lang, again=U.by_rules(said).kind == U.HELP)
             return meaning
         return self._answer(meaning, reply_lang, now)
 
@@ -619,7 +636,7 @@ class Assistant:
                                     volume=thought.get("volume"))
         if meaning.kind == U.HELP and meaning.source in ("brain", "unwell"):
             # Only the model heard a call for help in it: ask before telling staff (11/19, "what can you do for me?")
-            self.confirming_ms = now
+            self.confirm_pending = True
             return meaning, ("confirm_help", None), True
         if meaning.kind == U.HELP:
             self.act.spoken("help")
@@ -677,8 +694,11 @@ class Assistant:
         def when_said():
             if listen:
                 self._listen_again()
-            if asks_to_confirm and self.confirming_ms is not None:
-                self.confirming_ms = self._clock   # the wait for yes or no starts once it has been asked (sixth review)
+            if asks_to_confirm and self.confirm_pending:
+                # the wait for yes or no starts once it has been asked (sixth review), and only then: one never said
+                # left a later "嗯" calling staff (eighth review)
+                self.confirm_pending = None
+                self.confirming_ms = self._clock
         if len(pieces) == 1:
             key, own = pieces[0]
             self._say(key, lang, text=own, then=when_said)
@@ -700,7 +720,7 @@ class Assistant:
         if self.asking or self.alarm:
             self.keyword_ms = None
             if self.alarm and stop:
-                self._quieted()
+                self._quieted(for_good=self.siren_on)
             return
         self._interrupt()
         self.act.stop()
@@ -723,7 +743,7 @@ class Assistant:
             # Said over "staff are told" before the siren began, it starts the siren when done (sixth review)
             self._say(key, lang, then=self._siren if self.alarm and not self.siren_on else None)
         elif meaning.kind == U.STOP and self.alarm:
-            self._quieted()   # quiet, but staff are still on their way
+            self._quieted(for_good=True)   # quiet, but staff are still on their way
         elif meaning.kind == U.LIGHT and self.voice["light_control"]:
             self.act.lights(meaning.light)
         elif not self._loud(now) and self.asking and self.asks < self.voice["max_asks"]:
@@ -746,6 +766,11 @@ class Assistant:
             if better is not None and better.kind == U.HELP:
                 return better
         return None
+
+    @staticmethod
+    def _call_after_fine(said):
+        meaning = U.by_rules(said)
+        return meaning if meaning.kind == U.HELP else None
 
     async def _model_hears_a_call(self, clause, rules):
         """Whether the model takes what the rules could not place for a call. Asked as ordinary talk, not as an answer to

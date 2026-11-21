@@ -298,6 +298,29 @@ class UpAtNight(unittest.TestCase):
         self.assertEqual([detail["reason"] for _, detail in watch.waved(3, at(2, 35))], ["waved"])
         self.assertEqual(self.tick(watch, at(2, 35), at(3, 30), at(2)), [])
 
+    def test_an_alert_outlasts_a_gap_in_frames(self):
+        """Eighth review: 2 s of Wi-Fi trouble told staff it had ended ("back_in_bed") with them still up."""
+        watch = RestWatch(settings())
+        self.assertIn(("care.alert", "night"), rules(self.tick(watch, at(2), at(2, 41), at(2))))
+        self.assertEqual(watch.tick(at(2, 41), minute_of(at(2, 41)), None, reporting=False), [])
+        self.assertEqual(watch.no_data(), [])
+        self.assertEqual(watch.tick(at(2, 42), minute_of(at(2, 42)), None), [], "frames back, Routines has forgotten")
+        self.assertEqual(watch.snapshot(at(2, 42))["stage"], "alert")
+        notes = watch.frame([person()], {}, [entered(BED)], at(2, 50), minute_of(at(2, 50)))
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes if kind == "care.cleared"],
+                         [("care.cleared", "back_in_bed")])
+
+    def test_an_alert_kept_through_a_gap_ends_in_the_morning_or_when_someone_says_ok(self):
+        watch = RestWatch(settings())
+        self.tick(watch, at(2), at(2, 41), at(2))
+        watch.tick(at(2, 41), minute_of(at(2, 41)), None, reporting=False)
+        self.assertEqual(kinds(watch.acknowledge(at(2, 45))), ["care.cleared"])
+        watch = RestWatch(settings())
+        self.tick(watch, at(2), at(2, 41), at(2))
+        watch.tick(at(2, 41), minute_of(at(2, 41)), None, reporting=False)
+        notes = watch.tick(at(9), minute_of(at(9)), None)
+        self.assertEqual([detail["reason"] for _, detail in notes], ["morning"])
+
     def test_without_their_agreement_nothing(self):
         self.assertEqual(self.tick(RestWatch(settings(night_on=False)), at(2), at(3), at(2)), [])
 

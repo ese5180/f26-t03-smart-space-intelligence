@@ -52,7 +52,7 @@ CALLS = re.compile(r"救命|救救我|救我|快来人|来人(啊|呀|哪)|有�
 CALL_ALONE = re.compile(r"((救命|救救我|救我|快来人|来人|快来|有人吗|有没有人|帮帮忙|help|help me|somebody help( me)?|someone help( me)?|please|"
                         r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
 # Help words that are negated mean the opposite, and are taken out first.
-NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|叫)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事|晕倒|昏倒|跌倒|滑倒)|"
+NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|叫)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事)|"
                      r"(别|不要|小心|差点|差一点|险些)(别)?(滑倒|晕倒|摔倒|摔|跌倒)|"
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help (needed|thanks|required|necessary)|need no help|not hurt|"
                      r"no pain|(doesn'?t|does not) hurt|"
@@ -100,15 +100,18 @@ ASKING_HELP = re.compile(r"^(我)?(很|好|特别)?不(太)?好(啊|呀)?$|^not 
                          r"come here,? please|please come|^哎哟|ouch|^ow$", re.I)
 # As an answer, not being fine said in words that also say fine: FINE_WORDS anywhere took "我不好，不是没事", "没事才怪",
 # "我说没事是骗你的" and "不用叫人……其实还是叫一下吧" for fine, and the question ended (seventh review)
-NOT_FINE = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还好|挺好|很好)(是|都是)?(骗|假)|骗你(的)?|(其实|还是)我?(不太?好|有事)|并不好|"
-                      r"一点(都|也)不好|(其实|还是)(得|要)?(叫|喊|找)(一下|人|个人|他们|工作人员|护士|吧)|还是要(吧|的|叫)|"
-                      r"i don'?t think i'?m (fine|ok|okay|alright|all right|good)|i lied|(actually|on second thought),? "
-                      r"(call|get|i need) (them|someone|somebody|the staff|help)|not (really )?(fine|okay|ok|alright|all right)$", re.I)
+NOT_FINE = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还好|挺好|很好)(是|都是)?(骗|假)|"
+                      r"((其实|还是)我?|^我?(并|一点(都|也))|我(并|一点(都|也)))(不太?好|有事)(?!看|吃|玩|听|用|说|意思|受|办|弄|找|过)|"
+                      r"(其实|还是)(得|要)?(叫|喊)(一下|人|个人|他们|工作人员|护士|吧)|(其实|还是)(得|要)?找(人|个人|他们|工作人员|护士)|"
+                      r"还是要(叫|人)|i don'?t think i'?m (fine|ok|okay|alright|all right|good)|(actually|on second thought),? "
+                      r"(call|get|i need) (them|someone|somebody|the staff|help)|^not (really )?(fine|okay|ok|alright|all right)$", re.I)
 # Not knowing whether they are all right is no answer: asked again, the model first (seventh review)
 UNSURE = re.compile(r"是不是没事|不知道|不清楚|说不好|说不准|不确定|没事(吗|么)|(not|i'?m not) sure|i don'?t know|no idea", re.I)
-# Fainting is a call even beside "fine": "我没事，我刚才晕倒了", "I'm fine, I just fainted" (seventh review). Falling is
-# not, when they say they are fine ("我摔了一下，没事").
-FAINTED = re.compile(r"(?<![没不别差])(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|\bfainted|passed out|blacked out", re.I)
+# Having fainted themselves is a call even beside "fine": "我没事，我刚才晕倒了", "I'm fine, I just fainted" (seventh
+# review). Only said of themselves ("我奶奶上次晕过去了，要不要紧" is talk: eighth review). Falling is not, when they say
+# they are fine ("我摔了一下，没事").
+FAINTED = re.compile(r"我(刚才|刚刚|刚|之前|今天|早上|昨天|昨晚|只是|就是|又)?(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
+                     r"\bi (just |had |have |kind of |sort of )?(fainted|passed out|blacked out)", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
 POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮帮我" is a call, not politeness
 HELP_ME_DO = re.compile(r"\bhelp me\b(?= (to )?(turn|switch|make|change|dim|brighten|put|set)\b)", re.I)
@@ -278,11 +281,11 @@ def by_rules(text, asking=False):
         return Meaning(HELP)
     if UNWELL.search(rest):   # even beside "我没事": "我没事，就是胸口有点闷" is not fine (fifth review)
         return Meaning(HELP, source="rules" if asking else "unwell")   # asked about first, unless it answers the question
-    if FAINTED.search(rest) and not re.search(r"(didn'?t|did not|never|haven'?t) (faint|pass out|black out)", said, re.I):
-        return Meaning(HELP)
     if asking and UNSURE.search(said) and not FALLEN.search(rest):
         return Meaning(UNCLEAR)
     fine = FINE_WORDS.search(said) or (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
+    if fine and FAINTED.search(rest):
+        return Meaning(HELP)
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)
     if not asking and DISMISS_WORDS.fullmatch(said):

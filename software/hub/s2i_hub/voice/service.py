@@ -295,7 +295,10 @@ class VoiceService:
         self.saying = {"text": words, "lang": spoken[0][1]}
         if self.recent and self.recent[-1].get("reply") is None and time.time() - self.recent[-1]["t"] < 15:
             self.recent[-1]["reply"] = words
-        done = (lambda: self.loop.call_soon_threadsafe(then)) if then else None
+        # then only once words were heard: after a restart the question and "told" came out as the chime alone (the
+        # worker still loading) and counted as said, and nothing asked again (eighth review)
+        worded = [False]
+        done = (lambda: worded[0] and self.loop.call_soon_threadsafe(then)) if then else None
         stream = queue.Queue()
         self.link.speak_parts(stream, done=done)
 
@@ -309,12 +312,12 @@ class VoiceService:
                     speech = await job
                     if speech:
                         stream.put((CHIME if chime and not heard else b"") + speech)
-                        heard = True
+                        heard = worded[0] = True
                     continue
                 started = False
                 async for piece in self._speech_stream(w, v):
                     stream.put(((CHIME if chime and not heard else b"") + piece, False))
-                    started = heard = True
+                    started = heard = worded[0] = True
                 if started:
                     stream.put((b"", True))
             if not heard:
