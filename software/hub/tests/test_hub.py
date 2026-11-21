@@ -268,6 +268,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(stopped, [True])
         self.assertEqual(set(done.json()), {"lights_off", "lights_not_answering", "model_released"})
 
+    def test_turning_a_protection_off_shows_on_every_page_and_goes_in_history(self):
+        """UI review, 11/21: one click turned fall alerts off, nothing on Home showed it, and nothing recorded it."""
+        self.assertEqual(self.client.get("/api/state").json()["safety"],
+                         {"care": True, "rest": True, "sensing": True, "alarm_light": True, "siren": True})
+        self.client.put("/api/settings", json={"care": {"enabled": False}, "privacy": {"paused": True}, "room_name": "Room 9"})
+        safety = self.client.get("/api/state").json()["safety"]
+        self.assertEqual((safety["care"], safety["sensing"], safety["rest"]), (False, False, True))
+        self.client.put("/api/settings", json={"care": {"enabled": True}})
+        changes = [e["detail"] for e in self.hub.timeline.list("sim") if e["kind"] == "settings.safety"]
+        self.assertEqual(changes, [{"what": "care", "on": False}, {"what": "sensing", "on": False}, {"what": "care", "on": True}])
+
     def test_the_page_knows_who_hears_when_staff_are_told(self):
         """UI review, 11/21: the card said "Staff have been told" with no way of telling anyone set up."""
         self.assertEqual(self.client.get("/api/state").json()["staff"], {"ways": [], "practice": True, "last": None})

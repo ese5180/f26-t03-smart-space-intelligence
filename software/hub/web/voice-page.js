@@ -1,5 +1,6 @@
 // The Voice page: what the assistant on the speaker node is doing, what it last heard, and every setting it has.
 // Settings save as they change, as on the Settings page.
+import {confirmSafety} from './guard.js';
 const $ = (id) => document.getElementById(id);
 const API = '/api/voice';
 const POLL_MS = 1000;
@@ -41,7 +42,11 @@ export class VoicePage {
     const check = (id, key) => $(id).addEventListener('change', () => this.change({[key]: $(id).checked}));
     check('voice-on', 'enabled');
     check('voice-ask', 'ask_on_check');
-    check('voice-alarm-on', 'alarm_sound');
+    $('voice-alarm-on').addEventListener('change', async () => {
+      const on = $('voice-alarm-on').checked;
+      if (await confirmSafety('voice.alarm_sound', on)) this.change({alarm_sound: on});
+      else $('voice-alarm-on').checked = true;
+    });
     check('voice-help', 'help_anytime');
     check('voice-lights', 'light_control');
     check('voice-llm', 'understand_with_llm');

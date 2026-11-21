@@ -75,6 +75,10 @@
     <p class="source-plate" id="source-label" data-source="none">Not connected</p>
   </header>
   <p class="banner" id="hub-lost" role="alert" hidden>Reconnecting to S²I Hub.</p>
+  <p class="banner safety-off" id="safety-off" role="status" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span id="safety-words"></span>
+    <button type="button" class="button" id="safety-on">Turn back on</button>
+  </p>
   <aside class="care-bar" id="care-bar" role="alert" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
     <p><strong id="care-bar-title"></strong> <span id="care-bar-note"></span></p>
@@ -740,6 +744,16 @@
     <div class="confirm-actions">
       <button class="button" value="cancel" autofocus>Keep running</button>
       <button class="button primary" value="close" id="close-confirm"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close S²I</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="confirm" id="confirm-dialog" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-body"></p>
+    <div class="confirm-actions">
+      <button class="button" value="cancel" autofocus>Keep it on</button>
+      <button class="button primary" value="ok" id="confirm-ok">Turn off</button>
     </div>
   </form>
 </dialog>

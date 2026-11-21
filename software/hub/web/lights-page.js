@@ -1,5 +1,6 @@
 // The Lights page: the strip as it is now, and the scene it shows when the room needs nothing else of it. Changes are
 // sent as they are made, so dragging round the colour wheel moves the real strip along with it.
+import {confirmSafety} from './guard.js';
 import {PIXELS, SEGMENTS, StripPlayer, render} from './light-effects.js';
 
 const $ = (id) => document.getElementById(id);
@@ -205,7 +206,11 @@ export class LightsPage {
     $('light-bright').addEventListener('input', (event) => this.change({brightness: Number(event.target.value)}));
     $('light-speed').addEventListener('input', (event) => this.change({speed: Number(event.target.value)}));
     $('light-reverse').addEventListener('change', (event) => this.change({reverse: event.target.checked}));
-    $('light-alarm').addEventListener('change', (event) => this.save({alarm: event.target.checked}));
+    $('light-alarm').addEventListener('change', async (event) => {
+      const on = event.target.checked;
+      if (await confirmSafety('lights.alarm', on)) this.save({alarm: on});
+      else event.target.checked = true;
+    });
     $('light-follow').addEventListener('change', (event) => this.save({follow_path: event.target.checked}));
     $('light-flip').addEventListener('change', (event) => this.save({din_at_start: !event.target.checked}));
   }

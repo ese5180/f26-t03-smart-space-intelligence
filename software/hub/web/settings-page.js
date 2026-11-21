@@ -1,4 +1,5 @@
 // Settings save as soon as they change, so there is no Save button to forget.
+import {confirmSafety} from './guard.js';
 const API = '/api/settings';
 const $ = (id) => document.getElementById(id);
 
@@ -234,6 +235,10 @@ export class SettingsPage {
   }
 
   async change(field, path, type) {
+    if (!(await confirmSafety(path, take(field, type)))) {
+      this.fill();   // kept on: the switch goes back
+      return;
+    }
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, take(field, type)))});
       const body = await response.json().catch(() => null);

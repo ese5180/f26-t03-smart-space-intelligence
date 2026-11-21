@@ -4,6 +4,7 @@ import {LightsPage} from './lights-page.js';
 import {VoicePage, wakeButton} from './voice-page.js';
 import {Volume} from './volume.js';
 import {Closing} from './closing.js';
+import {SafetyBanner} from './guard.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
@@ -149,6 +150,7 @@ const TIMELINE_TEXT = {
   'care.waved': () => 'They may be waving for attention. The concern stays until someone has looked',
   'care.said_fine': (d) => (d.stage === 'alert' ? 'They said they are fine but are still down. Staff were told again' : 'They said they are fine but are still down. Still watching'),
   'care.called_again': () => 'Someone asked for help again',
+  'settings.safety': (d) => `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
   flag: (d) => `Marked as wrong on the body view${d.what ? `: ${d.what}` : ''}`,
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
   'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
@@ -212,6 +214,7 @@ const lightsPage = new LightsPage(() => liveSource());
 const voicePage = new VoicePage();
 const showWake = wakeButton($('wake-voice'), $('wake-voice-label'));
 const volume = new Volume();
+const safetyBanner = new SafetyBanner();
 // Closing would end a check-in or an alarm in a real room: the dialog says so first
 const closing = new Closing(() => Boolean(hub?.gateways.some((g) => g.kind === 'gateway' && g.care && g.care.stage !== 'remind'))
   || ['asking', 'alarm'].includes(hub?.voice?.state));
@@ -1290,6 +1293,7 @@ function render() {
   renderSources();
   showWake(hub?.voice);
   volume.show(hub?.voice);
+  safetyBanner.show(hub?.safety);
   renderNotices(g);
   renderZones(g);
   renderSoon(g);

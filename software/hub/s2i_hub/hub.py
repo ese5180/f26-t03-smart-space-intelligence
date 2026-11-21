@@ -313,7 +313,8 @@ class Hub:
                 "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"], "demo_timer": self.settings["demo_timer"],
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
-                "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff()}
+                "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff(),
+                "safety": self.safety()}
 
     def devices(self):
         now = wall_ms()
@@ -420,10 +421,23 @@ class Hub:
     def note_wifi(self, gateway_id, kind, ssid):
         self._notes(self.states[gateway_id], [(kind, {"ssid": ssid})], wall_ms())
 
+    def safety(self):
+        """What keeps watch, each True while it does: the page says on every page what is off (UI review, 11/21)."""
+        s = self.settings
+        return {"care": s["care"]["enabled"], "rest": s["rest"]["enabled"], "sensing": not s["privacy"]["paused"],
+                "alarm_light": s["lights"]["alarm"], "siren": s["voice"]["alarm_sound"]}
+
     def update_settings(self, change):
         was = dict(self.settings["voice"])
+        kept = self.safety()
         values = self.settings.update(change)
         self._voice_settings(was, values["voice"])
+        now_safety = self.safety()
+        changed = [(what, on) for what, on in now_safety.items() if kept[what] != on]
+        if changed:   # each switch of what keeps watch is in History, for whoever asks why nobody was told
+            real = [s for s in self.states.values() if s.kind == "gateway"] or [s for s in self.states.values() if s.kind != "replay"]
+            for state in real:
+                self._notes(state, [("settings.safety", {"what": what, "on": on}) for what, on in changed], self._clock(state, wall_ms()))
         for state in self.states.values():
             state.configure_care()
             now = self._clock(state, wall_ms())
