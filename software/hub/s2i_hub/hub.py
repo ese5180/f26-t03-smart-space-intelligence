@@ -814,6 +814,7 @@ class Hub:
               "Free up some disk space")
         check("Sensing is not paused", not self.settings["privacy"]["paused"], "Turn it back on in Settings")
         check("Keeping recordings", self.settings["privacy"]["record"], "Turn it on in Settings if you want a fallback recording")
+        check("Recordings are being written", self.recorder.problem is None, f"{self.recorder.problem}. Free up some disk space")
         return checks
 
     async def _ticker(self):

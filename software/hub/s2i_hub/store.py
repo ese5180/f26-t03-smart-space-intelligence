@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
+import shutil
 import sqlite3
+import time
 
 log = logging.getLogger(__name__)
 
@@ -116,23 +118,69 @@ class Timeline:
         self.db.close()
 
 
-class Recorder:
-    """One raw JSONL file per Hub run and gateway, in the format replay reads back."""
+FREE_FLOOR_BYTES = 1024 ** 3   # recording stops before the disk is this full
+FREE_CHECK_EVERY = 1000         # packets between looks at the free space, about 80 s of frames
+PAUSE_S = 60                    # after a write fails, recording is tried again this much later
 
-    def __init__(self, directory: Path):
+
+class Recorder:
+    """Raw JSONL files in the format replay reads back, one per gateway and day (UTC) and per Hub run. A new file each
+    day lets the privacy limit (keep_days) reach a Hub that runs for weeks: one file per run was never finished, never
+    tidied, and grew by up to 1.4 GB a day (fifth review, 11/21).
+
+    Recording never stops the room being watched. A full disk, or a file that cannot be written, pauses recording for
+    PAUSE_S and says why in problem; before, the write raised before the frame reached the care rules."""
+
+    def __init__(self, directory: Path, free_floor=FREE_FLOOR_BYTES, disk_usage=shutil.disk_usage):
         self.directory = directory
         self.files = {}
+        self.days = {}
+        self.free_floor = free_floor
+        self.disk_usage = disk_usage
+        self.problem = None
+        self.written = 0
+        self.paused_until = 0.0
 
     def write(self, gateway, packet):
-        stream = self.files.get(gateway)
-        if stream is None:
+        """Whether it was written."""
+        if time.monotonic() < self.paused_until:
+            return False
+        try:
             self.directory.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            stream = self.files[gateway] = (self.directory / f"{gateway}-{stamp}.jsonl").open("a", encoding="utf-8")
-        stream.write(json.dumps(packet, separators=(",", ":")) + "\n")
-        stream.flush()
+            if self.written % FREE_CHECK_EVERY == 0 and self.disk_usage(self.directory).free < self.free_floor:
+                raise OSError("The disk is nearly full, so recording has paused")
+            day = datetime.now(timezone.utc).strftime("%Y%m%d")
+            stream = self.files.get(gateway)
+            if stream is not None and self.days.get(gateway) != day:
+                stream.close()
+                stream = None
+            if stream is None:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                stream = self.files[gateway] = (self.directory / f"{gateway}-{stamp}.jsonl").open("a", encoding="utf-8")
+                self.days[gateway] = day
+            stream.write(json.dumps(packet, separators=(",", ":")) + "\n")
+            stream.flush()
+        except OSError as exc:
+            if self.problem != str(exc):
+                log.warning("Recording paused: %s", exc)
+            self.problem = str(exc)
+            self.paused_until = time.monotonic() + PAUSE_S
+            self.written = 0
+            broken = self.files.pop(gateway, None)
+            if broken is not None:
+                try:
+                    broken.close()
+                except OSError:
+                    pass
+            return False
+        self.problem = None
+        self.written += 1
+        return True
 
     def close(self):
         for stream in self.files.values():
-            stream.close()
+            try:
+                stream.close()
+            except OSError:
+                pass
         self.files.clear()
