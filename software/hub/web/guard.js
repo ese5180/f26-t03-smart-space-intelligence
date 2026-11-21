@@ -61,5 +61,6 @@ export class SafetyBanner {
       for (const [section, values] of Object.entries(OFF_WORDS[key][1])) change[section] = {...change[section], ...values};
     }
     await fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)});
+    document.dispatchEvent(new Event('s2i-settings'));   // the pages showing these switches read them again
   }
 }

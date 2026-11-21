@@ -61,11 +61,14 @@ export class WifiPanel {
     return fetch(`/api/wifi/${encodeURIComponent(id)}${path}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   }
 
-  // Returns true when the gateway did what was asked.
+  // Returns true when the gateway did what was asked. An answer for a source no longer shown is dropped: it filled
+  // Practice's list with the real gateway's networks (sixth review, 11/21).
   async step(request) {
+    const asked = this.sourceId;
     try {
       const response = await request;
       const body = await response.json().catch(() => null);
+      if (asked !== this.sourceId) return false;
       if (!response.ok) {
         this.note(body?.detail ?? 'The gateway did not answer. Try again.');
         return false;

@@ -210,7 +210,9 @@ const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
-const softwarePage = new SoftwarePage(() => hub?.gateways.find((g) => g.kind === 'gateway') ?? current());
+// The source chosen above, when it is a gateway or practice: tied to the first real gateway, it showed Gateway 1's
+// connection with Gateway 2 chosen (sixth review, 11/21)
+const softwarePage = new SoftwarePage(() => (current()?.kind === 'replay' ? null : current()) ?? hub?.gateways.find((g) => g.kind === 'gateway'));
 const lightsPage = new LightsPage(() => liveSource());
 const voicePage = new VoicePage();
 const showWake = wakeButton($('wake-voice'), $('wake-voice-label'));
@@ -1794,6 +1796,15 @@ for (const button of $('views').children) {
 }
 
 $('back-live').addEventListener('click', backToLive);
+// Settings changed from the banner: the page showing them reads them again (sixth review, 11/21: still showed "off")
+document.addEventListener('s2i-settings', () => {
+  if (page === 'settings') settingsPage.open();
+  if (page === 'lights') lightsPage.open();
+  if (page === 'voice') {
+    voicePage.close();
+    voicePage.open();
+  }
+});
 $('replay-pause').addEventListener('click', () => fetch('/api/replay/pause', {method: 'POST', headers: {'Content-Type': 'application/json'},
   body: JSON.stringify({paused: !hub?.replay?.paused})}));
 $('replay-seek').addEventListener('input', () => {

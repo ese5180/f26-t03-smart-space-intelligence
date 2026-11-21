@@ -99,6 +99,8 @@ export class LightsPage {
     this.timer = null;
     this.sendAt = 0;
     this.frame = null;
+    this.unsent = {};              // scene fields changed here and not yet sent
+    this.opened = false;
     this.buildEffects();
     this.buildSwatches();
     this.buildSegments();
@@ -233,8 +235,10 @@ export class LightsPage {
   }
 
   async open() {
+    this.opened = true;
     const response = await fetch('/api/settings');
-    if (!response.ok) return;
+    // Left before the answer came: the drawing loop started on Home and ran until Lights was next opened (sixth review)
+    if (!response.ok || !this.opened) return;
     this.values = (await response.json()).lights;
     this.scene = {...this.values.scene};
     this.showControls();
@@ -242,23 +246,31 @@ export class LightsPage {
   }
 
   close() {
+    this.opened = false;
     cancelAnimationFrame(this.frame);
     this.frame = null;
   }
 
+  // Only what was changed here is sent: the whole scene from when the page opened undid what the voice assistant had
+  // changed since, "turn the light off" undone by the next drag (sixth review, 11/21)
   change(part) {
     if (!this.scene) return;
     Object.assign(this.scene, part);
+    this.unsent = {...this.unsent, ...part};
     this.showControls();
     clearTimeout(this.timer);
     const wait = Math.max(0, this.sendAt + SEND_EVERY_MS - performance.now());
-    this.timer = setTimeout(() => this.save({scene: {...this.scene}}), wait);
+    this.timer = setTimeout(() => {
+      const scene = this.unsent;
+      this.unsent = {};
+      this.save({scene});
+    }, wait);
   }
 
   async save(lights) {
     this.sendAt = performance.now();
     if (!this.values) return;
-    Object.assign(this.values, lights);
+    Object.assign(this.values, {...lights, ...(lights.scene ? {scene: {...this.values.scene, ...lights.scene}} : {})});
     const response = await fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({lights})});
     $('lights-said').textContent = response.ok ? '' : 'That was not saved. Try again.';
     this.showControls();
