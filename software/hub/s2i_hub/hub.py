@@ -1,6 +1,7 @@
 """The Hub: every source feeds one pipeline, and every consumer reads from it."""
 import asyncio
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import math
 from pathlib import Path
 import shutil
@@ -862,13 +863,29 @@ class Hub:
     def replay_running(self):
         return self.replay_task is not None and not self.replay_task.done()
 
-    def start_replay(self, name, speed):
+    def start_replay(self, name, speed, from_ms=None):
         path = self.recordings()[name]
         self.stop_replay()
         self.timeline.clear("replay")
         self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings, self.rooms.radar(), self.rooms.walls())
         self.replay_name = name
-        self.replay_task = asyncio.create_task(ReplaySource(path, speed, self).run())
+        self.replay_task = asyncio.create_task(ReplaySource(path, speed, self, from_ms).run())
+
+    def recording_at(self, gateway_id, t_ms):
+        """The recording of this gateway that holds the moment t_ms, or None: each is named for the gateway and the
+        moment it began, and was last written when it ended."""
+        best = None
+        for name, path in self.recordings().items():
+            stem = name.removesuffix(".jsonl")
+            if not stem.startswith(f"{gateway_id}-"):
+                continue
+            try:
+                began = datetime.strptime(stem[len(gateway_id) + 1:], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp() * 1000
+            except ValueError:
+                continue
+            if began <= t_ms <= path.stat().st_mtime * 1000 and (best is None or began > best[0]):
+                best = (began, name)
+        return best and best[1]
 
     def stop_replay(self):
         if self.replay_running():

@@ -1557,13 +1557,34 @@ async function loadAlerts() {
     : `${concerns.length} check-in${concerns.length === 1 ? '' : 's'}, ${alarms.length} of them an alarm.${answered.length ? ` Half of the alarms were answered within ${span(Math.round(answered[Math.floor((answered.length - 1) / 2)]))}, the slowest in ${span(Math.round(answered.at(-1)))}.` : ''}`;
   $('alerts-empty').hidden = concerns.length > 0;
   $('alerts-csv').disabled = !concerns.length;
-  $('alert-rows').replaceChildren(...alertRows.map((r) => {
+  $('alert-rows').replaceChildren(...alertRows.map((r, i) => {
     const row = document.createElement('tr');
     for (const [key, number] of [['began', false], ['what', false], ['asked', true], ['alarm', true], ['ended', false], ['answered', true]]) {
       row.append(Object.assign(document.createElement('td'), {textContent: r[key], className: number ? 'number' : ''}));
     }
+    const watch = Object.assign(document.createElement('button'), {type: 'button', className: 'button', textContent: 'Watch'});
+    watch.title = 'Play the recording from half a minute before';
+    watch.addEventListener('click', () => watchMoment(asked, concerns[i].since_ms));
+    const cell = document.createElement('td');
+    cell.append(watch);
+    row.append(cell);
     return row;
   }));
+}
+
+// The recording from half a minute before something happened; the ten minutes before that run through first, at once
+async function watchMoment(gateway, atMs) {
+  const response = await fetch('/api/replay', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({gateway, at_ms: atMs, speed: 1})});
+  if (!response.ok) {
+    toast((await response.json().catch(() => null))?.detail ?? 'That recording could not be played.');
+    return;
+  }
+  stage.clear();
+  timeline = [];
+  location.hash = 'home';
+  await selectSource(REPLAY_TAB);
+  toast('Playing from half a minute before. The ten minutes before that run through first.');
 }
 
 function downloadAlerts() {

@@ -50,7 +50,10 @@ class DrillRequest(BaseModel):
 
 
 class ReplayRequest(BaseModel):
-    recording: str
+    """A recording by name, or the moment of something that happened on a gateway (History, Alerts, Watch)."""
+    recording: str | None = None
+    gateway: str | None = None
+    at_ms: int | None = None
     speed: float = Field(default=1, gt=0, le=20)
 
 
@@ -826,10 +829,17 @@ def create_app(hub):
 
     @app.post("/api/replay", status_code=202)
     async def start_replay(request: ReplayRequest):
-        if request.recording not in hub.recordings():
+        name = request.recording
+        if name is None:
+            if request.gateway is None or request.at_ms is None:
+                raise HTTPException(422, "Name a recording, or a gateway and a moment")
+            name = hub.recording_at(request.gateway, request.at_ms)
+            if name is None:
+                raise HTTPException(404, "No recording holds that moment")
+        if name not in hub.recordings():
             raise HTTPException(404, "No such recording")
-        hub.start_replay(request.recording, request.speed)
-        return {"recording": request.recording}
+        hub.start_replay(name, request.speed, request.at_ms if request.recording is None else None)
+        return {"recording": name}
 
     @app.delete("/api/replay", status_code=204)
     async def stop_replay():
