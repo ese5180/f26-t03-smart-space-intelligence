@@ -306,6 +306,14 @@ class ApiTests(unittest.TestCase):
         with mock.patch.object(sim, "open_concerns", return_value={(None, 1, None): "check", (None, None, None): "alert"}):
             self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["open"], 2)
 
+    def test_rehearsed_falls_come_back_with_their_times(self):
+        sim = self.hub.states["sim"]
+        self.hub._notes(sim, [("drill.fall", {"floor_after_s": 5.4, "asked_after_s": 25.2, "alerted_after_s": 65.2, "spot": [0, 2]})], 0)
+        self.hub._notes(sim, [("drill.wave", {"seen": 3})], 1)
+        rows = self.client.get("/api/drills/falls?gateway=sim").json()
+        self.assertEqual([(r["kind"], r["floor_after_s"], r["alerted_after_s"], r["cleared_after_s"]) for r in rows], [("fall", 5.4, 65.2, None)])
+        self.assertEqual(self.client.get("/api/drills/falls?gateway=nope").status_code, 404)
+
     def test_they_are_ok_keeps_who_said_so(self):
         sim = self.hub.states["sim"]
         sim.care.called_ms = 0   # a call for help out loud, open

@@ -267,6 +267,16 @@
           <button type="button" class="button" id="drill-strip">Find the light strip</button>
         </div>
         <p class="hint warn" id="drill-problem" role="status" hidden></p>
+        <details class="fold" id="falls" hidden>
+          <summary id="falls-sum">Rehearsed falls</summary>
+          <p class="hint">Times count from the Hub saying to go down, a few seconds before the fall itself. The aim before a pilot (SRS-09) is the alarm within 60 s of a fall in at least 95% of rehearsals.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th scope="col">When</th><th scope="col">Rehearsal</th><th scope="col" class="number">On the floor</th><th scope="col" class="number">Asked</th><th scope="col" class="number">Alarm</th><th scope="col" class="number">Cleared after getting up</th></tr></thead>
+              <tbody id="fall-rows"></tbody>
+            </table>
+          </div>
+        </details>
       </section>
       <ol class="beads" id="beads"></ol>
       <ol class="beads branch" id="beads-branch" aria-label="Also connected"></ol>

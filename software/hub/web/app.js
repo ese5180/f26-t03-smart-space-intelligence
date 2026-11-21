@@ -256,6 +256,33 @@ function chooseDefault() {
 function loadDevices() {
   loadImages();
   wifiPanel.load();
+  loadFalls();
+}
+
+// Every rehearsed fall in one table, so a run of rehearsals can be read against SRS-09 (UI review, 11/21: each result
+// was one line in History)
+async function loadFalls() {
+  const asked = selected;
+  if (!asked) return;
+  const response = await fetch(`/api/drills/falls?gateway=${encodeURIComponent(asked)}`);
+  if (!response.ok || asked !== selected) return;
+  const falls = await response.json();
+  $('falls').hidden = !falls.length;
+  if (!falls.length) return;
+  const seconds = (s) => (s == null ? 'not reached' : `${Math.round(s)} s`);
+  const alarms = falls.filter((f) => f.alerted_after_s != null).map((f) => f.alerted_after_s).sort((a, b) => a - b);
+  $('falls-sum').textContent = `Rehearsed falls: ${falls.length}, the alarm raised in ${alarms.length}`
+    + (alarms.length ? `, at a middle of ${Math.round(alarms[Math.floor((alarms.length - 1) / 2)])} s after the word to go down` : '');
+  $('fall-rows').replaceChildren(...falls.map((f) => {
+    const row = document.createElement('tr');
+    const cleared = f.cleared_after_s ?? f.up_cleared_after_s;
+    const cells = [[`${today(f.t_ms) ? '' : `${day(f.t_ms)}, `}${time(f.t_ms).slice(0, 5)}`, false],
+      [f.kind === 'full' ? 'Everything in turn' : 'Go down to the floor', false],
+      [f.kind === 'full' ? '' : seconds(f.floor_after_s), true], [seconds(f.asked_after_s), true], [seconds(f.alerted_after_s), true],
+      [cleared == null ? '' : `${Math.round(cleared)} s`, true]];
+    row.append(...cells.map(([text, number]) => Object.assign(document.createElement('td'), {textContent: text, className: number ? 'number' : ''})));
+    return row;
+  }));
 }
 
 async function selectSource(id) {
@@ -1635,6 +1662,7 @@ function connect() {
         if (page === 'history') renderEvents();
       }
       if (HISTORY_EVENTS.has(message.entry.kind)) loadHistory();
+      if (page === 'devices' && ['drill.fall', 'drill.full'].includes(message.entry.kind)) loadFalls();
     }
   });
 }

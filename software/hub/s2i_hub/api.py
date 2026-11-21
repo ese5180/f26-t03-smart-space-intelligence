@@ -485,6 +485,15 @@ def create_app(hub):
         hub.quit()
         return {"by": "hub", **done}
 
+    @app.get("/api/drills/falls")
+    async def fall_rehearsals(gateway: str):
+        """Every rehearsed fall on this gateway, newest first, with its times from the word to go down (SRS-09)."""
+        if gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        keep = ("floor_after_s", "asked_after_s", "alerted_after_s", "up_after_s", "cleared_after_s", "up_cleared_after_s", "stopped")
+        return [{"t_ms": e["t_ms"], "kind": e["kind"].split(".")[1], **{key: e["detail"].get(key) for key in keep}}
+                for e in hub.timeline.history(gateway, ["drill.fall", "drill.full"], limit=500)]
+
     @app.get("/api/incidents")
     async def incident_list(gateway: str, days: int = Query(7, ge=1, le=3650)):
         """Each check-in and alarm of the last days, newest first, with how fast it was answered (History, Alerts)."""
