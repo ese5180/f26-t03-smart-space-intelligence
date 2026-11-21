@@ -538,9 +538,23 @@ class Hub:
                 # still loading: unloaded before it finished, it would stay in the graphics card with no Hub (third review)
                 await asyncio.wait({loading}, timeout=QUIT_MODEL_WAIT_S)
             released = bool(await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"]))
+        await self._tell_staff_closing()
         return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and d.closed()),
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
                 "model_released": released}
+
+    async def _tell_staff_closing(self):
+        """Staff hear that nobody is watching the room any more: closed, the Hub had stopped looking for falls without a
+        word to anyone (fifth review, 11/21). Only for a real room, and only where a way of telling them is set up."""
+        if not any(state.kind == "gateway" for state in self.states.values()) or not self.staff()["ways"]:
+            return
+        room = self.settings["room_name"]
+        try:
+            await notify.send(self.settings["notify"], f"S2I stopped watching {room}",
+                              f"S2I was closed on its computer, so it is no longer watching {room} for falls. "
+                              f"Open S2I Hub to start again.", urgent=False)
+        except Exception as exc:   # closing goes on whatever happened to the message
+            print(f"hub: telling staff S2I was closed failed: {exc!r}", file=sys.stderr, flush=True)
 
     def writing(self):
         """What would be cut off by closing now, or None: a gateway update, or a job writing to the gateway over USB.

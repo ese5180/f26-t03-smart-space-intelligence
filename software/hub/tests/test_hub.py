@@ -96,6 +96,22 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fake.lights[-1]["brightness"], 0)
         self.assertEqual(done, {"lights_off": ["gw-1"], "lights_not_answering": [], "model_released": False})
 
+    async def test_closing_down_tells_staff_nobody_is_watching_the_room(self):
+        """Fifth review, 11/21: closed, the Hub stopped looking for falls without a word to anyone."""
+        await self.start_hub()
+        told = []
+
+        async def send(notify_settings, title, message, urgent=False):
+            told.append((title, urgent))
+            return [("ntfy", None)]
+
+        with mock.patch("s2i_hub.hub.notify.send", send):
+            await self.hub.close_down()
+            self.assertEqual(told, [], "nothing set up, nobody told")
+            self.hub.settings.update({"notify": {"ntfy_url": "https://ntfy.example/room"}})
+            await self.hub.close_down()
+        self.assertEqual(told, [("S2I stopped watching Demo room", False)])
+
     async def test_checks_and_alerts_go_to_the_gateway_for_memfault(self):
         await self.start_hub()
         await wait_for(lambda: self.state.connected and self.fake.registered)
