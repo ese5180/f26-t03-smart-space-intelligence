@@ -500,6 +500,23 @@ class Installing(Bench):
         written = [Path(command[command.index("--firmware") + 1]).name for command in self.commands if "--firmware" in command]
         self.assertEqual(written, ["radio.hex", "boot.hex", "zephyr.signed.hex"])
 
+    async def test_software_with_this_computers_own_key_needs_new_board_first(self):
+        """Fifth review, 11/21: an own-key image written alone onto a board with the team's bootloader never started."""
+        own = "ab" * 32
+        (self.private / workshop.KEY_HASH_FILE).write_text(own)
+        folder = self.images / "0.2.7"
+        folder.mkdir()
+        (folder / "zephyr.signed.bin").write_bytes(signed((0, 2, 7), key=own))
+        (folder / "boot.hex").write_text("x")
+        bench = self.workshop(run=self.board(["1050764645"]))
+        refused = bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7")
+        self.assertIn("New board", refused)
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            self.assertTrue((await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True))["good"])
+            self.gateway.boot_id = 1
+            self.assertIsNone(bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7"))
+            await bench.task
+
     async def test_a_new_board_needs_software_built_here(self):
         self.image((0, 2, 7))
         result = await self.finish(self.workshop(run=self.board(["1"])), "install", image="0.2.7", whole=True)

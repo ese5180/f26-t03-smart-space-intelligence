@@ -97,7 +97,8 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
         # An encrypted image carries the hash of its plain code, which only MCUboot can read back.
         if not flags & FLAG_ENCRYPTED and hashlib.sha256(data[:end]).hexdigest() != image["hash"]:
             raise ValueError("The file is damaged")
-        if tlvs.get(TLV_KEY_HASH, b"").hex() not in keys:
+        image["key_hash"] = tlvs.get(TLV_KEY_HASH, b"").hex()
+        if image["key_hash"] not in keys:
             raise ValueError("This image was not signed with the team's key")
     except (ValueError, struct.error) as error:
         image["problem"] = str(error) if isinstance(error, ValueError) and not isinstance(error, struct.error) else "The file is damaged"

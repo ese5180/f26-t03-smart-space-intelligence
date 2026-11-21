@@ -303,6 +303,10 @@ class Workshop:
             return "The firmware sources are not here"
         if job == "faulty" and self._faulty() is None:
             return "There is no faulty test image on this computer"
+        if job == "install" and not whole:
+            refused = self._wrong_key(image)
+            if refused:
+                return refused
         work = {"slots": lambda: self._slots(link),
                 "report": lambda: self._report(wifi),
                 "crash": lambda: self._crash(wifi),
@@ -539,6 +543,20 @@ class Workshop:
                 return True
         return False
 
+    def _wrong_key(self, name):
+        """Why software signed with this computer's own key must not go onto this board alone, or None. A board whose
+        bootloader holds the team's key will not start it, and stays dead until a New board install (fifth review,
+        11/21). Allowed once this Hub has written its own bootloader to the board (New board)."""
+        try:
+            image = self._image(name)
+        except ValueError as error:
+            return str(error)
+        key = image.get("key_hash")
+        if key in (None, ota.TEAM_KEY_HASH) or self.results.get("board", {}).get("key_hash") == key:
+            return None
+        return ("This software is signed with this computer's own key, which a board with the team's bootloader will not "
+                "start. Tick New board to write this computer's bootloader with it")
+
     async def _install(self, gateway, name, whole):
         image = self._image(name)
         folder = Path(image["file"]).parent
@@ -547,6 +565,8 @@ class Workshop:
         boot = gateway.boot_id
         await asyncio.to_thread(self._install_blocking, folder, whole)
         if await self._came_back(gateway, boot, image["version"]):
+            if whole:
+                self.results["board"] = {"key_hash": image.get("key_hash")}   # its bootloader now holds this key
             return True, f"Installed {image['version']} over USB, and the gateway is running it"
         return False, f"Wrote {image['version']} over USB, but the gateway has not been seen running it. If it was signed with another key, tick New board"
 
