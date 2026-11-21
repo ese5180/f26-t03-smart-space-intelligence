@@ -244,10 +244,11 @@ class CareWatch:
         return []
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
-              dropped=lambda track: False, heard=lambda track: True):
+              dropped=lambda track: False, heard=lambda track: True, on_sofa=lambda track: False):
         """targets are this frame's tracks. resting(track id) says if a track is somewhere people rest,
         leaving(x, y) says if a place is next to a way out of the room, posture(track id) gives a track's posture if it
-        is known, dropped(track id) says if it was seen going down, and heard(track id) if its height can be believed."""
+        is known, dropped(track id) says if it was seen going down, heard(track id) if its height can be believed, and
+        on_sofa(track id) if it is in a drawn sofa area."""
         notes = []
         seen = {target["id"] for target in targets}
         for track in seen & self.watches.keys():
@@ -263,6 +264,15 @@ class CareWatch:
                 notes += self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
             watch.seen_ms = t_ms
+            if on_sofa(track):
+                # On a drawn sofa only the sofa rules apply (rest.py: reminders, a sudden drop by day, long stillness by
+                # day), however low the radar reads it: lying on a sofa read 0.59 m, under the floor line, and was asked
+                # about as a fall. The user's choice on 11/21, told that a fall inside the area then gets only those:
+                # "沙发区一律不按地上算".
+                if watch.stage != OK:
+                    notes.append(("care.cleared", {**self._detail(track, watch), "reason": "on_sofa"}))
+                self.watches[track] = Watch(x, y, t_ms)
+                continue
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
                 if watch.stage == OK or (posture(track) != FLOOR and not (watch.floor and watch.adopted)):
                     notes += self._moved(track, watch, x, y, t_ms)

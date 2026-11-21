@@ -620,6 +620,10 @@ class GatewayState:
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] in REST_KINDS
 
+    def _on_sofa(self, track):
+        zone = self.zones.holding(track)
+        return zone is not None and zone["kind"] == "sofa"
+
     def _parts(self, people, cloud, radar):
         """Each person's points as head, torso, arms and legs, and what the posture rules read, for the body view."""
         out = body_parts(people, cloud, radar, self.radar_pose["height"], self.postures.of, self.settings["person"]["height_m"],
@@ -715,7 +719,8 @@ class GatewayState:
         if self.settings["care"]["enabled"]:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
                 notes += self.care.waved(detail["track"]) + self.rest.waved(detail["track"], now_ms)
-            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard)
+            notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard,
+                                     self._on_sofa)
         notes += self.rest.frame(targets, {motion["track"]: motion for motion in told or []}, zone_notes, now_ms, self._minute(now_ms),
                                  self.postures.dropped_at)
         return notes

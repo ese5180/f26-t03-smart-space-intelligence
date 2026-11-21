@@ -26,6 +26,8 @@ from s2i_hub.store import Timeline
 NOON = int(datetime(2026, 11, 2, 12, 0).timestamp() * 1000)
 MINUTE = 60_000
 BATH = {"id": "bath", "name": "Bathroom", "kind": "bathroom", "x0": -1, "y0": 0, "x1": 1, "y1": 3}
+SOFA = {"id": "sofa", "name": "Sofa", "kind": "sofa", "x0": -1, "y0": 0, "x1": 1, "y1": 3}
+BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 0, "x1": 1, "y1": 3}
 
 
 def kinds(notes):
@@ -86,6 +88,15 @@ class State(unittest.TestCase):
         state.tick(NOON + 6000)
         self.assertIsNone(state.snapshot(NOON + 6000)["care"])
 
+    def test_a_drawn_sofa_tells_the_floor_rule_who_is_on_it(self):
+        """11/21: lying on a sofa read 0.59 m, under the floor line. In a sofa area only the sofa rules apply; a bed area,
+        or no area, keeps the floor rule."""
+        for zones, on_sofa in (([SOFA], True), ([BED], False), ([], False)):
+            state = self.state(zones)
+            for i in range(10):
+                state.packet(frame(i + 1, person()), NOON + i * 100)
+            self.assertIs(state._on_sofa(1), on_sofa, zones)
+
     def test_a_restart_with_no_version_heard_yet_is_not_an_update(self):
         state = self.state()
         state.packet({"kind": p.GATEWAY_INFO, "gateway_boot_id": 1, "gateway_seq": 1, "gateway_uptime_ms": 1, "version": "0.2.1", "confirmed": True, "build_id": "00"}, NOON)
@@ -106,6 +117,26 @@ class Care(unittest.TestCase):
 
     def blink(self, t_ms):
         return self.care.frame([], None, lambda track: False, t_ms)
+
+    def test_on_a_drawn_sofa_lying_is_not_asked_about_as_a_fall(self):
+        """11/21, the user's choice ("沙发区一律不按地上算"): lying on a sofa read under the floor line and was asked about
+        as a fall. In a sofa area the floor rule does not apply, however low it reads; the sofa rules (rest.py) do."""
+        notes = []
+        for i in range(400):
+            notes += self.care.frame([person()], None, lambda track: True, NOON + i * 100, posture=lambda track: "floor",
+                                     on_sofa=lambda track: True)
+        self.assertEqual(kinds(notes), [])
+
+    def test_a_concern_ends_once_they_are_on_the_sofa(self):
+        self.still(12, NOON, "floor")
+        self.assertIn(self.care.snapshot(NOON + 12_000)["stage"], ("check", "alert"))
+        notes = self.care.frame([person()], None, lambda track: True, NOON + 12_100, posture=lambda track: "floor",
+                                on_sofa=lambda track: True)
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "on_sofa")])
+        self.assertIsNone(self.care.snapshot(NOON + 12_100))
+
+    def test_off_the_sofa_the_floor_rule_still_applies(self):
+        self.assertEqual(kinds(self.still(30, NOON, "floor")), ["care.check", "care.alert"])
 
     def test_a_track_that_blinks_is_not_lost_and_still_reaches_staff(self):
         self.still(5, NOON)
