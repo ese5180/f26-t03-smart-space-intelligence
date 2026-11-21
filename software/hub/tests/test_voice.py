@@ -1695,8 +1695,10 @@ class AssistantTests(unittest.TestCase):
         a.care("care.check", FLOOR, 0)
         a.tick(12_000)
         a.care("care.check", {"track": 2, "floor": True}, 14_000)
-        a.tick(26_000)
+        # asked at once: the last wait about A asks nothing more (fourteenth review: it held B back)
         self.assertEqual(self.says(act), ["ask", "ask_again", "ask"])
+        a.tick(26_000)
+        self.assertEqual(self.says(act), ["ask", "ask_again", "ask", "ask_again"])
 
     def test_a_question_cut_off_by_staff_are_told_is_asked_again(self):
         """B's question was cut off by A's "told"; A was helped up, and B was never asked."""
@@ -1734,14 +1736,26 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(self.says(act), ["ask", "fine"])
 
     def test_a_reply_waits_at_most_a_few_seconds_whatever_the_room_does(self):
-        """With the television on someone is always speaking: the reply comes anyway."""
+        """With the television on someone is always speaking: a conversation's reply comes anyway."""
+        a, act = self.assistant()
+        hear(a, "你好小i", 0)
+        a.hearing(True, 3000)
+        hear(a, "开灯", 5000)   # the television goes on
+        a.tick(8000)
+        self.assertEqual(self.says(act), ["awake"])
+        a.tick(9000)
+        self.assertEqual(self.says(act), ["awake", "ok"])
+
+    def test_an_answers_reply_waits_for_them_however_long(self):
+        """Fourteenth review: released after 4 s, "fine" was said over "……就是我腿动不了，起不来了" and the call was lost."""
         a, act = self.assistant()
         a.care("care.check", FLOOR, 0)
         a.hearing(True, 3000)
-        hear(a, "我没事", 5000)   # the television goes on
-        a.tick(8000)
-        self.assertEqual(self.says(act), ["ask"])
+        hear(a, "我没事", 5000)   # they go on, and on
         a.tick(9000)
+        self.assertEqual(self.says(act), ["ask"])
+        a.hearing(False, 12_000)
+        a.tick(12_700)
         self.assertEqual(self.says(act), ["ask", "fine"])
 
     def test_a_held_reply_is_looked_at_again_soon_not_only_each_second(self):
@@ -1772,6 +1786,86 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(hear(a, "胸口好闷", 9000).kind, U.HELP)
         self.assertIn(("spoken", "help"), act.done)
         self.assertEqual(hear(a, "胸口好闷", 40_000).source, "unwell", "later it needs its name, as before")
+
+    # Fourteenth review (11/20): flows over time
+
+    def test_a_second_fall_during_anothers_siren_is_told_once_it_is_over(self):
+        a, act = self.assistant()
+        a.care("care.alert", FLOOR, 0)                          # A: "told", then the siren
+        a.care("care.alert", {"track": 2, "floor": True}, 20_000)   # B, under A's siren
+        self.assertEqual(self.says(act), ["told"])
+        a.tick(31_000)
+        self.assertEqual(self.says(act), ["told", "told"])
+        self.assertEqual([d for d in act.done if d[0] == "sound"], [("sound", "alarm")] * 2)
+
+    def test_a_question_is_not_asked_again_under_the_siren(self):
+        a, act = self.hub_like()
+        a.care("care.check", {"track": 2, "floor": True}, 0)    # B asked
+        act.finish()
+        a.care("care.alert", FLOOR, 1000)                       # A: "told", then the siren
+        act.finish()
+        a.tick(13_000)
+        self.assertNotIn(("say", "ask_again"), act.done)
+        a.tick(31_500)
+        self.assertEqual(act.done[-1], ("say", "ask_again"))
+
+    def test_the_last_wait_about_one_does_not_hold_anothers_question(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.tick(12_000)                                          # A asked again: the last question about A
+        a.care("care.check", {"track": 2, "floor": True}, 13_000)
+        self.assertEqual(self.says(act), ["ask", "ask_again", "ask"])
+
+    def test_the_first_question_waits_for_someone_calling(self):
+        """"有人吗？我起不来了，快来人啊" said as the check opened: the question played over it and it was lost."""
+        a, act = self.assistant()
+        a.hearing(True, 39_000)
+        a.care("care.check", FLOOR, 41_000)
+        self.assertEqual(self.says(act), [])
+        a.hearing(False, 41_500)
+        self.assertEqual(hear(a, "有人吗？我起不来了，快来人啊", 41_600).kind, U.HELP)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_the_first_question_waits_a_few_seconds_at_most(self):
+        a, act = self.assistant()
+        a.hearing(True, 0)                                      # the television, on and on
+        a.care("care.check", FLOOR, 1000)
+        a.tick(6000)
+        self.assertEqual(self.says(act), [])
+        a.tick(7000)
+        self.assertEqual(self.says(act), ["ask"])
+
+    def test_a_sentence_from_before_the_question_answers_nothing(self):
+        """Heard while the question still played (said before it began), it cut the question off and used up the asking
+        again."""
+        act = HubLikeAct()
+        a, _ = self.assistant(act)
+        act.assistant = a
+        a.care("care.check", CHECK, 0)                          # "ask" being said
+        hear(a, "我在找眼镜", 400)
+        a.tick(1000)
+        self.assertEqual(self.says(act), ["ask"])
+        self.assertEqual(a.asks, 1)
+        hear(a, "救命", 1500)                                   # a call still counts
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_shall_i_call_the_staff_is_not_cut_off_by_the_next_reply(self):
+        a, act = self.hub_like()
+        hear(a, "你好小i，我胸口有点闷", 0)
+        self.assertEqual(act.done[-1], ("say", "confirm_help"))
+        hear(a, "现在几点了", 2000)
+        self.assertEqual(act.done[-1], ("say", "confirm_help"), "the time waits for it")
+        act.finish()
+        self.assertIsNotNone(a.confirming_ms)
+        self.assertEqual(hear(a, "要", 9000).kind, U.HELP)
+
+    def test_sentences_with_the_model_do_not_hold_the_question_asked_again(self):
+        """The television on and a slow model: a sentence was always being worked on, and nothing was asked again."""
+        a, act = self.assistant()
+        a.care("care.check", CHECK, 0)
+        a.working.append(11_000)                                # the television's line, still with the model
+        a.tick(12_000)
+        self.assertEqual(self.says(act)[-1], "ask_again")
 
     # Twelfth review (11/20)
 

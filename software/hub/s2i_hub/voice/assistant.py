@@ -35,6 +35,9 @@ HEARING_MOST_MS = 20_000  # someone "speaking" longer than this is noise: it is 
 STRETCH_GAP_MS = 1_500    # speech again this soon after speech is the same stretch (the worker cuts long speech up)
 REPLY_GRACE_MS = 600      # a reply waits this long after someone stops speaking, in case they go on
 REPLY_HOLD_MOST_MS = 4_000   # and at most this long: with the television on, someone is always "speaking"
+FIRST_ASK_WAIT_MS = 6_000    # the first question waits this long at most for someone speaking (perhaps calling) to stop
+CONFIRM_SAY_MS = 10_000      # how long "shall I call the staff?" may take to say: nothing lesser is said over it
+VOICE_CALL = concern_key({"track": None})   # the concern a call heard out loud opens (Care's called_ms)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -72,6 +75,8 @@ class Assistant:
         self.remind_pending = False  # a call came while the siren sounded: "staff are told" once it is over
         self.reminding_ms = None     # when that reminder began, until it has been said
         self.raises = 0              # how often the alarm was raised, so a call knows whether it raised it
+        self.check_seen_ms = None    # when a check no question has been said about was first seen, while it waits
+        self.confirm_saying_ms = None   # when "shall I call the staff?" began to be said, until it has been
         self.held = None             # a reply waiting for someone to stop speaking: (key, lang, keywords, since)
         self.working = []            # when each sentence still being worked on (heard) came
         self.thinking = None   # an Event set once "let me think" has been said, while it is being said
@@ -154,8 +159,10 @@ class Assistant:
     def _raise_alarm(self, now):
         """"Staff are told", then the siren."""
         self.alarm, self.siren_on = True, False
-        self.asked_ms = self.keyword_ms = None   # a name heard just before says nothing over "staff are told"
+        self.keyword_ms = None   # a name heard just before says nothing over "staff are told"
         self.question_ms = None   # a question this cuts off is asked again once the alarm is quiet (see _maybe_ask)
+        # A question said before keeps its wait: it is asked again once the siren is over, never under it (fourteenth
+        # review: the wait was dropped, and someone else asked once was never asked again)
         self._interrupt()
         self.told_ms, self.siren_ms = now, None
         self.remind_pending = False
@@ -186,6 +193,7 @@ class Assistant:
         self.siren_on = False
         self.siren_ms = self.told_ms = self.question_ms = None
         self.remind_pending = False
+        self.check_seen_ms = self.confirm_saying_ms = None
         self.asked_about, self.question_about, self.announced = set(), set(), set()
 
     def sync(self, open_now, now):
@@ -218,9 +226,10 @@ class Assistant:
                 self.act.stop()
         elif alerts - self.announced and self.voice["alarm_sound"]:
             # Every new alert is said and sounded, not only the first: with one alert still open long after its siren,
-            # a second fall had neither (seventh review). One said while the siren still sounds is in it.
-            self.announced |= alerts
+            # a second fall had neither (seventh review). One that comes while another's "told" or siren sounds is said
+            # and sounded once that is over: taken into it, the second person heard nothing (fourteenth review).
             if not self._loud(now):
+                self.announced |= alerts
                 self._raise_alarm(now)
                 return
         self._maybe_ask(now)
@@ -229,13 +238,21 @@ class Assistant:
         """A check no question has been said about is asked, once nothing louder sounds and no other question is being
         said or waits for its answer: a fall during an old alert, after the questions ran out, or whose question was cut
         off, was never asked (seventh review)."""
-        if not self.voice["ask_on_check"] or self._loud(now) or self.question_ms is not None or self.asked_ms is not None:
+        waiting = self.asked_ms is not None and self.asks < self.voice["max_asks"]   # the last wait asks nothing more
+        if not self.voice["ask_on_check"] or self._loud(now) or self.question_ms is not None or waiting:
             return
         if self._reminding(now):
             return   # "staff are told" said again is heard to its end first (tenth review)
-        if any(stage == "check" and key not in self.asked_about for key, stage in self.concerns.items()):
-            self.answered, self.asks = False, 0
-            self._ask(now)
+        if not any(stage == "check" and key not in self.asked_about for key, stage in self.concerns.items()):
+            self.check_seen_ms = None
+            return
+        if self.check_seen_ms is None:
+            self.check_seen_ms = now
+        if (not self._quiet(now) or self._speaking_now(now)) and now - self.check_seen_ms < FIRST_ASK_WAIT_MS:
+            return   # someone is speaking, perhaps calling: asked once they stop, a few seconds at most (fourteenth review)
+        self.check_seen_ms = None
+        self.answered, self.asks = False, 0
+        self._ask(now)
 
     def _ask(self, now):
         self.question_about = {key for key, stage in self.concerns.items() if stage == "check"}
@@ -278,6 +295,10 @@ class Assistant:
     def _speaking_now(self, now):
         return self.quiet_ms is None and self.stretch_ms is not None and now - self.stretch_ms < HEARING_MOST_MS
 
+    def _busy_awake(self, now):
+        """A sentence still being worked on in a conversation: the conversation does not end under it."""
+        return self.awake_until is not None and any(now - at < HEARING_MOST_MS for at in self.working)
+
     def _busy(self, now):
         """Someone is speaking, or a sentence they said is still being worked on (each for at most HEARING_MOST_MS)."""
         return self._speaking_now(now) or any(now - at < HEARING_MOST_MS for at in self.working)
@@ -287,7 +308,7 @@ class Assistant:
         down the sentence before, so a reply said at once still cut off what came after a short pause."""
         return not self._speaking_now(now) and (self.stopped_ms is None or now - self.stopped_ms >= REPLY_GRACE_MS)
 
-    def _say(self, key, lang, **kw):
+    def _say(self, key, lang, patient=False, **kw):
         """A reply, not said over someone still speaking: playing mutes the microphone, and the rest of what they were
         saying ("我没事……就是起不来了") was lost (seventh review). It waits until they stop and what they said has been
         worked on; a newer reply, or anything that matters more, takes its place."""
@@ -298,14 +319,26 @@ class Assistant:
             self.act.say(key, lang, **kw)
             return
         since = self._clock
+        patient = patient or self._confirms(key, kw)
         if self.held is not None and self._confirms(self.held[0], self.held[2]) and not self._confirms(key, kw):
-            key, lang, kw, since = self.held   # "shall I call the staff?" is not pushed out by a lesser reply (eighth review)
-        if not self._quiet(self._clock):
-            self.held = (key, lang, kw, since)
+            # "shall I call the staff?" is not pushed out by a lesser reply (eighth review)
+            key, lang, kw, since, patient = self.held
+        if not self._quiet(self._clock) or self._confirm_saying(self._clock):
+            self.held = (key, lang, kw, since, patient)
             self._release_later()
             return
         self.held = None
+        self._say_now(key, lang, kw)
+
+    def _say_now(self, key, lang, kw):
+        if self._confirms(key, kw):
+            self.confirm_saying_ms = self._clock
         self.act.say(key, lang, **kw)
+
+    def _confirm_saying(self, now):
+        """"Shall I call the staff?" is being said: a lesser reply cut it off, and its yes was not heard (fourteenth
+        review)."""
+        return self.confirm_saying_ms is not None and now - self.confirm_saying_ms < CONFIRM_SAY_MS
 
     @staticmethod
     def _urgent(key, kw):
@@ -327,10 +360,17 @@ class Assistant:
         self._clock = max(self._clock, now)
         if self.held is None:
             return
-        key, lang, kw, since = self.held
-        if (self._quiet(now) and not self._busy(now)) or now - since >= REPLY_HOLD_MOST_MS:
+        key, lang, kw, since, patient = self.held
+        # An answer to the question, or "shall I call the staff?", waits for them to stop however long (fourteenth review:
+        # released after 4 s, "fine" was said over "……就是我腿动不了，起不来了" and the call was lost); other replies wait
+        # REPLY_HOLD_MOST_MS at most, as the television is always "speaking"; nothing waits past HEARING_MOST_MS.
+        if self._confirm_saying(now) and not self._confirms(key, kw):
+            self._release_later()
+            return
+        quiet = self._quiet(now) and not self._busy(now)
+        if quiet or (not patient and now - since >= REPLY_HOLD_MOST_MS) or now - since >= HEARING_MOST_MS:
             self.held = None
-            self.act.say(key, lang, **kw)
+            self._say_now(key, lang, kw)
         else:
             self._release_later()
 
@@ -341,16 +381,29 @@ class Assistant:
             # anyway, and again until the node takes it (seventh review)
             self.told_ms = now
             self._siren()
+        alerts = {key for key, stage in self.concerns.items() if stage == "alert"}
+        waited = alerts - self.announced
+        if self.alarm and self.voice["alarm_sound"] and waited and not self._loud(now):
+            # An alert that came while another's "told" or siren sounded (fourteenth review): someone else down is said
+            # and sounded; a call heard out loud, likely from the one already down, has "staff are told" said again
+            if waited <= {VOICE_CALL}:
+                self.announced |= waited
+                self.remind_pending = False
+                self._remind(now)
+            else:
+                self._settle(now)
         if self.remind_pending and not self._loud(now) and self.question_ms is None:
             self.remind_pending = False
             self._remind(now)
         self._release(now)   # a reply held back: said when they stop, or once it has waited long enough
         # Nothing is said over someone still speaking: "我在呢" 3 s after its name cut a long sentence off, and a
         # question asked again cut a slow answer off (sixth review)
-        if self._busy(now):
+        if self._speaking_now(now) or self._busy_awake(now):
             if self.awake_until is not None and now >= self.awake_until:
                 self.awake_until = now + 1000   # and the conversation does not end in the middle of their sentence
-            return
+            if self._speaking_now(now):
+                self._maybe_ask(now)   # a first question waits for them, but only FIRST_ASK_WAIT_MS
+                return
         if self._reminding(now):
             pass   # the question, asked again or not, waits for "staff are told" to be heard
         elif self.question_ms is not None and now - self.question_ms >= ASK_MOST_MS and not self._loud(now):
@@ -359,7 +412,8 @@ class Assistant:
             if self.asking:
                 self.asks -= 1
                 self._ask(now)
-        elif self.asking and self.asked_ms is not None and now - self.asked_ms >= ANSWER_WAIT_MS and self._quiet(now):
+        elif (self.asking and self.asked_ms is not None and now - self.asked_ms >= ANSWER_WAIT_MS and self._quiet(now)
+              and not self._loud(now)):   # not under another's "told" or siren, where nobody hears it (fourteenth review)
             if self.asks < self.voice["max_asks"]:
                 self._ask(now)
             else:
@@ -741,6 +795,9 @@ class Assistant:
         def when_said():
             if listen:
                 self._listen_again()
+            if asks_to_confirm:
+                self.confirm_saying_ms = None
+                self._release_later()   # a reply that waited for it
             if asks_to_confirm and self.confirm_pending:
                 # the wait for yes or no starts once it has been asked (sixth review), and only then: one never said
                 # left a later "嗯" calling staff (eighth review)
@@ -776,6 +833,10 @@ class Assistant:
         self.awake_until = now + self.voice["awake_s"] * 1000
 
     def _answer(self, meaning, lang, now):
+        if self.question_ms is not None and meaning.kind != U.HELP:
+            # The question is being said and the microphone is off while it plays: this was said before it began, and
+            # answers nothing. Taken as an answer it cut the question off, or used up its asking again (fourteenth review).
+            return meaning
         if meaning.kind == U.FINE:
             notes = self.act.spoken("fine")
             kinds = {kind: detail for kind, detail in notes}
@@ -788,7 +849,7 @@ class Assistant:
             self._answered()
             self.calls_until = now + CALLS_AFTER_FINE_MS
             # Said over "staff are told" before the siren began, it starts the siren when done (sixth review)
-            self._say(key, lang, then=self._siren if self.alarm and not self.siren_on else None)
+            self._say(key, lang, patient=True, then=self._siren if self.alarm and not self.siren_on else None)
         elif meaning.kind == U.STOP and self.alarm:
             # quiet, but staff are still on their way. Before the siren has sounded the sentence may be older than
             # "told", or the television's: it stops what is said, and the siren still comes (ninth review)
