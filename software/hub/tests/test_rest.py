@@ -69,6 +69,30 @@ class Day:
         return out
 
 
+class StaleStays(unittest.TestCase):
+    """Fourth review, 11/21: stays outlived the areas they were in, and the time the rules were off."""
+
+    def test_a_sofa_redrawn_as_a_chair_ends_the_stay_and_its_question(self):
+        watch = RestWatch(settings())
+        day = Day(watch)
+        notes = day.run(at(13), at(13, 31), notes_first=[entered(SOFA)])
+        self.assertEqual(rules(notes)[-1], ("care.check", "still"))
+        cleared = watch.layout([{"id": "sofa", "name": "Sofa", "kind": "seat"}], at(13, 31))
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in cleared], [("care.cleared", "area_gone")])
+        self.assertEqual(watch.stays, {})
+        self.assertEqual(watch.layout([{"id": "bed", "name": "Bed", "kind": "bed"}], at(13, 32)), [])
+
+    def test_a_stay_from_before_the_rules_were_turned_off_is_gone_when_they_come_back_on(self):
+        rules_on = settings()
+        watch = RestWatch(rules_on)
+        Day(watch).run(at(13), at(13, 5), notes_first=[entered(SOFA)])
+        self.assertTrue(watch.stays)
+        rules_on["rest"]["enabled"] = False
+        Day(watch).run(at(13, 5), at(13, 6), targets=())
+        rules_on["rest"]["enabled"] = True
+        self.assertEqual(rules(Day(watch).run(at(14, 5), at(14, 40), targets=())), [])
+
+
 class Sleep(unittest.TestCase):
     def test_a_night_in_bed_is_asked_about_after_eight_and_a_half_hours(self):
         day = Day(RestWatch(settings()))

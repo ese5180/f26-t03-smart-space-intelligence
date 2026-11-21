@@ -301,6 +301,7 @@ class GatewayState:
         notes = self.zones.no_data(now_ms)
         self.zones.set_zones(zones)
         self.routines.layout(zones)
+        notes += self.rest.layout(zones, now_ms)
         return self._serve(notes, now_ms)
 
     def wants_info(self):

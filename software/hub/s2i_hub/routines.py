@@ -97,7 +97,12 @@ class Routines:
     def _back_in_bed(self, t_ms):
         if self.up_ms is not None and self.up_counted:
             self.night["longest_ms"] = max(self.night["longest_ms"], t_ms - self.up_ms)
-        self.bed_ms, self.up_ms, self.up_counted = t_ms, None, False
+        if self.up_ms is not None or self.bed_ms is None:
+            # Back from being up, or newly in bed. A new track on someone already in bed (the radar lets a still sleeper
+            # go and starts a track on them as they get up) keeps when they went to bed: reset, getting up never
+            # counted as settled and the night-up rule never asked (fourth review, 11/21).
+            self.bed_ms = t_ms
+        self.up_ms, self.up_counted = None, False
         return self._clear("night")
 
     def _out_of_bed(self, t_ms, minute, lost):

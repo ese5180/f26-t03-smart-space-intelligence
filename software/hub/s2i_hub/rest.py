@@ -172,6 +172,9 @@ class RestWatch:
         """targets are this frame's people, motions the node's summaries by track id, notes this frame's zone notes, and
         dropped_at(track id) when that track's points last fell fast."""
         if not self.on:
+            # Off, nothing follows who comes and goes: a stay kept from before came back, when turned on again an hour
+            # later, as someone still there, asked about at once and staff told (fourth review, 11/21)
+            self.stays.clear()
             return []
         out = []
         for kind, detail in notes:
@@ -205,6 +208,19 @@ class RestWatch:
                 out += self._moving(stay, t_ms, minute)
             out += self._escalate(stay, t_ms, minute)
         return out
+
+    def layout(self, zones, t_ms):
+        """New areas: a stay in a bed or sofa that is no longer drawn as one ends. Kept, someone who had sat on a sofa
+        since redrawn as a chair was asked about "not moving on the sofa" 30 min after they had left (fourth review)."""
+        drawn = {zone["id"]: zone["kind"] for zone in zones}
+        notes = []
+        for zone_id, stay in list(self.stays.items()):
+            if drawn.get(zone_id) == stay.zone.get("kind"):
+                continue
+            del self.stays[zone_id]
+            if stay.stage not in (OK, REMIND):
+                notes.append(("care.cleared", {**self._detail(stay, t_ms), "reason": "area_gone"}))
+        return notes
 
     def _entered(self, detail, t_ms, minute):
         stay = self.stays.get(detail["zone"])
