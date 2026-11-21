@@ -1397,6 +1397,64 @@ class AssistantTests(unittest.TestCase):
         a.sync({(None, 1, None): "check"}, 500)
         self.assertEqual([d[1] for d in act.done if d[0] == "say"], ["ask"])
 
+    # Sixth review (11/20): nothing said over someone still speaking
+
+    def test_its_name_then_a_long_sentence_is_not_cut_off(self):
+        """"你好小i，我刚才摔倒了，现在起不来了": "我在呢" 3 s after the name cut the rest off."""
+        a, act = self.assistant()
+        a.keyword(0)
+        a.hearing(True, 0)
+        a.tick(4000)
+        self.assertEqual(act.done, [])
+        a.hearing(False, 6000)
+        a.tick(6000)
+        self.assertEqual(act.done, [("say", "awake", "zh")], "nothing written down after all: it says it is listening")
+
+    def test_a_slow_answer_is_not_cut_off_by_the_question_again(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.hearing(True, 10_000)
+        a.tick(13_000)
+        self.assertNotIn("ask_again", [d[1] for d in act.done if d[0] == "say"])
+        a.hearing(False, 14_000)
+        a.tick(14_000)
+        self.assertEqual(act.done[-1][:2], ("say", "ask_again"))
+
+    def test_noise_that_never_ends_is_not_waited_on(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.hearing(True, 1000)
+        a.tick(25_000)
+        self.assertEqual(act.done[-1][:2], ("say", "ask_again"))
+
+    def test_a_television_cut_into_pieces_still_runs_out(self):
+        """The worker cuts speech every 8 s and hears it start again at once: that is one stretch, not a fresh 20 s."""
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        for start in (1000, 9000, 17_000):   # cut at 8 s, and heard again at once
+            a.hearing(False, start - 100)
+            a.hearing(True, start)
+        a.tick(20_000)
+        self.assertNotIn("ask_again", [d[1] for d in act.done if d[0] == "say"])
+        a.tick(22_000)   # 21 s of one stretch: noise, not someone answering
+        self.assertEqual(act.done[-1][:2], ("say", "ask_again"))
+
+    def test_a_pause_starts_a_new_stretch(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.hearing(True, 1000)
+        a.hearing(False, 5000)
+        a.hearing(True, 9000)
+        a.tick(12_000)
+        self.assertNotIn("ask_again", [d[1] for d in act.done if d[0] == "say"])
+
+    def test_a_conversation_does_not_end_in_the_middle_of_a_sentence(self):
+        a, act = self.assistant()
+        a.wake(0)
+        a.hearing(True, 11_000)
+        a.tick(13_000)
+        self.assertEqual(a.state(13_000), "awake")
+
     def test_anyone_can_still_start_a_conversation_by_name(self):
         a, act = self.assistant()
         heard(a, "你好小i", 0, ME)
@@ -2034,6 +2092,31 @@ class ApiTests(unittest.TestCase):
         service.worker.stop.assert_called_once_with()
         service.link.stop.assert_called_once_with()
         self.assertIsNone(self.hub.voice)
+
+    def test_the_pages_test_buttons_wait_while_it_asks_after_someone(self):
+        """Sixth review: a test sentence cut the question off, and it was never asked again."""
+        from s2i_hub.voice.service import VoiceService
+        self.hub.voice = VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        self.hub.voice.loop = mock.Mock()
+        self.hub.voice.assistant.care("care.check", FLOOR, 0)
+        self.assertTrue(self.hub.voice.assistant.asking)
+        with TestClient(create_app(self.hub)) as client:
+            self.assertEqual(client.post("/api/voice/say", json={"key": "test", "lang": "zh"}).status_code, 409)
+            self.assertEqual(client.post("/api/voice/sound", json={"sound": "chime"}).status_code, 409)
+
+    def test_the_question_and_the_siren_are_never_too_quiet_to_hear(self):
+        from s2i_hub.voice import service as S
+        voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        voice.settings["volume"] = 10
+        voice.loop = mock.Mock()
+        voice.say("ask", "zh")
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
+        voice.say("ok", "zh")
+        self.assertEqual(voice.link.volume.call_args.args, (10,))
+        voice.sound("alarm", 5)
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
+        voice.stop()
+        self.assertEqual(voice.link.volume.call_args.args, (10,))
 
     def test_whose_voice_can_be_chosen(self):
         """11/20: Serena with the warm way of speaking was "太温柔，太夹了"."""

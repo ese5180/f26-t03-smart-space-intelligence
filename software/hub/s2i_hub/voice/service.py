@@ -27,6 +27,8 @@ from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
+ALERT_VOLUME = 60            # the question, "staff are told", "help" and the siren are never quieter than this
+ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told")
 PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clause can take this long
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
@@ -169,6 +171,7 @@ class VoiceService:
     def _handle(self, message):
         kind, now = message[0], wall_ms()
         if kind == "ready":
+            self.assistant.hearing(False, now)   # whatever the last worker was hearing when it stopped is over
             self.worker.send(("speed", self.settings["speed"]))
             self.worker.send(("prepare", self.phrases()))
         elif kind == "wake" and message[1].get("barge"):
@@ -176,6 +179,8 @@ class VoiceService:
                 self.assistant.barge(now, stop=bool(message[1].get("stop")))
         elif kind == "wake":
             self.assistant.keyword(now, alone=bool(message[1].get("alone")), voice=message[1].get("voice"))
+        elif kind == "hearing":
+            self.assistant.hearing(bool(message[1]), now)
         elif kind == "sentence":
             info = message[1]
             self.heard_count += 1
@@ -280,6 +285,7 @@ class VoiceService:
         """Says a fixed reply (key), its own words (text), or several of either one after another (parts, as (key,
         own words or None)). Fixed replies are ready-made, so a reply in parts starts with them while the new sentence
         is still being made, rather than waiting for all of it to be made as one (11/19)."""
+        self._level(key in ALERT_KEYS)
         spoken = []
         for part_key, own in parts or [(key, text)]:
             words, voice = (own, replies.HEARD.get(lang, "en")) if own else replies.reply(part_key, lang)
@@ -324,11 +330,20 @@ class VoiceService:
         self.saying_task = None
 
     def sound(self, name, repeat=0):
+        self._level(name == "alarm")
         self.link.sound(name, repeat)
 
     def stop(self):
         self.link.stop_sound()
         self._cancel_saying()
+        self._level(False)
+
+    def _level(self, alert):
+        """The volume set on the Voice page, but never under ALERT_VOLUME for what keeps someone safe: turned down to 10
+        ("小声点" three times) or 0, the question and the siren could not be heard (sixth review)."""
+        if self.link:
+            volume = self.settings["volume"]
+            self.link.volume(max(volume, ALERT_VOLUME) if alert else volume)
 
     def warm(self):
         if self.worker and self.mode == "full":

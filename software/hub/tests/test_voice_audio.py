@@ -200,5 +200,92 @@ class VoiceprintTests(unittest.TestCase):
         self.assertAlmostEqual(float(np.linalg.norm(v)), 1, delta=1e-3)
 
 
+@unittest.skipIf(np is None, "needs numpy (the voice environment)")
+class ListenTests(unittest.TestCase):
+    """What the worker tells the Hub while someone speaks, against a stand-in VAD, keyword spotter and recogniser."""
+
+    def listen(self, events, text="", keyword=None, then=()):
+        import tempfile
+        import types
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        sent = []
+        incoming = [("audio", pcm(tone(len(events) * W.WINDOW / RATE, level=.1))), *then, ("quit",)]
+
+        class Conn:
+            def send(self, message):
+                sent.append(message)
+
+            def recv(self):
+                return incoming.pop(0)
+
+        class Vad:   # one event, or None, for each window
+            at = 0
+
+            def __call__(self, chunk):
+                self.at += 1
+                return events[self.at - 1] if self.at <= len(events) else None
+
+            def reset_states(self):
+                pass
+
+        class Spotter:
+            def __init__(self, hits):
+                self.hits = list(hits)
+
+            def is_ready(self, stream):
+                return bool(self.hits)
+
+            def decode_stream(self, stream):
+                pass
+
+            def get_result(self, stream):
+                return self.hits.pop(0)
+
+            def reset_stream(self, stream):
+                pass
+
+        stream = types.SimpleNamespace(accept_waveform=lambda rate, y: None)
+        w = W.Worker(Conn(), folder.name, "full")
+        w.np, w.torch = np, types.SimpleNamespace(from_numpy=lambda a: a)
+        w.vad, w.kws, w.stop_kws = Vad(), Spotter([keyword] if keyword else []), Spotter([])
+        w.kws_stream = w.stop_stream = stream
+        w.recognise = lambda speech: (text, "zh" if text else "")
+        w.voiceprint = lambda speech: None
+        w.listen()
+        return sent
+
+    @staticmethod
+    def sentence(windows):
+        return [{"start": 0}] + [None] * (windows - 2) + [{"end": 0}]
+
+    def test_someone_speaking_is_told_at_the_start_and_at_the_end(self):
+        sent = self.listen(self.sentence(30), text="今天天气怎么样")
+        kinds = [m[0] for m in sent]
+        self.assertEqual(kinds, ["hearing", "sentence", "hearing"])
+        self.assertEqual((sent[0][1], sent[2][1]), (True, False))
+
+    def test_its_name_with_nothing_written_down_after_it_is_the_name_alone(self):
+        """Sixth review: its name, then a sentence the recogniser could make nothing of, left the Hub waiting 3 s
+        before "我在呢"."""
+        sent = self.listen(self.sentence(40), text="", keyword="小i")
+        wakes = [m[1] for m in sent if m[0] == "wake"]
+        self.assertEqual(wakes[0], {"by": "keyword", "word": "小i"})
+        self.assertTrue(wakes[-1].get("alone"))
+        self.assertEqual(sent[-1], ("hearing", False))
+
+    def test_noise_too_short_to_write_down_still_ends(self):
+        sent = self.listen(self.sentence(4))
+        self.assertEqual(sent, [("hearing", True), ("hearing", False)])
+
+    def test_speech_let_go_by_a_reset_has_ended(self):
+        """The node starting to talk resets the worker: what it was hearing is over, or the Hub waits 20 s on it."""
+        sent = self.listen([{"start": 0}] + [None] * 10, then=[("reset",)])
+        self.assertEqual(sent, [("hearing", True), ("hearing", False)])
+
+    def test_a_reset_with_nobody_speaking_says_nothing(self):
+        self.assertEqual(self.listen([None] * 5, then=[("reset",)]), [])
+
+
 if __name__ == "__main__":
     unittest.main()

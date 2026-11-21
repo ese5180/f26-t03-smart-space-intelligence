@@ -722,9 +722,15 @@ def create_app(hub):
         voice_or_409().wake()
         return {"accepted": True}
 
+    def not_while_caring(voice):
+        """A test sound or sentence would cut off the question or "staff are told" (sixth review)."""
+        if voice.assistant.asking or voice.assistant.alarm:
+            raise HTTPException(409, "It is asking after someone or calling for help. Try again once that is over")
+
     @app.post("/api/voice/say", status_code=202)
     async def voice_say(request: VoiceSay):
         voice = voice_or_409()
+        not_while_caring(voice)
         if request.text:
             voice.say("custom", request.lang, text=request.text)
         else:
@@ -733,7 +739,9 @@ def create_app(hub):
 
     @app.post("/api/voice/sound", status_code=202)
     async def voice_sound(request: VoiceSound):
-        voice_or_409().sound(request.sound)
+        voice = voice_or_409()
+        not_while_caring(voice)
+        voice.sound(request.sound)
         return {"accepted": True}
 
     @app.post("/api/voice/stop", status_code=202)

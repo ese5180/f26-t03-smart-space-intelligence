@@ -31,6 +31,8 @@ from .replies import HEARD
 
 ANSWER_WAIT_MS = 12_000   # no answer this long after the question has been said: ask again
 KEYWORD_ALONE_MS = 3_000  # the wake word was heard but no sentence followed this long: it was said on its own
+HEARING_MOST_MS = 20_000  # someone "speaking" longer than this is noise: it is not waited on any more
+STRETCH_GAP_MS = 1_500    # speech again this soon after speech is the same stretch (the worker cuts long speech up)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -63,6 +65,8 @@ class Assistant:
         self._clock = 0              # the latest time given, for callbacks that come with none
         self.keyword_ms = None       # when the keyword spotter last heard a wake word that no sentence has used yet
         self.confirming_ms = None    # when it asked whether to call the staff, the model having heard a call for help
+        self.stretch_ms = None       # when the stretch of speech being heard (or last heard) began
+        self.quiet_ms = 0            # when that speech stopped; None while someone is speaking
 
     @property
     def voice(self):
@@ -178,8 +182,28 @@ class Assistant:
         if self.asking:
             self.asked_ms = self._clock
 
+    def hearing(self, on, now):
+        """The worker heard someone start, or stop, speaking. Speech that starts again straight after speech is the
+        same stretch: the worker cuts long speech every MAX_SPEECH_S, and a television that never stops must still
+        run out of HEARING_MOST_MS rather than hold the question back for good."""
+        if on:
+            if self.quiet_ms is not None and (self.stretch_ms is None or now - self.quiet_ms > STRETCH_GAP_MS):
+                self.stretch_ms = now
+            self.quiet_ms = None
+        elif self.quiet_ms is None:
+            self.quiet_ms = now
+
+    def _speaking_now(self, now):
+        return self.quiet_ms is None and self.stretch_ms is not None and now - self.stretch_ms < HEARING_MOST_MS
+
     def tick(self, now):
         self._clock = now
+        # Nothing is said over someone still speaking: "我在呢" 3 s after its name cut a long sentence off, and a
+        # question asked again cut a slow answer off (sixth review)
+        if self._speaking_now(now):
+            if self.awake_until is not None and now >= self.awake_until:
+                self.awake_until = now + 1000   # and the conversation does not end in the middle of their sentence
+            return
         if self.asking and self.asked_ms is not None and now - self.asked_ms >= ANSWER_WAIT_MS:
             if self.asks < self.voice["max_asks"]:
                 self._ask(now)

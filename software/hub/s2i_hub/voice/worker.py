@@ -507,6 +507,8 @@ class Worker:
             if kind == "reset":
                 self.vad.reset_states()
                 pending = np.zeros(0, np.float32)
+                if speech is not None:
+                    self.send("hearing", False)   # the speech being heard is let go
                 speech, kws_hit = None, None
                 self.kws.reset_stream(self.kws_stream)
                 self.stop_kws.reset_stream(self.stop_stream)
@@ -538,6 +540,7 @@ class Worker:
                     speech = np.concatenate([speech, chunk])
                 if event and "start" in event and speech is None:
                     speech = np.concatenate([history, chunk])
+                    self.send("hearing", True)   # someone is speaking: nothing is said over them (sixth review)
                 ended = event and "end" in event and speech is not None
                 if speech is not None and (ended or len(speech) >= MAX_SPEECH_S * RATE):
                     if kws_hit and ended and len(speech) - (kws_at or 0) < WAKE_ALONE_S * RATE:
@@ -556,6 +559,11 @@ class Worker:
                             self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
                                                    "asr_ms": round(1000 * (time.perf_counter() - started)),
                                                    "keyword": kws_hit, "voice": self.voiceprint(speech)})
+                        elif kws_hit and ended:
+                            # its name, and nothing written down after it: the name alone, said at once
+                            self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True,
+                                               "voice": self.voiceprint(speech)})
+                    self.send("hearing", False)
                     speech, kws_hit, kws_at = None, None, None
                     if not ended:
                         self.vad.reset_states()
