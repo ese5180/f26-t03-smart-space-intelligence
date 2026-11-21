@@ -746,7 +746,9 @@ def create_app(hub):
 
     @app.post("/api/voice/stop", status_code=202)
     async def voice_stop():
-        voice_or_409().stop()
+        voice = voice_or_409()
+        voice.stop()
+        voice.assistant.question_cut()   # a question it stopped is asked again (fifteenth review)
         return {"accepted": True}
 
     @app.post("/api/coach", status_code=202)

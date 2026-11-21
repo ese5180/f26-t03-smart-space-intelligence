@@ -177,6 +177,20 @@ class Assistant:
             return
         self.act.stop()
         self.siren_ms = None
+        self.question_cut()
+
+    def question_cut(self):
+        """Whatever was being said was stopped ("别响了" heard by the spotter, the Voice page's Stop): a question among it
+        was never heard. Its answers are heard again, and it is asked again once the room is quiet (fifteenth review: the
+        question stayed "being said", every answer was let go and nothing asked again before the alarm)."""
+        if self.question_ms is None:
+            return
+        self.question_ms = None
+        if self.asking:
+            self.asks = max(0, self.asks - 1)
+            if self.asks:
+                self.asked_ms = self._clock - ANSWER_WAIT_MS   # asked again at the next quiet tick
+            # the first question: asked again by _maybe_ask, its checks not yet asked about
 
     def _interrupt(self):
         """Something that matters more takes the speaker: the Hub asking after someone, staff being told, or its name
@@ -213,6 +227,10 @@ class Assistant:
         review)."""
         self.asked_about &= set(self.concerns)
         self.question_about &= set(self.concerns)
+        if self.asked_ms is not None and not any(stage == "check" and key in self.asked_about for key, stage in self.concerns.items()):
+            # the wait was for checks that have since ended or become alerts: the next person's first question is "ask",
+            # not "I didn't catch that" once (fifteenth review)
+            self.asked_ms, self.asks = None, 0
         alerts = {key for key, stage in self.concerns.items() if stage == "alert"}
         self.announced &= alerts
         if not self.concerns:
@@ -848,8 +866,15 @@ class Assistant:
                 key = "fine"
             self._answered()
             self.calls_until = now + CALLS_AFTER_FINE_MS
-            # Said over "staff are told" before the siren began, it starts the siren when done (sixth review)
-            self._say(key, lang, patient=True, then=self._siren if self.alarm and not self.siren_on else None)
+            siren = self._siren if self.alarm and not self.siren_on else None
+
+            def said():
+                # The window for a call without its name runs from when the reply was said: held while the television
+                # talked, it had closed before then (fifteenth review)
+                self.calls_until = max(self.calls_until or 0, self._clock + CALLS_AFTER_FINE_MS)
+                if siren:
+                    siren()   # said over "staff are told" before the siren began, it starts the siren when done (sixth review)
+            self._say(key, lang, patient=True, then=said)
         elif meaning.kind == U.STOP and self.alarm:
             # quiet, but staff are still on their way. Before the siren has sounded the sentence may be older than
             # "told", or the television's: it stops what is said, and the siren still comes (ninth review)

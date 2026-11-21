@@ -1787,6 +1787,39 @@ class AssistantTests(unittest.TestCase):
         self.assertIn(("spoken", "help"), act.done)
         self.assertEqual(hear(a, "胸口好闷", 40_000).source, "unwell", "later it needs its name, as before")
 
+    # Fifteenth review (11/21)
+
+    def test_a_question_cut_off_by_a_stop_is_asked_again_and_answers_are_heard(self):
+        a, act = self.hub_like()
+        a.care("care.alert", FLOOR, 0)
+        act.finish()                                            # A: "told", then the siren
+        a.care("care.check", {"track": 2, "floor": True}, 40_000)   # B asked, after A's siren
+        self.assertEqual(act.done[-1], ("say", "ask"))
+        a.barge(42_000, stop=True)                              # "别响了": the question is cut
+        self.assertIsNone(a.question_ms)
+        a.tick(43_000)
+        self.assertEqual(act.done[-1], ("say", "ask"), "asked again")
+
+    def test_after_i_am_fine_the_window_runs_from_the_reply(self):
+        a, act = self.assistant()
+        a.care("care.check", CHECK, 0)
+        a.hearing(True, 3000)                                   # the television on and on
+        hear(a, "我没事", 5000)
+        a.care("care.cleared", CHECK, 5000)
+        a.hearing(False, 22_000)
+        a.tick(22_700)                                          # the reply, held 17 s, said now
+        self.assertEqual(self.says(act)[-1], "fine")
+        self.assertEqual(hear(a, "其实我胸口有点闷", 30_000).kind, U.HELP)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_a_wait_for_checks_since_ended_does_not_hold_the_next_question(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)                          # A asked
+        a.care("care.alert", FLOOR, 5000)                       # A's check is now an alert
+        a.tick(40_000)
+        a.care("care.check", {"track": 2, "floor": True}, 40_000)
+        self.assertEqual(act.done[-1][:2], ("say", "ask"), "B's first question is a first question")
+
     # Fourteenth review (11/20): flows over time
 
     def test_a_second_fall_during_anothers_siren_is_told_once_it_is_over(self):
