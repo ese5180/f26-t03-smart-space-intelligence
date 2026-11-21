@@ -95,6 +95,14 @@ export function painting(width, height, draw) {
 }
 
 // The same grain and the same planks on every run.
+// A painting of this build of the sample room alone, given back when the room is taken down: kept, each rebuild
+// (Undo my changes, leaving a draft, back to the sample room) left about 25 MB of textures on the GPU (sixth review)
+function fresh(width, height, draw) {
+  const texture = painting(width, height, draw);
+  texture.userData.built = true;
+  return texture;
+}
+
 function seeded(seed) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -449,7 +457,7 @@ function bed(room) {
   for (const x of [c - .95, c + .95]) for (const y of [3.84, 5.76]) cylinder(room, M.walnut, .05, .05, .08, x, y);
   soft(room, M.milk, 2.0, .28, 2.05, c, 4.8, .26, .08);
   soft(room, M.mustard, 2.08, .11, 1.5, c, 4.42, .49, .05);
-  flat(room, painting(600, 440, patchwork), 2.0, 1.44, c, 4.42, .606);
+  flat(room, fresh(600, 440, patchwork), 2.0, 1.44, c, 4.42, .606);
   for (const [dx, y, w] of [[-.5, 5.45, .82], [.5, 5.45, .82]]) soft(room, M.milk, w, .2, .4, c + dx, y, .52, .09);
   soft(room, M.clay, .62, .17, .3, c, 5.12, .53, .08);
   for (const x of [c - 1.46, c + 1.46]) {
@@ -477,7 +485,7 @@ function desk(room) {
 
 function furnishings(room) {
   soft(room, M.cream, 3.5, .02, 3.1, -1.6, 4.2, .002, .01);
-  flat(room, painting(512, 256, stripedRug), 3.46, 3.06, -1.6, 4.2, .024);
+  flat(room, fresh(512, 256, stripedRug), 3.46, 3.06, -1.6, 4.2, .024);
   contact(room, 2.3, .42, 1.95, .24);
   soft(room, M.oak, 2.3, .5, .42, 1.95, .24, .06, .04);
   for (const x of [.95, 2.95]) cylinder(room, M.walnut, .04, .04, .06, x, .24);
@@ -556,8 +564,8 @@ export function buildRoom(scene) {
   soft(room, M.birch, 8.76, .09, 6.76, 0, 3, -.09, .02);
   soft(room, M.ply, 8.78, .05, 6.78, 0, 3, -.14, .01);
   soft(room, M.birch, 8.76, .1, 6.76, 0, 3, -.24, .03);
-  flat(room, painting(8 * FLOOR_PX_PER_M, 6 * FLOOR_PX_PER_M, oakPlanks), 8, 6, 0, 3, .002);
-  const tiles = painting(512, 512, checkTiles);
+  flat(room, fresh(8 * FLOOR_PX_PER_M, 6 * FLOOR_PX_PER_M, oakPlanks), 8, 6, 0, 3, .002);
+  const tiles = fresh(512, 512, checkTiles);
   flat(room, tiles, 2.6, 2.6, 2.7, 4.7, .004);
 
   shade(room, edgeTexture, .34, 8, .6, 0, 5.7);
@@ -575,10 +583,10 @@ export function buildRoom(scene) {
 
   const back = walls[1].group;
   gable(back);
-  picture(back, painting(1024, 500, wainscot), 5.26, HIGH, -1.3, 5.925, HIGH / 2);
-  picture(back, painting(512, 480, bathTiles), 2.46, HIGH, 2.7, 5.925, HIGH / 2);
+  picture(back, fresh(1024, 500, wainscot), 5.26, HIGH, -1.3, 5.925, HIGH / 2);
+  picture(back, fresh(512, 480, bathTiles), 2.46, HIGH, 2.7, 5.925, HIGH / 2);
   soft(back, M.walnut, 1.36, .96, .04, -1.6, 5.9, 1.46, .012);
-  picture(back, painting(512, 360, littleHouse), 1.22, .82, -1.6, 5.87, 1.94);
+  picture(back, fresh(512, 360, littleHouse), 1.22, .82, -1.6, 5.87, 1.94);
   const mirror = cylinder(back, M.birch, .46, .46, .03, 2.25, 5.9, 0);
   mirror.rotation.x = Math.PI / 2;
   mirror.position.y = 1.62;
@@ -587,7 +595,7 @@ export function buildRoom(scene) {
   silver.position.y = 1.62;
 
   const side = walls[2].group;
-  const view = picture(side, painting(840, 380, eveningSky), 4.2, 1.9, -4.02, 3, 1.3);
+  const view = picture(side, fresh(840, 380, eveningSky), 4.2, 1.9, -4.02, 3, 1.3);
   view.rotation.y = Math.PI / 2;
   for (const y of [.9, 2.3, 3.7, 5.1]) soft(side, M.oak, .06, 1.9, .07, -3.98, y, .35, .01);
   soft(side, M.oak, .09, .07, 4.26, -3.96, 3, .32, .01);
@@ -620,7 +628,15 @@ export function buildRoom(scene) {
     setCurtain: hangCurtain,
     remove() {
       scene.remove(room);
-      room.traverse((node) => node.geometry?.dispose());
+      room.traverse((node) => {
+        node.geometry?.dispose();
+        for (const material of [node.material].flat()) {
+          if (material?.map?.userData.built) {
+            material.map.dispose();
+            material.dispose();
+          }
+        }
+      });
     },
     update(camera, dt, now) {
       for (const wall of walls) {
