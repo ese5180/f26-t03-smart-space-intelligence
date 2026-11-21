@@ -29,6 +29,7 @@ PRACTICE_PLACES = ((3.2, 1.2), (-1.6, 4.6), (-3, 2), (2.6, 3.8))
 PRACTICE_STRIP_STAYS = (16, 7, 7)   # the first stop outlasts the ten seconds to get there
 TICK_S = 1
 FAULT_LOG_S = 60
+RESEND_S = (10, 30, 60)      # an urgent message that did not go is tried again after these
 TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has said they looked (SRS-05)
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
@@ -292,12 +293,18 @@ class Hub:
         task.add_done_callback(self.sending.discard)
 
     async def _send(self, state, title, message, urgent, care=False):
-        results = await notify.send(self.settings["notify"], title, message, urgent=urgent)
-        for channel, error in results:
-            kind = "notify.failed" if error else "notify.sent"
-            self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
-        if results and care:
-            self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error]}
+        """An urgent message that did not go is tried again after 10, 30 and 60 s, rather than at the next reminder
+        5 min later (fifth review, 11/21)."""
+        for wait_s in (*RESEND_S, None):
+            results = await notify.send(self.settings["notify"], title, message, urgent=urgent)
+            for channel, error in results:
+                kind = "notify.failed" if error else "notify.sent"
+                self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
+            if results and care:
+                self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error]}
+            if not urgent or wait_s is None or not any(error for _, error in results):
+                return
+            await asyncio.sleep(wait_s)
 
     def staff(self):
         """Who hears when staff are told, for the page: the card said "Staff have been told" with no way of telling

@@ -369,12 +369,29 @@ class ApiTests(unittest.TestCase):
         async def send(*args, **kwargs):
             return sent
 
-        with mock.patch("s2i_hub.hub.notify.send", send):
+        with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.RESEND_S", ()):
             asyncio.run(self.hub._send(state, "t", "m", True, care=True))
             self.assertEqual(self.hub.staff_last[state.id]["failed"], ["webhook"])
             sent[:] = [("ntfy", None), ("webhook", None)]
             asyncio.run(self.hub._send(state, "Worth a look", "m", False))   # not about someone needing help
         self.assertEqual(self.hub.staff_last[state.id]["failed"], ["webhook"], "a routine message says nothing of the alarm")
+
+    def test_an_urgent_message_that_did_not_go_is_tried_again_soon(self):
+        """Fifth review, 11/21: a failed alarm message waited for the next reminder, 5 min later."""
+        state = next(iter(self.hub.states.values()))
+        answers = [[("ntfy", "Could not connect")], [("ntfy", "Could not connect")], [("ntfy", None)]]
+        waits = []
+
+        async def send(*args, **kwargs):
+            return answers.pop(0)
+
+        async def sleep(seconds):
+            waits.append(seconds)
+
+        with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.asyncio.sleep", sleep):
+            asyncio.run(self.hub._send(state, "t", "m", True, care=True))
+        self.assertEqual((waits, answers), ([10, 30], []))
+        self.assertEqual(self.hub.staff_last[state.id]["failed"], [])
 
     def test_state_lists_the_simulated_gateway(self):
         body = self.client.get("/api/state").json()
