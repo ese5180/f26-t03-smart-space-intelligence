@@ -907,7 +907,9 @@ function renderCareBar() {
   bar.dataset.gateway = g.id;
   const title = `${words.title}${concerns.length > 1 ? ` (${name})` : ''}`;
   $('care-bar-title').textContent = /[?!.]$/.test(title) ? title : `${title}.`;
-  $('care-bar-note').textContent = others.length > 1 ? `${words.note} Another room needs a look too.` : words.note;
+  const more = (g.open ?? 1) > 1 ? ` ${g.open} concerns are open here.` : '';
+  $('care-bar-note').textContent = others.length > 1 ? `${words.note}${more} Another room needs a look too.` : `${words.note}${more}`;
+  $('care-bar-ok').textContent = (g.open ?? 1) > 1 ? 'They are all OK' : 'They are OK';
 }
 
 function chime() {
@@ -936,9 +938,11 @@ function renderCare(g) {
     return;
   }
   const words = careWords(care, g);
+  const more = (g.open ?? 1) > 1;   // the card shows the worst; They are OK answers every one
   card.dataset.stage = care.stage;
   $('care-title').textContent = words.title;
-  $('care-note').textContent = words.note;
+  $('care-note').textContent = more ? `${words.note} ${g.open} concerns are open here, and They are OK answers them all.` : words.note;
+  $('care-ok').textContent = more ? 'They are all OK' : 'They are OK';
   chimeFor(g.id, care.stage);
 }
 

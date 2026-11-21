@@ -299,6 +299,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual([(r["rule"], r["by"], r["end_ms"] - r["alarm_ms"]) for r in rows], [("care", "Li", 20_000)])
         self.assertEqual(self.client.get("/api/incidents?gateway=nope").status_code, 404)
 
+    def test_the_page_hears_how_many_concerns_are_open(self):
+        sim = self.hub.states["sim"]
+        self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["open"], 0)
+        sim.care.called_ms = 0
+        with mock.patch.object(sim, "open_concerns", return_value={(None, 1, None): "check", (None, None, None): "alert"}):
+            self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["open"], 2)
+
     def test_they_are_ok_keeps_who_said_so(self):
         sim = self.hub.states["sim"]
         sim.care.called_ms = 0   # a call for help out loud, open

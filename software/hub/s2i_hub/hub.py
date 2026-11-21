@@ -311,7 +311,9 @@ class Hub:
     def snapshot(self):
         now = wall_ms()
         return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
-                                           "told": self.told.get(s.id)}
+                                           "told": self.told.get(s.id),
+                                           # the card shows the worst; They are OK answers them all (UI review, 11/21)
+                                           "open": len(s.open_concerns())}
                                           for s in self.states.values()],
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
