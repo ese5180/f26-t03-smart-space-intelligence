@@ -138,7 +138,10 @@ const TIMELINE_TEXT = {
   'zone.state': (d) => `${d.name}: ${ZONE_WORDS[d.state]}`,
   'gesture.wave': (d) => `Wave seen${d.name ? ` in ${d.name}` : ''}`,
   'care.check': (d) => (REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Asking if they are OK` : 'Someone has not moved for a while. Asking if they are OK'),
-  'care.alert': (d) => (REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Staff told` : 'Someone may need help. Staff told'),
+  // The alarm, not "staff told": whether a message went to staff is its own line (Message sent by ntfy), and none goes
+  // when no way of telling them is set up (UI review, 11/21)
+  'care.alert': (d) => (d.voice === 'help' && d.track == null ? 'Someone asked for help out loud. Alarm raised'
+    : REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Alarm raised` : 'Someone may need help. Alarm raised'),
   'care.remind': (d) => `On the sofa for ${span(d.still_s)}. Reminded to move about`,
   'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over', said_fine: 'They said they are fine', on_sofa: 'They are on the sofa, which is not the floor', ok: 'Dealt with'}[d.reason] ?? 'No longer a concern'),
   'rest.learned': (d) => `Learned from ${d.samples}: ${LEARNED_WHAT[d.what]} ${span(d.value_s)} (was ${span(d.was_s)})`,
@@ -190,9 +193,10 @@ const HEARD_WORDS = {wake: 'its name', fine: '"I am fine"', help: 'a call for he
   other_voice: 'another voice, not answered', volume: 'a change of its volume', abilities: 'a question about what it can do',
   time: 'a question about the time', date: 'a question about the date', yes: '"yes"', no: '"no"'};
 const describe = (entry) => TIMELINE_TEXT[entry.kind]?.(entry.detail) ?? entry.kind;
+// As the Hub's store.GROUPS: standing, sitting and on the floor are room activity, not devices
 const eventGroup = (kind) => {
   if (kind.startsWith('alert.') || kind.startsWith('care.')) return 'alert';
-  return ['zone.', 'room.', 'gesture.', 'service.'].some((start) => kind.startsWith(start)) ? 'zone' : 'device';
+  return ['zone.', 'room.', 'gesture.', 'service.', 'posture.'].some((start) => kind.startsWith(start)) ? 'zone' : 'device';
 };
 
 const stage = new RoomStage($('stage'), $('zone-overlay'));
@@ -217,6 +221,8 @@ let page = 'home';
 let device = 'gateway';
 let pickedZone = null;
 let timeline = [];
+let events = [];        // History's list: from the Hub's store, a page at a time, as far back as it goes
+const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
 let rateBars = [];
@@ -252,6 +258,7 @@ async function selectSource(id) {
   selected = id;
   stage.clear();
   timeline = [];
+  events = [];
   rate = new Array(RATE_SECONDS).fill(null);
   render();
   renderEvents();
@@ -259,6 +266,7 @@ async function selectSource(id) {
   loadHistory();
   if (page === 'devices') loadDevices();
   await loadTimeline();
+  if (page === 'history') loadEvents();
 }
 
 async function backToLive() {
@@ -1073,9 +1081,30 @@ function renderRecent() {
   }) : [Object.assign(document.createElement('li'), {className: 'empty', textContent: 'Nothing yet.'})]));
 }
 
-function renderEvents() {
+// History reads the Hub's store, filtered there, so "Things to check" reaches past the last few hundred events, most
+// of them people walking about (UI review, 11/21: a real room's alerts were gone within hours)
+async function loadEvents(earlier = false) {
+  const asked = selected;
   const filter = $('event-filter').value;
-  const rows = timeline.filter((e) => e.kind !== 'zone.state' && (filter === 'all' || eventGroup(e.kind) === filter)).slice().reverse();
+  if (!asked) return;
+  const query = new URLSearchParams({gateway: asked, limit: EVENTS_PAGE, skip: 'zone.state'});
+  if (filter !== 'all') query.set('group', filter);
+  if (earlier && events.length) query.set('before_id', events[0].id);
+  const response = await fetch(`/api/timeline?${query}`);
+  if (!response.ok || asked !== selected || filter !== $('event-filter').value) return;
+  const rows = await response.json();
+  events = earlier ? [...rows, ...events] : rows;
+  $('events-earlier').hidden = rows.length < EVENTS_PAGE;
+  renderEvents();
+}
+
+function shownInEvents(entry) {
+  const filter = $('event-filter').value;
+  return entry.kind !== 'zone.state' && (filter === 'all' || eventGroup(entry.kind) === filter);
+}
+
+function renderEvents() {
+  const rows = events.filter(shownInEvents).slice().reverse();
   $('events-empty').hidden = rows.length > 0;
   $('event-rows').replaceChildren(...rows.map((entry) => {
     const row = document.createElement('tr');
@@ -1364,7 +1393,10 @@ function setPage(next) {
   if (page === 'room') roomPage.open();
   if (page === 'settings') settingsPage.open();
   if (page === 'devices') loadDevices();
-  if (page === 'history') loadRecordings();
+  if (page === 'history') {
+    loadRecordings();
+    loadEvents();
+  }
   if (page === 'software') softwarePage.open();
   if (page === 'lights') lightsPage.open();
   if (page === 'voice') voicePage.open();
@@ -1425,6 +1457,7 @@ function connect() {
     hubLostMs = null;
     $('hub-lost').hidden = true;
     if (selected) loadTimeline();
+    if (selected && page === 'history') loadEvents();
   });
   socket.addEventListener('close', () => {
     if (closing.closing) {
@@ -1460,7 +1493,10 @@ function connect() {
       if (timeline.length > TIMELINE_LIMIT) timeline.shift();
       renderRecent();
       announce(message.entry);
-      if (page === 'history') renderEvents();
+      if (shownInEvents(message.entry) && !events.some((e) => e.id === message.entry.id)) {
+        events.push(message.entry);
+        if (page === 'history') renderEvents();
+      }
       if (HISTORY_EVENTS.has(message.entry.kind)) loadHistory();
     }
   });
@@ -1511,7 +1547,8 @@ $('drill-places').addEventListener('click', () => startDrill('places'));
 $('drill-strip').addEventListener('click', () => startDrill('strip'));
 $('room-trace').addEventListener('click', () => startDrill('trace'));
 $('zone-places').addEventListener('click', () => startDrill('places'));
-$('event-filter').addEventListener('change', renderEvents);
+$('event-filter').addEventListener('change', () => loadEvents());
+$('events-earlier').addEventListener('click', () => loadEvents(true));
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());
 $('zone-discard').addEventListener('click', () => editor.discard());

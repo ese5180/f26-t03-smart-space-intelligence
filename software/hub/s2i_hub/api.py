@@ -484,8 +484,10 @@ def create_app(hub):
         return {"by": "hub", **done}
 
     @app.get("/api/timeline")
-    async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500)):
-        return hub.timeline.list(gateway, after_id, limit)
+    async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500),
+                       before_id: int | None = None, group: Literal["alert", "zone", "device"] | None = None,
+                       skip: str = Query("", max_length=200)):
+        return hub.timeline.list(gateway, after_id, limit, before_id, group, tuple(k for k in skip.split(",") if k))
 
     @app.get("/api/devices")
     async def devices():
