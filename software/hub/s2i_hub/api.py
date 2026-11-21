@@ -490,7 +490,9 @@ def create_app(hub):
         """The Hub's own Close S²I: what the desktop's Close S2I Hub does, this window included. stop.ps1 does it where
         it can (it asks for /api/quit itself, then closes the windows and says what it closed); elsewhere the Hub
         closes down here and the page says what it managed."""
-        if closing.run_stop_script():
+        # stop.ps1 knows only the Hub on 8785, and stops every Hub process it finds: Close on a Hub tried on another
+        # port would have closed the real one (third review, 11/21). That Hub closes itself.
+        if hub.port == closing.STOP_SCRIPT_PORT and closing.run_stop_script():
             return {"by": "stop.ps1"}
         done = await hub.close_down()
         hub.quit()

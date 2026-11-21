@@ -40,7 +40,11 @@ export class VoicePage {
 
   bind() {
     const check = (id, key) => $(id).addEventListener('change', () => this.change({[key]: $(id).checked}));
-    check('voice-on', 'enabled');
+    $('voice-on').addEventListener('change', async () => {
+      const on = $('voice-on').checked;
+      if (await confirmSafety('voice.enabled', on)) this.change({enabled: on});
+      else $('voice-on').checked = true;
+    });
     check('voice-ask', 'ask_on_check');
     $('voice-alarm-on').addEventListener('change', async () => {
       const on = $('voice-alarm-on').checked;

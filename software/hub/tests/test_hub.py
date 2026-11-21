@@ -273,7 +273,7 @@ class ApiTests(unittest.TestCase):
         from s2i_hub.hub import TELL_AGAIN_MS
         sim = self.hub.states["sim"]
         sent = []
-        self.hub._deliver = lambda state, title, message, urgent: sent.append(title)
+        self.hub._deliver = lambda state, title, message, urgent, **kwargs: sent.append(title)
         with mock.patch.object(sim, "concern", return_value={"stage": "alert"}):
             self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 60})], 0)
             self.hub._tell_again(sim, TELL_AGAIN_MS - 1)
@@ -325,7 +325,8 @@ class ApiTests(unittest.TestCase):
     def test_turning_a_protection_off_shows_on_every_page_and_goes_in_history(self):
         """UI review, 11/21: one click turned fall alerts off, nothing on Home showed it, and nothing recorded it."""
         self.assertEqual(self.client.get("/api/state").json()["safety"],
-                         {"care": True, "rest": True, "sensing": True, "alarm_light": True, "siren": True})
+                         {"care": True, "rest": True, "sensing": True, "alarm_light": True, "siren": True, "voice": None,
+                          "night_from": "21:00"})
         self.client.put("/api/settings", json={"care": {"enabled": False}, "privacy": {"paused": True}, "room_name": "Room 9"})
         safety = self.client.get("/api/state").json()["safety"]
         self.assertEqual((safety["care"], safety["sensing"], safety["rest"]), (False, False, True))
@@ -335,7 +336,7 @@ class ApiTests(unittest.TestCase):
 
     def test_the_page_knows_who_hears_when_staff_are_told(self):
         """UI review, 11/21: the card said "Staff have been told" with no way of telling anyone set up."""
-        self.assertEqual(self.client.get("/api/state").json()["staff"], {"ways": [], "practice": True, "last": None})
+        self.assertEqual(self.client.get("/api/state").json()["staff"], {"ways": [], "practice": True})
         self.client.put("/api/settings", json={"notify": {"ntfy_url": "https://ntfy.sh/s2i-test"}, "homeassistant": {"enabled": True}})
         self.assertEqual(self.client.get("/api/state").json()["staff"]["ways"], ["ntfy"], "Home Assistant needs a broker too")
 
@@ -344,13 +345,16 @@ class ApiTests(unittest.TestCase):
         ticked = []
         sim = self.hub.states["sim"]
         broken = mock.Mock(side_effect=TypeError("can't multiply sequence by non-int of type 'str'"))
-        with mock.patch.object(sim, "tick", broken), mock.patch("sys.stderr") as stderr:
-            self.hub._guarded("sim", self.hub._tick_room, sim, 0)
-            self.hub._guarded("sim", self.hub._tick_room, sim, 1000)
+        lights = mock.Mock()
+        with mock.patch.object(sim, "tick", broken), mock.patch.object(self.hub.directors["sim"], "tick", lights), \
+                mock.patch("sys.stderr") as stderr:
+            self.hub._tick_room(sim, 0)
+            self.hub._tick_room(sim, 1000)
             self.hub._guarded("other", lambda: ticked.append(True))
         self.assertEqual(ticked, [True])
         self.assertEqual(broken.call_count, 2)
-        self.assertEqual(sum("sim failed" in str(call) for call in stderr.write.call_args_list), 1, "logged once a minute")
+        self.assertEqual(lights.call_count, 2, "the light strip still follows the alarm (third review)")
+        self.assertEqual(sum("sim care failed" in str(call) for call in stderr.write.call_args_list), 1, "logged once a minute")
 
     def test_a_refused_software_job_leaves_the_running_one_its_gateway(self):
         self.hub.software_gateway = "gw-1"
@@ -366,8 +370,11 @@ class ApiTests(unittest.TestCase):
             return sent
 
         with mock.patch("s2i_hub.hub.notify.send", send):
-            asyncio.run(self.hub._send(state, "t", "m", True))
-        self.assertEqual(self.hub.staff()["last"]["failed"], ["webhook"])
+            asyncio.run(self.hub._send(state, "t", "m", True, care=True))
+            self.assertEqual(self.hub.staff_last[state.id]["failed"], ["webhook"])
+            sent[:] = [("ntfy", None), ("webhook", None)]
+            asyncio.run(self.hub._send(state, "Worth a look", "m", False))   # not about someone needing help
+        self.assertEqual(self.hub.staff_last[state.id]["failed"], ["webhook"], "a routine message says nothing of the alarm")
 
     def test_state_lists_the_simulated_gateway(self):
         body = self.client.get("/api/state").json()

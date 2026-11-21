@@ -68,6 +68,14 @@ class ClosingFromThePage(unittest.TestCase):
         self.assertEqual(set(reply.json()), {"by", "lights_off", "lights_not_answering", "model_released"})
         self.assertEqual(self.stopped, [True])
 
+    def test_a_hub_on_another_port_closes_itself_and_leaves_the_real_one_alone(self):
+        self.hub.port = 8790
+        with mock.patch.object(closing, "run_stop_script", return_value=True) as run:
+            reply = self.client.post("/api/close")
+        run.assert_not_called()
+        self.assertEqual(reply.json()["by"], "hub")
+        self.assertEqual(self.stopped, [True])
+
     def test_no_other_site_can_close_it(self):
         with mock.patch.object(closing, "run_stop_script", return_value=True) as run:
             reply = self.client.post("/api/close", headers={"Origin": "http://example.com"})

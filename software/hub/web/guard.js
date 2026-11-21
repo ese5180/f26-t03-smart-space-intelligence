@@ -14,6 +14,8 @@ export const SAFETY = {
     body: 'The light strip will not blink red when someone may need help.'},
   'voice.alarm_sound': {off: false, title: 'Turn off the alarm sound?', ok: 'Turn off',
     body: 'The speaker will not sound the alarm when someone may need help.'},
+  'voice.enabled': {off: false, title: 'Turn off the voice assistant?', ok: 'Turn off',
+    body: 'Nobody will be asked out loud if they are all right, no call for help will be heard, and the speaker will not sound the alarm.'},
 };
 
 // What is off, from the Hub's state, in words for the banner, and the change that turns it all back on
@@ -23,6 +25,7 @@ const OFF_WORDS = {
   sensing: ['Sensing is paused', {privacy: {paused: false}}],
   alarm_light: ['The alarm light is off', {lights: {alarm: true}}],
   siren: ['The alarm sound is off', {voice: {alarm_sound: true}}],
+  voice: ['The voice assistant is off', {voice: {enabled: true}}],
 };
 
 // Resolves true to go ahead: at once for anything that does not turn a protection off

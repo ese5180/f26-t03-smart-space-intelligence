@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 STOP_SCRIPT = Path(__file__).resolve().parents[1] / "stop.ps1"
+STOP_SCRIPT_PORT = 8785   # stop.ps1 closes the Hub on this port, and every Hub process it finds
 NO_WINDOW = 0x08000000
 
 

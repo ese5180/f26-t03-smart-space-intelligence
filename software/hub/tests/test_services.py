@@ -490,7 +490,7 @@ class SpokenAnswerHubTests(unittest.TestCase):
 
     def test_help_with_nobody_on_the_radar_is_an_alert_on_the_timeline(self):
         sent = []
-        with mock.patch.object(self.hub, "_deliver", lambda state, title, message, urgent: sent.append(message)):
+        with mock.patch.object(self.hub, "_deliver", lambda state, title, message, urgent, **kwargs: sent.append(message)):
             notes = self.hub.spoken("gw-1", "help")
         self.assertEqual([kind for kind, _ in notes], ["care.alert"])
         self.assertIn("asked for help out loud", sent[0])

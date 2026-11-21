@@ -42,13 +42,56 @@ def span_of(path):
     return first, last
 
 
-def read_packets(path):
+SEARCH_DONE_BYTES = 64 * 1024
+
+
+def offset_before(path, t_ms):
+    """The byte offset of a line at most SEARCH_DONE_BYTES before the first one stamped t_ms or later, found by halving
+    (a Hub recording is in time order). Reading a 388 MB recording line by line to get there held the whole Hub for 7 s,
+    long enough for the real gateway's link to time out and a check-in under way to be lost (third review, 11/21). 0 when
+    the lines carry no stamps."""
+    def stamp_at(stream, offset):
+        stream.seek(offset)
+        if offset:
+            stream.readline()   # the rest of a line the seek landed in
+        for _ in range(50):
+            line = stream.readline()
+            if not line:
+                return None
+            packet = _parsed(line.decode("utf-8", "replace"))
+            value = packet.get("received_unix_ms") if isinstance(packet, dict) else None
+            if type(value) in (int, float):
+                return value
+        return None
+
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0, 2)
+            low, high = 0, stream.tell()
+            while high - low > SEARCH_DONE_BYTES:
+                middle = (low + high) // 2
+                value = stamp_at(stream, middle)
+                if value is not None and value < t_ms:
+                    low = middle
+                else:
+                    high = middle
+            return low
+    except OSError:
+        return 0
+
+
+def read_packets(path, start=0):
     """Yield (t_ms, packet) from Hub or monitor records, or from {frame, targets} lines. A line that is none of these, as
-    one cut short by a power loss, comes back marked invalid like a bad packet from a gateway, and the rest still plays."""
+    one cut short by a power loss, comes back marked invalid like a bad packet from a gateway, and the rest still plays.
+    start: a byte offset to begin at, the line it lands in left out."""
     t_ms = 0
     seq = 0
-    with path.open(encoding="utf-8", errors="replace") as stream:
-        for line in stream:
+    with path.open("rb") as stream:
+        stream.seek(start)
+        if start:
+            stream.readline()
+        for raw in stream:
+            line = raw.decode("utf-8", "replace")
             if not line.strip():
                 continue
             packet = _parsed(line)
@@ -92,9 +135,15 @@ class ReplaySource:
     async def run(self):
         previous = None
         fast = 0
+        start = 0
+        if self.play_from is not None:
+            start = await asyncio.to_thread(offset_before, self.path, self.play_from - HISTORY_MS)
         try:
-            for t_ms, packet in read_packets(self.path):
+            for t_ms, packet in read_packets(self.path, start):
                 if self.play_from is not None and t_ms < self.play_from - HISTORY_MS:
+                    fast += 1
+                    if fast % YIELD_EVERY == 0:
+                        await asyncio.sleep(0)   # what is left before the history, under SEARCH_DONE_BYTES of it
                     continue
                 if previous is not None:
                     gap = t_ms - previous

@@ -47,6 +47,27 @@ class FromAMoment(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(played), sum(1 for t in sink.packets if t >= 5000), "only from 5 s on at its own pace")
 
 
+class FindingTheStart(unittest.IsolatedAsyncioTestCase):
+    def test_halving_finds_a_line_just_before_the_moment(self):
+        """Third review, 11/21: reading a 388 MB recording line by line to the moment held the Hub for 7 s."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "gw-1-x.jsonl")
+            path.write_text("".join(json.dumps({"kind": 1, "received_unix_ms": i * 100, "pad": "x" * 200}) + "\n" for i in range(20_000)),
+                            encoding="utf-8")
+            with mock.patch.object(replay, "SEARCH_DONE_BYTES", 4096):
+                offset = replay.offset_before(path, 1_000_000)
+            with path.open("rb") as stream:
+                stream.seek(offset)
+                stream.readline()
+                first = json.loads(stream.readline())["received_unix_ms"]
+            self.assertLessEqual(first, 1_000_000)
+            self.assertGreater(first, 1_000_000 - 50 * 100, "within a few lines of it")
+            self.assertEqual(replay.offset_before(path, -5), 0)
+            unstamped = Path(folder, "old.jsonl")
+            unstamped.write_text(json.dumps({"frame": 1, "targets": []}) + "\n", encoding="utf-8")
+            self.assertEqual(replay.offset_before(unstamped, 10), 0)
+
+
 class PauseAndWhere(unittest.IsolatedAsyncioTestCase):
     def test_the_span_comes_from_the_first_and_last_lines(self):
         with tempfile.TemporaryDirectory() as folder:

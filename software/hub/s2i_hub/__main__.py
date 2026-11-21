@@ -36,6 +36,7 @@ def main():
                     None if args.no_voice else args.voice_models, args.voice_python)
     print(f"S2I Hub: http://127.0.0.1:{args.port}/  data: {args.data_dir}", flush=True)
     hub = Hub(config)
+    hub.port = args.port
     # Open pages hold sockets: the server closes them rather than wait on them for ever once told to stop
     server = uvicorn.Server(uvicorn.Config(create_app(hub), host="127.0.0.1", port=args.port, log_level="warning",
                                            timeout_graceful_shutdown=5))

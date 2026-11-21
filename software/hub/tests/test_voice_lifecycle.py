@@ -78,6 +78,17 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(done["model_released"], "nothing was loaded, so nothing is said to be unloaded")
 
 
+    async def test_closing_lets_the_model_go_only_once_it_has_loaded(self):
+        """Third review, 11/21: let go while still loading, it finished loading after and stayed with no Hub running."""
+        loading = asyncio.create_task(asyncio.sleep(.2))
+        self.hub.voice.model_task = loading
+        seen = []
+        with mock.patch("s2i_hub.voice.lmstudio.release", side_effect=lambda url, model: seen.append(loading.done()) or True):
+            done = await self.hub.close_down()
+        self.assertEqual(seen, [True])
+        self.assertTrue(done["model_released"])
+
+
 class FollowsTheRoomThatIsThere(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -99,11 +110,10 @@ class FollowsTheRoomThatIsThere(unittest.TestCase):
         self.service.care("gw-2", "care.check", {"track": 3, "floor": True, "still_s": 20}, 0)
         self.assertEqual(heard, ["care.check"])
 
-    def test_someone_to_ask_after_comes_first_and_a_named_gateway_is_kept(self):
+    def test_another_rooms_check_in_does_not_take_the_speaker_and_a_named_gateway_is_kept(self):
+        """Third review, 11/21: following the room with a check-in, a "fine" in the speaker's room ended the other's."""
         self.hub.states = {"gw-1": self.room(True), "gw-2": self.room(True, concerns=[3])}
-        self.assertEqual(self.service.gateway(), "gw-2")
-        self.hub.states["gw-2"] = self.room(True)
-        self.assertEqual(self.service.gateway(), "gw-1", "the first, when nothing tells them apart")
+        self.assertEqual(self.service.gateway(), "gw-1")
         self.hub.settings["voice"]["gateway"] = "gw-2"
         self.assertEqual(self.service.gateway(), "gw-2")
 

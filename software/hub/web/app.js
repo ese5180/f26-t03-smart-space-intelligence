@@ -151,7 +151,7 @@ const TIMELINE_TEXT = {
   'care.said_fine': (d) => (d.stage === 'alert' ? 'They said they are fine but are still down. Staff were told again' : 'They said they are fine but are still down. Still watching'),
   'care.called_again': () => 'Someone asked for help again',
   'alert.told_again': (d) => `Still nobody has said they looked. Alarm raised again (${d.times} times, ${d.open_min} min)`,
-  'settings.safety': (d) => `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
+  'settings.safety': (d) => `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound', voice: 'The voice assistant'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
   flag: (d) => `Marked as wrong on the body view${d.what ? `: ${d.what}` : ''}`,
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
   'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
@@ -845,8 +845,8 @@ function renderReady() {
       !voice?.running ? 'The voice assistant is not running.' : !voice.node?.connected ? 'The speaker node is not connected.' : 'The alarm sound is off (Voice).'],
     ['The light strip can show it', g?.lights?.online && safety.alarm_light !== false,
       !g?.lights?.online ? 'The light node is not connected.' : 'The alarm light is off (Lights).'],
-    ['Staff get a message', staff?.ways?.length > 0 && !staff.last?.failed?.length,
-      !staff?.ways?.length ? 'Nothing is set up. Add a phone in Settings, Messages.' : `The last message did not go through (${staff.last.failed.join(', ')}).`],
+    ['Staff get a message', staff?.ways?.length > 0 && !g?.staff_last?.failed?.length,
+      !staff?.ways?.length ? 'Nothing is set up. Add a phone in Settings, Messages.' : `The last message did not go through (${g?.staff_last?.failed?.join(', ')}).`],
   ].map(([name, good, fix]) => ({name, good: Boolean(good), fix}));
   const list = $('ready');
   const signature = JSON.stringify(items.map((item) => [item.name, item.good]));
@@ -875,20 +875,23 @@ async function loadMorning() {
   const key = `${real.id}|${now.toDateString()}|${Math.floor(now.getMinutes() / 10)}`;
   if (key === morningFor) return;
   morningFor = key;
+  const [fromHour, fromMinute] = (hub?.safety?.night_from ?? '21:00').split(':').map(Number);
   const night = new Date(now);
   night.setDate(now.getDate() - 1);
-  night.setHours(21, 0, 0, 0);
+  night.setHours(fromHour, fromMinute, 0, 0);
+  const since = hub?.safety?.night_from ?? '21:00';
   const [concerns, summaries] = await Promise.all([
     fetch(`/api/incidents?gateway=${encodeURIComponent(real.id)}&days=1`).then((r) => (r.ok ? r.json() : [])),
     fetch(`/api/timeline?gateway=${encodeURIComponent(real.id)}&only=routine.night_summary&limit=1`).then((r) => (r.ok ? r.json() : [])),
   ]);
-  const overnight = concerns.filter((c) => c.since_ms >= night.getTime());
+  // by when it asked or raised the alarm: a long night in bed began before the night did (third review, 11/21)
+  const overnight = concerns.filter((c) => (c.asked_ms ?? c.alarm_ms ?? c.since_ms) >= night.getTime());
   const alarms = overnight.filter((c) => c.alarm_ms != null);
   const slowest = Math.max(0, ...alarms.filter((c) => c.end_ms != null).map((c) => Math.round((c.end_ms - c.alarm_ms) / 1000)));
   const open = overnight.filter((c) => c.end_ms == null).length;
   const summary = summaries.find((e) => e.t_ms >= night.getTime());
-  const parts = [!overnight.length ? 'No check-ins or alarms since 21:00.'
-    : `${overnight.length} check-in${overnight.length === 1 ? '' : 's'} since 21:00, ${alarms.length} of them an alarm${alarms.length && slowest ? `, the slowest answered in ${span(slowest)}` : ''}.`];
+  const parts = [!overnight.length ? `No check-ins or alarms since ${since}.`
+    : `${overnight.length} check-in${overnight.length === 1 ? '' : 's'} since ${since}, ${alarms.length} of them an alarm${alarms.length && slowest ? `, the slowest answered in ${span(slowest)}` : ''}.`];
   if (open) parts.push(`${open} still open.`);
   if (summary) parts.push(`${nightWords(summary.detail)}.`);
   $('morning-line').textContent = parts.join(' ');
@@ -924,7 +927,7 @@ function toldWords(g) {
   if (!staff) return `Staff have been told.${open}`;
   if (g?.kind === 'simulator' && !staff.practice) return 'Practice: no message goes to staff.';
   if (!staff.ways.length) return `No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.${open}`;
-  if (staff.last?.failed?.length) return `The message to staff did not go through (${staff.last.failed.join(', ')}).${open}`;
+  if (g?.staff_last?.failed?.length) return `The message to staff did not go through (${g.staff_last.failed.join(', ')}).${open}`;
   return told?.times > 1 ? `Staff have been told ${told.times} times.${open}` : `Staff have been told.${open}`;
 }
 
@@ -1249,7 +1252,8 @@ async function loadEvents(earlier = false) {
   const response = await fetch(`/api/timeline?${query}`);
   if (!response.ok || asked !== selected || filter !== $('event-filter').value) return;
   const rows = await response.json();
-  events = earlier ? [...rows, ...events] : rows;
+  const last = rows.at(-1)?.id ?? 0;   // what came over the socket while this was asked for stays (third review)
+  events = earlier ? [...rows, ...events] : [...rows, ...events.filter((e) => e.id > last)];
   $('events-earlier').hidden = rows.length < EVENTS_PAGE;
   renderEvents();
 }
@@ -1440,33 +1444,45 @@ function renderLater() {
   $('later').replaceChildren(row('curtain', 'Curtains'), row('bed', 'Bed sensor'), row('bathroom', 'Bathroom sensor'), row('door', 'Door sensor'));
 }
 
+// Each part on its own, the care card and bar first: one part that throws must not stop the rest (third review, 11/21:
+// the Ready panel threw on every state, and every part after it stopped)
+function safely(part, ...args) {
+  try {
+    part(...args);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 function render() {
   const g = current();
-  renderSources();
-  showWake(hub?.voice);
-  volume.show(hub?.voice);
-  safetyBanner.show(hub?.safety);
-  renderNotices(g);
-  renderZones(g);
-  renderSoon(g);
-  renderSay(g);
-  renderUpdate(g);
-  renderRecent();
-  renderCare(g);
-  renderCareBar();
-  renderReady();
+  safely(renderCare, g);
+  safely(renderCareBar);
+  safely(renderSources);
+  safely(showWake, hub?.voice);
+  safely(() => volume.show(hub?.voice));
+  safely(() => safetyBanner.show(hub?.safety));
+  safely(renderNotices, g);
+  safely(renderZones, g);
+  safely(renderSoon, g);
+  safely(renderSay, g);
+  safely(renderUpdate, g);
+  safely(renderRecent);
+  safely(renderReady);
   loadMorning().catch(() => { morningFor = ''; });   // the Hub away: tried again on the next state
-  renderRoomStatus(g);
-  renderWorth(g);
-  renderDrill(myDrill());
-  stage.setDevices(g?.services);
-  stage.setLights(g?.lights?.command ?? null);
-  stage.setReach(REACH_M[g?.radar?.status?.profile] ?? null);
+  safely(renderRoomStatus, g);
+  safely(renderWorth, g);
+  safely(() => renderDrill(myDrill()));
+  safely(() => {
+    stage.setDevices(g?.services);
+    stage.setLights(g?.lights?.command ?? null);
+    stage.setReach(REACH_M[g?.radar?.status?.profile] ?? null);
+  });
   if (hub) $('room-name').textContent = hub.room_name;
-  if (page === 'devices') renderDevices(g);
-  if (page === 'software') softwarePage.show(hub);
-  if (page === 'settings') settingsPage.report(hub);
-  if (page === 'lights') lightsPage.show(hub);
+  if (page === 'devices') safely(renderDevices, g);
+  if (page === 'software') safely(() => softwarePage.show(hub));
+  if (page === 'settings') safely(() => settingsPage.report(hub));
+  if (page === 'lights') safely(() => lightsPage.show(hub));
 }
 
 // What each kind of area changes, beside the choice: since 11/21 nobody inside a Sofa area counts as on the floor, and
@@ -1633,7 +1649,9 @@ async function loadAlerts() {
     }
     const watch = Object.assign(document.createElement('button'), {type: 'button', className: 'button', textContent: 'Watch'});
     watch.title = 'Play the recording from half a minute before';
-    watch.addEventListener('click', () => watchMoment(asked, concerns[i].since_ms));
+    // From when they stopped, but no more than a minute before it asked: for a long night in bed that was hours earlier
+    const c = concerns[i];
+    watch.addEventListener('click', () => watchMoment(asked, Math.max(c.since_ms, (c.asked_ms ?? c.alarm_ms ?? c.since_ms) - 60_000)));
     const cell = document.createElement('td');
     cell.append(watch);
     row.append(cell);

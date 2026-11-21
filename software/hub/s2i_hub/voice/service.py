@@ -100,17 +100,17 @@ class VoiceService:
         return "full" if self.settings["gpu"] else "light"
 
     def gateway(self):
-        """The room the assistant serves. On auto: a real gateway with someone to ask after, then one that is connected,
-        then the first. The Hub's own command line names the gateway twice (searched for, and by its address), and the
-        assistant followed the first even while only the second was connected, so it never asked after anyone (backend
-        review, 11/21)."""
+        """The room the assistant serves. On auto: the first real gateway that is connected, else the first. The Hub's
+        own command line names the gateway twice (searched for, and by its address), and the assistant followed the first
+        even while only the second was connected, so it never asked after anyone (backend review, 11/21). Not the room
+        with someone to ask after: the speaker is in one room, and a "fine" heard there ended another room's check-in
+        (third review). Two rooms of their own need the gateway named in Voice."""
         wanted = self.settings["gateway"]
         if wanted != "auto" and wanted in self.hub.states:
             return wanted
-        real = [(g, s) for g, s in self.hub.states.items() if s.kind == "gateway"]
-        if real:
-            return max(real, key=lambda item: (bool(item[1].open_concerns()), item[1].connected))[0]
-        return next(iter(self.hub.states), None)
+        real = [g for g, s in self.hub.states.items() if s.kind == "gateway"]
+        connected = [g for g in real if self.hub.states[g].connected]
+        return (connected or real or list(self.hub.states) or [None])[0]
 
     async def start(self):
         self.loop = asyncio.get_running_loop()
@@ -127,7 +127,7 @@ class VoiceService:
                                        tts=self.settings["tts"], style=self.settings["style"],
                                        speaker=self.settings.get("speaker", "serena"))
         self.worker.start()
-        self.loop.create_task(self._language_model())
+        self.model_task = self.loop.create_task(self._language_model())   # closing waits for it
         self._follow_the_hub(wall_ms())   # a restart takes up what is still open (sixth review)
 
     async def _language_model(self):
@@ -396,7 +396,7 @@ class VoiceService:
         now = time.monotonic()
         if now - self.llm_checked >= LLM_CHECK_S and self.loop:
             self.llm_checked = now
-            self.loop.create_task(self._language_model())
+            self.model_task = self.loop.create_task(self._language_model())
 
     def conversation(self):
         """The last two exchanges, if they were in the last two minutes: what was said, what it meant, what was said

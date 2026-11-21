@@ -58,12 +58,14 @@ class Config:
 
 
 QUIT_LIGHT_WAIT_S = 3   # for the light strips to say they are dark; the Hub closes anyway after it
+QUIT_MODEL_WAIT_S = 20   # for a language model being loaded to finish, so that it can be let go
 
 
 class Hub:
     def __init__(self, config):
         self.config = config
         self.on_quit = None       # () -> None, stops the server (__main__); POST /api/quit
+        self.port = 8785          # where this Hub answers (__main__ sets it)
         # The assistant is started and stopped one at a time: two quick changes of voice left the first new one running
         # on the speaker's port while the Hub talked to the second, whose questions and siren made no sound (backend
         # review, 11/21). Only the latest wanted start happens, and none once the Hub is closing.
@@ -93,7 +95,9 @@ class Hub:
         self.software_gateway = None
         self.insights = Insights(config.data_dir / "insights")
         self.sending = set()
-        self.staff_last = None    # the last message to staff: when, and which ways failed
+        # gateway -> the last message to staff about someone there: when, and which ways failed. Per room and only care
+        # messages: a practice reminder that went through made a real room's failed alarm read "told" (third review)
+        self.staff_last = {}
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
         self.drill = None
@@ -221,7 +225,7 @@ class Hub:
         elif detail.get("said_fine"):
             where = f"{where}. They said they were fine but have not got up"
         message = f"Someone may need help in {room}. {where}."
-        self._deliver(state, title, message, urgent=not practice)
+        self._deliver(state, title, message, urgent=not practice, care=True)
 
     def _send_care_event(self, state, kind, detail):
         """Memfault hears, through the gateway, each time the Hub asked after someone and each time it told staff, with the
@@ -260,7 +264,7 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice)
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice, care=True)
 
     def _send_spoken(self, state, words):
         """What the speaker node heard, once staff are already on their way."""
@@ -268,20 +272,20 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice)
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice, care=True)
 
-    def _deliver(self, state, title, message, urgent):
-        task = asyncio.create_task(self._send(state, title, message, urgent))
+    def _deliver(self, state, title, message, urgent, care=False):
+        task = asyncio.create_task(self._send(state, title, message, urgent, care))
         self.sending.add(task)
         task.add_done_callback(self.sending.discard)
 
-    async def _send(self, state, title, message, urgent):
+    async def _send(self, state, title, message, urgent, care=False):
         results = await notify.send(self.settings["notify"], title, message, urgent=urgent)
         for channel, error in results:
             kind = "notify.failed" if error else "notify.sent"
             self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
-        if results:
-            self.staff_last = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error]}
+        if results and care:
+            self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error]}
 
     def staff(self):
         """Who hears when staff are told, for the page: the card said "Staff have been told" with no way of telling
@@ -289,7 +293,7 @@ class Hub:
         notify, ha = self.settings["notify"], self.settings["homeassistant"]
         ways = [name for name, on in (("ntfy", bool(notify["ntfy_url"])), ("webhook", bool(notify["webhook_url"])),
                                       ("Home Assistant", ha["enabled"] and bool(ha["host"]))) if on]
-        return {"ways": ways, "practice": notify["practice"], "last": self.staff_last}
+        return {"ways": ways, "practice": notify["practice"]}
 
     def test_notification(self):
         state = next(iter(self.states.values()), None)
@@ -313,7 +317,7 @@ class Hub:
     def snapshot(self):
         now = wall_ms()
         return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
-                                           "told": self.told.get(s.id),
+                                           "told": self.told.get(s.id), "staff_last": self.staff_last.get(s.id),
                                            # the card shows the worst; They are OK answers them all (UI review, 11/21)
                                            "open": len(s.open_concerns())}
                                           for s in self.states.values()],
@@ -436,7 +440,10 @@ class Hub:
         """What keeps watch, each True while it does: the page says on every page what is off (UI review, 11/21)."""
         s = self.settings
         return {"care": s["care"]["enabled"], "rest": s["rest"]["enabled"], "sensing": not s["privacy"]["paused"],
-                "alarm_light": s["lights"]["alarm"], "siren": s["voice"]["alarm_sound"]}
+                "alarm_light": s["lights"]["alarm"], "siren": s["voice"]["alarm_sound"],
+                # off, nobody is asked out loud and no siren sounds (third review); None where this Hub has no voice
+                "voice": s["voice"]["enabled"] if self.config.voice_models is not None else None,
+                "night_from": s["rest"]["night_from"]}
 
     def update_settings(self, change):
         was = dict(self.settings["voice"])
@@ -495,6 +502,7 @@ class Hub:
         if self.voice and self.voice.link:
             self.voice.stop()
         async with self.voice_lock:
+            loading = getattr(self.voice, "model_task", None)
             await self._stop_voice()
         now = wall_ms()
         for director in self.directors.values():
@@ -507,6 +515,9 @@ class Hub:
         if self.config.voice_models is not None:
             from .voice import lmstudio
             voice = self.settings["voice"]
+            if loading is not None and not loading.done():
+                # still loading: unloaded before it finished, it would stay in the graphics card with no Hub (third review)
+                await asyncio.wait({loading}, timeout=QUIT_MODEL_WAIT_S)
             released = bool(await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"]))
         return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and d.closed()),
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
@@ -549,7 +560,8 @@ class Hub:
         if self.voice and not restart and was.get("speed") != now.get("speed"):
             self.voice.speed(now["speed"])
         if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
-            self.tasks.append(asyncio.create_task(self.voice._language_model()))
+            self.voice.model_task = asyncio.create_task(self.voice._language_model())
+            self.tasks.append(self.voice.model_task)
 
     def acknowledge_care(self, gateway_id, by=""):
         """They are OK, from the Hub's screen; by is whoever says so, kept with it for whoever asks later (SEC-03)."""
@@ -796,7 +808,7 @@ class Hub:
             ticks += 1
             self._guarded("drill", self.review_drill, now)
             for state in list(self.states.values()):
-                self._guarded(state.id, self._tick_room, state, now)
+                self._tick_room(state, now)
             if self.voice:
                 self._guarded("voice", self.voice.tick, now)
             if ticks % TIDY_EVERY_S == 0:
@@ -804,14 +816,19 @@ class Hub:
             self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))
 
     def _tick_room(self, state, now):
+        """Each part on its own: a fault in the timed care must not stop the light strip following the alarm, nor the
+        other way round (third review, 11/21)."""
         if state.kind != "replay":
-            self._notes(state, state.tick(now), now)
-            self._tell_again(state, now)
+            self._guarded(f"{state.id} care", lambda: self._notes(state, state.tick(now), now))
+            self._guarded(f"{state.id} staff", self._tell_again, state, now)
         if state.id in self.directors:
-            self.directors[state.id].sync(state.open_concerns(), now)
-            self.directors[state.id].tick(now)
+            self._guarded(f"{state.id} lights", self._tick_lights, state, now)
         if state.kind == "gateway":
-            self._tally(state, now)
+            self._guarded(f"{state.id} tally", self._tally, state, now)
+
+    def _tick_lights(self, state, now):
+        self.directors[state.id].sync(state.open_concerns(), now)
+        self.directors[state.id].tick(now)
 
     def _tell_again(self, state, now):
         """While staff have been told and nobody has said they looked, they are told again every TELL_AGAIN_MS: one
@@ -835,7 +852,7 @@ class Hub:
         room = self.settings["room_name"]
         self._deliver(state, f"{'Practice: ' if practice else ''}Still needs help: {room}",
                       f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
-                      f"first told.", urgent=not practice)
+                      f"first told.", urgent=not practice, care=True)
 
     def _guarded(self, part, work, *args):
         try:
