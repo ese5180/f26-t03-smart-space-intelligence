@@ -310,6 +310,14 @@ class UpAtNight(unittest.TestCase):
         self.assertEqual([(kind, detail["reason"]) for kind, detail in notes if kind == "care.cleared"],
                          [("care.cleared", "back_in_bed")])
 
+    def test_the_question_outlasts_a_gap_and_staff_are_told_on_time(self):
+        """Ninth review: a 3 s gap turned the question into care.unknown, and nothing ever asked again."""
+        watch = RestWatch(settings())
+        self.assertEqual(rules(self.tick(watch, at(2), at(2, 31), at(2))), [("care.check", "night")])
+        self.assertEqual(watch.tick(at(2, 31), minute_of(at(2, 31)), None, reporting=False), [])
+        self.assertEqual(watch.no_data(), [])
+        self.assertEqual(rules(self.tick(watch, at(2, 32), at(2, 41), None)), [("care.alert", "night")])
+
     def test_an_alert_kept_through_a_gap_ends_in_the_morning_or_when_someone_says_ok(self):
         watch = RestWatch(settings())
         self.tick(watch, at(2), at(2, 41), at(2))

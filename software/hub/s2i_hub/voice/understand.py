@@ -91,8 +91,8 @@ UNWELL = re.compile(r"胸(口)?(好|很|有点)?闷|我(好|很|有点|特别)?�
                     r"我(快|好像|感觉|要)?(不行了|撑不住)|想吐|恶心|没力气|浑身无力|腿软|腿没劲|不大舒服|觉得不(太)?对劲|"
                     r"感觉不(太)?好|要死了|吐了|发烧|说不出话|好冷|^我晕$|好害怕|尿裤子|"
                     r"i'?m not feeling (so |very )?well|i'?m going to be sick|i'?m not (fine|okay|ok|alright|all right)|"
-                    r"i don'?t think i'?m (fine|okay|ok|alright|all right)|"
-                    r"i don'?t feel (so |very )?(well|good|right)(?! (about|with|for))|"
+                    r"i don'?t think i'?m (fine|okay|ok|alright|all right)|\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b|"
+                    r"i don'?t feel (so |very )?(well|good|right|okay|ok|alright|all right)(?! (about|with|for))|"
                     r"i (just |really |kind of )?feel (sick|unwell|faint|awful|terrible|weak|dizzy)(?! (of|for|about))|"
                     r"not feeling well|^(i'?m )?not (so |very )?(ok|okay|alright|all right|good|well)$", re.I)
 # Help only as an answer to "are you all right?": too common otherwise ("不好", "not really", "哎哟")
@@ -101,17 +101,24 @@ ASKING_HELP = re.compile(r"^(我)?(很|好|特别)?不(太)?好(啊|呀)?$|^not 
 # As an answer, not being fine said in words that also say fine: FINE_WORDS anywhere took "我不好，不是没事", "没事才怪",
 # "我说没事是骗你的" and "不用叫人……其实还是叫一下吧" for fine, and the question ended (seventh review)
 NOT_FINE = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还好|挺好|很好)(是|都是)?(骗|假)|"
-                      r"((其实|还是)我?|^我?(并|一点(都|也))|我(并|一点(都|也)))(不太?好|有事)(?!看|吃|玩|听|用|说|意思|受|办|弄|找|过)|"
+                      r"((其实|还是)我?|我?(并|一点(都|也)))(不太?好|有事)(?!看|吃|玩|听|用|说|意思|办|弄|找|过|像)|"
                       r"(其实|还是)(得|要)?(叫|喊)(一下|人|个人|他们|工作人员|护士|吧)|(其实|还是)(得|要)?找(人|个人|他们|工作人员|护士)|"
-                      r"还是要(叫|人)|i don'?t think i'?m (fine|ok|okay|alright|all right|good)|(actually|on second thought),? "
-                      r"(call|get|i need) (them|someone|somebody|the staff|help)|^not (really )?(fine|okay|ok|alright|all right)$", re.I)
+                      r"还是要(叫|人|吧)|\bi lied\b|i don'?t think i'?m (fine|ok|okay|alright|all right|good)|"
+                      r"(actually|on second thought|no wait),? (call|get|i need) (them|someone|somebody|the staff|help)|"
+                      r"\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b|^not (really )?(fine|okay|ok|alright|all right)$", re.I)
 # Not knowing whether they are all right is no answer: asked again, the model first (seventh review)
 UNSURE = re.compile(r"是不是没事|不知道|不清楚|说不好|说不准|不确定|没事(吗|么)|(not|i'?m not) sure|i don'?t know|no idea", re.I)
-# Having fainted themselves is a call even beside "fine": "我没事，我刚才晕倒了", "I'm fine, I just fainted" (seventh
-# review). Only said of themselves ("我奶奶上次晕过去了，要不要紧" is talk: eighth review). Falling is not, when they say
-# they are fine ("我摔了一下，没事").
-FAINTED = re.compile(r"我(刚才|刚刚|刚|之前|今天|早上|昨天|昨晚|只是|就是|又)?(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
-                     r"\bi (just |had |have |kind of |sort of )?(fainted|passed out|blacked out)", re.I)
+# Having fainted is a call even beside "fine", however it is said: "我没事，刚刚晕过去了", "I'm okay, just blacked out"
+# (seventh and ninth reviews). Not when someone else is named as having fainted ("我奶奶上次晕过去了", "She passed out on
+# the show": eighth review), nor when it is denied ("没晕倒", "差点晕倒", "I never passed out"). Falling is not a call when
+# they say they are fine ("我摔了一下，没事").
+FAINTED = re.compile(r"晕倒|昏倒|晕过去|昏过去|晕厥|昏厥|\bfainted\b|passed out|blacked out", re.I)
+NOT_FAINTED = re.compile(r"(没|没有|不会|差点|差一点|险些|别|不要|小心|快要|快)(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
+                         r"\b(didn'?t|did not|never|haven'?t|have not|almost|nearly) (faint|pass(ed)? out|black(ed)? out)", re.I)
+OTHERS_FAINTED = re.compile(r"(他|她|它|人家|女主|男主|主角|演员|奶奶|爷爷|姥姥|姥爷|外婆|外公|妈|爸|朋友|同事|邻居|老伴|老公|老婆|"
+                            r"孩子|儿子|女儿|哥|姐|弟|妹|别人|有人|电视|剧里|电影)[^，。！？,.!?]{0,6}(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|"
+                            r"\b(she|he|they|someone|somebody|my \w+|his \w+|her \w+|the \w+)\b[^.!?]{0,24}"
+                            r"\b(fainted|passed out|blacked out)", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
 POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮帮我" is a call, not politeness
 HELP_ME_DO = re.compile(r"\bhelp me\b(?= (to )?(turn|switch|make|change|dim|brighten|put|set)\b)", re.I)
@@ -284,7 +291,7 @@ def by_rules(text, asking=False):
     if asking and UNSURE.search(said) and not FALLEN.search(rest):
         return Meaning(UNCLEAR)
     fine = FINE_WORDS.search(said) or (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
-    if fine and FAINTED.search(rest):
+    if FAINTED.search(rest) and not NOT_FAINTED.search(said) and not OTHERS_FAINTED.search(said):
         return Meaning(HELP)
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)

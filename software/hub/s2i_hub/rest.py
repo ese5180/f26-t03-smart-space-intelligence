@@ -292,9 +292,13 @@ class RestWatch:
         while frames are missing: Routines then forgets who is up, and staff told of someone up at night were told it
         had ended ("back_in_bed") after 2 s of Wi-Fi trouble (eighth review). Such an alert stays until someone says they
         are OK, morning comes, or someone is seen in bed."""
-        if (up_ms is None and self.up and self.up["stage"] == ALERT and (not reporting or self.up.get("kept"))
+        if (up_ms is None and self.up and self.up["stage"] in (CHECK, ALERT) and (not reporting or self.up.get("kept"))
                 and self.on and self._sleep_agreed() and self._night(minute)):
+            # The question too: Routines would never raise it again, and staff were never told (ninth review)
             self.up["kept"] = True
+            if self.up["stage"] == CHECK and t_ms - self.up["asked_ms"] >= self._ms("night_tell_s"):
+                self.up["stage"] = ALERT
+                return [("care.alert", self._up_detail(t_ms))]
             return []
         if not self.on or not self._sleep_agreed() or up_ms is None:
             return self._up_ended("back_in_bed" if self._night(minute) else "morning")
@@ -389,11 +393,9 @@ class RestWatch:
             if stay.stage != OK:
                 notes.append(("care.unknown", self._detail(stay, stay.asked_ms or stay.reminded_ms or stay.since_ms)))
             del self.stays[zone]
-        if self.up and self.up["stage"] == ALERT:
-            self.up["kept"] = True
+        if self.up and self.up["stage"] in (CHECK, ALERT):
+            self.up["kept"] = True   # see tick: Routines forgets who is up, and would never ask again (ninth review)
             return notes
-        if self.up and self.up["stage"] == CHECK:
-            notes.append(("care.unknown", self._up_detail(self.up["asked_ms"])))
         self.up = None
         return notes
 

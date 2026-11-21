@@ -452,6 +452,24 @@ class EighthReviewRuleTests(unittest.TestCase):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
 
 
+class NinthReviewRuleTests(unittest.TestCase):
+    def test_fainting_however_it_is_said_is_help(self):
+        for said in ("我没事，刚刚晕过去了", "没事，刚才晕倒了", "我还好，就是刚才昏倒了", "I'm fine, just fainted",
+                     "I'm okay, just blacked out for a second", "我刚才晕过去了", "我好像晕厥了"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+            self.assertEqual(U.by_rules(said).kind, U.HELP, said)
+
+    def test_someone_elses_fainting_or_a_denied_one_is_not(self):
+        for said in ("我奶奶上次晕过去了，你说要不要紧", "I never passed out in my life", "电视剧里女主角昏过去了",
+                     "She passed out on the show", "差点晕倒", "I didn't faint, I'm fine"):
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+
+    def test_taking_back_fine_is_help(self):
+        for said in ("我没事……其实一点都不好", "不用叫人……还是要吧", "我没事，其实我不好受", "I'm fine. Actually no, I lied",
+                     "I'm fine. No wait, I am not okay", "我挺好的，其实不好受"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+
+
 class AssistantTests(unittest.TestCase):
     def assistant(self, act=None, **voice):
         act = act or Act()
@@ -1634,6 +1652,44 @@ class AssistantTests(unittest.TestCase):
         self.assertIn(("spoken", "help"), act.done)
         self.assertEqual(hear(a, "胸口好闷", 40_000).source, "unwell", "later it needs its name, as before")
 
+    # Ninth review (11/20)
+
+    def test_taking_back_i_am_fine_right_after_is_a_call(self):
+        """"我没事" ended a chair check; "我说没事是骗你的" 5 s later, without its name, was let go."""
+        for said in ("我说没事是骗你的", "我不好，不是没事", "其实我不太好", "没事才怪", "其实还是叫一下吧"):
+            a, act = self.assistant()
+            a.care("care.check", CHECK, 0)
+            hear(a, "我没事", 5000)
+            a.care("care.cleared", CHECK, 5000)
+            self.assertEqual(hear(a, said, 10_000).kind, U.HELP, said)
+            self.assertIn(("spoken", "help"), act.done)
+
+    def test_a_call_during_a_quiet_alarm_is_never_met_with_silence(self):
+        a, act = self.assistant()
+        a.care("care.alert", FLOOR, 0)
+        hear(a, "我不太好", 600_000)
+        self.assertEqual(act.done[-2:], [("spoken", "help"), ("say", "told", "zh")])
+
+    def test_a_call_while_the_siren_sounds_is_answered_once_it_is_over(self):
+        a, act = self.assistant()
+        a.care("care.alert", FLOOR, 0)
+        hear(a, "我不太好", 29_000)   # the siren's last second
+        self.assertEqual(self.says(act), ["told"])
+        a.tick(31_000)
+        self.assertEqual(self.says(act), ["told", "told"])
+
+    def test_help_is_never_pushed_out_by_a_held_shall_i_call(self):
+        """With the alarm sound off, "help" is all that tells the room staff are coming."""
+        a, act = self.assistant(alarm_sound=False)
+        hear(a, "你好小i", 0)
+        a.hearing(True, 1000)
+        a.hearing(False, 2000)
+        hear(a, "我觉得不太对劲", 2000)   # "shall I call the staff?" held
+        hear(a, "救命", 2300)
+        self.assertEqual(self.says(act)[-1], "help")
+        a.tick(4000)
+        self.assertEqual(self.says(act)[-1], "help", "and the held question is not said after it")
+
     # Eighth review (11/20)
 
     def test_the_end_of_one_alert_does_not_cut_off_another_persons_question(self):
@@ -1661,8 +1717,11 @@ class AssistantTests(unittest.TestCase):
         a, act = self.assistant()
         a.care("care.alert", {"track": None, "floor": False}, 0)
         hear(a, "是的", 600_000)
-        self.assertEqual(act.done[-1], ("spoken", "help"))
+        # passed on, and the room hears that staff are told (ninth review: silence), but no siren again
+        self.assertEqual(act.done[-2:], [("spoken", "help"), ("say", "told", "zh")])
         self.assertEqual([d for d in act.done if d[0] == "sound"], [("sound", "alarm")])
+        hear(a, "对", 610_000)
+        self.assertEqual(act.done[-1], ("spoken", "help"), "not said again within 30 s")
         hear(a, "救命", 700_000)   # a call in itself: told and sounded again
         self.assertEqual(act.done[-2:], [("say", "told", "zh"), ("sound", "alarm")])
 
@@ -1673,13 +1732,17 @@ class AssistantTests(unittest.TestCase):
         hear(a, "救命", 600_000)
         self.assertEqual([d for d in act.done if d[0] == "sound"], [("sound", "alarm")])
 
-    def test_stop_said_and_written_down_over_told_keeps_it_quiet(self):
+    def test_stop_written_down_before_the_siren_still_lets_it_sound(self):
+        """Ninth review: the sentence may be older than "told", or the television's "安静": the siren never came."""
         a, act = self.hub_like()
         a.care("care.alert", FLOOR, 0)   # "told" is being made
         hear(a, "别响了", 2000)
         a.tick(13_000)
-        a.tick(26_000)
-        self.assertNotIn(("sound", "alarm"), act.done)
+        self.assertIn(("sound", "alarm"), act.done)
+        hear(a, "别响了", 50_000)   # once it has sounded: quiet for good
+        a.tick(70_000)
+        a.tick(100_000)
+        self.assertEqual([d for d in act.done if d[0] == "sound"], [("sound", "alarm")])
 
     def test_the_keyword_spotter_alone_cannot_cancel_the_siren_before_it_sounded(self):
         """The television can sound like "别说了": over "told" it stops what is said, and the siren still comes."""
