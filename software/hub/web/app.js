@@ -4,7 +4,7 @@ import {LightsPage} from './lights-page.js';
 import {VoicePage, wakeButton} from './voice-page.js';
 import {Volume} from './volume.js';
 import {Closing} from './closing.js';
-import {SafetyBanner} from './guard.js';
+import {SafetyBanner, ask} from './guard.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
@@ -694,12 +694,18 @@ async function startDrill(kind) {
 
 const endDrill = () => fetch('/api/drills', {method: 'DELETE'});
 
+// A walked room, a found strip or marked places are saved on the Hub at once. A draft left unsaved on that page hid
+// them, and saving the draft then wrote over them (sixth review, 11/21): asked first, the draft goes.
 async function useResult(url, page) {
+  const drafting = page === 'room' ? roomPage.editor : editor;
+  if (drafting.dirty && !(await ask({title: 'Drop your unsaved changes?', ok: 'Use the result', keep: 'Keep my changes',
+    body: `This is saved straight away, and your unsaved changes on the ${page === 'room' ? 'Room' : 'Areas'} page would hide it.`}))) return;
   const response = await fetch(url, {method: 'POST'});
   if (!response.ok) {
     toast((await response.json().catch(() => null))?.detail ?? 'That could not be used.');
     return;
   }
+  drafting.saved = JSON.stringify(page === 'room' ? drafting.shape : drafting.zones);   // nothing unsaved: the page reads the result
   await endDrill();
   location.hash = page;
 }
@@ -1716,7 +1722,9 @@ function hubGone() {
 
 let savedShape = null;   // the room as last saved, for words about its walls
 
-async function loadShape() {
+// onlyKnown: on the Room page the stage shows the draft, so only what is saved is learnt, for the words about its walls
+// (sixth review, 11/21: after a save there, strip results were worded with the old wall lengths)
+async function loadShape(onlyKnown = false) {
   let answer;
   try {
     answer = await (await fetch(`${ROOM_API}/shape`)).json();
@@ -1725,6 +1733,7 @@ async function loadShape() {
   }
   const {shape, radar} = answer;
   savedShape = shape;
+  if (onlyKnown) return;
   if (shape) stage.setShape(shape);
   else if (stage.outline !== stage.sampleOutline) stage.setShape(null);
   // The height entered in Settings, drawn room or not: the points and hands are drawn up from it
@@ -1756,7 +1765,7 @@ function connect() {
     } else if (message.type === 'voice') {
       voicePage.heard(message);
     } else if (message.type === 'shape') {
-      if (page !== 'room') loadShape();
+      loadShape(page === 'room');
     } else if (message.type === 'frame' && message.gateway === selected) {
       stage.setFrame(message);
       renderListening(message.bursts ?? 0);
