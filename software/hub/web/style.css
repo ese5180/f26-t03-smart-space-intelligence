@@ -235,6 +235,7 @@ input:hover, select:hover { border-color: var(--honey-deep); }
 .side section .field + .button, .side section .button + .button { margin-top: var(--space-2); }
 .hint[data-tone="bad"], .page-sum[data-tone="bad"] { color: var(--clay-deep); font-weight: 700; }
 .hint.warn { color: var(--clay-deep); font-weight: 700; margin: 0; }
+.field-error { grid-column: 1 / -1; margin: 0; }
 .warnings li { color: var(--clay-deep); font-size: 16px; font-weight: 700; }
 #side-room { gap: var(--space-4); }
 #side-room .hint { margin-bottom: var(--space-2); }

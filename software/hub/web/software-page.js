@@ -31,8 +31,12 @@ function isNewer(a, b) {
   return false;
 }
 
+// With the date: a weekday alone made a result from 9 November read as this week's (UI review, 11/21)
 function when(ms) {
-  return new Date(ms).toLocaleString('en-GB', {weekday: 'short', hour: '2-digit', minute: '2-digit'});
+  const date = new Date(ms);
+  const today = new Date().toDateString() === date.toDateString();
+  return today ? `today ${date.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'})}`
+    : date.toLocaleString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 }
 
 export class SoftwarePage {

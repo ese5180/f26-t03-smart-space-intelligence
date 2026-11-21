@@ -179,6 +179,23 @@ export class SettingsPage {
     if ($('set-rest-status').textContent !== text) $('set-rest-status').textContent = text;
   }
 
+  // Why a value was not kept, under the field itself: the page's status line is out of sight once the page has
+  // scrolled, and the field just went back to what it was (UI review, 11/21)
+  fieldError(field, text) {
+    const anchor = field.closest('label') ?? field;
+    let line = anchor.nextElementSibling?.classList.contains('field-error') ? anchor.nextElementSibling : null;
+    if (!text) {
+      line?.remove();
+      return;
+    }
+    if (!line) {
+      line = Object.assign(document.createElement('p'), {className: 'hint field-error', role: 'alert'});
+      line.dataset.tone = 'bad';
+      anchor.after(line);
+    }
+    line.textContent = `Not saved: ${text}`;
+  }
+
   // This card is far down a long page, so what it has to say stays beside it.
   note(text, bad = false) {
     const note = $('set-ha-note');
@@ -225,10 +242,12 @@ export class SettingsPage {
         this.fill();
         this.say(this.reason(body?.detail), true);
         if (ours) this.note(this.reason(body?.detail), true);
+        else this.fieldError(field, this.reason(body?.detail));
         return;
       }
       this.values = body;
       this.fill();
+      this.fieldError(field, '');
       this.say('Saved.');
       if (ours) this.note('');
       this.onChange(body);
