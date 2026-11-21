@@ -129,7 +129,7 @@ export class WifiPanel {
     const typed = $('wifi-password')?.value;   // a list arriving must not wipe what is being typed
     const look = $('wifi-look');
     look.disabled = this.looking || Boolean(this.joining) || !this.available();
-    look.textContent = this.looking ? 'Looking...' : 'Look again';
+    look.textContent = this.looking ? 'Looking...' : this.near ? 'Look again' : 'Look for networks';
     const rows = this.networks().map((network) => this.row(network));
     if (this.looking && !this.near) rows.push(this.waiting());
     $('wifi-list').replaceChildren(...rows);
