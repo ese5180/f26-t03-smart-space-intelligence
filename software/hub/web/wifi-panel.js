@@ -6,7 +6,6 @@ const JOIN_WAIT_MS = 90000;   // a good password takes about 30 s, and a phone's
 const JOIN_LOOK_MS = 3000;
 const JOIN_LEFT_MS = 20000;   // until then the gateway may still be on the network it is leaving
 const FOLLOW_WAIT_MS = 180000; // long enough to move this computer too
-const HEARD_FOR_MS = 60000;   // a list this fresh is not worth 15 s of listening again
 const ROLES = {radar: 'Radar', light: 'Light'};
 
 const strength = (signal) => (signal >= -60 ? 'Strong' : signal >= -75 ? 'Fair' : 'Weak');
@@ -53,7 +52,8 @@ export class WifiPanel {
     }
     if (!id || this.joining) return;
     await this.step(fetch(`/api/wifi/${encodeURIComponent(id)}`));
-    if (this.pluggedIn && Date.now() - this.nearMs > HEARD_FOR_MS) this.listen();
+    // No listening just for opening Devices: a scan takes the gateway off its channel for seconds while it streams the
+    // radar to the Hub (UI review, 11/21). The Look button asks for one.
   }
 
   send(path, body) {
