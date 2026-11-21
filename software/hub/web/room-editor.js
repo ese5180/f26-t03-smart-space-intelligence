@@ -241,12 +241,26 @@ export class RoomEditor {
     const [dx, dy] = [(b[0] - a[0]) / current, (b[1] - a[1]) / current];
     this.change(() => {
       this.shape.outline[next] = [snap(a[0] + dx * length), snap(a[1] + dy * length)];
-      this.checkShape();
+      if (this.checkShape()) this.fitToWalls();
     });
   }
 
   setOpeningWidth(index, width) {
     this.change(() => { this.shape.openings[index].width = width; });
+  }
+
+  // Doors, windows and strips fitted to their walls once a wall has changed: one ran past a shortened wall, Save stayed
+  // enabled, and the Hub refused the room, or kept the door off the end of its wall (sixth review, 11/21)
+  fitToWalls() {
+    const lengths = this.walls.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]));
+    this.shape.openings = this.shape.openings.filter((o) => o.wall < lengths.length).map((o) => {
+      const width = Math.min(o.width, Math.max(.3, lengths[o.wall] - .1));
+      return {...o, width, at: Math.max(0, Math.min(o.at, lengths[o.wall] - width))};
+    });
+    this.shape.lights = this.shape.lights.filter((s) => s.wall < lengths.length).map((s) => {
+      const length = Math.min(s.length, lengths[s.wall]);
+      return {...s, length, at: Math.max(0, Math.min(s.at, lengths[s.wall] - length))};
+    });
   }
 
   checkShape() {
@@ -378,7 +392,7 @@ export class RoomEditor {
     if (gesture.kind === 'corner') this.moveCorner(gesture.index, x, y, event.altKey);
     else if (gesture.kind === 'wall') this.moveWall(gesture, x, y);
     else if (gesture.kind === 'item') Object.assign(this.shape.items[gesture.index], {x: snap(x), y: snap(y)});
-    else if (gesture.kind === 'opening') this.slideOpening(gesture.index, x, y);
+    else if (gesture.kind === 'opening') this.slideOpening(gesture, x, y);
     else if (gesture.kind === 'light') this.slideLight(gesture, x, y);
     else if (gesture.kind === 'radar') {
       Object.assign(this.shape.radar, {x: snap(x), y: snap(y)});
@@ -393,15 +407,18 @@ export class RoomEditor {
     this.onChange();
   }
 
-  slideOpening(index, x, y) {
-    const opening = this.shape.openings[index];
+  // The width is the one it had when the drag began, as a strip's length is: from the current one, passing a short wall
+  // shrank a 3.6 m window to 0.9 m for good (sixth review, 11/21)
+  slideOpening(gesture, x, y) {
+    const opening = this.shape.openings[gesture.index];
+    const original = JSON.parse(gesture.before).openings[gesture.index];
     let best = {distance: Infinity};
     this.walls.forEach(([a, b], wall) => {
       const near = nearestOnWall([x, y], a, b);
       if (near.distance < best.distance) best = {...near, wall};
     });
     opening.wall = best.wall;
-    opening.width = Math.min(opening.width, Math.max(.3, best.length - .1));
+    opening.width = Math.min(original.width, Math.max(.3, best.length - .1));
     opening.at = snap(Math.max(0, Math.min(best.length - opening.width, best.along - opening.width / 2)));
   }
 
@@ -429,13 +446,17 @@ export class RoomEditor {
     this.gesture = null;
     if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
     if (!gesture.moved) return;
-    if (!this.checkShape()) {
+    // Only a corner or a wall can make a room that is not one; a bed or the radar moved while a wall problem stands is
+    // kept. Undone, it is put back on the stage too: the radar's cover stayed where it had been dragged (sixth review)
+    const walls = gesture.kind === 'corner' || gesture.kind === 'wall';
+    if (walls && !this.checkShape()) {
       const problem = this.problem;
       this.shape = JSON.parse(gesture.before);
       this.problem = problem;
-      this.onChange();
+      this.settled();
       return;
     }
+    if (walls) this.fitToWalls();
     this.past.push(gesture.before);
     if (this.past.length > UNDO_LIMIT) this.past.shift();
     this.future = [];
@@ -465,6 +486,7 @@ export class RoomEditor {
         if (s.at >= near.along) return {...s, wall: s.wall + 1, at: snap(Math.max(0, s.at - near.along))};
         return {...s, length: snap(Math.max(SHORTEST_STRIP_M, Math.min(s.length, near.along - s.at)))};
       });
+      this.fitToWalls();   // a door across the new corner keeps the part before it, as a strip does
       this.selected = {kind: 'corner', index: target.index + 1};
     });
   }
