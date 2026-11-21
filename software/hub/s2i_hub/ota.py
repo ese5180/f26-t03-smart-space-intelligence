@@ -334,7 +334,7 @@ class Updater:
 
     async def _update(self, image, data, gateway, link_factory, allow_older):
         if await self._deliver(image, data, link_factory, allow_older):
-            await self._await_return(image, gateway)
+            await self._await_return(image, gateway, link_factory)
 
     async def _prove(self, image, data, gateway, link_factory, at_least_s):
         try:
@@ -382,13 +382,20 @@ class Updater:
         self._set(FAILED, error="The gateway did not restart, and the test image is still waiting for its next restart." if stuck
                   else "The gateway has not come back. Check that it has power.")
 
-    async def _await_return(self, image, gateway):
+    async def _await_return(self, image, gateway, link_factory):
+        """Back on the new version and confirmed. Still up on the old boot after NUDGE_S, it never got the restart, which
+        is told again, as the refusal tests do: it was not, and the image waited for whatever restarted the gateway
+        next, a power blip at night, costing minutes of radar (fifth review, 11/21)."""
         self._set(RESTARTING)
         boot, build = gateway.boot_id, gateway.build_id
         reinstall = self.state["before"] == image["version"]  # only the build can tell these apart
-        for _ in range(int(RETURN_S / POLL_S)):
+        for poll in range(int(RETURN_S / POLL_S)):
             await asyncio.sleep(POLL_S)
-            if gateway.boot_id == boot or gateway.version is None:
+            if gateway.boot_id == boot:
+                if poll == int(NUDGE_S / POLL_S) and gateway.connected:
+                    await self._restart_again(link_factory)
+                continue
+            if gateway.version is None:
                 continue
             if gateway.version != image["version"] or (reinstall and gateway.build_id == build):
                 self._set(FAILED, error=f"The gateway went back to {gateway.version}.")
@@ -396,4 +403,8 @@ class Updater:
             if gateway.confirmed:
                 self._set(DONE)
                 return
-        self._set(FAILED, error="The gateway has not come back, so the result is unknown. Check its power and Wi-Fi.")
+        if gateway.connected and gateway.boot_id == boot:
+            self._set(FAILED, error="The gateway did not restart, so it still runs its old software; the new one waits for its next "
+                                    "restart. Press its RESET button, or update again.")
+        else:
+            self._set(FAILED, error="The gateway has not come back, so the result is unknown. Check its power and Wi-Fi.")

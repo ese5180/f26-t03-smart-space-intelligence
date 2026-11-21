@@ -258,6 +258,22 @@ class Proof(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(made), 2)
         self.assertIn("did not restart", updater.state["error"])
 
+    async def test_an_update_whose_restart_was_lost_is_told_again_and_says_so(self):
+        """Fifth review, 11/21: the restart was never sent again, and the image waited for the next unrelated reset."""
+        made = []
+
+        def link():
+            made.append(Link())
+            return made[-1]
+        gateway = Gateway()
+        gateway.connected = True
+        updater = Updater()
+        with mock.patch.object(ota, "RETRY_S", 0), mock.patch.object(ota, "POLL_S", .01), mock.patch.object(ota, "RETURN_S", .3), mock.patch.object(ota, "NUDGE_S", .05):
+            updater.start({"name": "0.2.2", "version": "0.2.2", "hash": read_image_hash(signed())}, signed(), gateway, link)
+            await updater.task
+        self.assertEqual(len(made), 2, "the restart told again")
+        self.assertIn("did not restart", updater.state["error"])
+
     async def test_the_next_update_does_not_trust_what_a_test_left_in_the_slot(self):
         updater, gateway = Updater(), Gateway()
         link = Link()
