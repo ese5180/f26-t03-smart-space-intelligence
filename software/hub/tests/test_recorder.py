@@ -43,5 +43,16 @@ class Recording(unittest.TestCase):
             self.assertEqual([json.loads(f.read_text())["n"] for f in files], [1, 2])
 
 
+class WholeFiles(unittest.TestCase):
+    def test_a_file_is_replaced_whole_and_no_temporary_is_left(self):
+        from s2i_hub.files import write_whole
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "day.json")
+            write_whole(path, '{"a": 1}')
+            write_whole(path, b'{"a": 2}')
+            self.assertEqual(json.loads(path.read_text()), {"a": 2})
+            self.assertEqual([p.name for p in Path(folder).iterdir()], ["day.json"])
+
+
 if __name__ == "__main__":
     unittest.main()

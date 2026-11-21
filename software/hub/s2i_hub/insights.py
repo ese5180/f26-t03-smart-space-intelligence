@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 
+from .files import write_whole
 from .zones import contains
 
 CELL_M = .25
@@ -141,7 +142,7 @@ class Insights:
         if self.today is None:
             return
         self.folder.mkdir(parents=True, exist_ok=True)
-        self._path(self.today["day"]).write_text(json.dumps(self.today), encoding="utf-8")
+        write_whole(self._path(self.today["day"]), json.dumps(self.today))
         self.dirty_s = 0
 
     def days(self):

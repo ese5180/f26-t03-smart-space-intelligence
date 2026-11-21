@@ -22,6 +22,7 @@ import threading
 import time
 
 from . import gateway_wifi, ota
+from .files import write_whole
 
 SDK_VERSION = "v3.4.0"
 ROOTS = (Path("C:/ncs"), Path.home() / "ncs", Path("/opt/nordic/ncs"))
@@ -327,7 +328,7 @@ class Workshop:
         self.state = {"job": None}
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            (self.data_dir / RESULTS_FILE).write_text(json.dumps(self.results))
+            write_whole(self.data_dir / RESULTS_FILE, json.dumps(self.results))
         except OSError:
             pass  # The result still reaches the page and the timeline.
         self.on_done(job, self.results[job])
@@ -484,7 +485,7 @@ class Workshop:
         _, _, header_size, _, size, *_ = ota.HEADER.unpack_from(data)
         key_hash = ota._tlvs(data, header_size + size)[ota.TLV_KEY_HASH].hex()
         if key_hash != ota.TEAM_KEY_HASH:
-            (self.private / KEY_HASH_FILE).write_text(key_hash)
+            write_whole(self.private / KEY_HASH_FILE, key_hash)
         return len(data), key_hash == ota.TEAM_KEY_HASH
 
     async def _build(self):

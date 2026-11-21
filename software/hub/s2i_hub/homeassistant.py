@@ -16,6 +16,7 @@ import secrets
 import time
 
 from .care import ALERT
+from .files import write_whole
 
 try:
     from paho.mqtt.client import CallbackAPIVersion, Client
@@ -58,7 +59,7 @@ class HomeAssistant:
         """Kept with this computer's other secrets, not in settings.json, which the page reads back."""
         self.password_file.parent.mkdir(parents=True, exist_ok=True)
         if password:
-            self.password_file.write_text(password, encoding="utf-8")
+            write_whole(self.password_file, password)
         else:
             self.password_file.unlink(missing_ok=True)
         self.password = password

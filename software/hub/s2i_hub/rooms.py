@@ -182,7 +182,7 @@ class Rooms:
 
     def use(self, version):
         self.layout = self.get(version)
-        self.pointer.write_text(str(version), encoding="utf-8")
+        _write(self.pointer, str(version))
         return self.layout
 
     def save(self, zones, t_ms):
@@ -192,5 +192,5 @@ class Rooms:
         paths = self._paths()
         version = self._read(paths[-1])["version"] + 1 if paths else 1
         layout = {"room": ROOM_ID, "version": version, "saved_ms": t_ms, "zones": zones}
-        (self.directory / f"v{version:04d}.json").write_text(json.dumps(layout, indent=1), encoding="utf-8")
+        _write(self.directory / f"v{version:04d}.json", json.dumps(layout, indent=1))
         return self.use(version)
