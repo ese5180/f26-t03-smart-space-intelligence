@@ -300,6 +300,7 @@ class GatewayState:
             self.forget_rest()
         notes = self.zones.no_data(now_ms)
         self.zones.set_zones(zones)
+        self.routines.layout(zones)
         return self._serve(notes, now_ms)
 
     def wants_info(self):

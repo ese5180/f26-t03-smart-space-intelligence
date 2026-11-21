@@ -50,13 +50,16 @@ class State(unittest.TestCase):
         return state
 
     def test_the_routines_hear_when_the_gateway_goes(self):
-        state = self.state([BATH], routines={"bathroom_on": True, "bathroom_s": 60})
+        """A short gap keeps who is in the bathroom (fourth review, 11/21: a 3 s gap lost them, and nothing asked after
+        them); a gap longer than a minute forgets them."""
+        state = self.state([BATH], routines={"bathroom_on": True, "bathroom_s": 120})
         for i in range(10):
             state.packet(frame(i + 1, person()), NOON + i * 100)
         self.assertIsNotNone(state.routines.visit)
         state.connection(False, NOON + 1000, "No data for 4 s")
-        self.assertIsNone(state.routines.visit)
+        self.assertIsNotNone(state.routines.visit)
         notes = [note for i in range(120) for note in state.tick(NOON + 1000 + i * 1000)]
+        self.assertIsNone(state.routines.visit)
         self.assertNotIn("routine.raised", kinds(notes))
 
     def test_a_frame_after_a_long_silence_is_not_a_long_look(self):
@@ -174,9 +177,16 @@ class Care(unittest.TestCase):
         notes += self.care.frame([person(z_mm=-1500)], None, lambda track: False, NOON + 40_000, posture=lambda track: "stand")
         self.assertIn("care.cleared", kinds(notes), "seen up once frames came back")
 
-    def test_a_question_ends_with_the_frames(self):
+    def test_a_question_ends_with_the_frames_unless_they_are_on_the_floor(self):
+        """Fourth review, 11/21: a question about someone on the floor ended by a 3 s gap was never asked again, and
+        staff were never told. It stays, lost, with its timer; any other question still ends without a verdict."""
         self.still(6, NOON, "floor")
         self.assertEqual(self.care.snapshot(NOON + 6000)["stage"], "check")
+        self.assertEqual(kinds(self.care.no_data()), [])
+        self.assertEqual(self.care.snapshot(NOON + 6000)["stage"], "check")
+        self.care = CareWatch(check_s=10, alert_s=30, abrupt_check_s=2, abrupt_alert_s=5)
+        self.still(12, NOON)
+        self.assertEqual(self.care.snapshot(NOON + 12_000)["stage"], "check")
         self.assertEqual(kinds(self.care.no_data()), ["care.unknown"])
 
     def test_a_blink_after_someone_has_looked_asks_nobody(self):

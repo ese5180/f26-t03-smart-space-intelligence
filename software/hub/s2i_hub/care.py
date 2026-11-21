@@ -77,6 +77,7 @@ class CareWatch:
         self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
         self.watches = {}
         self.recent = {}         # track id -> (t_ms, speed) of the last fast moment
+        self.spare = -1000       # keys no track has, for a lost watch whose number the radar gave to someone else
         self.called_ms = None    # someone asked for help out loud with nobody of concern on the radar; staff were told
 
     def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
@@ -86,10 +87,11 @@ class CareWatch:
     def no_data(self):
         """Frames stopped: what the person is doing is unknown, so a question ends without a verdict. A concern staff
         have been told of stays, kept as lost, until someone acknowledges it or the person is seen up: a Wi-Fi blip
-        ended the siren and the red light with someone still on the floor (sixth review)."""
+        ended the siren and the red light with someone still on the floor (sixth review). So does a question about
+        someone on the floor, with its timer: ended by a 3 s gap, staff were never told (fourth review, 11/21)."""
         notes = []
         for track, watch in list(self.watches.items()):
-            if watch.stage == ALERT:
+            if watch.stage == ALERT or (watch.stage == CHECK and watch.floor):
                 watch.lost = True
                 continue
             if watch.stage != OK:
@@ -251,6 +253,21 @@ class CareWatch:
         on_sofa(track id) if it is in a drawn sofa area."""
         notes = []
         seen = {target["id"] for target in targets}
+        for target in targets:
+            # The radar reuses its few track numbers: a lost watch's number coming back far from where it was lost is
+            # someone else, and found again it was ended by their moving or standing (fourth review, 11/21: a floor
+            # alarm cleared as "moving" by a second person's track 2.5 m away). The watch keeps its concern, and its
+            # timers, under a key no track has; the new track gets a watch of its own.
+            watch = self.watches.get(target["id"])
+            if watch is None or not watch.lost or math.hypot(target.get("x_mm", 0) / 1000 - watch.x,
+                                                             target.get("y_mm", 0) / 1000 - watch.y) <= SAME_PLACE_M:
+                continue
+            del self.watches[target["id"]]
+            if watch.stage != OK or watch.floor:
+                self.spare -= 1
+                self.watches[self.spare] = watch
+                if watch.stage != OK:
+                    notes.append(("care.adopted", {**self._detail(self.spare, watch), "was": target["id"]}))
         for track in seen & self.watches.keys():
             self.watches[track].lost = False
         for target in targets:

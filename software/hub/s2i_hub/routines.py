@@ -24,6 +24,7 @@ SUMMARY_AFTER_MIN = 30   # the night's summary comes this long after the night e
 SETTLED_MS = 10 * 60_000 # in bed this long before getting up counts as a night trip
 TRIP_MS = 60_000         # back within this was not really up
 VISIT_MS = 30_000        # in the bathroom area this long is a visit, not walking past
+GAP_KEEP_MS = 60_000     # who is up at night, in the bathroom or out of bed is kept through a gap in frames this long
 DEMO_SHORTEN = 20        # a minute of a wait is three seconds on the demo timer
 SEEN_LATELY_MS = 60_000            # occupied lasts ten minutes after anyone was seen, which is not someone being in
 UNRENTED_IN_MS = 10 * 60_000       # someone in a room marked not rented for this long
@@ -56,6 +57,7 @@ class Routines:
         self.in_since_ms = None  # how long someone other than housekeeping has been in
         self.silent_ms = None
         self.door_ms = None      # when someone was last at the door at night
+        self.unsure_ms = None    # since when the areas have been unknown (frames stopped, or a new layout)
 
     @property
     def shorten(self):
@@ -107,10 +109,23 @@ class Routines:
             self.up_ms = t_ms
         return []
 
+    def layout(self, zones):
+        """New areas: a visit to a bathroom, or a night in a bed, that is no longer drawn ends with it."""
+        if self.visit and not any(z["kind"] == "bathroom" and z["name"] == self.visit["name"] for z in zones):
+            self.visit = None
+        if not any(z["kind"] == "bed" for z in zones):
+            self.bed_ms = self.in_bed_ms = None
+
     def note(self, kind, detail, t_ms, minute):
-        """Called for each timeline note of this source."""
+        """Called for each timeline note of this source. Areas going unknown forget who is where only once they have
+        been unknown for GAP_KEEP_MS: forgotten at once, a 3 s gap (a BLE drop, the 4 s reconnect, saving the areas)
+        lost someone up at night in the bathroom, and nothing ever asked after them (fourth review, 11/21)."""
         if kind == "zone.state" and detail.get("state") == "unknown":
-            return self._forget()
+            if self.unsure_ms is None:
+                self.unsure_ms = t_ms
+            return []
+        if kind.startswith("zone."):
+            self.unsure_ms = None
         if kind not in ("zone.entered", "zone.left"):
             return []
         place, arriving = detail.get("kind"), kind == "zone.entered"
@@ -288,7 +303,11 @@ class Routines:
     def tick(self, t_ms, minute, occupancy, reporting=True):
         """occupancy is the state's own: occupied, vacant or unknown, and since when. reporting is False once frames have
         stopped coming: an unknown room can also be one the radar is watching but has not yet had long enough to call."""
-        return (self._service(t_ms) + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
+        forgotten = []
+        if self.unsure_ms is not None and t_ms - self.unsure_ms >= GAP_KEEP_MS:
+            self.unsure_ms = None
+            forgotten = self._forget()
+        return forgotten + (self._service(t_ms) + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
                 + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
                 + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
 
