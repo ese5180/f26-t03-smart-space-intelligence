@@ -403,8 +403,13 @@ class Hub:
         """Returns why it cannot start, or None once it has."""
         state = self.states[gateway_id]
         link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else ota.BleLink
-        self.software_gateway = gateway_id
-        return self.workshop.begin(job, state, self.updater, link, self.wifi_for(gateway_id), image, whole)
+        # Only a job that starts names the gateway its result goes to: a refused one for practice sent a real
+        # gateway's result to practice's history (backend review, 11/21)
+        previous, self.software_gateway = self.software_gateway, gateway_id
+        why = self.workshop.begin(job, state, self.updater, link, self.wifi_for(gateway_id), image, whole)
+        if why is not None:
+            self.software_gateway = previous
+        return why
 
     def _software_done(self, job, result):
         self._notes(self.states[self.software_gateway], [("software.done", {"job": job, "good": result["good"], "words": result["words"]})], wall_ms())
@@ -866,6 +871,11 @@ class Hub:
             raise ValueError("No such gateway")
         if not state.connected:
             raise ValueError("The gateway is not connected")
+        director = self.directors.get(gateway_id)
+        if director and director.concerns:
+            # A command by hand under the alarm left the strip dark while the Hub thought it was blinking red, and the
+            # red never came back (backend review, 11/21)
+            raise ValueError("The light strip is showing a check-in or an alarm. Try again once that is over")
         self.light_seq = (self.light_seq + 1) & 0xFFFF
         if not source.send(protocol.LIGHT_COMMAND, protocol.encode_light_command(self.light_seq, mask, brightness, *colour)):
             raise ValueError("Too many light commands are waiting")

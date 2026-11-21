@@ -113,9 +113,22 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.state.kind = "replay"
         self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
         self.state.kind = "gateway"
+        self.hub.directors["gw-1"].concerns.clear()   # the strip took the alarm; a command by hand is refused over it
         self.hub.light("gw-1", 1, 10, (1, 1, 1))   # sent after it, so once it is in, the alert would have been too
         await wait_for(lambda: any(m.get("brightness") == 10 for m in self.fake.lights))
         self.assertEqual(self.fake.care, [])
+
+    async def test_no_light_command_by_hand_over_a_check_in_or_an_alarm(self):
+        """Backend review, 11/21: brightness 0 by hand under the alarm left the strip dark, and the red never came back."""
+        await self.start_hub()
+        director = self.hub.directors["gw-1"]
+        await wait_for(lambda: director.online and self.fake.lights)
+        self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
+        await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
+        with self.assertRaisesRegex(ValueError, "alarm"):
+            self.hub.light("gw-1", 0b1111, 0, (0, 0, 0))
+        self.hub._notes(self.state, [("care.cleared", {"track": 7, "reason": "moving"})], 0)
+        self.hub.light("gw-1", 1, 10, (1, 1, 1))
 
     async def test_no_light_command_without_a_gateway(self):
         await self.start_hub()
@@ -273,6 +286,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(ticked, [True])
         self.assertEqual(broken.call_count, 2)
         self.assertEqual(sum("sim failed" in str(call) for call in stderr.write.call_args_list), 1, "logged once a minute")
+
+    def test_a_refused_software_job_leaves_the_running_one_its_gateway(self):
+        self.hub.software_gateway = "gw-1"
+        with mock.patch.object(self.hub.workshop, "begin", return_value="Something else is running. Wait for it to finish"):
+            self.assertIsNotNone(self.hub.start_software("sim", "build", None, False))
+        self.assertEqual(self.hub.software_gateway, "gw-1")
 
     def test_the_last_message_to_staff_says_which_ways_failed(self):
         state = next(iter(self.hub.states.values()))

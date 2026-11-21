@@ -53,6 +53,19 @@ class WaitingForWindows(unittest.TestCase):
             self.assertEqual(self.wait([1, 1, 1, 1, 1, 1]), 6 + app.CLOSE_GRACE_S)
 
 
+class FindingTheHub(unittest.TestCase):
+    def test_a_hub_is_there_when_something_holds_the_port_however_slow_it_answers(self):
+        import socket
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            with mock.patch.object(app, "PORT", listener.getsockname()[1]):
+                self.assertTrue(app.hub_is_up())   # nothing ever answers on it
+            port = listener.getsockname()[1]
+        with mock.patch.object(app, "PORT", port):
+            self.assertFalse(app.hub_is_up())
+
+
 class ClosingTheHub(unittest.TestCase):
     def test_the_hub_is_asked_to_close_and_stopped_outright_only_if_it_does_not(self):
         for closes in (True, False):

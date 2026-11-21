@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -13,7 +14,8 @@ import urllib.request
 import webbrowser
 
 HERE = Path(__file__).resolve().parent
-URL = "http://127.0.0.1:8785/"
+PORT = 8785
+URL = f"http://127.0.0.1:{PORT}/"
 START_TIMEOUT_S = 20
 OPEN_TIMEOUT_S = 30   # a window that never connects does not keep the Hub running
 CLOSE_GRACE_S = 30    # a reloading page reconnects within this long, and someone reopening the window finds the Hub here
@@ -29,10 +31,13 @@ BROWSERS = (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 
 def hub_is_up():
+    """Whether a Hub holds the port. One too busy to answer within a second is still there (the replays of 11/19), and
+    a second Hub started beside it ran its gateways and the assistant before failing to take the port (backend review,
+    11/21). The Hub takes the port only once it has started, so this also says it is ready."""
     try:
-        with urllib.request.urlopen(URL + "api/state", timeout=1):
+        with socket.create_connection(("127.0.0.1", PORT), timeout=1):
             return True
-    except (urllib.error.URLError, OSError):
+    except OSError:
         return False
 
 
