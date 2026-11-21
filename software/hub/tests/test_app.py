@@ -78,6 +78,16 @@ class ClosingTheHub(unittest.TestCase):
             self.assertEqual((request.full_url, request.method), (app.URL + "api/quit", "POST"))
             self.assertEqual(hub.terminate.called, not closes)
 
+    def test_software_being_written_is_waited_for(self):
+        hub = mock.Mock()
+        hub.poll.return_value = None
+        busy = app.urllib.error.HTTPError(app.URL + "api/quit", 409, "Conflict", {}, None)
+        with mock.patch.object(app.urllib.request, "urlopen", side_effect=[busy, busy, mock.MagicMock()]) as urlopen, \
+                mock.patch.object(app.time, "sleep") as sleep:
+            app.close_hub(hub)
+        self.assertEqual((urlopen.call_count, sleep.call_count), (3, 2))
+        hub.terminate.assert_not_called()
+
     def test_a_hub_that_already_stopped_is_left_alone(self):
         hub = mock.Mock()
         hub.poll.return_value = 1

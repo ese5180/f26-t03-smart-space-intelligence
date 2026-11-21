@@ -76,6 +76,17 @@ class ClosingFromThePage(unittest.TestCase):
         self.assertEqual(reply.json()["by"], "hub")
         self.assertEqual(self.stopped, [True])
 
+    def test_not_while_software_is_being_written_to_a_gateway(self):
+        """Fifth review, 11/21: closing cut nrfutil off half way through slot 0 or the bootloader."""
+        with mock.patch.object(self.hub, "writing", return_value="Gateway software (install) is under way"), \
+                mock.patch.object(closing, "run_stop_script", return_value=True) as run:
+            for path in ("/api/close", "/api/quit"):
+                reply = self.client.post(path)
+                self.assertEqual(reply.status_code, 409, path)
+                self.assertIn("unable to start", reply.json()["detail"])
+        run.assert_not_called()
+        self.assertEqual(self.stopped, [])
+
     def test_no_other_site_can_close_it(self):
         with mock.patch.object(closing, "run_stop_script", return_value=True) as run:
             reply = self.client.post("/api/close", headers={"Origin": "http://example.com"})

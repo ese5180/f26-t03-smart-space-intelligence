@@ -20,6 +20,8 @@ START_TIMEOUT_S = 20
 OPEN_TIMEOUT_S = 30   # a window that never connects does not keep the Hub running
 CLOSE_GRACE_S = 30    # a reloading page reconnects within this long, and someone reopening the window finds the Hub here
 QUIT_TIMEOUT_S = 30   # for the Hub to close down (strip dark, model unloaded) before it is stopped outright
+WRITING_WAIT_S = 20 * 60   # for software being written to a gateway to finish before closing anyway
+WRITING_POLL_S = 10
 POLL_S = 1
 NO_WINDOW = 0x08000000
 PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "S2I Hub" / "window"
@@ -97,11 +99,19 @@ def close_hub(hub):
     and the model in the graphics card."""
     if hub.poll() is not None:
         return
-    try:
-        with urllib.request.urlopen(urllib.request.Request(URL + "api/quit", method="POST"), timeout=QUIT_TIMEOUT_S):
+    # Software being written to a gateway is waited for (409): cut off, the gateway could be left unable to start
+    deadline = time.monotonic() + WRITING_WAIT_S
+    while True:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(URL + "api/quit", method="POST"), timeout=QUIT_TIMEOUT_S):
+                pass
+        except urllib.error.HTTPError as error:
+            if error.code == 409 and time.monotonic() < deadline and hub.poll() is None:
+                time.sleep(WRITING_POLL_S)
+                continue
+        except (urllib.error.URLError, OSError):
             pass
-    except (urllib.error.URLError, OSError):
-        pass
+        break
     try:
         hub.wait(QUIT_TIMEOUT_S)
     except subprocess.TimeoutExpired:

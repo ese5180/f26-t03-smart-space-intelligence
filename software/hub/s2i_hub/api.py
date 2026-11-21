@@ -480,7 +480,11 @@ def create_app(hub):
     @app.post("/api/quit", status_code=202)
     async def quit_hub():
         """Closes the Hub and what it runs: the speaker quiet, the light strips dark, the language model unloaded, then
-        the Hub itself. Used by stop.ps1 (the desktop's Close S2I Hub) and by the launcher once its last window closes."""
+        the Hub itself. Used by stop.ps1 (the desktop's Close S2I Hub) and by the launcher once its last window closes.
+        Not while software is being written to a gateway: 409, and whoever asked waits or says so."""
+        why = hub.writing()
+        if why:
+            raise HTTPException(409, f"{why}. Closing now could leave the gateway unable to start: wait for it to finish")
         done = await hub.close_down()
         hub.quit()
         return done
@@ -490,6 +494,9 @@ def create_app(hub):
         """The Hub's own Close S²I: what the desktop's Close S2I Hub does, this window included. stop.ps1 does it where
         it can (it asks for /api/quit itself, then closes the windows and says what it closed); elsewhere the Hub
         closes down here and the page says what it managed."""
+        why = hub.writing()
+        if why:
+            raise HTTPException(409, f"{why}. Closing now could leave the gateway unable to start: wait for it to finish")
         # stop.ps1 knows only the Hub on 8785, and stops every Hub process it finds: Close on a Hub tried on another
         # port would have closed the real one (third review, 11/21). That Hub closes itself.
         if hub.port == closing.STOP_SCRIPT_PORT and closing.run_stop_script():

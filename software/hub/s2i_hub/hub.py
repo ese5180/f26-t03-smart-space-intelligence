@@ -542,6 +542,15 @@ class Hub:
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
                 "model_released": released}
 
+    def writing(self):
+        """What would be cut off by closing now, or None: a gateway update, or a job writing to the gateway over USB.
+        Closing killed nrfutil, or the serial upload, half way through slot 0 or the bootloader (fifth review, 11/21)."""
+        if self.updater.busy:
+            return "A gateway update is under way"
+        if self.workshop.busy:
+            return f"Gateway software ({self.workshop.state.get('job') or 'a job'}) is under way"
+        return None
+
     def quit(self):
         if self.on_quit:
             self.on_quit()

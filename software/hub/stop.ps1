@@ -41,6 +41,16 @@ if ($running) {
         if (@($done.lights_not_answering).Count) { Note "No answer from the light strip of $(@($done.lights_not_answering) -join ', '): it may still be lit." }
         if ($done.model_released) { Note "Language model unloaded from LM Studio." }
     } catch {
+        $status = $null
+        try { $status = [int]$_.Exception.Response.StatusCode } catch {}
+        if ($status -eq 409) {
+            # Software is being written to a gateway: cut off, it could be left unable to start. Nothing is stopped.
+            Note "S2I Hub is writing software to a gateway, so it was left running. Close it again once that has finished."
+            if (-not $Quiet) {
+                (New-Object -ComObject WScript.Shell).Popup(($said -join "`n"), 20, "Close S2I Hub", 48) | Out-Null
+            }
+            exit 2
+        }
         Note "The Hub did not answer ($($_.Exception.Message)); stopping it outright."
     }
 
