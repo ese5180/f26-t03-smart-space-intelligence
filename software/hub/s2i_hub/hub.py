@@ -111,6 +111,9 @@ class Hub:
     # Sources call these. t_ms is the recorded time during replay.
 
     def on_connection(self, gateway_id, connected, detail="", t_ms=None):
+        self._guarded(f"{gateway_id} link", self._connection, gateway_id, connected, detail, t_ms)
+
+    def _connection(self, gateway_id, connected, detail, t_ms):
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
         self._notes(state, state.connection(connected, now, detail), now)

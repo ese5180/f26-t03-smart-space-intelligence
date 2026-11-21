@@ -2,8 +2,11 @@
 from collections import deque
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 import sqlite3
+
+log = logging.getLogger(__name__)
 
 KEEP = 500
 # What History's Show list means, by the start of each kind; everything else is devices and software
@@ -25,9 +28,17 @@ def _group_sql(group):
 class Timeline:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
+        # A second at most for a lock held by anything else, not the 5 s default on the Hub's only thread; WAL lets a
+        # reader (a database viewer, a backup) not hold writes up at all (fifth review, 11/21)
+        self.db = sqlite3.connect(path, timeout=1)
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.Error:
+            pass
         self.db.execute("CREATE TABLE IF NOT EXISTS timeline (id INTEGER PRIMARY KEY, t_ms INTEGER, "
                         "gateway TEXT, kind TEXT, detail TEXT)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS timeline_gateway_kind ON timeline (gateway, kind, id)")
+        self.unsaved = deque(maxlen=KEEP)   # entries a write failed for, tried again with the next one
         self.entries = deque(maxlen=KEEP)
         rows = self.db.execute("SELECT id, t_ms, gateway, kind, detail FROM timeline ORDER BY id DESC LIMIT ?",
                                (KEEP,)).fetchall()
@@ -44,10 +55,25 @@ class Timeline:
         self.entries.append(entry)
         if persist:
             self.stored.add(gateway)
-            self.db.execute("INSERT INTO timeline VALUES (?, ?, ?, ?, ?)",
-                            (entry["id"], t_ms, gateway, kind, json.dumps(detail)))
-            self.db.commit()
+            self.unsaved.append(entry)
+            self._write()
         return entry
+
+    def _write(self):
+        """Never raises: a write that failed (the database locked, the disk full) took the care alert it was writing
+        down with it, and the message to staff with it (fifth review, 11/21). What did not go in waits for the next."""
+        try:
+            self.db.executemany("INSERT OR IGNORE INTO timeline VALUES (?, ?, ?, ?, ?)",
+                                [(e["id"], e["t_ms"], e["gateway"], e["kind"], json.dumps(e["detail"])) for e in self.unsaved])
+            self.db.commit()
+            self.unsaved.clear()
+        except sqlite3.Error as exc:
+            try:
+                self.db.rollback()
+            except sqlite3.Error:
+                pass
+            if len(self.unsaved) == 1 or len(self.unsaved) % 100 == 0:
+                log.warning("The timeline could not be written (%s); %d entries wait", exc, len(self.unsaved))
 
     def history(self, gateway, kinds, limit=100):
         """Newest first. Real gateways read SQLite, so this reaches past the entries kept in memory."""

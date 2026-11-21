@@ -61,6 +61,18 @@ class GatewaySource:
                 await asyncio.sleep(SEARCH_PAUSE_S)
 
     async def run(self):
+        """Reconnects for as long as the Hub runs. A fault outside a session (the timeline unable to write while the link
+        was noted down) ended this loop, unlogged, and the gateway was never connected again (fifth review, 11/21)."""
+        while True:
+            try:
+                await self._connect_forever()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("The link to the gateway failed; starting it again")
+                await asyncio.sleep(RETRY_S)
+
+    async def _connect_forever(self):
         failures = 0
         while True:
             self._let_go_if_moved()

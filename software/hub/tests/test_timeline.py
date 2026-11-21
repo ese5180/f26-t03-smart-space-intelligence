@@ -16,6 +16,21 @@ class History(unittest.TestCase):
         self.timeline.close()
         self.folder.cleanup()
 
+    def test_a_write_that_fails_does_not_raise_and_goes_in_with_the_next(self):
+        """Fifth review, 11/21: a care alert whose timeline write failed (the database locked) was never sent."""
+        import sqlite3
+        other = sqlite3.connect(Path(self.folder.name, "hub.db"), timeout=0, isolation_level=None)
+        other.execute("BEGIN EXCLUSIVE")
+        entry = self.timeline.add("gw-1", "care.alert", {"track": 3}, 1000, persist=True)
+        self.assertEqual(entry["kind"], "care.alert")
+        self.assertEqual(len(self.timeline.unsaved), 1)
+        other.execute("COMMIT")
+        other.close()
+        self.timeline.add("gw-1", "care.cleared", {"track": 3}, 2000, persist=True)
+        self.assertEqual(len(self.timeline.unsaved), 0)
+        kinds = [r[0] for r in self.timeline.db.execute("SELECT kind FROM timeline ORDER BY id")]
+        self.assertEqual(kinds, ["care.alert", "care.cleared"])
+
     def test_a_real_rooms_alert_outlives_practice_filling_memory(self):
         self.timeline.add("gw-1", "care.alert", {"track": 3}, 1000, persist=True)
         for i in range(KEEP + 50):

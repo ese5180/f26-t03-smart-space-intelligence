@@ -6,6 +6,7 @@ import uvicorn
 
 from .api import create_app
 from .hub import AUTO, Config, Hub
+from .single import AlreadyRunning, hold
 
 
 PRIVATE = Path.home() / ".s2i" / "private"
@@ -34,6 +35,10 @@ def main():
         args.gateway = [AUTO]
     config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images, args.test_images, args.private,
                     None if args.no_voice else args.voice_models, args.voice_python)
+    try:
+        held = hold(args.data_dir)   # noqa: F841 - kept for as long as the Hub runs
+    except AlreadyRunning as exc:
+        raise SystemExit(str(exc)) from None
     print(f"S2I Hub: http://127.0.0.1:{args.port}/  data: {args.data_dir}", flush=True)
     hub = Hub(config)
     hub.port = args.port
