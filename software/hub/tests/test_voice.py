@@ -1171,12 +1171,14 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(act.llm_asked, ["我感觉怪怪的"])
         self.assertIn(("say", "confirm_help", "zh"), act.done)
 
-    def test_overheard_unwell_while_a_concern_is_open_calls_nobody_at_once(self):
+    def test_feeling_unwell_while_a_concern_is_open_is_a_call(self):
+        """Sixth review: from someone still on the floor, "我胸口好闷" was dropped once they had said they were fine.
+        The television saying it calls staff too: while a concern is open, a false call is the safer mistake."""
         a, act = self.assistant()
         a.care("care.check", FLOOR, 0)
         hear(a, "我没事", 20_000)
-        hear(a, "这电视剧看得我好难受", 30_000)
-        self.assertNotIn(("spoken", "help"), act.done)
+        hear(a, "我胸口好闷", 30_000)
+        self.assertIn(("spoken", "help"), act.done)
 
     def test_a_plain_yes_answers_shall_i_call_the_staff(self):
         for yes in ("好", "叫吧", "要的", "sure", "go ahead"):
@@ -1231,6 +1233,107 @@ class AssistantTests(unittest.TestCase):
         for words in ("杯子摔了", "猫摔倒了", "心疼你", "I fell asleep", "帮我叫个外卖", "the movie was a pain", "I'm pain-free"):
             self.assertNotEqual(U.by_rules(words).kind, U.HELP, words)
         self.assertEqual(U.by_rules("can you help me turn on the light").kind, U.LIGHT)
+
+    # Sixth review (11/20): the flow
+
+    def test_a_call_after_feeling_unwell_is_not_held_behind_shall_i_call(self):
+        for words in ("我胸口好闷！救命！", "我好难受。快叫救护车", "I feel sick! Help me!", "我胸口好闷！我起不来了！"):
+            a, act = self.assistant()
+            heard(a, "你好小i", 0, ME)
+            heard(a, words, 1000, ME)
+            self.assertIn(("spoken", "help"), act.done, words)
+            self.assertNotIn("confirm_help", [d[1] for d in act.done if d[0] == "say"], words)
+        act = Act(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""})
+        a, _ = self.assistant(act)
+        heard(a, "你好小i", 0, ME)
+        heard(a, "我感觉怪怪的。救命", 1000, ME)
+        self.assertIn(("spoken", "help"), act.done, "a call after what only the model hears")
+
+    def test_while_a_concern_is_open_a_call_is_heard_however_it_is_said(self):
+        a, act = self.assistant(alarm_sound=False)
+        a.care("care.alert", FLOOR, 0)   # staff told, the siren off: not "asking"
+        hear(a, "是的", 1000)
+        self.assertIn(("spoken", "help"), act.done, "yes during an alert with the siren off")
+        act = Act(llm=U.Meaning(U.HELP, source="llm"))
+        a, _ = self.assistant(act)
+        a.care("care.check", FLOOR, 0)
+        hear(a, "我没事", 20_000)
+        hear(a, "我感觉怪怪的", 30_000)
+        self.assertIn(("spoken", "help"), act.done, "what only the model hears, once they had said they were fine")
+
+    def test_a_call_said_on_its_own_counts_beside_other_words(self):
+        for words in ("我摔倒了！救命！", "救命！救命！我起不来", "I fell. Help!", "我胸口好闷！救命！", "救命，我起不来"):
+            a, act = self.assistant()
+            hear(a, words, 1000)
+            self.assertIn(("spoken", "help"), act.done, words)
+        a, act = self.assistant()
+        hear(a, "这个电视剧救命啊太好笑了", 1000)
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_a_plain_hmm_answers_shall_i_call_the_staff(self):
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        heard(a, "我好难受", 1000, ME)
+        heard(a, "嗯", 2000, ME)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_shall_i_call_the_staff_waits_through_other_talk(self):
+        a, act = self.assistant()
+        heard(a, "你好小i", 0, ME)
+        heard(a, "我好难受", 1000, ME)
+        heard(a, "现在几点了", 3000, ME)
+        heard(a, "是的", 5000, ME)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_the_wait_for_yes_starts_once_the_question_is_said(self):
+        a, act = self.hub_like()
+        heard(a, "你好小i", 0, ME)
+        act.finish()
+        heard(a, "我好难受", 1000, ME)   # the question takes a while to be made and said
+        a.tick(9000)
+        act.finish()
+        heard(a, "好", 23_000, ME)      # 22 s after the sentence, 14 s after the question
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_i_am_fine_said_over_staff_are_told_still_lets_the_siren_sound(self):
+        a, act = self.hub_like()
+        a.care("care.alert", FLOOR, 0)
+        hear(a, "我没事", 1000)          # while "staff are told" is still being said
+        act.finish()
+        self.assertIn(("sound", "alarm"), act.done)
+
+    def test_a_misheard_name_then_a_call_is_the_call(self):
+        a, act = self.assistant()
+        a.keyword(0)
+        asyncio.run(a.heard("你好小安我摔倒了", "zh", 1000, keyword="你好小i", voice=ME))
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_with_asking_off_nothing_is_asked_and_its_name_still_works(self):
+        a, act = self.assistant(ask_on_check=False)
+        a.care("care.check", FLOOR, 0)
+        hear(a, "今天天气不错", 1000)
+        self.assertNotIn("ask", [d[1] for d in act.done if d[0] == "say"])
+        hear(a, "你好小i", 2000)
+        self.assertEqual(act.done[-1][:2], ("say", "awake"))
+
+    def test_no_question_once_the_concern_has_ended(self):
+        act = Act(llm=U.Meaning(U.UNCLEAR, source="llm"))
+        a, _ = self.assistant(act)
+
+        async def slow(text, asking):
+            await asyncio.sleep(.05)
+            return U.Meaning(U.UNCLEAR, source="llm")
+        act.llm = slow
+
+        async def go():
+            a.care("care.check", CHECK, 0)
+            answer = asyncio.ensure_future(a.heard("嗯这个嘛", "zh", 20_000))
+            await asyncio.sleep(.01)
+            a.care("care.cleared", CHECK, 20_100)
+            await answer
+        asyncio.run(go())
+        said = [d[1] for d in act.done if d[0] == "say"]
+        self.assertEqual(said.count("ask") + said.count("ask_again"), 1, f"only the question at the check: {said}")
 
     def test_anyone_can_still_start_a_conversation_by_name(self):
         a, act = self.assistant()
