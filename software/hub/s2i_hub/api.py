@@ -9,6 +9,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -88,6 +89,8 @@ class Layout(BaseModel):
 
 
 class RadarPlace(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     x: float = Field(ge=-ROOM_M, le=ROOM_M)
     y: float = Field(ge=-ROOM_M, le=ROOM_M)
     heading: float = Field(ge=-360, le=360)
@@ -103,6 +106,8 @@ class RadarHeight(BaseModel):
 
 
 class RoomItem(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     type: Literal[ITEM_TYPES]
     x: float = Field(ge=-ROOM_M, le=ROOM_M)
     y: float = Field(ge=-ROOM_M, le=ROOM_M)
@@ -110,22 +115,28 @@ class RoomItem(BaseModel):
 
 
 class Opening(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     type: Literal[OPENING_TYPES]
     wall: int = Field(ge=0)
-    at: float = Field(ge=0)
+    at: float = Field(ge=0, le=4 * ROOM_M)
     width: float = Field(gt=.2, le=6)
 
 
 class LightStrip(BaseModel):
     """A strip on a wall, kept like a door: which wall, how far from its first corner, how long."""
+    model_config = ConfigDict(allow_inf_nan=False)
+
     wall: int = Field(ge=0)
-    at: float = Field(ge=0)
+    at: float = Field(ge=0, le=4 * ROOM_M)
     length: float = Field(ge=.1, le=20)
     height: float = Field(default=DEFAULT_HEIGHT_M, ge=0, le=3)
     leds: int = Field(default=DEFAULT_LEDS, ge=1, le=1000)
 
 
 class RoomShape(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     outline: list[tuple[float, float]] = Field(min_length=3, max_length=MAX_CORNERS)
     radar: RadarPlace
     items: list[RoomItem] = Field(default=[], max_length=MAX_ITEMS)
@@ -149,6 +160,8 @@ class RoomShape(BaseModel):
             raise ValueError("A light strip is on a wall that no longer exists")
         if any(strip.at + strip.length > lengths[strip.wall] + STRIP_FIT_M for strip in self.lights):
             raise ValueError("A light strip runs past the end of its wall")
+        if any(opening.at + opening.width > lengths[opening.wall] + STRIP_FIT_M for opening in self.openings):
+            raise ValueError("A door or window runs past the end of its wall")
         return self
 
 
@@ -460,6 +473,13 @@ def create_app(hub):
     app = FastAPI(title="S2I Hub", lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*LOCAL_HOSTS, "testserver"])
+
+    @app.exception_handler(RequestValidationError)
+    async def refused(request: Request, error: RequestValidationError):
+        """What was wrong and where, never what was sent: echoed, an Infinity could not be written as JSON and the
+        refusal became a 500 (sixth review, 11/21), and nothing typed, a password included, should come back."""
+        return JSONResponse({"detail": [{"loc": list(item.get("loc", ())), "msg": item.get("msg", ""), "type": item.get("type", "")}
+                                        for item in error.errors()]}, status_code=422)
 
     @app.middleware("http")
     async def reject_foreign_origin(request: Request, call_next):

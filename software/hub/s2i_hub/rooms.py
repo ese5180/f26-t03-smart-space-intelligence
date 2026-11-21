@@ -94,9 +94,22 @@ def _good_height(row):
             and row.get("unit") in HEIGHT_UNITS)
 
 
+def _finite(value):
+    """No Infinity or NaN anywhere in it: one door at Infinity saved, and the room could never be read again (sixth
+    review, 11/21)."""
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, dict):
+        return all(map(_finite, value.values()))
+    if isinstance(value, list):
+        return all(map(_finite, value))
+    return True
+
+
 def _good_shape(shape):
     return (isinstance(shape, dict) and _numbers(shape.get("radar"), DEFAULT_RADAR) and isinstance(shape.get("outline"), list)
-            and all(isinstance(corner, list) and len(corner) == 2 and _numbers(dict(enumerate(corner)), (0, 1)) for corner in shape["outline"]))
+            and all(isinstance(corner, list) and len(corner) == 2 and _numbers(dict(enumerate(corner)), (0, 1)) for corner in shape["outline"])
+            and _finite(shape))
 
 
 class Rooms:
@@ -168,7 +181,10 @@ class Rooms:
             self.shape_path.unlink(missing_ok=True)
         else:
             _write(self.shape_path, json.dumps(shape, indent=1))
-            if not self.height or self.height["height"] != shape["radar"]["height"]:
+            # A room saved with the height nobody entered is not someone entering it: the default became "entered", and
+            # the warning that postures are read from an unmeasured height went away (sixth review, 11/21)
+            entered = self.height["height"] if self.height else DEFAULT_RADAR["height"]
+            if shape["radar"]["height"] != entered:
                 self.set_height(shape["radar"]["height"], self.height["unit"] if self.height else "m")
         return shape
 

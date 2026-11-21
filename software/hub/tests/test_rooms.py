@@ -195,6 +195,28 @@ class Api(unittest.TestCase):
         self.assertEqual(self.client.put(SHAPE, json=low).status_code, 422, "a drawn room has the same limits")
         self.assertFalse(self.client.get(HEIGHT).json()["entered"])
 
+    def test_a_room_saved_with_the_height_nobody_entered_leaves_it_not_entered(self):
+        """Sixth review, 11/21: saving any room turned the default height into one entered, and the warning went."""
+        self.assertEqual(self.client.put(SHAPE, json={"outline": L_ROOM, "radar": DEFAULT_RADAR}).status_code, 200)
+        self.assertFalse(self.client.get(HEIGHT).json()["entered"])
+        check = next(c for c in self.client.get("/api/check").json() if c["name"] == "Radar height is set")
+        self.assertFalse(check["good"])
+        self.client.put(SHAPE, json={"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "height": 1.7}})
+        self.assertTrue(self.client.get(HEIGHT).json()["entered"], "changed in the Room page, it was entered there")
+
+    def test_a_door_off_its_wall_or_at_infinity_is_refused_and_the_room_still_reads(self):
+        """Sixth review, 11/21: a door at Infinity was saved, and the Room page could never open again."""
+        good = {"outline": L_ROOM, "radar": DEFAULT_RADAR, "openings": [{"type": "window", "wall": 1, "at": .5, "width": 2}]}
+        self.assertEqual(self.client.put(SHAPE, json=good).status_code, 200)
+        past = {**good, "openings": [{"type": "window", "wall": 1, "at": 2.5, "width": 2}]}   # wall 1 is 3 m long
+        self.assertEqual(self.client.put(SHAPE, json=past).status_code, 422)
+        far = '{"outline": [[0,0],[5,0],[5,3],[3,3],[3,5],[0,5]], "radar": %s, "openings": [{"type": "door", "wall": 1, "at": Infinity, "width": 1}]}'
+        import json
+        reply = self.client.put(SHAPE, content=far % json.dumps(DEFAULT_RADAR), headers={"Content-Type": "application/json"})
+        self.assertEqual(reply.status_code, 422)
+        self.assertEqual(self.client.get(SHAPE).status_code, 200)
+        self.assertEqual(self.client.get(SHAPE).json()["shape"]["openings"][0]["at"], .5)
+
     def test_a_drawn_room_and_the_entered_height_are_one_height(self):
         self.client.put(HEIGHT, json={"height": 2.0, "unit": "ft"})
         self.client.put(SHAPE, json={"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "height": 1.2}})
