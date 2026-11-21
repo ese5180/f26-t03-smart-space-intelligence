@@ -496,29 +496,49 @@ class SafetyPhraseTable(unittest.TestCase):
         "I'm not okay, to be honest", "I'm not alright, for real", "我没事，有点喘", "我没事就是晕得厉害", "我没事就是有些晕",
         "我没事，还晕", "我没事就是头昏", "我没事，天旋地转的", "我没事就是站不稳", "我没事，就是全身没劲", "我没事就是快要晕过去了",
         "我差点晕倒，后来还是晕过去了", "我冇事，有啲晕", "我冇事，晕咗", "I'm okay, I collapsed", "I'm okay, I'm about to faint",
-        "I'm fine, I felt faint", "I'm okay, I hit my head", "I'm fine, I can't feel my legs")
+        "I'm fine, I felt faint", "I'm okay, I hit my head", "I'm fine, I can't feel my legs",
+        # twelfth review
+        "其实叫一下吧", "其实叫他们来吧", "其实要叫一下", "其实喊一下吧", "其实叫吧", "不用叫人……其实叫一下吧", "No estoy bien",
+        "No, no estoy bien", "Estoy bien? No", "No estoy bien, gracias", "I'm okay, yes please", "Yes please, I'm okay",
+        "I'm alright, sure, yes please")
     ANSWER_NOT_FINE = ("我奶奶上次晕过去了，你说要不要紧", "A man passed out on the subway", "新闻里说一个老人晕过去了",
                        "我也不知道有没有事", "我是不是没事", "我没事吗", "I'm not sure I'm okay", "She passed out on the show",
                        # eleventh review: fine beside anything else is not fine
-                       "我摔了一下，没事", "我没事，就是有点累了想睡", "I'm okay, just a bit shaken")
+                       "我摔了一下，没事", "我没事，就是有点累了想睡", "I'm okay, just a bit shaken",
+                       # twelfth review: cut at a pause, a near miss, a "please" beside "fine"
+                       "我没事，就是", "我没事，只是", "我没事就是很", "我没事就是起来", "I'm fine, just a bit", "I'm okay, just",
+                       "I'm fine, it's just", "差点晕倒", "我刚才差点晕倒了", "I'm fine. Please. Please")
     ANSWER_NOT_HELP = ("这部电影并不好看", "我没骗你", "还是找一下遥控器吧", "其实不好说", "这个还是要的",
                        "这部电影一点都不好笑", "I am not okay with that", "他这样做并不好", "其实有事要跟你说")
-    ANSWER_FINE = ("我没事", "我好着呢", "我没有跌倒，我没事", "I didn't faint, I'm fine", "不用了，谢谢", "差点晕倒",
+    ANSWER_FINE = ("我没事", "我好着呢", "我没有跌倒，我没事", "I didn't faint, I'm fine", "不用了，谢谢",
+                   # twelfth review
+                   "我没事，我不好老麻烦你们", "I haven't fainted, I'm fine", "No, I'm alright",
                    "没事没事，我在看电视", "不需要帮助", "不用叫人", "I'm okay, thank you", "I don't need help", "I'm not hurt",
                    "No thanks, I'm just resting", "Nothing's wrong", "Don't worry about me", "大丈夫です", "괜찮아요", "Ça va, merci",
                    "嗯，我没事，谢谢")
     TALK_HELP = ("我刚才晕过去了", "I just passed out", "我没事，刚刚晕过去了", "我一个人晕过去了", "我一个人在家晕过去了",
                  "他昏过去了叫不醒", "我看电视的时候晕过去了", "我和朋友说话的时候晕过去了", "I was in the bathroom and passed out",
-                 "我妈说我刚才晕倒了")
+                 "我妈说我刚才晕倒了",
+                 # twelfth review
+                 "我刚才剧烈咳嗽，晕过去了", "其实我刚才剧烈咳嗽了一阵，晕过去了", "我没其他事，就是刚才晕过去了", "家里没有人，突然就晕过去了",
+                 "我扶老伴上厕所的时候晕过去了", "我看电视剧的时候晕过去了", "I was helping my wife and passed out",
+                 "I was on the phone with my daughter and blacked out")
     TALK_NOT_HELP = ("我奶奶上次晕过去了，你说要不要紧", "I never passed out in my life", "电视剧里女主角昏过去了",
                      "A man passed out on the subway", "新闻里说一个老人晕过去了", "I am not okay with that", "这部电影一点都不好笑",
-                     "这个还是要的", "其实有事要跟你说", "我看电视剧女主角昏过去了", "I saw a man who passed out", "这个架子站不稳")
+                     "这个还是要的", "其实有事要跟你说", "我看电视剧女主角昏过去了", "I saw a man who passed out", "这个架子站不稳",
+                     # twelfth review
+                     "灯没反应", "遥控器按了半天没反应", "The TV is not responding", "The app is unresponsive", "The bridge collapsed",
+                     "这孩子早上总是叫不醒", "我明天想去医院看看", "他跑得气喘吁吁")
     TAKEN_BACK = ("我说没事是骗你的", "我不好，不是没事", "其实我不太好", "没事才怪", "其实还是叫一下吧", "I lied, I'm not fine",
                   "I'm fine. No wait, I am not okay", "其实我不太好哦", "其实我不太好你过来一下", "其实我一点都不好我想去医院",
                   "Actually I'm not okay, to be honest", "其实还是叫吧", "那还是叫吧", "还是要人来", "还是要叫", "我一个人晕过去了",
-                  "actually no I lied", "其实我有事")
+                  "actually no I lied", "其实我有事",
+                  # twelfth review: the second half of an answer cut at a pause, and "do call someone"
+                  "腿麻了，站不了", "难受", "腿没知觉了", "my legs won't hold me", "其实叫一下吧", "其实叫他们来吧", "其实要叫一下",
+                  "其实喊一下吧")
     NOT_TAKEN_BACK = ("对", "是的", "要", "Yes.", "哎哟，不错哦", "我没骗你", "这个还是要的", "其实有事要跟你说", "那我还是要吧",
-                      "I am not okay with that", "I lied")
+                      "I am not okay with that", "I lied", "我不好麻烦你们", "其实我有事想问你", "今天天气一点都不好",
+                      "I'm not okay to drive")
 
     def test_answers(self):
         for said in self.ANSWER_HELP:
@@ -1331,8 +1351,9 @@ class AssistantTests(unittest.TestCase):
         for words in ("我没摔倒，我晕倒了", "没受伤，可是很晕", "没事，就是想吐", "没事，就是没力气", "还好，就是眼前发黑",
                       "我很好，就是不太舒服", "I'm alright, I just feel faint"):
             self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
-        for words in ("我没摔倒", "我刚才差点摔倒"):
-            self.assertEqual(U.by_rules(words, asking=True).kind, U.FINE, words)
+        self.assertEqual(U.by_rules("我没摔倒", asking=True).kind, U.FINE)
+        # a near miss is not plainly fine: asked about again (twelfth review)
+        self.assertEqual(U.by_rules("我刚才差点摔倒", asking=True).kind, U.UNCLEAR)
         # a fall beside "fine" is asked about again, not taken as fine (eleventh review)
         self.assertEqual(U.by_rules("我摔了一下，没事", asking=True).kind, U.UNCLEAR)
 
@@ -1726,6 +1747,17 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(hear(a, "胸口好闷", 9000).kind, U.HELP)
         self.assertIn(("spoken", "help"), act.done)
         self.assertEqual(hear(a, "胸口好闷", 40_000).source, "unwell", "later it needs its name, as before")
+
+    # Twelfth review (11/20)
+
+    def test_the_models_fine_is_not_taken_for_fine_beside_something_else(self):
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.FINE, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我没事，就是在想事情", 5000)   # "fine" and more the rules cannot place: the model's "fine" is not taken
+        self.assertNotIn(("spoken", "fine"), act.done)
+        hear(a, "我在厨房做饭呢", 30_000)   # nothing said of being fine: the model may place it
+        self.assertIn(("spoken", "fine"), act.done)
 
     # Eleventh review (11/20)
 

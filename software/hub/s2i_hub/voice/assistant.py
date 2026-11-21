@@ -648,6 +648,8 @@ class Assistant:
         meaning = U.by_rules(said, asking=True)
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:
             better = await self.act.llm(said, True)
+            if better is not None and better.kind == U.FINE and U.fine_beside_more(said):
+                better = None   # "fine" beside something else is asked about again, whatever the model says (twelfth review)
             if better is not None and better.kind not in (U.NONE,):
                 meaning = better
         self._note(meaning, text, lang, woke)

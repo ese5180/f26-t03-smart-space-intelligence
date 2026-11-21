@@ -57,7 +57,9 @@ NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|�
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help (needed|thanks|required|necessary)|need no help|not hurt|"
                      r"no pain|(doesn'?t|does not) hurt|"
                      r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe", re.I)
-HELP_WORDS = re.compile(r"叫不醒|没(有)?反应|醒不过来|won'?t wake( up)?|not responding|unresponsive|(要|得|想)去医院|头(还|还是|一直|老是)(有点|很|好)?晕(?!车|船|机)|(还|还是|一直|老是)(有点|很|好)晕(?!车|船|机)|帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|(?<!心)疼)|起不来|起不了|爬不起来|动不了|"
+HELP_WORDS = re.compile(r"(他|她|人|老人|奶奶|爷爷|姥姥|姥爷|外婆|外公|妈|爸|老伴|老公|老婆|病人)\S{0,4}(没(有)?反应|叫不醒|醒不过来|不省人事)|"
+                        r"\b(he|she|they|my \w+|someone|somebody)\b[^.!?]{0,20}\b(won'?t wake( up)?|not responding|unresponsive|"
+                        r"isn'?t responding)|(要|得)去医院|头(还|还是|一直|老是)(有点|很|好)?晕(?!车|船|机)|(还|还是|一直|老是)(有点|很|好)晕(?!车|船|机)|帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|(?<!心)疼)|起不来|起不了|爬不起来|动不了|"
                         r"扶(我|一下我)|拉我一把|我?需要(医生|大夫|护士)|送我去医院|叫(救护车|医生)|我卡住了|下不了床|"
                         r"(浴缸|浴盆|床|马桶|椅子)(里|上)?(出不来|下不来|起不来)|我出血了|在流血|眼前发黑|(好|很|特别|有点)晕|"
                         r"烫伤|被烫|骨头断|(要|得)去医院|我出不来|被卡住|"
@@ -87,14 +89,15 @@ FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|
                     r"転んだ|넘어졌", re.I)
 # Feeling unwell, said plainly: it asks "shall I call the staff?" first, as for what only the model hears, but needs no
 # model ("我胸口好闷" was missed with Save graphics memory on: fourth review)
-UNWELL = re.compile(r"(?<![可])喘(?!口气|气儿)|晕得(厉害|不行|很)|(有些|还|一直|还是)晕(?!车|船|机)|头昏|天旋地转|(?<!子)站不稳|"
+UNWELL = re.compile(r"(?<![可气])喘(?!吁|口气|气儿)|^(好|很|有点)?难受|站不了|站不住|走不了|走不动|没(有)?知觉|"
+                    r"my legs (won'?t|can'?t|don'?t) (hold|carry) me|my legs gave (out|way)|light-?headed|(head|room) is spinning|晕得(厉害|不行|很)|(有些|还|一直|还是)晕(?!车|船|机)|头昏|天旋地转|(?<!子)站不稳|"
                     r"(全身|浑身|身上)(没劲|无力|发软|发抖)|快要?(晕倒|晕过去|昏倒|昏过去)|有啲晕|晕咗|头好晕|"
-                    r"\bcollapsed\b|about to faint|(felt|feel|feeling) (so |very |really )?faint\b|hit my head|"
+                    r"\bi (just |have |had |'ve )?collapsed\b|about to faint|(felt|feel|feeling) (so |very |really )?faint\b|hit my head|"
                     r"can'?t feel my (legs?|arms?|feet|hands?|body)|胸(口)?(好|很|有点)?闷|我(好|很|有点|特别)?难受|(好|很|有点|特别)难受|(?<!别)心慌(?!慌)|"
                     r"我(快|好像|感觉|要)?(不行了|撑不住)|想吐|恶心|没力气|浑身无力|腿软|腿没劲|不大舒服|觉得不(太)?对劲|"
                     r"感觉不(太)?好|要死了|吐了|发烧|说不出话|好冷|^我晕$|好害怕|尿裤子|"
-                    r"i'?m not feeling (so |very )?well|i'?m going to be sick|i'?m not (fine|okay|ok|alright|all right)\b(?! (with|about) (that|this|it|him|her|them|you|the|my|your|me)\b)|"
-                    r"i don'?t think i'?m (fine|okay|ok|alright|all right)|\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b(?! (with|about) (that|this|it|him|her|them|you|the|my|your|me)\b)|"
+                    r"i'?m not feeling (so |very )?well|i'?m going to be sick|i'?m not (fine|okay|ok|alright|all right)\b(?! (with|about) (that|this|it|him|her|them|you|the|my|your|me)\b| to (drive|go|do|work|talk|eat|leave|come|walk)\b)|"
+                    r"i don'?t think i'?m (fine|okay|ok|alright|all right)|\bi am not (feeling )?(fine|okay|ok|alright|all right|well)\b(?! (with|about) (that|this|it|him|her|them|you|the|my|your|me)\b| to (drive|go|do|work|talk|eat|leave|come|walk)\b)|"
                     r"i don'?t feel (so |very )?(well|good|right|okay|ok|alright|all right)(?! (about|with|for))|"
                     r"i (just |really |kind of )?feel (sick|unwell|faint|awful|terrible|weak|dizzy)(?! (of|for|about))|"
                     r"not feeling well|^(i'?m )?not (so |very )?(ok|okay|alright|all right|good|well)$", re.I)
@@ -105,14 +108,13 @@ ASKING_HELP = re.compile(r"^(我)?(很|好|特别)?不(太)?好(啊|呀)?$|^not 
 # "I'm fine. Actually no, I lied" (seventh to eleventh reviews). Heard as an answer, and for a while after "I'm fine"
 # (RETRACT). "不好" said of themselves, not "不好笑/不好看/不好说" ("这部电影一点都不好笑" is talk: tenth review); what
 # follows it does not matter, the recogniser often writes no punctuation (eleventh review).
-_NOT_A_FEELING = r"(?!看|吃|玩|听|用|说|意思|办|弄|找|过|像|笑|使|惹|讲|写|买|卖|走|开|做|拿|放|骑|喝|闻|穿|戴|认|记|学|画|唱|跳|在|于|处理|搞)"
-_OK_WITH = r"(?! (with|about) (that|this|it|him|her|them|you|the|my|your|me)\b)"
+_NOT_A_FEELING = r"(?!看|吃|玩|听|用|说|意思|办|弄|找|过|像|笑|使|惹|讲|写|买|卖|走|开|做|拿|放|骑|喝|闻|穿|戴|认|记|学|画|唱|跳|在|于|处理|搞|麻|老|打扰|问|请)"
+_OK_WITH = r"(?! (with|about) (that|this|it|him|her|them|you|the|my|your|me)\b| to (drive|go|do|work|talk|eat|leave|come|walk)\b)"
 RETRACT = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还好|挺好|很好)(是|都是)?(骗|假)|"
                      r"((其实|还是)我?|我|身体|身上)(并|一点(都|也))?(不太?好受|不太?好" + _NOT_A_FEELING + r")|"
-                     r"(?<![这那个部])一点(都|也)不好" + _NOT_A_FEELING + r"|"
-                     r"(其实|那|那就)?还是(要|得)?(叫|喊)(吧|人|一下|个人|他们|工作人员|护士)|还是要(叫|人)|"
+                     r"(其实|那|那就|还是)(还是)?(要|得)?(叫|喊)(吧|人|一下|个人|他们|工作人员|护士)|还是要(叫|人)|"
                      r"(其实|还是)(得|要)?找(人|个人|他们|工作人员|护士)|"
-                     r"(其实|还是)我?有事(?!要|跟|和|找|做|出|去|情|儿|没)|"
+                     r"(其实|还是)我?有事(?!要|跟|和|找|做|出|去|情|儿|没|想|问|请|麻烦)|"
                      r"\bi lied\b.{0,24}\b(fine|okay|ok|alright|all right)\b|\b(fine|okay|ok|alright|all right)\b.{0,24}\bi lied\b|"
                      r"\b(actually|no|wait)\b.{0,12}\bi lied\b|"
                      r"i don'?t think i'?m (fine|ok|okay|alright|all right|good)|"
@@ -120,7 +122,7 @@ RETRACT = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还�
                      r"\b(i am|i'?m) (really |actually )?not (really |actually )?(feeling )?(fine|okay|ok|alright|all right|well)\b"
                      + _OK_WITH, re.I)
 # And only as an answer to "do you want me to get someone?": "还是要吧", "其实我有事", "not fine"
-NOT_FINE = re.compile(RETRACT.pattern + r"|还是要吧|"
+NOT_FINE = re.compile(RETRACT.pattern + r"|还是要吧|\bno,?\s+(no,?\s+)?estoy bien\b|\bestoy bien\s+no\b|\byes,?\s+please\b|"
                       r"^not (really )?(fine|okay|ok|alright|all right)$", re.I)
 # Not knowing whether they are all right is no answer: asked again, the model first (seventh review)
 UNSURE = re.compile(r"是不是没事|不知道|不清楚|说不好|说不准|不确定|没事(吗|么)|(not|i'?m not) sure|i don'?t know|no idea", re.I)
@@ -129,24 +131,43 @@ UNSURE = re.compile(r"是不是没事|不知道|不清楚|说不好|说不准|�
 # cannot list every way of not being fine; this way one they miss costs a question, not a person left on the floor
 # (eleventh review).
 FINE_EXTRA = re.compile(r"嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|诶|哇|唉|哎|呃|谢谢|谢了|多谢|真的|真|都|挺|还|也|我|你|是|就|很|"
+                        r"(不好|不想|不用|不要)(老|总|一直)?(麻烦|打扰)(你们|你|大家|别人)?|不好意思|"
                         r"好的|好|行|对|放心|别担心|不用担心|擔心|担心|不用麻烦|不麻烦|不用|不需要|别叫人|不用叫人|不要叫人|没什么|没啥|一切|"
                         # what they are doing, said plainly ("没事没事，我在看电视"); never the floor
                         r"刚才|刚刚|只是|就是|只|一会儿?|在|看|电视|书|报纸|手机|休息|躺着?|坐着?|歇着?|捡东西|找东西|拿东西|"
                         r"です|ます|ありがとう|ございます|저는|전|요|아요|어요|습니다|감사합니다|merci|danke|gracias|grazie|"
-                        r"\b(i'?m|i am|i|yes|yeah|yep|no|nope|okay|ok|thanks|thank you|really|just|totally|honestly|seriously|please|"
-                        r"all|good|fine|everything|it'?s|is|don'?t worry|no need|no thanks|sure|right|resting|relaxing|reading|"
+                        r"\b(i'?m|i am|i|okay|ok|thanks|thank you|really|just|totally|honestly|seriously|"
+                        r"all|good|fine|everything|it'?s|is|don'?t worry|no need|no thanks|resting|relaxing|reading|"
                         r"watching tv|taking a rest|a bit|tired)\b", re.I)
 
 
 # A fall or a faint denied, beside "fine": "我没有跌倒，我没事", "I didn't faint, I'm fine". Only here: taken out of the
 # sentence, "我没跌倒，我是晕了" read as fine (eighth review).
-DENIED_FALL = re.compile(r"没(有)?(跌倒|滑倒|晕倒|昏倒|晕过去|摔倒|摔)|\b(didn'?t|did not|never|haven'?t) (faint|fall|pass out|black out)"
+DENIED_FALL = re.compile(r"没(有)?(跌倒|滑倒|晕倒|昏倒|晕过去|摔倒|摔)|"
+                         r"\b(didn'?t|did not|never|haven'?t|have not|hasn'?t|wasn'?t) (faint(ed)?|fall(en)?|fell|pass(ed)? out|black(ed)? out)"
                          r"|\bi'?m not hurt\b", re.I)
 
 
+# An answer that stops at "就是", "but" or "just" was cut at a pause, the rest of it still to come ("我没事，就是", 450 ms,
+# "腿麻了，站不了"); one that nearly fell or fainted is not plainly fine (twelfth review).
+UNFINISHED = re.compile(r"(就是|只是|但是|可是|不过|就|只|很|还|有点|有些|\bbut|\bjust|\bexcept|\bit'?s just|\ba bit|\ba little|"
+                        r"\bonly|\bstill|(就是|只是)\s*(起来|站起来|走路|一动|动一下))\s*$", re.I)
+NEAR_MISS = re.compile(r"差点|差一点|险些|快要|\balmost\b|\bnearly\b", re.I)
+
+
 def only_fine(said):
-    """Nothing but saying they are fine (and thanks, fillers, "don't worry", a fall denied)."""
-    return not FINE_EXTRA.sub(" ", FINE_WORDS.sub(" ", DENIED_FALL.sub(" ", NEGATED.sub(" ", said)))).strip()
+    """Nothing but saying they are fine (and thanks, fillers, "don't worry", a fall denied), and said to its end."""
+    if UNFINISHED.search(said) or NEAR_MISS.search(said):
+        return False
+    left = NEGATED.sub(" ", said)   # first: "no help needed", "No necesito ayuda"
+    left = re.sub(r"^\s*(no|nope|nah)\b", " ", left)   # "No, I'm alright": no, nobody needed
+    return not FINE_EXTRA.sub(" ", FINE_WORDS.sub(" ", DENIED_FALL.sub(" ", left))).strip()
+
+
+def fine_beside_more(said):
+    """"Fine" said beside something else, which may be what matters: the model's "fine" is not taken for it."""
+    said = clean(said)
+    return bool(FINE_WORDS.search(said) or NEGATED.search(said)) and not only_fine(said)
 
 
 # Fainting (seventh to eleventh reviews). As an answer it is a call whoever is said to have fainted, unless denied right
@@ -154,19 +175,22 @@ def only_fine(said):
 # be speaking of the person asked about ("她晕倒了，没反应"). In talk, only of themselves ("我一个人在家晕过去了"), not of
 # someone else ("我奶奶上次晕过去了", "A man passed out on the subway").
 FAINTED = re.compile(r"晕倒|昏倒|晕过去|昏过去|晕厥|昏厥|\bfainted\b|passed out|blacked out", re.I)
-DENIED_BEFORE = re.compile(r"(没|没有|不会|差点|差一点|险些|别|不要|(?<!不)小心|快要|快)$|\b(never|almost|nearly|not)\s*$", re.I)
+DENIED_BEFORE = re.compile(r"(没|没有|不会|差点|差一点|险些|别|不要|(?<!不)小心|快要|快)$|"
+                           r"\b(never|almost|nearly|not|haven'?t|hasn'?t|didn'?t|did not|have not|wasn'?t)\s*$", re.I)
 _FAINT_ZH = re.compile(r"晕倒|昏倒|晕过去|昏过去|晕厥|昏厥")
 _FAINT_EN = re.compile(r"\b(fainted|passed out|blacked out)\b", re.I)
 # Someone else, as a person ("the toilet" is not one: eleventh review)
-_OTHER_ZH = re.compile(r"他|她|它|人家|女主|男主|主角|演员|奶奶|爷爷|姥姥|姥爷|外婆|外公|妈|爸|朋友|同事|邻居|老伴|老公|老婆|孩子|儿子|"
-                       r"女儿|哥|姐|弟|妹|别人|有人|老人|路人|新闻|剧|电影|病人")
+_OTHER_ZH = re.compile(r"(?<!其)他|她|(?<!其)它|人家|女主|男主|主角|演员|奶奶|爷爷|姥姥|姥爷|外婆|外公|妈|爸|朋友|同事|邻居|老伴|老公|"
+                       r"老婆|孩子|儿子|女儿|哥|姐|弟|妹|别人|(?<!没)有人|老人|路人|新闻|电视剧|剧里|剧中|电影|病人")
 _OTHER_EN = re.compile(r"\b(she|he|they|someone|somebody|his|her|their|my (mom|mother|dad|father|wife|husband|friend|grandma|"
                        r"grandpa|grandmother|grandfather|son|daughter|brother|sister|partner|neighbou?r)|(a|an|the|this|that) "
                        r"(man|woman|guy|lady|person|kid|child|boy|girl|actor|actress|patient|old (man|woman|lady|person)))\b", re.I)
 
 
 # "和朋友说话的时候": someone they were with, not the one who fainted
-_WITH_OTHER = re.compile(r"(和|跟|与|同|陪|给|对)(" + _OTHER_ZH.pattern + ")")
+_WITH_OTHER = re.compile(r"(和|跟|与|同|陪|给|对|扶|帮|带|送|看|找|叫|喊)(" + _OTHER_ZH.pattern + ")")
+_WITH_OTHER_EN = re.compile(r"\b(with|helping|helped|help|for|to|beside|next to|carrying|holding|lifting)\s+(my|his|her|the|a|an|our)\s+\w+",
+                            re.I)
 
 
 def self_fainted(said):
@@ -180,14 +204,14 @@ def self_fainted(said):
     for m in _FAINT_EN.finditer(said):
         before = said[:m.start()][-40:]
         mine = list(re.finditer(r"\bi\b|\bi'?m\b|\bi'?ve\b", before, re.I))
-        if mine and not _OTHER_EN.search(before[mine[-1].end():]):
+        if mine and not _OTHER_EN.search(_WITH_OTHER_EN.sub(" ", before[mine[-1].end():])):
             return True
     return False
 
 
 def others_fainted(said):
     """Someone else named before the fainting ("电视剧里女主角昏过去了", "A man passed out on the subway")."""
-    return (any(_OTHER_ZH.search(said[:m.start()][-8:]) for m in _FAINT_ZH.finditer(said))
+    return (any(_OTHER_ZH.search(re.split(r"\s", said[:m.start()])[-1][-8:]) for m in _FAINT_ZH.finditer(said))
             or any(_OTHER_EN.search(said[:m.start()][-30:]) for m in _FAINT_EN.finditer(said)))
 
 
