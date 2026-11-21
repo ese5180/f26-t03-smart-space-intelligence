@@ -433,7 +433,7 @@ class Hub:
     async def _stop_voice(self):
         if self.voice:
             voice, self.voice = self.voice, None
-            await voice.stop()
+            await voice.shut_down()
 
     def _voice_settings(self, was, now):
         """Turning the assistant on or off, Save graphics memory, or another port restarts it; the volume goes to the

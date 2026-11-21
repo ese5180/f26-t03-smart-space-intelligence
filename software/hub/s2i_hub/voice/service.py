@@ -130,7 +130,10 @@ class VoiceService:
             self.llm_problem = None
             await asyncio.to_thread(lmstudio.release, url, model)
 
-    async def stop(self):
+    async def shut_down(self):
+        """The worker and the node's port let go. It was called stop, and stop (quiet, for the assistant) defined
+        further down replaced it: every change of voice, model or port left the old worker running and the port held,
+        so the new one could not open the speaker (11/20)."""
         if self.worker:
             await asyncio.to_thread(self.worker.stop)
         if self.link:

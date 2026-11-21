@@ -1815,6 +1815,16 @@ class ApiTests(unittest.TestCase):
             self.assertIn("without", state["problem"])
             self.assertEqual(client.post("/api/voice/wake").status_code, 409)
 
+    def test_a_change_of_voice_lets_the_old_worker_and_the_speakers_port_go(self):
+        """11/20: changing the voice left the old worker running and COM26 held; the new one could not open it."""
+        from s2i_hub.voice.service import VoiceService
+        service = VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        self.hub.voice = service
+        asyncio.run(self.hub._stop_voice())
+        service.worker.stop.assert_called_once_with()
+        service.link.stop.assert_called_once_with()
+        self.assertIsNone(self.hub.voice)
+
     def test_whose_voice_can_be_chosen(self):
         """11/20: Serena with the warm way of speaking was "太温柔，太夹了"."""
         with TestClient(create_app(self.hub)) as client:
