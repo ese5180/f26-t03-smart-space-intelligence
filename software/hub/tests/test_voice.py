@@ -2267,6 +2267,13 @@ class ServiceTests(unittest.TestCase):
         self.service.link = None
         self.assertIsNone(self.service.brief()["node"])
 
+    def test_every_page_has_the_volume_as_set_and_its_floor_for_alerts(self):
+        """The top bar's volume (11/21): the setting, not the node's, which is higher while it asks or alarms."""
+        self.service.settings["volume"] = 35
+        self.service.link = None
+        self.assertEqual((self.service.brief()["volume"], self.service.brief()["alert_volume"]), (35, 60))
+        self.assertEqual(self.service.snapshot()["volume"], 35)
+
     def test_what_the_node_hears_itself_say_is_not_sent_and_listening_starts_again_after(self):
         self.service._mic(1, L.MIC_PLAYING, b"\x00\x00")
         self.service._mic(2, L.MIC_PLAYING, b"\x00\x00")

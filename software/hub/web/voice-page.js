@@ -53,6 +53,7 @@ export class VoicePage {
     $('voice-speaker').addEventListener('change', () => this.change({speaker: $('voice-speaker').value}));
     $('voice-style').addEventListener('change', () => this.change({style: $('voice-style').value.trim()}));
     const slide = (id, key, scale = 1) => $(id).addEventListener('input', () => {
+      this.touched = Date.now();
       this.showRanges();
       this.change({[key]: Number($(id).value) / scale}, true);
     });
@@ -242,6 +243,13 @@ export class VoicePage {
     sum.textContent = state === 'problem' ? 'Not running' : state === 'off' ? 'Off' : node?.connected ? 'Speaker node connected' : 'Speaker node not found';
     sum.dataset.tone = state === 'problem' || (s.running && !node?.connected) ? 'warn' : '';
     $('voice-saying').textContent = s.saying?.text ?? '-';
+    // The volume moves from the top bar and from "大声点" too: shown here unless it is being moved here
+    if (s.volume != null && this.values && this.values.volume !== s.volume && !('volume' in this.pending)
+        && Date.now() - (this.touched ?? 0) > 1500) {
+      this.values.volume = s.volume;
+      $('voice-volume').value = s.volume;
+      this.showRanges();
+    }
     const info = s.worker?.info;
     const llm = s.mode === 'light' ? 'rules only' : s.llm_problem ? `rules only (${s.llm_problem})` : 'rules and the language model';
     $('voice-engines').textContent = !s.running ? '-' : info

@@ -466,6 +466,8 @@ class VoiceService:
         status = (node or {}).get("status") or {}
         return {"running": self.problem is None and bool(self.worker and self.worker.ready),
                 "state": self.assistant.state(now), "awake_s": left, "enabled": self.settings["enabled"],
+                # as set (the top bar's volume, the Voice page, "大声点"); the node's own may be higher for an alert
+                "volume": self.settings["volume"], "alert_volume": ALERT_VOLUME,
                 "node": node and {"connected": node["connected"], "port": node["port"], "error": node.get("error"),
                                   "speaker_ok": status.get("speaker_ok"), "mic_ok": status.get("mic_ok"),
                                   "volume": status.get("volume"), "underruns": status.get("underruns")}}
@@ -479,5 +481,5 @@ class VoiceService:
                 "llm_problem": self.llm_problem, "prepared": self.prepared,
                 "node": self.link.snapshot() if self.link else None, "gateway": self.gateway(),
                 "heard": self.heard_count, "saying": self.saying, "recent": list(self.recent), "echo": self.echo,
-                "speech_made": self.speech_made,
+                "speech_made": self.speech_made, "volume": self.settings["volume"],
                 **self.assistant.snapshot(now)}

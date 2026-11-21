@@ -1,0 +1,84 @@
+// Close S²I from inside the Hub (11/21, "关闭系统放到hub里"): the rail's Close asks first, then the Hub closes what the
+// desktop's Close S2I Hub closes: the speaker and the assistant, the light strip, the language model, the Hub and,
+// on Windows, this window (stop.ps1 closes it and says what it closed in a small box).
+const $ = (id) => document.getElementById(id);
+const GIVE_UP_MS = 45_000;   // stop.ps1 waits 20 s for the Hub and then stops it outright: it is over well before this
+const AGAIN = 'To open S²I again, use S2I Hub on the desktop.';
+
+function lines(done) {
+  const said = [];
+  if (done.lights_off?.length) said.push('The light strip is dark.');
+  if (done.lights_not_answering?.length) said.push('The light strip did not answer: it may still be lit.');
+  if (done.model_released) said.push('The language model has left the graphics card.');
+  said.push('The speaker and the voice assistant have stopped.');
+  return said;
+}
+
+export class Closing {
+  constructor(needsHelp) {
+    this.needsHelp = needsHelp;   // () => whether someone may need help now, which closing would end
+    this.closing = false;
+    this.closed = false;
+    this.timer = null;
+    $('close-open').addEventListener('click', () => this.ask());
+    $('close-dialog').addEventListener('close', () => {
+      if ($('close-dialog').returnValue === 'close') this.close();
+    });
+    $('closed-back').addEventListener('click', () => this.back());
+  }
+
+  ask() {
+    $('close-warn').hidden = !this.needsHelp();
+    $('close-dialog').returnValue = '';
+    $('close-dialog').showModal();
+  }
+
+  async close() {
+    this.closing = true;
+    this.show('Closing S²I', [], 'Stopping the speaker, darkening the light strip and unloading the language model.');
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.stuck(), GIVE_UP_MS);
+    let reply;
+    try {
+      reply = await fetch('/api/close', {method: 'POST'});
+    } catch {
+      return;   // the Hub stopped before it answered: its socket closing says it is closed
+    }
+    if (!reply.ok) {
+      this.stuck((await reply.json().catch(() => ({}))).detail);
+      return;
+    }
+    const done = await reply.json().catch(() => ({}));
+    if (done.by === 'hub') this.finished(lines(done));
+  }
+
+  // The Hub's socket closed while closing: it has stopped
+  gone() {
+    if (!this.closed) this.finished([]);
+  }
+
+  finished(said) {
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.show('S²I is closed', said, `You can close this window. ${AGAIN}`);
+  }
+
+  stuck(why) {
+    if (this.closed) return;
+    this.closing = false;
+    this.show('S²I is still running', [], `${why ?? 'It did not close.'} Try again, or use Close S2I Hub on the desktop.`, true);
+  }
+
+  back() {
+    $('closed-screen').hidden = true;
+  }
+
+  show(title, said, note, canGoBack = false) {
+    $('closed-screen').hidden = false;
+    $('closed-screen').dataset.done = String(this.closed);
+    $('closed-title').textContent = title;
+    $('closed-list').replaceChildren(...said.map((words) => Object.assign(document.createElement('li'), {textContent: words})));
+    $('closed-note').textContent = note;
+    $('closed-back').hidden = !canGoBack;
+  }
+}

@@ -2,6 +2,8 @@ import {Activity} from './activity.js';
 import {BRANCH, DeviceString, icon} from './devices.js';
 import {LightsPage} from './lights-page.js';
 import {VoicePage, wakeButton} from './voice-page.js';
+import {Volume} from './volume.js';
+import {Closing} from './closing.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
@@ -202,6 +204,10 @@ const softwarePage = new SoftwarePage(() => hub?.gateways.find((g) => g.kind ===
 const lightsPage = new LightsPage(() => liveSource());
 const voicePage = new VoicePage();
 const showWake = wakeButton($('wake-voice'), $('wake-voice-label'));
+const volume = new Volume();
+// Closing would end a check-in or an alarm in a real room: the dialog says so first
+const closing = new Closing(() => Boolean(hub?.gateways.some((g) => g.kind === 'gateway' && g.care && g.care.stage !== 'remind'))
+  || ['asking', 'alarm'].includes(hub?.voice?.state));
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -1193,6 +1199,7 @@ function render() {
   const g = current();
   renderSources();
   showWake(hub?.voice);
+  volume.show(hub?.voice);
   renderNotices(g);
   renderZones(g);
   renderSoon(g);
@@ -1359,6 +1366,10 @@ function connect() {
     if (selected) loadTimeline();
   });
   socket.addEventListener('close', () => {
+    if (closing.closing) {
+      closing.gone();   // closed on purpose: no "Reconnecting", and nothing to reconnect to
+      return;
+    }
     hubGone();
     setTimeout(connect, 1000);
   });

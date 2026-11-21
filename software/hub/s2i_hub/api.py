@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import gateway_wifi
+from . import closing, gateway_wifi
 from .rooms import (HEIGHT_UNITS, ITEM_TYPES, OPENING_TYPES, RADAR_HEIGHT_M, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area,
                     shortest_wall, tangled)
 from .strips import DEFAULT_HEIGHT_M, DEFAULT_LEDS, walls_of
@@ -465,6 +465,17 @@ def create_app(hub):
         done = await hub.close_down()
         hub.quit()
         return done
+
+    @app.post("/api/close", status_code=202)
+    async def close_everything():
+        """The Hub's own Close S²I: what the desktop's Close S2I Hub does, this window included. stop.ps1 does it where
+        it can (it asks for /api/quit itself, then closes the windows and says what it closed); elsewhere the Hub
+        closes down here and the page says what it managed."""
+        if closing.run_stop_script():
+            return {"by": "stop.ps1"}
+        done = await hub.close_down()
+        hub.quit()
+        return {"by": "hub", **done}
 
     @app.get("/api/timeline")
     async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500)):
