@@ -243,7 +243,7 @@ class MeaningTests(unittest.TestCase):
 
     def test_answers_that_mean_fine(self):
         said = ["我没事", "我没关系", "不用不用，我自己能起来", "我很好，别担心", "I'm fine, thank you", "I’m okay", "no thanks",
-                "不需要帮助", "我不疼", "我摔了一下，没事", "大丈夫です", "괜찮아요", "冇事", "estoy bien", "没事没事，我在看电视"]
+                "不需要帮助", "我不疼", "大丈夫です", "괜찮아요", "冇事", "estoy bien", "没事没事，我在看电视"]
         self.assertEqual(set(self.kinds(said).values()), {U.FINE}, self.kinds(said))
 
     def test_answers_that_mean_help(self):
@@ -430,7 +430,7 @@ class NotFineTests(unittest.TestCase):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
 
     def test_what_still_is_fine(self):
-        for said in ("我没事", "我好着呢", "我没有跌倒，我没事", "I didn't faint, I'm fine", "我摔了一下，没事",
+        for said in ("我没事", "我好着呢", "我没有跌倒，我没事", "I didn't faint, I'm fine",
                      "不用了，谢谢"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
@@ -442,8 +442,9 @@ class EighthReviewRuleTests(unittest.TestCase):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
 
     def test_everyday_talk_is_not_a_call(self):
-        for said in ("这部电影并不好看", "我没骗你", "还是找一下遥控器吧", "其实不好说", "She passed out on the show", "这个还是要的"):
+        for said in ("这部电影并不好看", "我没骗你", "还是找一下遥控器吧", "其实不好说", "这个还是要的"):
             self.assertNotEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+        self.assertNotEqual(U.by_rules("She passed out on the show").kind, U.HELP)
         for said in ("我奶奶上次晕过去了，你说要不要紧", "I never passed out in my life", "电视剧里女主角昏过去了"):
             self.assertNotEqual(U.by_rules(said).kind, U.HELP, said)
 
@@ -462,6 +463,8 @@ class NinthReviewRuleTests(unittest.TestCase):
     def test_someone_elses_fainting_or_a_denied_one_is_not(self):
         for said in ("我奶奶上次晕过去了，你说要不要紧", "I never passed out in my life", "电视剧里女主角昏过去了",
                      "She passed out on the show", "差点晕倒", "I didn't faint, I'm fine"):
+            self.assertNotEqual(U.by_rules(said).kind, U.HELP, said)   # in talk; as an answer someone else's is a call
+        for said in ("I never passed out in my life", "差点晕倒", "I didn't faint, I'm fine"):
             self.assertNotEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
 
     def test_taking_back_fine_is_help(self):
@@ -483,19 +486,37 @@ class SafetyPhraseTable(unittest.TestCase):
         "我没事，其实我不好受", "I'm fine. Actually no, I lied", "I'm fine. No wait, I am not okay", "我挺好的，其实不好受",
         "I'm okay, but when I stood up from the toilet I blacked out", "我没事，我妈说我刚才晕倒了",
         "I'm fine, my knees buckled and I blacked out", "I'm fine, they said I passed out", "没事没事，他们说我刚才晕过去了",
-        "我不小心摔倒了", "我刚才起来太快晕过去了", "我刚才差点晕倒了，现在头还晕", "我刚才不小心晕过去了")
+        "我不小心摔倒了", "我刚才起来太快晕过去了", "我刚才差点晕倒了，现在头还晕", "我刚才不小心晕过去了",
+        # eleventh review
+        "我没事其实我不太好你过来看看我", "我没事其实我不太好想躺一会", "还好其实我不太好浑身没劲", "我挺好的其实不好受得很",
+        "我没事，其实我不太好哦", "我没事，其实我不太好啦", "我没事其实我一点都不好我想去医院", "我还好就是身体一点都不好",
+        "她晕倒了，没反应", "她晕倒在地上了", "有人晕倒了", "我老伴晕倒了", "他摔倒了好像晕过去了", "我一个人在家晕倒了",
+        "我一个人晕过去了", "他昏过去了叫不醒", "He passed out and won't wake up", "Someone fainted",
+        "I said I'm fine but I'm not okay, to be honest", "I'm fine. No, I'm not okay, that was a bad fall",
+        "I'm not okay, to be honest", "I'm not alright, for real", "我没事，有点喘", "我没事就是晕得厉害", "我没事就是有些晕",
+        "我没事，还晕", "我没事就是头昏", "我没事，天旋地转的", "我没事就是站不稳", "我没事，就是全身没劲", "我没事就是快要晕过去了",
+        "我差点晕倒，后来还是晕过去了", "我冇事，有啲晕", "我冇事，晕咗", "I'm okay, I collapsed", "I'm okay, I'm about to faint",
+        "I'm fine, I felt faint", "I'm okay, I hit my head", "I'm fine, I can't feel my legs")
     ANSWER_NOT_FINE = ("我奶奶上次晕过去了，你说要不要紧", "A man passed out on the subway", "新闻里说一个老人晕过去了",
-                       "我也不知道有没有事", "我是不是没事", "我没事吗", "I'm not sure I'm okay")
-    ANSWER_NOT_HELP = ("这部电影并不好看", "我没骗你", "还是找一下遥控器吧", "其实不好说", "She passed out on the show", "这个还是要的",
-                       "这部电影一点都不好笑", "I am not okay with that", "他这样做并不好", "其实有事要跟你说",
-                       "A man passed out on the subway", "新闻里说一个老人晕过去了")
-    ANSWER_FINE = ("我没事", "我好着呢", "我没有跌倒，我没事", "I didn't faint, I'm fine", "我摔了一下，没事", "不用了，谢谢", "差点晕倒")
-    TALK_HELP = ("我刚才晕过去了", "I just passed out", "我没事，刚刚晕过去了")
+                       "我也不知道有没有事", "我是不是没事", "我没事吗", "I'm not sure I'm okay", "She passed out on the show",
+                       # eleventh review: fine beside anything else is not fine
+                       "我摔了一下，没事", "我没事，就是有点累了想睡", "I'm okay, just a bit shaken")
+    ANSWER_NOT_HELP = ("这部电影并不好看", "我没骗你", "还是找一下遥控器吧", "其实不好说", "这个还是要的",
+                       "这部电影一点都不好笑", "I am not okay with that", "他这样做并不好", "其实有事要跟你说")
+    ANSWER_FINE = ("我没事", "我好着呢", "我没有跌倒，我没事", "I didn't faint, I'm fine", "不用了，谢谢", "差点晕倒",
+                   "没事没事，我在看电视", "不需要帮助", "不用叫人", "I'm okay, thank you", "I don't need help", "I'm not hurt",
+                   "No thanks, I'm just resting", "Nothing's wrong", "Don't worry about me", "大丈夫です", "괜찮아요", "Ça va, merci",
+                   "嗯，我没事，谢谢")
+    TALK_HELP = ("我刚才晕过去了", "I just passed out", "我没事，刚刚晕过去了", "我一个人晕过去了", "我一个人在家晕过去了",
+                 "他昏过去了叫不醒", "我看电视的时候晕过去了", "我和朋友说话的时候晕过去了", "I was in the bathroom and passed out",
+                 "我妈说我刚才晕倒了")
     TALK_NOT_HELP = ("我奶奶上次晕过去了，你说要不要紧", "I never passed out in my life", "电视剧里女主角昏过去了",
                      "A man passed out on the subway", "新闻里说一个老人晕过去了", "I am not okay with that", "这部电影一点都不好笑",
-                     "这个还是要的", "其实有事要跟你说")
+                     "这个还是要的", "其实有事要跟你说", "我看电视剧女主角昏过去了", "I saw a man who passed out", "这个架子站不稳")
     TAKEN_BACK = ("我说没事是骗你的", "我不好，不是没事", "其实我不太好", "没事才怪", "其实还是叫一下吧", "I lied, I'm not fine",
-                  "I'm fine. No wait, I am not okay")
+                  "I'm fine. No wait, I am not okay", "其实我不太好哦", "其实我不太好你过来一下", "其实我一点都不好我想去医院",
+                  "Actually I'm not okay, to be honest", "其实还是叫吧", "那还是叫吧", "还是要人来", "还是要叫", "我一个人晕过去了",
+                  "actually no I lied", "其实我有事")
     NOT_TAKEN_BACK = ("对", "是的", "要", "Yes.", "哎哟，不错哦", "我没骗你", "这个还是要的", "其实有事要跟你说", "那我还是要吧",
                       "I am not okay with that", "I lied")
 
@@ -1310,8 +1331,10 @@ class AssistantTests(unittest.TestCase):
         for words in ("我没摔倒，我晕倒了", "没受伤，可是很晕", "没事，就是想吐", "没事，就是没力气", "还好，就是眼前发黑",
                       "我很好，就是不太舒服", "I'm alright, I just feel faint"):
             self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
-        for words in ("我摔了一下，没事", "我没摔倒", "我刚才差点摔倒"):
+        for words in ("我没摔倒", "我刚才差点摔倒"):
             self.assertEqual(U.by_rules(words, asking=True).kind, U.FINE, words)
+        # a fall beside "fine" is asked about again, not taken as fine (eleventh review)
+        self.assertEqual(U.by_rules("我摔了一下，没事", asking=True).kind, U.UNCLEAR)
 
     def test_distress_answers_the_rules_hear_without_the_model(self):
         for words in ("我有点不太舒服", "我不大舒服", "我觉得不对劲", "我感觉不好", "我难受", "我心口疼", "扶我一下", "拉我一把",
@@ -1703,6 +1726,23 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(hear(a, "胸口好闷", 9000).kind, U.HELP)
         self.assertIn(("spoken", "help"), act.done)
         self.assertEqual(hear(a, "胸口好闷", 40_000).source, "unwell", "later it needs its name, as before")
+
+    # Eleventh review (11/20)
+
+    def test_staff_are_told_again_is_not_cut_off_by_a_question_asked_again(self):
+        """A's "told" said again on its name was cut off 2 s later by B's question asked again."""
+        a, act = self.hub_like()
+        a.care("care.alert", FLOOR, 0)
+        act.finish()                                         # "told", then the siren
+        a.care("care.check", {"track": 2, "floor": False}, 40_000)
+        act.finish()                                         # B asked
+        hear(a, "你好小i", 50_000)                           # "told" again, not yet over
+        self.assertEqual(act.done[-1], ("say", "told"))
+        a.tick(52_000)                                       # B's 12 s are up
+        self.assertEqual(act.done[-1], ("say", "told"))
+        act.finish()
+        a.tick(53_000)
+        self.assertEqual(act.done[-1], ("say", "ask_again"))
 
     # Tenth review (11/20)
 

@@ -231,7 +231,7 @@ class Assistant:
         off, was never asked (seventh review)."""
         if not self.voice["ask_on_check"] or self._loud(now) or self.question_ms is not None or self.asked_ms is not None:
             return
-        if self.reminding_ms is not None and now - self.reminding_ms < TOLD_MOST_MS:
+        if self._reminding(now):
             return   # "staff are told" said again is heard to its end first (tenth review)
         if any(stage == "check" and key not in self.asked_about for key, stage in self.concerns.items()):
             self.answered, self.asks = False, 0
@@ -351,7 +351,9 @@ class Assistant:
             if self.awake_until is not None and now >= self.awake_until:
                 self.awake_until = now + 1000   # and the conversation does not end in the middle of their sentence
             return
-        if self.question_ms is not None and now - self.question_ms >= ASK_MOST_MS and not self._loud(now):
+        if self._reminding(now):
+            pass   # the question, asked again or not, waits for "staff are told" to be heard
+        elif self.question_ms is not None and now - self.question_ms >= ASK_MOST_MS and not self._loud(now):
             # The question was begun but never got said: asked again, and not counted (seventh review)
             self.question_ms = None
             if self.asking:
@@ -407,6 +409,10 @@ class Assistant:
 
     def _reminded(self):
         self.reminding_ms = None
+
+    def _reminding(self, now):
+        """"Staff are told" is being said again: no question begins over it, asked again or not (eleventh review)."""
+        return self.reminding_ms is not None and now - self.reminding_ms < TOLD_MOST_MS
 
     def _reply(self, key, lang, text=None):
         """Says something while awake, and listens again for awake_s once it has been said."""
@@ -788,8 +794,8 @@ class Assistant:
         elif not self._loud(now) and self.asking and self.asks < self.voice["max_asks"]:
             # never a question once the concern has ended, or with asking turned off (sixth review), nor over someone
             # still speaking: then it is asked as soon as they stop (seventh review)
-            if self._speaking_now(now):
-                self.asked_ms = now - ANSWER_WAIT_MS
+            if self._speaking_now(now) or self._reminding(now):
+                self.asked_ms = now - ANSWER_WAIT_MS   # asked again once they stop, or "told" has been heard
             else:
                 self._ask(now)
         return meaning
