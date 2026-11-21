@@ -764,6 +764,40 @@ function curtainWords(g) {
   return position > .9 ? 'Open' : position < .1 ? 'Closed' : 'Part open';
 }
 
+// What a fall needs to reach someone, at a glance on Home: the real room's radar, the speaker, the light strip and a
+// way of telling staff, none of them switched off (UI review, 11/21: Home showed hotel buttons, not whether an alarm
+// would reach anyone)
+function renderReady() {
+  const real = (hub?.gateways ?? []).filter((x) => x.kind === 'gateway');
+  const g = real.find((x) => x.connected) ?? real[0];
+  const safety = hub?.safety ?? {};
+  const voice = hub?.voice;
+  const staff = hub?.staff;
+  const items = [
+    ['Fall alerts are on', safety.care !== false && safety.sensing !== false,
+      safety.sensing === false ? 'Sensing is paused.' : 'Turned off in Settings.'],
+    ['The radar sees the room', g?.connected && g.radar?.state === 'online',
+      !g ? 'No real gateway is set up.' : !g.connected ? 'The gateway is not connected.' : 'The radar is not reporting.'],
+    ['The speaker can ask and sound the alarm', voice?.running && voice.node?.connected && safety.siren !== false,
+      !voice?.running ? 'The voice assistant is not running.' : !voice.node?.connected ? 'The speaker node is not connected.' : 'The alarm sound is off (Voice).'],
+    ['The light strip can show it', g?.lights?.online && safety.alarm_light !== false,
+      !g?.lights?.online ? 'The light node is not connected.' : 'The alarm light is off (Lights).'],
+    ['Staff get a message', staff?.ways?.length > 0 && !staff.last?.failed?.length,
+      !staff?.ways?.length ? 'Nothing is set up. Add a phone in Settings, Messages.' : `The last message did not go through (${staff.last.failed.join(', ')}).`],
+  ].map(([name, good, fix]) => ({name, good: Boolean(good), fix}));
+  const list = $('ready');
+  const signature = JSON.stringify(items.map((item) => [item.name, item.good]));
+  if (list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  list.replaceChildren(...items.map((item) => {
+    const row = document.createElement('li');
+    row.dataset.good = item.good;
+    row.append(icon(item.good ? 'check' : 'alert'), Object.assign(document.createElement('span'), {textContent: item.name}));
+    if (!item.good) row.append(Object.assign(document.createElement('small'), {textContent: item.fix}));
+    return row;
+  }));
+}
+
 function renderSoon(g) {
   const list = $('soon');
   const lit = g?.light.state === 'online';
@@ -1320,6 +1354,7 @@ function render() {
   renderRecent();
   renderCare(g);
   renderCareBar();
+  renderReady();
   renderRoomStatus(g);
   renderWorth(g);
   renderDrill(myDrill());
