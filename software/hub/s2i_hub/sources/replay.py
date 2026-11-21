@@ -22,6 +22,26 @@ def _parsed(line):
         return None
 
 
+def span_of(path):
+    """(first, last) moment in a Hub recording, read from its first and last lines, or (None, None): for the replay's
+    progress bar."""
+    def stamp(line):
+        packet = _parsed(line)
+        value = packet.get("received_unix_ms") if isinstance(packet, dict) else None
+        return value if type(value) in (int, float) and 0 <= value < LATEST_MS else None
+    try:
+        with path.open("rb") as stream:
+            first = stamp(stream.readline().decode("utf-8", "replace"))
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size - 64 * 1024))
+            tail = stream.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None, None
+    last = next((value for value in map(stamp, reversed(tail)) if value is not None), None)
+    return first, last
+
+
 def read_packets(path):
     """Yield (t_ms, packet) from Hub or monitor records, or from {frame, targets} lines. A line that is none of these, as
     one cut short by a power loss, comes back marked invalid like a bad packet from a gateway, and the rest still plays."""
@@ -54,6 +74,20 @@ class ReplaySource:
         self.speed = speed
         self.sink = sink
         self.play_from = None if from_ms is None else from_ms - LEAD_MS
+        self.first_ms, self.last_ms = span_of(path)
+        self.at_ms = None                  # the moment of the packet played last
+        self.going = asyncio.Event()       # cleared while paused
+        self.going.set()
+
+    def pause(self, paused):
+        if paused:
+            self.going.clear()
+        else:
+            self.going.set()
+
+    def snapshot(self):
+        return {"first_ms": self.first_ms, "last_ms": self.last_ms, "at_ms": self.at_ms, "paused": not self.going.is_set(),
+                "speed": self.speed}
 
     async def run(self):
         previous = None
@@ -72,11 +106,13 @@ class ReplaySource:
                             await asyncio.sleep(0)
                     else:
                         await asyncio.sleep(min(max(gap, 0) / 1000 / self.speed, MAX_SLEEP_S))
+                        await self.going.wait()
                 else:
                     gap = GAP_MS
                 if gap >= GAP_MS:
                     self.sink.on_connection(self.gateway_id, True, t_ms=t_ms)
                 previous = t_ms
+                self.at_ms = t_ms
                 if "source" in packet:
                     packet["source"] = "replay"
                 self.sink.on_packet(self.gateway_id, packet, t_ms=t_ms)

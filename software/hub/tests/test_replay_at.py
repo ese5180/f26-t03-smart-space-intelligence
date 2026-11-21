@@ -47,6 +47,35 @@ class FromAMoment(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(played), sum(1 for t in sink.packets if t >= 5000), "only from 5 s on at its own pace")
 
 
+class PauseAndWhere(unittest.IsolatedAsyncioTestCase):
+    def test_the_span_comes_from_the_first_and_last_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "gw-1-x.jsonl")
+            path.write_text("".join(json.dumps({"kind": 1, "received_unix_ms": 1000 + i * 100}) + "\n" for i in range(50)) + '{"cut sho',
+                            encoding="utf-8")
+            self.assertEqual(replay.span_of(path), (1000, 5900), "a last line cut short is passed over")
+            self.assertEqual(replay.span_of(Path(folder, "missing.jsonl")), (None, None))
+
+    async def test_paused_it_stays_where_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "gw-1-20261121T000000Z.jsonl")
+            path.write_text("".join(json.dumps({"frame": i, "targets": []}) + "\n" for i in range(40)), encoding="utf-8")
+            sink = Sink()
+            source = replay.ReplaySource(path, 20, sink)
+            task = asyncio.create_task(source.run())
+            await asyncio.sleep(.05)
+            source.pause(True)
+            await asyncio.sleep(.03)
+            held = len(sink.packets)
+            await asyncio.sleep(.1)
+            self.assertEqual(len(sink.packets), held)
+            self.assertTrue(source.snapshot()["paused"])
+            source.pause(False)
+            await asyncio.wait_for(task, 2)
+            self.assertEqual(len(sink.packets), 40)
+            self.assertEqual(source.snapshot()["at_ms"], 4000)
+
+
 class FindingTheRecording(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

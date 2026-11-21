@@ -393,6 +393,41 @@ function renderSources() {
   }
   for (const button of nav.children) button.setAttribute('aria-pressed', String(button.dataset.id === selected));
   $('replay-banner').hidden = selected !== REPLAY_TAB;
+  renderReplayControls();
+}
+
+// Pause, and a bar to go anywhere in the recording (UI review, 11/21). Going somewhere starts the recording again from
+// there, with the ten minutes before it run through at once, as Watch does.
+let seeking = false;
+
+function renderReplayControls() {
+  const replay = hub?.replay ?? {};
+  const known = replay.first_ms != null && replay.last_ms != null && replay.last_ms > replay.first_ms;
+  const seek = $('replay-seek');
+  seek.disabled = !known || !replay.running;
+  $('replay-pause').disabled = !replay.running;
+  $('replay-pause').textContent = replay.paused ? 'Play' : 'Pause';
+  $('replay-pause').setAttribute('aria-pressed', String(Boolean(replay.paused)));
+  if (!known) {
+    $('replay-time').textContent = '';
+    return;
+  }
+  seek.min = replay.first_ms;
+  seek.max = replay.last_ms;
+  if (!seeking && replay.at_ms != null) seek.value = replay.at_ms;
+  const at = seeking ? Number(seek.value) : replay.at_ms ?? replay.first_ms;
+  $('replay-time').textContent = `${time(at)} of ${time(replay.first_ms).slice(0, 5)}–${time(replay.last_ms).slice(0, 5)}`;
+}
+
+async function seekReplay() {
+  seeking = false;
+  const replay = hub?.replay;
+  if (!replay?.recording) return;
+  await fetch('/api/replay', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({recording: replay.recording, at_ms: Number($('replay-seek').value) + 30_000, speed: replay.speed ?? 1})});
+  stage.clear();
+  timeline = [];
+  toast('Going there. The ten minutes before it run through first.');
 }
 
 function renderSourceLabel() {
@@ -1741,6 +1776,13 @@ for (const button of $('views').children) {
 }
 
 $('back-live').addEventListener('click', backToLive);
+$('replay-pause').addEventListener('click', () => fetch('/api/replay/pause', {method: 'POST', headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({paused: !hub?.replay?.paused})}));
+$('replay-seek').addEventListener('input', () => {
+  seeking = true;
+  renderReplayControls();
+});
+$('replay-seek').addEventListener('change', seekReplay);
 $('guest-dnd').addEventListener('click', () => toggleGuest('do_not_disturb'));
 $('guest-mur').addEventListener('click', () => toggleGuest('make_up_room'));
 $('guest-service').addEventListener('click', () => toggleGuest('in_service'));

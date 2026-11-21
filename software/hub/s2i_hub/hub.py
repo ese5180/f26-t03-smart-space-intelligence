@@ -78,6 +78,7 @@ class Hub:
         self.subscribers = set()
         self.replay_task = None
         self.replay_name = None
+        self.replay_source = None
         self.fake = None
         self.update_task = None
         self.timeline = None
@@ -316,7 +317,8 @@ class Hub:
                                            # the card shows the worst; They are OK answers them all (UI review, 11/21)
                                            "open": len(s.open_concerns())}
                                           for s in self.states.values()],
-                "replay": {"running": self.replay_running(), "recording": self.replay_name},
+                "replay": {"running": self.replay_running(), "recording": self.replay_name,
+                           **(self.replay_source.snapshot() if self.replay_source else {})},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
                 "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"], "demo_timer": self.settings["demo_timer"],
@@ -869,7 +871,8 @@ class Hub:
         self.timeline.clear("replay")
         self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings, self.rooms.radar(), self.rooms.walls())
         self.replay_name = name
-        self.replay_task = asyncio.create_task(ReplaySource(path, speed, self, from_ms).run())
+        self.replay_source = ReplaySource(path, speed, self, from_ms)
+        self.replay_task = asyncio.create_task(self.replay_source.run())
 
     def recording_at(self, gateway_id, t_ms):
         """The recording of this gateway that holds the moment t_ms, or None: each is named for the gateway and the

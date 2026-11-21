@@ -49,6 +49,10 @@ class DrillRequest(BaseModel):
     kind: Literal["walk", "wave", "posture", "seat", "fall", "full", "trace", "places", "strip"]
 
 
+class ReplayPause(BaseModel):
+    paused: bool
+
+
 class ReplayRequest(BaseModel):
     """A recording by name, or the moment of something that happened on a gateway (History, Alerts, Watch)."""
     recording: str | None = None
@@ -839,8 +843,15 @@ def create_app(hub):
                 raise HTTPException(404, "No recording holds that moment")
         if name not in hub.recordings():
             raise HTTPException(404, "No such recording")
-        hub.start_replay(name, request.speed, request.at_ms if request.recording is None else None)
+        hub.start_replay(name, request.speed, request.at_ms)   # a moment in a named recording too: the progress bar
         return {"recording": name}
+
+    @app.post("/api/replay/pause", status_code=202)
+    async def pause_replay(request: ReplayPause):
+        if not hub.replay_running():
+            raise HTTPException(409, "No recording is playing")
+        hub.replay_source.pause(request.paused)
+        return {"paused": request.paused}
 
     @app.delete("/api/replay", status_code=204)
     async def stop_replay():

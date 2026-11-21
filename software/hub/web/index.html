@@ -85,10 +85,13 @@
     <button type="button" class="button" id="care-bar-show">Show the room</button>
     <button type="button" class="button primary" id="care-bar-ok">They are OK</button>
   </aside>
-  <p class="banner replay" id="replay-banner" hidden>
+  <div class="banner replay" id="replay-banner" hidden>
     <span>You are watching a recording, not the live room.</span>
+    <button type="button" class="button" id="replay-pause" aria-pressed="false">Pause</button>
+    <label class="replay-seek"><span class="visually-hidden">Where in the recording</span><input type="range" id="replay-seek" min="0" max="1" step="1000"></label>
+    <time id="replay-time"></time>
     <button type="button" class="button" id="back-live">Back to live</button>
-  </p>
+  </div>
 
   <main id="main" data-page="home">
     <section class="stage" id="stage" aria-label="Room in 3D">
