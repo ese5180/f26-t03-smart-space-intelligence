@@ -52,7 +52,7 @@ CALLS = re.compile(r"救命|救救我|救我|快来人|来人(啊|呀|哪)|有�
 CALL_ALONE = re.compile(r"((救命|救救我|救我|快来人|来人|快来|有人吗|有没有人|帮帮忙|help|help me|somebody help( me)?|someone help( me)?|please|"
                         r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
 # Help words that are negated mean the opposite, and are taken out first.
-NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|叫)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事)|"
+NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|叫)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事|晕倒|昏倒|跌倒|滑倒)|"
                      r"(别|不要|小心|差点|差一点|险些)(别)?(滑倒|晕倒|摔倒|摔|跌倒)|"
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help (needed|thanks|required|necessary)|need no help|not hurt|"
                      r"no pain|(doesn'?t|does not) hurt|"
@@ -91,12 +91,24 @@ UNWELL = re.compile(r"胸(口)?(好|很|有点)?闷|我(好|很|有点|特别)?�
                     r"我(快|好像|感觉|要)?(不行了|撑不住)|想吐|恶心|没力气|浑身无力|腿软|腿没劲|不大舒服|觉得不(太)?对劲|"
                     r"感觉不(太)?好|要死了|吐了|发烧|说不出话|好冷|^我晕$|好害怕|尿裤子|"
                     r"i'?m not feeling (so |very )?well|i'?m going to be sick|i'?m not (fine|okay|ok|alright|all right)|"
+                    r"i don'?t think i'?m (fine|okay|ok|alright|all right)|"
                     r"i don'?t feel (so |very )?(well|good|right)(?! (about|with|for))|"
                     r"i (just |really |kind of )?feel (sick|unwell|faint|awful|terrible|weak|dizzy)(?! (of|for|about))|"
                     r"not feeling well|^(i'?m )?not (so |very )?(ok|okay|alright|all right|good|well)$", re.I)
 # Help only as an answer to "are you all right?": too common otherwise ("不好", "not really", "哎哟")
 ASKING_HELP = re.compile(r"^(我)?(很|好|特别)?不(太)?好(啊|呀)?$|^not (really|good|great|well)$|^no,? i'?m not$|"
                          r"come here,? please|please come|^哎哟|ouch|^ow$", re.I)
+# As an answer, not being fine said in words that also say fine: FINE_WORDS anywhere took "我不好，不是没事", "没事才怪",
+# "我说没事是骗你的" and "不用叫人……其实还是叫一下吧" for fine, and the question ended (seventh review)
+NOT_FINE = re.compile(r"(?<!是)不是没事|没事才怪|好才怪|(没事|还好|挺好|很好)(是|都是)?(骗|假)|骗你(的)?|(其实|还是)我?(不太?好|有事)|并不好|"
+                      r"一点(都|也)不好|(其实|还是)(得|要)?(叫|喊|找)(一下|人|个人|他们|工作人员|护士|吧)|还是要(吧|的|叫)|"
+                      r"i don'?t think i'?m (fine|ok|okay|alright|all right|good)|i lied|(actually|on second thought),? "
+                      r"(call|get|i need) (them|someone|somebody|the staff|help)|not (really )?(fine|okay|ok|alright|all right)$", re.I)
+# Not knowing whether they are all right is no answer: asked again, the model first (seventh review)
+UNSURE = re.compile(r"是不是没事|不知道|不清楚|说不好|说不准|不确定|没事(吗|么)|(not|i'?m not) sure|i don'?t know|no idea", re.I)
+# Fainting is a call even beside "fine": "我没事，我刚才晕倒了", "I'm fine, I just fainted" (seventh review). Falling is
+# not, when they say they are fine ("我摔了一下，没事").
+FAINTED = re.compile(r"(?<![没不别差])(晕倒|昏倒|晕过去|昏过去|晕厥|昏厥)|\bfainted|passed out|blacked out", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
 POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮帮我" is a call, not politeness
 HELP_ME_DO = re.compile(r"\bhelp me\b(?= (to )?(turn|switch|make|change|dim|brighten|put|set)\b)", re.I)
@@ -262,10 +274,14 @@ def by_rules(text, asking=False):
             rest = rest[:errand.start()] + " " + rest[errand.end():]
     if CALLS.search(rest) or HELP_WORDS.search(rest):
         return Meaning(HELP)
-    if asking and ASKING_HELP.search(said):
+    if asking and (ASKING_HELP.search(said) or NOT_FINE.search(said)):
         return Meaning(HELP)
     if UNWELL.search(rest):   # even beside "我没事": "我没事，就是胸口有点闷" is not fine (fifth review)
         return Meaning(HELP, source="rules" if asking else "unwell")   # asked about first, unless it answers the question
+    if FAINTED.search(rest) and not re.search(r"(didn'?t|did not|never|haven'?t) (faint|pass out|black out)", said, re.I):
+        return Meaning(HELP)
+    if asking and UNSURE.search(said) and not FALLEN.search(rest):
+        return Meaning(UNCLEAR)
     fine = FINE_WORDS.search(said) or (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)

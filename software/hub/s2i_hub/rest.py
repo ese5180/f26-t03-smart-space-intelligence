@@ -367,11 +367,23 @@ class RestWatch:
         return notes
 
     def no_data(self):
-        """Frames stopped: who is where is no longer known, so every concern ends without a verdict."""
-        notes = [("care.unknown", self._detail(stay, stay.asked_ms or stay.reminded_ms or stay.since_ms)) for stay in self.stays.values() if stay.stage != OK]
-        if self.up and self.up["stage"] in (CHECK, ALERT):
+        """Frames stopped: who is where is no longer known, so a question ends without a verdict. A stay staff have been
+        told of stays, without its tracks (they are new once frames come back), until someone acknowledges it, the
+        person moves, or is seen leaving: a Wi-Fi blip ended the siren and the red light with someone still in bed
+        (seventh review, as for Care in the sixth)."""
+        notes = []
+        for zone, stay in list(self.stays.items()):
+            if stay.stage == ALERT:
+                stay.tracks.clear()
+                stay.left_ms = None
+                continue
+            if stay.stage != OK:
+                notes.append(("care.unknown", self._detail(stay, stay.asked_ms or stay.reminded_ms or stay.since_ms)))
+            del self.stays[zone]
+        if self.up and self.up["stage"] == ALERT:
+            return notes
+        if self.up and self.up["stage"] == CHECK:
             notes.append(("care.unknown", self._up_detail(self.up["asked_ms"])))
-        self.stays.clear()
         self.up = None
         return notes
 

@@ -252,6 +252,24 @@ class Answers(unittest.TestCase):
         values["rest"]["enabled"] = False
         self.assertEqual(watch.frame([person()], {}, [], at(14, 32), minute_of(at(14, 32))), [])
 
+    def test_an_alert_outlasts_a_gap_in_frames(self):
+        """Seventh review: a Wi-Fi blip ended the siren and the red light with someone still in bed."""
+        watch = self.asked()
+        Day(watch).run(at(14, 31), at(14, 37))
+        self.assertEqual(watch.snapshot(at(14, 37))["stage"], "alert")
+        self.assertEqual(watch.no_data(), [])
+        self.assertEqual(watch.snapshot(at(14, 38))["stage"], "alert")
+        day = Day(watch)   # frames again: them on a new track, and then walking out
+        self.assertEqual(rules(day.run(at(14, 38), at(14, 39), notes_first=[entered(BED, track=5)], targets=(person(5),))), [])
+        notes = day.run(at(14, 39), at(14, 43), notes_first=[left(BED, track=5)], targets=())
+        self.assertEqual(rules(notes), [("care.cleared", "still")])
+
+    def test_an_alert_through_a_gap_ends_when_someone_says_they_are_ok(self):
+        watch = self.asked()
+        Day(watch).run(at(14, 31), at(14, 37))
+        watch.no_data()
+        self.assertEqual(kinds(watch.acknowledge(at(14, 38))), ["care.cleared"])
+
     def test_frames_stopping_ends_it_unresolved(self):
         watch = self.asked()
         self.assertEqual(kinds(watch.no_data()), ["care.unknown"])

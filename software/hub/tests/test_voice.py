@@ -413,6 +413,28 @@ CHECK = {"track": 1, "floor": False}
 FLOOR = {"track": 1, "floor": True}
 
 
+class NotFineTests(unittest.TestCase):
+    """Seventh review: answers that say they are not all right, in words that also say fine, were taken as fine."""
+
+    def test_not_fine_is_help(self):
+        for said in ("我不好，不是没事", "没事才怪", "我说没事是骗你的", "不用叫人……其实还是叫一下吧", "其实我不太好",
+                     "I don't think I'm okay", "没事是假的"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+
+    def test_not_knowing_is_asked_again(self):
+        for said in ("我也不知道有没有事", "我是不是没事", "我没事吗", "I'm not sure I'm okay"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.UNCLEAR, said)
+
+    def test_fainting_is_help_even_beside_fine(self):
+        for said in ("我没事，我刚才晕倒了", "没关系，我昏倒了", "I'm fine, I just fainted"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+
+    def test_what_still_is_fine(self):
+        for said in ("我没事", "我好着呢", "我没晕倒", "我没有跌倒，我没事", "I didn't faint, I'm fine", "我摔了一下，没事",
+                     "不用了，谢谢"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+
+
 class AssistantTests(unittest.TestCase):
     def assistant(self, act=None, **voice):
         act = act or Act()
@@ -1397,6 +1419,204 @@ class AssistantTests(unittest.TestCase):
         a.sync({(None, 1, None): "check"}, 500)
         self.assertEqual([d[1] for d in act.done if d[0] == "say"], ["ask"])
 
+    # Seventh review (11/20): every alert said and sounded, every check asked, nothing said over them
+
+    def says(self, act):
+        return [d[1] for d in act.done if d[0] == "say"]
+
+    def test_a_chat_reply_waiting_on_the_model_never_cuts_off_staff_are_told(self):
+        """A concern still open; "你好小i，讲个故事" went to the model, the Hub told staff meanwhile, and the reply cut
+        "told" off: the siren never came."""
+        act = HubLikeAct()
+        a, _ = self.assistant(act, understand_with_llm=True)
+        act.assistant = a
+        a.care("care.check", FLOOR, 0)
+        act.finish()
+        hear(a, "我没事", 5000)   # from the floor: the concern stays open
+
+        async def llm(text, asking):
+            a.care("care.alert", FLOOR, 7000)   # staff told while the model looks at it
+            return None
+        act.llm = llm
+        hear(a, "你好小i，讲个故事", 7000)
+        act.finish()
+        self.assertEqual(act.done[-2:], [("say", "told"), ("sound", "alarm")])
+
+    def test_a_fall_while_an_old_alert_is_open_is_asked_and_told(self):
+        """A call heard out loud stays open until someone presses "They are OK"; a fall 10 minutes later got no
+        question, no "told" and no siren."""
+        a, act = self.assistant()
+        a.care("care.alert", {"track": None, "floor": False}, 0)
+        self.assertEqual(act.done[-2:], [("say", "told", "zh"), ("sound", "alarm")])
+        a.tick(600_000)
+        a.care("care.check", FLOOR, 600_000)
+        self.assertEqual(act.done[-1][:2], ("say", "ask"))
+        a.care("care.alert", FLOOR, 680_000)
+        self.assertEqual(act.done[-2:], [("say", "told", "zh"), ("sound", "alarm")])
+
+    def test_a_check_while_the_siren_sounds_is_asked_once_it_is_over(self):
+        a, act = self.assistant()
+        a.care("care.alert", {"track": None, "floor": False}, 0)
+        a.care("care.check", FLOOR, 5000)
+        a.tick(20_000)
+        self.assertNotIn("ask", self.says(act))
+        a.tick(27_000)
+        self.assertEqual(act.done[-1][:2], ("say", "ask"))
+
+    def test_a_new_alert_while_the_siren_sounds_is_in_it(self):
+        a, act = self.assistant()
+        a.care("care.alert", {"track": None, "floor": False}, 0)
+        a.care("care.alert", FLOOR, 5000)
+        self.assertEqual(self.says(act), ["told"])
+        self.assertEqual([d for d in act.done if d[0] == "sound"], [("sound", "alarm")])
+
+    def test_calling_again_once_the_siren_is_over_is_told_again(self):
+        a, act = self.assistant()
+        a.care("care.alert", {"track": None, "floor": False}, 0)
+        self.assertEqual(hear(a, "救命", 600_000).kind, U.HELP)
+        self.assertEqual(act.done[-3:], [("spoken", "help"), ("say", "told", "zh"), ("sound", "alarm")])
+        hear(a, "救命", 605_000)   # the siren sounds: nothing over it
+        self.assertEqual(act.done[-1], ("spoken", "help"))
+
+    def test_its_name_once_the_siren_is_over_says_staff_are_told(self):
+        a, act = self.assistant()
+        a.care("care.alert", {"track": None, "floor": False}, 0)
+        hear(a, "你好小i", 10_000)
+        self.assertEqual(self.says(act), ["told"], "nothing over the siren")
+        hear(a, "你好小i", 600_000)
+        self.assertEqual(self.says(act), ["told", "told"])
+        self.assertEqual(a.state(600_000), "alarm")
+
+    def test_i_am_fine_during_the_alarm_never_says_glad_you_are_ok(self):
+        """A second "我没事" (no care.said_fine comes back) said "那就好，没事就好" with staff on their way."""
+        a, act = self.assistant()
+        a.care("care.alert", FLOOR, 0)
+        hear(a, "我没事", 5000)
+        hear(a, "我真的没事", 8000)
+        self.assertNotIn("fine", self.says(act))
+        self.assertEqual(self.says(act)[-1], "fine_told")
+
+    def test_the_siren_is_tried_again_while_the_node_is_away(self):
+        """After a restart the port was not open yet: the siren was sent once, into nothing, and never again."""
+        class Away(Act):
+            away = True
+
+            def sound(self, name, repeat=0):
+                super().sound(name, repeat)
+                return not self.away
+        act = Away()
+        a, _ = self.assistant(act)
+        a.care("care.alert", FLOOR, 0)
+        self.assertFalse(a.siren_on)
+        a.tick(13_000)
+        self.assertFalse(a.siren_on)
+        act.away = False
+        a.tick(26_000)
+        self.assertTrue(a.siren_on)
+        self.assertEqual([d for d in act.done if d[0] == "sound"], [("sound", "alarm")] * 3)
+
+    def test_the_siren_sounds_though_staff_are_told_never_got_said(self):
+        """After a restart "told" waited on a worker still loading, and the siren waited on "told"."""
+        a, act = self.hub_like()
+        a.care("care.alert", FLOOR, 0)
+        a.tick(11_000)
+        self.assertNotIn(("sound", "alarm"), act.done)
+        a.tick(12_000)
+        self.assertIn(("sound", "alarm"), act.done)
+
+    def test_a_question_never_said_is_asked_again(self):
+        a, act = self.hub_like()
+        a.care("care.check", FLOOR, 0)   # begun, and never over
+        a.tick(24_000)
+        self.assertEqual(self.says(act), ["ask"])
+        a.tick(25_000)
+        self.assertEqual(self.says(act), ["ask", "ask"])
+        self.assertEqual(a.asks, 1, "not counted: it was never heard")
+
+    def test_a_fall_after_the_questions_ran_out_is_asked(self):
+        """B went down during the wait after A's second question: once A's questions ran out, B was never asked."""
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.tick(12_000)
+        a.care("care.check", {"track": 2, "floor": True}, 14_000)
+        a.tick(26_000)
+        self.assertEqual(self.says(act), ["ask", "ask_again", "ask"])
+
+    def test_a_question_cut_off_by_staff_are_told_is_asked_again(self):
+        """B's question was cut off by A's "told"; A was helped up, and B was never asked."""
+        a, act = self.hub_like()
+        a.care("care.check", {"track": 2, "floor": True}, 0)
+        a.care("care.alert", FLOOR, 1000)
+        act.finish()
+        a.care("care.cleared", FLOOR, 30_000)
+        self.assertEqual(act.done[-1], ("say", "ask"))
+
+    def test_a_reply_waits_for_them_to_stop_speaking(self):
+        """"我没事……就是起不来了": "fine" said in the pause muted the microphone, and the rest was lost."""
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.hearing(True, 3000)
+        a.hearing(False, 5000)
+        hear(a, "我没事", 5000)
+        a.hearing(True, 5300)   # they go on
+        a.tick(6000)
+        self.assertEqual(self.says(act), ["ask"])
+        a.hearing(False, 8000)
+        self.assertEqual(hear(a, "就是起不来了", 8000).kind, U.HELP)
+        a.tick(9000)
+        self.assertEqual(self.says(act), ["ask", "help"], "the call, and no 'fine' after it")
+
+    def test_a_reply_is_said_once_they_have_stopped(self):
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.hearing(True, 3000)
+        a.hearing(False, 5000)
+        hear(a, "我没事", 5000)
+        a.tick(5400)
+        self.assertEqual(self.says(act), ["ask"])
+        a.tick(5700)
+        self.assertEqual(self.says(act), ["ask", "fine"])
+
+    def test_a_reply_waits_at_most_a_few_seconds_whatever_the_room_does(self):
+        """With the television on someone is always speaking: the reply comes anyway."""
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.hearing(True, 3000)
+        hear(a, "我没事", 5000)   # the television goes on
+        a.tick(8000)
+        self.assertEqual(self.says(act), ["ask"])
+        a.tick(9000)
+        self.assertEqual(self.says(act), ["ask", "fine"])
+
+    def test_a_held_reply_is_looked_at_again_soon_not_only_each_second(self):
+        class Later(Act):
+            def __init__(self):
+                super().__init__()
+                self.calls = []
+
+            def later(self, seconds, then):
+                self.calls.append((seconds, then))
+        act = Later()
+        a, _ = self.assistant(act)
+        a.care("care.check", FLOOR, 0)
+        a.hearing(True, 3000)
+        a.hearing(False, 5000)
+        hear(a, "我没事", 5000)
+        seconds, then = act.calls[-1]
+        self.assertLessEqual(seconds, .25)
+        then(5700)
+        self.assertEqual(self.says(act), ["ask", "fine"])
+
+    def test_a_call_after_i_am_fine_needs_no_name(self):
+        """Off the floor "我没事" ends the question; "……胸口好闷" right after, without its name, was let go."""
+        a, act = self.assistant()
+        a.care("care.check", CHECK, 0)
+        hear(a, "我没事", 5000)
+        a.care("care.cleared", CHECK, 5000)
+        self.assertEqual(hear(a, "胸口好闷", 9000).kind, U.HELP)
+        self.assertIn(("spoken", "help"), act.done)
+        self.assertEqual(hear(a, "胸口好闷", 40_000).source, "unwell", "later it needs its name, as before")
+
     # Sixth review (11/20): nothing said over someone still speaking
 
     def test_its_name_then_a_long_sentence_is_not_cut_off(self):
@@ -2117,6 +2337,43 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
         voice.stop()
         self.assertEqual(voice.link.volume.call_args.args, (10,))
+
+    def test_everything_said_during_the_alarm_is_loud_enough(self):
+        """Seventh review: "那就好" during the siren took the node, and the siren with it, down to 10."""
+        from s2i_hub.voice import service as S
+        voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        voice.settings["volume"] = 10
+        voice.loop = mock.Mock()
+        voice.assistant.alarm = True
+        voice.say("fine", "zh")
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
+        voice.say("custom", "zh", text="x", parts=[("ok", None), ("confirm_help", None)])
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
+        voice.assistant.alarm = False
+        voice.say("confirm_help", "zh")
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,), '"shall I call the staff?" too')
+
+    def test_the_volume_slider_keeps_the_siren_loud_enough(self):
+        from s2i_hub.voice import service as S
+        voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        self.hub.voice = voice
+        self.hub.config.voice_models = Path(self.dir.name)
+        voice.assistant.alarm = True
+        was = dict(self.hub.settings["voice"])
+        voice.settings["volume"] = 10
+        self.hub._voice_settings(was, {**was, "volume": 10})
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
+        voice.assistant.alarm = False
+        self.hub._voice_settings({**was, "volume": 10}, {**was, "volume": 20})
+        voice.settings["volume"] = 20
+        voice.apply_volume()
+        self.assertEqual(voice.link.volume.call_args.args, (20,))
+
+    def test_the_siren_says_whether_the_node_took_it(self):
+        from s2i_hub.voice import service as S
+        voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        voice.link.sound.return_value = False
+        self.assertIs(voice.sound("alarm", 5), False)
 
     def test_whose_voice_can_be_chosen(self):
         """11/20: Serena with the warm way of speaking was "太温柔，太夹了"."""

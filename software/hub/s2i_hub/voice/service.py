@@ -28,7 +28,7 @@ from .worker_client import WorkerClient, missing
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
 ALERT_VOLUME = 60            # the question, "staff are told", "help" and the siren are never quieter than this
-ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told")
+ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told", "confirm_help")
 PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clause can take this long
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
@@ -285,7 +285,7 @@ class VoiceService:
         """Says a fixed reply (key), its own words (text), or several of either one after another (parts, as (key,
         own words or None)). Fixed replies are ready-made, so a reply in parts starts with them while the new sentence
         is still being made, rather than waiting for all of it to be made as one (11/19)."""
-        self._level(key in ALERT_KEYS)
+        self._level(key in ALERT_KEYS or any(part in ALERT_KEYS for part, _ in parts or []) or self.assistant.alarm)
         spoken = []
         for part_key, own in parts or [(key, text)]:
             words, voice = (own, replies.HEARD.get(lang, "en")) if own else replies.reply(part_key, lang)
@@ -330,20 +330,32 @@ class VoiceService:
         self.saying_task = None
 
     def sound(self, name, repeat=0):
-        self._level(name == "alarm")
-        self.link.sound(name, repeat)
+        """False when the node did not take it (it is away), so the siren is tried again."""
+        self._level(name == "alarm" or self.assistant.alarm)
+        return self.link.sound(name, repeat)
 
     def stop(self):
         self.link.stop_sound()
         self._cancel_saying()
         self._level(False)
 
+    def apply_volume(self):
+        """The Voice page's volume changed: at once, but not under ALERT_VOLUME while it asks after someone or the alarm
+        is on (seventh review: the slider took the siren down to 10)."""
+        self._level(self.assistant.alarm or self.assistant.asking)
+
     def _level(self, alert):
         """The volume set on the Voice page, but never under ALERT_VOLUME for what keeps someone safe: turned down to 10
-        ("小声点" three times) or 0, the question and the siren could not be heard (sixth review)."""
+        ("小声点" three times) or 0, the question and the siren could not be heard (sixth review). Everything said
+        during the alarm counts: the siren plays under it (seventh review)."""
         if self.link:
             volume = self.settings["volume"]
             self.link.volume(max(volume, ALERT_VOLUME) if alert else volume)
+
+    def later(self, seconds, then):
+        """then(now) after seconds, on the Hub's loop."""
+        if self.loop:
+            self.loop.call_later(seconds, lambda: then(wall_ms()))
 
     def warm(self):
         if self.worker and self.mode == "full":

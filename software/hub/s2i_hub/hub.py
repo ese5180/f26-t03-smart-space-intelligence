@@ -454,7 +454,7 @@ class Hub:
                         print(f"voice: starting the assistant failed: {exc!r}", file=sys.stderr, flush=True)
             self.tasks.append(asyncio.create_task(again()))
         elif self.voice and self.voice.link and was["volume"] != now["volume"]:
-            self.voice.link.volume(now["volume"])
+            self.voice.apply_volume()
         if self.voice and not restart and was.get("speed") != now.get("speed"):
             self.voice.speed(now["speed"])
         if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
