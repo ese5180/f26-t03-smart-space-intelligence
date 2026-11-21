@@ -359,7 +359,7 @@ class Assistant:
             if self.asking:
                 self.asks -= 1
                 self._ask(now)
-        elif self.asking and self.asked_ms is not None and now - self.asked_ms >= ANSWER_WAIT_MS:
+        elif self.asking and self.asked_ms is not None and now - self.asked_ms >= ANSWER_WAIT_MS and self._quiet(now):
             if self.asks < self.voice["max_asks"]:
                 self._ask(now)
             else:
@@ -648,8 +648,10 @@ class Assistant:
         meaning = U.by_rules(said, asking=True)
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:
             better = await self.act.llm(said, True)
-            if better is not None and better.kind == U.FINE and U.fine_beside_more(said):
-                better = None   # "fine" beside something else is asked about again, whatever the model says (twelfth review)
+            if better is not None and better.kind == U.FINE:
+                # Never "fine" from the model: what the rules cannot place as fine is asked about again. Beside "fine" it
+                # took "还行，就是腿有点软，使不上劲" (twelfth and thirteenth reviews); the model may only find a call.
+                better = None
             if better is not None and better.kind not in (U.NONE,):
                 meaning = better
         self._note(meaning, text, lang, woke)
@@ -796,8 +798,10 @@ class Assistant:
         elif not self._loud(now) and self.asking and self.asks < self.voice["max_asks"]:
             # never a question once the concern has ended, or with asking turned off (sixth review), nor over someone
             # still speaking: then it is asked as soon as they stop (seventh review)
-            if self._speaking_now(now) or self._reminding(now):
-                self.asked_ms = now - ANSWER_WAIT_MS   # asked again once they stop, or "told" has been heard
+            if not self._quiet(now) or self._reminding(now):
+                # asked again once they have stopped (an answer cut at a pause has more to come: thirteenth review), or
+                # "told" has been heard
+                self.asked_ms = now - ANSWER_WAIT_MS
             else:
                 self._ask(now)
         return meaning
@@ -818,7 +822,7 @@ class Assistant:
     def _call_after_fine(said):
         """A call or feeling unwell as ordinary talk, or taking back "I'm fine" ("我说没事是骗你的", "其实还是叫一下吧":
         ninth review)."""
-        if U.RETRACT.search(U.clean(said)):
+        if U.RETRACT.search(U.clean(said)) or U.ANSWER_CALLS.search(U.clean(said)):
             return U.Meaning(U.HELP)
         meaning = U.by_rules(said)
         return meaning if meaning.kind == U.HELP else None
