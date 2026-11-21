@@ -45,18 +45,22 @@ ABILITY_WORDS = re.compile(r"你(都)?(能|会|可以)(帮我)?(做|干)(些)?(�
                            r"何ができ|뭘 할 수 있|무엇을 할 수 있|qué puedes hacer|que (peux|sais)-tu faire|was kannst du", re.I)
 
 # A call for help in a conversation with the assistant.
-CALLS = re.compile(r"救命|救救我|快来人|叫救护车|打120|help me|call (an )?ambulance|call 911|call 999|emergency|"
+CALLS = re.compile(r"救命|救救我|救我|快来人|来人(啊|呀|哪)|有人吗|有没有人|帮帮忙|叫救护车|打120|help me|call (an )?ambulance|call 911|call 999|emergency|"
                    r"助けて|살려|도와주세요|도와줘|socorro|ayuda|au secours|hilfe", re.I)
 # With nobody speaking to the assistant, only a sentence that is nothing but a call counts: "help me find the remote" or
 # "这个电视剧救命啊太好笑了" is not one.
-CALL_ALONE = re.compile(r"((救命|救救我|快来人|来人|快来|help|help me|somebody help( me)?|someone help( me)?|please|"
+CALL_ALONE = re.compile(r"((救命|救救我|救我|快来人|来人|快来|有人吗|有没有人|帮帮忙|help|help me|somebody help( me)?|someone help( me)?|please|"
                         r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
 # Help words that are negated mean the opposite, and are taken out first.
 NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|叫)|不(疼|痛)|没(有)?(受伤|摔(倒|伤)?|事)|"
                      r"(别|不要|小心|差点|差一点|险些)(别)?(滑倒|晕倒|摔倒|摔|跌倒)|"
-                     r"(don'?t|do not|doesn'?t) need (any )?help|no help|not hurt|no pain|(doesn'?t|does not) hurt|"
+                     r"(don'?t|do not|doesn'?t) need (any )?help|no help (needed|thanks|required|necessary)|need no help|not hurt|"
+                     r"no pain|(doesn'?t|does not) hurt|"
                      r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe", re.I)
-HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|疼)|起不来|起不了|爬不起来|动不了|"
+HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|(好|很|有点)?(痛|(?<!心)疼)|起不来|起不了|爬不起来|动不了|"
+                        r"扶(我|一下我)|拉我一把|我?需要(医生|大夫|护士)|送我去医院|叫(救护车|医生)|我卡住了|下不了床|"
+                        r"(浴缸|浴盆|床|马桶|椅子)(里|上)?(出不来|下不来|起不来)|我出血了|在流血|眼前发黑|(好|很|特别|有点)晕|"
+                        r"烫伤|被烫|骨头断|(要|得)去医院|我出不来|被卡住|"
                         r"(站|坐|扶)不起来|(没法|没办法|不能|无法)(站|坐|爬)?起来|起来不了|起不了身|我(有点|快)?站不(住|稳)|"
                         r"(扶|拉|抱|搀|帮)我(一下|一把)?起来|还没起来|头(好|很|有点)?晕|我(好|很|快|有点)晕|"
                         r"(叫|喊|找)(一下|个|一个)?(人|护士|医生|大夫|工作人员|家人|女儿|儿子|护工)|快帮我|"
@@ -68,29 +72,39 @@ HELP_WORDS = re.compile(r"帮(帮)?我|需要(帮助|帮忙|人)|要(帮助|帮�
                         r"i need (a doctor|an ambulance)(?!'s| appointment)|get me (a |the )?(nurse|doctor)|i'?m stuck|"
                         r"(can ?not|can'?t|cannot|unable to) (move( my (legs?|arms?|body))?|get up|stand up|get off the floor)"
                         r"(?! (the|this|that|it|a|an|your|his|her|our|their)\b)|"
-                        r"受伤|摔伤|扭(了|伤)|骨折|不舒服|头晕|流血|喘不过气|叫(我)?(的)?(女儿|儿子|家人|护士|医生)|"
-                        r"\bhelp\b|\bhurt|\bpain|can'?t (get|stand) up|cannot (get|stand) up|injured|bleeding|dizzy|broke|"
+                        r"受伤|摔伤|扭(了|伤)|骨折|不太?舒服|头晕|流血|喘不过气|叫(我)?(的)?(女儿|儿子|家人|护士|医生)|"
+                        r"get (me )?(the |a )?(nurse|doctor)|i need (someone|help|a nurse)|"
+                        r"\bhelp\b|\bhurt|(?<!a )\bpain\b(?!-free)|can'?t (get|stand) up|cannot (get|stand) up|injured|bleeding|dizzy|broke|"
                         r"call (my|the|a|someone|somebody)|get (someone|somebody|help)|"
                         r"痛い|起きられない|呼んで|아파|일어날 수 없|好痛|起唔到身|唔舒服|幫(吓)?我|叫人|me duele|no puedo levantarme|"
                         r"ayúdame|j'?ai mal|aufstehen|schmerz", re.I)
 # Having fallen is a call only when nothing in the sentence says they are fine: "我摔了一下，没事" is an answer.
-FALLEN = re.compile(r"摔(倒|了|跤)|跌倒|滑倒|晕倒|昏倒|(我|他|她|老人|人)(还|一直)?(倒|躺|摔|在)在?地(上|板)|"
-                    r"i fell|i'?ve fallen|i have fallen|i fainted|i slipped|"
+FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|滑倒|晕倒|昏倒|滑了一跤|"
+                    r"(我|他|她|老人|人)(还|一直)?(倒|躺|摔|在)在?地(上|板)|(床|椅子|沙发|凳子|马桶)上(摔|掉|滑)(下来|了)|"
+                    r"i fell(?! asleep| for| in love| behind)|i'?ve fallen|i have fallen|i fainted|i slipped|"
                     r"i('ve| have)? had a fall(?! (last|in|when|a few|years|months|weeks|ago|before|once))|"
                     r"i'?m (still |lying )?on the (floor|ground(?! floor))|i am (still |lying )?on the (floor|ground(?! floor))|"
                     r"転んだ|넘어졌", re.I)
 # Feeling unwell, said plainly: it asks "shall I call the staff?" first, as for what only the model hears, but needs no
 # model ("我胸口好闷" was missed with Save graphics memory on: fourth review)
 UNWELL = re.compile(r"胸(口)?(好|很|有点)?闷|我(好|很|有点|特别)?难受|(好|很|有点|特别)难受|(?<!别)心慌(?!慌)|"
-                    r"我(快|好像|感觉|要)?(不行了|撑不住)|"
-                    r"i don'?t feel (well|good|right)(?! (about|with|for))|i feel (sick|unwell|faint|awful|terrible)(?! (of|for|about))|"
-                    r"not feeling well", re.I)
+                    r"我(快|好像|感觉|要)?(不行了|撑不住)|想吐|恶心|没力气|浑身无力|腿软|腿没劲|不大舒服|觉得不(太)?对劲|"
+                    r"感觉不(太)?好|要死了|吐了|发烧|说不出话|好冷|^我晕$|好害怕|尿裤子|"
+                    r"i'?m not feeling (so |very )?well|i'?m going to be sick|i'?m not (fine|okay|ok|alright|all right)|"
+                    r"i don'?t feel (so |very )?(well|good|right)(?! (about|with|for))|"
+                    r"i (just |really |kind of )?feel (sick|unwell|faint|awful|terrible|weak|dizzy)(?! (of|for|about))|"
+                    r"not feeling well|^(i'?m )?not (so |very )?(ok|okay|alright|all right|good|well)$", re.I)
+# Help only as an answer to "are you all right?": too common otherwise ("不好", "not really", "哎哟")
+ASKING_HELP = re.compile(r"^(我)?(很|好|特别)?不(太)?好(啊|呀)?$|^not (really|good|great|well)$|^no,? i'?m not$|"
+                         r"come here,? please|please come|^哎哟|ouch|^ow$", re.I)
 # Asking for something done, not for help: "帮我开一下灯".
 POLITE = re.compile(r"(?<!帮)帮我|幫我|麻烦|请|please", re.I)   # "帮帮我" is a call, not politeness
+HELP_ME_DO = re.compile(r"\bhelp me\b(?= (to )?(turn|switch|make|change|dim|brighten|put|set)\b)", re.I)
 # Asking for a thing to be fetched or handed over is not a call for help either: "妈，你帮我把遥控器递过来" had the
 # Hub calling staff (11/20, "帮我拿东西不算求助"). Not while the Hub asks after someone, and never when a person is to
 # come, someone is to be helped up, or anything hurts (HELP_WORDS still sees that).
-ERRAND = re.compile(r"(?<![帮幫])(帮我|幫我)\s*(一下\s*)?(把|拿|递|取|找|倒|端|放|捡|收|买|搬|寄|洗|拿个|拿点|递给)|"
+ERRAND = re.compile(r"(?<![帮幫])(帮我|幫我)\s*(一下\s*)?(叫(个|一个|份)?外卖|点(个)?外卖|把|拿|递|取|找|倒|端|放|捡|收|买|搬|寄|洗|"
+                    r"拿个|拿点|递给)|"
                     r"help me (find|get|grab|pass|reach|carry|look for|pick up)\b", re.I)
 # Anything here and the sentence is taken as it always was: someone down, unwell or needing a hand is never an errand
 # ("帮我拿一下手机，我倒在地上了", "帮我拿药，我喘不上气", "帮我带我去厕所": 11/20 review).
@@ -107,10 +121,12 @@ FINE_WORDS = re.compile(r"没事|没关系|不要紧|没问题|我很好|我挺�
                         r"大丈夫|だいじょうぶ|平気|問題ない|괜찮|冇事|冇嘢|唔使|唔洗|冇問題|"
                         r"estoy bien|todo bien|no necesito|ça va|je vais bien|pas besoin|mir geht'?s gut|alles gut", re.I)
 # "好" and "ok" are left out: after "are you all right? do you need help?" they could answer either question.
-YES_WORDS = re.compile(r"^(是|是的|对|对的|要|需要|yes|yeah|yep|yup|please|はい|네|예|sí|si|oui|ja)( please| 谢谢| 吧)?$", re.I)
+YES_WORDS = re.compile(r"^(是|是的|对|对的|要|需要|yes|yeah|yep|yup|please|はい|네|예|sí|si|oui|ja)(啊|呀)?( please| 谢谢| 吧)?$", re.I)
 NO_WORDS = re.compile(r"^(不|不是|不要|不用|不需要|没有|no|nope|nah|いいえ|아니|아니요|no gracias|non|nein)( thanks| 谢谢| 了)?$", re.I)
-CONFIRM_YES = re.compile(r"^(好|好的|好吧|行|叫吧|叫|快叫|要的|要吧|快点|sure|ok|okay|please do|go ahead|do it|yes please)"
-                         r"( please| 谢谢| 吧)?$", re.I)
+# A yes to "shall I call the staff?": a plain "嗯" or "好啊" answers that question, though not "are you all right?"
+CONFIRM_YES = re.compile(r"^(那就)?(好|好的|好吧|行|可以|叫吧|叫|快叫|要|要的|要吧|需要|是|是的|对|对的|嗯|嗯嗯|嗯好|快点|快|"
+                         r"sure|ok|okay|please do|go ahead|do it|yes|yes please|yeah|yep|uh huh|mm hmm|of course)"
+                         r"(啊|呀|吧|的)?( please| 谢谢| 吧)?$", re.I)
 STOP_WORDS = re.compile(r"^(停|停下|停止|别响了|别说了|安静|闭嘴|关掉声音|stop|quiet|be quiet|shut up|enough|やめて|그만|basta)$", re.I)
 
 LIGHT_OFF = re.compile(r"关灯|把灯关|关掉灯|灯关|灯熄|熄灯|lights? off|turn (off|out) the lights?|switch off the lights?|"
@@ -236,6 +252,8 @@ def by_rules(text, asking=False):
     change = light_change(said)
     if change and asking and not LIGHT_WORD.search(said):
         change = {}   # an answer that only sounds like the light ("I see stars") goes to the model instead
+    if change:
+        rest = HELP_ME_DO.sub(" ", rest)   # "can you help me turn on the light" asks for the light
     if change and not CALLS.search(rest):
         rest = POLITE.sub(" ", rest)   # "帮我开一下灯" asks for the light, not for help
     elif not asking and not NEEDS_A_PERSON.search(said):
@@ -244,9 +262,11 @@ def by_rules(text, asking=False):
             rest = rest[:errand.start()] + " " + rest[errand.end():]
     if CALLS.search(rest) or HELP_WORDS.search(rest):
         return Meaning(HELP)
+    if asking and ASKING_HELP.search(said):
+        return Meaning(HELP)
     if UNWELL.search(rest):   # even beside "我没事": "我没事，就是胸口有点闷" is not fine (fifth review)
         return Meaning(HELP, source="rules" if asking else "unwell")   # asked about first, unless it answers the question
-    fine = negated or FINE_WORDS.search(said)
+    fine = FINE_WORDS.search(said) or (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)
     if not asking and DISMISS_WORDS.fullmatch(said):

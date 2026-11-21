@@ -631,12 +631,12 @@ class AssistantTests(unittest.TestCase):
         self.assertIn(("spoken", "help"), act.done)
 
     def test_another_voice_the_rules_cannot_place_is_asked_about_before_it_is_let_go(self):
-        """11/20 review: "我觉得不太对劲" from a voice judged different was dropped without the model being asked."""
+        """11/20 review: "我感觉怪怪的" from a voice judged different was dropped without the model being asked."""
         act = Act(llm=U.Meaning(U.HELP, source="llm"), thought={"intent": "help", "light": {}, "room": {}, "say": "x"})
         a, _ = self.assistant(act)
         heard(a, "你好小i", 0, ME)
-        self.assertNotEqual(heard(a, "我觉得不太对劲", 2000, SOMEONE).kind, U.OTHER_VOICE)
-        self.assertEqual(act.llm_asked, ["我觉得不太对劲"])
+        self.assertNotEqual(heard(a, "我感觉怪怪的", 2000, SOMEONE).kind, U.OTHER_VOICE)
+        self.assertEqual(act.llm_asked, ["我感觉怪怪的"])
         self.assertEqual(act.done[-1][:2], ("say", "confirm_help"))
 
     def test_yes_to_shall_i_call_the_staff_from_another_voice_calls_them(self):
@@ -781,7 +781,7 @@ class AssistantTests(unittest.TestCase):
         act.llm = slow
 
         async def go():
-            talk = asyncio.ensure_future(a.heard("我觉得不太对劲", "zh", 2000, voice=SOMEONE))
+            talk = asyncio.ensure_future(a.heard("我感觉怪怪的", "zh", 2000, voice=SOMEONE))
             await asyncio.sleep(.01)
             a.care("care.check", FLOOR, 2100)
             await talk
@@ -812,7 +812,7 @@ class AssistantTests(unittest.TestCase):
         act.think = slow
 
         async def go():
-            first = asyncio.ensure_future(a.heard("我觉得不太对劲", "zh", 1000, voice=ME))
+            first = asyncio.ensure_future(a.heard("我感觉怪怪的", "zh", 1000, voice=ME))
             await asyncio.sleep(.01)
             await a.heard("退下吧", "zh", 1100, voice=ME)
             await first
@@ -922,7 +922,7 @@ class AssistantTests(unittest.TestCase):
         act = Act(llm=U.Meaning(U.HELP, source="llm"))
         a, _ = self.assistant(act)
         heard(a, "你好小i", 0, ME)
-        heard(a, "好了，退下吧。我觉得不太对劲", 2000, ME)
+        heard(a, "好了，退下吧。我感觉怪怪的", 2000, ME)
         said = [d[1] for d in act.done if d[0] == "say"]
         self.assertEqual(said[-1], "confirm_help")
         self.assertNotIn("bye", said)
@@ -968,7 +968,7 @@ class AssistantTests(unittest.TestCase):
         act.think = slow
 
         async def go():
-            talk = asyncio.ensure_future(a.heard("我觉得不太对劲", "zh", 1000, voice=ME))
+            talk = asyncio.ensure_future(a.heard("我感觉怪怪的", "zh", 1000, voice=ME))
             await asyncio.sleep(.01)
             a.care("care.check", {"track": 1, "floor": False}, 1100)
             await talk
@@ -1008,7 +1008,7 @@ class AssistantTests(unittest.TestCase):
         act = Act(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""})
         a, _ = self.assistant(act)
         heard(a, "你好小i", 0, ME)
-        heard(a, "我觉得不太对劲", 1000, ME)
+        heard(a, "我感觉怪怪的", 1000, ME)
         a.awake_until = None   # the conversation has ended; the question still waits
         before = len(act.done)
         heard(a, "今天天气不错", 3000, SOMEONE)   # the television
@@ -1151,7 +1151,7 @@ class AssistantTests(unittest.TestCase):
             self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
 
     def test_a_later_goodbye_still_lets_the_model_hear_a_call(self):
-        """"讲个故事。我觉得不太对劲", then "拜拜" while the story waits on the model."""
+        """"讲个故事。我感觉怪怪的", then "拜拜" while the story waits on the model."""
         act = Act(thought={"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "从前有座山"},
                   llm=U.Meaning(U.HELP, source="llm"))
         a, _ = self.assistant(act)
@@ -1162,13 +1162,13 @@ class AssistantTests(unittest.TestCase):
         act.think = slow
 
         async def go():
-            talk = asyncio.ensure_future(a.heard("讲个故事。我觉得不太对劲", "zh", 1000, voice=ME))
+            talk = asyncio.ensure_future(a.heard("讲个故事。我感觉怪怪的", "zh", 1000, voice=ME))
             await asyncio.sleep(.01)
             await a.heard("拜拜", "zh", 1100, voice=ME)
             await talk
         heard(a, "你好小i", 0, ME)
         asyncio.run(go())
-        self.assertEqual(act.llm_asked, ["我觉得不太对劲"])
+        self.assertEqual(act.llm_asked, ["我感觉怪怪的"])
         self.assertIn(("say", "confirm_help", "zh"), act.done)
 
     def test_overheard_unwell_while_a_concern_is_open_calls_nobody_at_once(self):
@@ -1186,6 +1186,51 @@ class AssistantTests(unittest.TestCase):
             a.awake_until = None
             heard(a, yes, 2000, ME)
             self.assertIn(("spoken", "help"), act.done, yes)
+
+    # Sixth review (11/20): the rules
+
+    def test_no_then_help_is_help(self):
+        for words in ("No, help me!", "No... help", "no no no help me"):
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
+        self.assertEqual(U.by_rules("no help needed", asking=True).kind, U.FINE)
+
+    def test_one_thing_denied_is_not_all_well(self):
+        for words in ("我没摔倒，我晕倒了", "没受伤，可是很晕", "没事，就是想吐", "没事，就是没力气", "还好，就是眼前发黑",
+                      "我很好，就是不太舒服", "I'm alright, I just feel faint"):
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
+        for words in ("我摔了一下，没事", "我没摔倒", "我刚才差点摔倒"):
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.FINE, words)
+
+    def test_distress_answers_the_rules_hear_without_the_model(self):
+        for words in ("我有点不太舒服", "我不大舒服", "我觉得不对劲", "我感觉不好", "我难受", "我心口疼", "扶我一下", "拉我一把",
+                      "来人啊", "有没有人", "救我", "帮帮忙", "我滑了一跤", "我腿软", "我腿没劲", "我没力气", "我眼前发黑", "我要死了",
+                      "我想吐", "我吐了", "我出血了", "我烫伤了", "我骨头断了", "我说不出话", "我发烧了", "我晕", "送我去医院",
+                      "我需要医生", "我卡住了", "我在浴缸里出不来", "我下不了床", "我从床上掉下来了", "我从椅子上摔下来了", "哎哟",
+                      "不好", "很不好", "I'm not feeling so well", "I don't feel so good", "I'm not okay", "not really", "no I'm not",
+                      "I feel weak", "get the nurse", "I need someone", "ouch", "I'm going to be sick", "come here please"):
+            self.assertEqual(U.by_rules(words, asking=True).kind, U.HELP, words)
+
+    def test_answers_that_are_help_only_as_answers(self):
+        for words in ("不好", "哎哟", "ouch", "not really", "come here please"):
+            self.assertNotEqual(U.by_rules(words).kind, U.HELP, f"{words}: everyday talk when nobody asked")
+
+    def test_calls_alone_include_calling_for_anyone(self):
+        for words in ("来人啊", "救我", "有没有人", "帮帮忙"):
+            self.assertTrue(U.call_alone(words), words)
+            self.assertEqual(U.by_rules(words).kind, U.HELP, words)
+
+    def test_a_yes_to_shall_i_call_the_staff_in_many_words(self):
+        for words in ("嗯", "嗯嗯", "好啊", "可以", "要啊", "对啊", "是啊", "需要啊", "行啊", "那就叫吧", "of course", "uh huh",
+                      "mm hmm", "yes", "go ahead"):
+            self.assertTrue(U.CONFIRM_YES.match(U.clean(words)), words)
+        for words in ("不用", "不要", "no"):
+            self.assertFalse(U.CONFIRM_YES.match(U.clean(words)), words)
+
+    def test_more_everyday_talk_calls_nobody(self):
+        for words in ("杯子摔了", "猫摔倒了", "心疼你", "I fell asleep", "帮我叫个外卖", "the movie was a pain", "I'm pain-free"):
+            self.assertNotEqual(U.by_rules(words).kind, U.HELP, words)
+        self.assertEqual(U.by_rules("can you help me turn on the light").kind, U.LIGHT)
 
     def test_anyone_can_still_start_a_conversation_by_name(self):
         a, act = self.assistant()
