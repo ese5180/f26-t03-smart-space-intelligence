@@ -849,7 +849,8 @@ function renderCareBar() {
   const words = careWords(g.care, g);
   bar.dataset.stage = g.care.stage;
   bar.dataset.gateway = g.id;
-  $('care-bar-title').textContent = `${words.title}${concerns.length > 1 ? ` (${name})` : ''}.`;
+  const title = `${words.title}${concerns.length > 1 ? ` (${name})` : ''}`;
+  $('care-bar-title').textContent = /[?!.]$/.test(title) ? title : `${title}.`;
   $('care-bar-note').textContent = others.length > 1 ? `${words.note} Another room needs a look too.` : words.note;
 }
 
@@ -1310,8 +1311,27 @@ function render() {
   if (page === 'lights') lightsPage.show(hub);
 }
 
+// What each kind of area changes, beside the choice: since 11/21 nobody inside a Sofa area counts as on the floor, and
+// the first one drawn covered most of the room (UI review, 11/21)
+const ZONE_RULES = {
+  bed: 'Lying here reads as lying in bed. A night in bed that runs long, or lying very still by day, is asked about and then staff are told (Settings, Beds and sofas). On the floor beside it is still an alarm.',
+  sofa: 'A reminder to get up after a long sit, and lying very still by day is asked about. Inside a sofa area nobody counts as on the floor, so a fall here raises no floor alarm. Draw it around the sofa only.',
+  seat: 'Marks where someone sits. Sitting still here is no concern. On the floor beside it is still an alarm.',
+  bathroom: 'The radar does not see through its door, so a visit is someone gone in and not out. A long visit can be flagged (Settings, Routines).',
+  door: 'Someone lost here is taken as gone out. Going out at night can be flagged (Settings, Routines).',
+  path: 'Marks a way through the room.',
+  curtain: 'A wave here opens or closes the curtains, once curtains are connected.',
+  other: 'Shown on Home when someone is there.',
+};
+const SOFA_M2 = 4;   // a three-seat sofa and the floor just around it
+
 function renderZoneForm() {
   const zone = editor.selected;
+  const kind = zone?.kind ?? $('zone-kind').value;
+  $('zone-rule').textContent = zone ? ZONE_RULES[kind] ?? '' : '';
+  const size = zone ? Math.abs((zone.x1 - zone.x0) * (zone.y1 - zone.y0)) : 0;
+  $('zone-big').hidden = !(zone && kind === 'sofa' && size > SOFA_M2);
+  $('zone-big').textContent = `This sofa area is ${size.toFixed(1)} m², more than a sofa. A fall anywhere inside it raises no floor alarm.`;
   $('zone-fields').disabled = !zone;
   for (const [id, key] of [['zone-name', 'name'], ['zone-kind', 'kind'], ['zone-x0', 'x0'], ['zone-x1', 'x1'], ['zone-y0', 'y0'], ['zone-y1', 'y1']]) {
     const field = $(id);
