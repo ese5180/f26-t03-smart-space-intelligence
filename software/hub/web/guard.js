@@ -30,12 +30,18 @@ const OFF_WORDS = {
 
 // Resolves true to go ahead: at once for anything that does not turn a protection off
 export function confirmSafety(path, value) {
-  const ask = SAFETY[path];
-  if (!ask || value !== ask.off) return Promise.resolve(true);
+  const question = SAFETY[path];
+  if (!question || value !== question.off) return Promise.resolve(true);
+  return ask(question);
+}
+
+// The confirm dialog for any question: {title, body, ok, keep}. Resolves true to go ahead.
+export function ask({title, body, ok, keep = 'Keep it on'}) {
   const dialog = $('confirm-dialog');
-  $('confirm-title').textContent = ask.title;
-  $('confirm-body').textContent = ask.body;
-  $('confirm-ok').textContent = ask.ok;
+  $('confirm-title').textContent = title;
+  $('confirm-body').textContent = body;
+  $('confirm-ok').textContent = ok;
+  $('confirm-keep').textContent = keep;
   dialog.returnValue = '';
   dialog.showModal();
   return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), {once: true}));

@@ -1,6 +1,7 @@
 // The Room page: the side panel around the room editor, and how much of the room the radar can see.
 import {ITEMS, SAMPLE_ROOM, SHAPES} from './catalog.js';
 import {bounds, inside, radarView, signedArea} from './geometry.js';
+import {ask} from './guard.js';
 import {RoomEditor} from './room-editor.js';
 
 const API = '/api/rooms/default/shape';
@@ -63,6 +64,7 @@ export class RoomPage {
     $('room-save').addEventListener('click', () => this.save());
     $('room-discard').addEventListener('click', () => this.discard());
     $('room-sample').addEventListener('click', () => this.useSample());
+    $('room-previous').addEventListener('click', () => this.bringBack());
     for (const key of ['range', 'fov', 'height']) {
       $(`radar-${key}`).addEventListener('change', (event) => {
         const value = Number(event.target.value);
@@ -103,8 +105,17 @@ export class RoomPage {
   }
 
   async open() {
-    const {shape, radar} = await (await fetch(API)).json();
+    let answer;
+    try {
+      answer = await (await fetch(API)).json();
+    } catch {
+      this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
+      this.render();
+      return;
+    }
+    const {shape, radar} = answer;
     this.custom = shape;
+    this.previous = Boolean(answer.previous);
     this.height = radar?.height ?? null;
     if (!this.editor.shape || !this.editor.dirty) {
       this.editor.load(shape ?? this.sample());
@@ -152,12 +163,36 @@ export class RoomPage {
     this.render();
   }
 
+  // Asks first, and sets the drawn room aside rather than deleting it (sixth review, 11/21: gone at one click)
   async useSample() {
-    await fetch(API, {method: 'DELETE'});
+    if (!(await ask({title: 'Go back to the sample room?', ok: 'Use the sample room', keep: 'Keep my room',
+      body: 'The room you drew is set aside, and Bring back the room I drew puts it back.'}))) return;
+    const response = await fetch(API, {method: 'DELETE'});
+    if (!response.ok) {
+      this.note = 'That did not work. Your room is still in use.';
+      this.render();
+      return;
+    }
     this.custom = null;
+    this.previous = true;
     this.editor.load(this.sample());
     this.showSaved();
     this.note = 'Back to the sample room.';
+    this.render();
+  }
+
+  async bringBack() {
+    const response = await fetch(`${API}/previous`, {method: 'POST'});
+    if (!response.ok) {
+      this.note = 'There is no room set aside.';
+      this.render();
+      return;
+    }
+    this.custom = (await response.json()).shape;
+    this.previous = false;
+    this.editor.load(this.custom);
+    this.showSaved();
+    this.note = 'Your room is back.';
     this.render();
   }
 
@@ -253,6 +288,7 @@ export class RoomPage {
     $('room-undo').disabled = !editor.past.length;
     $('room-redo').disabled = !editor.future.length;
     $('room-sample').hidden = !this.custom;
+    $('room-previous').hidden = Boolean(this.custom) || !this.previous;
     $('room-status').textContent = editor.problem || (dirty ? 'You have changes to save.' : this.note ?? '');
     $('room-status').dataset.tone = editor.problem ? 'bad' : '';
   }

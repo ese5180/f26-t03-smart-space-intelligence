@@ -577,7 +577,16 @@ def create_app(hub):
     @app.get("/api/rooms/{room}/shape")
     async def get_shape(room: str):
         known_room(room)
-        return {"shape": hub.rooms.shape, "radar": hub.rooms.radar()}
+        return {"shape": hub.rooms.shape, "radar": hub.rooms.radar(), "previous": hub.rooms.previous() is not None}
+
+    @app.post("/api/rooms/{room}/shape/previous")
+    async def bring_back_shape(room: str):
+        """The room drawn before going back to the sample room, in use again."""
+        known_room(room)
+        previous = hub.rooms.previous()
+        if previous is None:
+            raise HTTPException(404, "No room was set aside")
+        return {"shape": hub.save_shape(previous)}
 
     @app.get("/api/rooms/{room}/radar-height")
     async def get_radar_height(room: str):

@@ -247,6 +247,7 @@
       <p class="hint" id="room-status" role="status"></p>
       <button type="button" class="button quiet" id="room-discard" hidden>Undo my changes</button>
       <button type="button" class="button quiet" id="room-sample" hidden>Go back to the sample room</button>
+      <button type="button" class="button quiet" id="room-previous" hidden>Bring back the room I drew</button>
     </aside>
 
     <section class="page" id="page-devices" aria-label="Devices" hidden>
@@ -802,7 +803,7 @@
     <h2 id="confirm-title"></h2>
     <p id="confirm-body"></p>
     <div class="confirm-actions">
-      <button class="button" value="cancel" autofocus>Keep it on</button>
+      <button class="button" value="cancel" id="confirm-keep" autofocus>Keep it on</button>
       <button class="button primary" value="ok" id="confirm-ok">Turn off</button>
     </div>
   </form>

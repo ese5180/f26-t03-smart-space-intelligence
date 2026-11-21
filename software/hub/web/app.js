@@ -1717,7 +1717,13 @@ function hubGone() {
 let savedShape = null;   // the room as last saved, for words about its walls
 
 async function loadShape() {
-  const {shape, radar} = await (await fetch(`${ROOM_API}/shape`)).json();
+  let answer;
+  try {
+    answer = await (await fetch(`${ROOM_API}/shape`)).json();
+  } catch {
+    return;   // the room as drawn stays as it was until it can be read (sixth review, 11/21)
+  }
+  const {shape, radar} = answer;
   savedShape = shape;
   if (shape) stage.setShape(shape);
   else if (stage.outline !== stage.sampleOutline) stage.setShape(null);

@@ -174,8 +174,20 @@ class Rooms:
         """The outline of a room someone has drawn. The sample room has none worth trusting."""
         return [tuple(corner) for corner in self.shape["outline"]] if self.shape else None
 
+    @property
+    def previous_path(self):
+        return self.shape_path.with_name("shape.previous.json")
+
+    def previous(self):
+        """The room drawn before going back to the sample room, or None."""
+        shape = _stored(self.previous_path) if self.previous_path.is_file() else None
+        return shape if _good_shape(shape) else None
+
     def save_shape(self, shape):
-        """Going back to the sample room keeps the height entered; a drawn room's height is the one entered from now."""
+        """Going back to the sample room keeps the height entered; a drawn room's height is the one entered from now. The
+        room drawn is set aside, not deleted: going back took it away for good at one click (sixth review, 11/21)."""
+        if shape is None and self.shape is not None:
+            _write(self.previous_path, json.dumps(self.shape, indent=1))
         self.shape = shape
         if shape is None:
             self.shape_path.unlink(missing_ok=True)

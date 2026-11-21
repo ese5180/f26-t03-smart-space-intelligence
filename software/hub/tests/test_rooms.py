@@ -195,6 +195,17 @@ class Api(unittest.TestCase):
         self.assertEqual(self.client.put(SHAPE, json=low).status_code, 422, "a drawn room has the same limits")
         self.assertFalse(self.client.get(HEIGHT).json()["entered"])
 
+    def test_going_back_to_the_sample_room_sets_the_drawn_room_aside(self):
+        """Sixth review, 11/21: one click took the drawn room away for good."""
+        shape = {"outline": L_ROOM, "radar": DEFAULT_RADAR, "items": [{"type": "bed", "x": 1, "y": 1, "turn": 0}]}
+        self.client.put(SHAPE, json=shape)
+        self.assertFalse(self.client.get(SHAPE).json()["previous"])
+        self.client.delete(SHAPE)
+        self.assertTrue(self.client.get(SHAPE).json()["previous"])
+        back = self.client.post(SHAPE + "/previous")
+        self.assertEqual(back.status_code, 200)
+        self.assertEqual(self.client.get(SHAPE).json()["shape"]["items"][0]["type"], "bed")
+
     def test_a_room_saved_with_the_height_nobody_entered_leaves_it_not_entered(self):
         """Sixth review, 11/21: saving any room turned the default height into one entered, and the warning went."""
         self.assertEqual(self.client.put(SHAPE, json={"outline": L_ROOM, "radar": DEFAULT_RADAR}).status_code, 200)
