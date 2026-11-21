@@ -18,7 +18,7 @@ const MEANINGS = {
   wake: 'its name', fine: 'they are fine', help: 'asks for help', light: 'a light command', stop: 'stop',
   unclear: 'not clear', none: 'not for the assistant', room: 'room service', chat: 'a question or a chat',
   dismiss: 'sent it away', others: 'said to someone else', other_voice: 'another voice, not answered',
-  volume: 'its volume', abilities: 'what it can do', time: 'the time', date: 'the date',
+  volume: 'its volume', abilities: 'what it can do', time: 'the time', date: 'the date', yes: 'yes', no: 'no',
 };
 const LANGS = {zh: 'Mandarin', yue: 'Cantonese', en: 'English', ja: 'Japanese', ko: 'Korean'};
 

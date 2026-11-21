@@ -140,10 +140,13 @@ const TIMELINE_TEXT = {
   'care.check': (d) => (REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Asking if they are OK` : 'Someone has not moved for a while. Asking if they are OK'),
   'care.alert': (d) => (REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Staff told` : 'Someone may need help. Staff told'),
   'care.remind': (d) => `On the sofa for ${span(d.still_s)}. Reminded to move about`,
-  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over'}[d.reason] ?? 'No longer a concern'),
+  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over', said_fine: 'They said they are fine', on_sofa: 'They are on the sofa, which is not the floor', ok: 'Dealt with'}[d.reason] ?? 'No longer a concern'),
   'rest.learned': (d) => `Learned from ${d.samples}: ${LEARNED_WHAT[d.what]} ${span(d.value_s)} (was ${span(d.was_s)})`,
   'posture.changed': (d) => ({stand: 'Someone stood up', sit: 'Someone sat down', floor: 'Someone is on the floor', lie: 'Someone lay down'}[d.posture]),
   'care.waved': () => 'They may be waving for attention. The concern stays until someone has looked',
+  'care.said_fine': (d) => (d.stage === 'alert' ? 'They said they are fine but are still down. Staff were told again' : 'They said they are fine but are still down. Still watching'),
+  'care.called_again': () => 'Someone asked for help again',
+  flag: (d) => `Marked as wrong on the body view${d.what ? `: ${d.what}` : ''}`,
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
   'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
   'service.curtain': (d) => ({open: 'Curtains opening', close: 'Curtains closing', stop: 'Curtains stopped', arrived: 'Curtains stopped moving'}[d.action]),
@@ -225,7 +228,6 @@ let said = {key: '', at: 0};
 let zoneNote = '';
 let hubLostMs = null;
 let toastTimer = null;
-let shownCare = null;
 let heardCue = '';
 
 function current() {
@@ -771,17 +773,76 @@ function renderSoon(g) {
   list.replaceChildren(row('light', 'Night light', light), row('curtain', 'Curtains', curtain));
 }
 
-function careWords(care) {
+// Who was told, said as it is: with no way of telling staff set up only this screen, the speaker and the light know
+// (UI review, 11/21: the card said "Staff have been told" with nothing set up)
+function toldWords(g) {
+  const staff = hub?.staff;
+  if (!staff) return 'Staff have been told.';
+  if (g?.kind === 'simulator' && !staff.practice) return 'Practice: no message goes to staff.';
+  if (!staff.ways.length) return 'No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.';
+  if (staff.last?.failed?.length) return `The message to staff did not go through (${staff.last.failed.join(', ')}).`;
+  return 'Staff have been told.';
+}
+
+function careWords(care, g) {
   if (care.rule === 'sofa') return {title: 'Time to move about', note: `On the sofa for ${span(care.still_s)}. Get up and walk around for a few minutes.`};
   if (REST_WORDS[care.rule]) {
     const what = REST_WORDS[care.rule](care);
-    return care.stage === 'alert' ? {title: 'Someone may need help', note: `${what}. Staff have been told. Please go and look.`}
+    return care.stage === 'alert' ? {title: 'Someone may need help', note: `${what}. ${toldWords(g)} Please go and look.`}
       : {title: 'Is everyone OK?', note: `${what}. If you are fine, ${care.rule === 'night' ? 'go back to bed or wave' : 'move about or wave'}.`};
+  }
+  if (care.voice === 'help' && care.track == null) {
+    return {title: 'Someone asked for help', note: `Someone asked for help out loud ${span(care.still_s)} ago. ${toldWords(g)} Please go and look.`};
   }
   const minutes = care.still_s >= 90 ? `${Math.round(care.still_s / 60)} min` : `${care.still_s} s`;
   const where = care.floor ? 'Someone looks to be on the floor and has not moved' : care.lost ? 'The radar lost sight of someone who stopped moving' : care.abrupt ? 'Someone stopped suddenly and has not moved' : 'Someone has not moved';
-  return care.stage === 'alert' ? {title: 'Someone may need help', note: `${where} for ${minutes}. Staff have been told. Please go and look.`}
-    : {title: 'Is everyone OK?', note: `${where} for ${minutes}. If you are fine, wave or move around.`};
+  const fine = care.said_fine ? ' They said they were fine but have not got up.' : '';
+  return care.stage === 'alert' ? {title: 'Someone may need help', note: `${where} for ${minutes}.${fine} ${toldWords(g)} Please go and look.`}
+    : {title: 'Is everyone OK?', note: `${where} for ${minutes}.${fine} If you are fine, wave or move around.`};
+}
+
+// One chime for each new concern and each new stage; while staff are being called it comes again every half minute
+// until someone answers (UI review, 11/21: one 0.6 s chime was easy to miss)
+const CHIME_AGAIN_MS = 30_000;
+const chimed = new Map();
+
+function chimeFor(id, stage) {
+  const last = chimed.get(id);
+  const now = Date.now();
+  if (last?.stage === stage && !(stage === 'alert' && now - last.at >= CHIME_AGAIN_MS)) return;
+  chimed.set(id, {stage, at: now});
+  chime();
+}
+
+function liveConcerns() {
+  const gateways = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway');
+  const rank = {check: 1, alert: 2};
+  return gateways.filter((g) => g.care && rank[g.care.stage])
+    .map((g) => ({g, name: `Gateway${gateways.length > 1 ? ` ${gateways.indexOf(g) + 1}` : ''}`, rank: rank[g.care.stage]}))
+    .sort((a, b) => b.rank - a.rank);
+}
+
+// A real room's concern on every page, whichever source is being looked at (UI review, 11/21: the card showed only on
+// Home and only for the selected source, so practice or a replay hid a real alarm)
+function renderCareBar() {
+  const shownOnCard = page === 'home' ? selected : null;
+  const concerns = liveConcerns();
+  for (const id of [...chimed.keys()]) {
+    if (!concerns.some((c) => c.g.id === id) && id !== selected) chimed.delete(id);
+  }
+  for (const {g} of concerns) chimeFor(g.id, g.care.stage);
+  const others = concerns.filter((c) => c.g.id !== shownOnCard);
+  const bar = $('care-bar');
+  bar.hidden = !others.length;
+  const worst = concerns[0];
+  document.title = !worst ? 'S²I Hub' : worst.g.care.stage === 'alert' ? 'Someone may need help · S²I Hub' : 'Is everyone OK? · S²I Hub';
+  if (!others.length) return;
+  const {g, name} = others[0];
+  const words = careWords(g.care, g);
+  bar.dataset.stage = g.care.stage;
+  bar.dataset.gateway = g.id;
+  $('care-bar-title').textContent = `${words.title}${concerns.length > 1 ? ` (${name})` : ''}.`;
+  $('care-bar-note').textContent = others.length > 1 ? `${words.note} Another room needs a look too.` : words.note;
 }
 
 function chime() {
@@ -806,15 +867,14 @@ function renderCare(g) {
   const card = $('care');
   card.hidden = !care;
   if (!care) {
-    shownCare = null;
+    if (g) chimed.delete(g.id);   // a new concern later chimes again
     return;
   }
-  const words = careWords(care);
+  const words = careWords(care, g);
   card.dataset.stage = care.stage;
   $('care-title').textContent = words.title;
   $('care-note').textContent = words.note;
-  if (shownCare !== care.stage) chime();
-  shownCare = care.stage;
+  chimeFor(g.id, care.stage);
 }
 
 // While a wave is building up, three dots show how far it has got.
@@ -839,7 +899,7 @@ function renderRoomStatus(g) {
   const guest = hub?.guest ?? {};
   let advice = occupancy.state === 'occupied' ? 'Someone is in. Come back later.' : "Can't tell. Knock as usual.";
   if (guest.do_not_disturb) advice = 'Guest asked not to be disturbed.';
-  else if (g?.care) advice = 'Go and look now.';
+  else if (g?.care && g.care.stage !== 'remind') advice = 'Go and look now.';
   else if (guest.in_service) advice = 'Housekeeping is in the room.';
   else if (occupancy.state === 'vacant') advice = guest.make_up_room ? 'Looks empty and asked for cleaning. Knock first.' : 'Looks empty. Knock first.';
   else if (guest.make_up_room && occupancy.state === 'occupied') advice = 'Asked for cleaning. Waiting for the guest to go out.';
@@ -1207,6 +1267,7 @@ function render() {
   renderUpdate(g);
   renderRecent();
   renderCare(g);
+  renderCareBar();
   renderRoomStatus(g);
   renderWorth(g);
   renderDrill(myDrill());
@@ -1430,6 +1491,11 @@ $('guest-service').addEventListener('click', () => toggleGuest('in_service'));
 $('guest-rented').addEventListener('click', () => toggleGuest('rented'));
 $('update-start').addEventListener('click', startUpdate);
 $('care-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected})}));
+$('care-bar-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: $('care-bar').dataset.gateway})}));
+$('care-bar-show').addEventListener('click', () => {
+  selectSource($('care-bar').dataset.gateway);
+  location.hash = 'home';
+});
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));
 $('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));
 $('tab-activity').addEventListener('click', () => showHistoryTab('activity'));

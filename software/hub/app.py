@@ -54,8 +54,10 @@ def open_window():
     if browser is None:
         webbrowser.open(URL)
         return
+    # A fall alert chimes in a window nobody has clicked in yet (UI review, 11/21)
     subprocess.Popen([browser, f"--app={URL}", f"--user-data-dir={PROFILE}", "--window-size=1440,900",
-                      "--no-first-run", "--no-default-browser-check", "--disable-extensions"])
+                      "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+                      "--autoplay-policy=no-user-gesture-required"])
 
 
 def windows_open():

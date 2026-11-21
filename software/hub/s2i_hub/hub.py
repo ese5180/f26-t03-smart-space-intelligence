@@ -82,6 +82,7 @@ class Hub:
         self.software_gateway = None
         self.insights = Insights(config.data_dir / "insights")
         self.sending = set()
+        self.staff_last = None    # the last message to staff: when, and which ways failed
         self.drill = None
         self.drill_gateway = None
         self.wifi = gateway_wifi.GatewayWifi()
@@ -259,9 +260,20 @@ class Hub:
         task.add_done_callback(self.sending.discard)
 
     async def _send(self, state, title, message, urgent):
-        for channel, error in await notify.send(self.settings["notify"], title, message, urgent=urgent):
+        results = await notify.send(self.settings["notify"], title, message, urgent=urgent)
+        for channel, error in results:
             kind = "notify.failed" if error else "notify.sent"
             self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
+        if results:
+            self.staff_last = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error]}
+
+    def staff(self):
+        """Who hears when staff are told, for the page: the card said "Staff have been told" with no way of telling
+        anyone set up (UI review, 11/21). Home Assistant counts once it is on and has a broker."""
+        notify, ha = self.settings["notify"], self.settings["homeassistant"]
+        ways = [name for name, on in (("ntfy", bool(notify["ntfy_url"])), ("webhook", bool(notify["webhook_url"])),
+                                      ("Home Assistant", ha["enabled"] and bool(ha["host"]))) if on]
+        return {"ways": ways, "practice": notify["practice"], "last": self.staff_last}
 
     def test_notification(self):
         state = next(iter(self.states.values()), None)
@@ -292,7 +304,7 @@ class Hub:
                 "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"], "demo_timer": self.settings["demo_timer"],
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
-                "voice": self.voice.brief() if self.voice else {"running": False}}
+                "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff()}
 
     def devices(self):
         now = wall_ms()

@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -253,6 +254,23 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(done.status_code, 202)
         self.assertEqual(stopped, [True])
         self.assertEqual(set(done.json()), {"lights_off", "lights_not_answering", "model_released"})
+
+    def test_the_page_knows_who_hears_when_staff_are_told(self):
+        """UI review, 11/21: the card said "Staff have been told" with no way of telling anyone set up."""
+        self.assertEqual(self.client.get("/api/state").json()["staff"], {"ways": [], "practice": True, "last": None})
+        self.client.put("/api/settings", json={"notify": {"ntfy_url": "https://ntfy.sh/s2i-test"}, "homeassistant": {"enabled": True}})
+        self.assertEqual(self.client.get("/api/state").json()["staff"]["ways"], ["ntfy"], "Home Assistant needs a broker too")
+
+    def test_the_last_message_to_staff_says_which_ways_failed(self):
+        state = next(iter(self.hub.states.values()))
+        sent = [("ntfy", None), ("webhook", "HTTP 500")]
+
+        async def send(*args, **kwargs):
+            return sent
+
+        with mock.patch("s2i_hub.hub.notify.send", send):
+            asyncio.run(self.hub._send(state, "t", "m", True))
+        self.assertEqual(self.hub.staff()["last"]["failed"], ["webhook"])
 
     def test_state_lists_the_simulated_gateway(self):
         body = self.client.get("/api/state").json()

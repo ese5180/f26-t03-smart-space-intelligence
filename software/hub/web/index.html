@@ -75,6 +75,12 @@
     <p class="source-plate" id="source-label" data-source="none">Not connected</p>
   </header>
   <p class="banner" id="hub-lost" role="alert" hidden>Reconnecting to S²I Hub.</p>
+  <aside class="care-bar" id="care-bar" role="alert" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p><strong id="care-bar-title"></strong> <span id="care-bar-note"></span></p>
+    <button type="button" class="button" id="care-bar-show">Show the room</button>
+    <button type="button" class="button primary" id="care-bar-ok">They are OK</button>
+  </aside>
   <p class="banner replay" id="replay-banner" hidden>
     <span>You are watching a recording, not the live room.</span>
     <button type="button" class="button" id="back-live">Back to live</button>

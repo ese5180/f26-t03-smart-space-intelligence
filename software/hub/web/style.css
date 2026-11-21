@@ -97,11 +97,19 @@ h3 { font-size: 17px; font-weight: 700; }
 
 .banner { flex: none; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-2) var(--space-5); background: var(--clay-ground); color: var(--walnut); font-weight: 700; }
 .banner.replay { background: var(--mustard-ground); }
+.care-bar { flex: none; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-5); background: var(--mustard); color: var(--walnut); }
+.care-bar[data-stage="alert"] { background: var(--clay); color: var(--cream); }
+.care-bar > .icon { width: 28px; height: 28px; }
+.care-bar p { flex: 1; min-width: 0; }
+.care-bar strong { font: 400 20px/1.2 var(--display); }
+.care-bar[data-stage="alert"] .button:not(.primary) { background: var(--cream); border-color: var(--cream); }
+.care-bar[data-stage="alert"] .button.primary { background: var(--walnut); border-color: var(--walnut); }
+@media (max-width: 62rem) { .care-bar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); } }
 .banner .button { margin-left: auto; }
 
 /* Work areas */
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--side); grid-template-rows: minmax(0, 1fr); grid-template-areas: "stage side"; }
-main[data-page="devices"], main[data-page="software"], main[data-page="history"], main[data-page="settings"], main[data-page="lights"] { display: block; }
+main[data-page="devices"], main[data-page="software"], main[data-page="history"], main[data-page="settings"], main[data-page="lights"], main[data-page="voice"] { display: block; }
 .stage { grid-area: stage; position: relative; min-height: 0; overflow: hidden; background: var(--honey); }
 .stage > canvas:first-child { position: absolute; inset: 0; display: block; }
 .labels { position: absolute !important; z-index: 1; inset: 0; pointer-events: none; }

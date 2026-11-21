@@ -410,6 +410,13 @@ class SpokenAnswerTests(unittest.TestCase):
         self.assertEqual(kinds(later), ["care.alert"])
         self.assertTrue(later[0][1]["said_fine"])
 
+    def test_the_page_hears_they_said_they_were_fine(self):
+        """UI review, 11/21: the card could not say "they said they were fine but have not got up"."""
+        watch = self.asked(3, "floor")
+        self.assertFalse(watch.snapshot(3000)["said_fine"])
+        watch.said("fine", 3000)
+        self.assertTrue(watch.snapshot(3000)["said_fine"])
+
     def test_fine_is_passed_on_once(self):
         watch = self.asked(3, "floor")
         watch.said("fine", 3000)
