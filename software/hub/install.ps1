@@ -75,4 +75,11 @@ $shortcut.Arguments = "`"$(Join-Path $hub 'app.py')`""
 $shortcut.WorkingDirectory = $hub
 $shortcut.IconLocation = Join-Path $hub "icon.ico"
 $shortcut.Save()
-Write-Output "Done. Open S2I Hub from the desktop."
+$close = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop "Close S2I Hub.lnk"))
+$close.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+$close.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $hub 'stop.ps1')`""
+$close.WorkingDirectory = $hub
+$close.IconLocation = Join-Path $env:SystemRoot "System32\shell32.dll,27"
+$close.WindowStyle = 7
+$close.Save()
+Write-Output "Done. Open S2I Hub from the desktop; Close S2I Hub closes it and everything it runs."

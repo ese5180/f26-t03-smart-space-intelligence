@@ -1,0 +1,101 @@
+# Close S2I Hub and everything it runs: the speaker quiet, the light strip dark, the language model unloaded from
+# LM Studio, the Hub and its voice assistant stopped, and the Hub's own windows closed. The desktop's "Close S2I Hub"
+# runs this. A Hub that does not answer is stopped outright; its light strip is then left as it was.
+param([switch]$Quiet)   # no message box at the end, for scripts
+
+$url = "http://127.0.0.1:8785"
+$port = 8785
+$log = Join-Path $env:USERPROFILE ".s2i\hub\stop.log"
+$said = New-Object System.Collections.Generic.List[string]
+New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
+
+function Note([string]$text) {
+    $said.Add($text)
+    Add-Content -Path $log -Value "$(Get-Date -Format s) $text" -Encoding UTF8
+}
+
+function Hub-Processes {
+    # Every Hub (from whichever folder it runs), its voice assistant, and the launcher that waits on its windows
+    @(Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" | Where-Object {
+        $line = $_.CommandLine
+        $line -and (($line -match 'run\.py' -and $line -match '--gateway|--simulate') -or $line -match '-m s2i_hub' -or
+                    $line -match 's2i_hub[\\/]voice[\\/]worker\.py' -or $line -match 'software[\\/]hub[\\/]app\.py')
+    })
+}
+
+function Listening {
+    @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+}
+
+function Stop-Tree([int]$id) {
+    & taskkill.exe /T /F /PID $id 2>$null | Out-Null
+}
+
+$running = (Hub-Processes).Count + (Listening).Count
+$answered = $false
+if ($running) {
+    try {
+        $done = Invoke-RestMethod -Method Post -Uri "$url/api/quit" -TimeoutSec 30
+        $answered = $true
+        if (@($done.lights_off).Count) { Note "Light strip turned off ($(@($done.lights_off) -join ', '))." }
+        if (@($done.lights_not_answering).Count) { Note "No answer from the light strip of $(@($done.lights_not_answering) -join ', '): it may still be lit." }
+        if ($done.model_released) { Note "Language model unloaded from LM Studio." }
+    } catch {
+        Note "The Hub did not answer ($($_.Exception.Message)); stopping it outright."
+    }
+
+    for ($i = 0; $i -lt 40 -and ((Hub-Processes).Count -or (Listening).Count); $i++) { Start-Sleep -Milliseconds 500 }
+
+    $left = Hub-Processes
+    foreach ($process in $left) { Stop-Tree $process.ProcessId }
+    foreach ($socket in Listening) {
+        $owner = Get-Process -Id $socket.OwningProcess -ErrorAction SilentlyContinue
+        if ($owner -and $owner.ProcessName -match '^pythonw?$') { Stop-Tree $owner.Id }
+    }
+    if ($left.Count) { Note "Stopped $($left.Count) Hub process(es) that did not close by themselves." }
+} else {
+    Note "No Hub was running."
+}
+
+# The Hub's windows: its own browser profile, opened by the launcher. Ordinary browser windows are left alone.
+$windows = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" | Where-Object {
+    $_.CommandLine -match 'S2I Hub[\\/]window' -and $_.CommandLine -notmatch '--type='
+})
+foreach ($window in $windows) { & taskkill.exe /PID $window.ProcessId 2>$null | Out-Null }
+if ($windows.Count) {
+    Start-Sleep -Seconds 2
+    foreach ($window in $windows) {
+        if (Get-Process -Id $window.ProcessId -ErrorAction SilentlyContinue) { Stop-Tree $window.ProcessId }
+    }
+    Note "Hub window closed."
+}
+
+# A Hub that could not unload its language model: unload it here, if LM Studio has it loaded
+if ($running -and -not $answered) {
+    $model = "qwen3.5-4b"
+    try {
+        $settings = Get-Content (Join-Path $env:USERPROFILE ".s2i\hub\settings.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($settings.voice.llm_model) { $model = $settings.voice.llm_model }
+    } catch {}
+    try {
+        $models = Invoke-RestMethod -Uri "http://127.0.0.1:1234/api/v0/models" -TimeoutSec 3
+        $lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
+        if ((@($models.data) | Where-Object { $_.id -eq $model -and $_.state -eq "loaded" }) -and (Test-Path $lms)) {
+            & $lms unload $model 2>$null | Out-Null
+            Note "Language model unloaded from LM Studio."
+        }
+    } catch {}
+}
+
+$still = (Hub-Processes).Count + (Listening).Count
+if ($still) {
+    Note "Something of the Hub is still running ($still); see $log."
+} elseif ($running) {
+    Note "S2I Hub is closed."
+}
+
+if (-not $Quiet) {
+    $icon = if ($still) { 48 } else { 64 }
+    (New-Object -ComObject WScript.Shell).Popup(($said -join "`n"), 20, "Close S2I Hub", $icon) | Out-Null
+}
+exit [int]($still -gt 0)

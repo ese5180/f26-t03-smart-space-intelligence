@@ -458,6 +458,14 @@ def create_app(hub):
     async def windows():
         return {"open": len(hub.subscribers)}
 
+    @app.post("/api/quit", status_code=202)
+    async def quit_hub():
+        """Closes the Hub and what it runs: the speaker quiet, the light strips dark, the language model unloaded, then
+        the Hub itself. Used by stop.ps1 (the desktop's Close S2I Hub) and by the launcher once its last window closes."""
+        done = await hub.close_down()
+        hub.quit()
+        return done
+
     @app.get("/api/timeline")
     async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500)):
         return hub.timeline.list(gateway, after_id, limit)

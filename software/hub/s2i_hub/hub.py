@@ -54,9 +54,13 @@ class Config:
     voice_python: Path = None                       # the voice environment's Python, which runs the models (voice/worker.py)
 
 
+QUIT_LIGHT_WAIT_S = 3   # for the light strips to say they are dark; the Hub closes anyway after it
+
+
 class Hub:
     def __init__(self, config):
         self.config = config
+        self.on_quit = None       # () -> None, stops the server (__main__); POST /api/quit
         self.states = {}
         self.sources = {}
         self.light_seq = 0
@@ -429,6 +433,35 @@ class Hub:
         from .voice.service import VoiceService
         self.voice = VoiceService(self, self.config.voice_models, self.config.voice_python)
         await self.voice.start()
+
+    async def close_down(self):
+        """Before the Hub closes for good (stop.ps1, the desktop's Close S2I Hub, the launcher once its last window has
+        closed): the speaker quiet and the assistant stopped, every light strip dark, and the language model out of the
+        graphics card, so nothing is left sounding, blinking or held with no Hub behind it (11/21, "关闭全部系统").
+        Says what it managed."""
+        if self.voice and self.voice.link:
+            self.voice.stop()
+        await self._stop_voice()
+        now = wall_ms()
+        for director in self.directors.values():
+            director.close(now)
+        for _ in range(int(QUIT_LIGHT_WAIT_S / .05)):
+            if all(director.closed() for director in self.directors.values()):
+                break
+            await asyncio.sleep(.05)
+        released = False
+        if self.config.voice_models is not None:
+            from .voice import lmstudio
+            voice = self.settings["voice"]
+            await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"])
+            released = True
+        return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and d.closed()),
+                "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
+                "model_released": released}
+
+    def quit(self):
+        if self.on_quit:
+            self.on_quit()
 
     async def _stop_voice(self):
         if self.voice:

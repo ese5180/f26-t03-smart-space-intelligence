@@ -1,5 +1,6 @@
 """How long the desktop launcher keeps the Hub running."""
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -50,6 +51,27 @@ class WaitingForWindows(unittest.TestCase):
         clock = iter(range(0, 10 ** 7, 3600))  # every poll, an hour has passed on the clock
         with mock.patch.object(app.time, "monotonic", lambda: next(clock)):
             self.assertEqual(self.wait([1, 1, 1, 1, 1, 1]), 6 + app.CLOSE_GRACE_S)
+
+
+class ClosingTheHub(unittest.TestCase):
+    def test_the_hub_is_asked_to_close_and_stopped_outright_only_if_it_does_not(self):
+        for closes in (True, False):
+            hub = mock.Mock()
+            hub.poll.return_value = None
+            hub.wait.side_effect = None if closes else subprocess.TimeoutExpired("run.py", app.QUIT_TIMEOUT_S)
+            with mock.patch.object(app.urllib.request, "urlopen") as urlopen:
+                app.close_hub(hub)
+            request = urlopen.call_args[0][0]
+            self.assertEqual((request.full_url, request.method), (app.URL + "api/quit", "POST"))
+            self.assertEqual(hub.terminate.called, not closes)
+
+    def test_a_hub_that_already_stopped_is_left_alone(self):
+        hub = mock.Mock()
+        hub.poll.return_value = 1
+        with mock.patch.object(app.urllib.request, "urlopen") as urlopen:
+            app.close_hub(hub)
+        urlopen.assert_not_called()
+        hub.terminate.assert_not_called()
 
 
 if __name__ == "__main__":

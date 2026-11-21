@@ -17,6 +17,7 @@ URL = "http://127.0.0.1:8785/"
 START_TIMEOUT_S = 20
 OPEN_TIMEOUT_S = 30   # a window that never connects does not keep the Hub running
 CLOSE_GRACE_S = 30    # a reloading page reconnects within this long, and someone reopening the window finds the Hub here
+QUIT_TIMEOUT_S = 30   # for the Hub to close down (strip dark, model unloaded) before it is stopped outright
 POLL_S = 1
 NO_WINDOW = 0x08000000
 PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "S2I Hub" / "window"
@@ -83,12 +84,29 @@ def wait_for_windows_to_close(hub):
             quiet_s += POLL_S
 
 
+def close_hub(hub):
+    """The Hub closes the way the desktop's Close S2I Hub closes it, the speaker quiet, the light strip dark and the
+    language model unloaded, and is stopped outright only if it does not. Stopped outright, it left the strip as it was
+    and the model in the graphics card."""
+    if hub.poll() is not None:
+        return
+    try:
+        with urllib.request.urlopen(urllib.request.Request(URL + "api/quit", method="POST"), timeout=QUIT_TIMEOUT_S):
+            pass
+    except (urllib.error.URLError, OSError):
+        pass
+    try:
+        hub.wait(QUIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        hub.terminate()
+
+
 def main():
     hub = None if hub_is_up() else start_hub()
     open_window()
     if hub is not None:
         wait_for_windows_to_close(hub)
-        hub.terminate()
+        close_hub(hub)
 
 
 if __name__ == "__main__":

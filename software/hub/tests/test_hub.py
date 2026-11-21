@@ -85,6 +85,16 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.fake.lights[-1]["red"], self.fake.lights[-1]["green"]), (255, 0))
         self.assertEqual(self.hub.snapshot()["gateways"][0]["lights"]["showing"], "alarm")
 
+    async def test_closing_down_turns_the_strip_off_even_over_the_alarm(self):
+        await self.start_hub()
+        director = self.hub.directors["gw-1"]
+        await wait_for(lambda: director.online and self.fake.lights)
+        self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
+        await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
+        done = await self.hub.close_down()
+        self.assertEqual(self.fake.lights[-1]["brightness"], 0)
+        self.assertEqual(done, {"lights_off": ["gw-1"], "lights_not_answering": [], "model_released": False})
+
     async def test_checks_and_alerts_go_to_the_gateway_for_memfault(self):
         await self.start_hub()
         await wait_for(lambda: self.state.connected and self.fake.registered)
@@ -233,6 +243,16 @@ class ApiTests(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self.folder.cleanup()
+
+    def test_quit_closes_down_then_stops_the_hub_and_no_other_site_can_ask(self):
+        stopped = []
+        self.hub.on_quit = lambda: stopped.append(True)
+        self.assertEqual(self.client.post("/api/quit", headers={"Origin": "http://example.com"}).status_code, 403)
+        self.assertEqual(stopped, [])
+        done = self.client.post("/api/quit")
+        self.assertEqual(done.status_code, 202)
+        self.assertEqual(stopped, [True])
+        self.assertEqual(set(done.json()), {"lights_off", "lights_not_answering", "model_released"})
 
     def test_state_lists_the_simulated_gateway(self):
         body = self.client.get("/api/state").json()

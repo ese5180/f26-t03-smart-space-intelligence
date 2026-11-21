@@ -60,6 +60,7 @@ class LightDirector:
         self.retry_at = None
         self.retry_wait = RETRY_FIRST_MS
         self.result = None           # what the light node said of the last command answered
+        self.closing = False         # the Hub is closing: the strip goes dark and stays so
 
     # What the room says
 
@@ -137,7 +138,22 @@ class LightDirector:
 
     # What the strip should show
 
+    def close(self, now):
+        """The Hub is closing: the strip goes dark at once, whatever it was showing or still waiting on, and nothing
+        lights it again. A strip left blinking or lit has no Hub behind it to turn it off."""
+        self.closing = True
+        self.shown, self.pending, self.retry_at = None, None, None
+        self.update(now)
+
+    def closed(self):
+        """Whether the light node has said the strip is dark, or there is no light node to tell."""
+        if not self.online:
+            return True
+        return self.closing and self.pending is None and self.shown is not None and self.shown[0] == "off" and self.result == "ok"
+
     def wanted(self):
+        if self.closing:
+            return "off", OFF
         lights = self.settings["lights"]
         if lights["alarm"] and "alert" in self.concerns.values():
             return "alarm", ALARM

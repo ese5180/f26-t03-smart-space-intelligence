@@ -76,6 +76,41 @@ class Director(unittest.TestCase):
         self.answer()
         self.assertEqual([c["effect"] for c in self.sent], ["static", "blink"])
 
+    def test_closing_turns_the_strip_off_over_the_alarm_and_keeps_it_off(self):
+        """11/21, "关闭全部系统": a Hub closing leaves no strip blinking with nothing behind it to turn it off."""
+        self.online()
+        self.answer()
+        self.director.note("care.alert", {"track": 4, "floor": True}, self.now)
+        self.assertEqual(self.sent[-1], ALARM)
+        self.director.close(self.now)                     # the alarm's answer still on its way
+        self.assertEqual(self.sent[-1], OFF)
+        self.assertFalse(self.director.closed())
+        self.answer()
+        self.assertTrue(self.director.closed())
+        self.director.note("care.alert", {"track": 5, "floor": True}, self.now)
+        self.scene(effect="spectrum")
+        self.assertEqual(self.sent[-1], OFF)
+        self.assertEqual(len([c for c in self.sent if c == OFF]), 2)   # the start, and the close: nothing lit it again
+
+    def test_a_strip_that_says_it_is_busy_is_told_again_while_closing(self):
+        self.online()
+        self.answer()
+        self.scene(effect="spectrum")
+        self.answer()
+        self.director.close(self.now)
+        self.answer(p.LIGHT_BUSY)
+        self.assertFalse(self.director.closed())
+        self.now += 10_000
+        self.director.tick(self.now)
+        self.assertEqual(self.sent[-1], OFF)
+        self.answer()
+        self.assertTrue(self.director.closed())
+
+    def test_with_no_light_node_closing_has_nothing_to_wait_for(self):
+        self.director.close(self.now)
+        self.assertEqual(self.sent, [])
+        self.assertTrue(self.director.closed())
+
     def test_asking_then_the_alarm_then_back_to_the_scene(self):
         self.online()
         self.scene(effect="spectrum")
