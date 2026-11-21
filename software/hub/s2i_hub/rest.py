@@ -24,6 +24,7 @@ What is usual for whoever lives here is learned (RestProfile): how long their ni
 their sittings on the sofa last. Once there are learn_after of a kind, its wait is the 90th percentile of them and a
 margin, kept between the shortest and longest the settings allow (user, 11/10)."""
 import json
+import os
 import math
 from pathlib import Path
 
@@ -64,14 +65,16 @@ class RestProfile:
                 stored = json.loads(self.path.read_text(encoding="utf-8"))
                 for what in self.samples:
                     self.samples[what] = [int(v) for v in stored.get(what, []) if isinstance(v, (int, float)) and v > 0][-KEEP:]
-            except (ValueError, AttributeError):
-                pass  # a damaged file must not stop the Hub; learning starts again
+            except Exception:   # a number where a list belongs, or Infinity, stopped the Hub starting (backend review, 11/21)
+                self.samples = {"sleep": [], "still": [], "sofa": []}   # a damaged file must not stop the Hub
 
     def add(self, what, ms):
         self.samples[what] = [*self.samples[what], round(ms / 1000)][-KEEP:]
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.samples), encoding="utf-8")
+            temp = self.path.with_name(self.path.name + ".tmp")   # whole or not at all
+            temp.write_text(json.dumps(self.samples), encoding="utf-8")
+            os.replace(temp, self.path)
 
 
 class Stay:

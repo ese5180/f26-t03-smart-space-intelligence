@@ -564,6 +564,35 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(again["care"]["alert_s"], 90)
             self.assertEqual(again["care"]["check_s"], DEFAULTS["care"]["check_s"])
 
+    def test_a_file_cut_short_falls_back_to_the_copy_kept_before_the_last_save(self):
+        """Backend review, 11/21: a power cut during a save read as all defaults and lost the staff message address."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            Settings(path).update({"notify": {"ntfy_url": "https://ntfy.sh/s2i-a"}})
+            Settings(path).update({"room_name": "Room 9"})
+            path.write_text('{"notify": {"ntfy_u', encoding="utf-8")
+            again = Settings(path)
+            self.assertEqual(again["notify"]["ntfy_url"], "https://ntfy.sh/s2i-a")
+            self.assertFalse(path.with_name("settings.json.tmp").exists())
+
+    def test_values_the_models_refuse_go_back_to_their_defaults_and_the_rest_is_kept(self):
+        """Backend review, 11/21: a colour of fractions or a brightness of 500 in the file broke the strip at every start."""
+        from s2i_hub.api import checked_settings
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            stored = {"room_name": "Room 9", "lights": {"scene": {"color": [255.0, 0, 0], "brightness": 500, "segments": [1.0, 2.0]}},
+                      "voice": {"wake_words": [], "volume": 55}, "care": {"check_s": 1, "alert_s": 600}}
+            path.write_text(json.dumps(stored), encoding="utf-8")
+            settings = Settings(path, check=checked_settings)
+            scene = settings["lights"]["scene"]
+            self.assertEqual((scene["color"], scene["segments"]), ([255, 0, 0], [1, 2]))
+            self.assertTrue(all(type(v) is int for v in scene["color"] + scene["segments"]))
+            self.assertEqual(scene["brightness"], DEFAULTS["lights"]["scene"]["brightness"])
+            self.assertEqual(settings["voice"]["wake_words"], DEFAULTS["voice"]["wake_words"])
+            self.assertEqual((settings["voice"]["volume"], settings["room_name"]), (55, "Room 9"))
+            self.assertEqual(settings["care"]["check_s"], DEFAULTS["care"]["check_s"])
+            checked_settings(settings.values)
+
     def test_unknown_keys_are_ignored_and_a_damaged_file_gives_defaults(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "settings.json")
@@ -811,6 +840,17 @@ class HubServices(unittest.TestCase):
         self.assertTrue(self.hub.settings["tracking"]["heard_down"])
         self.assertFalse(self.hub.settings["tracking"]["learned"])
         self.assertEqual(self.client.put("/api/settings", json={"tracking": {"heard_down": "yes please"}}).status_code, 422)
+
+    def test_a_value_of_the_wrong_type_is_kept_as_the_models_read_it(self):
+        """Backend review, 11/21: "900" was saved as a string and every timed check failed on it; 60.0 for a brightness
+        was saved and then failed; "false" was saved as a string that reads as true."""
+        changed = self.client.put("/api/settings", json={"care": {"check_s": "900", "enabled": "false"},
+                                                         "lights": {"scene": {"brightness": 60.0}}})
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual((self.hub.settings["care"]["check_s"], type(self.hub.settings["care"]["check_s"])), (900, int))
+        self.assertIs(self.hub.settings["care"]["enabled"], False)
+        self.assertIs(type(self.hub.settings["lights"]["scene"]["brightness"]), int)
+        self.assertEqual(Settings(self.hub.settings.path)["care"]["check_s"], 900)
 
     def test_bad_settings_are_refused(self):
         for change in ({"care": {"check_s": 0}}, {"care": {"check_s": 90, "alert_s": 30}}, {"night_path": {"from": "25:00"}},

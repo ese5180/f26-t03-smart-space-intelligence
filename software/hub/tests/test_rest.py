@@ -394,6 +394,9 @@ class Learning(unittest.TestCase):
             path = Path(folder) / "rest-learned.json"
             path.write_text("{not json", encoding="utf-8")
             self.assertEqual(RestProfile(path).samples, {"sleep": [], "still": [], "sofa": []})
+            for stored in ('{"sofa": 5}', '{"sofa": [Infinity]}', '[1, 2]'):   # backend review, 11/21: the Hub did not start
+                path.write_text(stored, encoding="utf-8")
+                self.assertEqual(RestProfile(path).samples, {"sleep": [], "still": [], "sofa": []}, stored)
 
 
 class InTheHub(unittest.TestCase):

@@ -261,6 +261,19 @@ class ApiTests(unittest.TestCase):
         self.client.put("/api/settings", json={"notify": {"ntfy_url": "https://ntfy.sh/s2i-test"}, "homeassistant": {"enabled": True}})
         self.assertEqual(self.client.get("/api/state").json()["staff"]["ways"], ["ntfy"], "Home Assistant needs a broker too")
 
+    def test_a_fault_in_one_part_of_the_once_a_second_work_leaves_the_rest_running(self):
+        """Backend review, 11/21: one exception in the ticker ended every timed check for the rest of the run."""
+        ticked = []
+        sim = self.hub.states["sim"]
+        broken = mock.Mock(side_effect=TypeError("can't multiply sequence by non-int of type 'str'"))
+        with mock.patch.object(sim, "tick", broken), mock.patch("sys.stderr") as stderr:
+            self.hub._guarded("sim", self.hub._tick_room, sim, 0)
+            self.hub._guarded("sim", self.hub._tick_room, sim, 1000)
+            self.hub._guarded("other", lambda: ticked.append(True))
+        self.assertEqual(ticked, [True])
+        self.assertEqual(broken.call_count, 2)
+        self.assertEqual(sum("sim failed" in str(call) for call in stderr.write.call_args_list), 1, "logged once a minute")
+
     def test_the_last_message_to_staff_says_which_ways_failed(self):
         state = next(iter(self.hub.states.values()))
         sent = [("ntfy", None), ("webhook", "HTTP 500")]

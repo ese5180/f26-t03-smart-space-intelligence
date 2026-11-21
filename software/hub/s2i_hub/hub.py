@@ -27,6 +27,7 @@ PRACTICE_LAP = ((-3.5, .5), (3.5, .5), (3.5, 5.5), (-3.5, 5.5))
 PRACTICE_PLACES = ((3.2, 1.2), (-1.6, 4.6), (-3, 2), (2.6, 3.8))
 PRACTICE_STRIP_STAYS = (16, 7, 7)   # the first stop outlasts the ten seconds to get there
 TICK_S = 1
+FAULT_LOG_S = 60
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
@@ -74,7 +75,8 @@ class Hub:
         self.timeline = None
         self.recorder = Recorder(config.data_dir / "records")
         self.rooms = Rooms(config.data_dir / "rooms")
-        self.settings = Settings(config.data_dir / "settings.json")
+        from .api import checked_settings   # the page's models, so the file is read as a saved change is
+        self.settings = Settings(config.data_dir / "settings.json", check=checked_settings)
         self.rest_profile = RestProfile(config.data_dir / "rest-learned.json")   # whoever lives here: their usual nights and stillness
         self.updater = ota.Updater()
         self.workshop = Workshop(config.images, config.test_images, config.private or config.data_dir / "private", config.data_dir, SOURCE,
@@ -83,6 +85,7 @@ class Hub:
         self.insights = Insights(config.data_dir / "insights")
         self.sending = set()
         self.staff_last = None    # the last message to staff: when, and which ways failed
+        self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.drill = None
         self.drill_gateway = None
         self.wifi = gateway_wifi.GatewayWifi()
@@ -736,25 +739,40 @@ class Hub:
         return checks
 
     async def _ticker(self):
+        """Each room's timed care, its light strip, the assistant and the page, once a second. A fault in one part is
+        logged and the rest carry on: one exception ended every timed check for the rest of the run while the page still
+        looked healthy (backend review, 11/21)."""
         ticks = 0
         while True:
             await asyncio.sleep(TICK_S)
             now = wall_ms()
             ticks += 1
-            self.review_drill(now)
+            self._guarded("drill", self.review_drill, now)
             for state in list(self.states.values()):
-                if state.kind != "replay":
-                    self._notes(state, state.tick(now), now)
-                if state.id in self.directors:
-                    self.directors[state.id].sync(state.open_concerns(), now)
-                    self.directors[state.id].tick(now)
-                if state.kind == "gateway":
-                    self._tally(state, now)
+                self._guarded(state.id, self._tick_room, state, now)
             if self.voice:
-                self.voice.tick(now)
+                self._guarded("voice", self.voice.tick, now)
             if ticks % TIDY_EVERY_S == 0:
-                self.tidy_records()
-            self._publish({"type": "state", **self.snapshot()})
+                self._guarded("tidy", self.tidy_records)
+            self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))
+
+    def _tick_room(self, state, now):
+        if state.kind != "replay":
+            self._notes(state, state.tick(now), now)
+        if state.id in self.directors:
+            self.directors[state.id].sync(state.open_concerns(), now)
+            self.directors[state.id].tick(now)
+        if state.kind == "gateway":
+            self._tally(state, now)
+
+    def _guarded(self, part, work, *args):
+        try:
+            work(*args)
+        except Exception as exc:
+            said = self.faults.get(part)
+            if said is None or time.monotonic() - said > FAULT_LOG_S:   # once a minute, not once a second
+                self.faults[part] = time.monotonic()
+                print(f"hub: the once-a-second work for {part} failed: {exc!r}", file=sys.stderr, flush=True)
 
     def _tally(self, state, now):
         for zone in state.zones.snapshot():

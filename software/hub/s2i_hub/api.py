@@ -19,7 +19,7 @@ from .rooms import (HEIGHT_UNITS, ITEM_TYPES, OPENING_TYPES, RADAR_HEIGHT_M, ROO
                     shortest_wall, tangled)
 from .strips import DEFAULT_HEIGHT_M, DEFAULT_LEDS, walls_of
 from .lights import SCENE_EFFECTS
-from .settings import merged
+from .settings import merged, within
 from .workshop import JOBS
 
 WEB = Path(__file__).resolve().parents[1] / "web"
@@ -407,6 +407,12 @@ class VoiceSound(BaseModel):
     sound: Literal["chime", "alarm", "test", "heard"]
 
 
+def checked_settings(values):
+    """values as the models read them, "900" as 900, "false" as False and a colour as a list of whole numbers, or
+    ValidationError for what they refuse."""
+    return AllSettings.model_validate(values).model_dump(mode="json", by_alias=True)
+
+
 class AllSettings(BaseModel):
     room_name: str = Field(min_length=1, max_length=40)
     night_path: NightPathSettings
@@ -563,10 +569,10 @@ def create_app(hub):
     @app.put("/api/settings")
     async def put_settings(change: dict):
         try:
-            AllSettings.model_validate(merged(hub.settings.values, change))
+            full = checked_settings(merged(hub.settings.values, change))
         except ValidationError as error:
             raise HTTPException(422, [{"msg": item["msg"]} for item in error.errors()]) from error
-        return hub.update_settings(change)
+        return hub.update_settings(within(change, full))   # kept as read, not as sent (backend review, 11/21)
 
     @app.put("/api/homeassistant/password", status_code=204)
     async def set_broker_password(request: BrokerPassword):

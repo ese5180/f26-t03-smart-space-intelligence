@@ -1,8 +1,11 @@
 """What the guest or the installer has chosen, kept in one JSON file. A missing or older file gets the defaults."""
 import copy
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import sys
 
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 DEFAULTS = {
@@ -76,15 +79,63 @@ def fitted(base, stored):
     return result
 
 
+def within(change, full):
+    """The change, each value as full has it: what the page sent, as the settings models read it ("900" kept as 900,
+    "false" as False). A value of the right kind but the wrong type stopped every timed check (backend review, 11/21)."""
+    return {key: within(value, full[key]) if isinstance(value, dict) and isinstance(full[key], dict) else full[key]
+            for key, value in change.items() if key in full}
+
+
+def repaired(values, check, defaults=DEFAULTS):
+    """values as check reads them, with each value it refuses put back to its default: a file of the right kinds can
+    still hold a colour of fractions, a brightness of 500 or no wake words, which broke the light strip and the care
+    checks at every start (backend review, 11/21). check(values) returns them read, or raises ValueError (pydantic's
+    ValidationError is one) with errors() saying where."""
+    values = copy.deepcopy(values)
+    for _ in range(100):
+        try:
+            return check(values)
+        except ValueError as error:
+            places = [item["loc"] for item in error.errors()] if hasattr(error, "errors") else []
+            if not places:
+                break
+            for place in places:
+                node, path = defaults, []
+                for part in place:
+                    if not (isinstance(node, dict) and part in node):
+                        break
+                    path.append(part)
+                    node = node[part]
+                if not path:
+                    return check(copy.deepcopy(defaults))
+                target = values
+                for part in path[:-1]:
+                    target = target[part]
+                target[path[-1]] = copy.deepcopy(node)
+    return check(copy.deepcopy(defaults))
+
+
 class Settings:
-    def __init__(self, path: Path):
+    """check: reads a whole set of settings as the page's models do (api.checked_settings); the file is read through it."""
+
+    def __init__(self, path: Path, check=None):
         self.path = path
+        self.backup = path.with_name(path.name + ".bak")
         self.values = copy.deepcopy(DEFAULTS)
-        if path.is_file():
+        for source in (path, self.backup):   # a file cut short by a power cut: the copy kept before the last save
+            if not source.is_file():
+                continue
             try:
-                self.values = fitted(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
+                self.values = fitted(DEFAULTS, json.loads(source.read_text(encoding="utf-8")))
             except ValueError:
-                pass  # A damaged file must not stop the Hub; the next save replaces it.
+                print(f"settings: {source.name} could not be read", file=sys.stderr, flush=True)
+                continue
+            break
+        if check is not None:
+            read = repaired(self.values, check)
+            if read != self.values:
+                print("settings: values the Hub could not use went back to their defaults", file=sys.stderr, flush=True)
+            self.values = fitted(DEFAULTS, read)
 
     def __getitem__(self, key):
         return self.values[key]
@@ -92,5 +143,14 @@ class Settings:
     def update(self, change):
         self.values = merged(self.values, change)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.values, indent=1), encoding="utf-8")
+        # Whole or not at all, with the last good file kept: a cut-short file read as all defaults and lost the staff
+        # message address (backend review, 11/21)
+        temp = self.path.with_name(self.path.name + ".tmp")
+        with temp.open("w", encoding="utf-8") as stream:
+            stream.write(json.dumps(self.values, indent=1))
+            stream.flush()
+            os.fsync(stream.fileno())
+        if self.path.is_file():
+            shutil.copyfile(self.path, self.backup)
+        os.replace(temp, self.path)
         return self.values
