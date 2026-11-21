@@ -523,6 +523,7 @@
         <h2>History</h2>
         <div class="tabs" role="tablist" aria-label="History">
           <button type="button" role="tab" id="tab-events" aria-selected="true" aria-controls="panel-events">What happened</button>
+          <button type="button" role="tab" id="tab-alerts" aria-selected="false" aria-controls="panel-alerts">Alerts</button>
           <button type="button" role="tab" id="tab-activity" aria-selected="false" aria-controls="panel-activity">Room use</button>
           <button type="button" role="tab" id="tab-recordings" aria-selected="false" aria-controls="panel-recordings">Recordings</button>
         </div>
@@ -571,6 +572,27 @@
             <h3>How the link held</h3>
             <p class="hint" id="link-health"></p>
           </section>
+        </div>
+      </section>
+      <section id="panel-alerts" role="tabpanel" aria-labelledby="tab-alerts" hidden>
+        <div class="tools">
+          <p class="hint" id="alerts-sum">Each time S²I asked after someone or raised the alarm, and how fast someone answered.</p>
+          <label class="field inline">From
+            <select id="alerts-days">
+              <option value="1">Today and yesterday</option>
+              <option value="7" selected>The last week</option>
+              <option value="30">The last month</option>
+              <option value="3650">Everything</option>
+            </select>
+          </label>
+          <button type="button" class="button" id="alerts-csv">Download as CSV</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Began</th><th scope="col">What</th><th scope="col" class="number">Asked after</th><th scope="col" class="number">Alarm after</th><th scope="col">How it ended</th><th scope="col" class="number">Answered in</th></tr></thead>
+            <tbody id="alert-rows"></tbody>
+          </table>
+          <p class="empty" id="alerts-empty" hidden>No check-ins or alarms in this time.</p>
         </div>
       </section>
       <section id="panel-recordings" role="tabpanel" aria-labelledby="tab-recordings" hidden>

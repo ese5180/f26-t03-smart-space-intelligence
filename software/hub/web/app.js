@@ -271,6 +271,7 @@ async function selectSource(id) {
   if (page === 'devices') loadDevices();
   await loadTimeline();
   if (page === 'history') loadEvents();
+  if (page === 'history' && !$('panel-alerts').hidden) loadAlerts();
 }
 
 async function backToLive() {
@@ -1482,11 +1483,66 @@ function setPage(next) {
 }
 
 function showHistoryTab(name) {
-  for (const tab of ['events', 'activity', 'recordings']) {
+  for (const tab of ['events', 'alerts', 'activity', 'recordings']) {
     $(`tab-${tab}`).setAttribute('aria-selected', String(tab === name));
     $(`panel-${tab}`).hidden = tab !== name;
   }
   if (name === 'activity') activity.load();
+  if (name === 'alerts') loadAlerts();
+}
+
+// History, Alerts: one row for each check-in or alarm, with how fast it was answered (SEC-03; UI review, 11/21)
+const CONCERN_WHAT = {care: 'Not moving', voice: 'Asked for help out loud', sleep: 'A long night in bed', still: 'Very still in bed or on the sofa',
+  sudden: 'Went down suddenly in bed or on the sofa', night: 'Up in the night, not back in bed'};
+const ENDED = {moving: 'Moved again', upright: 'Got up', someone_there: 'Someone came', acknowledged: 'Someone checked', waved: 'Waved',
+  left: 'Left the room', off: 'Turned off', got_up: 'Got up', back_in_bed: 'Back in bed', morning: 'Morning came', said_fine: 'Said they are fine',
+  on_sofa: 'On the sofa', ok: 'Dealt with'};
+let alertRows = [];
+
+function concernWhat(c) {
+  const what = c.rule === 'care' && c.floor ? 'On the floor' : CONCERN_WHAT[c.rule] ?? c.rule;
+  return c.name ? `${what} (${c.name})` : what;
+}
+
+function concernRow(c) {
+  const after = (ms) => (ms == null ? '' : span(Math.max(0, Math.round((ms - c.since_ms) / 1000))));
+  const from = c.alarm_ms ?? c.asked_ms;
+  const ended = c.end_ms == null ? 'Still open' : `${ENDED[c.reason] ?? c.reason}${c.by ? ` (${c.by})` : ''}`;
+  const notes = [c.said_fine && 'said they were fine', c.waved && 'waved', c.called_again && 'called again', c.told > 1 && `alarm raised ${c.told} times`].filter(Boolean);
+  return {began: `${today(c.since_ms) ? '' : `${day(c.since_ms)}, `}${time(c.since_ms).slice(0, 5)}`, what: concernWhat(c) + (notes.length ? `; ${notes.join(', ')}` : ''),
+    asked: after(c.asked_ms), alarm: after(c.alarm_ms), ended, answered: c.end_ms == null || from == null ? '' : span(Math.max(0, Math.round((c.end_ms - from) / 1000)))};
+}
+
+async function loadAlerts() {
+  const asked = selected;
+  if (!asked) return;
+  const response = await fetch(`/api/incidents?gateway=${encodeURIComponent(asked)}&days=${$('alerts-days').value}`);
+  if (!response.ok || asked !== selected) return;
+  const concerns = await response.json();
+  alertRows = concerns.map(concernRow);
+  const alarms = concerns.filter((c) => c.alarm_ms != null);
+  const answered = alarms.filter((c) => c.end_ms != null).map((c) => (c.end_ms - c.alarm_ms) / 1000).sort((a, b) => a - b);
+  $('alerts-sum').textContent = !concerns.length ? 'Each time S²I asked after someone or raised the alarm, and how fast someone answered.'
+    : `${concerns.length} check-in${concerns.length === 1 ? '' : 's'}, ${alarms.length} of them an alarm.${answered.length ? ` Half of the alarms were answered within ${span(Math.round(answered[Math.floor((answered.length - 1) / 2)]))}, the slowest in ${span(Math.round(answered.at(-1)))}.` : ''}`;
+  $('alerts-empty').hidden = concerns.length > 0;
+  $('alerts-csv').disabled = !concerns.length;
+  $('alert-rows').replaceChildren(...alertRows.map((r) => {
+    const row = document.createElement('tr');
+    for (const [key, number] of [['began', false], ['what', false], ['asked', true], ['alarm', true], ['ended', false], ['answered', true]]) {
+      row.append(Object.assign(document.createElement('td'), {textContent: r[key], className: number ? 'number' : ''}));
+    }
+    return row;
+  }));
+}
+
+function downloadAlerts() {
+  const cell = (value) => `"${String(value).replaceAll('"', '""')}"`;
+  const lines = [['Began', 'What', 'Asked after', 'Alarm after', 'How it ended', 'Answered in'],
+    ...alertRows.map((r) => [r.began, r.what, r.asked, r.alarm, r.ended, r.answered])].map((row) => row.map(cell).join(','));
+  const link = Object.assign(document.createElement('a'), {href: URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], {type: 'text/csv'})),
+    download: `s2i-alerts-${new Date().toISOString().slice(0, 10)}.csv`});
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 async function runChecks() {
@@ -1615,6 +1671,9 @@ $('care-bar-show').addEventListener('click', () => {
   location.hash = 'home';
 });
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));
+$('tab-alerts').addEventListener('click', () => showHistoryTab('alerts'));
+$('alerts-days').addEventListener('change', loadAlerts);
+$('alerts-csv').addEventListener('click', downloadAlerts);
 $('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));
 $('tab-activity').addEventListener('click', () => showHistoryTab('activity'));
 $('check-run').addEventListener('click', runChecks);

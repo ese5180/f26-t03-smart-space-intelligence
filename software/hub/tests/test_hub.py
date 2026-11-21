@@ -288,6 +288,17 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("sim", self.hub.told)
         self.assertEqual(len(sent), 2)
 
+    def test_alerts_lists_each_concern_with_how_fast_it_was_answered(self):
+        import time
+        sim, now = self.hub.states["sim"], int(time.time() * 1000)
+        self.hub._deliver = lambda *args, **kwargs: None
+        self.hub._notes(sim, [("care.check", {"track": 2, "floor": True, "still_s": 20})], now - 60_000)
+        self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 60})], now - 20_000)
+        self.hub._notes(sim, [("care.cleared", {"track": 2, "floor": True, "reason": "acknowledged", "by": "Li"})], now)
+        rows = self.client.get("/api/incidents?gateway=sim&days=1").json()
+        self.assertEqual([(r["rule"], r["by"], r["end_ms"] - r["alarm_ms"]) for r in rows], [("care", "Li", 20_000)])
+        self.assertEqual(self.client.get("/api/incidents?gateway=nope").status_code, 404)
+
     def test_they_are_ok_keeps_who_said_so(self):
         sim = self.hub.states["sim"]
         sim.care.called_ms = 0   # a call for help out loud, open

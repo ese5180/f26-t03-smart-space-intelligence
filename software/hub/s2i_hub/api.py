@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import closing, gateway_wifi
+from .incidents import KINDS as INCIDENT_KINDS, incidents
 from .rooms import (HEIGHT_UNITS, ITEM_TYPES, OPENING_TYPES, RADAR_HEIGHT_M, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area,
                     shortest_wall, tangled)
 from .strips import DEFAULT_HEIGHT_M, DEFAULT_LEDS, walls_of
@@ -483,6 +484,15 @@ def create_app(hub):
         done = await hub.close_down()
         hub.quit()
         return {"by": "hub", **done}
+
+    @app.get("/api/incidents")
+    async def incident_list(gateway: str, days: int = Query(7, ge=1, le=3650)):
+        """Each check-in and alarm of the last days, newest first, with how fast it was answered (History, Alerts)."""
+        if gateway not in hub.states:
+            raise HTTPException(404, "No such gateway")
+        since = time.time() * 1000 - days * 86_400_000
+        entries = [e for e in reversed(hub.timeline.history(gateway, INCIDENT_KINDS, limit=20_000)) if e["t_ms"] >= since]
+        return incidents(entries)
 
     @app.get("/api/timeline")
     async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500),
