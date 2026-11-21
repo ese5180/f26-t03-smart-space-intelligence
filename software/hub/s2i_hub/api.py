@@ -257,6 +257,10 @@ class LightsSettings(BaseModel):
     alarm: bool
     follow_path: bool
     din_at_start: bool
+    dim: bool = False
+    dim_from: str = Field("22:00", pattern=CLOCK)
+    dim_to: str = Field("07:00", pattern=CLOCK)
+    dim_brightness: int = Field(15, ge=1, le=100)
     scene: SceneSettings
 
 

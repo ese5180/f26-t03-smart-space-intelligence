@@ -8,10 +8,17 @@ on a wall, or the whole strip if it is not.
 The light node animates every effect by itself, so a change is one command. Only a spot that follows someone sends more,
 and those wait for the last one's answer and come no faster than five a second. A command the gateway could not pass on
 is sent again, sooner while the light node is there and only once it is back when it is not."""
+from datetime import datetime
 import math
 
 from . import protocol
 from .care import concern_key
+from .services import in_hours, minutes as clock_minutes
+
+
+def local_minute():
+    now = datetime.now()
+    return now.hour * 60 + now.minute
 
 ALL_SEGMENTS = (1 << protocol.LIGHT_SEGMENTS) - 1
 OFF = {"effect": "static", "mask": 0, "brightness": 0, "color": (0, 0, 0), "color2": (0, 0, 0), "speed": 0, "param": 0}
@@ -61,6 +68,7 @@ class LightDirector:
         self.retry_wait = RETRY_FIRST_MS
         self.result = None           # what the light node said of the last command answered
         self.closing = False         # the Hub is closing: the strip goes dark and stays so
+        self.minute = local_minute   # () -> minute of the local day, for the night dimming
 
     # What the room says
 
@@ -168,7 +176,10 @@ class LightDirector:
 
     def _scene(self, scene):
         mask = sum(1 << (segment - 1) for segment in set(scene["segments"]))
-        command = {"effect": scene["effect"], "mask": mask, "brightness": scene["brightness"], "color": tuple(scene["color"]),
+        lights, brightness = self.settings["lights"], scene["brightness"]
+        if lights.get("dim") and in_hours(self.minute(), clock_minutes(lights["dim_from"]), clock_minutes(lights["dim_to"])):
+            brightness = min(brightness, lights["dim_brightness"])   # checked every second, so it changes on the hour
+        command = {"effect": scene["effect"], "mask": mask, "brightness": brightness, "color": tuple(scene["color"]),
                    "color2": tuple(scene["color2"]), "speed": scene["speed"], "param": int(scene["reverse"])}
         if scene["effect"] == "follow":
             where = self._where()

@@ -213,6 +213,14 @@ export class LightsPage {
     });
     $('light-follow').addEventListener('change', (event) => this.save({follow_path: event.target.checked}));
     $('light-flip').addEventListener('change', (event) => this.save({din_at_start: !event.target.checked}));
+    // The scene dimmed at night (SRS-06): the night path and the alarm keep their own brightness
+    $('light-dim').addEventListener('change', (event) => this.save({dim: event.target.checked}));
+    $('light-dim-from').addEventListener('change', (event) => event.target.value && this.save({dim_from: event.target.value}));
+    $('light-dim-to').addEventListener('change', (event) => event.target.value && this.save({dim_to: event.target.value}));
+    $('light-dim-bright').addEventListener('change', (event) => {
+      const value = Math.round(Number(event.target.value));
+      if (value >= 1 && value <= 100) this.save({dim_brightness: value});
+    });
   }
 
   colour() {
@@ -295,6 +303,11 @@ export class LightsPage {
     $('light-alarm').checked = this.values.alarm;
     $('light-follow').checked = this.values.follow_path;
     $('light-flip').checked = !this.values.din_at_start;
+    $('light-dim').checked = Boolean(this.values.dim);
+    $('light-dim-from').value = this.values.dim_from ?? '22:00';
+    $('light-dim-to').value = this.values.dim_to ?? '07:00';
+    $('light-dim-bright').value = this.values.dim_brightness ?? 15;
+    $('light-dim-times').hidden = !this.values.dim;
   }
 
   // The strip as the light node is told to show it, from the Hub's state.

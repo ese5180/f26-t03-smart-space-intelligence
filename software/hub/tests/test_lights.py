@@ -76,6 +76,36 @@ class Director(unittest.TestCase):
         self.answer()
         self.assertEqual([c["effect"] for c in self.sent], ["static", "blink"])
 
+    def test_the_scene_is_dimmed_at_night_and_comes_back_by_itself(self):
+        """SRS-06: a brightness schedule by time of day. Checked every second, so it changes on the hour by itself."""
+        self.online()
+        self.answer()
+        self.settings["lights"].update(dim=True, dim_from="22:00", dim_to="07:00", dim_brightness=15)
+        self.director.minute = lambda: 21 * 60 + 59
+        self.scene(effect="static", brightness=60)
+        self.answer()
+        self.assertEqual(self.sent[-1]["brightness"], 60)
+        self.director.minute = lambda: 23 * 60
+        self.now += 1000
+        self.director.tick(self.now)
+        self.assertEqual(self.sent[-1]["brightness"], 15)
+        self.answer()
+        self.director.minute = lambda: 7 * 60
+        self.now += 1000
+        self.director.tick(self.now)
+        self.assertEqual(self.sent[-1]["brightness"], 60)
+
+    def test_dimming_leaves_a_dim_scene_and_the_alarm_alone(self):
+        self.online()
+        self.answer()
+        self.settings["lights"].update(dim=True, dim_brightness=15)
+        self.director.minute = lambda: 0
+        self.scene(effect="static", brightness=5)
+        self.assertEqual(self.sent[-1]["brightness"], 5)
+        self.answer()
+        self.director.note("care.alert", {"track": 4, "floor": True}, self.now)
+        self.assertEqual(self.sent[-1], ALARM)
+
     def test_closing_turns_the_strip_off_over_the_alarm_and_keeps_it_off(self):
         """11/21, "关闭全部系统": a Hub closing leaves no strip blinking with nothing behind it to turn it off."""
         self.online()

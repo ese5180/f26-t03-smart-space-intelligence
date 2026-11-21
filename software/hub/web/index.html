@@ -391,6 +391,12 @@
           <p class="hint">Breathing amber while the Hub asks if they are all right, blinking red once it calls for help, over any scene, until that ends.</p>
           <label class="switch"><input type="checkbox" id="light-follow"> Night path glow follows the person</label>
           <p class="hint" id="light-follow-hint"></p>
+          <label class="switch"><input type="checkbox" id="light-dim"> Dim the scene at night</label>
+          <div class="edges" id="light-dim-times">
+            <label class="field">From <input id="light-dim-from" type="time"></label>
+            <label class="field">Until <input id="light-dim-to" type="time"></label>
+            <label class="field">No brighter than, % <input id="light-dim-bright" type="number" min="1" max="100"></label>
+          </div>
           <label class="switch"><input type="checkbox" id="light-flip"> The wire is at the other end of the strip</label>
           <p class="hint">Turn this on if a glow moves the opposite way to the person. When and how bright the night path is: <a href="#settings">Settings</a>.</p>
         </section>

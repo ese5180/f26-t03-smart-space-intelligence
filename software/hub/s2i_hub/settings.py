@@ -13,7 +13,9 @@ DEFAULTS = {
     "night_path": {"enabled": True, "from": "22:00", "to": "07:00", "brightness": 20, "hold_s": 60},
     "curtain_wave": {"enabled": True, "anywhere": False},
     # the light strip (lights.py): the scene chosen on the Lights page, and what the room may do with the strip
+    # dim: the scene no brighter than dim_brightness from dim_from to dim_to (SRS-06, a brightness schedule by time of day)
     "lights": {"alarm": True, "follow_path": True, "din_at_start": True,
+               "dim": False, "dim_from": "22:00", "dim_to": "07:00", "dim_brightness": 15,
                "scene": {"on": False, "effect": "static", "color": [255, 170, 90], "color2": [0, 0, 0], "brightness": 60,
                          "speed": 128, "segments": [1, 2, 3, 4], "reverse": False}},
     # fall_within_s: read standing, then on the floor within this, is a fall, asked and told about at abrupt_*; 0 is off
