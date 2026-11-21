@@ -28,6 +28,7 @@ PRACTICE_PLACES = ((3.2, 1.2), (-1.6, 4.6), (-3, 2), (2.6, 3.8))
 PRACTICE_STRIP_STAYS = (16, 7, 7)   # the first stop outlasts the ten seconds to get there
 TICK_S = 1
 FAULT_LOG_S = 60
+TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has said they looked (SRS-05)
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
@@ -92,6 +93,7 @@ class Hub:
         self.sending = set()
         self.staff_last = None    # the last message to staff: when, and which ways failed
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
+        self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
         self.drill = None
         self.drill_gateway = None
         self.wifi = gateway_wifi.GatewayWifi()
@@ -175,6 +177,9 @@ class Hub:
                 self._publish({"type": "timeline", "entry": entry})
             if state.kind == "gateway":
                 self.insights.event(kind, now, detail)
+            if kind == "care.alert" and state.kind != "replay":
+                told = self.told.setdefault(state.id, {"since_ms": now, "last_ms": now, "times": 0})
+                told["last_ms"], told["times"] = now, told["times"] + 1
             if kind == "care.alert":
                 self._send_alert(state, detail)
             if kind in ("care.check", "care.alert"):
@@ -305,7 +310,8 @@ class Hub:
 
     def snapshot(self):
         now = wall_ms()
-        return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None}
+        return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
+                                           "told": self.told.get(s.id)}
                                           for s in self.states.values()],
                 "replay": {"running": self.replay_running(), "recording": self.replay_name},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
@@ -540,10 +546,14 @@ class Hub:
         if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
             self.tasks.append(asyncio.create_task(self.voice._language_model()))
 
-    def acknowledge_care(self, gateway_id):
+    def acknowledge_care(self, gateway_id, by=""):
+        """They are OK, from the Hub's screen; by is whoever says so, kept with it for whoever asks later (SEC-03)."""
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
-        self._notes(state, state.care.acknowledge() + state.rest.acknowledge(now), now)
+        notes = state.care.acknowledge() + state.rest.acknowledge(now)
+        if by:
+            notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
+        self._notes(state, notes, now)
 
     def _spot(self, kind):
         zone = next((z for z in self.rooms.current()["zones"] if z["kind"] == kind), None)
@@ -791,11 +801,36 @@ class Hub:
     def _tick_room(self, state, now):
         if state.kind != "replay":
             self._notes(state, state.tick(now), now)
+            self._tell_again(state, now)
         if state.id in self.directors:
             self.directors[state.id].sync(state.open_concerns(), now)
             self.directors[state.id].tick(now)
         if state.kind == "gateway":
             self._tally(state, now)
+
+    def _tell_again(self, state, now):
+        """While staff have been told and nobody has said they looked, they are told again every TELL_AGAIN_MS: one
+        message was all there was, easy to miss on a busy shift (SRS-05, "repeats until someone acknowledges it"; UI
+        review, 11/21)."""
+        told = self.told.get(state.id)
+        if told is None:
+            return
+        concern = state.concern(now)
+        if not concern or concern["stage"] != "alert":
+            del self.told[state.id]
+            return
+        if now - told["last_ms"] < TELL_AGAIN_MS:
+            return
+        told["last_ms"], told["times"] = now, told["times"] + 1
+        minutes = max(1, round((now - told["since_ms"]) / 60_000))
+        self._notes(state, [("alert.told_again", {"times": told["times"], "open_min": minutes})], now)
+        practice = state.kind == "simulator"
+        if practice and not self.settings["notify"]["practice"]:
+            return
+        room = self.settings["room_name"]
+        self._deliver(state, f"{'Practice: ' if practice else ''}Still needs help: {room}",
+                      f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
+                      f"first told.", urgent=not practice)
 
     def _guarded(self, part, work, *args):
         try:

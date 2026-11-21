@@ -144,12 +144,13 @@ const TIMELINE_TEXT = {
   'care.alert': (d) => (d.voice === 'help' && d.track == null ? 'Someone asked for help out loud. Alarm raised'
     : REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Alarm raised` : 'Someone may need help. Alarm raised'),
   'care.remind': (d) => `On the sofa for ${span(d.still_s)}. Reminded to move about`,
-  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over', said_fine: 'They said they are fine', on_sofa: 'They are on the sofa, which is not the floor', ok: 'Dealt with'}[d.reason] ?? 'No longer a concern'),
+  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: d.by ? `${d.by} checked: they are OK` : 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over', said_fine: 'They said they are fine', on_sofa: 'They are on the sofa, which is not the floor', ok: 'Dealt with'}[d.reason] ?? 'No longer a concern'),
   'rest.learned': (d) => `Learned from ${d.samples}: ${LEARNED_WHAT[d.what]} ${span(d.value_s)} (was ${span(d.was_s)})`,
   'posture.changed': (d) => ({stand: 'Someone stood up', sit: 'Someone sat down', floor: 'Someone is on the floor', lie: 'Someone lay down'}[d.posture]),
   'care.waved': () => 'They may be waving for attention. The concern stays until someone has looked',
   'care.said_fine': (d) => (d.stage === 'alert' ? 'They said they are fine but are still down. Staff were told again' : 'They said they are fine but are still down. Still watching'),
   'care.called_again': () => 'Someone asked for help again',
+  'alert.told_again': (d) => `Still nobody has said they looked. Alarm raised again (${d.times} times, ${d.open_min} min)`,
   'settings.safety': (d) => `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
   flag: (d) => `Marked as wrong on the body view${d.what ? `: ${d.what}` : ''}`,
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
@@ -788,11 +789,28 @@ function renderSoon(g) {
 // (UI review, 11/21: the card said "Staff have been told" with nothing set up)
 function toldWords(g) {
   const staff = hub?.staff;
-  if (!staff) return 'Staff have been told.';
+  const told = g?.told;
+  const open = told ? ` Open ${span(Math.round((Date.now() - told.since_ms) / 1000))}.` : '';
+  if (!staff) return `Staff have been told.${open}`;
   if (g?.kind === 'simulator' && !staff.practice) return 'Practice: no message goes to staff.';
-  if (!staff.ways.length) return 'No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.';
-  if (staff.last?.failed?.length) return `The message to staff did not go through (${staff.last.failed.join(', ')}).`;
-  return 'Staff have been told.';
+  if (!staff.ways.length) return `No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.${open}`;
+  if (staff.last?.failed?.length) return `The message to staff did not go through (${staff.last.failed.join(', ')}).${open}`;
+  return told?.times > 1 ? `Staff have been told ${told.times} times.${open}` : `Staff have been told.${open}`;
+}
+
+// Who said they are OK, remembered on this computer so that one click still does it (SEC-03: every acknowledgement logged)
+function checkedBy() {
+  const name = $('care-by').value.trim();
+  try {
+    if (name) localStorage.setItem('s2i.checkedBy', name);
+  } catch {
+    // a private window keeps nothing; the name still goes with this one
+  }
+  return name;
+}
+
+function acknowledge(gateway) {
+  return fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway, by: checkedBy()})});
 }
 
 function careWords(care, g) {
@@ -1550,8 +1568,13 @@ $('guest-mur').addEventListener('click', () => toggleGuest('make_up_room'));
 $('guest-service').addEventListener('click', () => toggleGuest('in_service'));
 $('guest-rented').addEventListener('click', () => toggleGuest('rented'));
 $('update-start').addEventListener('click', startUpdate);
-$('care-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: selected})}));
-$('care-bar-ok').addEventListener('click', () => fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway: $('care-bar').dataset.gateway})}));
+$('care-ok').addEventListener('click', () => acknowledge(selected));
+$('care-bar-ok').addEventListener('click', () => acknowledge($('care-bar').dataset.gateway));
+try {
+  $('care-by').value = localStorage.getItem('s2i.checkedBy') ?? '';
+} catch {
+  // nothing remembered
+}
 $('care-bar-show').addEventListener('click', () => {
   selectSource($('care-bar').dataset.gateway);
   location.hash = 'home';

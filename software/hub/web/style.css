@@ -171,7 +171,9 @@ main[data-page="areas"] .update { display: none; }
 .care[data-stage="alert"] { border-color: var(--clay); }
 .care h2 { font: 400 28px/1.15 var(--display); }
 .care p { margin-top: var(--space-2); }
-.care-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
+.care-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
+.care-by { flex: 1; min-width: 140px; }
+.care-by input { width: 100%; font: inherit; font-size: 16px; padding: 5px 12px; border: 2px solid var(--line); border-radius: 999px; background: var(--oat); color: var(--walnut); }
 .care .care-small { font-size: 15px; color: var(--walnut-soft); }
 .toast { position: absolute; z-index: 3; left: 50%; bottom: 96px; transform: translateX(-50%); padding: var(--space-2) var(--space-5); border-radius: 999px; background: var(--walnut); color: var(--cream); font-weight: 700; white-space: nowrap; box-shadow: 0 4px 14px rgba(74, 47, 33, .3); }
 main[data-page="areas"] .care, main[data-page="room"] .care { display: none; }

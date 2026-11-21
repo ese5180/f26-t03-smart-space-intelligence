@@ -167,6 +167,7 @@ class Practice(BaseModel):
 
 class CareAck(BaseModel):
     gateway: str
+    by: str = Field("", max_length=40)   # who looked, if they say
 
 
 class CoachRequest(BaseModel):
@@ -724,7 +725,7 @@ def create_app(hub):
     async def acknowledge_care(request: CareAck):
         if request.gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
-        hub.acknowledge_care(request.gateway)
+        hub.acknowledge_care(request.gateway, request.by.strip())
         return {"accepted": True}
 
     def voice_or_409():

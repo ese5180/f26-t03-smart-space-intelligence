@@ -268,6 +268,34 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(stopped, [True])
         self.assertEqual(set(done.json()), {"lights_off", "lights_not_answering", "model_released"})
 
+    def test_staff_are_told_again_until_someone_says_they_looked(self):
+        """SRS-05: an alert repeats until someone acknowledges it; one message was all there was (UI review, 11/21)."""
+        from s2i_hub.hub import TELL_AGAIN_MS
+        sim = self.hub.states["sim"]
+        sent = []
+        self.hub._deliver = lambda state, title, message, urgent: sent.append(title)
+        with mock.patch.object(sim, "concern", return_value={"stage": "alert"}):
+            self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 60})], 0)
+            self.hub._tell_again(sim, TELL_AGAIN_MS - 1)
+            self.assertEqual(len(sent), 1)
+            self.hub._tell_again(sim, TELL_AGAIN_MS)
+            self.assertEqual(sent[-1], "Practice: Still needs help: Demo room")
+            self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["told"]["times"], 2)
+        again = [e["detail"] for e in self.hub.timeline.list("sim") if e["kind"] == "alert.told_again"]
+        self.assertEqual(again, [{"times": 2, "open_min": 5}])
+        with mock.patch.object(sim, "concern", return_value=None):
+            self.hub._tell_again(sim, 2 * TELL_AGAIN_MS)
+        self.assertNotIn("sim", self.hub.told)
+        self.assertEqual(len(sent), 2)
+
+    def test_they_are_ok_keeps_who_said_so(self):
+        sim = self.hub.states["sim"]
+        sim.care.called_ms = 0   # a call for help out loud, open
+        self.assertEqual(self.client.post("/api/care/ack", json={"gateway": "sim", "by": " Nurse Li "}).status_code, 202)
+        cleared = [e["detail"] for e in self.hub.timeline.list("sim") if e["kind"] == "care.cleared"]
+        self.assertEqual(cleared[-1]["by"], "Nurse Li")
+        self.assertEqual(self.client.post("/api/care/ack", json={"gateway": "sim", "by": "x" * 41}).status_code, 422)
+
     def test_turning_a_protection_off_shows_on_every_page_and_goes_in_history(self):
         """UI review, 11/21: one click turned fall alerts off, nothing on Home showed it, and nothing recorded it."""
         self.assertEqual(self.client.get("/api/state").json()["safety"],
