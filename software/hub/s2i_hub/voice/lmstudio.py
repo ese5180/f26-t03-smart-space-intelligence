@@ -42,9 +42,12 @@ def ensure(url, model):
 
 
 def release(url, model):
-    """Unloads the model, giving its graphics memory back."""
+    """Unloads the model, giving its graphics memory back. Whether it was loaded and is not now: closing said "unloaded"
+    when there was nothing to unload, or when the unload failed (backend review, 11/21)."""
     if LMS.exists() and loaded(url, model):
         try:
             _lms("unload", model, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
-            pass
+            return False
+        return not loaded(url, model)
+    return False

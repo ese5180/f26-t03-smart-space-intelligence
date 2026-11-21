@@ -64,8 +64,12 @@ class HomeAssistant:
         self.password = password
 
     def _source(self):
-        """The real gateway whenever there is one, even while it is away. Practice only if there is not."""
-        return next((state for kind in ("gateway", "simulator") for state in self.states.values() if state.kind == kind), None)
+        """The real gateway whenever there is one, even while it is away; a connected one first, when the same gateway
+        is named twice (backend review, 11/21). Practice only if there is not."""
+        real = [state for state in self.states.values() if state.kind == "gateway"]
+        if real:
+            return next((state for state in real if state.connected), real[0])
+        return next((state for state in self.states.values() if state.kind == "simulator"), None)
 
     def _wanted(self):
         ha, state = self.settings["homeassistant"], self._source()

@@ -62,6 +62,12 @@ class Hub:
     def __init__(self, config):
         self.config = config
         self.on_quit = None       # () -> None, stops the server (__main__); POST /api/quit
+        # The assistant is started and stopped one at a time: two quick changes of voice left the first new one running
+        # on the speaker's port while the Hub talked to the second, whose questions and siren made no sound (backend
+        # review, 11/21). Only the latest wanted start happens, and none once the Hub is closing.
+        self.voice_lock = asyncio.Lock()
+        self.voice_wanted = 0
+        self.closing = False
         self.states = {}
         self.sources = {}
         self.light_seq = 0
@@ -453,10 +459,13 @@ class Hub:
         """Before the Hub closes for good (stop.ps1, the desktop's Close S2I Hub, the launcher once its last window has
         closed): the speaker quiet and the assistant stopped, every light strip dark, and the language model out of the
         graphics card, so nothing is left sounding, blinking or held with no Hub behind it (11/21, "关闭全部系统").
-        Says what it managed."""
+        Says what it managed. A restart of the assistant under way finishes first and starts nothing: one that started
+        after this loaded the model again (backend review, 11/21)."""
+        self.closing = True
         if self.voice and self.voice.link:
             self.voice.stop()
-        await self._stop_voice()
+        async with self.voice_lock:
+            await self._stop_voice()
         now = wall_ms()
         for director in self.directors.values():
             director.close(now)
@@ -468,8 +477,7 @@ class Hub:
         if self.config.voice_models is not None:
             from .voice import lmstudio
             voice = self.settings["voice"]
-            await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"])
-            released = True
+            released = bool(await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"]))
         return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and d.closed()),
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
                 "model_released": released}
@@ -477,6 +485,20 @@ class Hub:
     def quit(self):
         if self.on_quit:
             self.on_quit()
+
+    async def _restart_voice(self, wanted):
+        """Stops whatever assistant there is, then starts one as the settings say now, unless a later change will."""
+        async with self.voice_lock:
+            try:
+                await asyncio.wait_for(self._stop_voice(), 20)
+            except Exception as exc:   # whatever happened to the old one, the new one starts
+                print(f"voice: stopping the assistant failed: {exc!r}", file=sys.stderr, flush=True)
+            if wanted != self.voice_wanted or self.closing or not self.settings["voice"]["enabled"]:
+                return
+            try:
+                await self._start_voice()
+            except Exception as exc:
+                print(f"voice: starting the assistant failed: {exc!r}", file=sys.stderr, flush=True)
 
     async def _stop_voice(self):
         if self.voice:
@@ -490,17 +512,8 @@ class Hub:
             return
         restart = any(was[key] != now[key] for key in ("enabled", "port", "gpu", "tts", "style", "speaker"))
         if restart:
-            async def again():
-                try:
-                    await asyncio.wait_for(self._stop_voice(), 20)
-                except Exception as exc:   # whatever happened to the old one, the new one starts
-                    print(f"voice: stopping the assistant failed: {exc!r}", file=sys.stderr, flush=True)
-                if now["enabled"]:
-                    try:
-                        await self._start_voice()
-                    except Exception as exc:
-                        print(f"voice: starting the assistant failed: {exc!r}", file=sys.stderr, flush=True)
-            self.tasks.append(asyncio.create_task(again()))
+            self.voice_wanted += 1
+            self.tasks.append(asyncio.create_task(self._restart_voice(self.voice_wanted)))
         elif self.voice and self.voice.link and was["volume"] != now["volume"]:
             self.voice.apply_volume()
         if self.voice and not restart and was.get("speed") != now.get("speed"):
@@ -826,7 +839,7 @@ class Hub:
         self.tasks.append(asyncio.create_task(self._ticker()))
         self.tasks.append(asyncio.create_task(self.homeassistant.run()))
         if self.config.voice_models is not None and self.settings["voice"]["enabled"]:
-            self.tasks.append(asyncio.create_task(self._start_voice()))
+            self.tasks.append(asyncio.create_task(self._restart_voice(self.voice_wanted)))
 
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""

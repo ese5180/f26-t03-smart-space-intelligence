@@ -100,11 +100,17 @@ class VoiceService:
         return "full" if self.settings["gpu"] else "light"
 
     def gateway(self):
+        """The room the assistant serves. On auto: a real gateway with someone to ask after, then one that is connected,
+        then the first. The Hub's own command line names the gateway twice (searched for, and by its address), and the
+        assistant followed the first even while only the second was connected, so it never asked after anyone (backend
+        review, 11/21)."""
         wanted = self.settings["gateway"]
         if wanted != "auto" and wanted in self.hub.states:
             return wanted
-        real = [g for g, s in self.hub.states.items() if s.kind == "gateway"]
-        return (real or list(self.hub.states) or [None])[0]
+        real = [(g, s) for g, s in self.hub.states.items() if s.kind == "gateway"]
+        if real:
+            return max(real, key=lambda item: (bool(item[1].open_concerns()), item[1].connected))[0]
+        return next(iter(self.hub.states), None)
 
     async def start(self):
         self.loop = asyncio.get_running_loop()
