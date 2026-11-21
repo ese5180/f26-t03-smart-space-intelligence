@@ -38,6 +38,22 @@ WAKE_ALONE_S = .7             # this little speech after the keyword spotter fir
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
+
+
+def local_model(models, repo):
+    """The folder of repo's files already on this computer, or repo itself when there is none (then it is fetched).
+    Given the name, every start asked Hugging Face first (the log said "unauthenticated requests to the HF Hub"), and
+    with no internet each load waited for its timeouts; S²I runs on the site's own network (11/21). The speech model's
+    loader also passes no cache folder down, so it read the user's own Hugging Face cache, not models/hf: both are
+    looked in, models/hf first."""
+    name = "models--" + repo.replace("/", "--")
+    home = Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface")
+    for root in (Path(models) / "hf", Path(os.environ.get("HF_HUB_CACHE") or home / "hub")):
+        snapshots = root / name / "snapshots"
+        found = [path for path in snapshots.iterdir() if (path / "config.json").is_file()] if snapshots.is_dir() else []
+        if found:
+            return str(max(found, key=lambda path: path.stat().st_mtime))
+    return repo
 # The same model as int8 ONNX for sherpa-onnx, on the CPU. On the user's 24 takes (11/20) it wrote the same words as
 # the GPU one but for one character, in 485 ms (median, 4 threads) against 509 ms, and with no graphics memory at all
 # (1.46 GB saved) and nothing to share the GPU with while the speech model captures its graphs. Used when present.
@@ -358,8 +374,9 @@ class Worker:
             self.recognise(np.zeros(RATE, np.float32))
         elif self.mode == "full" and torch.cuda.is_available():
             from transformers import AutoModelForMultimodalLM, AutoProcessor
-            self.processor = AutoProcessor.from_pretrained(ASR_MODEL, cache_dir=self.models / "hf")
-            self.asr = AutoModelForMultimodalLM.from_pretrained(ASR_MODEL, cache_dir=self.models / "hf",
+            asr_model = local_model(self.models, ASR_MODEL)
+            self.processor = AutoProcessor.from_pretrained(asr_model, cache_dir=self.models / "hf")
+            self.asr = AutoModelForMultimodalLM.from_pretrained(asr_model, cache_dir=self.models / "hf",
                                                                 dtype=torch.bfloat16, device_map="cuda")
             self.asr_name = "Qwen3-ASR-0.6B (GPU)"
             self.recognise(np.zeros(RATE, np.float32))   # the first run sets up the GPU kernels
@@ -600,7 +617,7 @@ class Worker:
                     how = f"from memory (moved in {time.perf_counter() - started:.1f} s)"
                     tts = self.tts_graphs(base)
                 else:
-                    tts = FasterQwen3TTS.from_pretrained(self.tts_model, cache_dir=self.models / "hf")
+                    tts = FasterQwen3TTS.from_pretrained(local_model(self.models, self.tts_model), cache_dir=self.models / "hf")
                 loaded = time.perf_counter()
                 with self.gpu_lock:
                     tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
