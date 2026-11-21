@@ -61,7 +61,7 @@ class Timeline:
     def clear(self, gateway):
         self.entries = deque((e for e in self.entries if e["gateway"] != gateway), maxlen=KEEP)
 
-    def list(self, gateway=None, after_id=0, limit=200, before_id=None, group=None, skip=()):
+    def list(self, gateway=None, after_id=0, limit=200, before_id=None, group=None, skip=(), only=()):
         """Oldest first, the newest limit of them. A real gateway's come from SQLite: in memory, practice's reminders and
         area changes every minute pushed a real room's alerts out within hours (UI review, 11/21). before_id pages back;
         group is one of GROUPS' names or "device"; skip leaves kinds out."""
@@ -75,12 +75,15 @@ class Timeline:
             if skip:
                 where.append(f"kind NOT IN ({','.join('?' * len(skip))})")
                 values += list(skip)
+            if only:
+                where.append(f"kind IN ({','.join('?' * len(only))})")
+                values += list(only)
             rows = self.db.execute(f"SELECT id, t_ms, gateway, kind, detail FROM timeline WHERE {' AND '.join(where)} "
                                    f"ORDER BY id DESC LIMIT ?", (*values, limit)).fetchall()
             return [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": json.loads(r[4])} for r in reversed(rows)]
         rows = [e for e in self.entries if e["id"] > after_id and gateway in (None, e["gateway"])
                 and (before_id is None or e["id"] < before_id) and (group is None or group_of(e["kind"]) == group)
-                and e["kind"] not in skip]
+                and e["kind"] not in skip and (not only or e["kind"] in only)]
         return rows[-limit:]
 
     def close(self):

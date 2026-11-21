@@ -33,6 +33,14 @@ class History(unittest.TestCase):
         earlier = self.timeline.list("gw-1", limit=4, before_id=newest[0]["id"])
         self.assertEqual([e["t_ms"] for e in earlier], [2, 3, 4, 5])
 
+    def test_only_some_kinds(self):
+        for kind in ("routine.night_summary", "zone.entered", "routine.night_summary"):
+            self.timeline.add("gw-1", kind, {}, 0, persist=True)
+            self.timeline.add("sim", kind, {}, 0, persist=False)
+        for gateway in ("gw-1", "sim"):
+            self.assertEqual(len(self.timeline.list(gateway, only=("routine.night_summary",), limit=1)), 1, gateway)
+            self.assertEqual(len(self.timeline.list(gateway, only=("routine.night_summary",))), 2, gateway)
+
     def test_groups_match_the_page(self):
         self.assertEqual([group_of(k) for k in ("care.check", "alert.raised", "posture.changed", "zone.entered", "link.lost", "flag")],
                          ["alert", "alert", "zone", "zone", "device", "device"])

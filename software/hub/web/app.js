@@ -826,6 +826,39 @@ function renderReady() {
   }));
 }
 
+// The morning handover on Home, 05:00 to 13:00: what the night held for the real room, so the day shift starts knowing
+// (UI review, 11/21: the night summary was one History line, and the night's alerts were not summed up anywhere)
+const MORNING = [5, 13];
+let morningFor = '';
+
+async function loadMorning() {
+  const now = new Date();
+  const real = (hub?.gateways ?? []).find((g) => g.kind === 'gateway');
+  const shown = now.getHours() >= MORNING[0] && now.getHours() < MORNING[1] && real;
+  $('morning').hidden = !shown;
+  if (!shown) return;
+  const key = `${real.id}|${now.toDateString()}|${Math.floor(now.getMinutes() / 10)}`;
+  if (key === morningFor) return;
+  morningFor = key;
+  const night = new Date(now);
+  night.setDate(now.getDate() - 1);
+  night.setHours(21, 0, 0, 0);
+  const [concerns, summaries] = await Promise.all([
+    fetch(`/api/incidents?gateway=${encodeURIComponent(real.id)}&days=1`).then((r) => (r.ok ? r.json() : [])),
+    fetch(`/api/timeline?gateway=${encodeURIComponent(real.id)}&only=routine.night_summary&limit=1`).then((r) => (r.ok ? r.json() : [])),
+  ]);
+  const overnight = concerns.filter((c) => c.since_ms >= night.getTime());
+  const alarms = overnight.filter((c) => c.alarm_ms != null);
+  const slowest = Math.max(0, ...alarms.filter((c) => c.end_ms != null).map((c) => Math.round((c.end_ms - c.alarm_ms) / 1000)));
+  const open = overnight.filter((c) => c.end_ms == null).length;
+  const summary = summaries.find((e) => e.t_ms >= night.getTime());
+  const parts = [!overnight.length ? 'No check-ins or alarms since 21:00.'
+    : `${overnight.length} check-in${overnight.length === 1 ? '' : 's'} since 21:00, ${alarms.length} of them an alarm${alarms.length && slowest ? `, the slowest answered in ${span(slowest)}` : ''}.`];
+  if (open) parts.push(`${open} still open.`);
+  if (summary) parts.push(`${nightWords(summary.detail)}.`);
+  $('morning-line').textContent = parts.join(' ');
+}
+
 function renderSoon(g) {
   const list = $('soon');
   const lit = g?.light.state === 'online';
@@ -1387,6 +1420,7 @@ function render() {
   renderCare(g);
   renderCareBar();
   renderReady();
+  loadMorning().catch(() => { morningFor = ''; });   // the Hub away: tried again on the next state
   renderRoomStatus(g);
   renderWorth(g);
   renderDrill(myDrill());
@@ -1725,6 +1759,7 @@ $('care-bar-show').addEventListener('click', () => {
 });
 $('tab-events').addEventListener('click', () => showHistoryTab('events'));
 $('tab-alerts').addEventListener('click', () => showHistoryTab('alerts'));
+$('morning-more').addEventListener('click', () => setTimeout(() => showHistoryTab('alerts'), 0));
 $('alerts-days').addEventListener('change', loadAlerts);
 $('alerts-csv').addEventListener('click', downloadAlerts);
 $('tab-recordings').addEventListener('click', () => showHistoryTab('recordings'));
