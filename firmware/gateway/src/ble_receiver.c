@@ -575,7 +575,8 @@ static void handle_event(struct event *e)
 		p->addr = e->addr;
 		phase_set(p, CONNECTING);
 		/* The audio node every 15 ms: at the default 30-50 ms, shared with the radar and light, a frame or two went each
-		 * interval and speech, 50 frames a second each way, ran dry (11/21) */
+		 * interval and speech, 50 frames a second each way, ran dry (11/21). At 1M: 2M was tried and crowded the
+		 * gateway's Wi-Fi, 27 failed sends in 30 s with nothing playing against 2 a minute at 1M, and the radar slowed */
 		int err = bt_conn_le_create(&p->addr, BT_CONN_LE_CREATE_CONN,
 					    p->role == S2I_ROLE_AUDIO ? AUDIO_CONN_PARAM : BT_LE_CONN_PARAM_DEFAULT, &p->conn);
 		if (err) {
@@ -613,12 +614,6 @@ static void handle_event(struct event *e)
 	switch (e->type) {
 	case EV_CONNECT:
 		s2i_transport_ble_link(p->role, 1, bt_gatt_get_mtu(p->conn));
-		if (p->role == S2I_ROLE_AUDIO) {
-			/* Half the air time for speech both ways: at 1M it crowded the gateway's Wi-Fi, which dropped radar batches
-			 * while the speaker talked (11/21). Asked once; a node that cannot stays at 1M. */
-			int phy = bt_conn_le_phy_update(p->conn, BT_CONN_LE_PHY_PARAM_2M);
-			if (phy) { LOG_WRN("audio 2M PHY request failed=%d", phy); }
-		}
 		p->exchange.func = mtu_done;
 		phase_set(p, MTU);
 		err = bt_gatt_exchange_mtu(p->conn, &p->exchange);
