@@ -32,6 +32,12 @@ def wifi(*networks):
 class Port:
     vid = gateway_wifi.SEGGER_VID
     device = "COM9"
+    serial_number = "001050764645"
+
+
+class OtherPort(Port):
+    device = "COM6"
+    serial_number = "001050785123"
 
 
 class ComputerNetworkTests(unittest.TestCase):
@@ -62,6 +68,16 @@ class Finding(unittest.TestCase):
     def found(self, link):
         with mock.patch("serial.tools.list_ports.comports", return_value=[Port()]), mock.patch("serial.Serial", return_value=link):
             return gateway_wifi.usb_shell()
+
+    def test_two_gateways_on_usb_are_not_guessed_between(self):
+        link = self.link(b"uart:~$ ")
+        two = mock.patch("serial.tools.list_ports.comports", return_value=[Port(), OtherPort()])
+        with two, mock.patch("serial.Serial", return_value=link) as opened:
+            with self.assertRaises(WifiError) as said:
+                gateway_wifi.usb_shell()
+            self.assertIn("Two gateways", str(said.exception))
+            self.assertFalse(opened.called, "neither port is opened")
+            self.assertIsInstance(gateway_wifi.usb_shell("COM6"), gateway_wifi.Shell, "a port named is still opened")
 
     def test_nothing_plugged_in(self):
         with mock.patch("serial.tools.list_ports.comports", return_value=[]):

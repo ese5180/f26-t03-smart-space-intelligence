@@ -206,7 +206,12 @@ def usb_shell(port=None):
     except ImportError as missing:
         raise WifiError("A part of S²I Hub is missing. Run install.ps1 again") from missing
 
-    ports = [port] if port else sorted(p.device for p in list_ports.comports() if p.vid == SEGGER_VID)
+    found = [p for p in list_ports.comports() if p.vid == SEGGER_VID]
+    if not port and len({getattr(p, "serial_number", None) for p in found}) > 1:
+        # Two gateways on USB (11/21: Gateway 2 plugged in beside Gateway 1): the first to answer would be set up, maybe
+        # the one in use, while the page said nothing of which
+        raise WifiError("Two gateways are plugged in by USB. Unplug the one you are not setting up, then try again")
+    ports = [port] if port else sorted(p.device for p in found)
     if not ports:
         return None
     busy = False
