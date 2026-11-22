@@ -76,6 +76,7 @@ static atomic_t queue_drops;
 static atomic_t queue_peak, audit_enabled, points_dropped, points_held;
 static uint32_t received, rejected, wifi_sends, wifi_errors;
 static uint32_t tcp_sends, tcp_errors;
+static uint32_t tcp_closes, tcp_tails; /* sessions this end closed, and batches that went in two parts */
 static uint32_t gateway_boot, tx_seq;
 static int fd = -1;
 static int listener = -1, client = -1;
@@ -275,6 +276,34 @@ static uint8_t batch[TCP_BATCH];
 static size_t batch_len;
 static uint32_t batch_messages;
 
+/*
+ * The rest of a batch the send timed out in goes first next round (11/22). Ending the session there instead cut the
+ * Hub off for a second about once a minute, with the speaker node's microphone sharing a weak 5 GHz link (RSSI -64):
+ * 8 times from 13:23 to 13:32. The rest stays at the front of the batch, and nothing new joins it until it has gone,
+ * so the stream stays whole without another buffer (RAM has none to spare); a rest that cannot go for
+ * TAIL_GIVE_UP_MS, or any error but a timeout, still ends the session.
+ */
+#define TAIL_GIVE_UP_MS 2000
+static bool tail_waiting;
+static int64_t tail_since;
+
+static bool timed_out(int err)
+{
+	return err == EAGAIN || err == EWOULDBLOCK;
+}
+
+static void end_session(void)
+{
+	zsock_close(client);
+	client = -1;
+	tcp_registered = false;
+	tcp_used = 0;
+	batch_len = 0;
+	batch_messages = 0;
+	tail_waiting = false;
+	tcp_closes++;
+}
+
 static void flush_tcp(void)
 {
 	if (batch_len == 0) { return; }
@@ -282,20 +311,41 @@ static void flush_tcp(void)
 	int err = 0;
 	while (client >= 0 && sent < batch_len) {
 		int n = zsock_send(client, batch + sent, batch_len - sent, 0);
-		if (n <= 0) { err = errno; break; }
+		if (n <= 0) { err = n < 0 ? errno : EPIPE; break; }
 		sent += n;
 	}
-	/* On a phone hotspot the link stalls for a moment about every 100 s (11/1). A batch that could not
-	 * start is dropped and the stream goes on; only part of one on the wire ends the session. */
-	if (client >= 0 && sent != batch_len && !(sent == 0 && (err == EAGAIN || err == EWOULDBLOCK))) {
-		zsock_close(client);
-		client = -1;
-		tcp_registered = false;
-		tcp_used = 0;
+	if (client < 0 || sent == batch_len) {
+		tally(true, sent == batch_len, batch_messages);
+		batch_len = 0;
+		batch_messages = 0;
+		tail_waiting = false;
+		return;
 	}
-	tally(true, sent == batch_len, batch_messages);
-	batch_len = 0;
+	if (!timed_out(err)) {
+		tally(true, false, batch_messages);
+		end_session();
+		return;
+	}
+	/* On a phone hotspot the link stalls for a moment about every 100 s (11/1). A batch that could not
+	 * start is dropped and the stream goes on; one cut off part way goes on next round. */
+	if (sent == 0 && !tail_waiting) {
+		tally(true, false, batch_messages);
+		batch_len = 0;
+		batch_messages = 0;
+		return;
+	}
+	if (!tail_waiting) {
+		tail_waiting = true;
+		tail_since = k_uptime_get();
+		tcp_tails++;
+	}
+	memmove(batch, batch + sent, batch_len - sent);
+	batch_len -= sent;
+	tally(true, true, batch_messages);   /* on their way */
 	batch_messages = 0;
+	if (k_uptime_get() - tail_since > TAIL_GIVE_UP_MS) {
+		end_session();
+	}
 }
 
 static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
@@ -304,6 +354,10 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 		return;
 	}
 	bool via_tcp = client >= 0 && tcp_registered;
+	if (via_tcp && tail_waiting) {
+		tally(true, false, 1);   /* the rest of a batch is still going: this waits for nobody */
+		return;
+	}
 	if (via_tcp && batch_len + LAN_HEADER + len > sizeof(batch)) {
 		flush_tcp();
 		via_tcp = client >= 0 && tcp_registered;
@@ -423,6 +477,7 @@ static void close_client(void)
 	client = -1;
 	tcp_registered = false;
 	tcp_used = 0;
+	tail_waiting = false;
 	batch_len = 0;
 	batch_messages = 0;
 }
@@ -462,6 +517,7 @@ static void accept_client(void)
 	tcp_registered = false;
 	batch_len = 0;
 	batch_messages = 0;
+	tail_waiting = false;
 	LOG_INF("TCP receiver connected port=%u", TCP_PORT);
 }
 
@@ -632,9 +688,9 @@ static int stats_command(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc); ARG_UNUSED(argv);
 	k_thread_runtime_stats_t cpu = {0};
 	int err = k_thread_runtime_stats_all_get(&cpu);
-	shell_print(sh, "S2I_STATS uptime=%lld rx=%u rejected=%u queue_used=%u queue_cap=%d queue_peak=%ld queue_drops=%ld points_dropped=%ld tcp_sends=%u tcp_errors=%u cpu_rc=%d cpu_exec=%llu cpu_active=%llu cpu_idle=%llu",
+	shell_print(sh, "S2I_STATS uptime=%lld rx=%u rejected=%u queue_used=%u queue_cap=%d queue_peak=%ld queue_drops=%ld points_dropped=%ld tcp_sends=%u tcp_errors=%u tcp_closes=%u tcp_tails=%u cpu_rc=%d cpu_exec=%llu cpu_active=%llu cpu_idle=%llu",
 		k_uptime_get(), received, rejected, k_msgq_num_used_get(&frames), QUEUE_CAP, atomic_get(&queue_peak), atomic_get(&queue_drops), atomic_get(&points_dropped),
-		tcp_sends, tcp_errors, err, (unsigned long long)cpu.execution_cycles,
+		tcp_sends, tcp_errors, tcp_closes, tcp_tails, err, (unsigned long long)cpu.execution_cycles,
 		(unsigned long long)cpu.total_cycles, (unsigned long long)cpu.idle_cycles);
 	return 0;
 }
