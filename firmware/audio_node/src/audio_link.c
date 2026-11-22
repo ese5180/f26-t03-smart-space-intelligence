@@ -20,6 +20,7 @@
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/ring_buffer.h>
 
+#include "ble_audio.h"
 #include "speaker.h"
 
 LOG_MODULE_REGISTER(audio_link, LOG_LEVEL_INF);
@@ -75,6 +76,7 @@ static bool put_frame(uint8_t sync1, const uint8_t *head, size_t head_len, const
 
 void audio_link_mic(const int16_t *samples, size_t count, bool playing)
 {
+	ble_audio_mic(samples, count, playing);
 	if (!count || count > UINT16_MAX || !host_open()) {
 		return;
 	}
@@ -95,7 +97,9 @@ void audio_link_mic(const int16_t *samples, size_t count, bool playing)
 
 void audio_link_status(void)
 {
-	if (!host_open()) {
+	bool usb = host_open();
+
+	if (!usb && !ble_audio_connected()) {
 		return;
 	}
 	struct speaker_stats s;
@@ -115,6 +119,10 @@ void audio_link_status(void)
 	sys_put_le32((uint32_t)atomic_get(&bad_frames), &p[22]);
 	sys_put_le32((uint32_t)(k_uptime_get() / 1000), &p[26]);
 	p[1] |= (s.ok ? 0x40 : 0) | (atomic_get(&mic_ok) ? 0x80 : 0);
+	ble_audio_status(p, sizeof(p));
+	if (!usb) {
+		return;
+	}
 	k_spinlock_key_t key = k_spin_lock(&tx_lock);
 
 	sys_put_le16(status_seq++, &head[0]);
@@ -126,6 +134,16 @@ void audio_link_status(void)
 void audio_link_set_mic_ok(bool ok)
 {
 	atomic_set(&mic_ok, ok);
+}
+
+void audio_link_count_bad(void)
+{
+	atomic_inc(&bad_frames);
+}
+
+void audio_link_count_mic_drop(void)
+{
+	atomic_inc(&mic_dropped);
 }
 
 static void command(uint16_t kind, const uint8_t *payload, uint16_t len)

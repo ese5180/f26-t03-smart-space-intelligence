@@ -22,6 +22,7 @@ import time
 
 from . import brain, llm, lmstudio, replies, room_facts
 from .assistant import Assistant
+from .gateway_link import GatewayLink
 from .link import MIC_PLAYING, NodeLink, RATE, find_port
 from .worker_client import WorkerClient, missing
 
@@ -112,20 +113,15 @@ class VoiceService:
         connected = [g for g in real if self.hub.states[g].connected]
         return (connected or real or list(self.hub.states) or [None])[0]
 
-    def _find_port(self, wanted):
-        """From the link's thread: only a speaker node certified for this room (boards.py)."""
-        only = self.hub.speaker_choice(self.gateway()) if hasattr(self.hub, "speaker_choice") else None
-        port = find_port(wanted, only=only)
-        if port is None and only is not None and find_port(wanted) is not None:
-            self.link.uncertified = True   # one is plugged in, and nobody has certified it
-        elif self.link is not None:
-            self.link.uncertified = False
-        return port
-
     async def start(self):
         self.loop = asyncio.get_running_loop()
         if self.link is None:
-            self.link = NodeLink(self.settings["port"], on_mic=self._mic, on_far=self._far, finder=self._find_port)
+            # Through the room's gateway (11/21: the computer is not connected to the speaker node); a port named in
+            # Settings only for the bench
+            if self.settings["port"] in ("auto", "gateway"):
+                self.link = GatewayLink(self.hub, self.gateway, on_mic=self._mic, on_far=self._far)
+            else:
+                self.link = NodeLink(self.settings["port"], on_mic=self._mic, on_far=self._far)
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:

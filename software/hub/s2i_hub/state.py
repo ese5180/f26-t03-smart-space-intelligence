@@ -176,6 +176,7 @@ class GatewayState:
         self.settled = None       # the last version seen confirmed, which a trial goes back to
         self.radar = Node()
         self.light = Node()
+        self.speaker = Node()   # the speaker's audio node, from gateway 0.3.17
         self.link_health = LinkHealth()
         self.zones = ZoneEngine(zones)
         self.waves = {}          # track id: its own detector, for each track the node speaks of
@@ -320,7 +321,7 @@ class GatewayState:
                 self.link_health.lost(now_ms)
             # What the gateway said of its nodes held for that connection only. Kept, a light strip that stayed connected
             # to the gateway through a 4 s Wi-Fi drop on 11/18 was never reported again, and took no commands for two hours.
-            self.radar.link = self.light.link = None
+            self.radar.link = self.light.link = self.speaker.link = None
             self.error = detail
             notes += self._unobserved(now_ms)
         self.connected = connected
@@ -560,6 +561,7 @@ class GatewayState:
         self.health = None
         self.radar.reset()
         self.light.reset()
+        self.speaker.reset()
         self.link_health.reset()
         self.steady = Steady()
         self.people = People()
@@ -838,7 +840,7 @@ class GatewayState:
 
     def _diagnostics(self, p, now_ms):
         role = p["role"]
-        node = self.radar if role == "radar" else self.light
+        node = {"radar": self.radar, "light": self.light}.get(role, self.speaker)
         notes = []
         if role == "radar":
             self.link_health.attempts(p["link_epoch"], now_ms)
@@ -919,6 +921,7 @@ class GatewayState:
                 "unknown": self.unknown, "health": self.health, "last_packet_ms": self.last_packet_ms},
             "radar": {**self.radar.snapshot(self.connected), "fps": self.fps(now_ms), "frame_age_ms": frame_age},
             "light": {**self.light.snapshot(self.connected), "last_ack": self.light_ack},
+            "speaker": self.speaker.snapshot(self.connected),
             "link": self.link_health.summary(now_ms),
             "alerts": self.link_health.active() if self.connected or self.kind != "replay" else [],
             "zones": self._zones_now(now_ms),

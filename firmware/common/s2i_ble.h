@@ -31,8 +31,48 @@
 #define S2I_UUID_LIGHT_COMMAND_VAL S2I_UUID(0x68d51002) /* write with response */
 #define S2I_UUID_LIGHT_ACK_VAL     S2I_UUID(0x68d51003) /* notify */
 
+/* Audio node (peripheral), from 11/21: the speaker node's microphone and speech go through the gateway; the computer
+ * is not connected to it. The gateway passes each value on as it is, in LAN AUDIO (up) and AUDIO_COMMAND (down). */
+#define S2I_UUID_AUDIO_SVC_VAL  S2I_UUID(0x68d52001)
+#define S2I_UUID_AUDIO_UP_VAL   S2I_UUID(0x68d52002) /* notify: microphone frames and status */
+#define S2I_UUID_AUDIO_DOWN_VAL S2I_UUID(0x68d52003) /* write without response: speech and commands */
+
 #define S2I_RADAR_DEVICE_NAME "S2I-Radar"
 #define S2I_LIGHT_DEVICE_NAME "S2I-Light"
+#define S2I_AUDIO_DEVICE_NAME "S2I-Audio"
+
+/*
+ * Audio frames. Speech is 16 kHz mono in IMA ADPCM, 4 bits a sample, two samples a byte with the earlier one in the low
+ * nibble. Each frame carries the coder's state at its start (predictor s16 LE, step index u8), so a lost frame is only
+ * a gap. All fields little endian; the first byte is the frame's type.
+ *   up    MIC     type 1, seq u16, flags u8 (bit 0 frames lost before this one, bit 1 the speaker was sounding),
+ *                 predictor, index, S2I_AUDIO_MIC_SAMPLES samples
+ *   up    STATUS  type 2, the 30-byte status of audio_node/src/audio_link.h
+ *   down  PCM     type 0, seq u16, predictor, index, up to S2I_AUDIO_DOWN_MAX_SAMPLES samples
+ *   down  END 1, STOP 2: type, seq u16
+ *   down  SOUND   type 3, seq u16, sound u8, repeat u8
+ *   down  VOLUME  type 4, seq u16, level u8 (0..100)
+ *   down  MIC     type 5, seq u16, on u8: whether the microphone is sent up
+ */
+#define S2I_AUDIO_FRAME_MAX       244 /* one ATT value at MTU 247 */
+#define S2I_AUDIO_UP_MIC          1
+#define S2I_AUDIO_UP_STATUS       2
+#define S2I_AUDIO_MIC_SAMPLES     320 /* 20 ms */
+#define S2I_AUDIO_MIC_HDR_LEN     7
+#define S2I_AUDIO_MIC_LEN         (S2I_AUDIO_MIC_HDR_LEN + S2I_AUDIO_MIC_SAMPLES / 2) /* 167 */
+#define S2I_AUDIO_MIN_MTU         (S2I_AUDIO_MIC_LEN + 3)
+#define S2I_AUDIO_MIC_GAP         0x01
+#define S2I_AUDIO_MIC_PLAYING     0x02
+#define S2I_AUDIO_DOWN_PCM        0
+#define S2I_AUDIO_DOWN_END        1
+#define S2I_AUDIO_DOWN_STOP       2
+#define S2I_AUDIO_DOWN_SOUND      3
+#define S2I_AUDIO_DOWN_VOLUME     4
+#define S2I_AUDIO_DOWN_MIC        5
+#define S2I_AUDIO_DOWN_HDR_LEN    3
+#define S2I_AUDIO_PCM_HDR_LEN     6
+#define S2I_AUDIO_DOWN_MAX_SAMPLES S2I_AUDIO_MIC_SAMPLES /* the Hub sends speech 20 ms a frame */
+#define S2I_AUDIO_DOWN_FRAME_MAX   (S2I_AUDIO_PCM_HDR_LEN + S2I_AUDIO_DOWN_MAX_SAMPLES / 2) /* 166 */
 
 /* Gateway requests this ATT MTU; targets need at least S2I_TARGETS_MIN_MTU. */
 #define S2I_ATT_MTU_TARGET 247

@@ -36,7 +36,9 @@ async def wait_for(condition, timeout=8):
 class Packets(unittest.TestCase):
     def test_identity_round_trip_and_bad_ones(self):
         packet = p.decode(p.envelope(p.IDENTITY, p.encode_identity("ABCDEF01", R1, None)))
-        self.assertEqual((packet["serial"], packet["nodes"]), ("ABCDEF01", {"radar": node(R1), "light": None}))
+        self.assertEqual((packet["serial"], packet["nodes"]), ("ABCDEF01", {"radar": node(R1), "light": None, "speaker": None}))
+        two = p.IDENTITY_PAYLOAD_TWO.pack(1, b"ABCDEF01", b"" + p.address_bytes(*R1), bytes(8))
+        self.assertEqual(p.decode(p.envelope(p.IDENTITY, two))["nodes"]["speaker"], None, "a 0.3.16 gateway has no speaker node")
         self.assertTrue(p.well_formed(packet))
         self.assertFalse(p.well_formed({**packet, "nodes": {"radar": {"address": "nope", "type": 1}, "light": None}}))
         broken = bytearray(p.encode_identity("ABCDEF01", R1, None))
@@ -119,7 +121,7 @@ class Registry(unittest.TestCase):
         self.boards.certify("radar:" + R2[0], a["id"], 5000)
         self.assertEqual(self.boards.binding(a["id"], "radar", 5000), (p.BIND_ONLY, [R1, R2]), "certifying ends the look")
         with self.assertRaises(ValueError):
-            self.boards.look(a["id"], "speaker", 0)
+            self.boards.look(a["id"], "toaster", 0)
 
     def test_forgetting_a_gateway_takes_its_certificates(self):
         a, _ = self.report("GW-A", R1)
@@ -135,13 +137,13 @@ class Registry(unittest.TestCase):
 
     def test_bindings_go_when_they_change_and_again_now_and_then(self):
         a, _ = self.report("GW-A", R1)
-        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 0)), 2)
+        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 0)), 3)
         self.assertEqual(self.boards.binds_due("gw-1", a["id"], 1000), [])
         self.boards.certify("radar:" + R1[0], a["id"], 1000)
         self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1001)), 1, "the radar's changed")
-        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1001 + BIND_AGAIN_MS)), 2)
+        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1001 + BIND_AGAIN_MS)), 3)
         self.boards.forget_sent("gw-1")
-        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1002 + BIND_AGAIN_MS)), 2)
+        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1002 + BIND_AGAIN_MS)), 3)
 
 
 class OnTheLink(unittest.IsolatedAsyncioTestCase):
@@ -159,7 +161,7 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         self.folder.cleanup()
 
     async def test_nothing_from_an_uncertified_xiao_is_used_until_it_is_certified(self):
-        await wait_for(lambda: len(self.fake.binds) == 2 and self.hub.gateway_nodes.get("gw-1"))
+        await wait_for(lambda: len(self.fake.binds) == 3 and self.hub.gateway_nodes.get("gw-1"))
         await asyncio.sleep(.4)
         self.assertIsNone(self.state.frame, "the radar's frames are dropped")
         self.assertEqual(self.fake.lights, [], "the light node is sent nothing")

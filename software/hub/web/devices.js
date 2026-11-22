@@ -1,8 +1,9 @@
 // The system as wooden beads on a string, from the radar to this computer. A small bead runs along it as updates arrive.
 const BEADS = [['radar', 'Radar', 'radar'], ['radio', 'Radio board', 'radio'], ['gateway', 'Gateway', 'gateway'], ['hub', 'This computer', 'computer']];
-// What hangs off the string: the light node from the gateway (Bluetooth), the speaker from this computer (USB).
-// The fourth item is the column it sits under.
-export const BRANCH = [['light', 'Light node', 'light', 3], ['speaker', 'Speaker', 'voice', 4]];
+// What hangs off the string: the light node and, from 11/21, the speaker node, both from the gateway by Bluetooth (the
+// computer is not connected to the speaker). The fourth item is the column it sits under, the fifth the column of what
+// it hangs from when that is another.
+export const BRANCH = [['light', 'Light node', 'light', 3], ['speaker', 'Speaker', 'voice', 4, 3]];
 const RUN_MS = 1500;
 const RUN_LIMIT = 8;
 
@@ -24,9 +25,10 @@ export class DeviceString {
     this.runs.className = 'runs';
     this.runs.setAttribute('aria-hidden', 'true');
     host.append(this.runs);
-    for (const [id, name, glyph, column] of beads) {
+    for (const [id, name, glyph, column, from] of beads) {
       const item = document.createElement('li');
       if (column) item.dataset.col = column;
+      if (from) item.dataset.from = from;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'bead';

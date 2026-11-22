@@ -34,17 +34,20 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define GATEWAY_INFO 6
 #define POINTS 7
 #define IDENTITY 8          /* from 0.3.16: this board and the nodes it has, so the Hub knows each board by itself */
+#define AUDIO 9             /* from 0.3.17: a frame from the speaker's audio node, as it came (s2i_ble.h) */
 #define LINK_EVENT 240
 #define TEST_INPUT 129
 #define INFO_REQUEST 130
 #define LIGHT_COMMAND 131
 #define CARE_EVENT 132
 #define BIND 133            /* from 0.3.16: which node of a role this gateway may take (s2i_ble_bind) */
+#define AUDIO_COMMAND 134   /* from 0.3.17: a frame for the audio node, written to it as it came */
+#define TCP_PAYLOAD_MAX S2I_AUDIO_DOWN_FRAME_MAX /* the longest the Hub sends: an audio frame */
 #define BIND_HEADER 4       /* format 1, role, mode, count; then count addresses of BIND_ADDR bytes */
 #define BIND_ADDR 7
 #define IDENTITY_SERIAL 20  /* the Memfault device serial, which `s2i diagnostics` shows over USB, padded with zeros */
 #define IDENTITY_PEER 8     /* connected 1/0, address type, address last byte first */
-#define IDENTITY_LEN (1 + IDENTITY_SERIAL + 2 * IDENTITY_PEER)
+#define IDENTITY_LEN (1 + IDENTITY_SERIAL + S2I_ROLES * IDENTITY_PEER)
 #define IDENTITY_EVERY_MS 10000
 #define CARE_EVENT_LEN 4    /* format 1, event, cause, flags */
 #define CARE_CHECK 1        /* the Hub asked the person if they are all right */
@@ -77,15 +80,15 @@ static uint32_t gateway_boot, tx_seq;
 static int fd = -1;
 static int listener = -1, client = -1;
 static bool tcp_registered;
-static uint8_t tcp_input[2 * (LAN_HEADER + S2I_TARGETS_MAX_LEN)];
+static uint8_t tcp_input[2 * (LAN_HEADER + TCP_PAYLOAD_MAX)];
 static size_t tcp_used;
 static atomic_t network_ready, network_epoch;
 static struct sockaddr_in peer;
 static int64_t peer_seen;
-static struct s2i_rx_stream streams[2] = {{.source = 255}, {.source = 255}};
-static atomic_t ble_queue_drops[2];
-static atomic_t ble_oversized[2];
-static uint8_t peer_identity[2][IDENTITY_PEER];
+static struct s2i_rx_stream streams[S2I_ROLES] = {{.source = 255}, {.source = 255}, {.source = 255}};
+static atomic_t ble_queue_drops[S2I_ROLES];
+static atomic_t ble_oversized[S2I_ROLES];
+static uint8_t peer_identity[S2I_ROLES][IDENTITY_PEER];
 static struct k_spinlock identity_lock;
 static atomic_t identity_changed;
 
@@ -97,14 +100,14 @@ void s2i_transport_network_state(int ready)
 static int enqueue_from(uint8_t kind, uint8_t origin, const uint8_t *data, size_t len)
 {
 	if (data == NULL || len > MESSAGE_MAX) {
-		if (origin > 0 && origin <= 2) { atomic_inc(&ble_oversized[origin - 1]); }
+		if (origin > 0 && origin <= S2I_ROLES) { atomic_inc(&ble_oversized[origin - 1]); }
 		return -EMSGSIZE;
 	}
 	struct message message = {.kind = kind, .origin = origin, .len = len};
 	memcpy(message.data, data, len);
 	if (k_msgq_put(&frames, &message, K_NO_WAIT) != 0) {
 		atomic_inc(&queue_drops);
-		if (origin > 0 && origin <= 2) {
+		if (origin > 0 && origin <= S2I_ROLES) {
 			atomic_inc(&ble_queue_drops[origin - 1]);
 		}
 		return -ENOSPC;
@@ -127,7 +130,7 @@ int s2i_transport_status(const uint8_t *data, size_t len)
 
 int s2i_transport_ble_link(uint8_t role, uint8_t link, uint16_t mtu)
 {
-	if (role > 1 || link > 2) { return -EINVAL; }
+	if (role >= S2I_ROLES || link > 2) { return -EINVAL; }
 	uint8_t data[4] = {role, link};
 	sys_put_le16(mtu, data + 2);
 	return enqueue_from(LINK_EVENT, role + 1, data, sizeof(data));
@@ -160,6 +163,15 @@ int s2i_transport_ble_points(const uint8_t *data, size_t len)
 		return -ENOSPC;
 	}
 	return enqueue_from(POINTS, 1, data, len);
+}
+
+int s2i_transport_ble_audio(const uint8_t *data, size_t len)
+{
+	if (k_msgq_num_used_get(&frames) >= POINTS_ROOM) {
+		atomic_inc(&ble_queue_drops[S2I_ROLE_AUDIO]);
+		return -ENOSPC;
+	}
+	return enqueue_from(AUDIO, S2I_ROLE_AUDIO + 1, data, len);
 }
 
 static bool valid_targets(const uint8_t *data, size_t len)
@@ -208,7 +220,7 @@ void s2i_transport_heartbeat_done(void)
 
 void s2i_transport_ble_peer(uint8_t role, const uint8_t *addr)
 {
-	if (role > 1) { return; }
+	if (role >= S2I_ROLES) { return; }
 	k_spinlock_key_t key = k_spin_lock(&identity_lock);
 	memset(peer_identity[role], 0, IDENTITY_PEER);
 	if (addr) {
@@ -382,6 +394,10 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		int err = s2i_ble_bind(packet[LAN_HEADER + 1], packet[LAN_HEADER + 2], &packet[LAN_HEADER + BIND_HEADER],
 				       packet[LAN_HEADER + 3]);
 		if (err == -EINVAL) { rejected++; }
+	} else if (packet[5] == AUDIO_COMMAND && registered(sender) && len > LAN_HEADER &&
+		   len <= LAN_HEADER + S2I_AUDIO_DOWN_FRAME_MAX) {
+		/* A full queue drops the frame: the speaker node counts the gap as an underrun */
+		if (s2i_ble_audio_write(&packet[LAN_HEADER], len - LAN_HEADER) == -EINVAL) { rejected++; }
 	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) && registered(sender) &&
 		   len >= LAN_HEADER + S2I_TARGETS_HDR_LEN &&
 		   packet[LAN_HEADER + 1] != S2I_SOURCE_LIVE_RADAR &&
@@ -456,7 +472,7 @@ static void tcp_incoming(void)
 	tcp_used += n;
 	while (tcp_used >= LAN_HEADER) {
 		size_t payload = sys_get_be16(tcp_input + 18);
-		if (memcmp(tcp_input, "S2IG", 4) || tcp_input[4] != 1 || payload > S2I_TARGETS_MAX_LEN) {
+		if (memcmp(tcp_input, "S2IG", 4) || tcp_input[4] != 1 || payload > TCP_PAYLOAD_MAX) {
 			rejected++;
 			close_client();
 			return;
@@ -532,6 +548,9 @@ static void worker(void *a, void *b, void *c)
 			} else if (message.kind == POINTS) {
 				struct s2i_points points;
 				valid = s2i_points_decode(message.data, message.len, &points);
+			} else if (message.kind == AUDIO) {
+				valid = message.len >= 1 && (message.data[0] == S2I_AUDIO_UP_MIC || message.data[0] == S2I_AUDIO_UP_STATUS);
+				if (valid && stream) { stream->packets++; }
 			} else {
 				valid = message.kind == LIGHT_ACK && message.len == 3 && message.data[2] <= 3;
 				if (valid && stream) { stream->packets++; }
@@ -557,7 +576,7 @@ static void worker(void *a, void *b, void *c)
 			sys_put_be32(wifi_sends, health + 12);
 			sys_put_be32(wifi_errors, health + 16);
 			send_packet(HEALTH, health, sizeof(health));
-			for (uint8_t role = 0; role < 2; ++role) {
+			for (uint8_t role = 0; role < S2I_ROLES; ++role) {
 				const struct s2i_rx_stream *s = &streams[role];
 				uint8_t diag[40] = {1, role, s->link, s->source};
 				sys_put_be16(s->mtu, diag + 4);

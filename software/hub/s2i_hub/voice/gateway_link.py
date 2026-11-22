@@ -1,0 +1,154 @@
+"""The speaker node through its gateway (11/21: "线路也要改成喇叭的声音走网关，电脑不再直接连喇叭").
+
+The node is the gateway's third Bluetooth node; the gateway passes each of its frames on as it is (LAN AUDIO up,
+AUDIO_COMMAND down; firmware/common/s2i_ble.h). Speech goes down in IMA ADPCM, a quarter of the bytes, so the radar's
+link keeps its room. Everything above the frames is NodeLink's: the speech is paced the same way, and the microphone
+reaches the assistant in the same 100 ms blocks, from a thread of its own."""
+import queue
+import struct
+import threading
+import time
+
+from .. import protocol
+from . import adpcm
+from .link import END, MIC_GAP, NodeLink, PCM, STOP, VOLUME, decode_status
+
+UP_MIC, UP_STATUS = 1, 2
+MIC = 5                          # down: whether the microphone is sent up
+MIC_HEADER = struct.Struct("<BHBhB")
+MIC_SAMPLES = 320                # 20 ms
+MIC_LEN = MIC_HEADER.size + MIC_SAMPLES // 2
+BLOCK_FRAMES = 5                 # 100 ms, as the node sent over USB
+PCM_SAMPLES = 320                # each speech frame down
+STATUS_FRESH_S = 3
+QUEUE_BLOCKS = 50                # 5 s of microphone for a busy assistant, then the oldest goes
+LEAD_S = .2                      # speech kept this far ahead: the gateway holds 240 ms of it
+
+
+class GatewayLink(NodeLink):
+    """hub has .sources and .gateway_nodes; room() is the gateway the assistant serves, and its node is the one used."""
+
+    def __init__(self, hub, room, on_mic=None, on_status=None, on_far=None):
+        super().__init__("gateway", on_mic=on_mic, on_status=on_status, on_far=on_far, finder=lambda wanted: None)
+        self.hub = hub
+        self.room = room
+        self.loop = None
+        self.port = None
+        self.mic = queue.Queue(QUEUE_BLOCKS)
+        self.parts, self.flags, self.mic_seq, self.blocks = [], 0, None, 0
+        self.coder = (0, 0)       # the speech coder's predictor and index, carried across a stream's frames
+        self.lead_s = LEAD_S
+        self.sent_frames = 0
+
+    @property
+    def connected(self):
+        return self.status is not None and time.monotonic() - self.status_at < STATUS_FRESH_S
+
+    def start(self):
+        import asyncio
+        self.loop = asyncio.get_running_loop()
+        self.running = True
+        self.thread = threading.Thread(target=self._run, name="voice-link", daemon=True)
+        self.thread.start()
+        self.send(MIC, b"\x01")
+
+    def stop(self):
+        self.send(MIC, b"\x00")   # the node stops sending its microphone up
+        super().stop()
+
+    def _run(self):
+        """The microphone to the assistant, a 100 ms block at a time, off the Hub's own thread."""
+        while self.running:
+            try:
+                block = self.mic.get(timeout=.2)
+            except queue.Empty:
+                continue
+            self.on_mic(*block)
+
+    # Up, on the Hub's thread
+
+    def feed(self, data):
+        """A frame from the node, as its gateway passed it on."""
+        if not data:
+            return
+        if data[0] == UP_MIC and len(data) == MIC_LEN:
+            _, seq, flags, predictor, index = MIC_HEADER.unpack_from(data)
+            if index > adpcm.INDEX_MAX:
+                return
+            if self.mic_seq is not None and (seq - self.mic_seq) & 0xFFFF != 1:
+                flags |= MIC_GAP
+            self.mic_seq = seq
+            pcm, _, _ = adpcm.decode(data[MIC_HEADER.size:], predictor, index)
+            self.parts.append(pcm)
+            self.flags |= flags
+            if len(self.parts) == BLOCK_FRAMES:
+                block = (self.blocks & 0xFFFF, self.flags, b"".join(self.parts))
+                self.blocks += 1
+                self.parts, self.flags = [], 0
+                if self.mic.full():
+                    self.mic.get_nowait()
+                self.mic.put_nowait(block)
+        elif data[0] == UP_STATUS:
+            try:
+                status = decode_status(data[1:])
+            except ValueError:
+                return
+            came = not self.connected
+            self.status, self.status_at = status, time.monotonic()
+            self.port, self.error = "through the gateway", None
+            if came:
+                # Newly heard from: it may have restarted, or missed what was sent while the gateway's link was down
+                # (a session starting drops what waited for it)
+                self.send(MIC, b"")
+                if self.wanted_volume is not None:
+                    self.send(VOLUME, bytes([self.wanted_volume]))
+            self.on_status(status)
+
+    # Down, from any thread
+
+    def _frames(self, kind, payload):
+        seq = self.seq
+        if kind != PCM:
+            self.seq = (seq + 1) & 0xFFFF
+            if kind in (END, STOP):
+                self.coder = (0, 0)
+            return [struct.pack("<BH", kind, seq) + bytes(payload)]
+        frames, (predictor, index) = [], self.coder
+        for at in range(0, len(payload) - len(payload) % 2, 2 * PCM_SAMPLES):
+            data, after_p, after_i = adpcm.encode(payload[at:at + 2 * PCM_SAMPLES], predictor, index)
+            frames.append(struct.pack("<BHhB", PCM, self.seq, predictor, index) + data)
+            self.seq = (self.seq + 1) & 0xFFFF
+            predictor, index = after_p, after_i
+        self.coder = (predictor, index)
+        return frames
+
+    def send(self, kind, payload=b""):
+        """Queued for the gateway on the Hub's thread. False when the node cannot hear it: no gateway, or no node."""
+        source = self.hub.sources.get(self.room())
+        if source is None or self.loop is None:
+            return False
+        with self.write_lock:
+            frames = self._frames(kind, payload)
+        if kind != MIC and not self.connected:
+            return False
+        try:
+            self.loop.call_soon_threadsafe(self._put, source, frames)
+        except RuntimeError:   # the loop has closed: the Hub is closing
+            return False
+        return True
+
+    def _put(self, source, frames):
+        for frame in frames:
+            if source.send(protocol.AUDIO_COMMAND, frame):
+                self.sent_frames += 1
+
+    def snapshot(self):
+        nodes = self.hub.gateway_nodes.get(self.room()) or {}
+        error = None
+        if not self.connected:
+            found = nodes.get("speaker")
+            error = ("The speaker node is not connected to the gateway" if found is None else
+                     "The speaker node is connected but not certified. Certify it in Devices, Boards, if it is yours"
+                     if not self.hub.node_ok(self.room(), "speaker") else "The speaker node is not answering")
+        return {"port": self.port if self.connected else None, "connected": self.connected, "error": error,
+                "status": self.status, "uncertified": False}

@@ -81,7 +81,7 @@ const ZONE_WORDS = {occupied: 'Someone here', empty: 'Empty', unknown: 'Not sure
 const ZONE_ICONS = {bed: 'bed', seat: 'bed', sofa: 'bed', bathroom: 'bathroom', door: 'door', path: 'path', curtain: 'curtain'};
 const PLACES = {bed: 'by the bed', seat: 'in a chair', sofa: 'on the sofa', bathroom: 'by the bathroom', door: 'at the door', path: 'in the walkway', curtain: 'by the window'};
 const HISTORY_EVENTS = new Set(['gateway.version', 'gateway.confirmed', 'gateway.updated', 'gateway.went_back', 'gateway.restart_done']);
-const QUIET_EVENTS = new Set(['radar.link', 'light.link', 'alert.cleared', 'zone.state', 'zone.left', 'service.curtain']);
+const QUIET_EVENTS = new Set(['radar.link', 'light.link', 'speaker.link', 'alert.cleared', 'zone.state', 'zone.left', 'service.curtain']);
 const TONE_ICONS = {good: 'check', warn: 'alert', bad: 'alert', wait: 'wait'};
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
@@ -130,6 +130,7 @@ const TIMELINE_TEXT = {
   'gateway.restart_done': (d) => `Back after a restart in ${duration(d.frame_ms - d.lost_ms)}`,
   'radar.link': (d) => `Radar link ${d.link}`,
   'light.link': (d) => `Light strip link ${d.link}`,
+  'speaker.link': (d) => `Speaker node link ${d.link}`,
   'radar.first_frame': () => 'Radar started reporting',
   'radar.stale': () => 'Radar went quiet',
   'radar.resumed': () => 'Radar is reporting again',
@@ -1364,9 +1365,9 @@ function deviceDetail(g) {
     case 'speaker': {
       const voice = hub?.voice;
       const node = voice?.node;
-      return {title: hub?.speaker_name ?? 'Speaker', kind: 'Seeed XIAO nRF52840 Sense with a speaker', note: 'The voice assistant\'s speaker and microphone, plugged into this computer by USB. More on the Voice page.',
+      return {title: hub?.speaker_name ?? 'Speaker', kind: 'Seeed XIAO nRF52840 Sense with a speaker', note: 'The voice assistant\'s speaker and microphone. It talks to the gateway over Bluetooth, and its sound goes through the gateway to this computer. More on the Voice page.',
         rows: [['Status', !voice?.enabled ? 'Voice assistant off' : node?.connected ? 'Connected' : node?.error ? `Not connected: ${node.error}` : 'Not found'],
-          ['Port', node?.port ?? 'Not sure'], ['Speaker', node?.speaker_ok == null ? 'Not sure' : node.speaker_ok ? 'Ready' : 'Not working'],
+          ['Link', node?.port ?? 'Not sure'], ['Bluetooth MTU', g?.speaker?.diag?.mtu || 'Not sure'], ['Frames from it', g?.speaker?.diag?.packets_rx ?? 'Not sure'], ['Speaker', node?.speaker_ok == null ? 'Not sure' : node.speaker_ok ? 'Ready' : 'Not working'],
           ['Microphone', node?.mic_ok == null ? 'Not sure' : node.mic_ok ? 'On' : 'Not working'], ['Volume', node?.volume == null ? 'Not sure' : `${node.volume}%`],
           ['Sound gaps', known(node?.underruns)]]};
     }

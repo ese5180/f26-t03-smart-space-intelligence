@@ -20,15 +20,17 @@ LOG_MODULE_REGISTER(s2i_ble_rx, LOG_LEVEL_INF);
 
 /* These service UUIDs are gateway test fixtures, not changes to the shared ABI.
  * Test mode cannot match either real S2I node service. Characteristic ABI is v1. */
-static struct bt_uuid_128 live_svc[2] = {
-	BT_UUID_INIT_128(S2I_UUID_RADAR_SVC_VAL), BT_UUID_INIT_128(S2I_UUID_LIGHT_SVC_VAL)};
-static struct bt_uuid_128 test_svc[2] = {
-	BT_UUID_INIT_128(S2I_UUID(0x68d5f001)), BT_UUID_INIT_128(S2I_UUID(0x68d5f101))};
+static struct bt_uuid_128 live_svc[S2I_ROLES] = {
+	BT_UUID_INIT_128(S2I_UUID_RADAR_SVC_VAL), BT_UUID_INIT_128(S2I_UUID_LIGHT_SVC_VAL), BT_UUID_INIT_128(S2I_UUID_AUDIO_SVC_VAL)};
+static struct bt_uuid_128 test_svc[S2I_ROLES] = {
+	BT_UUID_INIT_128(S2I_UUID(0x68d5f001)), BT_UUID_INIT_128(S2I_UUID(0x68d5f101)), BT_UUID_INIT_128(S2I_UUID(0x68d5f201))};
 static struct bt_uuid_128 target_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_TARGETS_VAL);
 static struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_STATUS_VAL);
 static struct bt_uuid_128 points_uuid = BT_UUID_INIT_128(S2I_UUID_RADAR_POINTS_VAL);
 static struct bt_uuid_128 ack_uuid = BT_UUID_INIT_128(S2I_UUID_LIGHT_ACK_VAL);
 static struct bt_uuid_128 command_uuid = BT_UUID_INIT_128(S2I_UUID_LIGHT_COMMAND_VAL);
+static struct bt_uuid_128 audio_up_uuid = BT_UUID_INIT_128(S2I_UUID_AUDIO_UP_VAL);
+static struct bt_uuid_128 audio_down_uuid = BT_UUID_INIT_128(S2I_UUID_AUDIO_DOWN_VAL);
 
 enum event_type { EV_START, EV_STOP, EV_ADV, EV_CONNECT, EV_DISCONNECT,
 	EV_MTU, EV_DISCOVERY, EV_READ, EV_SUB_STATUS, EV_SUB_DATA, EV_ERROR,
@@ -64,14 +66,15 @@ struct peer {
 	struct subscription status_sub, data_sub, points_sub;
 	uint8_t status_data[S2I_STATUS_MAX_LEN];
 	size_t status_len;
-	uint16_t data_handle, data_ccc, status_handle, status_ccc, points_handle, points_ccc, command_handle;
+	uint16_t data_handle, data_ccc, status_handle, status_ccc, points_handle, points_ccc;
+	uint16_t command_handle; /* the light node's command, or the audio node's DOWN */
 	bool points_on; /* subscribed on this connection; a pause leaves it on */
 };
-static struct peer peers[2];
+static struct peer peers[S2I_ROLES];
 static atomic_t mode, scanning, adv_pending, event_overflow;
-static atomic_t phase_view[2];
+static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
-static atomic_t wanted[2];
+static atomic_t wanted[S2I_ROLES];
 static bool scan_active;
 /* How the gateway is scanning: off, fast for a missing radar, or slow and passive while only the light is missing, so
  * a light node that is not there costs the radar's link about 3 % of the radio instead of all the time it is not sending. */
@@ -92,7 +95,7 @@ struct binding {
 	uint8_t count;
 	bt_addr_le_t addrs[S2I_BIND_MAX];
 };
-static struct binding bindings[2];
+static struct binding bindings[S2I_ROLES];
 static struct k_spinlock bind_lock;
 
 static bool allowed(int role, const bt_addr_le_t *addr)
@@ -152,7 +155,8 @@ static uint8_t notified(struct bt_conn *conn, struct bt_gatt_subscribe_params *p
 	 * performed by the transport worker, outside the Bluetooth RX thread. */
 	if (s->kind == SUB_KIND_STATUS) { s2i_transport_ble_status(data, len); }
 	else if (s->kind == SUB_KIND_POINTS) { s2i_transport_ble_points(data, len); }
-	else if (s->role == 0) { s2i_transport_ble_targets(data, len); }
+	else if (s->role == S2I_ROLE_RADAR) { s2i_transport_ble_targets(data, len); }
+	else if (s->role == S2I_ROLE_AUDIO) { s2i_transport_ble_audio(data, len); }
 	else { s2i_transport_ble_ack(data, len); }
 	return BT_GATT_ITER_CONTINUE;
 }
@@ -205,11 +209,15 @@ static void discovered(struct bt_gatt_dm *dm, void *context)
 {
 	struct peer *p = context;
 	struct event e = {.type = EV_DISCOVERY, .conn = bt_gatt_dm_conn_get(dm)};
-	bool ok = handles(dm, p->role ? &ack_uuid.uuid : &target_uuid.uuid, &e.handles[0], &e.handles[1]);
+	/* What comes up (targets, the light's ACKs, the audio node's UP) and, for the light and audio nodes, where to write */
+	const struct bt_uuid *up = p->role == S2I_ROLE_RADAR ? &target_uuid.uuid :
+				   p->role == S2I_ROLE_LIGHT ? &ack_uuid.uuid : &audio_up_uuid.uuid;
+	bool ok = handles(dm, up, &e.handles[0], &e.handles[1]);
 	if (!p->role) { ok = ok && handles(dm, &status_uuid.uuid, &e.handles[2], &e.handles[3]); }
 	if (p->role) {
-		const struct bt_gatt_dm_attr *ch = bt_gatt_dm_char_by_uuid(dm, &command_uuid.uuid);
-		const struct bt_gatt_dm_attr *v = ch ? bt_gatt_dm_desc_by_uuid(dm, ch, &command_uuid.uuid) : NULL;
+		const struct bt_uuid *write = p->role == S2I_ROLE_LIGHT ? &command_uuid.uuid : &audio_down_uuid.uuid;
+		const struct bt_gatt_dm_attr *ch = bt_gatt_dm_char_by_uuid(dm, write);
+		const struct bt_gatt_dm_attr *v = ch ? bt_gatt_dm_desc_by_uuid(dm, ch, write) : NULL;
 		ok = ok && v;
 		e.handles[2] = v ? v->handle : 0;
 	}
@@ -284,7 +292,7 @@ static bool parse_ad(struct bt_data *data, void *context)
 	struct ad_match *m = context;
 	if (data->type != BT_DATA_UUID128_ALL && data->type != BT_DATA_UUID128_SOME) { return true; }
 	for (size_t offset = 0; offset + 16 <= data->data_len; offset += 16) {
-		for (int role = 0; role < 2; ++role) {
+		for (int role = 0; role < S2I_ROLES; ++role) {
 			const struct bt_uuid_128 *uuid = m->mode == 2 ? &test_svc[role] : &live_svc[role];
 			if (atomic_get(&wanted[role]) && !memcmp(data->data + offset, uuid->val, 16)) {
 				m->role = role;
@@ -323,7 +331,7 @@ static void close_peer(struct peer *p, int reason)
 static struct peer *find_peer(struct bt_conn *conn)
 {
 	if (!conn) { return NULL; }
-	for (int i = 0; i < 2; ++i) { if (peers[i].conn == conn) { return &peers[i]; } }
+	for (int i = 0; i < S2I_ROLES; ++i) { if (peers[i].conn == conn) { return &peers[i]; } }
 	return NULL;
 }
 static int subscribe_to(struct peer *p, enum sub_kind kind)
@@ -353,10 +361,73 @@ static void tell_peer(const struct peer *p, bool here)
 	memcpy(addr + 1, p->addr.a.val, sizeof(p->addr.a.val));
 	s2i_transport_ble_peer(p->role, here ? addr : NULL);
 }
+/* The speaker node's downlink: frames from the Hub wait here and a thread of their own writes them, so neither the Wi-Fi
+ * worker nor this control thread ever waits on a Bluetooth buffer. */
+struct audio_frame {
+	uint8_t len;
+	uint8_t data[S2I_AUDIO_DOWN_FRAME_MAX];
+};
+K_MSGQ_DEFINE(audio_down, sizeof(struct audio_frame), 12, 4); /* 240 ms of speech: the Hub keeps 200 ms ahead */
+K_THREAD_STACK_DEFINE(audio_stack, 1536);
+static struct k_thread audio_thread;
+static struct k_spinlock audio_lock;
+static struct bt_conn *audio_conn; /* a reference of its own while the audio node is ready */
+static uint16_t audio_handle;
+static atomic_t audio_drops;
+
+static void audio_link_set(struct peer *p)
+{
+	struct bt_conn *held = bt_conn_ref(p->conn);
+	k_spinlock_key_t key = k_spin_lock(&audio_lock);
+	struct bt_conn *old = audio_conn;
+	audio_conn = held;
+	audio_handle = p->command_handle;
+	k_spin_unlock(&audio_lock, key);
+	if (old) { bt_conn_unref(old); }
+}
+static void audio_link_clear(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&audio_lock);
+	struct bt_conn *old = audio_conn;
+	audio_conn = NULL;
+	audio_handle = 0;
+	k_spin_unlock(&audio_lock, key);
+	if (old) { bt_conn_unref(old); }
+	k_msgq_purge(&audio_down);
+}
+static void audio_sender(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+	struct audio_frame f;
+	while (true) {
+		k_msgq_get(&audio_down, &f, K_FOREVER);
+		k_spinlock_key_t key = k_spin_lock(&audio_lock);
+		struct bt_conn *conn = audio_conn ? bt_conn_ref(audio_conn) : NULL;
+		uint16_t handle = audio_handle;
+		k_spin_unlock(&audio_lock, key);
+		if (!conn || !handle || bt_gatt_write_without_response(conn, handle, f.data, f.len, false)) {
+			atomic_inc(&audio_drops);
+		}
+		if (conn) { bt_conn_unref(conn); }
+	}
+}
+int s2i_ble_audio_write(const uint8_t *data, size_t len)
+{
+	struct audio_frame f = {.len = (uint8_t)len};
+	if (!len || len > sizeof(f.data)) { return -EINVAL; }
+	memcpy(f.data, data, len);
+	if (k_msgq_put(&audio_down, &f, K_NO_WAIT)) {
+		atomic_inc(&audio_drops);
+		return -ENOBUFS;
+	}
+	return 0;
+}
+
 static void ready(struct peer *p)
 {
 	phase_set(p, READY);
 	tell_peer(p, true);
+	if (p->role == S2I_ROLE_AUDIO) { audio_link_set(p); }
 	if (p->role == 0) { atomic_set(&radar_targets, 1); }
 	s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
 	LOG_INF("role=%u ready MTU=%u points=%u", p->role, bt_gatt_get_mtu(p->conn), p->points_on);
@@ -364,7 +435,10 @@ static void ready(struct peer *p)
 static void discover_peer(struct peer *p)
 {
 	uint16_t mtu = bt_gatt_get_mtu(p->conn);
-	if (p->role == 0 && mtu < S2I_TARGETS_MIN_MTU) { close_peer(p, -EMSGSIZE); return; }
+	if ((p->role == S2I_ROLE_RADAR && mtu < S2I_TARGETS_MIN_MTU) || (p->role == S2I_ROLE_AUDIO && mtu < S2I_AUDIO_MIN_MTU)) {
+		close_peer(p, -EMSGSIZE);
+		return;
+	}
 	struct bt_uuid_128 *svc = atomic_get(&mode) == 2 ? &test_svc[p->role] : &live_svc[p->role];
 	phase_set(p, DISCOVERING);
 	int err = bt_gatt_dm_start(p->conn, &svc->uuid, &dm_cb, p);
@@ -387,7 +461,7 @@ static void scan_update(void)
 	bool on = atomic_get(&mode) != 0;
 	bool settling = false;
 	int64_t now = k_uptime_get();
-	for (int i = 0; i < 2; ++i) {
+	for (int i = 0; i < S2I_ROLES; ++i) {
 		bool want = peers[i].phase == IDLE && now >= peers[i].retry_at &&
 			(atomic_get(&mode) != 3 || i == 0);
 		atomic_set(&wanted[i], want);
@@ -396,7 +470,7 @@ static void scan_update(void)
 	}
 	enum scan_kind kind = SCAN_OFF;
 	if (!settling && (atomic_get(&listening) || (on && atomic_get(&wanted[0])))) { kind = SCAN_FAST; }
-	else if (!settling && on && atomic_get(&wanted[1])) { kind = SCAN_SLOW; }
+	else if (!settling && on && (atomic_get(&wanted[S2I_ROLE_LIGHT]) || atomic_get(&wanted[S2I_ROLE_AUDIO]))) { kind = SCAN_SLOW; }
 	if (kind == scan_now) { return; }
 	int err = 0;
 	if (scan_now != SCAN_OFF) {
@@ -450,7 +524,7 @@ static void handle_event(struct event *e)
 {
 	if (e->type == EV_START || e->type == EV_STOP) {
 		atomic_set(&mode, e->type == EV_START ? e->err : 0);
-		for (int i = 0; i < 2; ++i) {
+		for (int i = 0; i < S2I_ROLES; ++i) {
 			if (peers[i].conn) { close_peer(&peers[i], 0); }
 		}
 		LOG_INF("BLE receiver mode=%ld (0=off,1=live,2=test,3=radar-only)", atomic_get(&mode));
@@ -519,7 +593,8 @@ static void handle_event(struct event *e)
 	int err = 0;
 	if (e->type == EV_DISCONNECT || (e->type == EV_CONNECT && e->err)) {
 		if (p->role == 0) { atomic_clear(&radar_targets); }
-		if (p->role == 1) { light_writing = false; p->command_handle = 0; }
+		if (p->role == S2I_ROLE_LIGHT) { light_writing = false; p->command_handle = 0; }
+		if (p->role == S2I_ROLE_AUDIO) { audio_link_clear(); p->command_handle = 0; }
 		s2i_transport_ble_link(p->role, 0, 0);
 		tell_peer(p, false);
 		bt_conn_unref(p->conn);
@@ -544,7 +619,7 @@ static void handle_event(struct event *e)
 		p->data_handle = e->handles[0]; p->data_ccc = e->handles[1];
 		p->status_handle = e->handles[2]; p->status_ccc = e->handles[3];
 		p->points_handle = e->handles[4]; p->points_ccc = e->handles[5];
-		p->command_handle = p->role ? e->handles[2] : 0;
+		p->command_handle = p->role != S2I_ROLE_RADAR ? e->handles[2] : 0;
 		p->points_on = false;
 		if (p->role) { err = subscribe(p, false); break; }
 		p->status_len = 0;
@@ -594,11 +669,11 @@ static void control(void *a, void *b, void *c)
 		}
 		if (atomic_get(&event_overflow)) {
 			atomic_clear(&mode);
-			for (int i = 0; i < 2; ++i) {
+			for (int i = 0; i < S2I_ROLES; ++i) {
 				if (peers[i].conn && peers[i].phase != CLOSING) { close_peer(&peers[i], -ENOBUFS); }
 			}
 		}
-		for (int i = 0; i < 2; ++i) {
+		for (int i = 0; i < S2I_ROLES; ++i) {
 			struct peer *p = &peers[i];
 			if (p->phase != IDLE && p->phase != READY && p->phase != PAUSED && p->phase != CLOSING && k_uptime_get() > p->deadline) {
 				close_peer(p, -ETIMEDOUT);
@@ -609,7 +684,7 @@ static void control(void *a, void *b, void *c)
 }
 static int nearby_command(const struct shell *sh)
 {
-	static const char *const roles[] = {"radar", "light"};
+	static const char *const roles[] = {"radar", "light", "audio"};
 	char addr[BT_ADDR_STR_LEN];
 
 	nearby_count = 0;
@@ -617,7 +692,7 @@ static int nearby_command(const struct shell *sh)
 	k_msleep(NEARBY_MS);
 	atomic_clear(&listening);
 	k_msleep(150);  /* the control thread stops the scan on its next pass */
-	for (int i = 0; i < 2; ++i) {
+	for (int i = 0; i < S2I_ROLES; ++i) {
 		if (atomic_get(&phase_view[i]) == READY) {
 			bt_addr_to_str(&peers[i].addr.a, addr, sizeof(addr));
 			shell_print(sh, "LINK %s %s", roles[i], addr);
@@ -634,9 +709,10 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	if (!strcmp(argv[1], "status")) {
-		shell_print(sh, "mode=%ld scan=%ld radar_phase=%ld light_phase=%ld event_overflow=%ld radar_targets=%ld",
+		shell_print(sh, "mode=%ld scan=%ld radar_phase=%ld light_phase=%ld audio_phase=%ld event_overflow=%ld radar_targets=%ld audio_drops=%ld",
 			atomic_get(&mode), atomic_get(&scanning), atomic_get(&phase_view[0]),
-			atomic_get(&phase_view[1]), atomic_get(&event_overflow), atomic_get(&radar_targets));
+			atomic_get(&phase_view[1]), atomic_get(&phase_view[2]), atomic_get(&event_overflow), atomic_get(&radar_targets),
+			atomic_get(&audio_drops));
 		return 0;
 	}
 	if (!strcmp(argv[1], "nearby")) { return nearby_command(sh); }
@@ -659,11 +735,14 @@ SHELL_CMD_ARG_REGISTER(s2i_ble, NULL, "status|test|live|live_radar|targets_off|t
 
 int s2i_ble_receiver_start(void)
 {
-	for (int i = 0; i < 2; ++i) { peers[i].role = i; }
+	for (int i = 0; i < S2I_ROLES; ++i) { peers[i].role = i; }
 	bt_le_scan_cb_register(&scan_cb);
 	k_thread_create(&control_thread, control_stack, K_THREAD_STACK_SIZEOF(control_stack),
 			control, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
 	k_thread_name_set(&control_thread, "s2i_ble_control");
+	k_thread_create(&audio_thread, audio_stack, K_THREAD_STACK_SIZEOF(audio_stack),
+			audio_sender, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
+	k_thread_name_set(&audio_thread, "s2i_audio_down");
 	LOG_INF("BLE receiver initialized; scanning OFF until IPv4 is ready or a shell command");
 	return 0;
 }
@@ -681,7 +760,7 @@ void s2i_ble_receiver_follow_radar(void)
 
 int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count)
 {
-	if (role > 1 || mode > S2I_BIND_EXCEPT || count > S2I_BIND_MAX || (mode == S2I_BIND_ONLY && count == 0) ||
+	if (role >= S2I_ROLES || mode > S2I_BIND_EXCEPT || count > S2I_BIND_MAX || (mode == S2I_BIND_ONLY && count == 0) ||
 	    (count && addrs == NULL)) {
 		return -EINVAL;
 	}

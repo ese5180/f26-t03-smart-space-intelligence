@@ -3,12 +3,13 @@ are used (the user, 11/21: "雷达节点，只能用我们认证的xiao链接的
 灯带也方便区分").
 
 A gateway is known by its device serial, which its IDENTITY reports (gateway 0.3.16) and `s2i diagnostics` prints over
-USB. A radar or light node is known by its Bluetooth address, which the gateway that has it reports: the chip's own,
-which S²I's software never changes. A speaker node is known by its USB serial number, the chip's own ID.
+USB. A radar, light or speaker node is known by its Bluetooth address, which the gateway that has it reports: the
+chip's own, which S²I's software never changes. From gateway 0.3.17 the speaker node is the gateway's too (11/21: its
+sound goes through the gateway, and the computer is not connected to it).
 
 A node is certified for one gateway, by someone pressing Certify on the Devices page. A XIAO nobody has certified,
 even one flashed with S²I's own software, is named and listed as waiting, and nothing it sends is used: the radar's
-frames are dropped, the light node is sent nothing and the speaker is not opened. The Hub tells each gateway which nodes
+frames are dropped, the light node is sent nothing and the speaker node's sound is neither heard nor sent. The Hub tells each gateway which nodes
 it may take (BIND): its certified ones, or, while it has none of a kind or someone has asked it to look for another
 ("Add"), any but the other gateways' certified ones, so that a new board can be found and certified.
 
@@ -24,8 +25,8 @@ from .files import write_whole
 log = logging.getLogger(__name__)
 
 KINDS = {"gateway": "Gateway", "radar": "Radar node", "light": "Light node", "speaker": "Speaker node"}
-NODE_KINDS = protocol.ROLES             # the kinds a gateway reports and binds: ("radar", "light")
-CERTIFIED_KINDS = (*NODE_KINDS, "speaker")
+NODE_KINDS = protocol.ROLES             # the kinds a gateway reports and binds: ("radar", "light", "speaker")
+CERTIFIED_KINDS = NODE_KINDS
 LOOK_MS = 120_000                       # Add: how long a gateway looks for a new node of a kind
 NAME_MAX = 40
 SAVE_SEEN_EVERY_MS = 60_000             # last seen alone is written this often at most
@@ -138,7 +139,7 @@ class Boards:
         for that long, so that a new one can be found and certified (each gateway has one radar and one light node at
         a time)."""
         if kind not in NODE_KINDS or self.boards.get(gateway, {}).get("kind") != "gateway":
-            raise ValueError("A gateway looks for a radar or a light node")
+            raise ValueError("A gateway looks for a radar, light or speaker node")
         self.looking[(gateway, kind)] = now + LOOK_MS
 
     def looking_for(self, gateway, kind, now):

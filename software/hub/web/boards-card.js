@@ -60,7 +60,7 @@ export class BoardsCard {
     if (node && !board.certified) actions.append(button('Certify', () => this.certify(board), true));
     if (node && board.certified) actions.append(button('Take away', () => this.uncertify(board)));
     if (!node) {
-      for (const kind of ['radar', 'light']) {
+      for (const kind of ['radar', 'light', 'speaker']) {
         const looking = board.looking?.includes(kind);
         const add = button(looking ? `Looking for a ${KIND[kind].toLowerCase()}…` : `Add a ${KIND[kind].toLowerCase()}`, () => this.look(board, kind));
         add.disabled = looking || !now;

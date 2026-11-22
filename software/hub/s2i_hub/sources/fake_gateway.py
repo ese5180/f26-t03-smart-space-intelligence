@@ -13,11 +13,13 @@ RADAR_DOWN_S, RADAR_CONNECT_S = 1, 1.5   # after Wi-Fi returns: scanning, then c
 
 
 class FakeGateway:
-    def __init__(self, version=(0, 2, 0), *, answers_info=True, port=0, hz=10, serial=None, radar=None, light=None):
+    def __init__(self, version=(0, 2, 0), *, answers_info=True, port=0, hz=10, serial=None, radar=None, light=None,
+                 speaker=None):
         """serial: say which board this is (IDENTITY, gateway 0.3.16), with the radar and light node, each (address,
         type) or None. Without it, like a gateway before 0.3.16."""
         self.serial = serial
-        self.nodes = {"radar": radar, "light": light}
+        self.nodes = {"radar": radar, "light": light, "speaker": speaker}
+        self.audio = []          # frames the Hub sent the speaker node (gateway 0.3.17)
         self.binds = {}          # role -> (mode, addresses), as the Hub last said
         self.version = version
         self.answers_info = answers_info
@@ -121,6 +123,9 @@ class FakeGateway:
         elif message["kind"] == p.INFO_REQUEST and self.answers_info:
             self.send(p.GATEWAY_INFO, p.encode_gateway_info(self.version, confirmed=self.confirmed))
             self._identity()
+        elif message["kind"] == p.AUDIO_COMMAND and self.registered and "invalid" not in message:
+            if self.connected_node("speaker"):
+                self.audio.append(message["data"])
         elif message["kind"] == p.BIND and self.registered and self.serial and "invalid" not in message:
             self.binds[message["role"]] = (message["mode"], message["addresses"])
             self._identity()
@@ -189,10 +194,18 @@ class FakeGateway:
 
     def _identity(self):
         if self.serial:
-            self.send(p.IDENTITY, p.encode_identity(self.serial, self.connected_node("radar"), self.connected_node("light")))
+            self.send(p.IDENTITY, p.encode_identity(self.serial, self.connected_node("radar"), self.connected_node("light"),
+                                                    self.connected_node("speaker")))
+
+    def speaker_frame(self, data):
+        """A frame from the speaker node, passed on as the gateway does."""
+        if self.connected_node("speaker"):
+            self.send(p.AUDIO, data)
 
     def _second(self, link):
         self._identity()
+        if self.connected_node("speaker"):   # its status, as the node sends it each second
+            self.speaker_frame(bytes([2, 1, 0x40 | 0x80, 0, 70]) + bytes(26))
         self.send(p.GATEWAY_STATUS, p.HEALTH.pack(self.frames_sent, self.rejected, 0, self.seq, 0))
         diag = p.BLE_DIAG.pack(1, 0, link, SYNTHETIC if link else 255, 247 if link else 0, 0, 77, 1,
                                self.frames_sent, 0, 0, 0, 0, 0)

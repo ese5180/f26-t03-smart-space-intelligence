@@ -3,9 +3,10 @@
  *
  * The node is the room's ears and mouth; the Hub on the computer does the
  * listening and the talking. It streams the microphone to the Hub, plays the
- * speech the Hub sends back, and has a chime and an alarm of its own. All of
- * it runs over the second USB serial port (audio_link.h); the first carries
- * the log. Capture adapted from Zephyr samples/drivers/audio/dmic by way of
+ * speech the Hub sends back, and has a chime and an alarm of its own. From
+ * 11/21 all of it goes over Bluetooth through the room's gateway
+ * (ble_audio.h); the second USB serial port (audio_link.h) stays for the
+ * bench, and the first carries the log. Capture adapted from Zephyr samples/drivers/audio/dmic by way of
  * weiye's xiao_audio_node.
  */
 
@@ -18,6 +19,7 @@
 #include <zephyr/logging/log.h>
 
 #include "audio_link.h"
+#include "ble_audio.h"
 #include "speaker.h"
 
 LOG_MODULE_REGISTER(audio_node, LOG_LEVEL_INF);
@@ -120,9 +122,12 @@ int main(void)
 {
 	const struct device *mic = DEVICE_DT_GET(DT_ALIAS(dmic0));
 
-	LOG_INF("S2I audio node: microphone up, speech and sounds down, on USB");
+	LOG_INF("S2I audio node: microphone up, speech and sounds down, through the gateway");
 	if (audio_link_init()) {
 		return -ENODEV;
+	}
+	if (ble_audio_init()) {
+		LOG_ERR("no Bluetooth: only the bench USB link works");
 	}
 	if (speaker_init() == 0) {
 		speaker_on_change(speaker_changed);

@@ -14,3 +14,11 @@ int s2i_ble_light_command(const uint8_t *data, size_t len);
 #define S2I_BIND_EXCEPT 2
 #define S2I_BIND_MAX 4
 int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count);
+/* Node roles: 0 radar, 1 light, 2 the speaker's audio node (from 11/21). */
+#define S2I_ROLE_RADAR 0
+#define S2I_ROLE_LIGHT 1
+#define S2I_ROLE_AUDIO 2
+#define S2I_ROLES 3
+/* An audio frame from the Hub for the speaker node (s2i_ble.h), copied and written without response by a thread of
+ * its own. Returns 0, -EINVAL, or -ENOBUFS when its queue is full and the frame is dropped. */
+int s2i_ble_audio_write(const uint8_t *data, size_t len);

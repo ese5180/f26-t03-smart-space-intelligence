@@ -179,6 +179,7 @@ class NodeLink:
         self.speech_stop = threading.Event()
         self.error = None
         self.wanted_volume = None
+        self.lead_s = LEAD_S
 
     @staticmethod
     def _open(port):
@@ -292,8 +293,8 @@ class NodeLink:
                 if stop.is_set():
                     return False
                 ahead = (sent[0] + k // 2) / RATE - (time.monotonic() - sent[1])
-                if ahead > LEAD_S:
-                    stop.wait(ahead - LEAD_S)
+                if ahead > self.lead_s:
+                    stop.wait(ahead - self.lead_s)
                 if stop.is_set() or not self.send(PCM, pcm[k:k + chunk]):
                     return False
                 self.on_far(pcm[k:k + chunk])

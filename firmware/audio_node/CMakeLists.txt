@@ -8,4 +8,6 @@ target_sources(app PRIVATE
 	src/usb_device.c
 	src/audio_link.c
 	src/speaker.c
+	src/adpcm.c
+	src/ble_audio.c
 )

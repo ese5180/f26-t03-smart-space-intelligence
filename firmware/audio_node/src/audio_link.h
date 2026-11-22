@@ -1,5 +1,7 @@
 /*
- * The audio link to the Hub on the second USB serial port ("S2I Audio Link").
+ * The audio link to the Hub on the second USB serial port ("S2I Audio Link"). From 11/21 the Hub reaches the node
+ * through its gateway over Bluetooth instead (ble_audio.h); the microphone and the status go both ways, to whichever
+ * is listening, and this port stays for the bench.
  * All fields little endian; every frame ends with CRC-16/CCITT-FALSE over the
  * bytes after its two sync bytes.
  *
@@ -55,5 +57,9 @@ void audio_link_mic(const int16_t *samples, size_t count, bool playing);
 void audio_link_status(void);
 
 void audio_link_set_mic_ok(bool ok);
+
+/* Counted in the status whichever way they came: a frame that made no sense, a microphone frame that could not go. */
+void audio_link_count_bad(void);
+void audio_link_count_mic_drop(void);
 
 #endif /* AUDIO_LINK_H_ */

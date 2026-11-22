@@ -1,0 +1,122 @@
+"""The speaker node's sound through its gateway (11/21: "线路也要改成喇叭的声音走网关，电脑不再直接连喇叭")."""
+import array
+import asyncio
+import math
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import protocol as p
+from s2i_hub.hub import Config, Hub
+from s2i_hub.sources.fake_gateway import FakeGateway
+from s2i_hub.voice import adpcm
+from s2i_hub.voice.gateway_link import MIC_HEADER, MIC_SAMPLES, GatewayLink
+from s2i_hub.voice.link import END, MIC_GAP, PCM, SOUND, SOUNDS, VOLUME
+
+S1 = ("F0:0D:00:00:00:01", 1)
+
+
+async def wait_for(condition, timeout=8):
+    for _ in range(int(timeout / .05)):
+        if condition():
+            return
+        await asyncio.sleep(.05)
+    raise AssertionError("Condition not reached in time")
+
+
+def tone(samples, start=0):
+    return array.array("h", (int(8000 * math.sin((start + i) / 5)) for i in range(samples))).tobytes()
+
+
+def mic_frame(seq, pcm, state=(0, 0), flags=0):
+    data, predictor, index = adpcm.encode(pcm, *state)
+    return MIC_HEADER.pack(1, seq, flags, state[0], state[1]) + data, (predictor, index)
+
+
+class Coder(unittest.TestCase):
+    def test_round_trip_is_close_and_frames_stand_alone(self):
+        pcm = tone(MIC_SAMPLES * 2)
+        data, predictor, index = adpcm.encode(pcm)
+        back, _, _ = adpcm.decode(data)
+        a, b = array.array("h"), array.array("h")
+        a.frombytes(pcm)
+        b.frombytes(back)
+        error = math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)) / len(a))
+        signal = math.sqrt(sum(x * x for x in a) / len(a))
+        self.assertGreater(20 * math.log10(signal / error), 15, "from a standing start, speech still well over the coder's noise")
+        second, _, _ = adpcm.encode(pcm[2 * MIC_SAMPLES:], *adpcm.encode(pcm[:2 * MIC_SAMPLES])[1:])
+        self.assertEqual(second, data[MIC_SAMPLES // 2:], "the state carried on is the state in the next frame's header")
+
+
+class ThroughTheGateway(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.fake = FakeGateway(version=(0, 3, 17), hz=20, serial="GW-A", speaker=S1)
+        await self.fake.start()
+        self.hub = Hub(Config(Path(self.folder.name), [f"127.0.0.1:{self.fake.port}"]))
+        await self.hub.start()
+        self.heard = []
+        self.link = GatewayLink(self.hub, lambda: "gw-1", on_mic=lambda seq, flags, pcm: self.heard.append((seq, flags, pcm)))
+        self.hub.voice = type("Voice", (), {"link": self.link, "gateway": lambda self: "gw-1"})()
+        self.link.start()
+        await wait_for(lambda: self.hub.gateway_nodes.get("gw-1"))
+
+    async def asyncTearDown(self):
+        self.link.stop()
+        self.hub.voice = None
+        await self.hub.stop()
+        await self.fake.stop()
+        self.folder.cleanup()
+
+    async def test_an_uncertified_speaker_node_is_neither_heard_nor_spoken_to(self):
+        await asyncio.sleep(1.3)
+        self.assertFalse(self.link.connected)
+        self.assertIn("not certified", self.link.snapshot()["error"])
+        self.fake.speaker_frame(mic_frame(0, tone(MIC_SAMPLES))[0])
+        await asyncio.sleep(.3)
+        self.assertEqual(self.heard, [])
+
+    async def test_the_microphone_comes_up_in_100_ms_blocks_and_speech_goes_down(self):
+        self.hub.certify_board("speaker:" + S1[0])
+        await wait_for(lambda: self.link.connected)
+        self.assertEqual(self.fake.binds.get("speaker"), (p.BIND_ONLY, [S1]))
+        state, sent = (0, 0), []
+        for seq in range(10):
+            pcm = tone(MIC_SAMPLES, seq * MIC_SAMPLES)
+            frame, state = mic_frame(seq if seq != 7 else 8, pcm, state)   # one frame lost before the 8th
+            sent.append(pcm)
+            self.fake.speaker_frame(frame)
+        await wait_for(lambda: len(self.heard) == 2)
+        self.assertEqual([(seq, flags & MIC_GAP) for seq, flags, _ in self.heard], [(0, 0), (1, MIC_GAP)])
+        self.assertEqual(len(self.heard[0][2]), 2 * 5 * MIC_SAMPLES, "100 ms of 16 kHz, as over USB")
+        for stream in self.hub.recorder.files.values():
+            stream.flush()
+        kept = "".join(path.read_text(encoding="utf-8") for path in Path(self.folder.name, "records").glob("*.jsonl"))
+        self.assertIn('"kind":8', kept, "the gateway's other packets are kept")
+        self.assertNotIn('"kind":9', kept, "nothing the microphone heard is recorded")
+        self.assertTrue(self.link.send(VOLUME, bytes([40])))
+        self.assertTrue(self.link.send(SOUND, bytes([SOUNDS["chime"], 0])))
+        self.assertTrue(self.link.send(PCM, tone(2 * MIC_SAMPLES + 10)))
+        self.assertTrue(self.link.send(END))
+        await wait_for(lambda: len(self.fake.audio) >= 7)
+        kinds = [frame[0] for frame in self.fake.audio]
+        self.assertEqual(kinds, [5, 4, 3, PCM, PCM, PCM, END], "the microphone turned on at start, then in order")
+        self.assertTrue(all(len(frame) <= p.AUDIO_FRAME_MAX for frame in self.fake.audio))
+        _, seq, predictor, index = struct.unpack_from("<BHhB", self.fake.audio[4])
+        first = adpcm.encode(tone(MIC_SAMPLES))[1:]
+        self.assertEqual((predictor, index), first, "each speech frame says where its coder starts")
+
+    async def test_another_rooms_speaker_frames_are_not_heard(self):
+        self.hub.certify_board("speaker:" + S1[0])
+        await wait_for(lambda: self.link.connected)
+        self.link.room = lambda: "gw-2"
+        self.fake.speaker_frame(mic_frame(0, tone(MIC_SAMPLES))[0])
+        await asyncio.sleep(.3)
+        self.assertEqual(self.heard, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

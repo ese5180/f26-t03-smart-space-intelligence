@@ -35,7 +35,6 @@ TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has 
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
-SPEAKERS_EVERY_S = 10   # how often the speaker nodes plugged in are looked for, to be certified
 DAY_S = 86_400
 MIN_FREE_BYTES = 2 * 1024 ** 3
 GOOD_FPS = 9
@@ -91,7 +90,7 @@ class Hub:
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
-        self.speaker_port = self.speaker_serial = None
+
         self.rooms = Rooms(config.data_dir / "rooms")
         from .api import checked_settings   # the page's models, so the file is read as a saved change is
         self.settings = Settings(config.data_dir / "settings.json", check=checked_settings)
@@ -152,6 +151,9 @@ class Hub:
             self._drill_frame(state, now)
         if state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial"):
             self._identity(state, packet, now)
+        if packet.get("kind") == protocol.AUDIO and "invalid" not in packet:
+            self._audio(state, packet["data"])
+            return
         director = self.directors.get(gateway_id)
         if director and packet.get("kind") == protocol.LIGHT_ACK and "invalid" not in packet:
             director.acked(packet["command_seq"], packet["result"], now)
@@ -180,41 +182,6 @@ class Hub:
         found = nodes.get(kind) if nodes else None
         return found is None or self.boards.certified(self.gateway_boards.get(gateway_id), kind, found["address"])
 
-    def _speakers_seen(self, now):
-        """Each speaker node plugged in, by its USB serial number: named, and listed to be certified if it is new. A
-        speaker node from before 11/21 gives none, and cannot be certified until its software is updated."""
-        from .voice.link import link_serials
-        room = self.states.get(self.voice.gateway()) if self.voice else None
-        notes = []
-        for serial in link_serials():
-            speaker, new = self.boards.seen("speaker", serial, now)
-            if new:
-                notes.append(("board.new", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker"}))
-            if speaker.get("owner") is None and self.boards._noted("computer", speaker["id"], now):
-                notes.append(("board.waiting", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker", "gateway": None}))
-        if notes and room is not None:
-            self._notes(room, notes, now)
-
-    def _speaker_board(self, now):
-        """The speaker node the assistant has open, for its name on the page."""
-        port = getattr(self.voice.link, "port", None) if self.voice else None
-        if port is not None and port != self.speaker_port:
-            from .voice.link import port_serial
-            self.speaker_port, self.speaker_serial = port, port_serial(port)
-        elif port is None:
-            self.speaker_port = self.speaker_serial = None
-
-    def speaker_choice(self, room):
-        """For the assistant's auto port, from its own thread: the USB serial numbers of the speaker nodes it may open,
-        those certified for this room's gateway (or for any, while that gateway has not said which board it is). A
-        speaker node nobody has certified is never opened."""
-        try:
-            gateway = self.gateway_boards.get(room)
-            return {b["key"] for b in list(self.boards.boards.values())
-                    if b["kind"] == "speaker" and b.get("owner") is not None and (gateway is None or b["owner"] == gateway)}
-        except RuntimeError:   # the boards changed while being read: the next try is a second away
-            return set()
-
     def board_names(self, gateway_id):
         """This gateway's board and the nodes it has, by name and whether each is certified, for the page."""
         board = self.boards.boards.get(self.gateway_boards.get(gateway_id))
@@ -239,15 +206,11 @@ class Hub:
             self._notes(state, notes, wall_ms())
 
     def certify_board(self, wanted, gateway=None):
-        """Certify a node for a gateway: by default the gateway that has it now, or, for a speaker node, the gateway of
-        the room the assistant serves. Raises KeyError or ValueError."""
+        """Certify a node for a gateway: by default the gateway that has it now. Raises KeyError or ValueError."""
         board = self.boards.boards[wanted]
         if gateway is None:
-            if board["kind"] == "speaker":
-                gateway = self.gateway_boards.get(self.voice.gateway() if self.voice else None) or next(iter(self.gateway_boards.values()), None)
-            else:
-                gateway = next((self.gateway_boards.get(state_id) for state_id, nodes in self.gateway_nodes.items()
-                                if (nodes.get(board["kind"]) or {}).get("address") == board["key"]), None)
+            gateway = next((self.gateway_boards.get(state_id) for state_id, nodes in self.gateway_nodes.items()
+                            if (nodes.get(board["kind"]) or {}).get("address") == board["key"]), None)
         if gateway is None:
             raise ValueError("No gateway has it now. Certify it while its gateway is connected and has it")
         self.boards.certify(wanted, gateway, wall_ms())
@@ -266,6 +229,12 @@ class Hub:
         self.boards.look(gateway, kind, wall_ms())
         self._push_binds()
         self._note_boards([("board.looking", {"gateway": self.boards.boards[gateway]["name"], "kind": kind})])
+
+    def _speaker_name(self):
+        """The name of the speaker node of the room the assistant serves."""
+        room = self.voice.gateway() if self.voice else next((s.id for s in self.states.values() if s.kind == "gateway"), None)
+        found = (self.gateway_nodes.get(room) or {}).get("speaker")
+        return self.boards.name_of("speaker", found["address"]) if found else None
 
     def rename_board(self, wanted, name):
         board = self.boards.rename(wanted, name)
@@ -287,7 +256,17 @@ class Hub:
                 break
         return board
 
+    def _audio(self, state, data):
+        """A frame from the speaker node, for the assistant if this is its room and the node is certified. Never kept:
+        what the microphone hears is not recorded."""
+        link = getattr(self.voice, "link", None) if self.voice else None
+        if (state.kind == "gateway" and hasattr(link, "feed") and link.room() == state.id
+                and self.node_ok(state.id, "speaker")):
+            link.feed(data)
+
     def _keeps(self, packet):
+        if packet.get("kind") == protocol.AUDIO:
+            return False
         privacy = self.settings["privacy"]
         return privacy["record"] and not (sensing_off(self.settings) and packet.get("kind") in (protocol.TARGETS, protocol.POINTS))
 
@@ -486,7 +465,7 @@ class Hub:
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
                 "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff(),
-                "boards": self.boards.snapshot(now), "speaker_name": self.boards.name_of("speaker", self.speaker_serial),
+                "boards": self.boards.snapshot(now), "speaker_name": self._speaker_name(),
                 "safety": self.safety()}
 
     def devices(self):
@@ -1035,9 +1014,7 @@ class Hub:
                 self._tick_room(state, now)
             if self.voice:
                 self._guarded("voice", self.voice.tick, now)
-                self._guarded("speaker", self._speaker_board, now)
-                if ticks % SPEAKERS_EVERY_S == 0:
-                    self._guarded("speakers", self._speakers_seen, now)
+
             if ticks % TIDY_EVERY_S == 0:
                 self._guarded("tidy", self.tidy_records)
             self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))
