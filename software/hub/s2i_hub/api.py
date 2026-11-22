@@ -393,6 +393,7 @@ class TrackingSettings(BaseModel):
     own_tracker: bool = False
     own_summaries: bool = False
     own_fill: bool = False
+    found_down: bool = False
 
 
 class VoiceSettings(BaseModel):
