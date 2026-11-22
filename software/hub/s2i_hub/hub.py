@@ -15,6 +15,7 @@ from .insights import Insights
 from .lights import LightDirector
 from .rest import RestProfile
 from .rooms import Rooms, in_room
+from .loopwatch import LoopWatch
 from .settings import Settings, sensing_off, system_on
 from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
@@ -1148,6 +1149,8 @@ class Hub:
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
         self.tidy_records()
+        self.loopwatch = LoopWatch()
+        self.tasks.append(asyncio.create_task(self.loopwatch.run()))
         self.tasks.append(asyncio.create_task(self._ticker()))
         self.tasks.append(asyncio.create_task(self.homeassistant.run()))
         if self.config.voice_models is not None and self.voice_on():
