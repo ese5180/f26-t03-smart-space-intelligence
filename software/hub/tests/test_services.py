@@ -24,6 +24,7 @@ from s2i_hub.insights import Insights
 from s2i_hub.services import RoomServices, in_hours
 from s2i_hub.settings import DEFAULTS, Settings
 from s2i_hub.state import GatewayState
+from s2i_hub.store import Timeline
 
 FRAME_MS = 100
 NIGHT = 23 * 60
@@ -776,8 +777,27 @@ class RecordKeeping(unittest.TestCase):
         self.assertTrue(self.new.exists())
 
     def test_zero_keeps_everything(self):
+        self.hub.settings.update({"privacy": {"keep_days": 0}})
         self.assertEqual(self.hub.tidy_records(), [])
         self.assertTrue(self.old.exists())
+
+    def test_ninety_days_by_default(self):
+        """The user, 11/21: "记录期限改成90天"."""
+        self.assertEqual(self.hub.settings["privacy"]["keep_days"], 90)
+        self.assertEqual(self.hub.tidy_records(), [])
+        os.utime(self.old, (time.time() - 91 * 86400, time.time() - 91 * 86400))
+        self.assertEqual(self.hub.tidy_records(), ["old.jsonl"])
+
+    def test_history_past_the_limit_is_deleted_too(self):
+        self.hub.timeline = Timeline(Path(self.folder.name, "hub.db"))
+        self.addCleanup(self.hub.timeline.close)
+        now_ms = int(time.time() * 1000)
+        self.hub.timeline.add("gw-1", "care.alert", {"track": 1}, now_ms - 91 * 86_400_000, persist=True)
+        self.hub.timeline.add("gw-1", "care.alert", {"track": 2}, now_ms - 89 * 86_400_000, persist=True)
+        self.hub.timeline.add("replay", "care.alert", {"track": 3}, now_ms - 200 * 86_400_000, persist=False)
+        self.hub.tidy_records()
+        self.assertEqual([e["detail"]["track"] for e in self.hub.timeline.list("gw-1")], [2])
+        self.assertEqual([e["detail"]["track"] for e in self.hub.timeline.list("replay")], [3])
 
 
 class Receiver(BaseHTTPRequestHandler):

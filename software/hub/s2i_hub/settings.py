@@ -34,7 +34,8 @@ DEFAULTS = {
                  "silent_on": True, "silent_s": 300, "mismatch_on": True, "left_on": False, "left_s": 180},
     "notify": {"ntfy_url": "", "webhook_url": "", "practice": True},
     "homeassistant": {"enabled": False, "host": "", "port": 1883, "username": "", "posture": False, "device": ""},
-    "privacy": {"paused": False, "record": True, "keep_days": 0},
+    # keep_days: History and the recordings are deleted after this many days, 0 keeps them (the user, 11/21: 90 days)
+    "privacy": {"paused": False, "record": True, "keep_days": 90},
     "demo_timer": False,
     "guest": {"do_not_disturb": False, "make_up_room": False, "in_service": False, "rented": True},
     "person": {"height_m": 1.7},   # how tall whoever lives here is, for drawing them at their height

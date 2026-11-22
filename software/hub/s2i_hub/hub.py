@@ -797,11 +797,16 @@ class Hub:
         return state.last_packet_ms if state.kind == "replay" else now
 
     def tidy_records(self):
-        """Delete recordings past the guest's limit. Zero keeps them. The one being written is never touched."""
+        """Delete History and recordings past the guest's limit. Zero keeps them. The recording being written is never
+        touched. Returns the recordings deleted."""
         keep_days = self.settings["privacy"]["keep_days"]
-        if not keep_days or not self.recorder.directory.is_dir():
+        if not keep_days:
             return []
         oldest = time.time() - keep_days * DAY_S
+        if self.timeline is not None:
+            self.timeline.prune(int(oldest * 1000))
+        if not self.recorder.directory.is_dir():
+            return []
         writing = {Path(stream.name) for stream in self.recorder.files.values()}
         gone = []
         for path in self.recorder.directory.glob("*.jsonl"):

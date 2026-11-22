@@ -40,6 +40,7 @@ class Timeline:
         self.db.execute("CREATE TABLE IF NOT EXISTS timeline (id INTEGER PRIMARY KEY, t_ms INTEGER, "
                         "gateway TEXT, kind TEXT, detail TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS timeline_gateway_kind ON timeline (gateway, kind, id)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS timeline_time ON timeline (t_ms)")
         self.unsaved = deque(maxlen=KEEP)   # entries a write failed for, tried again with the next one
         self.entries = deque(maxlen=KEEP)
         rows = self.db.execute("SELECT id, t_ms, gateway, kind, detail FROM timeline ORDER BY id DESC LIMIT ?",
@@ -85,6 +86,24 @@ class Timeline:
                                (gateway, *kinds, limit)).fetchall()
         stored = [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": json.loads(r[4])} for r in rows]
         return stored or [e for e in reversed(self.entries) if e["gateway"] == gateway and e["kind"] in kinds][:limit]
+
+    def prune(self, before_ms):
+        """Deletes the real rooms' events from before before_ms, and says how many went: History was kept for good while
+        the recordings had a limit (the user, 11/21: "记录期限改成90天"). Practice and replays keep theirs, which carry a
+        recording's own times. Never raises, like _write."""
+        try:
+            gone = self.db.execute("DELETE FROM timeline WHERE t_ms < ?", (before_ms,)).rowcount
+            self.db.commit()
+        except sqlite3.Error as exc:
+            try:
+                self.db.rollback()
+            except sqlite3.Error:
+                pass
+            log.warning("Old History could not be deleted (%s)", exc)
+            return 0
+        self.entries = deque((e for e in self.entries if e["gateway"] not in self.stored or e["t_ms"] >= before_ms),
+                             maxlen=KEEP)
+        return gone
 
     def clear(self, gateway):
         self.entries = deque((e for e in self.entries if e["gateway"] != gateway), maxlen=KEEP)
