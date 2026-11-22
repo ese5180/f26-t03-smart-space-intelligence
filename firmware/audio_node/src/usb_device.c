@@ -34,6 +34,9 @@ USBD_DEVICE_DEFINE(audio_usbd, DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)), AUDIO_U
 USBD_DESC_LANG_DEFINE(audio_lang);
 USBD_DESC_MANUFACTURER_DEFINE(audio_mfr, "ESE5180 T03");
 USBD_DESC_PRODUCT_DEFINE(audio_product, "S2I Audio Node");
+/* The chip's own ID as the USB serial number, so the Hub knows this speaker node from any other, on any USB port
+ * (11/21: every board one to one). Without it Windows made one up from the port it was plugged into. */
+USBD_DESC_SERIAL_NUMBER_DEFINE(audio_serial);
 USBD_DESC_CONFIG_DEFINE(audio_fs_cfg_desc, "FS Configuration");
 
 /* Bus powered, 125 mA (units of 2 mA); the amplifier has its own 5 V. */
@@ -74,6 +77,9 @@ static int audio_usb_init(void)
 	}
 	if (!err) {
 		err = usbd_add_descriptor(&audio_usbd, &audio_product);
+	}
+	if (!err) {
+		err = usbd_add_descriptor(&audio_usbd, &audio_serial);
 	}
 	if (!err) {
 		err = usbd_add_configuration(&audio_usbd, USBD_SPEED_FS, &audio_fs_config);
