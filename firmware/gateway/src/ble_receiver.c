@@ -368,6 +368,7 @@ struct audio_frame {
 	uint8_t data[S2I_AUDIO_DOWN_FRAME_MAX];
 };
 K_MSGQ_DEFINE(audio_down, sizeof(struct audio_frame), 12, 4); /* 240 ms of speech: the Hub keeps 200 ms ahead */
+#define AUDIO_CONN_PARAM BT_LE_CONN_PARAM(12, 12, 0, 400) /* 15 ms, supervision 4 s */
 K_THREAD_STACK_DEFINE(audio_stack, 1536);
 static struct k_thread audio_thread;
 static struct k_spinlock audio_lock;
@@ -573,7 +574,10 @@ static void handle_event(struct event *e)
 		atomic_clear(&scanning);
 		p->addr = e->addr;
 		phase_set(p, CONNECTING);
-		int err = bt_conn_le_create(&p->addr, BT_CONN_LE_CREATE_CONN, BT_LE_CONN_PARAM_DEFAULT, &p->conn);
+		/* The audio node every 15 ms: at the default 30-50 ms, shared with the radar and light, a frame or two went each
+		 * interval and speech, 50 frames a second each way, ran dry (11/21) */
+		int err = bt_conn_le_create(&p->addr, BT_CONN_LE_CREATE_CONN,
+					    p->role == S2I_ROLE_AUDIO ? AUDIO_CONN_PARAM : BT_LE_CONN_PARAM_DEFAULT, &p->conn);
 		if (err) {
 			p->conn = NULL;
 			phase_set(p, IDLE);
@@ -609,6 +613,12 @@ static void handle_event(struct event *e)
 	switch (e->type) {
 	case EV_CONNECT:
 		s2i_transport_ble_link(p->role, 1, bt_gatt_get_mtu(p->conn));
+		if (p->role == S2I_ROLE_AUDIO) {
+			/* Half the air time for speech both ways: at 1M it crowded the gateway's Wi-Fi, which dropped radar batches
+			 * while the speaker talked (11/21). Asked once; a node that cannot stays at 1M. */
+			int phy = bt_conn_le_phy_update(p->conn, BT_CONN_LE_PHY_PARAM_2M);
+			if (phy) { LOG_WRN("audio 2M PHY request failed=%d", phy); }
+		}
 		p->exchange.func = mtu_done;
 		phase_set(p, MTU);
 		err = bt_gatt_exchange_mtu(p->conn, &p->exchange);

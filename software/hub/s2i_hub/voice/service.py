@@ -482,7 +482,8 @@ class VoiceService:
                 "volume": self.settings["volume"], "alert_volume": ALERT_VOLUME,
                 "node": node and {"connected": node["connected"], "port": node["port"], "error": node.get("error"),
                                   "speaker_ok": status.get("speaker_ok"), "mic_ok": status.get("mic_ok"),
-                                  "volume": status.get("volume"), "underruns": status.get("underruns")}}
+                                  "volume": status.get("volume"), "underruns": status.get("underruns"),
+                                  "frames": node.get("frames")}}
 
     def snapshot(self):
         now = wall_ms()

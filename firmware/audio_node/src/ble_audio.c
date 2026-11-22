@@ -250,12 +250,19 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	atomic_set(&mic_wanted, 1);
 	k_msgq_purge(&up_q);
 	LOG_INF("gateway gone (reason 0x%02x)", reason);
+}
+
+/* Advertising starts again once the connection is let go, as on the light node: started from disconnected it failed
+ * with no free connection, and the node was never heard again after its gateway restarted (11/21). */
+static void recycled(void)
+{
 	k_work_submit(&advertise_work);
 }
 
 BT_CONN_CB_DEFINE(audio_conn_cb) = {
 	.connected = connected,
 	.disconnected = disconnected,
+	.recycled = recycled,
 };
 
 int ble_audio_init(void)

@@ -22,7 +22,7 @@ BLOCK_FRAMES = 5                 # 100 ms, as the node sent over USB
 PCM_SAMPLES = 320                # each speech frame down
 STATUS_FRESH_S = 3
 QUEUE_BLOCKS = 50                # 5 s of microphone for a busy assistant, then the oldest goes
-LEAD_S = .2                      # speech kept this far ahead: the gateway holds 240 ms of it
+LEAD_S = .3                      # speech kept this far ahead, for a moment of slow Wi-Fi; the node holds a second
 
 
 class GatewayLink(NodeLink):
@@ -39,6 +39,8 @@ class GatewayLink(NodeLink):
         self.coder = (0, 0)       # the speech coder's predictor and index, carried across a stream's frames
         self.lead_s = LEAD_S
         self.sent_frames = 0
+        self.heard_frames = 0     # microphone frames that came up, and the gaps between them
+        self.heard_gaps = 0
 
     @property
     def connected(self):
@@ -77,6 +79,8 @@ class GatewayLink(NodeLink):
                 return
             if self.mic_seq is not None and (seq - self.mic_seq) & 0xFFFF != 1:
                 flags |= MIC_GAP
+                self.heard_gaps += 1
+            self.heard_frames += 1
             self.mic_seq = seq
             pcm, _, _ = adpcm.decode(data[MIC_HEADER.size:], predictor, index)
             self.parts.append(pcm)
@@ -151,4 +155,5 @@ class GatewayLink(NodeLink):
                      "The speaker node is connected but not certified. Certify it in Devices, Boards, if it is yours"
                      if not self.hub.node_ok(self.room(), "speaker") else "The speaker node is not answering")
         return {"port": self.port if self.connected else None, "connected": self.connected, "error": error,
-                "status": self.status, "uncertified": False}
+                "status": self.status, "uncertified": False,
+                "frames": {"up": self.heard_frames, "up_gaps": self.heard_gaps, "down": self.sent_frames}}
