@@ -859,3 +859,90 @@ class OneBody(unittest.TestCase):
             y = min(2300, 1100 + (i - 10) * 60)
             seen = [t["id"] for t in people.among([high(1, 0, 1000, 1.2), high(2, 0, y, 1.2)], i * PERIOD_MS, summed((1, 5), (2, 5)))]
         self.assertEqual(seen, [1, 2])
+
+
+class FoundDown(unittest.TestCase):
+    """11/21 20:56: someone on the floor 2.9 m from the radar, the user at the desk; the user walked past behind them, their
+    track was lost there, and walking back past them took the floor track with them to the desk. New tracks then began
+    where the person still was, low, with points, and none was counted for 20 minutes. With tracking.found_down on, a
+    new track down low there is them found again."""
+    HER = (1800, 2300)
+    DESK = (-400, 600)
+
+    def room(self, people, walker=True, back_after_ms=20_000):
+        t = 0
+
+        def step(targets, told):
+            nonlocal t
+            shown = [x["id"] for x in people.among(targets, t, summed(*told))]
+            t += PERIOD_MS
+            return shown
+
+        for _ in range(30):   # down on the floor, alone in the room
+            step([high(1, *self.HER, .6)], [(1, 3)])
+        for _ in range(20):   # the user at the desk, heard close to the radar
+            step([high(1, *self.HER, .6), high(2, *self.DESK, 1.2)], [(1, 3), (2, 6)])
+        if walker:
+            for i in range(30):   # someone walks in from beside the radar to behind them, and is lost there
+                x, y = 2160 + i * 20, 300 + i * 90
+                step([high(1, *self.HER, .6), high(2, *self.DESK, 1.2), high(3, x, y, 1.2)], [(1, 3), (2, 6), (3, 6)])
+        for _ in range(50):
+            step([high(1, *self.HER, .6), high(2, *self.DESK, 1.2)], [(1, 3), (2, 6)])
+        for i in range(15):   # the floor track goes up and off to the desk
+            x, y = self.HER[0] - i * 80, self.HER[1] - i * 53
+            step([high(1, x, y, .6 + i * .07), high(2, *self.DESK, 1.2)], [(1, 6), (2, 6)])
+        for _ in range(int(back_after_ms / PERIOD_MS)):
+            step([high(1, 600, 1500, 1.2), high(2, *self.DESK, 1.2)], [(1, 6), (2, 6)])
+        for _ in range(30):   # a new track where they were, low, a few points
+            shown = step([high(1, 600, 1500, 1.2), high(2, *self.DESK, 1.2), high(5, 1850, 2280, .55)], [(1, 6), (2, 6), (5, 2)])
+        return shown
+
+    @staticmethod
+    def people(on):
+        people = People()
+        people.found_down = on
+        return people
+
+    def test_off_the_new_track_where_they_were_is_not_counted(self):
+        self.assertEqual(sorted(self.room(self.people(False))), [1, 2])
+
+    def test_on_the_new_track_where_they_were_is_them_found_again(self):
+        self.assertEqual(sorted(self.room(self.people(True))), [1, 2, 5])
+
+    def test_on_with_nobody_else_near_them_they_got_up_themselves(self):
+        self.assertEqual(sorted(self.room(self.people(True), walker=False)), [1, 2])
+
+    def test_on_a_new_track_there_a_long_while_later_is_not_counted(self):
+        self.assertEqual(sorted(self.room(self.people(True), back_after_ms=70_000)), [1, 2])
+
+    def lost(self, people, gap_ms, last_jump=True):
+        """21:02 that evening: the track on them was lost while they were down, its last frame 1.06 m off them, and the
+        next one there began 32 s later, the user at the desk all the while."""
+        t = 0
+
+        def step(targets, told):
+            nonlocal t
+            shown = [x["id"] for x in people.among(targets, t, summed(*told))]
+            t += PERIOD_MS
+            return shown
+
+        for _ in range(30):
+            step([high(1, *self.HER, .6)], [(1, 3)])
+        for _ in range(120):
+            step([high(1, *self.HER, .6), high(2, *self.DESK, 1.2)], [(1, 3), (2, 6)])
+        if last_jump:
+            step([high(1, 2500, 1580, .6), high(2, *self.DESK, 1.2)], [(1, 0), (2, 6)])
+        for _ in range(int(gap_ms / PERIOD_MS)):
+            step([high(2, *self.DESK, 1.2)], [(2, 6)])
+        for _ in range(30):
+            shown = step([high(2, *self.DESK, 1.2), high(5, 1700, 2300, .6)], [(2, 6), (5, 2)])
+        return shown
+
+    def test_off_lost_while_down_a_new_track_there_after_half_a_minute_is_not_counted(self):
+        self.assertEqual(self.lost(self.people(False), 32_000), [2])
+
+    def test_on_lost_while_down_a_new_track_there_after_half_a_minute_is_them(self):
+        self.assertEqual(sorted(self.lost(self.people(True), 32_000)), [2, 5])
+
+    def test_on_lost_while_down_a_new_track_there_a_long_while_later_is_not_counted(self):
+        self.assertEqual(self.lost(self.people(True), 70_000), [2])
