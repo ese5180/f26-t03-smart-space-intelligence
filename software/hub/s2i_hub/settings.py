@@ -48,9 +48,11 @@ DEFAULTS = {
     # user says. own_tracker: the tracks made on the Hub from the point cloud (tracker.py) instead of the chip's; off
     # until the evidence says and the user agrees. own_summaries: each chip track's summary made on the Hub from the points
     # nearest it, for the wave detector (state.py); off until the evidence says. own_fill: when the chip has had no track
-    # for a second, our own tracker's confirmed one is shown (state.py); off until the evidence says
+    # for a second, our own tracker's confirmed one is shown (state.py); off until the evidence says. found_down: someone
+    # down on the floor whose track went off with another person's body is found again in a new track there (people.py);
+    # off until the evidence says
     "tracking": {"learned": False, "heard_down": False, "own_tracker": False, "own_summaries": False,
-                 "own_fill": False},
+                 "own_fill": False, "found_down": False},
     # the voice assistant on the speaker node (s2i_hub/voice): woken by name or the page; answers when the Hub asks after
     # someone; turns the light strip; tells staff when asked for help. keep_text: write what was said into the timeline,
     # not only what it meant. language "auto" answers in the language heard. gpu off is Save graphics memory: recognition

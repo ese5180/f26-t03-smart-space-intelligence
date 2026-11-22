@@ -120,7 +120,27 @@ LYING_M, with points all the way, and the track no further than a walk (MOVED_MM
 two people lying down on 11/11 had moved at most 0.17 and 0.56 m in those seconds; tracks left behind by someone walking
 out moved 0.95 to 1.11 m (11/5 21:46, 11/9 21:29, 11/10 11:59), and taken for going down, were asked and told about in
 an empty room once they were lost. With tracking.heard_down on, a track heard going down is not hidden as hollow while
-it is down, until its points show it up again (UP_AGAIN_M)."""
+it is down, until its points show it up again (UP_AGAIN_M).
+
+Someone down can also lose their track to someone else. On 11/21 at 20:56 a person was on the floor 2.9 m from the radar,
+the user at the desk; the user walked round behind them, where their track was lost 1.2 m off, and walking back past
+them the radar moved the floor track onto the user, 0.6 m sideways in 0.35 s while it rose from 0.73 to 1.0 m, and on
+to the desk. Track after track then began where the person still was, 0.45 to 0.8 m up, with 1.2 to 3.7 points a frame
+near them and nearly all of those moving. None walked, all were past HEARD_REACH_MM, and with 2 points or more in only
+10% to 17% of their frames none was kept alive: for 20 minutes nobody was counted there, and someone on the floor was
+never asked about. A track on someone down that is simply lost does the same once the next one there comes after
+RETURN_MS: that evening at 21:02 the last frame of one was 1.06 m off them, and the next began 32 s later. So with
+tracking.found_down on, where a counted track is down, under UPRIGHT_M, is the middle of where it was over DOWN_SPOT_MS;
+that is kept for FOUND_DOWN_MS once the track is lost within TAKEN_MS of being down there, or gets up and goes RETURN_MM
+from there while someone else has been within LYING_MM of the spot within TAKEN_MS; and a new track beginning down low
+within RETURN_MM of it is them, counted at once. Someone getting up with nobody near leaves nothing behind.
+Replayed, that evening from 20:57 the person was shown in 75.4% of frames instead of none, on the floor in 74.7%, asked
+about at 21:07:27, 40 s after the sofa area was redrawn off them, and told about at 21:08:47. In the other 69 recordings
+no check, alert or floor reading changed; 521 of 5,171,057 frames showed one more person, and of the 244 the camera saw,
+9 came nearer what it saw and 235 went further, 184 of them in class on 11/18 at 16:41: someone got up from a low seat,
+0.57 to 0.63 m, between two others and walked off, and the track then begun on the seat counted as them for 14.6 s.
+Frames of three-person steps showing three went from 53.18% to 52.94%, and seated postures read right among several
+people from 49.42% to 51.06%."""
 from collections import deque
 import math
 from statistics import median
@@ -177,6 +197,10 @@ COMPANY_MEMORY_MS = 600_000   # this recently, or before the radar has been watc
 LIVE_MS, LIVE_SHARE = 1000, .6   # moving: the radar moved it in this share of the frames over this long
 STALER_MS = 10_000    # so is one still this much longer than one near it, and of two within TWIN_MM for TWIN_FRAMES the
                       # stiller is the same body
+DOWN_SPOT_MS = 10_000   # where someone down is: the middle of where their track was while low, over this long
+TAKEN_MS = 10_000       # a track lost this soon after it was down, or that got up and went with someone else within
+                        # LYING_MM of that spot this recently, may have left them there...
+FOUND_DOWN_MS = 60_000  # ...and a new track down low there within this long after is them found again (found_down)
 
 
 def spot(target):
@@ -209,6 +233,8 @@ class Track:
         self.recent = deque()     # (t_ms, moved by the radar, points the node counted or None) over LIVE_MS
         self.descent = deque()    # (t_ms, height m, x_mm, y_mm) in frames with points on it, over DESCENT_MS
         self.down_heard = False   # heard going down to the floor, and not seen up since
+        self.lows = deque()       # (t_ms, x_mm, y_mm) while counted and down low, over DOWN_SPOT_MS
+        self.down_spot = None     # (x_mm, y_mm, t_ms): the middle of those, and when it was last down there
 
     def note_points(self, motion, t_ms):
         if motion is not None:
@@ -362,6 +388,7 @@ class People:
     rate = 1.0       # frames a second over 10; the counts here were tuned at 10
     radar_m = 1.46   # how high the radar is, which the caller says
     heard_down = False   # tracking.heard_down: someone heard going down is not hidden as hollow, which the caller says
+    found_down = False   # tracking.found_down: someone down whose track went off with another body is found again
 
     def __init__(self):
         self.tracks = {}
@@ -373,6 +400,7 @@ class People:
         self.watched_ms = None   # since when this has been watching
         self.together_ms = None  # since when two have been, this time
         self.alone_close = {}    # (id, id): frames in a row two have been within TWIN_MM, with nobody else seen
+        self.down_spots = {}     # id: (x_mm, y_mm, t_ms) where someone down was when their track was lost or went off
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -567,14 +595,20 @@ class People:
         told = by_track(motion)
         self.watched_ms = self.watched_ms if self.watched_ms is not None else t_ms
         self.raw = {target["id"]: spot(target) for target in raw or targets}
+        here = {target["id"] for target in targets}
+        if self.found_down:
+            for key, track in self.tracks.items():
+                if (key not in here and track.person and track.down_spot is not None
+                        and track.last_ms - track.down_spot[2] <= TAKEN_MS):
+                    self.down_spots[key] = (*track.down_spot[:2], track.last_ms)   # lost while down
         self.tracks = {key: track for key, track in self.tracks.items() if t_ms - track.last_ms <= FORGET_MS}
         self.last_seen = {key: spot for key, spot in self.last_seen.items() if t_ms - spot[2] <= RETURN_MS}
-        here = {target["id"] for target in targets}
+        self.down_spots = {key: spot for key, spot in self.down_spots.items() if t_ms - spot[2] <= FOUND_DOWN_MS}
         for target in sorted(targets, key=lambda t: math.hypot(*spot(t))):
             x_mm, y_mm = spot(target)
             track = self.tracks.get(target["id"])
             if track is None:
-                track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here), self)
+                track = self.tracks[target["id"]] = Track(x_mm, y_mm, self._expected(x_mm, y_mm, here) or self._found_down(target), self)
                 track.first_ms = t_ms
                 track.beside = self._began_beside(target, targets)
                 track.beside_at = self.tracks[track.beside].now if track.beside is not None else None
@@ -596,9 +630,43 @@ class People:
                             or self._heard(track, target, targets, told.get(target["id"])))
             if track.person and track.beside is None and track.left is None:   # part of someone, or left behind, is nobody to find
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
+                self._note_down(target["id"], track, t_ms)
         self._company(t_ms)
         return self._one_body(self._still(self._off_the_radar(self._mirrored(self._split(self._hollow(
             [target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms)), t_ms), t_ms)
+
+    def _note_down(self, key, track, t_ms):
+        """Keeps where a counted track is down low, and once it has got up and gone RETURN_MM from there with someone else
+        that near lately, keeps that spot as one someone may still be down at: see the module's last paragraph."""
+        if not self.found_down:
+            return
+        if not self._upright_track(track):
+            track.lows.append((t_ms, *track.now))
+            while t_ms - track.lows[0][0] > DOWN_SPOT_MS:
+                track.lows.popleft()
+            track.down_spot = (median(x for _, x, _ in track.lows), median(y for _, _, y in track.lows), t_ms)
+            return
+        if track.down_spot is None:
+            return
+        x_mm, y_mm, down_ms = track.down_spot
+        if t_ms - down_ms > TAKEN_MS:   # up a while, where they were: they got up
+            track.lows.clear()
+            track.down_spot = None
+            return
+        if math.hypot(track.now[0] - x_mm, track.now[1] - y_mm) < RETURN_MM:
+            return
+        if any(other != key and t_ms - seen_ms <= TAKEN_MS and math.hypot(x - x_mm, y - y_mm) <= LYING_MM
+               for other, (x, y, seen_ms) in self.last_seen.items()):
+            self.down_spots[key] = (x_mm, y_mm, t_ms)   # went off with someone else's body
+        track.lows.clear()
+        track.down_spot = None
+
+    def _found_down(self, target):
+        """Does a new track begin down low where someone down was left by their track?"""
+        if not self.found_down or "z_mm" not in target or target["z_mm"] / 1000 + self.radar_m >= UPRIGHT_M:
+            return False
+        x_mm, y_mm = spot(target)
+        return any(math.hypot(x_mm - x, y_mm - y) <= RETURN_MM for x, y, _ in self.down_spots.values())
 
     @staticmethod
     def _off_the_radar(shown):

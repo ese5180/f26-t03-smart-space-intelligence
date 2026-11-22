@@ -704,6 +704,7 @@ class GatewayState:
                 p["wave_motions"] = [m for m in p["wave_motions"] if not steady.holding(m["track"])]
         self.people.radar_m = self._rules_m()
         self.people.heard_down = self.postures.heard_down = bool(self.settings["tracking"].get("heard_down"))
+        self.people.found_down = bool(self.settings["tracking"].get("found_down"))
         self.postures.fall_within_ms = self.settings["care"].get("fall_within_s", 0) * 1000 or None
         people = self.people.among(inside, now_ms, told, p["targets"])
         if not p.get("own"):
