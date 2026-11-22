@@ -418,7 +418,9 @@ class Tracks(unittest.TestCase):
 
     @given(st.integers(0, 40), st.integers(-3000, 3000), st.integers(-3000, 3000))
     def test_a_person_who_walked_in_stays_a_person_while_tracked(self, frames, x, y):
-        assume(math.hypot(x, y) > 1000 and math.hypot(x, y - 1000) > RETURN_MM)
+        # in front of the radar, where it sees: walking from behind it, y = -1001, ended at the radar, hidden there
+        # while someone else is in the room (_off_the_radar)
+        assume(y > 0 and math.hypot(x, y) > 1000 and math.hypot(x, y - 1000) > RETURN_MM)
         people = People()
         walker = lambda y_mm: {"id": 2, "x_mm": x, "y_mm": y_mm}
         people.among([at(1, (0, 1)), walker(y)], START_MS)
@@ -614,7 +616,17 @@ class CareMachine(RuleBasedStateMachine):
                 assert track in self.stages, "ended a concern nobody was told of"
                 del self.stages[track]
             elif kind == "care.adopted":
-                assert track in self.stages and detail["was"] not in self.stages, "a concern carried over without a note"
+                was = detail["was"]
+                if was in self.stages and track not in self.stages:
+                    # A lost watch whose track number came back elsewhere keeps its concern under a key of its own
+                    # (care.py, 11/21): the note is the move
+                    self.stages[track] = self.stages.pop(was)
+                    if was in self.quiet:
+                        self.quiet[track] = self.quiet.pop(was)
+                    if was in self.told:
+                        self.told.discard(was)
+                        self.told.add(track)
+                assert track in self.stages and was not in self.stages, "a concern carried over without a note"
             else:
                 assert kind == "care.waved" and track in self.stages
                 self.told.add(track)
@@ -660,13 +672,16 @@ class CareMachine(RuleBasedStateMachine):
 
     @rule()
     def frames_stop(self):
-        alerts = {track for track, stage in self.stages.items() if stage == ALERT}
+        # Kept through a gap: what staff were told of, and a question about someone on the floor (care.py, 11/21: a 3 s
+        # gap ended one, and staff were never told)
+        kept = {track for track, stage in self.stages.items()
+                if stage == ALERT or (stage == CHECK and self.care.watches[track].floor)}
         notes = self.care.no_data()
-        assert kinds(notes) == ["care.unknown"] * (len(self.stages) - len(alerts)), "a concern ended without a word"
+        assert kinds(notes) == ["care.unknown"] * (len(self.stages) - len(kept)), "a concern ended without a word"
         self.take(notes)
         self.quiet.clear()
-        assert set(self.stages) == alerts, "a concern staff were told of ended with the frames"
-        assert (self.care.snapshot(self.now) is None) == (not alerts)
+        assert set(self.stages) == kept, "a concern staff were told of, or a floor question, ended with the frames"
+        assert (self.care.snapshot(self.now) is None) == (not kept)
 
     @rule(check=st.integers(1, 20), more=st.integers(1, 40), quick=st.integers(1, 5), quick_more=st.integers(1, 10))
     def settings_change(self, check, more, quick, quick_more):
