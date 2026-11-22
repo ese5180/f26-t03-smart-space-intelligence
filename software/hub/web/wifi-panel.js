@@ -81,11 +81,15 @@ export class WifiPanel {
     }
   }
 
-  show({plugged_in: pluggedIn, networks, computer}) {
+  show({plugged_in: pluggedIn, networks, computer, usb}) {
     this.pluggedIn = pluggedIn;
     this.saved = networks;
     if (!this.joining) this.note(pluggedIn ? '' : 'The gateway is not plugged into this computer by USB.');
-    $('wifi-here').textContent = computer ? `This computer is on ${computer}.` : '';
+    // Which board is on the cable, by name: the panel acts on that one, whichever gateway is chosen above (11/21)
+    const plugged = !pluggedIn || !usb ? '' : !usb.known ? 'A gateway S²I has not seen on Wi-Fi yet is plugged in by USB. '
+      : usb.this ? `${usb.name} is plugged in by USB. ` : `${usb.name} is plugged in by USB, not the gateway chosen above: what you do here goes to ${usb.name}. `;
+    if (!pluggedIn || usb !== undefined) this.usb = plugged;
+    $('wifi-here').textContent = `${this.usb ?? ''}${computer ? `This computer is on ${computer}.` : ''}`;
     this.render();
   }
 

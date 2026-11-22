@@ -9,6 +9,7 @@ import sys
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol, strips
+from .boards import Boards
 from .homeassistant import PASSWORD_FILE, HomeAssistant
 from .insights import Insights
 from .lights import LightDirector
@@ -86,6 +87,10 @@ class Hub:
         self.update_task = None
         self.timeline = None
         self.recorder = Recorder(config.data_dir / "records")
+        self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
+        self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
+        self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
+        self.speaker_port = self.speaker_serial = None
         self.rooms = Rooms(config.data_dir / "rooms")
         from .api import checked_settings   # the page's models, so the file is read as a saved change is
         self.settings = Settings(config.data_dir / "settings.json", check=checked_settings)
@@ -117,6 +122,8 @@ class Hub:
     def _connection(self, gateway_id, connected, detail, t_ms):
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
+        if not connected:
+            self.boards.forget_sent(gateway_id)   # a gateway that restarts has no binding: the next session sends it
         self._notes(state, state.connection(connected, now, detail), now)
 
     def on_packet(self, gateway_id, packet, t_ms=None):
@@ -140,6 +147,8 @@ class Hub:
             self.insights.frame(self._countable(state), now, state.link_health.expected_fps)
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, now)
+        if state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial"):
+            self._identity(state, packet, now)
         director = self.directors.get(gateway_id)
         if director and packet.get("kind") == protocol.LIGHT_ACK and "invalid" not in packet:
             director.acked(packet["command_seq"], packet["result"], now)
@@ -148,6 +157,80 @@ class Hub:
         if new_frame:
             self._publish({"type": "frame", "gateway": gateway_id, "source": state.source,
                            **state.frame, "bursts": state.wave_building})
+
+    def _identity(self, state, packet, now):
+        """Which board this gateway is and which nodes it has: each is named, a new node joins a gateway that has none of
+        its kind, and the gateway is told which nodes are its own (boards.py)."""
+        board, notes = self.boards.gateway_report(packet["serial"], packet["nodes"], now)
+        self.gateway_boards[state.id] = board["id"]
+        self.gateway_nodes[state.id] = packet["nodes"]
+        self._notes(state, notes, now)
+        source = self.sources.get(state.id)
+        if source is not None:
+            for payload in self.boards.binds_due(state.id, board["id"], now):
+                source.send(protocol.BIND, payload)
+
+    def _speaker_board(self, now):
+        """The speaker node the assistant has open, named and given to the room it serves when that room has none. A
+        speaker node from before 11/21 gives no USB serial number: it works, unnamed."""
+        port = getattr(self.voice.link, "port", None) if self.voice else None
+        if port is None:
+            return
+        if port != self.speaker_port:
+            from .voice.link import port_serial
+            self.speaker_port, self.speaker_serial = port, port_serial(port)
+        if not self.speaker_serial:
+            return
+        speaker, new = self.boards.seen("speaker", self.speaker_serial, now)
+        room = self.voice.gateway()
+        state = self.states.get(room)
+        gateway = self.gateway_boards.get(room)
+        notes = [("board.new", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker"})] if new else []
+        if gateway and speaker.get("owner") is None and self.boards.own(gateway, "speaker") is None:
+            speaker["owner"] = gateway
+            self.boards.save(now)
+            notes.append(("board.joined", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker",
+                                           "gateway": self.boards.boards[gateway]["name"], "instead_of": None}))
+        if notes and state is not None:
+            self._notes(state, notes, now)
+
+    def speaker_choice(self, room):
+        """For the assistant's auto port, from its own thread: (the serial number of this room's own speaker node, those
+        of other rooms' own). Another room's speaker is never opened by mistake."""
+        try:
+            gateway = self.gateway_boards.get(room)
+            own = self.boards.own(gateway, "speaker") if gateway else None
+            others = {b["key"] for b in list(self.boards.boards.values())
+                      if b["kind"] == "speaker" and b.get("owner") not in (None, gateway)}
+            return (own["key"] if own else None), others
+        except RuntimeError:   # the boards changed while being read: the next try is a second away
+            return None, set()
+
+    def board_names(self, gateway_id):
+        """The names of this gateway's board and of the nodes it has, for the page."""
+        board = self.boards.boards.get(self.gateway_boards.get(gateway_id))
+        nodes = self.gateway_nodes.get(gateway_id) or {}
+        return {"board": board and {"id": board["id"], "name": board["name"]},
+                "nodes": {kind: found and self.boards.name_of(kind, found["address"]) for kind, found in nodes.items()}}
+
+    def rename_board(self, wanted, name):
+        board = self.boards.rename(wanted, name)
+        for state in self.states.values():
+            if state.kind == "gateway":
+                self._notes(state, [("board.renamed", {"board": wanted, "name": board["name"]})], wall_ms())
+                break
+        return board
+
+    def forget_board(self, wanted):
+        board = self.boards.forget(wanted)
+        for state_id, gateway in list(self.gateway_boards.items()):
+            if gateway == wanted:
+                del self.gateway_boards[state_id]
+        for state in self.states.values():
+            if state.kind == "gateway":
+                self._notes(state, [("board.forgotten", {"board": wanted, "name": board["name"]})], wall_ms())
+                break
+        return board
 
     def _keeps(self, packet):
         privacy = self.settings["privacy"]
@@ -338,7 +421,7 @@ class Hub:
         return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
                                            "told": self.told.get(s.id), "staff_last": self.staff_last.get(s.id),
                                            # the card shows the worst; They are OK answers them all (UI review, 11/21)
-                                           "open": len(s.open_concerns())}
+                                           "open": len(s.open_concerns()), **self.board_names(s.id)}
                                           for s in self.states.values()],
                 "replay": {"running": self.replay_running(), "recording": self.replay_name,
                            **(self.replay_source.snapshot() if self.replay_source else {})},
@@ -348,6 +431,7 @@ class Hub:
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
                 "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff(),
+                "boards": self.boards.snapshot(), "speaker_name": self.boards.name_of("speaker", self.speaker_serial),
                 "safety": self.safety()}
 
     def devices(self):
@@ -896,6 +980,7 @@ class Hub:
                 self._tick_room(state, now)
             if self.voice:
                 self._guarded("voice", self.voice.tick, now)
+                self._guarded("speaker", self._speaker_board, now)
             if ticks % TIDY_EVERY_S == 0:
                 self._guarded("tidy", self.tidy_records)
             self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))

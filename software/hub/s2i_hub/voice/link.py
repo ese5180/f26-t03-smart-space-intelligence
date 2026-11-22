@@ -120,16 +120,33 @@ def _is_link(port):
     return port.vid == USB_VID and port.pid == USB_PID and (port.location or "").endswith(LINK_INTERFACE)
 
 
-def find_port(wanted="auto", ports=None):
-    """The node's audio port, by its USB IDs and interface. A port named in Settings is used only if it is one too:
-    the radar node's XIAO has the same IDs, and opening it must never happen by mistake."""
+def usb_serial(port):
+    """The node's USB serial number, its chip's own ID, or None: Windows makes one up, with "&" in it, for a node from
+    before 11/21 that gives none, and that one names the USB socket, not the board."""
+    serial = getattr(port, "serial_number", None)
+    return serial if serial and "&" not in serial else None
+
+
+def port_serial(device, ports=None):
     if ports is None:
         from serial.tools import list_ports
         ports = list_ports.comports()
-    for port in ports:
-        if _is_link(port) and wanted in ("auto", port.device):
-            return port.device
-    return None
+    return next((usb_serial(port) for port in ports if port.device == device), None)
+
+
+def find_port(wanted="auto", ports=None, prefer=None, avoid=()):
+    """The node's audio port, by its USB IDs and interface. A port named in Settings is used only if it is one too:
+    the radar node's XIAO has the same IDs, and opening it must never happen by mistake. On auto, the room's own speaker
+    node (prefer, a USB serial number) comes first and another room's own (avoid) is never taken."""
+    if ports is None:
+        from serial.tools import list_ports
+        ports = list_ports.comports()
+    links = [port for port in ports if _is_link(port) and wanted in ("auto", port.device)]
+    if wanted != "auto":
+        return links[0].device if links else None
+    chosen = next((port for port in links if prefer and usb_serial(port) == prefer), None)
+    chosen = chosen or next((port for port in links if usb_serial(port) not in avoid), None)
+    return chosen.device if chosen else None
 
 
 class NodeLink:

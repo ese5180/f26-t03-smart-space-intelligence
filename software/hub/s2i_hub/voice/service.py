@@ -22,7 +22,7 @@ import time
 
 from . import brain, llm, lmstudio, replies, room_facts
 from .assistant import Assistant
-from .link import MIC_PLAYING, NodeLink, RATE
+from .link import MIC_PLAYING, NodeLink, RATE, find_port
 from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
@@ -112,10 +112,15 @@ class VoiceService:
         connected = [g for g in real if self.hub.states[g].connected]
         return (connected or real or list(self.hub.states) or [None])[0]
 
+    def _find_port(self, wanted):
+        """From the link's thread: this room's own speaker node first, never another room's (boards.py)."""
+        prefer, avoid = self.hub.speaker_choice(self.gateway()) if hasattr(self.hub, "speaker_choice") else (None, ())
+        return find_port(wanted, prefer=prefer, avoid=avoid)
+
     async def start(self):
         self.loop = asyncio.get_running_loop()
         if self.link is None:
-            self.link = NodeLink(self.settings["port"], on_mic=self._mic, on_far=self._far)
+            self.link = NodeLink(self.settings["port"], on_mic=self._mic, on_far=self._far, finder=self._find_port)
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:

@@ -6,6 +6,7 @@ import {Volume} from './volume.js';
 import {Closing} from './closing.js';
 import {SafetyBanner, ask} from './guard.js';
 import {Power} from './power.js';
+import {BoardsCard} from './boards-card.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
@@ -182,6 +183,11 @@ const TIMELINE_TEXT = {
   'routine.housekeeping': () => 'Looks empty and asked for cleaning. Knock first',
   'routine.service': (d) => (d.started ? 'Housekeeping started' : 'Housekeeping finished'),
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
+  'board.new': (d) => `${d.name} seen for the first time`,
+  'board.joined': (d) => `${d.name} joined ${d.gateway}${d.instead_of ? `, in place of ${d.instead_of}` : ''}`,
+  'board.refused': (d) => `${d.name} is ${d.owner ?? 'another gateway'}'s, so ${d.gateway} let it go`,
+  'board.renamed': (d) => `A board is now called ${d.name}`,
+  'board.forgotten': (d) => `${d.name} forgotten`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
   'room.shape': (d) => (d.custom ? 'Room shape saved' : 'Back to the sample room'),
   'care.adopted': () => 'The radar lost someone and found them again: still watching them',
@@ -224,6 +230,7 @@ const someoneMayNeedHelp = () => Boolean(hub?.gateways.some((g) => g.kind === 'g
   || ['asking', 'alarm'].includes(hub?.voice?.state);
 const closing = new Closing(someoneMayNeedHelp);
 const power = new Power(someoneMayNeedHelp);
+const boardsCard = new BoardsCard((t) => moment(t));
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -380,7 +387,8 @@ function renderSources() {
   // Two gateways were both called "Gateway", one of them never found (11/20): numbered, and the missing one greyed
   const gateways = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway');
   for (const g of hub?.gateways ?? []) {
-    if (g.kind === 'gateway') tabs.push([g.id, `Gateway${gateways.length > 1 ? ` ${gateways.indexOf(g) + 1}` : ''}`, !g.connected]);
+    // A gateway that says which board it is goes by that board's name (11/21: every board one to one)
+    if (g.kind === 'gateway') tabs.push([g.id, g.board?.name ?? `Gateway${gateways.length > 1 ? ` ${gateways.indexOf(g) + 1}` : ''}`, !g.connected]);
     if (g.kind === 'simulator') tabs.push([g.id, 'Practice', false]);
   }
   const nav = $('sources');
@@ -1331,16 +1339,16 @@ function deviceDetail(g) {
       ['Points, busiest frame', radar?.status?.points_peak == null ? 'Not reported' : `${radar.status.points_peak} of 100`],
       ['Radar\'s own time, slowest frame', radarTime(radar?.status)],
       ['Heights', heightReach((stage.radar.height ?? 1.63) - RULES_LOW_M, HEIGHT_GRID[radar?.status?.profile] ?? 8)]]};
-    case 'radio': return {title: 'Radio board', kind: 'Seeed XIAO nRF52840', note: 'Sits next to the radar and passes what it sees to the gateway over Bluetooth.', rows: [['Lost, last minute', g ? g.link.drops_60s : 'Not sure'], ['Reconnects, last minute', g ? g.link.attempts_60s : 'Not sure'],
+    case 'radio': return {title: g?.nodes?.radar ?? 'Radio board', kind: 'Seeed XIAO nRF52840', note: 'Sits next to the radar and passes what it sees to the gateway over Bluetooth.', rows: [['Lost, last minute', g ? g.link.drops_60s : 'Not sure'], ['Reconnects, last minute', g ? g.link.attempts_60s : 'Not sure'],
       ['Bluetooth MTU', radar?.diag?.mtu || 'Not sure'], ['Sequence gaps', known(radar?.diag?.node_seq_gaps)], ['Parse errors', known(radar?.status?.parse_errors)], ['Serial errors', known(radar?.status?.uart_errors)]]};
-    case 'gateway': return {title: 'Gateway', kind: 'nRF7002 DK', note: 'Collects everything over Bluetooth and sends it here over Wi-Fi. From 0.3.0 it sends a health report to Memfault every hour, and whenever one is started by hand.', rows: [['Software', gw?.version ?? (gw?.version_state === 'waiting' ? 'Asking' : 'Not reported')],
+    case 'gateway': return {title: g?.board?.name ?? 'Gateway', kind: 'nRF7002 DK', note: 'Collects everything over Bluetooth and sends it here over Wi-Fi. From 0.3.0 it sends a health report to Memfault every hour, and whenever one is started by hand.', rows: [['Software', gw?.version ?? (gw?.version_state === 'waiting' ? 'Asking' : 'Not reported')],
       ['Software state', gw?.confirmed === null || !gw ? 'Not reported' : gw.confirmed ? 'Permanent' : 'On trial'], ['Running for', gw?.boot_id == null ? 'Not sure' : uptime(gw.uptime_ms)], ['Restarts seen', gw?.restarts ?? 'Not sure'], ['Address', g?.address || 'Searching'], ['Build', gw?.build_id ?? 'Not reported']]};
     case 'light': {
       const light = g?.light;
       const lights = g?.lights;
       const ack = light?.last_ack;
       const showing = {off: 'Off', scene: 'A scene from the Lights page', path: 'Lighting the way', asking: 'Breathing amber: asking', alarm: 'Blinking red: calling for help'};
-      return {title: 'Light node', kind: 'Seeed XIAO nRF52840 with a WS2812B strip', note: 'Drives the light strip. It takes each command from the gateway over Bluetooth and answers that it was shown.',
+      return {title: g?.nodes?.light ?? 'Light node', kind: 'Seeed XIAO nRF52840 with a WS2812B strip', note: 'Drives the light strip. It takes each command from the gateway over Bluetooth and answers that it was shown.',
         rows: [['Status', lights?.online ? 'Connected' : light?.state === 'online' ? 'Connected, not answering yet' : 'Not connected'],
           ['Showing', showing[lights?.showing] ?? 'Not sure'], ['Last command', ack ? `${ack.result === 0 ? 'Shown' : `Refused (${ack.result})`}, ${moment(ack.t_ms)}` : 'None yet'],
           ['Bluetooth MTU', light?.diag?.mtu || 'Not sure'], ['Messages from it', known(light?.diag?.packets_rx)], ['Times connected', known(light?.diag?.link_epoch)]]};
@@ -1348,7 +1356,7 @@ function deviceDetail(g) {
     case 'speaker': {
       const voice = hub?.voice;
       const node = voice?.node;
-      return {title: 'Speaker', kind: 'Seeed XIAO nRF52840 Sense with a speaker', note: 'The voice assistant\'s speaker and microphone, plugged into this computer by USB. More on the Voice page.',
+      return {title: hub?.speaker_name ?? 'Speaker', kind: 'Seeed XIAO nRF52840 Sense with a speaker', note: 'The voice assistant\'s speaker and microphone, plugged into this computer by USB. More on the Voice page.',
         rows: [['Status', !voice?.enabled ? 'Voice assistant off' : node?.connected ? 'Connected' : node?.error ? `Not connected: ${node.error}` : 'Not found'],
           ['Port', node?.port ?? 'Not sure'], ['Speaker', node?.speaker_ok == null ? 'Not sure' : node.speaker_ok ? 'Ready' : 'Not working'],
           ['Microphone', node?.mic_ok == null ? 'Not sure' : node.mic_ok ? 'On' : 'Not working'], ['Volume', node?.volume == null ? 'Not sure' : `${node.volume}%`],
@@ -1381,15 +1389,31 @@ function renderDetail(g) {
 
 function renderDevices(g) {
   const radar = radarState(g);
-  const states = {radar, radio: radar, gateway: g?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not reachable'},
+  const states = {radar, radio: {...radar, name: g?.nodes?.radar ?? undefined},
+    gateway: {...(g?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not reachable'}), name: g?.board?.name},
     hub: hubLostMs === null ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not responding'}};
   beads.update(states, device);
   const voice = hub?.voice;
   const more = {
-    light: g?.lights?.online ? {tone: 'good', word: 'Working'} : g?.connected ? {tone: 'down', word: 'Not connected'} : {tone: 'down', word: 'Not sure'},
-    speaker: !voice?.enabled ? {tone: 'warn', word: 'Off'} : voice?.node?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not found'},
+    light: {...(g?.lights?.online ? {tone: 'good', word: 'Working'} : g?.connected ? {tone: 'down', word: 'Not connected'} : {tone: 'down', word: 'Not sure'}),
+      name: g?.nodes?.light ?? undefined},
+    speaker: {...(!voice?.enabled ? {tone: 'warn', word: 'Off'} : voice?.node?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not found'}),
+      name: hub?.speaker_name ?? undefined},
   };
   branch.update(more, device);
+  // The boards connected now: each gateway's own, the nodes it has, and the speaker the assistant has open
+  const here = new Set();
+  for (const x of hub?.gateways ?? []) {
+    if (x.kind !== 'gateway' || !x.connected || !x.board) continue;
+    here.add(x.board.id);
+    for (const [kind, name] of Object.entries(x.nodes ?? {})) {
+      const found = name && hub.boards?.find((b) => b.kind === kind && b.name === name);
+      if (found) here.add(found.id);
+    }
+  }
+  const speaker = voice?.node?.connected && hub?.boards?.find((b) => b.kind === 'speaker' && b.name === hub.speaker_name);
+  if (speaker) here.add(speaker.id);
+  boardsCard.show(hub?.boards, here);
   const sum = $('devices-sum');
   const issues = [radar, states.gateway, ...(g?.kind === 'gateway' ? [more.light] : []), ...(voice?.enabled ? [more.speaker] : [])]
     .filter((s) => s.tone !== 'good').length;

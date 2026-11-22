@@ -174,6 +174,25 @@ class Shell:
         self.link.close()
 
 
+DEVICE = re.compile(r"Device=(\S+)")
+
+
+def identify(shell):
+    """Which gateway is on the other end of the shell: its device serial, as its IDENTITY gives it to the Hub over Wi-Fi
+    (boards.py), and its J-Link's USB serial number. Either may be None: software before 0.3.16 says the first but
+    has no IDENTITY, and practice has no USB."""
+    found = DEVICE.search(shell.run("s2i diagnostics", until="Device="))
+    port = getattr(getattr(shell, "link", None), "port", None)
+    jlink = None
+    if port:
+        try:
+            from serial.tools import list_ports
+            jlink = next((p.serial_number for p in list_ports.comports() if p.device == port), None)
+        except ImportError:
+            pass
+    return {"serial": found[1] if found else None, "jlink": jlink}
+
+
 def jlink_ports():
     from serial.tools import list_ports
     return sorted(p.device for p in list_ports.comports() if p.vid == SEGGER_VID)
@@ -274,6 +293,7 @@ class GatewayWifi:
         self.open_shell = open_shell
         self.lock = threading.Lock()
         self.heard = {}
+        self.usb = None   # {"serial": the gateway's device serial, "jlink": its J-Link's} as last asked over USB
 
     def _with_shell(self, work):
         with self.lock:
@@ -389,8 +409,13 @@ class GatewayWifi:
         return self._with_shell(work)
 
     def list(self):
-        """None when the gateway is not plugged in."""
-        return self._with_shell(lambda shell: self._shown(self._read(shell), joined(shell.run("wifi status"))))
+        """None when the gateway is not plugged in. Asks which gateway it is too, so the page can say which board this
+        acts on (sixth review, 11/21: it acted on the one plugged in, whichever was chosen)."""
+        def work(shell):
+            self.usb = identify(shell)
+            return self._shown(self._read(shell), joined(shell.run("wifi status")))
+
+        return self._with_shell(work)
 
     def add(self, ssid, password):
         """Add a network and make it the one the gateway joins. Saying it again replaces the password."""

@@ -34,11 +34,12 @@ export class DeviceString {
       token.className = 'token';
       token.append(icon(glyph));
       const word = document.createElement('span');
-      button.append(token, Object.assign(document.createElement('b'), {textContent: name}), word);
+      const title = Object.assign(document.createElement('b'), {textContent: name});
+      button.append(token, title, word);
       button.addEventListener('click', () => onSelect(id));
       item.append(button);
       host.append(item);
-      this.items.set(id, {button, word});
+      this.items.set(id, {button, word, title, name});
     }
   }
 
@@ -50,11 +51,12 @@ export class DeviceString {
   }
 
   update(states, selected) {
-    for (const [id, {button, word}] of this.items) {
+    for (const [id, {button, word, title, name}] of this.items) {
       const state = states[id] ?? {tone: 'down', word: 'Not sure'};
       button.dataset.state = state.tone;
       button.setAttribute('aria-pressed', String(id === selected));
       word.textContent = state.word;
+      title.textContent = state.name ?? name;   // the board's own name, once it has said which it is
     }
   }
 }

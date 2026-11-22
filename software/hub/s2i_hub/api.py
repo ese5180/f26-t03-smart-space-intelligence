@@ -427,6 +427,10 @@ class VoiceSettings(BaseModel):
         return self
 
 
+class BoardName(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
 class VoiceSay(BaseModel):
     text: str = Field(default="", max_length=200)
     key: Literal["", "test", "ask", "awake"] = ""
@@ -704,7 +708,41 @@ def create_app(hub):
             return {"plugged_in": False, "networks": [], "computer": computer}
         if kind:
             hub.note_wifi(gateway, kind, ssid)
-        return {"plugged_in": True, "networks": networks, "computer": computer}
+        return {"plugged_in": True, "networks": networks, "computer": computer, "usb": usb_board(gateway)}
+
+    def usb_board(gateway):
+        """Which board is plugged in by USB, by name, and whether it is the gateway chosen on the page."""
+        usb = hub.wifi_for(gateway).usb or {}
+        serial = usb.get("serial")
+        if not serial:
+            return None
+        if usb.get("jlink"):
+            hub.boards.seen("gateway", serial, int(time.time() * 1000), usb=usb["jlink"])
+        board = hub.boards.boards.get(f"gateway:{serial}")
+        return {"name": board and board["name"], "this": hub.gateway_boards.get(gateway) == f"gateway:{serial}",
+                "known": board is not None}
+
+    @app.get("/api/boards")
+    async def board_list():
+        return hub.boards.snapshot()
+
+    @app.put("/api/boards/{board}")
+    async def rename_board(board: str, request: BoardName):
+        try:
+            hub.rename_board(board, request.name)
+        except KeyError:
+            raise HTTPException(404, "No such board") from None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        return hub.boards.snapshot()
+
+    @app.delete("/api/boards/{board}")
+    async def forget_board(board: str):
+        try:
+            hub.forget_board(board)
+        except KeyError:
+            raise HTTPException(404, "No such board") from None
+        return hub.boards.snapshot()
 
     @app.get("/api/wifi/{gateway}")
     async def wifi_list(gateway: str):

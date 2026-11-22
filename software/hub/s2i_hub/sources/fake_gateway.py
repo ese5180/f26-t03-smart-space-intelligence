@@ -13,7 +13,12 @@ RADAR_DOWN_S, RADAR_CONNECT_S = 1, 1.5   # after Wi-Fi returns: scanning, then c
 
 
 class FakeGateway:
-    def __init__(self, version=(0, 2, 0), *, answers_info=True, port=0, hz=10):
+    def __init__(self, version=(0, 2, 0), *, answers_info=True, port=0, hz=10, serial=None, radar=None, light=None):
+        """serial: say which board this is (IDENTITY, gateway 0.3.16), with the radar and light node, each (address,
+        type) or None. Without it, like a gateway before 0.3.16."""
+        self.serial = serial
+        self.nodes = {"radar": radar, "light": light}
+        self.binds = {}          # role -> (mode, addresses), as the Hub last said
         self.version = version
         self.answers_info = answers_info
         self.port = port
@@ -115,6 +120,10 @@ class FakeGateway:
             self.send(p.HELLO)
         elif message["kind"] == p.INFO_REQUEST and self.answers_info:
             self.send(p.GATEWAY_INFO, p.encode_gateway_info(self.version, confirmed=self.confirmed))
+            self._identity()
+        elif message["kind"] == p.BIND and self.registered and self.serial and "invalid" not in message:
+            self.binds[message["role"]] = (message["mode"], message["addresses"])
+            self._identity()
         elif message["kind"] == p.LIGHT_COMMAND and self.registered:
             self.lights.append(message)
             self.send(p.LIGHT_ACK, struct.pack("<HB", message["command_seq"], 0))
@@ -169,7 +178,21 @@ class FakeGateway:
         for index, part in enumerate(parts):
             self.send(p.POINTS, p.encode_points(self.frame, index, len(parts), part))
 
+    def connected_node(self, role):
+        """The node of this role it has, as the firmware would: one the Hub's binding allows."""
+        found = self.nodes.get(role)
+        if found is None:
+            return None
+        mode, addresses = self.binds.get(role, (p.BIND_ANY, []))
+        listed = found[0] in [address for address, _ in addresses]
+        return found if mode == p.BIND_ANY or (listed if mode == p.BIND_ONLY else not listed) else None
+
+    def _identity(self):
+        if self.serial:
+            self.send(p.IDENTITY, p.encode_identity(self.serial, self.connected_node("radar"), self.connected_node("light")))
+
     def _second(self, link):
+        self._identity()
         self.send(p.GATEWAY_STATUS, p.HEALTH.pack(self.frames_sent, self.rejected, 0, self.seq, 0))
         diag = p.BLE_DIAG.pack(1, 0, link, SYNTHETIC if link else 255, 247 if link else 0, 0, 77, 1,
                                self.frames_sent, 0, 0, 0, 0, 0)

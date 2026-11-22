@@ -1,4 +1,5 @@
 """S2I LAN envelope v1: gateway packets, the BLE v1 payloads and the Hub requests."""
+import re
 import struct
 
 MAGIC = b"S2IG"
@@ -43,6 +44,16 @@ CARE_EVENT_PAYLOAD = struct.Struct("<BBBB")
 CARE_EVENTS = (None, "check", "alert")
 CARE_CAUSES = (None, "floor", "rest", "still")   # on the floor, a bed, sofa or chair rule, not moving
 CARE_SUDDEN = 0x01
+# From gateway 0.3.16 each board is known by itself (boards.py): IDENTITY says which gateway this is (its Memfault device
+# serial, as `s2i diagnostics` prints over USB) and the Bluetooth address of the radar and light node it has, each as
+# connected, address type, address with its last byte first. BIND tells it which node of a role it may take.
+IDENTITY = 8
+IDENTITY_SERIAL = 20
+IDENTITY_PAYLOAD = struct.Struct(f"<B{IDENTITY_SERIAL}s8s8s")
+BIND = 133
+BIND_HEADER = struct.Struct("<BBBB")    # format 1, role, mode, count; then count addresses of 7 bytes
+BIND_ANY, BIND_ONLY, BIND_EXCEPT, BIND_MAX = 0, 1, 2, 4
+ADDRESS = re.compile(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}")
 
 SOURCES = {0: "live_radar", 1: "replay", 2: "synthetic"}
 ROLES = ("radar", "light")
@@ -203,6 +214,30 @@ def encode_points(frame, part, parts, points):
         POINT.pack(x, y, z, round(speed / POINT_SPEED_MM_S), snr) for x, y, z, speed, snr in points)
 
 
+def address_text(raw):
+    """Six address bytes, last byte first as Zephyr keeps them, as the gateway's shell prints them: "D4:3A:..."."""
+    return ":".join(f"{byte:02X}" for byte in reversed(raw))
+
+
+def address_bytes(text, kind):
+    return bytes([kind]) + bytes(reversed(bytes.fromhex(text.replace(":", ""))))
+
+
+def encode_identity(serial, radar=None, light=None):
+    """For tests and practice: radar and light are (address, type) or None."""
+    def node(found):
+        return b"\x01" + address_bytes(*found) if found else bytes(8)
+
+    return IDENTITY_PAYLOAD.pack(1, serial.encode("ascii"), node(radar), node(light))
+
+
+def encode_bind(role, mode, addresses=()):
+    """role 0 radar, 1 light; mode BIND_ANY, BIND_ONLY (the first address) or BIND_EXCEPT; addresses (text, type)."""
+    if not 0 <= role < len(ROLES) or mode not in (BIND_ANY, BIND_ONLY, BIND_EXCEPT) or len(addresses) > BIND_MAX:
+        raise ValueError("Invalid binding")
+    return BIND_HEADER.pack(1, role, mode, len(addresses)) + b"".join(address_bytes(*found) for found in addresses)
+
+
 def encode_gateway_info(version, *, confirmed, build_id=bytes(8)):
     major, minor, patch = version
     flags = INFO_CONFIRMED if confirmed else 0
@@ -248,6 +283,11 @@ def well_formed(packet):
                     for point in points))
     if kind == BLE_DIAGNOSTICS and not (packet.get("role") in ROLES and packet.get("link") in LINKS):
         return False
+    if kind == IDENTITY:
+        nodes = packet.get("nodes")
+        return (isinstance(packet.get("serial"), str) and isinstance(nodes, dict) and set(nodes) == set(ROLES) and
+                all(node is None or (isinstance(node, dict) and isinstance(node.get("address"), str) and
+                                     ADDRESS.fullmatch(node["address"]) and node.get("type") in (0, 1)) for node in nodes.values()))
     return _numbers(packet, {NODE_STATUS: STATUS_FIELDS, GATEWAY_STATUS: HEALTH_FIELDS, BLE_DIAGNOSTICS: ("mtu", *DIAG_FIELDS),
                              LIGHT_ACK: ("command_seq", "result")}.get(kind, ()))
 
@@ -327,6 +367,24 @@ def decode(data):
             raise ValueError("Invalid gateway info format")
         result.update(version=f"{major}.{minor}.{patch}", confirmed=bool(flags & INFO_CONFIRMED),
                       build_id=build_id.hex())
+    elif kind == BIND:
+        if len(payload) < BIND_HEADER.size:
+            raise ValueError("Short binding")
+        fmt, role, mode, count = BIND_HEADER.unpack_from(payload)
+        if fmt != 1 or role >= len(ROLES) or mode > BIND_EXCEPT or count > BIND_MAX or len(payload) != BIND_HEADER.size + 7 * count:
+            raise ValueError("Invalid binding")
+        found = [payload[BIND_HEADER.size + 7 * i:BIND_HEADER.size + 7 * (i + 1)] for i in range(count)]
+        result.update(role=ROLES[role], mode=mode, addresses=[(address_text(raw[1:]), raw[0]) for raw in found])
+    elif kind == IDENTITY:
+        if len(payload) != IDENTITY_PAYLOAD.size:
+            raise ValueError("Invalid identity size")
+        fmt, serial, *found = IDENTITY_PAYLOAD.unpack(payload)
+        serial = serial.rstrip(b"\0")
+        if fmt != 1 or not all(raw[0] in (0, 1) and raw[1] in (0, 1) for raw in found) or not all(32 < c < 127 for c in serial):
+            raise ValueError("Invalid identity fields")
+        result.update(serial=serial.decode("ascii"),
+                      nodes={role: {"address": address_text(raw[2:]), "type": raw[1]} if raw[0] else None
+                             for role, raw in zip(ROLES, found)})
     elif kind == HELLO:
         if payload:
             raise ValueError("HELLO must have no payload")
