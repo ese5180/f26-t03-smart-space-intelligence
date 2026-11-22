@@ -17,6 +17,7 @@ OUTBOX = 16              # commands waiting for the link; one that waits longer 
 SEARCH_PAUSE_S = 3
 FORGET_AFTER = 3         # failed connections before a found address is searched for again
 KNOWN = 8                # addresses a gateway answered at, tried first: a hotspot or router tends to hand one out again
+AVOID_S = 120            # a gateway found that is not this room's is not tried again for this long (hub._identity)
 BUSY = "Gateway closed the connection; another receiver may be connected"
 log = logging.getLogger(__name__)
 
@@ -32,6 +33,12 @@ class GatewaySource:
         self.sink = sink
         self.known = []          # newest first
         self.outbox = asyncio.Queue(OUTBOX)
+        self.avoid = {}          # host -> until when it is not tried: another room's gateway
+        self.refused = None      # why the gateway on the link now is let go, said by the Hub
+
+    def refuse(self, reason):
+        """The Hub's word that this is not the gateway for this link: the session ends and the search goes past it."""
+        self.refused = reason
 
     def send(self, kind, payload=b""):
         """Queue a message for the gateway, sent at once if a session is up. False if too many are waiting."""
@@ -52,7 +59,10 @@ class GatewaySource:
             networks = discover.local_networks()
             where = ", ".join(map(str, networks)) or "no local network"
             self.sink.on_connection(self.gateway_id, False, f"Searching for a gateway on {where}")
-            found = await discover.find_first(discover.hosts_of(networks, first=self.known), self.port)
+            now = time.monotonic()
+            self.avoid = {host: until for host, until in self.avoid.items() if until > now}
+            hosts = [host for host in discover.hosts_of(networks, first=self.known) if host not in self.avoid]
+            found = await discover.find_first(hosts, self.port)
             if found:
                 self.host = found
                 self.known = [found, *(host for host in self.known if host != found)][:KNOWN]
@@ -99,6 +109,12 @@ class GatewaySource:
                 reason = f"The Hub hit a fault and reconnected: {exc}"
             finally:
                 writer.close()
+            if self.refused:
+                if self.searching:
+                    self.avoid[self.host] = time.monotonic() + AVOID_S
+                    self.known = [host for host in self.known if host != self.host]
+                    self.host = None
+                self.refused = None
             self.sink.on_connection(self.gateway_id, False, reason)
             await asyncio.sleep(RETRY_S)
 
@@ -121,6 +137,8 @@ class GatewaySource:
                         announced = True
                         self.sink.on_connection(self.gateway_id, True)
                     self.sink.on_packet(self.gateway_id, packet)
+                    if self.refused:
+                        return self.refused
         finally:
             requests.cancel()
 

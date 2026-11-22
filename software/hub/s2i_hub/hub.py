@@ -39,6 +39,7 @@ DAY_S = 86_400
 MIN_FREE_BYTES = 2 * 1024 ** 3
 GOOD_FPS = 9
 AUTO = "auto"
+SKIP_NOTE_MS = 10 * 60_000   # a gateway found that is not this room's is noted in History this often at most
 HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gateway.went_back", "gateway.restart_done")
 
 
@@ -89,6 +90,7 @@ class Hub:
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
+        self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
 
         self.rooms = Rooms(config.data_dir / "rooms")
@@ -150,7 +152,8 @@ class Hub:
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, now)
         if state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial"):
-            self._identity(state, packet, now)
+            if not self._identity(state, packet, now, live=t_ms is None):
+                return
         if packet.get("kind") == protocol.AUDIO and "invalid" not in packet:
             self._audio(state, packet["data"])
             return
@@ -163,10 +166,22 @@ class Hub:
             self._publish({"type": "frame", "gateway": gateway_id, "source": state.source,
                            **state.frame, "bursts": state.wave_building})
 
-    def _identity(self, state, packet, now):
+    def _identity(self, state, packet, now, live=True):
         """Which board this gateway is and which nodes it has: each is named, a new node joins a gateway that has none of
-        its kind, and the gateway is told which nodes are its own (boards.py)."""
+        its kind, and the gateway is told which nodes are its own (boards.py). False when a link that searches has found
+        another room's gateway, or one this link does not know while it has its own: it is let go and searched past."""
         board, notes = self.boards.gateway_report(packet["serial"], packet["nodes"], now)
+        source = self.sources.get(state.id)
+        if live and not self.boards.claim(state.id, board["id"]) and getattr(source, "searching", False):
+            own = self.boards.boards.get(self.boards.slot_of(state.id))
+            reason = (f"{board['name']} is not this room's gateway" + (f": {own['name']} is" if own else "") +
+                      ". To use it here, forget the other under Devices, Boards")
+            source.refuse(reason)
+            if now - self.skipped.get((state.id, board["id"]), -SKIP_NOTE_MS) >= SKIP_NOTE_MS:
+                self.skipped[(state.id, board["id"])] = now
+                notes.append(("gateway.skipped", {"name": board["name"], "own": own and own["name"]}))
+            self._notes(state, notes, now)
+            return False
         self.gateway_boards[state.id] = board["id"]
         self.gateway_nodes[state.id] = packet["nodes"]
         self._notes(state, notes, now)

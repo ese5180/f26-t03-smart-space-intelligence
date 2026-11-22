@@ -107,6 +107,26 @@ class Boards:
         self.save(board["last_ms"])
         return board
 
+    # Which link each gateway is (11/22: with two gateways on one hotspot, gw-1 searching took whichever answered first,
+    # and the room's page went blank on the gateway with no radar)
+
+    def slot_of(self, state_id):
+        """The gateway board this link (gw-1, gw-2) is for, or None before one has been heard on it."""
+        return next((b["id"] for b in self.boards.values() if b["kind"] == "gateway" and b.get("slot") == state_id), None)
+
+    def claim(self, state_id, gateway):
+        """Whether this gateway may be on this link: it is the link's own, or the link has none and the gateway is no
+        other link's, and then it becomes the link's own. Forgetting a gateway (Devices, Boards) frees its link."""
+        board = self.boards[gateway]
+        own = self.slot_of(state_id)
+        if own == gateway:
+            return True
+        if own is not None or board.get("slot") not in (None, state_id):
+            return False
+        board["slot"] = state_id
+        self.save(board["last_ms"])
+        return True
+
     # Certificates
 
     def certify(self, node, gateway, now):

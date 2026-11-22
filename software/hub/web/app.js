@@ -185,6 +185,7 @@ const TIMELINE_TEXT = {
   'routine.service': (d) => (d.started ? 'Housekeeping started' : 'Housekeeping finished'),
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'board.new': (d) => `${d.name} seen for the first time`,
+  'gateway.skipped': (d) => `Found ${d.name}, but this room's gateway is ${d.own ?? 'another'}, so it was passed by`,
   'board.waiting': (d) => `${d.name} is not certified${d.gateway ? `, so ${d.gateway} does not use it` : ', so it is not used'}`,
   'board.certified': (d) => `${d.name} certified for ${d.gateway}`,
   'board.uncertified': (d) => `${d.name} is no longer certified`,

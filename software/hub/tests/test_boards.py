@@ -123,6 +123,18 @@ class Registry(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.boards.look(a["id"], "toaster", 0)
 
+    def test_each_link_keeps_its_own_gateway(self):
+        a, _ = self.report("GW-A")
+        b, _ = self.report("GW-B")
+        self.assertTrue(self.boards.claim("gw-1", a["id"]), "the first gateway heard on a link is its own")
+        self.assertTrue(self.boards.claim("gw-1", a["id"]))
+        self.assertFalse(self.boards.claim("gw-1", b["id"]), "another gateway found on that link is not taken")
+        self.assertFalse(self.boards.claim("gw-2", a["id"]), "nor is one link's gateway taken by another link")
+        self.assertTrue(self.boards.claim("gw-2", b["id"]))
+        self.assertEqual(Boards(self.path).slot_of("gw-1"), a["id"], "kept across a restart")
+        self.boards.forget(a["id"])
+        self.assertIsNone(self.boards.slot_of("gw-1"), "forgetting a gateway frees its link")
+
     def test_forgetting_a_gateway_takes_its_certificates(self):
         a, _ = self.report("GW-A", R1)
         self.boards.certify("radar:" + R1[0], a["id"], 0)
@@ -183,6 +195,54 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         self.hub.gateway_boards.clear()
         await wait_for(lambda: self.state.frame)
         self.assertTrue(self.hub.node_ok("gw-1", "radar"))
+
+
+class Searching(unittest.IsolatedAsyncioTestCase):
+    """11/22: with Gateway 1 and Gateway 2 on one hotspot, a link that searches took whichever answered first."""
+
+    async def asyncSetUp(self):
+        from unittest import mock
+        from s2i_hub import discover
+        self.folder = tempfile.TemporaryDirectory()
+        Path(self.folder.name).mkdir(exist_ok=True)
+        boards = Boards(Path(self.folder.name, "boards.json"))
+        own, _ = boards.gateway_report("GW-A", {}, 0)
+        boards.claim("gw-1", own["id"])
+        self.fake = FakeGateway(version=(0, 3, 18), hz=20, serial="GW-B", radar=R2)
+        await self.fake.start()
+        self.patches = [mock.patch.object(discover, "local_networks", lambda: ["here"]),
+                        mock.patch.object(discover, "hosts_of", lambda networks, first=(): [*first, "127.0.0.1"]),
+                        mock.patch.object(discover, "reachable", lambda host, networks=None: True)]
+
+        async def first(hosts, port):
+            return "127.0.0.1" if "127.0.0.1" in hosts else None
+        self.patches.append(mock.patch.object(discover, "find_first", first))
+        for patch in self.patches:
+            patch.start()
+        self.hub = Hub(Config(Path(self.folder.name), [f"auto:{self.fake.port}"]))
+        await self.hub.start()
+
+    async def asyncTearDown(self):
+        await self.hub.stop()
+        await self.fake.stop()
+        for patch in self.patches:
+            patch.stop()
+        self.folder.cleanup()
+
+    async def test_another_rooms_gateway_is_passed_by(self):
+        source = self.hub.sources["gw-1"]
+        await wait_for(lambda: "127.0.0.1" in source.avoid)
+        self.assertIsNone(self.hub.gateway_boards.get("gw-1"), "the gateway found is not taken as this room's")
+        self.assertEqual(self.hub.boards.slot_of("gw-1"), "gateway:GW-A")
+        skipped = [e for e in self.hub.timeline.list("gw-1") if e["kind"] == "gateway.skipped"]
+        self.assertEqual(len(skipped), 1)
+        self.assertEqual(skipped[0]["detail"]["own"], "Gateway 1")
+        await asyncio.sleep(.5)
+        self.assertNotEqual(source.host, "127.0.0.1", "and not tried again for a while")
+        self.hub.boards.forget("gateway:GW-A")
+        source.avoid.clear()
+        await wait_for(lambda: self.hub.gateway_boards.get("gw-1") == "gateway:GW-B")
+        self.assertEqual(self.hub.boards.slot_of("gw-1"), "gateway:GW-B", "with its own forgotten, the link takes it")
 
 
 class Page(unittest.TestCase):
