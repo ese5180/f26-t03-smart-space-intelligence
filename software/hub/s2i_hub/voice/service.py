@@ -113,9 +113,14 @@ class VoiceService:
         return (connected or real or list(self.hub.states) or [None])[0]
 
     def _find_port(self, wanted):
-        """From the link's thread: this room's own speaker node first, never another room's (boards.py)."""
-        prefer, avoid = self.hub.speaker_choice(self.gateway()) if hasattr(self.hub, "speaker_choice") else (None, ())
-        return find_port(wanted, prefer=prefer, avoid=avoid)
+        """From the link's thread: only a speaker node certified for this room (boards.py)."""
+        only = self.hub.speaker_choice(self.gateway()) if hasattr(self.hub, "speaker_choice") else None
+        port = find_port(wanted, only=only)
+        if port is None and only is not None and find_port(wanted) is not None:
+            self.link.uncertified = True   # one is plugged in, and nobody has certified it
+        elif self.link is not None:
+            self.link.uncertified = False
+        return port
 
     async def start(self):
         self.loop = asyncio.get_running_loop()

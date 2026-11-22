@@ -431,6 +431,10 @@ class BoardName(BaseModel):
     name: str = Field(min_length=1, max_length=40)
 
 
+class BoardLook(BaseModel):
+    kind: Literal["radar", "light"]
+
+
 class VoiceSay(BaseModel):
     text: str = Field(default="", max_length=200)
     key: Literal["", "test", "ask", "awake"] = ""
@@ -742,6 +746,34 @@ def create_app(hub):
             hub.forget_board(board)
         except KeyError:
             raise HTTPException(404, "No such board") from None
+        return hub.boards.snapshot()
+
+    @app.post("/api/boards/{board}/certify")
+    async def certify_board(board: str):
+        try:
+            hub.certify_board(board)
+        except KeyError:
+            raise HTTPException(404, "No such board") from None
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+        return hub.boards.snapshot()
+
+    @app.post("/api/boards/{board}/uncertify")
+    async def uncertify_board(board: str):
+        try:
+            hub.uncertify_board(board)
+        except KeyError:
+            raise HTTPException(404, "No such board") from None
+        return hub.boards.snapshot()
+
+    @app.post("/api/boards/{board}/look")
+    async def look_for_board(board: str, request: BoardLook):
+        try:
+            hub.look_for(board, request.kind)
+        except KeyError:
+            raise HTTPException(404, "No such board") from None
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
         return hub.boards.snapshot()
 
     @app.get("/api/wifi/{gateway}")

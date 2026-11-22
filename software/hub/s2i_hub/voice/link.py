@@ -134,19 +134,25 @@ def port_serial(device, ports=None):
     return next((usb_serial(port) for port in ports if port.device == device), None)
 
 
-def find_port(wanted="auto", ports=None, prefer=None, avoid=()):
-    """The node's audio port, by its USB IDs and interface. A port named in Settings is used only if it is one too:
-    the radar node's XIAO has the same IDs, and opening it must never happen by mistake. On auto, the room's own speaker
-    node (prefer, a USB serial number) comes first and another room's own (avoid) is never taken."""
+def link_serials(ports=None):
+    """The USB serial numbers of the speaker nodes plugged in that give one."""
     if ports is None:
         from serial.tools import list_ports
         ports = list_ports.comports()
-    links = [port for port in ports if _is_link(port) and wanted in ("auto", port.device)]
-    if wanted != "auto":
-        return links[0].device if links else None
-    chosen = next((port for port in links if prefer and usb_serial(port) == prefer), None)
-    chosen = chosen or next((port for port in links if usb_serial(port) not in avoid), None)
-    return chosen.device if chosen else None
+    return sorted({usb_serial(port) for port in ports if _is_link(port)} - {None})
+
+
+def find_port(wanted="auto", ports=None, only=None):
+    """The node's audio port, by its USB IDs and interface. A port named in Settings is used only if it is one too:
+    the radar node's XIAO has the same IDs, and opening it must never happen by mistake. only: the USB serial numbers
+    of the speaker nodes that may be opened, those certified (boards.py); None for any."""
+    if ports is None:
+        from serial.tools import list_ports
+        ports = list_ports.comports()
+    for port in ports:
+        if _is_link(port) and wanted in ("auto", port.device) and (only is None or usb_serial(port) in only):
+            return port.device
+    return None
 
 
 class NodeLink:
@@ -160,6 +166,7 @@ class NodeLink:
         self.on_status = on_status or (lambda status: None)
         self.opener = opener or self._open
         self.finder = finder
+        self.uncertified = False   # a speaker node is plugged in that nobody has certified, so it is not opened
         self.serial = None
         self.port = None
         self.status = None
@@ -199,7 +206,8 @@ class NodeLink:
         while self.running:
             port = self.finder(self.port_setting)
             if not port:
-                self.error = ("The speaker node is not plugged in" if self.port_setting == "auto" else
+                self.error = ("The speaker node plugged in is not certified. Certify it in Devices, Boards, if it is yours"
+                              if self.uncertified else "The speaker node is not plugged in" if self.port_setting == "auto" else
                               f"{self.port_setting} is not the speaker node's audio port")
                 time.sleep(2)
                 continue
@@ -321,4 +329,5 @@ class NodeLink:
         self.speech.start()
 
     def snapshot(self):
-        return {"port": self.port, "connected": self.connected, "error": self.error, "status": self.status}
+        return {"port": self.port, "connected": self.connected, "error": self.error, "status": self.status,
+                "uncertified": self.uncertified}

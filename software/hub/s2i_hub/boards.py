@@ -1,15 +1,19 @@
-"""Every board S²I uses, each known by its own identity and with a name of its own (the user, 11/21: "之后板子要给名称
-所有板子要一一对应，以方别人拿不知道的板子刷了我们的固件也能用").
+"""Every board S²I uses, each known by its own identity and with a name of its own, and only the boards certified here
+are used (the user, 11/21: "雷达节点，只能用我们认证的xiao链接的雷达。灯带节点，只能用我们认证的Xiao。如果之后加更多的
+灯带也方便区分").
 
 A gateway is known by its device serial, which its IDENTITY reports (gateway 0.3.16) and `s2i diagnostics` prints over
-USB. A radar or light node is known by its Bluetooth address, which the gateway that has it reports. A speaker node is
-known by its USB serial number, the chip's own ID.
+USB. A radar or light node is known by its Bluetooth address, which the gateway that has it reports: the chip's own,
+which S²I's software never changes. A speaker node is known by its USB serial number, the chip's own ID.
 
-A board seen for the first time is named after its kind ("Radar node 2") and kept, so a board nobody here has seen,
-flashed with S²I's software, works and gets a name with nothing to set up. Each node belongs to one gateway at a time:
-the first that has it while that gateway has none of its kind. The Hub then tells each gateway which node of each kind
-is its own (BIND), so two rooms' boards within reach of each other stay apart. A gateway whose own node has been gone
-for ADOPT_AFTER_MS may take another: a broken board is replaced by flashing a new one, and nothing else."""
+A node is certified for one gateway, by someone pressing Certify on the Devices page. A XIAO nobody has certified,
+even one flashed with S²I's own software, is named and listed as waiting, and nothing it sends is used: the radar's
+frames are dropped, the light node is sent nothing and the speaker is not opened. The Hub tells each gateway which nodes
+it may take (BIND): its certified ones, or, while it has none of a kind or someone has asked it to look for another
+("Add"), any but the other gateways' certified ones, so that a new board can be found and certified.
+
+This stops a board being used because it runs S²I's software. It does not stop a board built to copy a certified one's
+Bluetooth address: that needs pairing keys on the nodes."""
 import json
 import logging
 from pathlib import Path
@@ -19,12 +23,14 @@ from .files import write_whole
 
 log = logging.getLogger(__name__)
 
-KINDS = {"gateway": "Gateway", "radar": "Radar node", "light": "Light node", "speaker": "Speaker"}
+KINDS = {"gateway": "Gateway", "radar": "Radar node", "light": "Light node", "speaker": "Speaker node"}
 NODE_KINDS = protocol.ROLES             # the kinds a gateway reports and binds: ("radar", "light")
-ADOPT_AFTER_MS = 120_000                # a gateway's own node gone this long, it may take another
+CERTIFIED_KINDS = (*NODE_KINDS, "speaker")
+LOOK_MS = 120_000                       # Add: how long a gateway looks for a new node of a kind
 NAME_MAX = 40
 SAVE_SEEN_EVERY_MS = 60_000             # last seen alone is written this often at most
 BIND_AGAIN_MS = 30_000                  # the binding is sent again this often: a gateway that restarted has none
+NOTE_AGAIN_MS = 10 * 60_000             # a node waiting, or another gateway's, is noted in History this often at most
 
 
 def board_id(kind, key):
@@ -36,8 +42,9 @@ class Boards:
         self.path = path
         self.boards = {}
         self.saved_ms = 0
-        self.missing = {}     # (gateway board id, kind) -> when its own node was first reported gone
+        self.looking = {}     # (gateway board id, kind) -> until when it looks for a new node of that kind
         self.sent = {}        # (gateway state id, kind) -> (binding, sent at)
+        self.noted = {}       # (gateway board id, node board id) -> when last noted as waiting or refused
         try:
             stored = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
             for board in stored.get("boards", []):
@@ -89,73 +96,104 @@ class Boards:
         return board
 
     def forget(self, wanted):
-        """The board is no longer kept: a gateway's nodes are let go with it, and a node seen again is named again."""
+        """The board is no longer kept, nor certified: a gateway's nodes lose their certificate with it, and a board
+        seen again is named again and waits to be certified."""
         board = self.boards.pop(wanted)
         for other in self.boards.values():
             if other.get("owner") == wanted:
                 other["owner"] = None
-        self.missing = {key: at for key, at in self.missing.items() if key[0] != wanted}
+        self.looking = {key: until for key, until in self.looking.items() if key[0] != wanted}
         self.save(board["last_ms"])
         return board
+
+    # Certificates
+
+    def certify(self, node, gateway, now):
+        """Raises KeyError for no such board and ValueError for one that cannot be certified for this gateway."""
+        board, owner = self.boards[node], self.boards[gateway]
+        if board["kind"] not in CERTIFIED_KINDS or owner["kind"] != "gateway":
+            raise ValueError("Only a radar, light or speaker node is certified, and for a gateway")
+        if board.get("owner") not in (None, gateway):
+            other = self.boards.get(board["owner"])
+            raise ValueError(f"{board['name']} is certified for {other['name'] if other else 'another gateway'}. "
+                             f"Take its certificate away there first")
+        board["owner"] = gateway
+        self.looking.pop((gateway, board["kind"]), None)
+        self.save(now)
+        return board
+
+    def uncertify(self, node, now):
+        board = self.boards[node]
+        board["owner"] = None
+        self.save(now)
+        return board
+
+    def certified(self, gateway, kind, key):
+        """Whether this node is certified for this gateway."""
+        board = self.boards.get(board_id(kind, key)) if key else None
+        return bool(board and gateway and board.get("owner") == gateway)
+
+    def look(self, gateway, kind, now):
+        """Add: the gateway may take any node of this kind but the certified ones for LOOK_MS, letting go of its own
+        for that long, so that a new one can be found and certified (each gateway has one radar and one light node at
+        a time)."""
+        if kind not in NODE_KINDS or self.boards.get(gateway, {}).get("kind") != "gateway":
+            raise ValueError("A gateway looks for a radar or a light node")
+        self.looking[(gateway, kind)] = now + LOOK_MS
+
+    def looking_for(self, gateway, kind, now):
+        return self.looking.get((gateway, kind), 0) > now
 
     # Who has what
 
     def own(self, gateway, kind):
-        """The node of this kind that is this gateway's own, or None."""
-        return next((b for b in self.boards.values() if b["kind"] == kind and b.get("owner") == gateway), None)
+        """The nodes of this kind certified for this gateway."""
+        return [b for b in self.boards.values() if b["kind"] == kind and gateway and b.get("owner") == gateway]
 
     def others(self, gateway, kind):
-        """The nodes of this kind that other gateways have."""
+        """The nodes of this kind certified for other gateways."""
         return [b for b in self.boards.values() if b["kind"] == kind and b.get("owner") not in (None, gateway)]
 
     def name_of(self, kind, key):
         board = self.boards.get(board_id(kind, key)) if key else None
         return board["name"] if board else None
 
+    def _noted(self, gateway, node, now):
+        """Whether to note this again in History: once, then every NOTE_AGAIN_MS at most."""
+        last = self.noted.get((gateway, node))
+        if last is not None and now - last < NOTE_AGAIN_MS:
+            return False
+        self.noted[(gateway, node)] = now
+        return True
+
     def gateway_report(self, serial, nodes, now):
         """A gateway's IDENTITY: its serial and, for each node kind, {"address", "type"} or None. Returns its board and
-        the notes for History: a board seen for the first time, a node joining a gateway, a node another gateway has."""
+        the notes for History: a board seen for the first time, one waiting to be certified, one another gateway's."""
         gateway, new = self.seen("gateway", serial, now)
         notes = [("board.new", {"board": gateway["id"], "name": gateway["name"], "kind": "gateway"})] if new else []
         for kind in NODE_KINDS:
             reported = nodes.get(kind)
-            own = self.own(gateway["id"], kind)
             if reported is None:
-                if own is not None:
-                    self.missing.setdefault((gateway["id"], kind), now)
                 continue
             node, new = self.seen(kind, reported["address"], now, address_type=reported["type"])
             if new:
                 notes.append(("board.new", {"board": node["id"], "name": node["name"], "kind": kind}))
-            if node.get("owner") is None and (own is None or self.gone_for(gateway["id"], kind, now) >= ADOPT_AFTER_MS):
-                if own is not None:
-                    own["owner"] = None   # kept, and free for whichever gateway has it next
-                node["owner"] = gateway["id"]
-                self.save(now)
-                notes.append(("board.joined", {"board": node["id"], "name": node["name"], "kind": kind,
-                                               "gateway": gateway["name"], "instead_of": own and own["name"]}))
-                own = node
-            elif node.get("owner") not in (None, gateway["id"]):
-                notes.append(("board.refused", {"board": node["id"], "name": node["name"], "kind": kind,
-                                                "gateway": gateway["name"], "owner": self.boards[node["owner"]]["name"]
-                                                if node["owner"] in self.boards else None}))
-            if own is node:
-                self.missing.pop((gateway["id"], kind), None)
-            elif own is not None:
-                self.missing.setdefault((gateway["id"], kind), now)
+            owner = node.get("owner")
+            if owner is None and self._noted(gateway["id"], node["id"], now):
+                notes.append(("board.waiting", {"board": node["id"], "name": node["name"], "kind": kind,
+                                                "gateway": gateway["name"]}))
+            elif owner not in (None, gateway["id"]) and self._noted(gateway["id"], node["id"], now):
+                notes.append(("board.refused", {"board": node["id"], "name": node["name"], "kind": kind, "gateway": gateway["name"],
+                                                "owner": self.boards[owner]["name"] if owner in self.boards else None}))
         return gateway, notes
 
-    def gone_for(self, gateway, kind, now):
-        since = self.missing.get((gateway, kind))
-        return 0 if since is None else now - since
-
     def binding(self, gateway, kind, now):
-        """(mode, [(address, type)]) for BIND: only its own node while that is around, or recently was; otherwise any
-        node but the other gateways' own, so that a new or spare board can join."""
-        own = self.own(gateway, kind)
-        if own is not None and self.gone_for(gateway, kind, now) < ADOPT_AFTER_MS:
-            return protocol.BIND_ONLY, [(own["key"], own.get("address_type", 1))]
-        taken = [(b["key"], b.get("address_type", 1)) for b in self.others(gateway, kind)]
+        """(mode, [(address, type)]) for BIND: its certified nodes only; or, while it has none or is looking for
+        another, any but the certified ones (its own too while looking), so that a new one can be found."""
+        own = [(b["key"], b.get("address_type", 1)) for b in self.own(gateway, kind)]
+        if own and not self.looking_for(gateway, kind, now):
+            return protocol.BIND_ONLY, own[:protocol.BIND_MAX]
+        taken = [(b["key"], b.get("address_type", 1)) for b in self.others(gateway, kind)] + own
         return (protocol.BIND_EXCEPT, taken[:protocol.BIND_MAX]) if taken else (protocol.BIND_ANY, [])
 
     def binds_due(self, state_id, gateway, now, force=False):
@@ -173,9 +211,11 @@ class Boards:
         """The link went: the next session sends every binding again."""
         self.sent = {key: value for key, value in self.sent.items() if key[0] != state_id}
 
-    def snapshot(self):
+    def snapshot(self, now=0):
         order = list(KINDS)
         names = {key: board["name"] for key, board in self.boards.items()}
         return [{**{key: board.get(key) for key in ("id", "kind", "key", "name", "first_ms", "last_ms", "usb")},
-                 "owner": board.get("owner"), "owner_name": names.get(board.get("owner"))}
+                 "owner": board.get("owner"), "owner_name": names.get(board.get("owner")),
+                 "certified": board["kind"] in CERTIFIED_KINDS and board.get("owner") is not None,
+                 "looking": [kind for kind in NODE_KINDS if self.looking_for(board["id"], kind, now)] if board["kind"] == "gateway" else []}
                 for board in sorted(self.boards.values(), key=lambda b: (order.index(b["kind"]), b["name"].casefold()))]

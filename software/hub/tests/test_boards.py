@@ -1,5 +1,5 @@
-"""Every board by its own identity, with a name of its own (the user, 11/21: "之后板子要给名称 所有板子要一一对应，以方别人
-拿不知道的板子刷了我们的固件也能用")."""
+"""Every board by its own identity, with a name of its own, and only the certified ones used (the user, 11/21: "雷达节点，
+只能用我们认证的xiao链接的雷达。灯带节点，只能用我们认证的Xiao。如果之后加更多的灯带也方便区分")."""
 import asyncio
 from pathlib import Path
 import sys
@@ -12,11 +12,11 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
 from s2i_hub.api import create_app
-from s2i_hub.boards import ADOPT_AFTER_MS, BIND_AGAIN_MS, Boards
+from s2i_hub.boards import BIND_AGAIN_MS, LOOK_MS, Boards
 from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell, identify
 from s2i_hub.hub import Config, Hub
 from s2i_hub.sources.fake_gateway import FakeGateway
-from s2i_hub.voice.link import find_port, usb_serial
+from s2i_hub.voice.link import find_port, link_serials, usb_serial
 
 R1, R2, L1 = ("D4:3A:01:02:03:04", 1), ("C0:FF:EE:00:00:02", 1), ("E1:E2:E3:E4:E5:E6", 1)
 
@@ -65,14 +65,25 @@ class Registry(unittest.TestCase):
     def report(self, serial, radar=None, light=None, now=0):
         return self.boards.gateway_report(serial, {"radar": node(radar), "light": node(light)}, now)
 
-    def test_a_board_never_seen_works_and_is_named(self):
+    def test_a_xiao_nobody_certified_is_named_and_waits(self):
+        """The user, 11/21: only our certified XIAOs, even with S²I's own software on another."""
         gateway, notes = self.report("GW-A", R1, L1)
-        self.assertEqual(gateway["name"], "Gateway 1")
-        names = {b["kind"]: b["name"] for b in self.boards.snapshot()}
-        self.assertEqual(names, {"gateway": "Gateway 1", "radar": "Radar node 1", "light": "Light node 1"})
-        self.assertEqual([kind for kind, _ in notes], ["board.new", "board.new", "board.joined", "board.new", "board.joined"])
+        names = {b["kind"]: (b["name"], b["certified"]) for b in self.boards.snapshot()}
+        self.assertEqual(names, {"gateway": ("Gateway 1", False), "radar": ("Radar node 1", False), "light": ("Light node 1", False)})
+        self.assertEqual([kind for kind, _ in notes], ["board.new", "board.new", "board.waiting", "board.new", "board.waiting"])
+        self.assertFalse(self.boards.certified(gateway["id"], "radar", R1[0]))
+        self.assertEqual(self.boards.binding(gateway["id"], "radar", 0), (p.BIND_ANY, []), "it may be found, to be certified")
+        _, notes = self.report("GW-A", R1, L1, now=1000)
+        self.assertEqual(notes, [], "waiting is noted once, not every report")
+
+    def test_certified_it_is_the_only_one_the_gateway_takes(self):
+        gateway, _ = self.report("GW-A", R1, L1)
+        self.boards.certify("radar:" + R1[0], gateway["id"], 0)
+        self.assertTrue(self.boards.certified(gateway["id"], "radar", R1[0]))
         self.assertEqual(self.boards.binding(gateway["id"], "radar", 0), (p.BIND_ONLY, [R1]))
-        self.assertEqual(Boards(self.path).snapshot(), self.boards.snapshot(), "kept across a restart")
+        self.assertTrue(Boards(self.path).certified(gateway["id"], "radar", R1[0]), "kept across a restart")
+        self.boards.uncertify("radar:" + R1[0], 0)
+        self.assertFalse(self.boards.certified(gateway["id"], "radar", R1[0]))
 
     def test_names_are_one_to_one(self):
         self.report("GW-A", R1)
@@ -86,41 +97,35 @@ class Registry(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.boards.rename("radar:nope", "x")
 
-    def test_another_rooms_node_stays_theirs(self):
+    def test_another_rooms_certified_node_stays_theirs(self):
         a, _ = self.report("GW-A", R1)
+        self.boards.certify("radar:" + R1[0], a["id"], 0)
         b, notes = self.report("GW-B", R1)   # B came up first after a power cut and took A's radar
         self.assertEqual(notes[-1][0], "board.refused")
-        self.assertEqual(self.boards.boards["radar:" + R1[0]]["owner"], a["id"])
         self.assertEqual(self.boards.binding(b["id"], "radar", 0), (p.BIND_EXCEPT, [R1]))
-        _, notes = self.report("GW-B", R2)
-        self.assertEqual(self.boards.binding(b["id"], "radar", 0), (p.BIND_ONLY, [R2]))
+        with self.assertRaisesRegex(ValueError, "certified for Gateway 1"):
+            self.boards.certify("radar:" + R1[0], b["id"], 0)
 
-    def test_a_broken_node_is_replaced_by_a_newly_flashed_one(self):
+    def test_adding_a_node_looks_for_a_while_and_the_new_one_waits(self):
         a, _ = self.report("GW-A", R1, now=0)
-        self.report("GW-A", None, now=1000)   # R1 has gone
-        self.assertEqual(self.boards.binding(a["id"], "radar", 1000 + ADOPT_AFTER_MS - 1), (p.BIND_ONLY, [R1]))
-        self.assertEqual(self.boards.binding(a["id"], "radar", 1000 + ADOPT_AFTER_MS), (p.BIND_ANY, []))
-        _, notes = self.report("GW-A", R2, now=1000 + ADOPT_AFTER_MS + 5000)
-        self.assertEqual(notes[-1], ("board.joined", {"board": "radar:" + R2[0], "name": "Radar node 2", "kind": "radar",
-                                                      "gateway": "Gateway 1", "instead_of": "Radar node 1"}))
-        self.assertIsNone(self.boards.boards["radar:" + R1[0]]["owner"], "the old one is kept, free")
-        self.assertEqual(self.boards.binding(a["id"], "radar", 10 ** 7), (p.BIND_ONLY, [R2]))
+        self.boards.certify("radar:" + R1[0], a["id"], 0)
+        self.boards.look(a["id"], "radar", 1000)
+        self.assertEqual(self.boards.binding(a["id"], "radar", 2000), (p.BIND_EXCEPT, [R1]), "its own lets go while it looks")
+        _, notes = self.report("GW-A", R2, now=3000)
+        self.assertEqual(notes[-1][0], "board.waiting")
+        self.assertFalse(self.boards.certified(a["id"], "radar", R2[0]), "found is not certified")
+        self.assertEqual(self.boards.binding(a["id"], "radar", 1000 + LOOK_MS), (p.BIND_ONLY, [R1]), "and it stops looking")
+        self.boards.look(a["id"], "radar", 4000)
+        self.boards.certify("radar:" + R2[0], a["id"], 5000)
+        self.assertEqual(self.boards.binding(a["id"], "radar", 5000), (p.BIND_ONLY, [R1, R2]), "certifying ends the look")
+        with self.assertRaises(ValueError):
+            self.boards.look(a["id"], "speaker", 0)
 
-    def test_a_spare_does_not_push_out_a_node_that_is_only_late(self):
-        a, _ = self.report("GW-A", R1, now=0)
-        self.boards.boards["radar:" + R1[0]]["owner"] = a["id"]
-        self.report("GW-B", R2, now=0)
-        self.boards.forget("gateway:GW-B")            # R2 is now nobody's
-        _, notes = self.report("GW-A", R2, now=5000)  # A restarted and took R2 before the Hub sent its binding
-        self.assertNotIn("board.joined", [kind for kind, _ in notes])
-        self.assertEqual(self.boards.binding(a["id"], "radar", 5000), (p.BIND_ONLY, [R1]))
-
-    def test_forgetting_a_gateway_lets_its_nodes_go(self):
-        self.report("GW-A", R1)
+    def test_forgetting_a_gateway_takes_its_certificates(self):
+        a, _ = self.report("GW-A", R1)
+        self.boards.certify("radar:" + R1[0], a["id"], 0)
         self.boards.forget("gateway:GW-A")
         self.assertIsNone(self.boards.boards["radar:" + R1[0]]["owner"])
-        gateway, _ = self.report("GW-C", R1)
-        self.assertEqual(self.boards.boards["radar:" + R1[0]]["owner"], gateway["id"])
 
     def test_a_damaged_file_starts_again(self):
         self.path.write_text("{ cut", encoding="utf-8")
@@ -132,9 +137,11 @@ class Registry(unittest.TestCase):
         a, _ = self.report("GW-A", R1)
         self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 0)), 2)
         self.assertEqual(self.boards.binds_due("gw-1", a["id"], 1000), [])
-        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], BIND_AGAIN_MS)), 2)
+        self.boards.certify("radar:" + R1[0], a["id"], 1000)
+        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1001)), 1, "the radar's changed")
+        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1001 + BIND_AGAIN_MS)), 2)
         self.boards.forget_sent("gw-1")
-        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], BIND_AGAIN_MS + 1)), 2)
+        self.assertEqual(len(self.boards.binds_due("gw-1", a["id"], 1002 + BIND_AGAIN_MS)), 2)
 
 
 class OnTheLink(unittest.IsolatedAsyncioTestCase):
@@ -144,26 +151,36 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         await self.fake.start()
         self.hub = Hub(Config(Path(self.folder.name), [f"127.0.0.1:{self.fake.port}"]))
         await self.hub.start()
+        self.state = self.hub.states["gw-1"]
 
     async def asyncTearDown(self):
         await self.hub.stop()
         await self.fake.stop()
         self.folder.cleanup()
 
-    async def test_the_gateway_is_named_and_told_which_nodes_are_its_own(self):
-        await wait_for(lambda: len(self.fake.binds) == 2)
-        self.assertEqual(self.fake.binds, {"radar": (p.BIND_ONLY, [R1]), "light": (p.BIND_ONLY, [L1])})
+    async def test_nothing_from_an_uncertified_xiao_is_used_until_it_is_certified(self):
+        await wait_for(lambda: len(self.fake.binds) == 2 and self.hub.gateway_nodes.get("gw-1"))
+        await asyncio.sleep(.4)
+        self.assertIsNone(self.state.frame, "the radar's frames are dropped")
+        self.assertEqual(self.fake.lights, [], "the light node is sent nothing")
+        with self.assertRaisesRegex(ValueError, "not certified"):
+            self.hub.light("gw-1", 1, 50, (255, 0, 0))
         gateway = self.hub.snapshot()["gateways"][0]
-        self.assertEqual((gateway["board"]["name"], gateway["nodes"]), ("Gateway 1", {"radar": "Radar node 1", "light": "Light node 1"}))
+        self.assertEqual(gateway["nodes"]["radar"], {"id": "radar:" + R1[0], "name": "Radar node 1", "certified": False})
+        self.hub.certify_board("radar:" + R1[0])
+        self.hub.certify_board("light:" + L1[0])
+        await wait_for(lambda: self.fake.binds.get("radar") == (p.BIND_ONLY, [R1]) and self.fake.binds.get("light") == (p.BIND_ONLY, [L1]))
+        await wait_for(lambda: self.state.frame and self.fake.lights)
         kinds = [e["kind"] for e in self.hub.timeline.list("gw-1")]
-        self.assertEqual(kinds.count("board.new"), 3)
+        self.assertEqual((kinds.count("board.waiting"), kinds.count("board.certified")), (2, 2))
 
     async def test_a_gateway_from_before_0_3_16_still_works_unnamed(self):
         self.fake.serial = None
-        self.hub.boards.boards.clear()
-        self.hub.gateway_boards.clear()
         await asyncio.sleep(.3)
-        self.assertTrue(self.hub.states["gw-1"].connected)
+        self.hub.gateway_nodes.clear()
+        self.hub.gateway_boards.clear()
+        await wait_for(lambda: self.state.frame)
+        self.assertTrue(self.hub.node_ok("gw-1", "radar"))
 
 
 class Page(unittest.TestCase):
@@ -178,29 +195,38 @@ class Page(unittest.TestCase):
         self.client.__exit__(None, None, None)
         self.folder.cleanup()
 
-    def test_boards_are_listed_renamed_and_forgotten(self):
+    def test_boards_are_listed_renamed_certified_and_forgotten(self):
         listed = self.client.get("/api/boards").json()
-        self.assertEqual([(b["name"], b["owner_name"]) for b in listed], [("Gateway 1", None), ("Radar node 1", "Gateway 1")])
+        self.assertEqual([(b["name"], b["certified"]) for b in listed], [("Gateway 1", False), ("Radar node 1", False)])
         self.assertEqual(self.client.put("/api/boards/radar:" + R1[0], json={"name": "Gateway 1"}).status_code, 422)
         renamed = self.client.put("/api/boards/radar:" + R1[0], json={"name": "Bedroom radar"})
         self.assertEqual(renamed.json()[1]["name"], "Bedroom radar")
         self.assertEqual(self.client.put("/api/boards/radar:nope", json={"name": "x"}).status_code, 404)
+        self.assertEqual(self.client.post("/api/boards/radar:" + R1[0] + "/certify").status_code, 409, "no gateway has it now")
+        self.hub.gateway_boards["gw-1"] = "gateway:GW-A"
+        self.hub.gateway_nodes["gw-1"] = {"radar": node(R1), "light": None}
+        certified = self.client.post("/api/boards/radar:" + R1[0] + "/certify").json()
+        self.assertEqual((certified[1]["certified"], certified[1]["owner_name"]), (True, "Gateway 1"))
+        looking = self.client.post("/api/boards/gateway:GW-A/look", json={"kind": "light"}).json()
+        self.assertEqual(looking[0]["looking"], ["light"])
+        self.assertEqual(self.client.post("/api/boards/gateway:GW-A/look", json={"kind": "toaster"}).status_code, 422)
+        self.assertFalse(self.client.post("/api/boards/radar:" + R1[0] + "/uncertify").json()[1]["certified"])
         self.assertEqual(len(self.client.delete("/api/boards/gateway:GW-A").json()), 1)
         self.assertEqual(self.client.delete("/api/boards/gateway:GW-A").status_code, 404)
 
 
 class Usb(unittest.TestCase):
-    def test_the_room_s_own_speaker_first_and_never_another_rooms(self):
+    def test_only_a_certified_speaker_node_is_opened(self):
         def port(device, serial, location="1-1:x.2"):
             return SimpleNamespace(device=device, vid=0x2FE3, pid=0x0004, location=location, serial_number=serial)
 
-        ports = [port("COM8", "606EDD", "1-1.2:x.0"), port("COM26", "AAA"), port("COM30", "BBB")]
+        ports = [port("COM8", "606EDD", "1-1.2:x.0"), port("COM26", "AAA"), port("COM30", "BBB"), port("COM27", "7&126CEECB&0&2")]
         self.assertEqual(find_port("auto", ports), "COM26")
-        self.assertEqual(find_port("auto", ports, prefer="BBB"), "COM30")
-        self.assertEqual(find_port("auto", ports, avoid={"AAA"}), "COM30")
-        self.assertIsNone(find_port("auto", ports, avoid={"AAA", "BBB"}))
-        self.assertEqual(find_port("COM26", ports, avoid={"AAA"}), "COM26", "a port named in Settings is used as named")
-        self.assertIsNone(usb_serial(port("COM27", "7&126CEECB&0&2")), "made up by Windows from the socket")
+        self.assertEqual(find_port("auto", ports, only={"BBB"}), "COM30")
+        self.assertIsNone(find_port("auto", ports, only=set()))
+        self.assertIsNone(find_port("COM26", ports, only={"BBB"}), "named in Settings, still certified or not opened")
+        self.assertIsNone(usb_serial(ports[3]), "made up by Windows from the socket")
+        self.assertEqual(link_serials(ports), ["AAA", "BBB"])
 
     def test_the_gateway_on_usb_says_which_it_is(self):
         class Shell(PracticeShell):

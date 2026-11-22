@@ -184,8 +184,11 @@ const TIMELINE_TEXT = {
   'routine.service': (d) => (d.started ? 'Housekeeping started' : 'Housekeeping finished'),
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'board.new': (d) => `${d.name} seen for the first time`,
-  'board.joined': (d) => `${d.name} joined ${d.gateway}${d.instead_of ? `, in place of ${d.instead_of}` : ''}`,
-  'board.refused': (d) => `${d.name} is ${d.owner ?? 'another gateway'}'s, so ${d.gateway} let it go`,
+  'board.waiting': (d) => `${d.name} is not certified${d.gateway ? `, so ${d.gateway} does not use it` : ', so it is not used'}`,
+  'board.certified': (d) => `${d.name} certified for ${d.gateway}`,
+  'board.uncertified': (d) => `${d.name} is no longer certified`,
+  'board.looking': (d) => `${d.gateway} is looking for a new ${d.kind === 'radar' ? 'radar' : 'light'} node`,
+  'board.refused': (d) => `${d.name} is certified for ${d.owner ?? 'another gateway'}, so ${d.gateway} let it go`,
   'board.renamed': (d) => `A board is now called ${d.name}`,
   'board.forgotten': (d) => `${d.name} forgotten`,
   'wifi.forgotten': (d) => `Gateway forgot ${d.ssid}`,
@@ -471,6 +474,9 @@ function sentence(g) {
   const healthy = allGood(g);
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
   if (myDrill()) return drillWords(myDrill());
+  if (g?.kind === 'gateway' && g.nodes?.radar && !g.nodes.radar.certified) {
+    return {line: 'The radar node is not certified', note: `${g.nodes.radar.name} is connected, and nothing it sends is used. If it is yours, certify it in Devices, Boards.`, tone: 'warn'};
+  }
   if (hub?.safety?.system === false) return {line: 'S²I is switched off', note: 'The radar, the light strip and the voice assistant have stopped. Switch it on at the bottom of the left-hand bar.', tone: 'wait'};
   if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
   if (g?.care?.stage === 'remind') return {line: 'Time to move about', note: 'See the card below.', tone: 'wait'};
@@ -859,12 +865,14 @@ function renderReady() {
   const items = [
     ['Fall alerts are on', safety.system !== false && safety.care !== false && safety.sensing !== false,
       safety.system === false ? 'S²I is switched off.' : safety.sensing === false ? 'Sensing is paused.' : 'Turned off in Settings.'],
-    ['The radar sees the room', g?.connected && g.radar?.state === 'online',
-      !g ? 'No real gateway is set up.' : !g.connected ? 'The gateway is not connected.' : 'The radar is not reporting.'],
+    ['The radar sees the room', g?.connected && g.radar?.state === 'online' && g.nodes?.radar?.certified !== false,
+      !g ? 'No real gateway is set up.' : !g.connected ? 'The gateway is not connected.'
+        : g.nodes?.radar?.certified === false ? 'The radar node is not certified (Devices, Boards).' : 'The radar is not reporting.'],
     ['The speaker can ask and sound the alarm', voice?.running && voice.node?.connected && safety.siren !== false,
       !voice?.running ? 'The voice assistant is not running.' : !voice.node?.connected ? 'The speaker node is not connected.' : 'The alarm sound is off (Voice).'],
-    ['The light strip can show it', g?.lights?.online && safety.alarm_light !== false,
-      !g?.lights?.online ? 'The light node is not connected.' : 'The alarm light is off (Lights).'],
+    ['The light strip can show it', g?.lights?.online && safety.alarm_light !== false && g.nodes?.light?.certified !== false,
+      g?.nodes?.light?.certified === false ? 'The light node is not certified (Devices, Boards).'
+        : !g?.lights?.online ? 'The light node is not connected.' : 'The alarm light is off (Lights).'],
     ['Staff get a message', staff?.ways?.length > 0 && !g?.staff_last?.failed?.length,
       !staff?.ways?.length ? 'Nothing is set up. Add a phone in Settings, Messages.' : `The last message did not go through (${g?.staff_last?.failed?.join(', ')}).`],
   ].map(([name, good, fix]) => ({name, good: Boolean(good), fix}));
@@ -1339,7 +1347,7 @@ function deviceDetail(g) {
       ['Points, busiest frame', radar?.status?.points_peak == null ? 'Not reported' : `${radar.status.points_peak} of 100`],
       ['Radar\'s own time, slowest frame', radarTime(radar?.status)],
       ['Heights', heightReach((stage.radar.height ?? 1.63) - RULES_LOW_M, HEIGHT_GRID[radar?.status?.profile] ?? 8)]]};
-    case 'radio': return {title: g?.nodes?.radar ?? 'Radio board', kind: 'Seeed XIAO nRF52840', note: 'Sits next to the radar and passes what it sees to the gateway over Bluetooth.', rows: [['Lost, last minute', g ? g.link.drops_60s : 'Not sure'], ['Reconnects, last minute', g ? g.link.attempts_60s : 'Not sure'],
+    case 'radio': return {title: g?.nodes?.radar?.name ?? 'Radio board', kind: 'Seeed XIAO nRF52840', note: 'Sits next to the radar and passes what it sees to the gateway over Bluetooth.', rows: [['Lost, last minute', g ? g.link.drops_60s : 'Not sure'], ['Reconnects, last minute', g ? g.link.attempts_60s : 'Not sure'],
       ['Bluetooth MTU', radar?.diag?.mtu || 'Not sure'], ['Sequence gaps', known(radar?.diag?.node_seq_gaps)], ['Parse errors', known(radar?.status?.parse_errors)], ['Serial errors', known(radar?.status?.uart_errors)]]};
     case 'gateway': return {title: g?.board?.name ?? 'Gateway', kind: 'nRF7002 DK', note: 'Collects everything over Bluetooth and sends it here over Wi-Fi. From 0.3.0 it sends a health report to Memfault every hour, and whenever one is started by hand.', rows: [['Software', gw?.version ?? (gw?.version_state === 'waiting' ? 'Asking' : 'Not reported')],
       ['Software state', gw?.confirmed === null || !gw ? 'Not reported' : gw.confirmed ? 'Permanent' : 'On trial'], ['Running for', gw?.boot_id == null ? 'Not sure' : uptime(gw.uptime_ms)], ['Restarts seen', gw?.restarts ?? 'Not sure'], ['Address', g?.address || 'Searching'], ['Build', gw?.build_id ?? 'Not reported']]};
@@ -1348,7 +1356,7 @@ function deviceDetail(g) {
       const lights = g?.lights;
       const ack = light?.last_ack;
       const showing = {off: 'Off', scene: 'A scene from the Lights page', path: 'Lighting the way', asking: 'Breathing amber: asking', alarm: 'Blinking red: calling for help'};
-      return {title: g?.nodes?.light ?? 'Light node', kind: 'Seeed XIAO nRF52840 with a WS2812B strip', note: 'Drives the light strip. It takes each command from the gateway over Bluetooth and answers that it was shown.',
+      return {title: g?.nodes?.light?.name ?? 'Light node', kind: 'Seeed XIAO nRF52840 with a WS2812B strip', note: 'Drives the light strip. It takes each command from the gateway over Bluetooth and answers that it was shown.',
         rows: [['Status', lights?.online ? 'Connected' : light?.state === 'online' ? 'Connected, not answering yet' : 'Not connected'],
           ['Showing', showing[lights?.showing] ?? 'Not sure'], ['Last command', ack ? `${ack.result === 0 ? 'Shown' : `Refused (${ack.result})`}, ${moment(ack.t_ms)}` : 'None yet'],
           ['Bluetooth MTU', light?.diag?.mtu || 'Not sure'], ['Messages from it', known(light?.diag?.packets_rx)], ['Times connected', known(light?.diag?.link_epoch)]]};
@@ -1389,15 +1397,18 @@ function renderDetail(g) {
 
 function renderDevices(g) {
   const radar = radarState(g);
-  const states = {radar, radio: {...radar, name: g?.nodes?.radar ?? undefined},
+  // A XIAO nobody has certified is connected: nothing it sends is used (boards.py)
+  const uncertified = (found) => found && !found.certified ? {tone: 'warn', word: 'Not certified'} : null;
+  const states = {radar: uncertified(g?.nodes?.radar) ?? radar, radio: {...(uncertified(g?.nodes?.radar) ?? radar), name: g?.nodes?.radar?.name},
     gateway: {...(g?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not reachable'}), name: g?.board?.name},
     hub: hubLostMs === null ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not responding'}};
   beads.update(states, device);
   const voice = hub?.voice;
   const more = {
-    light: {...(g?.lights?.online ? {tone: 'good', word: 'Working'} : g?.connected ? {tone: 'down', word: 'Not connected'} : {tone: 'down', word: 'Not sure'}),
-      name: g?.nodes?.light ?? undefined},
-    speaker: {...(!voice?.enabled ? {tone: 'warn', word: 'Off'} : voice?.node?.connected ? {tone: 'good', word: 'Working'} : {tone: 'down', word: 'Not found'}),
+    light: {...(uncertified(g?.nodes?.light) ?? (g?.lights?.online ? {tone: 'good', word: 'Working'} : g?.connected ? {tone: 'down', word: 'Not connected'} : {tone: 'down', word: 'Not sure'})),
+      name: g?.nodes?.light?.name},
+    speaker: {...(!voice?.enabled ? {tone: 'warn', word: 'Off'} : voice?.node?.connected ? {tone: 'good', word: 'Working'}
+      : voice?.node?.error?.includes('not certified') ? {tone: 'warn', word: 'Not certified'} : {tone: 'down', word: 'Not found'}),
       name: hub?.speaker_name ?? undefined},
   };
   branch.update(more, device);
@@ -1406,10 +1417,7 @@ function renderDevices(g) {
   for (const x of hub?.gateways ?? []) {
     if (x.kind !== 'gateway' || !x.connected || !x.board) continue;
     here.add(x.board.id);
-    for (const [kind, name] of Object.entries(x.nodes ?? {})) {
-      const found = name && hub.boards?.find((b) => b.kind === kind && b.name === name);
-      if (found) here.add(found.id);
-    }
+    for (const found of Object.values(x.nodes ?? {})) if (found) here.add(found.id);
   }
   const speaker = voice?.node?.connected && hub?.boards?.find((b) => b.kind === 'speaker' && b.name === hub.speaker_name);
   if (speaker) here.add(speaker.id);

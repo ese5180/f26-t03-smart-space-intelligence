@@ -84,9 +84,9 @@ static uint8_t light_data[S2I_LIGHT_WRITE_MAX];
 static bool light_writing;
 K_MSGQ_DEFINE(events, sizeof(struct event), 16, 4);
 
-/* Which nodes this gateway may take, set by the Hub so that each gateway keeps its own radar and light node when two
- * rooms' boards can hear each other (11/21: every board one to one). Until the Hub says, any node will do, so a board
- * newly flashed with this software is taken up and the Hub names it. */
+/* Which nodes this gateway may take, set by the Hub: the radar and light nodes certified for it, so that a XIAO
+ * flashed with this software but never certified is not used, and two rooms' boards stay apart (11/21). Until the Hub
+ * says, any node will do: the Hub uses nothing from one that is not certified, and lists it to be certified. */
 struct binding {
 	uint8_t mode;
 	uint8_t count;

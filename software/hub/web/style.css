@@ -318,8 +318,10 @@ input:hover, select:hover { border-color: var(--honey-deep); }
 .board-name:focus { border-color: var(--honey-deep); background: var(--oat); outline: none; }
 .board-words { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); color: var(--walnut-soft); min-width: 0; }
 .board[data-now="true"] .board-when { color: var(--sage-deep); font-weight: 700; }
+.board[data-waiting="true"] .board-status { color: var(--clay-deep); font-weight: 700; }
+.board-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 .board-words code { font-size: .85em; }
-@media (max-width: 40rem) { .board { grid-template-columns: 1fr auto; } .board-words { grid-column: 1 / -1; grid-row: 2; } }
+@media (max-width: 60rem) { .board { grid-template-columns: 1fr; } .board-actions { justify-content: flex-start; } }
 .bar { height: 14px; border-radius: 7px; background: var(--oat); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; border-radius: 7px; background: var(--sage); transition: width 200ms; }
 .later { padding: 0 var(--space-6) var(--space-6); }

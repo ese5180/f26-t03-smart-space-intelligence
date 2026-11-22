@@ -35,6 +35,7 @@ TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has 
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
+SPEAKERS_EVERY_S = 10   # how often the speaker nodes plugged in are looked for, to be certified
 DAY_S = 86_400
 MIN_FREE_BYTES = 2 * 1024 ** 3
 GOOD_FPS = 9
@@ -134,6 +135,8 @@ class Hub:
     def _packet(self, gateway_id, packet, t_ms):
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
+        if state.kind == "gateway" and packet.get("kind") in (protocol.TARGETS, protocol.POINTS) and not self.node_ok(gateway_id, "radar"):
+            return   # a radar node nobody has certified: nothing it sends is used, or kept (boards.py)
         if state.kind == "gateway" and self._keeps(packet):
             self.recorder.write(gateway_id, {**packet, "received_unix_ms": now})
         cloud, frame = state.cloud, state.frame
@@ -170,48 +173,99 @@ class Hub:
             for payload in self.boards.binds_due(state.id, board["id"], now):
                 source.send(protocol.BIND, payload)
 
+    def node_ok(self, gateway_id, kind):
+        """Whether what this gateway's node of this kind sends may be used, and it may be sent anything: it is certified
+        for this gateway, or none is connected. A gateway from before 0.3.16 says nothing of its nodes, and its are used."""
+        nodes = self.gateway_nodes.get(gateway_id)
+        found = nodes.get(kind) if nodes else None
+        return found is None or self.boards.certified(self.gateway_boards.get(gateway_id), kind, found["address"])
+
+    def _speakers_seen(self, now):
+        """Each speaker node plugged in, by its USB serial number: named, and listed to be certified if it is new. A
+        speaker node from before 11/21 gives none, and cannot be certified until its software is updated."""
+        from .voice.link import link_serials
+        room = self.states.get(self.voice.gateway()) if self.voice else None
+        notes = []
+        for serial in link_serials():
+            speaker, new = self.boards.seen("speaker", serial, now)
+            if new:
+                notes.append(("board.new", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker"}))
+            if speaker.get("owner") is None and self.boards._noted("computer", speaker["id"], now):
+                notes.append(("board.waiting", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker", "gateway": None}))
+        if notes and room is not None:
+            self._notes(room, notes, now)
+
     def _speaker_board(self, now):
-        """The speaker node the assistant has open, named and given to the room it serves when that room has none. A
-        speaker node from before 11/21 gives no USB serial number: it works, unnamed."""
+        """The speaker node the assistant has open, for its name on the page."""
         port = getattr(self.voice.link, "port", None) if self.voice else None
-        if port is None:
-            return
-        if port != self.speaker_port:
+        if port is not None and port != self.speaker_port:
             from .voice.link import port_serial
             self.speaker_port, self.speaker_serial = port, port_serial(port)
-        if not self.speaker_serial:
-            return
-        speaker, new = self.boards.seen("speaker", self.speaker_serial, now)
-        room = self.voice.gateway()
-        state = self.states.get(room)
-        gateway = self.gateway_boards.get(room)
-        notes = [("board.new", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker"})] if new else []
-        if gateway and speaker.get("owner") is None and self.boards.own(gateway, "speaker") is None:
-            speaker["owner"] = gateway
-            self.boards.save(now)
-            notes.append(("board.joined", {"board": speaker["id"], "name": speaker["name"], "kind": "speaker",
-                                           "gateway": self.boards.boards[gateway]["name"], "instead_of": None}))
-        if notes and state is not None:
-            self._notes(state, notes, now)
+        elif port is None:
+            self.speaker_port = self.speaker_serial = None
 
     def speaker_choice(self, room):
-        """For the assistant's auto port, from its own thread: (the serial number of this room's own speaker node, those
-        of other rooms' own). Another room's speaker is never opened by mistake."""
+        """For the assistant's auto port, from its own thread: the USB serial numbers of the speaker nodes it may open,
+        those certified for this room's gateway (or for any, while that gateway has not said which board it is). A
+        speaker node nobody has certified is never opened."""
         try:
             gateway = self.gateway_boards.get(room)
-            own = self.boards.own(gateway, "speaker") if gateway else None
-            others = {b["key"] for b in list(self.boards.boards.values())
-                      if b["kind"] == "speaker" and b.get("owner") not in (None, gateway)}
-            return (own["key"] if own else None), others
+            return {b["key"] for b in list(self.boards.boards.values())
+                    if b["kind"] == "speaker" and b.get("owner") is not None and (gateway is None or b["owner"] == gateway)}
         except RuntimeError:   # the boards changed while being read: the next try is a second away
-            return None, set()
+            return set()
 
     def board_names(self, gateway_id):
-        """The names of this gateway's board and of the nodes it has, for the page."""
+        """This gateway's board and the nodes it has, by name and whether each is certified, for the page."""
         board = self.boards.boards.get(self.gateway_boards.get(gateway_id))
         nodes = self.gateway_nodes.get(gateway_id) or {}
         return {"board": board and {"id": board["id"], "name": board["name"]},
-                "nodes": {kind: found and self.boards.name_of(kind, found["address"]) for kind, found in nodes.items()}}
+                "nodes": {kind: found and {"id": f"{kind}:{found['address']}", "name": self.boards.name_of(kind, found["address"]),
+                                           "certified": self.boards.certified(board and board["id"], kind, found["address"])}
+                          for kind, found in nodes.items()}}
+
+    def _push_binds(self):
+        """Every gateway hears its bindings now: a certificate given or taken changes what the others may take too."""
+        now = wall_ms()
+        for state_id, gateway in self.gateway_boards.items():
+            source = self.sources.get(state_id)
+            if source is not None and gateway in self.boards.boards:
+                for payload in self.boards.binds_due(state_id, gateway, now, force=True):
+                    source.send(protocol.BIND, payload)
+
+    def _note_boards(self, notes):
+        state = next((s for s in self.states.values() if s.kind == "gateway"), None)
+        if state is not None:
+            self._notes(state, notes, wall_ms())
+
+    def certify_board(self, wanted, gateway=None):
+        """Certify a node for a gateway: by default the gateway that has it now, or, for a speaker node, the gateway of
+        the room the assistant serves. Raises KeyError or ValueError."""
+        board = self.boards.boards[wanted]
+        if gateway is None:
+            if board["kind"] == "speaker":
+                gateway = self.gateway_boards.get(self.voice.gateway() if self.voice else None) or next(iter(self.gateway_boards.values()), None)
+            else:
+                gateway = next((self.gateway_boards.get(state_id) for state_id, nodes in self.gateway_nodes.items()
+                                if (nodes.get(board["kind"]) or {}).get("address") == board["key"]), None)
+        if gateway is None:
+            raise ValueError("No gateway has it now. Certify it while its gateway is connected and has it")
+        self.boards.certify(wanted, gateway, wall_ms())
+        self._push_binds()
+        self._note_boards([("board.certified", {"board": wanted, "name": board["name"], "gateway": self.boards.boards[gateway]["name"]})])
+        return board
+
+    def uncertify_board(self, wanted):
+        board = self.boards.uncertify(wanted, wall_ms())
+        self._push_binds()
+        self._note_boards([("board.uncertified", {"board": wanted, "name": board["name"]})])
+        return board
+
+    def look_for(self, gateway, kind):
+        """Add a radar or light node: the gateway looks for a new one for a while (boards.py)."""
+        self.boards.look(gateway, kind, wall_ms())
+        self._push_binds()
+        self._note_boards([("board.looking", {"gateway": self.boards.boards[gateway]["name"], "kind": kind})])
 
     def rename_board(self, wanted, name):
         board = self.boards.rename(wanted, name)
@@ -226,6 +280,7 @@ class Hub:
         for state_id, gateway in list(self.gateway_boards.items()):
             if gateway == wanted:
                 del self.gateway_boards[state_id]
+        self._push_binds()
         for state in self.states.values():
             if state.kind == "gateway":
                 self._notes(state, [("board.forgotten", {"board": wanted, "name": board["name"]})], wall_ms())
@@ -431,7 +486,7 @@ class Hub:
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
                 "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff(),
-                "boards": self.boards.snapshot(), "speaker_name": self.boards.name_of("speaker", self.speaker_serial),
+                "boards": self.boards.snapshot(now), "speaker_name": self.boards.name_of("speaker", self.speaker_serial),
                 "safety": self.safety()}
 
     def devices(self):
@@ -981,6 +1036,8 @@ class Hub:
             if self.voice:
                 self._guarded("voice", self.voice.tick, now)
                 self._guarded("speaker", self._speaker_board, now)
+                if ticks % SPEAKERS_EVERY_S == 0:
+                    self._guarded("speakers", self._speakers_seen, now)
             if ticks % TIDY_EVERY_S == 0:
                 self._guarded("tidy", self.tidy_records)
             self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))
@@ -1114,7 +1171,10 @@ class Hub:
         self.tasks.append(asyncio.create_task(self.sources[gateway_id].run()))
 
     def _send_light(self, gateway_id, command):
-        """Queue one command for the light node. Its seq, or None if too many are waiting."""
+        """Queue one command for the light node. Its seq, or None if too many are waiting, or the light node connected
+        is not certified, which is sent nothing (boards.py)."""
+        if not self.node_ok(gateway_id, "light"):
+            return None
         self.light_seq = (self.light_seq + 1) & 0xFFFF
         payload = protocol.encode_light_effect(self.light_seq, command["effect"], command["mask"], command["brightness"],
                                                command["color"], command["color2"], command["speed"], command["param"])
@@ -1129,6 +1189,8 @@ class Hub:
             raise ValueError("No such gateway")
         if not state.connected:
             raise ValueError("The gateway is not connected")
+        if not self.node_ok(gateway_id, "light"):
+            raise ValueError("The light node connected is not certified. Certify it in Devices, Boards, if it is yours")
         director = self.directors.get(gateway_id)
         if director and director.concerns:
             # A command by hand under the alarm left the strip dark while the Hub thought it was blinking red, and the
