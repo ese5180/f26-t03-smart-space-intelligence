@@ -13,7 +13,8 @@ from s2i_hub import protocol as p
 from s2i_hub.hub import Config, Hub
 from s2i_hub.sources.fake_gateway import FakeGateway
 from s2i_hub.voice import adpcm
-from s2i_hub.voice.gateway_link import MIC_HEADER, MIC_SAMPLES, GatewayLink
+from s2i_hub.voice.gateway_link import MIC_ALWAYS, MIC_HEADER, MIC_OFF, MIC_RESUMED, MIC_SAMPLES, MIC_SPEECH, GatewayLink
+from s2i_hub.voice.link import decode_status
 from s2i_hub.voice.link import END, MIC_GAP, PCM, SOUND, SOUNDS, VOLUME
 
 S1 = ("F0:0D:00:00:00:01", 1)
@@ -104,10 +105,42 @@ class ThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: len(self.fake.audio) >= 7)
         kinds = [frame[0] for frame in self.fake.audio]
         self.assertEqual(kinds, [5, 4, 3, PCM, PCM, PCM, END], "the microphone turned on at start, then in order")
+        self.assertEqual(self.fake.audio[0][3], MIC_SPEECH, "sent up only while someone speaks, unless asked for all")
         self.assertTrue(all(len(frame) <= p.AUDIO_FRAME_MAX for frame in self.fake.audio))
         _, seq, predictor, index = struct.unpack_from("<BHhB", self.fake.audio[4])
         first = adpcm.encode(tone(MIC_SAMPLES))[1:]
         self.assertEqual((predictor, index), first, "each speech frame says where its coder starts")
+
+    async def test_all_the_microphone_only_while_the_assistant_listens(self):
+        self.hub.certify_board("speaker:" + S1[0])
+        await wait_for(lambda: self.link.connected)
+        await wait_for(lambda: len(self.fake.audio) >= 1)
+        self.link.listen(True)
+        self.link.listen(True)
+        self.link.listen(False)
+        await wait_for(lambda: len(self.fake.audio) >= 3)
+        await asyncio.sleep(.2)
+        modes = [frame[3] for frame in self.fake.audio if frame[0] == 5]
+        self.assertEqual(modes, [MIC_SPEECH, MIC_ALWAYS, MIC_SPEECH], "sent once for each change, not every tick")
+        self.link.stop()
+        await wait_for(lambda: self.fake.audio[-1][0] == 5 and self.fake.audio[-1][3] == MIC_OFF)
+
+    async def test_speech_after_a_quiet_spell_is_not_a_gap(self):
+        self.hub.certify_board("speaker:" + S1[0])
+        await wait_for(lambda: self.link.connected)
+        state = (0, 0)
+        for seq in (0, 1, 2):   # a sentence's tail, then 1.5 s the node kept to itself
+            frame, state = mic_frame(seq, tone(MIC_SAMPLES), state)
+            self.fake.speaker_frame(frame)
+        state = (0, 0)
+        for i, seq in enumerate(range(400, 405)):
+            frame, state = mic_frame(seq, tone(MIC_SAMPLES), state, flags=MIC_RESUMED if i == 0 else 0)
+            self.fake.speaker_frame(frame)
+        await wait_for(lambda: len(self.heard) == 2)
+        self.assertEqual([len(pcm) // (2 * MIC_SAMPLES) for _, _, pcm in self.heard], [3, 5],
+                         "what came before goes on its own")
+        self.assertEqual([flags for _, flags, _ in self.heard], [0, 0], "nothing was lost, so no gap")
+        self.assertEqual(self.link.heard_gaps, 0)
 
     async def test_another_rooms_speaker_frames_are_not_heard(self):
         self.hub.certify_board("speaker:" + S1[0])
@@ -116,6 +149,14 @@ class ThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.fake.speaker_frame(mic_frame(0, tone(MIC_SAMPLES))[0])
         await asyncio.sleep(.3)
         self.assertEqual(self.heard, [])
+
+
+class Status(unittest.TestCase):
+    def test_version_2_counts_what_the_node_kept_to_itself(self):
+        v1 = struct.pack("<BBBBHIIIIII", 1, 0x40, 0, 50, 0, 0, 0, 0, 0, 0, 9)
+        self.assertNotIn("mic_heard", decode_status(v1))
+        status = decode_status(struct.pack("<BBBBHIIIIIIII", 2, 0xC0, 0, 50, 0, 0, 0, 0, 0, 0, 9, 1000, 120))
+        self.assertEqual((status["mic_heard"], status["mic_sent"], status["mic_ok"]), (1000, 120, True))
 
 
 if __name__ == "__main__":

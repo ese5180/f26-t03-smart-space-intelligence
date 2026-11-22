@@ -242,6 +242,8 @@ class VoiceService:
     def tick(self, now):
         self._follow_the_hub(now)
         self.assistant.tick(now)
+        if hasattr(self.link, "listen"):
+            self.link.listen(self.assistant.state(now) != "idle")   # while it speaks the node sends all of it anyway
 
     def wake(self):
         self.assistant.wake(wall_ms())

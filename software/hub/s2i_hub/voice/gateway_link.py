@@ -11,10 +11,12 @@ import time
 
 from .. import protocol
 from . import adpcm
-from .link import END, MIC_GAP, NodeLink, PCM, STOP, VOLUME, decode_status
+from .link import END, MIC_GAP, MIC_PLAYING, NodeLink, PCM, STOP, VOLUME, decode_status
 
 UP_MIC, UP_STATUS = 1, 2
-MIC = 5                          # down: whether the microphone is sent up
+MIC = 5                          # down: how the microphone is sent up
+MIC_OFF, MIC_ALWAYS, MIC_SPEECH = 0, 1, 2   # not at all, all of it, only while someone speaks (11/21)
+MIC_RESUMED = 4                  # the first frame after a quiet spell the node did not send: nothing was lost
 MIC_HEADER = struct.Struct("<BHBhB")
 MIC_SAMPLES = 320                # 20 ms
 MIC_LEN = MIC_HEADER.size + MIC_SAMPLES // 2
@@ -41,6 +43,7 @@ class GatewayLink(NodeLink):
         self.sent_frames = 0
         self.heard_frames = 0     # microphone frames that came up, and the gaps between them
         self.heard_gaps = 0
+        self.mic_mode = MIC_SPEECH   # the node sends only while someone speaks, unless the assistant is listening
 
     @property
     def connected(self):
@@ -52,11 +55,29 @@ class GatewayLink(NodeLink):
         self.running = True
         self.thread = threading.Thread(target=self._run, name="voice-link", daemon=True)
         self.thread.start()
-        self.send(MIC, b"\x01")
+        self.send(MIC, bytes([self.mic_mode]))
 
     def stop(self):
-        self.send(MIC, b"\x00")   # the node stops sending its microphone up
+        self.send(MIC, bytes([MIC_OFF]))   # the node stops sending its microphone up
         super().stop()
+
+    def listen(self, always):
+        """All the microphone while the assistant is awake, asking, calling for help or speaking (an answer can be
+        quiet, and "别说了" comes while it talks); otherwise only while someone speaks, which the node tells by itself."""
+        mode = MIC_ALWAYS if always else MIC_SPEECH
+        if mode != self.mic_mode:
+            self.mic_mode = mode
+            self.send(MIC, bytes([mode]))
+
+    def _deliver(self):
+        if not self.parts:
+            return
+        block = (self.blocks & 0xFFFF, self.flags, b"".join(self.parts))
+        self.blocks += 1
+        self.parts, self.flags = [], 0
+        if self.mic.full():
+            self.mic.get_nowait()
+        self.mic.put_nowait(block)
 
     def _run(self):
         """The microphone to the assistant, a 100 ms block at a time, off the Hub's own thread."""
@@ -77,21 +98,18 @@ class GatewayLink(NodeLink):
             _, seq, flags, predictor, index = MIC_HEADER.unpack_from(data)
             if index > adpcm.INDEX_MAX:
                 return
-            if self.mic_seq is not None and (seq - self.mic_seq) & 0xFFFF != 1:
+            if flags & MIC_RESUMED:
+                self._deliver()   # what came before the quiet spell goes on its own, not joined to what comes after
+            elif self.mic_seq is not None and (seq - self.mic_seq) & 0xFFFF != 1:
                 flags |= MIC_GAP
                 self.heard_gaps += 1
             self.heard_frames += 1
             self.mic_seq = seq
             pcm, _, _ = adpcm.decode(data[MIC_HEADER.size:], predictor, index)
             self.parts.append(pcm)
-            self.flags |= flags
+            self.flags |= flags & (MIC_GAP | MIC_PLAYING)   # what the assistant knows of
             if len(self.parts) == BLOCK_FRAMES:
-                block = (self.blocks & 0xFFFF, self.flags, b"".join(self.parts))
-                self.blocks += 1
-                self.parts, self.flags = [], 0
-                if self.mic.full():
-                    self.mic.get_nowait()
-                self.mic.put_nowait(block)
+                self._deliver()
         elif data[0] == UP_STATUS:
             try:
                 status = decode_status(data[1:])
@@ -103,7 +121,7 @@ class GatewayLink(NodeLink):
             if came:
                 # Newly heard from: it may have restarted, or missed what was sent while the gateway's link was down
                 # (a session starting drops what waited for it)
-                self.send(MIC, b"")
+                self.send(MIC, bytes([self.mic_mode]))
                 if self.wanted_volume is not None:
                     self.send(VOLUME, bytes([self.wanted_volume]))
             self.on_status(status)
@@ -154,6 +172,10 @@ class GatewayLink(NodeLink):
             error = ("The speaker node is not connected to the gateway" if found is None else
                      "The speaker node is connected but not certified. Certify it in Devices, Boards, if it is yours"
                      if not self.hub.node_ok(self.room(), "speaker") else "The speaker node is not answering")
+        status = self.status or {}
+        heard, sent = status.get("mic_heard"), status.get("mic_sent")
         return {"port": self.port if self.connected else None, "connected": self.connected, "error": error,
                 "status": self.status, "uncertified": False,
-                "frames": {"up": self.heard_frames, "up_gaps": self.heard_gaps, "down": self.sent_frames}}
+                "frames": {"up": self.heard_frames, "up_gaps": self.heard_gaps, "down": self.sent_frames,
+                           "mic_mode": ("off", "always", "speech")[self.mic_mode],
+                           "mic_sent_share": round(sent / heard, 3) if heard else None}}

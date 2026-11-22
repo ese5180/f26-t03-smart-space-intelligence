@@ -61,6 +61,8 @@ def decode_status(payload):
     raw = status["state"]
     status["state"] = STATES[raw & 0x3F] if raw & 0x3F < len(STATES) else "unknown"
     status["speaker_ok"] = bool(raw & 0x40)
+    if len(payload) >= STATUS.size + 8:   # version 2 (11/21): microphone frames heard, and sent over Bluetooth
+        status["mic_heard"], status["mic_sent"] = struct.unpack_from("<II", payload, STATUS.size)
     status["mic_ok"] = bool(raw & 0x80)
     return status
 
