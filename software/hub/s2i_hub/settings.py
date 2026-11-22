@@ -9,6 +9,10 @@ import sys
 
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 DEFAULTS = {
+    # The Hub's own on/off switch (the user, 11/21: "在hub里加一个开关，启动雷达灯带和语音助手的"). Off, the radar is
+    # not read, the light strip goes dark and the voice assistant stops, each keeping its own setting for when S²I is
+    # turned on again. The Hub itself keeps running, so the switch can always turn it back on.
+    "system": {"on": True},
     "room_name": "Demo room",
     "night_path": {"enabled": True, "from": "22:00", "to": "07:00", "brightness": 20, "hold_s": 60},
     "curtain_wave": {"enabled": True, "anywhere": False},
@@ -58,6 +62,19 @@ DEFAULTS = {
               "only_waker": True, "same_voice_min": .12,
               "llm_url": "http://127.0.0.1:1234/v1", "llm_model": "qwen3.5-4b", "keep_text": False},
 }
+
+
+def system_on(settings):
+    """Whether S²I is switched on. Settings from before the switch are on."""
+    try:
+        return bool(settings["system"]["on"])
+    except (KeyError, TypeError):
+        return True
+
+
+def sensing_off(settings):
+    """The radar is not read: sensing is paused in Settings, or S²I is switched off."""
+    return bool(settings["privacy"]["paused"]) or not system_on(settings)
 
 
 def merged(base, change):

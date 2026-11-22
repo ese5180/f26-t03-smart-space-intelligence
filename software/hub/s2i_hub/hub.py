@@ -14,7 +14,7 @@ from .insights import Insights
 from .lights import LightDirector
 from .rest import RestProfile
 from .rooms import Rooms, in_room
-from .settings import Settings
+from .settings import Settings, sensing_off, system_on
 from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
@@ -151,7 +151,7 @@ class Hub:
 
     def _keeps(self, packet):
         privacy = self.settings["privacy"]
-        return privacy["record"] and not (privacy["paused"] and packet.get("kind") in (protocol.TARGETS, protocol.POINTS))
+        return privacy["record"] and not (sensing_off(self.settings) and packet.get("kind") in (protocol.TARGETS, protocol.POINTS))
 
     def on_address(self, gateway_id, address):
         self.states[gateway_id].address = address
@@ -458,17 +458,21 @@ class Hub:
     def safety(self):
         """What keeps watch, each True while it does: the page says on every page what is off (UI review, 11/21)."""
         s = self.settings
-        return {"care": s["care"]["enabled"], "rest": s["rest"]["enabled"], "sensing": not s["privacy"]["paused"],
+        return {"system": system_on(s), "care": s["care"]["enabled"], "rest": s["rest"]["enabled"], "sensing": not s["privacy"]["paused"],
                 "alarm_light": s["lights"]["alarm"], "siren": s["voice"]["alarm_sound"],
                 # off, nobody is asked out loud and no siren sounds (third review); None where this Hub has no voice
                 "voice": s["voice"]["enabled"] if self.config.voice_models is not None else None,
                 "night_from": s["rest"]["night_from"]}
 
+    def voice_on(self):
+        """The assistant runs: turned on itself, and S²I switched on."""
+        return self.settings["voice"]["enabled"] and system_on(self.settings)
+
     def update_settings(self, change):
-        was = dict(self.settings["voice"])
+        was = {**self.settings["voice"], "enabled": self.voice_on()}
         kept = self.safety()
         values = self.settings.update(change)
-        self._voice_settings(was, values["voice"])
+        self._voice_settings(was, {**values["voice"], "enabled": self.voice_on()})
         now_safety = self.safety()
         changed = [(what, on) for what, on in now_safety.items() if kept[what] != on]
         if changed:   # each switch of what keeps watch is in History, for whoever asks why nobody was told
@@ -478,13 +482,37 @@ class Hub:
         for state in self.states.values():
             state.configure_care()
             now = self._clock(state, wall_ms())
-            if not values["care"]["enabled"]:
+            on = system_on(values)
+            if not (on and values["care"]["enabled"]):
                 self._notes(state, state.care.acknowledge("off"), now)
-            if not (values["care"]["enabled"] and values["rest"]["enabled"]):
+            if not (on and values["care"]["enabled"] and values["rest"]["enabled"]):
                 self._notes(state, state.rest.acknowledge(now, "off"), now)
             if state.id in self.directors:
                 self.directors[state.id].update(now)
+        if kept["system"] != now_safety["system"]:
+            self.tasks.append(asyncio.create_task(self._switched(now_safety["system"])))
         return values
+
+    async def _switched(self, on):
+        """S²I switched on or off from its own switch. Off, the language model leaves the graphics card once the
+        assistant has stopped: the assistant turned off on its own leaves it loaded, to start again quickly, but S²I
+        switched off is for when the computer is wanted for something else. Staff hear either way."""
+        if not on and self.config.voice_models is not None:
+            loading = getattr(self.voice, "model_task", None)
+            async with self.voice_lock:   # the restart that stops the assistant was queued first
+                if loading is not None and not loading.done():
+                    await asyncio.wait({loading}, timeout=QUIT_MODEL_WAIT_S)
+                if not system_on(self.settings) and self.voice is None:
+                    from .voice import lmstudio
+                    voice = self.settings["voice"]
+                    await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"])
+        room = self.settings["room_name"]
+        if on:
+            await self._tell_staff(f"S2I is watching {room} again", f"S2I was switched on, so it is watching {room} for falls again.")
+        else:
+            await self._tell_staff(f"S2I stopped watching {room}",
+                                   f"S2I was switched off on its computer, so it is no longer watching {room} for falls. "
+                                   f"Switch it on in S2I Hub to start again.")
 
     def spoken(self, gateway_id, answer):
         """An answer the speaker node heard, "fine" or "help", for the care rules (care.py and rest.py say what each can
@@ -545,16 +573,22 @@ class Hub:
 
     async def _tell_staff_closing(self):
         """Staff hear that nobody is watching the room any more: closed, the Hub had stopped looking for falls without a
-        word to anyone (fifth review, 11/21). Only for a real room, and only where a way of telling them is set up."""
+        word to anyone (fifth review, 11/21)."""
+        if not system_on(self.settings):
+            return   # they were told when it was switched off
+        room = self.settings["room_name"]
+        await self._tell_staff(f"S2I stopped watching {room}", f"S2I was closed on its computer, so it is no longer watching "
+                                                                f"{room} for falls. Open S2I Hub to start again.")
+
+    async def _tell_staff(self, title, body):
+        """A message to staff that is not about anyone: only for a real room, only where a way of telling them is set
+        up, and never in the way of whatever sent it."""
         if not any(state.kind == "gateway" for state in self.states.values()) or not self.staff()["ways"]:
             return
-        room = self.settings["room_name"]
         try:
-            await notify.send(self.settings["notify"], f"S2I stopped watching {room}",
-                              f"S2I was closed on its computer, so it is no longer watching {room} for falls. "
-                              f"Open S2I Hub to start again.", urgent=False)
-        except Exception as exc:   # closing goes on whatever happened to the message
-            print(f"hub: telling staff S2I was closed failed: {exc!r}", file=sys.stderr, flush=True)
+            await notify.send(self.settings["notify"], title, body, urgent=False)
+        except Exception as exc:
+            print(f"hub: telling staff ({title}) failed: {exc!r}", file=sys.stderr, flush=True)
 
     def writing(self):
         """What would be cut off by closing now, or None: a gateway update, or a job writing to the gateway over USB.
@@ -576,7 +610,7 @@ class Hub:
                 await asyncio.wait_for(self._stop_voice(), 20)
             except Exception as exc:   # whatever happened to the old one, the new one starts
                 print(f"voice: stopping the assistant failed: {exc!r}", file=sys.stderr, flush=True)
-            if wanted != self.voice_wanted or self.closing or not self.settings["voice"]["enabled"]:
+            if wanted != self.voice_wanted or self.closing or not self.voice_on():
                 return
             try:
                 await self._start_voice()
@@ -640,6 +674,8 @@ class Hub:
             return "A rehearsal is already running"
         if state.kind == "replay":
             return "A rehearsal needs the live room"
+        if not system_on(self.settings):
+            return "S²I is switched off. Switch it on first"
         if self.settings["privacy"]["paused"]:
             return "Sensing is paused. Turn it back on in Settings"
         if not state.connected or not state.fps(now):
@@ -840,6 +876,7 @@ class Hub:
         check("Radar height is set", self.rooms.height is not None, f"Nobody has entered it, so it is taken as {height} m. Measure from the floor to the radar and enter it in Settings, or standing and sitting will read wrongly")
         check("Space for recordings", shutil.disk_usage(self.config.data_dir.parent if not self.config.data_dir.exists() else self.config.data_dir).free >= MIN_FREE_BYTES,
               "Free up some disk space")
+        check("S²I is switched on", system_on(self.settings), "Switch it on at the bottom of the left-hand bar")
         check("Sensing is not paused", not self.settings["privacy"]["paused"], "Turn it back on in Settings")
         check("Keeping recordings", self.settings["privacy"]["record"], "Turn it on in Settings if you want a fallback recording")
         check("Recordings are being written", self.recorder.problem is None, f"{self.recorder.problem}. Free up some disk space")
@@ -979,7 +1016,7 @@ class Hub:
         self.tidy_records()
         self.tasks.append(asyncio.create_task(self._ticker()))
         self.tasks.append(asyncio.create_task(self.homeassistant.run()))
-        if self.config.voice_models is not None and self.settings["voice"]["enabled"]:
+        if self.config.voice_models is not None and self.voice_on():
             self.tasks.append(asyncio.create_task(self._restart_voice(self.voice_wanted)))
 
     def _add_gateway(self, gateway_id, kind, host, port):

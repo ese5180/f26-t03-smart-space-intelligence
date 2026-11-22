@@ -14,6 +14,7 @@ import math
 from . import protocol
 from .care import concern_key
 from .services import in_hours, minutes as clock_minutes
+from .settings import system_on
 
 
 def local_minute():
@@ -160,7 +161,7 @@ class LightDirector:
         return self.closing and self.pending is None and self.shown is not None and self.shown[0] == "off" and self.result == "ok"
 
     def wanted(self):
-        if self.closing:
+        if self.closing or not system_on(self.settings):   # switched off, the strip stays dark whatever is asked of it
             return "off", OFF
         lights = self.settings["lights"]
         if lights["alarm"] and "alert" in self.concerns.values():

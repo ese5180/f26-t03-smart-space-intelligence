@@ -53,7 +53,7 @@
   <a href="#software" data-page="software"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Software</a>
   <a href="#history" data-page="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</a>
   <a href="#settings" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
-  <button type="button" class="rail-close" id="close-open"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close</button>
+  <button type="button" class="rail-close" id="power" aria-pressed="true" aria-label="S²I is on. Switch it off"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span id="power-label">On</span></button>
   <p class="rail-foot">T03 Velo</p>
 </nav>
 
@@ -781,6 +781,11 @@
           <label class="switch"><input type="checkbox" id="set-record"> Keep recordings</label>
           <label class="field">Delete History and recordings after, days (0 keeps them) <input id="set-keep" type="number" min="0" max="3650"></label>
         </section>
+        <section class="card">
+          <h3>This computer</h3>
+          <p class="hint">Closing this window leaves S²I running and watching the room. The switch at the bottom of the left-hand bar stops and starts the radar, the light strip and the voice assistant. Close S²I Hub closes the Hub program itself, as Close S2I Hub on the desktop does.</p>
+          <button type="button" class="button" id="close-open"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close S²I Hub</button>
+        </section>
       </div>
     </section>
   </main>
@@ -788,13 +793,13 @@
 
 <dialog class="confirm" id="close-dialog" aria-labelledby="close-title">
   <form method="dialog">
-    <h2 id="close-title">Close S²I?</h2>
+    <h2 id="close-title">Close S²I Hub?</h2>
     <p class="confirm-warn" id="close-warn" hidden>Someone may need help right now. Closing ends the check-in and the alarm, and nobody will be told.</p>
     <p>The speaker and the voice assistant stop, the light strip goes dark, the language model leaves the graphics card, and the Hub and this window close.</p>
-    <p class="hint">Nothing watches the room until S²I is opened again from the desktop. The radar, the gateway and the speaker stay powered.</p>
+    <p class="hint">Nothing watches the room until S²I Hub is opened again from the desktop. The radar, the gateway and the speaker stay powered. To stop them for a while and keep the Hub, use the On switch in the left-hand bar instead.</p>
     <div class="confirm-actions">
       <button class="button" value="cancel" autofocus>Keep running</button>
-      <button class="button primary" value="close" id="close-confirm"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close S²I</button>
+      <button class="button primary" value="close" id="close-confirm"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close S²I Hub</button>
     </div>
   </form>
 </dialog>

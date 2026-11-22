@@ -18,6 +18,7 @@ Housekeeping in the room is not the guest coming back, so someone says when they
 rented with someone in it, or rented and empty for a day, is what a front desk calls a skip or a sleeper. The radar going
 quiet is mentioned too: a room that says nothing is not a room that is fine."""
 from .services import in_hours, minutes as clock_minutes
+from .settings import sensing_off
 
 MORNING_FROM = 5 * 60    # activity from here on counts as being up
 SUMMARY_AFTER_MIN = 30   # the night's summary comes this long after the night ends
@@ -249,7 +250,7 @@ class Routines:
         return [] if "mismatch" in self.open else self._raise("mismatch", t_ms, empty=deserted)
 
     def _silent(self, t_ms, reporting):
-        if reporting or self.settings["privacy"]["paused"]:
+        if reporting or sensing_off(self.settings):
             self.silent_ms = None
             return self._clear("silent")
         self.silent_ms = self.silent_ms or t_ms

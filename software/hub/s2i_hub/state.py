@@ -23,7 +23,7 @@ WAVE_AFTER_SWAP_MS = 3000   # no wave this soon after standing up or sitting dow
 from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
-from .settings import DEFAULTS
+from .settings import DEFAULTS, sensing_off
 from .zones import UNKNOWN, ZoneEngine, contains
 
 TOP_NEAR_M = .45         # sitting closer than SEATED_FROM_M, a wave takes the highest point this near the track (_top_near):
@@ -369,7 +369,7 @@ class GatewayState:
         if held["parts"] is not None and len(held["seen"]) == held["parts"]:
             self.cloud_seen_ms = now_ms
         clouds = self.cloud_seen_ms is not None and now_ms - self.cloud_seen_ms <= CLOUDLESS_MS
-        paused = self.settings["privacy"]["paused"] and self.kind != "replay"
+        paused = sensing_off(self.settings) and self.kind != "replay"
         tracking = self.settings["tracking"]
         if clouds and not paused and tracking.get("own_tracker"):
             p = self._own_frame(p, held["points"], now_ms)
@@ -523,7 +523,7 @@ class GatewayState:
         """A frame's point cloud is kept once every part has come, in room coordinates like the tracks, with any raised
         hand of those shown. A frame short of a part is never shown, and nothing is kept while watching is paused, as for
         the tracks."""
-        if self.settings["privacy"]["paused"] and self.kind != "replay":
+        if sensing_off(self.settings) and self.kind != "replay":
             self.cloud = self.cloud_parts = None
             return
         if self.cloud and self.cloud["frame"] == p["frame"]:
@@ -734,7 +734,7 @@ class GatewayState:
         self.radar.last_report_ms = now_ms
         self.frame_times.append(now_ms)
         self.link_health.frame(now_ms)
-        if self.settings["privacy"]["paused"] and self.kind != "replay":
+        if sensing_off(self.settings) and self.kind != "replay":
             self.frame = None
             notes += self._unobserved(now_ms)
         else:

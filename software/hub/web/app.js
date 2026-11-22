@@ -5,6 +5,7 @@ import {VoicePage, wakeButton} from './voice-page.js';
 import {Volume} from './volume.js';
 import {Closing} from './closing.js';
 import {SafetyBanner, ask} from './guard.js';
+import {Power} from './power.js';
 import {radarView} from './geometry.js';
 import {RoomPage, seenShare} from './room-page.js';
 import {SettingsPage} from './settings-page.js';
@@ -151,7 +152,7 @@ const TIMELINE_TEXT = {
   'care.said_fine': (d) => (d.stage === 'alert' ? 'They said they are fine but are still down. Staff were told again' : 'They said they are fine but are still down. Still watching'),
   'care.called_again': () => 'Someone asked for help again',
   'alert.told_again': (d) => `Still nobody has said they looked. Alarm raised again (${d.times} times, ${d.open_min} min)`,
-  'settings.safety': (d) => `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound', voice: 'The voice assistant'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
+  'settings.safety': (d) => d.what === 'system' ? `S²I switched ${d.on ? 'on' : 'off'}` : `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound', voice: 'The voice assistant'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
   flag: (d) => `Marked as wrong on the body view${d.what ? `: ${d.what}` : ''}`,
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
   'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
@@ -218,9 +219,11 @@ const voicePage = new VoicePage();
 const showWake = wakeButton($('wake-voice'), $('wake-voice-label'));
 const volume = new Volume();
 const safetyBanner = new SafetyBanner();
-// Closing would end a check-in or an alarm in a real room: the dialog says so first
-const closing = new Closing(() => Boolean(hub?.gateways.some((g) => g.kind === 'gateway' && g.care && g.care.stage !== 'remind'))
-  || ['asking', 'alarm'].includes(hub?.voice?.state));
+// Closing, or switching off, would end a check-in or an alarm in a real room: the dialog says so first
+const someoneMayNeedHelp = () => Boolean(hub?.gateways.some((g) => g.kind === 'gateway' && g.care && g.care.stage !== 'remind'))
+  || ['asking', 'alarm'].includes(hub?.voice?.state);
+const closing = new Closing(someoneMayNeedHelp);
+const power = new Power(someoneMayNeedHelp);
 let hub = null;
 let selected = null;
 let page = 'home';
@@ -460,6 +463,7 @@ function sentence(g) {
   const healthy = allGood(g);
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
   if (myDrill()) return drillWords(myDrill());
+  if (hub?.safety?.system === false) return {line: 'S²I is switched off', note: 'The radar, the light strip and the voice assistant have stopped. Switch it on at the bottom of the left-hand bar.', tone: 'wait'};
   if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
   if (g?.care?.stage === 'remind') return {line: 'Time to move about', note: 'See the card below.', tone: 'wait'};
   if (g?.care) return {line: g.care.stage === 'alert' ? 'Someone may need help' : 'Is everyone OK?', note: 'See the card below.', tone: g.care.stage === 'alert' ? 'bad' : 'warn'};
@@ -845,8 +849,8 @@ function renderReady() {
   const voice = hub?.voice;
   const staff = hub?.staff;
   const items = [
-    ['Fall alerts are on', safety.care !== false && safety.sensing !== false,
-      safety.sensing === false ? 'Sensing is paused.' : 'Turned off in Settings.'],
+    ['Fall alerts are on', safety.system !== false && safety.care !== false && safety.sensing !== false,
+      safety.system === false ? 'S²I is switched off.' : safety.sensing === false ? 'Sensing is paused.' : 'Turned off in Settings.'],
     ['The radar sees the room', g?.connected && g.radar?.state === 'online',
       !g ? 'No real gateway is set up.' : !g.connected ? 'The gateway is not connected.' : 'The radar is not reporting.'],
     ['The speaker can ask and sound the alarm', voice?.running && voice.node?.connected && safety.siren !== false,
@@ -1470,6 +1474,7 @@ function render() {
   safely(showWake, hub?.voice);
   safely(() => volume.show(hub?.voice));
   safely(() => safetyBanner.show(hub?.safety));
+  safely(() => power.show(hub?.safety));
   safely(renderNotices, g);
   safely(renderZones, g);
   safely(renderSoon, g);

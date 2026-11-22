@@ -20,6 +20,7 @@ export const SAFETY = {
 
 // What is off, from the Hub's state, in words for the banner, and the change that turns it all back on
 const OFF_WORDS = {
+  system: ['S²I is switched off: the radar, the light strip and the voice assistant have stopped, and nobody is being looked after', {system: {on: true}}],
   care: ['Fall alerts are off', {care: {enabled: true}}],
   rest: ['The bed and sofa rules are off', {rest: {enabled: true}}],
   sensing: ['Sensing is paused', {privacy: {paused: false}}],
@@ -54,11 +55,13 @@ export class SafetyBanner {
   }
 
   show(safety) {
-    this.off = safety ? Object.keys(OFF_WORDS).filter((key) => safety[key] === false) : [];
+    // Switched off, that says it all, and switching on brings back each part as it was set
+    this.off = !safety ? [] : safety.system === false ? ['system'] : Object.keys(OFF_WORDS).filter((key) => safety[key] === false);
     $('safety-off').hidden = !this.off.length;
     if (!this.off.length) return;
     $('safety-words').textContent = `${this.off.map((key) => OFF_WORDS[key][0]).join('. ')}.`;
-    $('safety-on').textContent = this.off.length > 1 ? 'Turn them back on' : this.off[0] === 'sensing' ? 'Carry on sensing' : 'Turn back on';
+    $('safety-on').textContent = this.off.length > 1 ? 'Turn them back on' : this.off[0] === 'sensing' ? 'Carry on sensing'
+      : this.off[0] === 'system' ? 'Switch S²I on' : 'Turn back on';
   }
 
   async turnOn() {

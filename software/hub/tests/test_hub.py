@@ -341,7 +341,7 @@ class ApiTests(unittest.TestCase):
     def test_turning_a_protection_off_shows_on_every_page_and_goes_in_history(self):
         """UI review, 11/21: one click turned fall alerts off, nothing on Home showed it, and nothing recorded it."""
         self.assertEqual(self.client.get("/api/state").json()["safety"],
-                         {"care": True, "rest": True, "sensing": True, "alarm_light": True, "siren": True, "voice": None,
+                         {"system": True, "care": True, "rest": True, "sensing": True, "alarm_light": True, "siren": True, "voice": None,
                           "night_from": "21:00"})
         self.client.put("/api/settings", json={"care": {"enabled": False}, "privacy": {"paused": True}, "room_name": "Room 9"})
         safety = self.client.get("/api/state").json()["safety"]

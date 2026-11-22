@@ -1,6 +1,7 @@
-// Close S²I from inside the Hub (11/21, "关闭系统放到hub里"): the rail's Close asks first, then the Hub closes what the
-// desktop's Close S2I Hub closes: the speaker and the assistant, the light strip, the language model, the Hub and,
-// on Windows, this window (stop.ps1 closes it and says what it closed in a small box).
+// Close S²I Hub from inside the Hub, in Settings, This computer: it asks first, then the Hub closes what the desktop's
+// Close S2I Hub closes: the speaker and the assistant, the light strip, the language model, the Hub and, on Windows,
+// this window (stop.ps1 closes it and says what it closed in a small box). Stopping the radar, the strip and the
+// assistant for a while is the rail's On switch (power.js), which keeps the Hub.
 const $ = (id) => document.getElementById(id);
 const GIVE_UP_MS = 45_000;   // stop.ps1 waits 20 s for the Hub and then stops it outright: it is over well before this
 const AGAIN = 'To open S²I again, use S2I Hub on the desktop.';
@@ -35,7 +36,7 @@ export class Closing {
 
   async close() {
     this.closing = true;
-    this.show('Closing S²I', [], 'Stopping the speaker, darkening the light strip and unloading the language model.');
+    this.show('Closing S²I Hub', [], 'Stopping the speaker, darkening the light strip and unloading the language model.');
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.stuck(), GIVE_UP_MS);
     let reply;
@@ -60,13 +61,13 @@ export class Closing {
   finished(said) {
     this.closed = true;
     clearTimeout(this.timer);
-    this.show('S²I is closed', said, `You can close this window. ${AGAIN}`);
+    this.show('S²I Hub is closed', said, `You can close this window. ${AGAIN}`);
   }
 
   stuck(why) {
     if (this.closed) return;
     this.closing = false;
-    this.show('S²I is still running', [], `${why ?? 'It did not close.'} Try again, or use Close S2I Hub on the desktop.`, true);
+    this.show('S²I Hub is still running', [], `${why ?? 'It did not close.'} Try again, or use Close S2I Hub on the desktop.`, true);
   }
 
   back() {

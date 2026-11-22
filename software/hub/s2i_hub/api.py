@@ -366,6 +366,10 @@ class HomeAssistantSettings(BaseModel):
         return self
 
 
+class SystemSettings(BaseModel):
+    on: bool
+
+
 class PrivacySettings(BaseModel):
     paused: bool
     record: bool
@@ -440,6 +444,7 @@ def checked_settings(values):
 
 
 class AllSettings(BaseModel):
+    system: SystemSettings
     room_name: str = Field(min_length=1, max_length=40)
     night_path: NightPathSettings
     curtain_wave: WaveSettings
