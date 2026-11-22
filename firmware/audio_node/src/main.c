@@ -20,6 +20,7 @@
 
 #include "audio_link.h"
 #include "ble_audio.h"
+#include "fault.h"
 #include "speaker.h"
 
 LOG_MODULE_REGISTER(audio_node, LOG_LEVEL_INF);
@@ -37,8 +38,10 @@ K_MEM_SLAB_DEFINE_STATIC(mic_slab, BLOCK_SIZE, BLOCK_COUNT, 4);
 
 static void speaker_changed(void)
 {
-	audio_link_status();
+	audio_link_status_soon();   /* called from the speaker's thread, and from Bluetooth's when a command starts it */
 }
+
+
 
 static int capture(const struct device *mic)
 {
@@ -101,6 +104,9 @@ static int capture(const struct device *mic)
 		}
 		k_mem_slab_free(&mic_slab, buffer);
 		blocks++;
+		if (blocks == FAULT_GOOD_S * 1000U / BLOCK_MS) {
+			fault_good();
+		}
 		if (blocks % STATUS_EVERY == 0) {
 			audio_link_status();
 		}
@@ -123,6 +129,7 @@ int main(void)
 	const struct device *mic = DEVICE_DT_GET(DT_ALIAS(dmic0));
 
 	LOG_INF("S2I audio node: microphone up, speech and sounds down, through the gateway");
+	fault_boot();
 	if (audio_link_init()) {
 		return -ENODEV;
 	}

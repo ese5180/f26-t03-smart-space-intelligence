@@ -10,4 +10,5 @@ target_sources(app PRIVATE
 	src/speaker.c
 	src/adpcm.c
 	src/ble_audio.c
+	src/fault.c
 )

@@ -21,6 +21,7 @@
 #include <zephyr/sys/ring_buffer.h>
 
 #include "ble_audio.h"
+#include "fault.h"
 #include "speaker.h"
 
 LOG_MODULE_REGISTER(audio_link, LOG_LEVEL_INF);
@@ -118,6 +119,21 @@ void audio_link_status(void)
 	sys_put_le32((uint32_t)atomic_get(&mic_dropped), &p[18]);
 	sys_put_le32((uint32_t)atomic_get(&bad_frames), &p[22]);
 	sys_put_le32((uint32_t)(k_uptime_get() / 1000), &p[26]);
+	uint32_t heard, sent;
+
+	ble_audio_counts(&heard, &sent);
+	sys_put_le32(heard, &p[30]);
+	sys_put_le32(sent, &p[34]);
+	const struct fault_info *f = fault_last();
+
+	sys_put_le32(f->reset_cause, &p[38]);
+	p[42] = f->count;
+	p[43] = f->reason;
+	p[44] = 0;
+	p[45] = 0;
+	sys_put_le32(f->pc, &p[46]);
+	sys_put_le32(f->lr, &p[50]);
+	memcpy(&p[54], f->thread, sizeof(f->thread));
 	p[1] |= (s.ok ? 0x40 : 0) | (atomic_get(&mic_ok) ? 0x80 : 0);
 	ble_audio_status(p, sizeof(p));
 	if (!usb) {
@@ -129,6 +145,19 @@ void audio_link_status(void)
 	k_spin_unlock(&tx_lock, key);
 	sys_put_le16(sizeof(p), &head[2]);
 	(void)put_frame(LINK_STATUS_SYNC1, head, sizeof(head), p, sizeof(p));
+}
+
+static void status_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	audio_link_status();
+}
+
+static K_WORK_DEFINE(status_work, status_work_handler);
+
+void audio_link_status_soon(void)
+{
+	(void)k_work_submit(&status_work);
 }
 
 void audio_link_set_mic_ok(bool ok)

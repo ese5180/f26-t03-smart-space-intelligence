@@ -19,6 +19,7 @@ FOREVER = 255
 MAX_PAYLOAD = 4096
 STATES = ("idle", "speaking", "sound")
 STATUS = struct.Struct("<BBBBHIIIIII")
+FAULT = struct.Struct("<IBBHII8s")   # status version 3, after the two frame counts
 STATUS_FIELDS = ("version", "state", "sound", "volume", "buffered_ms", "underruns", "overruns", "played", "mic_dropped",
                  "bad_frames", "uptime_s")
 USB_VID, USB_PID = 0x2FE3, 0x0004
@@ -63,6 +64,13 @@ def decode_status(payload):
     status["speaker_ok"] = bool(raw & 0x40)
     if len(payload) >= STATUS.size + 8:   # version 2 (11/21): microphone frames heard, and sent over Bluetooth
         status["mic_heard"], status["mic_sent"] = struct.unpack_from("<II", payload, STATUS.size)
+    if len(payload) >= STATUS.size + 8 + FAULT.size:   # version 3: how the node's start came about (its fault.h)
+        cause, count, reason, _, pc, lr, thread = FAULT.unpack_from(payload, STATUS.size + 8)
+        status["reset_cause"] = cause
+        status["faults"] = count
+        if count:
+            status["last_fault"] = {"reason": reason, "pc": f"0x{pc:08x}", "lr": f"0x{lr:08x}",
+                                    "thread": thread.split(b"\0")[0].decode("ascii", "replace")}
     status["mic_ok"] = bool(raw & 0x80)
     return status
 

@@ -23,4 +23,7 @@ void ble_audio_status(const uint8_t *payload, size_t len);
 /* Whether the gateway is connected and listening. */
 bool ble_audio_connected(void);
 
+/* Microphone frames heard, and sent up, since the node started: what sending only while someone speaks saves. */
+void ble_audio_counts(uint32_t *heard, uint32_t *sent);
+
 #endif /* AUDIO_BLE_H_ */

@@ -45,14 +45,16 @@
  * Audio frames. Speech is 16 kHz mono in IMA ADPCM, 4 bits a sample, two samples a byte with the earlier one in the low
  * nibble. Each frame carries the coder's state at its start (predictor s16 LE, step index u8), so a lost frame is only
  * a gap. All fields little endian; the first byte is the frame's type.
- *   up    MIC     type 1, seq u16, flags u8 (bit 0 frames lost before this one, bit 1 the speaker was sounding),
- *                 predictor, index, S2I_AUDIO_MIC_SAMPLES samples
+ *   up    MIC     type 1, seq u16, flags u8 (bit 0 frames lost before this one, bit 1 the speaker was sounding,
+ *                 bit 2 the first frame after a quiet spell not sent: the frames between were not lost), predictor,
+ *                 index, S2I_AUDIO_MIC_SAMPLES samples. seq counts every frame heard, sent or not.
  *   up    STATUS  type 2, the 30-byte status of audio_node/src/audio_link.h
  *   down  PCM     type 0, seq u16, predictor, index, up to S2I_AUDIO_DOWN_MAX_SAMPLES samples
  *   down  END 1, STOP 2: type, seq u16
  *   down  SOUND   type 3, seq u16, sound u8, repeat u8
  *   down  VOLUME  type 4, seq u16, level u8 (0..100)
- *   down  MIC     type 5, seq u16, on u8: whether the microphone is sent up
+ *   down  MIC     type 5, seq u16, mode u8: 0 the microphone is not sent, 1 all of it, 2 only while someone speaks
+ *                 (from 11/21; the half second before they start goes too)
  */
 #define S2I_AUDIO_FRAME_MAX       244 /* one ATT value at MTU 247 */
 #define S2I_AUDIO_UP_MIC          1
@@ -63,6 +65,10 @@
 #define S2I_AUDIO_MIN_MTU         (S2I_AUDIO_MIC_LEN + 3)
 #define S2I_AUDIO_MIC_GAP         0x01
 #define S2I_AUDIO_MIC_PLAYING     0x02
+#define S2I_AUDIO_MIC_RESUMED     0x04
+#define S2I_AUDIO_MIC_OFF         0
+#define S2I_AUDIO_MIC_ALWAYS      1
+#define S2I_AUDIO_MIC_SPEECH      2
 #define S2I_AUDIO_DOWN_PCM        0
 #define S2I_AUDIO_DOWN_END        1
 #define S2I_AUDIO_DOWN_STOP       2

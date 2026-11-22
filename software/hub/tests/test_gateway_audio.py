@@ -157,6 +157,13 @@ class Status(unittest.TestCase):
         self.assertNotIn("mic_heard", decode_status(v1))
         status = decode_status(struct.pack("<BBBBHIIIIIIII", 2, 0xC0, 0, 50, 0, 0, 0, 0, 0, 0, 9, 1000, 120))
         self.assertEqual((status["mic_heard"], status["mic_sent"], status["mic_ok"]), (1000, 120, True))
+        v3 = struct.pack("<BBBBHIIIIIIII", 3, 0xC0, 0, 50, 0, 0, 0, 0, 0, 0, 9, 1000, 120) + struct.pack(
+            "<IBBHII8s", 0x10, 1, 2, 0, 0x2F3A1, 0x2F001, b"BT RX")
+        status = decode_status(v3)
+        self.assertEqual((status["reset_cause"], status["faults"]), (0x10, 1))
+        self.assertEqual(status["last_fault"], {"reason": 2, "pc": "0x0002f3a1", "lr": "0x0002f001", "thread": "BT RX"})
+        clean = decode_status(v3[:-24] + struct.pack("<IBBHII8s", 1, 0, 0, 0, 0, 0, b""))
+        self.assertNotIn("last_fault", clean, "a start after power-on says no fault")
 
 
 if __name__ == "__main__":

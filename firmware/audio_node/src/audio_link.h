@@ -42,19 +42,25 @@ enum link_kind {
 	LINK_VOLUME = 4, /* payload: 0..100 */
 };
 
-#define LINK_STATUS_VERSION 1
-/* Status payload, 30 bytes: version u8, state u8 (enum speaker_state in bits 0-5, bit 6 speaker ok, bit 7 microphone
+#define LINK_STATUS_VERSION 3
+/* Status payload, 62 bytes: version u8, state u8 (enum speaker_state in bits 0-5, bit 6 speaker ok, bit 7 microphone
  * ok), sound u8, volume u8, buffered_ms u16, underruns u32, overruns u32, played u32, mic_dropped u32, bad_frames u32,
- * uptime_s u32. */
-#define LINK_STATUS_LEN 30
+ * uptime_s u32; from version 2 the microphone frames heard u32 and sent over Bluetooth u32; from version 3 how this
+ * start came about (fault.h): reset cause u32 (hwinfo RESET_* flags), fatal errors in a row before it u8, the last
+ * one's reason u8, two bytes kept at 0, its pc u32 and lr u32, and its thread's name, 8 bytes. */
+#define LINK_STATUS_LEN 62
 
 int audio_link_init(void);
 
 /* Queues one microphone block for the Hub; never blocks, drops and counts when the Hub falls behind. */
 void audio_link_mic(const int16_t *samples, size_t count, bool playing);
 
-/* Sends the status frame now (from any thread). */
+/* Sends the status frame now, from the thread that calls it (it takes some 300 bytes of that thread's stack). */
 void audio_link_status(void);
+
+/* Sends it soon from the system work queue: for the Bluetooth receive thread and the speaker, whose stacks are tight
+ * (11/21: a status two words longer, sent from where a command came in, is the likeliest reason a build hung). */
+void audio_link_status_soon(void);
 
 void audio_link_set_mic_ok(bool ok);
 
