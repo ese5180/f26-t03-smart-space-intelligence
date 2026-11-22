@@ -5,3 +5,12 @@ int s2i_ble_receiver_start(void);
 void s2i_ble_receiver_follow_radar(void);
 /* A light command from the Hub, for the light node. Copies it; the control thread writes it. Returns 0 or -ENOBUFS. */
 int s2i_ble_light_command(const uint8_t *data, size_t len);
+/* Which node of a role this gateway may connect to, from the Hub: any (mode 0), only the first of addrs (1), or any but
+ * those in addrs (2). addrs holds count addresses of 7 bytes each: the type, then the address with its last byte first,
+ * as bt_addr_le_t keeps it. A node already connected that the new rule leaves out is let go. Kept until the next one, or
+ * a restart. Returns 0, -EINVAL, or -ENOBUFS when the rule is kept but the node connected could not be checked yet. */
+#define S2I_BIND_ANY 0
+#define S2I_BIND_ONLY 1
+#define S2I_BIND_EXCEPT 2
+#define S2I_BIND_MAX 4
+int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count);

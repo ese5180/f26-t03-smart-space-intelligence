@@ -32,7 +32,7 @@ static struct bt_uuid_128 command_uuid = BT_UUID_INIT_128(S2I_UUID_LIGHT_COMMAND
 
 enum event_type { EV_START, EV_STOP, EV_ADV, EV_CONNECT, EV_DISCONNECT,
 	EV_MTU, EV_DISCOVERY, EV_READ, EV_SUB_STATUS, EV_SUB_DATA, EV_ERROR,
-	EV_PAUSE, EV_RESUME, EV_RECONNECT, EV_DATA_OFF, EV_SUB_POINTS, EV_LIGHT_WRITE, EV_LIGHT_WRITTEN };
+	EV_PAUSE, EV_RESUME, EV_RECONNECT, EV_DATA_OFF, EV_SUB_POINTS, EV_LIGHT_WRITE, EV_LIGHT_WRITTEN, EV_BIND };
 enum phase { IDLE, CONNECTING, MTU, DISCOVERING, READING, SUB_STATUS, SUB_DATA, READY, CLOSING,
 	PAUSED, PAUSING, SUB_POINTS };
 struct event {
@@ -83,6 +83,30 @@ static struct bt_gatt_write_params light_write;
 static uint8_t light_data[S2I_LIGHT_WRITE_MAX];
 static bool light_writing;
 K_MSGQ_DEFINE(events, sizeof(struct event), 16, 4);
+
+/* Which nodes this gateway may take, set by the Hub so that each gateway keeps its own radar and light node when two
+ * rooms' boards can hear each other (11/21: every board one to one). Until the Hub says, any node will do, so a board
+ * newly flashed with this software is taken up and the Hub names it. */
+struct binding {
+	uint8_t mode;
+	uint8_t count;
+	bt_addr_le_t addrs[S2I_BIND_MAX];
+};
+static struct binding bindings[2];
+static struct k_spinlock bind_lock;
+
+static bool allowed(int role, const bt_addr_le_t *addr)
+{
+	k_spinlock_key_t key = k_spin_lock(&bind_lock);
+	const struct binding *b = &bindings[role];
+	bool listed = false;
+	for (uint8_t i = 0; i < b->count && i < S2I_BIND_MAX; ++i) {
+		listed = listed || bt_addr_le_eq(&b->addrs[i], addr);
+	}
+	bool ok = b->mode == S2I_BIND_ANY || (b->mode == S2I_BIND_ONLY ? listed : !listed);
+	k_spin_unlock(&bind_lock, key);
+	return ok;
+}
 K_THREAD_STACK_DEFINE(control_stack, 4096);
 static struct k_thread control_thread;
 
@@ -277,7 +301,7 @@ static void scan_received(const struct bt_le_scan_recv_info *info, struct net_bu
 	if (!current_mode || !(info->adv_props & BT_GAP_ADV_PROP_CONNECTABLE)) { return; }
 	struct ad_match match = {.role = -1, .mode = current_mode};
 	bt_data_parse(ad, parse_ad, &match);
-	if (match.role >= 0 && atomic_cas(&adv_pending, 0, 1)) {
+	if (match.role >= 0 && allowed(match.role, info->addr) && atomic_cas(&adv_pending, 0, 1)) {
 		struct event e = {.type = EV_ADV, .addr = *info->addr, .role = match.role};
 		post(&e);
 	}
@@ -323,9 +347,16 @@ static int subscribe_to(struct peer *p, enum sub_kind kind)
 }
 static int subscribe(struct peer *p, bool status)
 { return subscribe_to(p, status ? SUB_KIND_STATUS : SUB_KIND_DATA); }
+static void tell_peer(const struct peer *p, bool here)
+{
+	uint8_t addr[7] = {p->addr.type};
+	memcpy(addr + 1, p->addr.a.val, sizeof(p->addr.a.val));
+	s2i_transport_ble_peer(p->role, here ? addr : NULL);
+}
 static void ready(struct peer *p)
 {
 	phase_set(p, READY);
+	tell_peer(p, true);
 	if (p->role == 0) { atomic_set(&radar_targets, 1); }
 	s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
 	LOG_INF("role=%u ready MTU=%u points=%u", p->role, bt_gatt_get_mtu(p->conn), p->points_on);
@@ -442,6 +473,14 @@ static void handle_event(struct event *e)
 		return;
 	}
 	if (e->type == EV_LIGHT_WRITE) { light_command(e->light, e->light_len); return; }
+	if (e->type == EV_BIND) {
+		struct peer *p = &peers[e->role];
+		if (p->conn && p->phase != CLOSING && !allowed(p->role, &p->addr)) {
+			LOG_INF("role=%u node is not this gateway's; letting it go", p->role);
+			close_peer(p, 0);
+		}
+		return;
+	}
 	if (e->type == EV_LIGHT_WRITTEN) {
 		light_writing = false;
 		if (e->err) {
@@ -453,7 +492,7 @@ static void handle_event(struct event *e)
 	if (e->type == EV_ADV) {
 		atomic_clear(&adv_pending);
 		struct peer *p = &peers[e->role];
-		if (!atomic_get(&mode) || p->phase != IDLE || !scan_active) { return; }
+		if (!atomic_get(&mode) || p->phase != IDLE || !scan_active || !allowed(e->role, &e->addr)) { return; }
 		bt_le_scan_stop();
 		scan_active = false;
 		scan_now = SCAN_OFF;
@@ -482,6 +521,7 @@ static void handle_event(struct event *e)
 		if (p->role == 0) { atomic_clear(&radar_targets); }
 		if (p->role == 1) { light_writing = false; p->command_handle = 0; }
 		s2i_transport_ble_link(p->role, 0, 0);
+		tell_peer(p, false);
 		bt_conn_unref(p->conn);
 		p->conn = NULL;
 		phase_set(p, IDLE);
@@ -637,6 +677,26 @@ void s2i_ble_receiver_follow_radar(void)
 	if (atomic_cas(&requested, 0, 1) && k_msgq_put(&events, &e, K_NO_WAIT)) {
 		LOG_WRN("radar start request dropped");
 	}
+}
+
+int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count)
+{
+	if (role > 1 || mode > S2I_BIND_EXCEPT || count > S2I_BIND_MAX || (mode == S2I_BIND_ONLY && count == 0) ||
+	    (count && addrs == NULL)) {
+		return -EINVAL;
+	}
+	struct binding b = {.mode = mode, .count = count};
+	for (uint8_t i = 0; i < count; ++i) {
+		b.addrs[i].type = addrs[7 * i];
+		memcpy(b.addrs[i].a.val, &addrs[7 * i + 1], sizeof(b.addrs[i].a.val));
+	}
+	k_spinlock_key_t key = k_spin_lock(&bind_lock);
+	bindings[role] = b;
+	k_spin_unlock(&bind_lock, key);
+	LOG_INF("role=%u binding mode=%u count=%u", role, mode, count);
+	struct event e = {.type = EV_BIND, .role = role};
+	/* Not post(), as for a light command: a full queue must not close the links */
+	return k_msgq_put(&events, &e, K_NO_WAIT) ? -ENOBUFS : 0;
 }
 
 int s2i_ble_light_command(const uint8_t *data, size_t len)

@@ -11,6 +11,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <memfault/core/build_info.h>
+#include <memfault/core/platform/device_info.h>
 #include <memfault/core/trace_event.h>
 #include <memfault/metrics/metrics.h>
 #include "s2i_ble.h"
@@ -32,11 +33,19 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define LIGHT_ACK 5
 #define GATEWAY_INFO 6
 #define POINTS 7
+#define IDENTITY 8          /* from 0.3.16: this board and the nodes it has, so the Hub knows each board by itself */
 #define LINK_EVENT 240
 #define TEST_INPUT 129
 #define INFO_REQUEST 130
 #define LIGHT_COMMAND 131
 #define CARE_EVENT 132
+#define BIND 133            /* from 0.3.16: which node of a role this gateway may take (s2i_ble_bind) */
+#define BIND_HEADER 4       /* format 1, role, mode, count; then count addresses of BIND_ADDR bytes */
+#define BIND_ADDR 7
+#define IDENTITY_SERIAL 20  /* the Memfault device serial, which `s2i diagnostics` shows over USB, padded with zeros */
+#define IDENTITY_PEER 8     /* connected 1/0, address type, address last byte first */
+#define IDENTITY_LEN (1 + IDENTITY_SERIAL + 2 * IDENTITY_PEER)
+#define IDENTITY_EVERY_MS 10000
 #define CARE_EVENT_LEN 4    /* format 1, event, cause, flags */
 #define CARE_CHECK 1        /* the Hub asked the person if they are all right */
 #define CARE_ALERT 2        /* nobody answered and the Hub told staff */
@@ -76,6 +85,9 @@ static int64_t peer_seen;
 static struct s2i_rx_stream streams[2] = {{.source = 255}, {.source = 255}};
 static atomic_t ble_queue_drops[2];
 static atomic_t ble_oversized[2];
+static uint8_t peer_identity[2][IDENTITY_PEER];
+static struct k_spinlock identity_lock;
+static atomic_t identity_changed;
 
 void s2i_transport_network_state(int ready)
 {
@@ -194,6 +206,19 @@ void s2i_transport_heartbeat_done(void)
 	atomic_clear(&tracks_peak);
 }
 
+void s2i_transport_ble_peer(uint8_t role, const uint8_t *addr)
+{
+	if (role > 1) { return; }
+	k_spinlock_key_t key = k_spin_lock(&identity_lock);
+	memset(peer_identity[role], 0, IDENTITY_PEER);
+	if (addr) {
+		peer_identity[role][0] = 1;
+		memcpy(&peer_identity[role][1], addr, IDENTITY_PEER - 1);
+	}
+	k_spin_unlock(&identity_lock, key);
+	atomic_set(&identity_changed, 1);
+}
+
 /* What the cloud learns of the people in the room: how often the Hub asked whether someone was all right, how often
  * it told staff, and for each alert the kind of concern. The Hub decides all of it. Where, who and for how long stay
  * on the site network. Each alert is a trace event, grouped in Memfault by its status: the cause, plus 8 if the person
@@ -305,6 +330,23 @@ static void send_gateway_info(void)
 	send_packet(GATEWAY_INFO, info, sizeof(info));
 }
 
+/* Sent when a node comes or goes, every IDENTITY_EVERY_MS, and on request: a Hub that has never heard of IDENTITY
+ * counts it as unknown and carries on. */
+static void send_identity(void)
+{
+	uint8_t identity[IDENTITY_LEN] = {1};
+	sMemfaultDeviceInfo info = {0};
+
+	memfault_platform_get_device_info(&info);
+	if (info.device_serial) {
+		strncpy((char *)&identity[1], info.device_serial, IDENTITY_SERIAL);
+	}
+	k_spinlock_key_t key = k_spin_lock(&identity_lock);
+	memcpy(&identity[1 + IDENTITY_SERIAL], peer_identity, sizeof(peer_identity));
+	k_spin_unlock(&identity_lock, key);
+	send_packet(IDENTITY, identity, sizeof(identity));
+}
+
 static bool registered(const struct sockaddr_in *sender)
 {
 	return sender ? sender->sin_addr.s_addr == peer.sin_addr.s_addr &&
@@ -324,6 +366,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
 		send_gateway_info();
+		send_identity();
 	} else if (packet[5] == LIGHT_COMMAND && registered(sender) &&
 		   (len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN || len == LAN_HEADER + S2I_LIGHT_EFFECT_LEN)) {
 		/* A steady colour or an effect, passed to the light node as it is; the node checks the values and its ACK
@@ -333,6 +376,12 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		}
 	} else if (packet[5] == CARE_EVENT && registered(sender) && len == LAN_HEADER + CARE_EVENT_LEN) {
 		if (!note_care(&packet[LAN_HEADER])) { rejected++; }
+	} else if (packet[5] == BIND && registered(sender) && len >= LAN_HEADER + BIND_HEADER &&
+		   packet[LAN_HEADER] == 1 &&
+		   len == LAN_HEADER + BIND_HEADER + BIND_ADDR * packet[LAN_HEADER + 3]) {
+		int err = s2i_ble_bind(packet[LAN_HEADER + 1], packet[LAN_HEADER + 2], &packet[LAN_HEADER + BIND_HEADER],
+				       packet[LAN_HEADER + 3]);
+		if (err == -EINVAL) { rejected++; }
 	} else if (packet[5] == TEST_INPUT && atomic_get(&allow_test) && registered(sender) &&
 		   len >= LAN_HEADER + S2I_TARGETS_HDR_LEN &&
 		   packet[LAN_HEADER + 1] != S2I_SOURCE_LIVE_RADAR &&
@@ -426,6 +475,7 @@ static void worker(void *a, void *b, void *c)
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
 	LOG_INF("TCP ready port=%d; UDP compatibility port=%d; replay input disabled", TCP_PORT, LAN_PORT);
 	int64_t next_health = 0;
+	int64_t next_identity = 0;
 	int64_t next_listen = 0;
 	atomic_val_t seen_epoch = 0;
 	while (true) {
@@ -522,6 +572,10 @@ static void worker(void *a, void *b, void *c)
 				send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
 			}
 			next_health = k_uptime_get() + 1000;
+		}
+		if (atomic_cas(&identity_changed, 1, 0) || k_uptime_get() >= next_identity) {
+			send_identity();
+			next_identity = k_uptime_get() + IDENTITY_EVERY_MS;
 		}
 		flush_tcp();
 	}

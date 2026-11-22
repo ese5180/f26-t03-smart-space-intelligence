@@ -19,3 +19,6 @@ int s2i_transport_ble_points(const uint8_t *data, size_t len);
 void s2i_transport_points_hold(bool hold);
 /* A Memfault heartbeat has been taken: the room metrics start again. */
 void s2i_transport_heartbeat_done(void);
+/* The node of a role now connected and subscribed, as 7 bytes (the type, then the address, last byte first), or NULL
+ * when it has gone. The Hub hears it in the gateway's IDENTITY, which names every board by itself. */
+void s2i_transport_ble_peer(uint8_t role, const uint8_t *addr);
