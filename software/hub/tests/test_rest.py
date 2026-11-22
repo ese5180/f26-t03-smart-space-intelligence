@@ -52,9 +52,10 @@ def rules(notes):
 class Day:
     """Frames every step_s, the person still unless told otherwise."""
 
-    def __init__(self, watch, dropped_at=lambda track: None):
+    def __init__(self, watch, dropped_at=lambda track: None, points_in=lambda zone: None):
         self.watch = watch
         self.dropped_at = dropped_at
+        self.points_in = points_in
 
     def run(self, start_ms, end_ms, step_s=10, targets=(person(),), moving_every_s=None, notes_first=()):
         out = []
@@ -63,7 +64,7 @@ class Day:
         while t < end_ms:
             moving = moving_every_s is not None and (t - start_ms) % (moving_every_s * 1000) < step_s * 1000
             motions = {target["id"]: {"track": target["id"], "toward": 3 if moving else 0, "away": 0} for target in targets}
-            out += self.watch.frame(list(targets), motions, first, t, minute_of(t), self.dropped_at)
+            out += self.watch.frame(list(targets), motions, first, t, minute_of(t), self.dropped_at, self.points_in)
             first = []
             t += step_s * 1000
         return out
@@ -118,6 +119,51 @@ class Sleep(unittest.TestCase):
         day.run(at(23), at(23, 1), notes_first=[entered(BED)])
         day.run(at(23, 1), at(23, 2), notes_first=[left(BED, lost=True)], targets=())
         self.assertEqual(rules(day.run(at(23, 2), at(7, 31, 1), targets=())), [("care.check", "sleep")])
+
+    def test_a_track_lost_in_bed_with_points_still_there_is_them_still_there(self):
+        """A body there, however still, gives the radar a point now and then: that keeps the stay."""
+        day = Day(RestWatch(settings()), points_in=lambda zone: 1)
+        day.run(at(23), at(23, 1), notes_first=[entered(BED)])
+        day.run(at(23, 1), at(23, 2), notes_first=[left(BED, lost=True)], targets=())
+        self.assertEqual(rules(day.run(at(23, 2), at(7, 31, 1), targets=())), [("care.check", "sleep")])
+
+    def test_lost_on_the_sofa_with_no_point_there_is_someone_gone(self):
+        """The user, 11/21: out at 16:53, the radar's last sight of them inside the sofa area, no point there from 16:53:20,
+        and they were asked about at 17:23 and staff told at 17:28."""
+        points = {"now": 0}
+        watch = RestWatch(settings())
+        day = Day(watch, points_in=lambda zone: points["now"])
+        day.run(at(16, 40), at(16, 53), notes_first=[entered(SOFA)], moving_every_s=60)
+        points["now"] = 0
+        notes = day.run(at(16, 53), at(17, 40), notes_first=[left(SOFA, lost=True)], targets=())
+        self.assertEqual(rules(notes), [], "never asked")
+        self.assertEqual(watch.stays, {})
+
+    def test_no_point_for_a_moment_is_not_empty(self):
+        """A still sitter's points come and go: a minute without, then one, keeps the stay."""
+        seen = iter([0] * 6 + [2] + [0] * 6 + [1] + [0] * 10_000)
+        watch = RestWatch(settings())
+        day = Day(watch, points_in=lambda zone: next(seen))
+        day.run(at(13), at(13, 1), notes_first=[entered(SOFA)])
+        day.run(at(13, 1), at(13, 3) + 30_000, notes_first=[left(SOFA, lost=True)], targets=())
+        self.assertIn("sofa", watch.stays, "two and a half minutes, never two of them without a point")
+
+    def test_an_asked_question_ends_when_the_area_has_been_empty(self):
+        points = {"now": 1}
+        watch = RestWatch(settings())
+        day = Day(watch, points_in=lambda zone: points["now"])
+        day.run(at(13), at(13, 1), notes_first=[entered(SOFA)])
+        notes = day.run(at(13, 1), at(13, 32), notes_first=[left(SOFA, lost=True)], targets=())
+        self.assertEqual(rules(notes), [("care.check", "still")])
+        points["now"] = 0
+        notes = day.run(at(13, 32), at(13, 35))
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes if kind == "care.cleared"], [("care.cleared", "left_unseen")])
+
+    def test_without_a_point_cloud_a_lost_track_is_still_kept(self):
+        day = Day(RestWatch(settings()), points_in=lambda zone: None)
+        day.run(at(13), at(13, 1), notes_first=[entered(SOFA)])
+        notes = day.run(at(13, 1), at(13, 32), notes_first=[left(SOFA, lost=True)], targets=())
+        self.assertEqual(rules(notes), [("care.check", "still")])
 
     def test_sliding_off_the_edge_and_back_is_the_same_night(self):
         day = Day(RestWatch(settings()))

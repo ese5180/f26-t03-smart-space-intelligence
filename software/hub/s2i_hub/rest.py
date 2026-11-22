@@ -3,7 +3,11 @@
 These are the user's rules of 11/10 (01-Project-Plan/床沙发与长时间不动规则_2026-11-10.md), on what the radar can and
 cannot tell. It measures no breathing, so asleep and fainted look alike. Someone on a bed reads as sitting, so a bed or a
 sofa is known only from an area drawn there. And a track can end on someone lying still, so a track that ends in a bed or
-on a sofa is them still there until they are seen leaving. Being on the floor is Care's, anywhere, and comes first.
+on a sofa is them still there until they are seen leaving, or until the area has had not one radar point in it for
+EMPTY_MS: a body there, however still, still gives the radar a point now and then. On 11/21 the user walked out at
+16:53 past the sofa, the radar's last sight of them was inside the area drawn for it, and they were asked about and
+staff told 30 minutes later, with no point in the area from 16:53:20 on. Being on the floor is Care's, anywhere, and
+comes first.
 
 - A stay in bed that goes into the night (21:00 to 09:00) is asked about 8.5 hours after it began, and staff are told 10 minutes later if
   nobody answers. Up at night and not back in bed after routines.night_s: asked, and staff told 10 minutes later. Both
@@ -34,6 +38,7 @@ PLACES = ("bed", "sofa")
 STILL_M = .45            # a resting track wanders about this much (care.py)
 MOVE_POINTS = 2          # fast points on the track in one frame that say someone moved
 LEFT_GRACE_MS = 120_000  # a track sliding off the edge of a bed is not someone getting up: back within this, the stay goes on
+EMPTY_MS = 120_000       # every track there lost and no radar point in the area this long: the area is empty
 SUDDEN_WITHIN_MS = 5000  # the drop seen this soon before arriving, or any time after, until they move
 NIGHT_LEARNED_MS = 3 * 3_600_000   # a night in bed this long is a night's sleep, worth learning from
 SPELL_LEARNED_MS = 10 * 60_000     # a still spell, or a sitting on the sofa, this long is worth learning from
@@ -93,6 +98,7 @@ class Stay:
         self.slept_asked = False   # this night's length has been asked about and answered
         self.reminded_ms = None
         self.said_fine = False     # said out loud they were fine after staff were told
+        self.empty_ms = None       # since when, with no track of theirs seen, the area has had no radar point in it
 
     @property
     def track(self):
@@ -168,9 +174,10 @@ class RestWatch:
 
     # Frames
 
-    def frame(self, targets, motions, notes, t_ms, minute, dropped_at=lambda track: None):
-        """targets are this frame's people, motions the node's summaries by track id, notes this frame's zone notes, and
-        dropped_at(track id) when that track's points last fell fast."""
+    def frame(self, targets, motions, notes, t_ms, minute, dropped_at=lambda track: None, points_in=lambda zone: None):
+        """targets are this frame's people, motions the node's summaries by track id, notes this frame's zone notes,
+        dropped_at(track id) when that track's points last fell fast, and points_in(zone id) how many of the radar's
+        points this frame are in that area, or None when there is no point cloud to tell."""
         if not self.on:
             # Off, nothing follows who comes and goes: a stay kept from before came back, when turned on again an hour
             # later, as someone still there, asked about at once and staff told (fourth review, 11/21)
@@ -194,6 +201,18 @@ class RestWatch:
                     out += self._end(stay, minute)
                 continue
             stay.night = stay.night or night   # in bed at 20:30 and still there at night is a night, from 20:30
+            if any(track in by_id for track in stay.tracks):
+                stay.empty_ms = None
+            else:
+                count = points_in(stay.zone["zone"])
+                if count:
+                    stay.empty_ms = None
+                elif count is not None:
+                    stay.empty_ms = stay.empty_ms or t_ms
+                    if t_ms - stay.empty_ms >= EMPTY_MS:
+                        stay.left_ms = stay.empty_ms   # they went unseen when the points did
+                        out += self._end(stay, minute, "left_unseen")
+                        continue
             moved = False
             for track in list(stay.tracks):
                 target = by_id.get(track)
@@ -291,8 +310,9 @@ class RestWatch:
             notes.append(("care.remind", self._detail(stay, t_ms)))
         return notes
 
-    def _end(self, stay, minute):
-        """Seen leaving and not back: they got up. What it was like is worth learning, if it was ordinary."""
+    def _end(self, stay, minute, reason="got_up"):
+        """Seen leaving and not back, or the area empty: they got up. What it was like is worth learning, if it was
+        ordinary."""
         del self.stays[stay.zone["zone"]]
         left_ms = stay.left_ms
         notes = []
@@ -302,7 +322,7 @@ class RestWatch:
             notes += self._learn("sleep", left_ms - stay.since_ms)
         if stay.zone["kind"] == "sofa" and left_ms - stay.since_ms >= SPELL_LEARNED_MS:
             notes += self._learn("sofa", left_ms - stay.since_ms)
-        return self._clear(stay, "got_up") + notes
+        return self._clear(stay, reason) + notes
 
     # Up at night, from Routines' record of it
 

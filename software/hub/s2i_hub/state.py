@@ -34,6 +34,7 @@ FOLLOWED_M, FOLLOWED_MS = 1.0, 30_000   # a track this close to where someone in
 SAME_TRACK_MS = 2000     # a track number back within this is the same track, wherever the tracker has moved it
 FRAME_EXPIRY_MS = 2000   # a position older than this is not shown
 CLOUD_PARTS_MS = 500     # a frame's point cloud parts come together; one still short of a part by then is let go
+CLOUD_FRESH_MS = 1000    # a cloud older than this says nothing about what is in an area now
 CLOUDLESS_MS = 2000      # (tracking.own_tracker) no whole cloud for this long: the node sends none, and the radar's own
                          # tracks are used as they are
 FILL_AFTER_MS = 1000     # (tracking.own_fill) the chip with no track at all this long, while our own tracker has one...
@@ -520,6 +521,15 @@ class GatewayState:
             self._points(p, now_ms)
         return notes
 
+    def _points_in(self, zone_id, now_ms):
+        """How many of the radar's points in the latest whole cloud are in this area, or None without a recent cloud
+        (a node from before 11/2 sends none, and a frame short of a part is never kept)."""
+        cloud = self.cloud
+        zone = next((z for z in self.zones.zones if z["id"] == zone_id), None)
+        if cloud is None or zone is None or now_ms - cloud["t_ms"] > CLOUD_FRESH_MS:
+            return None
+        return sum(contains(zone, point[0] / 1000, point[1] / 1000) for point in cloud["points"])
+
     def _points(self, p, now_ms):
         """A frame's point cloud is kept once every part has come, in room coordinates like the tracks, with any raised
         hand of those shown. A frame short of a part is never shown, and nothing is kept while watching is paused, as for
@@ -726,7 +736,7 @@ class GatewayState:
             notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard,
                                      self._on_sofa)
         notes += self.rest.frame(targets, {motion["track"]: motion for motion in told or []}, zone_notes, now_ms, self._minute(now_ms),
-                                 self.postures.dropped_at)
+                                 self.postures.dropped_at, lambda zone: self._points_in(zone, now_ms))
         return notes
 
     def _targets(self, p, now_ms):
