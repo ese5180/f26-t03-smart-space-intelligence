@@ -1,6 +1,8 @@
 """The voice worker's sound processing: speaking speed (WSOLA), cutting long pauses, and both for speech that comes in
 pieces. These need numpy, which only the voice environment has, so the Hub's own test run skips them; run them with
   %USERPROFILE%\\.s2i\\venvs\\voice\\Scripts\\python.exe -m unittest tests.test_voice_audio"""
+import threading
+import time
 import unittest
 
 try:
@@ -252,12 +254,17 @@ class ListenTests(unittest.TestCase):
         w.kws_stream = w.stop_stream = stream
         w.recognise = lambda speech: (text, "zh" if text else "")
         w.voiceprint = lambda speech: None
+        writing = threading.Thread(target=w.writing, daemon=True)   # as main() starts it (B-121)
+        writing.start()
         w.listen()
+        end = time.monotonic() + 5
+        while (w.to_write or not w.heard.empty()) and time.monotonic() < end:
+            time.sleep(.01)
         return sent
 
     @staticmethod
     def sentence(windows):
-        return [{"start": 0}] + [None] * (windows - 2) + [{"end": 0}]
+        return [{"start": 0}] + [None] * (windows - 2) + [{"end": windows * W.WINDOW}]   # the VAD's own sample count (B-032)
 
     def test_someone_speaking_is_told_at_the_start_and_at_the_end(self):
         sent = self.listen(self.sentence(30), text="今天天气怎么样")
@@ -270,7 +277,7 @@ class ListenTests(unittest.TestCase):
         before "我在呢"."""
         sent = self.listen(self.sentence(40), text="", keyword="小i")
         wakes = [m[1] for m in sent if m[0] == "wake"]
-        self.assertEqual(wakes[0], {"by": "keyword", "word": "小i"})
+        self.assertEqual(wakes[0], {"by": "keyword", "word": "小i", "stream": 0})
         self.assertTrue(wakes[-1].get("alone"))
         self.assertEqual(sent[-1], ("hearing", False))
 

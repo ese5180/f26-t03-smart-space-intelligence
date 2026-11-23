@@ -36,6 +36,8 @@ MIN_VOICED_S = .2              # speech the VAD heard, from its start to its end
 ASR_TOKENS = 96                # the GPU recogniser stops here; a sentence that does was going round in a loop (B-032)
 MAX_SPEECH_S = 8.0
 MIN_SILENCE_MS = 450          # a pause this long ends a sentence
+HEARD_KEPT = 8                # sentences waiting to be written down; past this one is let go, and the Hub told
+WRITING_STUCK_S = 45          # one sentence written down for longer than this: the worker stops answering pings
 WAKE_ALONE_S = .7             # this little speech after the keyword spotter fired: the wake word was said on its own
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
@@ -326,11 +328,21 @@ class Worker:
         self.echo_in = self.echo_out = 0.0   # energy into and out of the echo canceller, for its report
         self.cache = self.models / "phrases"
         self.cache.mkdir(parents=True, exist_ok=True)
+        # Sentences are written down in a thread of their own (see writing), and the Hub is told someone is being
+        # heard from the start of a sentence until what was heard has been sent
+        self.heard = queue.Queue(HEARD_KEPT)
+        self.hearing_lock = threading.Lock()
+        self.in_speech = False            # the VAD is in a sentence
+        self.to_write = 0                 # sentences handed on and not yet written down
+        self.hearing_said = False         # what the Hub was last told
+        self.writing_since = None         # when the sentence being written down was taken up (time.monotonic)
+        self.broken = None                # what stopped the writing thread: the listening loop raises it
 
     def send(self, *message):
         if message[0] in ("wake", "sentence") and isinstance(message[1], dict):
-            # the stream it was heard in, so the Hub lets go of an earlier one's (Codex's review 15, B-103)
-            message = (message[0], {**message[1], "stream": getattr(self, "stream", 0)}, *message[2:])
+            # the stream it was heard in, so the Hub lets go of an earlier one's (Codex's review 15, B-103); a
+            # sentence written down later says the stream it ended in
+            message = (message[0], {"stream": getattr(self, "stream", 0), **message[1]}, *message[2:])
         with self.send_lock:
             self.conn.send(message)
 
@@ -449,6 +461,77 @@ class Worker:
         self.sensevoice.decode_stream(s)
         return s.result.text.strip(), (getattr(s.result, "lang", "") or "").strip("<|>")
 
+    def tell_hearing(self, speaking=None, handed=0, written=0):
+        """Whether someone is being heard, as the Hub is told it: from the start of a sentence until it has been
+        written down and sent, as before the writing had a thread of its own, so that nothing is said into the gap
+        (B-121). Both threads change it."""
+        with self.hearing_lock:
+            if speaking is not None:
+                self.in_speech = speaking
+            self.to_write += handed - written
+            on = self.in_speech or self.to_write > 0
+            if on != self.hearing_said:
+                self.hearing_said = on
+                self.send("hearing", on)
+
+    def hand_on(self, speech, keyword, ended, alone):
+        """A sentence heard, to be written down in the writing thread, with the stream it was heard in: the listening
+        loop goes straight back to the wake word and "stop"."""
+        self.tell_hearing(speaking=False, handed=1)
+        try:
+            self.heard.put_nowait((speech, keyword, ended, alone, getattr(self, "stream", 0)))
+        except queue.Full:
+            self.tell_hearing(written=1)
+            self.send("error", f"recognition: {HEARD_KEPT} sentences waiting, one let go")
+
+    def writing(self):
+        """Writes down each sentence heard. In the listening loop, as it was, the wake word and "stop" went unheard
+        for as long as it took, up to seconds on the CPU (review of 11/23, B-121). In order: a wake word said on its
+        own after a sentence comes after it."""
+        while True:
+            job = self.heard.get()
+            with self.hearing_lock:
+                self.writing_since = time.monotonic()
+            try:
+                self.write_down(*job)
+            except Exception as exc:
+                self.broken = exc   # the GPU is left unusable: the listening loop raises it, and the Hub starts afresh
+                return
+            finally:
+                with self.hearing_lock:
+                    self.writing_since = None
+                self.tell_hearing(written=1)
+
+    def write_down(self, speech, keyword, ended, alone, stream):
+        if alone:
+            # Only the wake word: said so, without writing it down
+            self.send("wake", {"by": "keyword", "word": keyword, "alone": True, "voice": self.voiceprint(speech),
+                               "stream": stream})
+            return
+        started = time.perf_counter()
+        try:
+            text, lang = self.recognise(speech)
+        except Exception as exc:
+            if "CUDA" in repr(exc):
+                raise
+            self.send("error", f"recognition: {exc!r}")   # one sentence lost, not the assistant
+            text, lang = "", ""
+        if text:
+            self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
+                                   "asr_ms": round(1000 * (time.perf_counter() - started)),
+                                   "cut_short": bool(getattr(self, "cut_short", False)),
+                                   "keyword": keyword, "voice": self.voiceprint(speech), "stream": stream})
+        elif keyword and ended:
+            # its name, and nothing written down after it: the name alone, said at once
+            self.send("wake", {"by": "keyword", "word": keyword, "alone": True, "voice": self.voiceprint(speech),
+                               "stream": stream})
+
+    def answers_pings(self):
+        """The writing thread is alive and not stuck on one sentence: otherwise no pong, and the Hub ends the worker
+        and starts another (B-067), as it did when writing down was in this loop."""
+        since = self.writing_since
+        return since is None or time.monotonic() - since < WRITING_STUCK_S
+
     def listen(self):
         np, torch = self.np, self.torch
         pending = np.zeros(0, np.float32)
@@ -462,6 +545,8 @@ class Worker:
         hp_b, hp_a, hp_state = [alpha, -alpha], [1.0, -alpha], np.zeros(1)
         while True:
             message = self.conn.recv()
+            if self.broken is not None:
+                raise self.broken
             kind = message[0]
             if kind == "quit":
                 return
@@ -477,7 +562,8 @@ class Worker:
                 self.cancelled.add(message[1])
                 continue
             if kind == "ping":   # from this loop, so a loop that has stopped answers nothing (B-067)
-                self.send("pong", message[1])
+                if self.answers_pings():
+                    self.send("pong", message[1])
                 continue
             if kind == "speed":
                 self.speed = min(1.6, max(.6, float(message[1])))
@@ -537,8 +623,7 @@ class Worker:
                     self.stream = message[1]   # a new microphone stream: what follows is heard in it
                 self.vad.reset_states()
                 pending = np.zeros(0, np.float32)
-                if speech is not None:
-                    self.send("hearing", False)   # the speech being heard is let go
+                self.tell_hearing(speaking=False)   # the speech being heard is let go
                 speech, kws_hit = None, None
                 self.kws.reset_stream(self.kws_stream)
                 self.stop_kws.reset_stream(self.stop_stream)
@@ -571,34 +656,17 @@ class Worker:
                 if event and "start" in event and speech is None:
                     speech = np.concatenate([history, chunk])
                     voiced_from = event["start"]   # the VAD's own sample count
-                    self.send("hearing", True)   # someone is speaking: nothing is said over them (sixth review)
+                    self.tell_hearing(speaking=True)   # someone is speaking: nothing is said over them (sixth review)
                 ended = event and "end" in event and speech is not None
                 # what the VAD heard as speech, not the buffer with the 0.25 s before it and the pause after it: a
                 # 32 ms blip after a full pre-roll passed the buffer's length (Codex's review 13, B-032)
                 voiced = ((event["end"] if ended else getattr(self.vad, "current_sample", 0)) - voiced_from) if speech is not None else 0
                 if speech is not None and (ended or len(speech) >= MAX_SPEECH_S * RATE):
-                    if kws_hit and ended and len(speech) - (kws_at or 0) < WAKE_ALONE_S * RATE:
-                        # Only the wake word: say so at once, without writing it down
-                        self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True, "voice": self.voiceprint(speech)})
-                    elif len(speech) >= MIN_SPEECH_S * RATE and voiced >= MIN_VOICED_S * RATE:
-                        started = time.perf_counter()
-                        try:
-                            text, lang = self.recognise(speech)
-                        except Exception as exc:
-                            if "CUDA" in repr(exc):
-                                raise   # the GPU is left unusable: the Hub starts a fresh worker
-                            self.send("error", f"recognition: {exc!r}")   # one sentence lost, not the assistant
-                            text, lang = "", ""
-                        if text:
-                            self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
-                                                   "asr_ms": round(1000 * (time.perf_counter() - started)),
-                                                   "cut_short": bool(getattr(self, "cut_short", False)),
-                                                   "keyword": kws_hit, "voice": self.voiceprint(speech)})
-                        elif kws_hit and ended:
-                            # its name, and nothing written down after it: the name alone, said at once
-                            self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True,
-                                               "voice": self.voiceprint(speech)})
-                    self.send("hearing", False)
+                    alone = bool(kws_hit and ended and len(speech) - (kws_at or 0) < WAKE_ALONE_S * RATE)
+                    if alone or len(speech) >= MIN_SPEECH_S * RATE and voiced >= MIN_VOICED_S * RATE:
+                        self.hand_on(speech, kws_hit, ended, alone)
+                    else:
+                        self.tell_hearing(speaking=False)
                     speech, kws_hit, kws_at = None, None, None
                     if not ended:
                         self.vad.reset_states()
@@ -949,6 +1017,7 @@ def main():
     try:
         worker.load()
         threading.Thread(target=worker.speaking, name="speaking", daemon=True).start()
+        threading.Thread(target=worker.writing, name="writing", daemon=True).start()
         worker.listen()
     except (EOFError, ConnectionError):
         pass
