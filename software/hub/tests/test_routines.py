@@ -73,6 +73,15 @@ class Bathroom(unittest.TestCase):
     def go_in(self, at_min=0):
         return self.routines.note(*entered("bathroom", "Bathroom"), at_min * MIN_MS, DAY)
 
+    def test_a_reminder_of_a_bathroom_no_longer_drawn_ends_with_it(self):
+        """B-096: renamed or taken out in Areas, its reminder stayed on Home for good."""
+        self.go_in()
+        run(self.routines, 60, occupancy=lambda t: empty(0))
+        self.assertIn("bathroom", self.routines.open)
+        notes = self.routines.layout([{"id": "b2", "name": "Washroom", "kind": "bathroom", "x0": 0, "y0": 0, "x1": 1, "y1": 1}])
+        self.assertEqual(notes, [("routine.cleared", {"what": "bathroom", "reason": "layout"})])
+        self.assertNotIn("bathroom", self.routines.open)
+
     def test_a_short_visit_raises_nothing(self):
         self.go_in()
         self.routines.note(*left("bathroom"), 5 * MIN_MS, DAY)
@@ -254,6 +263,14 @@ class NightSummary(unittest.TestCase):
         summary = next(detail for kind, detail in run(self.routines, 1, start_min=650, minute=9 * 60 + 30) if kind == "routine.night_summary")
         self.assertEqual((summary["bed_at"], summary["up_at"], summary["in_bed_min"]), ("22:40", "07:00", 500))
 
+    def test_in_bed_before_the_night_began_is_in_bed_for_it(self):
+        """B-094: in bed at 20:50, the night from 21:00: no going to bed came at night, and the summary said 0 min."""
+        self.routines.note(*entered("bed"), 0, 20 * 60 + 50)
+        run(self.routines, 1, start_min=10, minute=21 * 60)   # the night begins with them in bed
+        self.routines.note(*left("bed"), 600 * MIN_MS, 6 * 60 + 50)
+        summary = next(detail for kind, detail in run(self.routines, 1, start_min=640, minute=9 * 60 + 30) if kind == "routine.night_summary")
+        self.assertEqual((summary["bed_at"], summary["up_at"], summary["in_bed_min"]), ("20:50", "06:50", 600))
+
     def test_still_in_bed_at_the_summary_is_counted_to_then(self):
         run(self.routines, 1, minute=NIGHT)
         self.routines.note(*entered("bed"), 0, 23 * 60)
@@ -300,6 +317,13 @@ class Morning(unittest.TestCase):
     def test_someone_seen_elsewhere_is_up(self):
         self.routines.note(*entered("path"), MIN_MS, MORNING)
         self.assertEqual(run(self.routines, 5, start_min=2, minute=10 * 60), [])
+
+    def test_someone_seen_out_of_bed_with_nobody_in_it_is_up_whatever_the_areas_said(self):
+        """B-095: their track lost in bed, they got up where no area is drawn: at 10:00, "has not been up yet"."""
+        self.routines.note(*left("bed", lost=True), MIN_MS, MORNING)
+        up = lambda t: {"state": "occupied", "since_ms": t, "up_out_of_bed": True}
+        run(self.routines, 5, start_min=2, minute=7 * 60, occupancy=up)
+        self.assertEqual(kinds(run(self.routines, 5, start_min=10, minute=10 * 60)), [])
 
     def test_a_track_ending_in_bed_is_not_being_up(self):
         self.routines.note(*left("bed", lost=True), MIN_MS, MORNING)

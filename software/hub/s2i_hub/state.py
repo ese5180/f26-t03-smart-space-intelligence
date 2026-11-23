@@ -286,6 +286,15 @@ class GatewayState:
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms, self.beyond_ms or 0)
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
+    def _up_out_of_bed(self, now_ms):
+        """Someone seen now outside every bed area, with nobody in one: for the morning rule, up (B-095)."""
+        if not self._frame_is_fresh(now_ms) or not self.frame or not self.frame.get("targets"):
+            return False
+        beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
+        if any(self.zones.state.get(zone["id"]) == "occupied" for zone in beds):
+            return False
+        return any((self.zones.holding(target["id"]) or {}).get("kind") != "bed" for target in self.frame["targets"])
+
     def _anchor(self, targets, now_ms):
         if not targets:
             return
@@ -316,7 +325,7 @@ class GatewayState:
             self.forget_rest()
         notes = self.zones.no_data(now_ms)
         self.zones.set_zones(zones)
-        self.routines.layout(zones)
+        notes += self.routines.layout(zones)
         notes += self.rest.layout(zones, now_ms)
         return self._serve(notes, now_ms)
 
@@ -934,7 +943,8 @@ class GatewayState:
         reporting = not self.framed or self.reporting(now_ms)
         if not reporting:
             notes += self.care.tick(now_ms)
-        notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
+        occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms)}
+        notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting)
 
     def concern(self, now_ms):

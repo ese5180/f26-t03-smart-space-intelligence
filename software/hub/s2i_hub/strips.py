@@ -96,12 +96,15 @@ def overlapping(lights, wall, at, length):
 
 
 def with_measured(shape, found):
-    """The room with the measured strip in place of any drawn where it is, keeping that one's height and LED count."""
+    """The room with the measured strip in place of any drawn where it is, keeping that one's height and LED count. It
+    is the strip the light node drives, so it comes first, the one following and the practice stops go by: put last, two
+    strips drawn [A, B] became [B, A'], and following someone went by B (review of 11/23, B-091). The rest keep their
+    order."""
     lights = list(shape.get("lights") or [])
     same = overlapping(lights, found["wall"], found["at"], found["length"])
     kept = same[0] if same else {"height": DEFAULT_HEIGHT_M, "leds": DEFAULT_LEDS}
     strip = {"wall": found["wall"], "at": found["at"], "length": found["length"], "height": kept["height"], "leds": kept["leds"]}
-    return {**shape, "lights": [*(s for s in lights if s not in same), strip]}
+    return {**shape, "lights": [strip, *(s for s in lights if s not in same)]}
 
 
 def practice_stops(outline, lights=(), radar=None, inward_m=.35):

@@ -430,5 +430,19 @@ class DayCounts(unittest.TestCase):
                 self.assertAlmostEqual(sum(cells.values()), 100, delta=.5, msg=fps)
 
 
+class MeasuredStripFirst(unittest.TestCase):
+    def test_the_strip_measured_is_the_one_followed(self):
+        """B-091: [A, B] drawn, A measured: [B, A'], and following went by B."""
+        from s2i_hub import strips
+        a = {"wall": 0, "at": .5, "length": 1.0, "height": .3, "leds": 30}
+        b = {"wall": 2, "at": .2, "length": 2.0, "height": .4, "leds": 60}
+        shape = {"outline": [[0, 0], [4, 0], [4, 3], [0, 3]], "lights": [a, b]}
+        lights = strips.with_measured(shape, {"wall": 0, "at": .6, "length": 1.1})["lights"]
+        self.assertEqual([(s["wall"], s["at"]) for s in lights], [(0, .6), (2, .2)])
+        self.assertEqual((lights[0]["height"], lights[0]["leds"]), (.3, 30), "the drawn one's height and LEDs kept")
+        lights = strips.with_measured(shape, {"wall": 2, "at": .3, "length": 1.8})["lights"]
+        self.assertEqual([(s["wall"], s["at"]) for s in lights], [(2, .3), (0, .5)], "the node's strip was B")
+
+
 if __name__ == "__main__":
     unittest.main()

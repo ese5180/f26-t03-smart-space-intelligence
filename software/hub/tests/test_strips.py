@@ -60,7 +60,7 @@ class MeasuredTests(unittest.TestCase):
         other = {"wall": 2, "at": 0, "length": 1, "height": .3, "leds": 60}
         shape = {"outline": L_ROOM, "lights": [drawn, other]}
         made = strips.with_measured(shape, {"wall": 0, "at": 1.0, "length": 1.5})
-        self.assertEqual(made["lights"], [other, {"wall": 0, "at": 1.0, "length": 1.5, "height": 1.0, "leds": 30}])
+        self.assertEqual(made["lights"], [{"wall": 0, "at": 1.0, "length": 1.5, "height": 1.0, "leds": 30}, other])   # the node's strip first (B-091)
         self.assertEqual(shape["lights"], [drawn, other])
 
     def test_a_new_strip_is_added_with_the_usual_height(self):

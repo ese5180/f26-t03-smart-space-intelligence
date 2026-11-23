@@ -21,6 +21,7 @@ from .services import in_hours, minutes as clock_minutes
 from .settings import sensing_off
 
 MORNING_FROM = 5 * 60    # activity from here on counts as being up
+BED_SINCE_MS = 12 * 3600_000   # in bed before the night began counts from then if no longer ago than this
 SUMMARY_AFTER_MIN = 30   # the night's summary comes this long after the night ends
 SETTLED_MS = 10 * 60_000 # in bed this long before getting up counts as a night trip
 TRIP_MS = 60_000         # back within this was not really up
@@ -45,6 +46,7 @@ class Routines:
         self.visit = None        # {"name", "since_ms", "left_ms", "counted"}: left_ms is None while the track is in the area
         self.bed_ms = None       # when someone settled in the bed area
         self.in_bed_ms = None    # when someone got into bed at night, until seen getting out, for the night's summary
+        self.bed_since = None    # when someone last got into bed, at any hour, until seen getting out (B-094)
         self.up_ms = None        # when someone was seen out of bed at night
         self.up_counted = False
         self.seen_up = False     # someone was up and about this morning
@@ -112,6 +114,7 @@ class Routines:
         self.up_ms = None
         self.bed_ms = None
         self.in_bed_ms = None
+        self.bed_since = None
         self.door_ms = None
         return [note for what in list(self.open) if what not in ("dnd", "service") for note in self._clear(what, "unknown")]  # that is the guest's own switch
 
@@ -141,11 +144,16 @@ class Routines:
         return []
 
     def layout(self, zones):
-        """New areas: a visit to a bathroom, or a night in a bed, that is no longer drawn ends with it."""
+        """New areas: a visit to a bathroom, or a night in a bed, that is no longer drawn ends with it, and so does the
+        reminder of that visit: kept, "A long time in the bathroom" stayed on Home for good (review of 11/23, B-096).
+        Returns the notes."""
+        notes = []
         if self.visit and not any(z["kind"] == "bathroom" and z["name"] == self.visit["name"] for z in zones):
             self.visit = None
+            notes += self._clear("bathroom", "layout")
         if not any(z["kind"] == "bed" for z in zones):
-            self.bed_ms = self.in_bed_ms = None
+            self.bed_ms = self.in_bed_ms = self.bed_since = None
+        return notes
 
     def note(self, kind, detail, t_ms, minute):
         """Called for each timeline note of this source. Areas going unknown forget who is where only once they have
@@ -180,6 +188,10 @@ class Routines:
     def _bed_times(self, t_ms, minute, arriving, lost):
         """When they went to bed at night and got up, for the morning summary (user, 11/10). A track lost in bed is
         them still there."""
+        if arriving:
+            self.bed_since = (t_ms, minute)   # at night or not: in bed before it began is in bed for it (B-094)
+        elif not lost:
+            self.bed_since = None
         if not self._on("night_on"):
             return
         if arriving and self.in_bed_ms is None and self._is_night(minute):
@@ -224,6 +236,14 @@ class Routines:
                     notes += self._raise("night", t_ms, minutes=round((t_ms - self.up_ms) / 60_000 * self.shorten))
         if self._is_night(minute):
             self.night_open = self.night_open or occupancy["state"] != "unknown"  # a night nobody watched has nothing to sum up
+            if occupancy.get("up_out_of_bed"):
+                self.bed_since = None   # up: a track lost in bed is not them still there
+            since = self.bed_since
+            if since is not None and self.in_bed_ms is None and self._on("night_on") and t_ms - since[0] < BED_SINCE_MS:
+                # in bed before the night began (20:50, the night from 21:00): no going to bed came at night, and the
+                # whole night had nothing of it; it is counted from when they went to bed (review of 11/23, B-094)
+                self.in_bed_ms = since[0]
+                self.night["bed_at"] = self.night["bed_at"] or f"{since[1] // 60:02d}:{since[1] % 60:02d}"
         elif self.night_open and (minute - clock_minutes(self.settings["rest"]["night_to"])) % 1440 >= SUMMARY_AFTER_MIN:
             self.night_open = False
             night, self.night = self.night, self._new_night()
@@ -243,6 +263,11 @@ class Routines:
         if minute < MORNING_FROM or slept:
             self.seen_up = self.morning_done = False
             notes = self._clear("morning", "a new day")
+        if minute >= MORNING_FROM and occupancy.get("up_out_of_bed") and not self.seen_up:
+            # someone seen out of bed, nobody in it: up, whether or not an area said so. Their track lost in bed, they
+            # got up where no area is drawn and were said at 10:00 not to be up (review of 11/23, B-095)
+            self.seen_up = True
+            notes += self._clear("morning")
         if minute < max(MORNING_FROM, by) or self.morning_done or not self._on("morning_on"):
             return notes
         self.morning_done = True
