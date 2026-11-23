@@ -2287,17 +2287,28 @@ class PageBuild(unittest.TestCase):
         from fastapi.testclient import TestClient
         from s2i_hub import api
         from tests.test_notes_isolated import hub_in
+        import os
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "app.js").write_text("one", encoding="utf-8")
+            page = Path(folder) / "app.js"
+            page.write_text("one", encoding="utf-8")
             first = api.web_build(folder)
-            (Path(folder) / "app.js").write_text("two!", encoding="utf-8")
+            when = page.stat().st_mtime_ns
+            page.write_text("two", encoding="utf-8")   # the same length, put back to the same time (Codex's review P2A)
+            os.utime(page, ns=(when, when))
             self.assertNotEqual(api.web_build(folder), first)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         hub = hub_in(folder.name)
         try:
-            api.create_app(hub)
+            from fastapi.testclient import TestClient
+            client = TestClient(api.create_app(hub))
             self.assertEqual(hub.snapshot()["web"], api.web_build())
+            # and the page itself says which build it is (Codex's review P2A)
+            for path in ("/", "/index.html"):
+                served = client.get(path)
+                self.assertEqual(served.status_code, 200)
+                self.assertIn(f'<meta name="s2i-build" content="{api.web_build()}">', served.text)
+                self.assertIn("<title>", served.text)
         finally:
             hub.recorder.close()
 

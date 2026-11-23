@@ -293,7 +293,9 @@ let eventsOf = null;        // the room and the group the list holds: another, a
 let eventsPaged = false;    // its first page is here: until then there is no earlier one to ask for
 let eventsCaught = null;    // behind: {of, list} of the events that come meanwhile, of that room and group, for Show latest
 let selects = 0;            // each choice of a room numbered: only the last one's History is asked for
-let webBuild = null;        // the build of the page the Hub served when this one was loaded
+// the build of this page, as the Hub said when it served it (Codex's review P2A: taken from the first state, one from
+// a Hub updated since was taken for its own)
+let webBuild = document.querySelector?.('meta[name="s2i-build"]')?.content || null;
 let failedPage = null;      // the page shown, if its reads were not answered
 const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
@@ -2210,6 +2212,13 @@ async function loadShape(onlyKnown = false) {
   if (radar && stage.radar.height !== radar.height) stage.setRadar({...stage.radar, height: radar.height});
 }
 
+// The room saved again (elsewhere, or while away): read, and on the Room page its editor takes it unless it holds a
+// draft, which stays over the room now saved (Codex's review P2A, B-132: it went on showing the old room).
+function roomChanged() {
+  loadShape(page === 'room');
+  if (page === 'room') roomPage.open();
+}
+
 function connect() {
   const socket = new WebSocket(`ws://${location.host}/ws/live`);
   liveSocket = socket;
@@ -2240,7 +2249,7 @@ function connect() {
         $('hub-lost').hidden = true;
         if (selected) loadTimeline();   // what came while it was stuck or away
         if (selected && page === 'history') loadEvents();
-        loadShape(page === 'room');     // and the room, drawn again elsewhere meanwhile (review C5-22, B-132)
+        roomChanged();                  // and the room, drawn again elsewhere meanwhile (review C5-22, B-132)
         if (failedPage && failedPage === page) {   // and the page that could not be read before (B-082)
           failedPage = null;
           setPage(page);
@@ -2259,7 +2268,7 @@ function connect() {
     } else if (message.type === 'voice') {
       voicePage.heard(message);
     } else if (message.type === 'shape') {
-      loadShape(page === 'room');
+      roomChanged();
     } else if (message.type === 'frame' && message.gateway === selected && !stateStale) {
       // frames without the state beside them: the figure would move as if all were well (B-014)
       stage.setFrame(message);

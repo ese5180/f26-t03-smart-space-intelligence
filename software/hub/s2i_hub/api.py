@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -30,14 +30,16 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 
 
 def web_build(folder=WEB):
-    """Which build of the page this Hub serves: its files' names, sizes and times. A page from an earlier build, kept
-    open through an update, ran its old code against the new Hub (review C5-22, B-132)."""
+    """Which build of the page this Hub serves: its files' names and what is in them. A page from an earlier build, kept
+    open through an update, ran its old code against the new Hub (review C5-22, B-132); by their sizes and times, a
+    file changed in the same length at the same time was the same build (Codex's review P2A)."""
     import hashlib
     digest = hashlib.sha256()
     for path in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
-        info = path.stat()
-        digest.update(f"{path.relative_to(folder).as_posix()}|{info.st_size}|{info.st_mtime_ns}\n".encode())
+        digest.update(path.relative_to(folder).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
     return digest.hexdigest()[:16]
+
+
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 MAX_ZONES = 20
 MIN_ZONE_M = .2
@@ -1069,6 +1071,14 @@ def create_app(hub):
             pass
         finally:
             hub.unsubscribe(queue)
+
+    # The page says which build it is: the first state it heard could be from a Hub updated since it was loaded, and
+    # that was taken for its own (Codex's review P2A, B-132).
+    @app.get("/", include_in_schema=False)
+    @app.get("/index.html", include_in_schema=False)
+    async def page():
+        text = (WEB / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(text.replace("<head>", f'<head>\n<meta name="s2i-build" content="{hub.web_build}">', 1))
 
     app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
     return app
