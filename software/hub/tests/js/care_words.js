@@ -14,7 +14,7 @@ function take(name) {
 
 const parts = ['span', 'REST_WORDS', 'SOURCE_LABEL', 'careWords', 'goAndLook', 'ifFine', 'roomCareWords', 'toldWords'];
 const code = parts.map((p) => (p === 'SOURCE_LABEL' ? src.match(/^const SOURCE_LABEL = .*$/m)[0] : take(p))).join('\n');
-const ctx = {hub: {staff: {ways: ['email'], practice: false}}, Date, Math, result: null};
+const ctx = {hub: {staff: {ways: ['email'], practice: false}}, Date, Math, result: null, hubLostMs: null, lost: null};
 vm.createContext(ctx);
 vm.runInContext(`${code}\nresult = [
   careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'gateway', told: {since_ms: Date.now(), times: 1}}),
@@ -22,5 +22,9 @@ vm.runInContext(`${code}\nresult = [
   careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'replay'}),
   careWords({stage: 'check', floor: true, still_s: 20}, {kind: 'replay'}),
   careWords({stage: 'alert', voice: 'help', track: null, still_s: 5}, {kind: 'replay'}),
-];`, ctx);
+];
+hubLostMs = 1000;
+lost = careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'gateway', told: {since_ms: Date.now(), times: 1}});
+hubLostMs = null;
+result.push(lost);`, ctx);
 for (const words of ctx.result) console.log(JSON.stringify(words));

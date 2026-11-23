@@ -891,6 +891,12 @@ class HubServices(unittest.TestCase):
         self.assertEqual(changed["room_name"], "Room 412")
         self.assertEqual(self.hub.settings["care"]["check_s"], 30)
 
+    def test_the_waits_after_a_fall_cannot_be_set_far_out(self):
+        """B-053: settable to 24 h, a slip left someone on the floor unreported for a day."""
+        self.assertEqual(self.client.put("/api/settings", json={"care": {"abrupt_alert_s": 86_400}}).status_code, 422)
+        self.assertEqual(self.client.put("/api/settings", json={"care": {"abrupt_check_s": 600}}).status_code, 422)
+        self.assertEqual(self.client.put("/api/settings", json={"care": {"abrupt_check_s": 60, "abrupt_alert_s": 300}}).status_code, 200)
+
     def test_heard_down_is_on_and_can_be_turned_off_through_the_api(self):
         self.assertTrue(self.client.get("/api/settings").json()["tracking"]["heard_down"], "on from the start (B-008)")
         self.assertEqual(self.client.put("/api/settings", json={"tracking": {"heard_down": False}}).status_code, 200)

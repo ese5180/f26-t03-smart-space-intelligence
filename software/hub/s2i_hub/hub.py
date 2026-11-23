@@ -1232,6 +1232,10 @@ class Hub:
                 self.directors[state.id].update(now)
         if kept["system"] != now_safety["system"]:
             self._spawn(self._switched(now_safety["system"]), "switching S2I")
+        elif now_safety["system"] and kept["care"] != now_safety["care"]:
+            # watching for falls switched on its own, S2I staying on: staff hear of it as of S2I switched, rather than
+            # only History (review of 11/23, B-053)
+            self._spawn(self._care_switched(now_safety["care"]), "switching care")
         if (kept["system"] and kept["sensing"]) != (now_safety["system"] and now_safety["sensing"]):
             if not self.radar_wanted():
                 self.radar_off_ms = wall_ms()   # what the radar does from now on says whether it stopped
@@ -1259,6 +1263,16 @@ class Hub:
             await self._tell_staff(f"S2I stopped watching {room}",
                                    f"S2I was switched off on its computer, so it is no longer watching {room} for falls. "
                                    f"Switch it on in S2I Hub to start again.")
+
+    async def _care_switched(self, on):
+        room = self.settings["room_name"]
+        if on:
+            await self._tell_staff(f"S2I is watching {room} for falls again",
+                                   f"Watching for falls was switched on in S2I Hub, so it is watching {room} again.")
+        else:
+            await self._tell_staff(f"S2I stopped watching {room} for falls",
+                                   f"Watching for falls was switched off in S2I Hub's settings, so nobody is told if "
+                                   f"someone in {room} falls. Switch it on in Settings to start again.")
 
     def spoken(self, gateway_id, answer):
         """An answer the speaker node heard, "fine" or "help", for the care rules (care.py and rest.py say what each can

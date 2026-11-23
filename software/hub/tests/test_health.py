@@ -106,6 +106,16 @@ class Outages(unittest.TestCase):
         health = LinkHealth()
         self.assertEqual(keys(review(health, 130_000, connected=False, last_packet_ms=1000)), ["gateway_lost"])
 
+    def test_a_gateway_never_heard_from_is_lost_too(self):
+        """B-046: never connected since the Hub started, it was neither lost nor said: the room was never watched."""
+        health = LinkHealth()
+        self.assertEqual(review(health, 5_000, connected=False, last_packet_ms=0), [])
+        self.assertEqual(review(health, 100_000, connected=False, last_packet_ms=0), [], "not before GATEWAY_LOST_MS")
+        notes = review(health, 126_000, connected=False, last_packet_ms=0)
+        self.assertEqual(keys(notes), ["gateway_lost"])
+        self.assertTrue(notes[0][1]["never_heard"])
+        self.assertEqual(keys(review(health, 127_100, connected=True), "alert.cleared"), ["gateway_lost"])
+
     def test_a_gateway_that_keeps_dropping_says_so(self):
         health = LinkHealth()
         for now in (1000, 6000, 11_000):

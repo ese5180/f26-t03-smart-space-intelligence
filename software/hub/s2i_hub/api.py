@@ -219,6 +219,10 @@ WEB_ADDRESS = r"^(https?://\S+)?$"
 BROKER_HOST = r"[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"  # paho's thread dies on a name with an empty label
 MAX_PASSWORD = 256
 MAX_WAIT_S = 86_400
+# After a sudden drop or stop (and twice these on the floor with none seen): the floor rules are never to be eased far.
+# Settable to 24 h, a slip of the keyboard left someone on the floor unreported for a day (review of 11/23, B-053)
+MAX_FAST_CHECK_S = 120
+MAX_FAST_ALERT_S = 300
 
 
 class NightPathSettings(BaseModel):
@@ -272,8 +276,8 @@ class CareSettings(BaseModel):
     enabled: bool
     check_s: int = Field(ge=5, le=MAX_WAIT_S)
     alert_s: int = Field(ge=5, le=MAX_WAIT_S)
-    abrupt_check_s: int = Field(ge=5, le=MAX_WAIT_S)
-    abrupt_alert_s: int = Field(ge=5, le=MAX_WAIT_S)
+    abrupt_check_s: int = Field(ge=5, le=MAX_FAST_CHECK_S)
+    abrupt_alert_s: int = Field(ge=5, le=MAX_FAST_ALERT_S)
     fall_within_s: int = Field(default=0, ge=0, le=30)
 
     @model_validator(mode="after")

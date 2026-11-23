@@ -23,6 +23,7 @@ class LinkHealth:
         self.expected_fps = EXPECTED_FPS
         self.alerts = {}
         self.next_review_ms = 0
+        self.first_ms = None   # when this gateway was first looked at: since then, if it has never been heard (B-046)
         self.reset()
 
     def reset(self):
@@ -68,13 +69,18 @@ class LinkHealth:
 
     def _wanted(self, now_ms, connected, link, stale, last_packet_ms):
         wanted = {}
+        if self.first_ms is None:
+            self.first_ms = now_ms
         self._trim(now_ms)
         if len(self.loss_events) >= LOSS_LIMIT:
             wanted["gateway_flapping"] = {"losses": len(self.loss_events)}
         if not connected:
             self.subscribed_ms = self.down_ms = None
-            if last_packet_ms and now_ms - last_packet_ms >= GATEWAY_LOST_MS:
-                wanted["gateway_lost"] = {"silent_ms": now_ms - last_packet_ms}
+            # never heard from since the Hub started is as lost as gone silent: it was neither, and nobody knew the room
+            # had never been watched (review of 11/23, B-046)
+            since = last_packet_ms or self.first_ms
+            if now_ms - since >= GATEWAY_LOST_MS:
+                wanted["gateway_lost"] = {"silent_ms": now_ms - since, **({} if last_packet_ms else {"never_heard": True})}
             return wanted
         self.subscribed_ms = (self.subscribed_ms or now_ms) if link == "subscribed" else None
         self.down_ms = None if link in ("subscribed", None) else self.down_ms or now_ms

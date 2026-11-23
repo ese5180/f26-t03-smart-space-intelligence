@@ -95,6 +95,23 @@ class Switching(unittest.IsolatedAsyncioTestCase):
             await wait_for(lambda: len(told) == 2)
         self.assertEqual(told, [("S2I stopped watching Demo room", False), ("S2I is watching Demo room again", False)])
 
+    async def test_staff_hear_that_watching_for_falls_was_switched_off_and_on(self):
+        """B-053: switched off on its own, S2I staying on, it went only into History."""
+        told = []
+
+        async def send(notify_settings, title, message, urgent=False):
+            told.append((title, urgent))
+            return [("ntfy", None)]
+
+        self.hub.settings.update({"notify": {"ntfy_url": "https://ntfy.example/room"}})
+        with mock.patch("s2i_hub.hub.notify.send", send):
+            self.hub.update_settings({"care": {"enabled": False}})
+            await wait_for(lambda: told)
+            self.hub.update_settings({"care": {"enabled": True}})
+            await wait_for(lambda: len(told) == 2)
+        self.assertEqual(told, [("S2I stopped watching Demo room for falls", False),
+                                ("S2I is watching Demo room for falls again", False)])
+
     async def test_the_assistant_is_off_while_switched_off_and_its_model_let_go(self):
         self.hub.config.voice_models = Path(self.folder.name)
         started, released = [], []

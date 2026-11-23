@@ -111,7 +111,7 @@ const moment = (ms) => `${day(ms)}, ${time(ms).slice(0, 5)}`;
 const areaCount = (count) => `${count} ${count === 1 ? 'area' : 'areas'}`;
 
 const ALERT_TEXT = {
-  gateway_lost: (a) => `The gateway has been quiet for ${duration(a.silent_ms)}. Check its power and Wi-Fi.`,
+  gateway_lost: (a) => a.never_heard ? `The gateway has not been heard from since S²I Hub started ${duration(a.silent_ms)} ago, so this room is not being watched. Check its power and Wi-Fi.` : `The gateway has been quiet for ${duration(a.silent_ms)}. Check its power and Wi-Fi.`,
   gateway_flapping: (a) => `The gateway lost its connection ${a.losses} times in a minute. Press RESET on the gateway, then check its Wi-Fi if it keeps happening.`,
   radar_stale: () => 'The radar has gone quiet. Areas say Not sure until it is back.',
   radar_down: () => 'The radar is not connected. Check that its radio board has power.',
@@ -1067,7 +1067,8 @@ async function acknowledge(gateway) {
 const SOURCE_LABEL = {replay: 'Recording', simulator: 'Practice'};
 
 function careWords(care, g) {
-  const label = SOURCE_LABEL[g?.kind];
+  // With S²I Hub not updating the page, what it shows is how it was: said so first, as a recording's is (B-075)
+  const label = hubLostMs !== null ? 'Last heard' : SOURCE_LABEL[g?.kind];
   const words = roomCareWords(care, g);
   return label ? {...words, title: `${label}: ${words.title.charAt(0).toLowerCase()}${words.title.slice(1)}`} : words;
 }
@@ -1104,6 +1105,9 @@ const CHIME_AGAIN_MS = 30_000;
 const chimed = new Map();
 
 function chimeFor(id, stage) {
+  // Not while S²I Hub has stopped updating the page: rung on, an alarm ended since sounded as if it still was, and
+  // nothing told the two apart (review of 11/23, B-075). The banner and the card say what to do.
+  if (hubLostMs !== null) return;
   const last = chimed.get(id);
   const now = Date.now();
   if (last?.stage === stage && !(stage === 'alert' && now - last.at >= CHIME_AGAIN_MS)) return;
@@ -1886,7 +1890,8 @@ async function runChecks() {
 // A concern shown while it is not live is the last known, not what is going on now; it stays (it may still be real) and
 // says so (Codex's review of fac9b7a)
 function staleWords() {
-  return hubLostMs === null ? '' : ' This is the last the page heard: S²I Hub is not updating it.';
+  return hubLostMs === null ? '' : ' This is the last the page heard before S²I Hub stopped updating it; '
+    + 'if someone may need help, please still go and look.';
 }
 
 function hubGone(stalled = false) {
