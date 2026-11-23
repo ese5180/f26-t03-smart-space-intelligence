@@ -462,15 +462,23 @@ class Assistant:
         self.voices = []   # a new conversation: whoever says what follows is the one it listens to
         self.act.warm()   # a reply in its own words will need the voice soon
 
-    def another_room(self):
+    def another_room(self, open_now, now):
         """The speaker serves another room now: a conversation, or an answer being waited for, was the last room's.
         Kept, the next room was in the middle of it without its name said, and a "Help!" there told staff with "Help!"
-        at any time off (Codex's review 19A, B-103). The room's questions come from the Hub's next sync."""
+        at any time off (Codex's review 19A, B-103). So were its concerns, its question and its alarm: until the Hub's
+        next sync, a "Help!" in the new room was taken as the answer to the last room's check-in (Codex's review 20B).
+        They go, what is being said for them stops, and open_now, the new room's own concerns, are taken up at once.
+        The last room's events stay open in the Hub, which tells its staff itself."""
         self.awake_until = self.keyword_ms = None
         self.confirming_ms = self.confirm_pending = self.unprompted_ms = self.refused_ms = None
         self.voices = []
         self.goodbyes += 1   # answers still being thought out were the last room's
         self.thinking = None
+        self.held = None     # and so was a reply waiting for someone to stop speaking
+        self.calls_until = self.reminded_ms = self.reminding_ms = None
+        self.concerns = {}
+        self._calm()         # its question or its alarm, stopped if it sounds; the sets of what was asked, emptied
+        self.sync(open_now, now)
 
     def wake(self, now, lang=None, voice=None):
         """Woken by name, or by the Wake button. Whoever said the name is the one it listens to (see _someone_else).

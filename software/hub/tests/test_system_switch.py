@@ -92,8 +92,13 @@ class Switching(unittest.IsolatedAsyncioTestCase):
             await wait_for(lambda: told)
             await self.hub.close_down()   # already told it is not watching: not told again
             self.hub.update_settings({"system": {"on": True}})
-            await wait_for(lambda: len(told) == 2)
-        self.assertEqual(told, [("S2I stopped watching Demo room", False), ("S2I is watching Demo room again", False)])
+            await wait_for(lambda: len(told) >= 2 and "watching Demo room" in told[-1][0] and "again" in told[-1][0])
+        # watching again only on a frame since it was switched on: told at once if one has come, else not yet and then
+        # once one comes (Codex's review 20B)
+        self.assertEqual(told[0], ("S2I stopped watching Demo room", False))
+        self.assertIn(told[1:], ([("S2I is watching Demo room again", False)],
+                                 [("S2I is on, but not watching Demo room yet", False),
+                                  ("S2I is watching Demo room for falls again", False)]))
 
     async def test_staff_hear_that_watching_for_falls_was_switched_off_and_on(self):
         """B-053: switched off on its own, S2I staying on, it went only into History."""
@@ -108,9 +113,11 @@ class Switching(unittest.IsolatedAsyncioTestCase):
             self.hub.update_settings({"care": {"enabled": False}})
             await wait_for(lambda: told)
             self.hub.update_settings({"care": {"enabled": True}})
-            await wait_for(lambda: len(told) == 2)
-        self.assertEqual(told, [("S2I stopped watching Demo room for falls", False),
-                                ("S2I is watching Demo room for falls again", False)])
+            await wait_for(lambda: len(told) >= 2 and told[-1][0] == "S2I is watching Demo room for falls again")
+        self.assertEqual(told[0], ("S2I stopped watching Demo room for falls", False))
+        self.assertIn(told[1:], ([("S2I is watching Demo room for falls again", False)],
+                                 [("S2I is not watching Demo room yet", False),
+                                  ("S2I is watching Demo room for falls again", False)]))
 
     async def test_the_assistant_is_off_while_switched_off_and_its_model_let_go(self):
         self.hub.config.voice_models = Path(self.folder.name)

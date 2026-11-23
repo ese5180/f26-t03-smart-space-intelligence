@@ -144,8 +144,14 @@ class VoiceService:
         if current is not None and choice != current:
             self.new_stream()   # another room: what was heard is the last room's (Codex's review 16)
             if getattr(self, "assistant", None) is not None:
-                self.assistant.another_room()   # and so was the conversation (Codex's review 19A)
+                # and so was the conversation (Codex's review 19A), and the check-in or alarm: the new room's are taken
+                # up before anything is heard in it (Codex's review 20B)
+                self.assistant.another_room(self._room_concerns(choice), wall_ms())
         return choice
+
+    def _room_concerns(self, gateway):
+        state = self.hub.states.get(gateway)
+        return dict(state.open_concerns()) if state is not None and hasattr(state, "open_concerns") else {}
 
     def new_stream(self):
         """A new microphone stream: another room, or the same one connected or begun again. The worker lets go of
@@ -336,7 +342,7 @@ class VoiceService:
     def _follow_the_hub(self, now):
         state = self.hub.states.get(self.gateway())
         if state is not None and hasattr(state, "open_concerns"):
-            self.assistant.sync(state.open_concerns(), now)
+            self.assistant.sync(self._room_concerns(self.gateway()), now)
 
     def tick(self, now):
         self._follow_the_hub(now)

@@ -248,6 +248,12 @@ class Hub:
         self.held_count = 0       # numbers what is held as it comes, for the order it goes back in (B-028)
         self.update_target = None # (gateway id, image) of the last update started over the air
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
+        # each real room's frames, counted, and as they were when S²I, watching for falls and sensing were last all
+        # switched back on: until a room's count has gone up since, it is not watched yet; and whether staff wait to
+        # hear that it is (Codex's review 20B, B-053). Counted, not timed: a frame and the switch can share a millisecond
+        self.frames_in = {}
+        self.watch_back_at = None
+        self.watch_back_pending = False
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.history_lost = None  # History's database that could not be read, kept aside (B-044)
         self.close_task = None    # the one close_down, once asked for (B-041)
@@ -346,6 +352,10 @@ class Hub:
         new_frame = state.frame is not frame and state.frame
         if new_frame and state.kind == "gateway":
             self.insights.frame(self._countable(state), now, state.link_health.expected_fps, state.id)
+            self.frames_in[state.id] = self.frames_in.get(state.id, 0) + 1
+            if self.watch_back_pending and self._room_observed(now):
+                self.watch_back_pending = False   # the first frame since watching came back on: staff hear it is
+                self._spawn(self._watching_again(), "watching again")
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, now)
         if (state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial")
@@ -1232,6 +1242,12 @@ class Hub:
                 self._notes(state, state.rest.acknowledge(now, "off"), now)
             if state.id in self.directors:
                 self.directors[state.id].update(now)
+        watching_now = now_safety["system"] and now_safety["care"] and now_safety["sensing"]
+        if watching_now and not (kept["system"] and kept["care"] and kept["sensing"]):
+            self.watch_back_at = dict(self.frames_in)   # frames from before this say nothing of the room now
+        if not watching_now or (kept["system"], kept["care"], kept["sensing"]) != (
+                now_safety["system"], now_safety["care"], now_safety["sensing"]):
+            self.watch_back_pending = False   # what this switch tells takes the place of what was waited for
         if kept["system"] != now_safety["system"]:
             self._spawn(self._switched(now_safety["system"]), "switching S2I")
         elif (now_safety["system"] and (kept["care"], kept["sensing"]) != (now_safety["care"], now_safety["sensing"])
@@ -1262,8 +1278,21 @@ class Hub:
                     voice = self.settings["voice"]
                     await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"])
         room = self.settings["room_name"]
-        if on:
+        care, sensing = self.settings["care"]["enabled"], not self.settings["privacy"]["paused"]
+        if on and care and sensing and self._room_observed(wall_ms()):
             await self._tell_staff(f"S2I is watching {room} again", f"S2I was switched on, so it is watching {room} for falls again.")
+        elif on and care and sensing:
+            # nothing from the room since: told so, and told again once it comes (Codex's review 20B)
+            self.watch_back_pending = True
+            await self._tell_staff(f"S2I is on, but not watching {room} yet",
+                                   f"S2I was switched on, but nothing has come from the room's gateway and radar since, "
+                                   f"so it is not watching {room} yet. Staff are told once it is. Check the gateway if "
+                                   f"this lasts.")
+        elif on:
+            why = "watching for falls is switched off" if not care else "sensing is paused"
+            await self._tell_staff(f"S2I is on, but not watching {room}",
+                                   f"S2I was switched on, but {why} in its Settings, so it is not watching {room} for "
+                                   f"falls. Switch it on there to start.")
         else:
             await self._tell_staff(f"S2I stopped watching {room}",
                                    f"S2I was switched off on its computer, so it is no longer watching {room} for falls. "
@@ -1279,8 +1308,19 @@ class Hub:
         return True
 
     def _room_observed(self, now):
-        """Whether frames are coming from a real room's gateway now."""
-        return any(state.kind == "gateway" and state.reporting(now) for state in self.states.values())
+        """Whether frames are coming from a real room's gateway now, and have since watching was last switched back
+        on: a frame from just before a pause is still fresh for FRAME_EXPIRY_MS, and sensing paused and on again within
+        it was told as watching again on that frame (Codex's review 20B, B-053)."""
+        since = self.watch_back_at
+        return any(state.kind == "gateway" and state.reporting(now)
+                   and (since is None or self.frames_in.get(state.id, 0) > since.get(state.id, 0))
+                   for state in self.states.values())
+
+    async def _watching_again(self):
+        room = self.settings["room_name"]
+        await self._tell_staff(f"S2I is watching {room} for falls again",
+                               f"Frames are coming from {room}'s gateway and radar, so S2I is watching {room} for falls "
+                               f"again.")
 
     async def _care_switched(self, care, sensing, was_watching):
         """What staff hear when watching for falls or sensing is switched, S2I staying on: whether the room is watched
@@ -1289,7 +1329,8 @@ class Hub:
         observed = self._room_observed(wall_ms())
         if care and sensing and not observed:
             # switched on, and nothing yet comes from the room: not "watching again" with its gateway still away
-            # (Codex's review 19A)
+            # (Codex's review 19A), nor on a frame from before (20B); told again once it comes
+            self.watch_back_pending = True
             await self._tell_staff(f"S2I is not watching {room} yet",
                                    f"Watching for falls and sensing are on in S2I Hub, but nothing is coming from the "
                                    f"room's gateway and radar yet, so it is not watching {room}. Check the gateway.")

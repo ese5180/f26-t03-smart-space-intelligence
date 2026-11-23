@@ -88,7 +88,8 @@ class StreamsInTheService(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.hub = Hub(Config(Path(self.folder.name)))
-        self.hub.states = {g: mock.Mock(kind="gateway", connected=True, connected_ms=1) for g in ("gw-1", "gw-2")}
+        self.hub.states = {g: mock.Mock(kind="gateway", connected=True, connected_ms=1, open_concerns=dict)
+                           for g in ("gw-1", "gw-2")}   # no concerns open in either room
         self.told = []
         self.hub.spoken = lambda gateway, answer: self.told.append((gateway, answer)) or []
         self.hub.voice_note = lambda *args: None
@@ -508,16 +509,119 @@ class NotWatchingYet(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
 
 
+
+class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
+    """Codex's review 20B: a frame from just before sensing was paused was still fresh when it came back on, and staff
+    heard it was watching again on it. Real GatewayState frames here."""
+
+    async def asyncSetUp(self):
+        from s2i_hub.clock import wall_ms
+        from s2i_hub.state import GatewayState
+        self.folder = tempfile.TemporaryDirectory()
+        self.hub = Hub(Config(Path(self.folder.name)))
+        self.told = []
+
+        async def tell(title, body):
+            self.told.append(title)
+        self.hub._tell_staff = tell
+        self.hub._send_radar_power = lambda *args, **kwargs: None
+        self.room = self.hub.settings["room_name"]
+        self.state = self.hub.states["gw-1"] = GatewayState("gw-1", "gateway", zones=[], settings=self.hub.settings)
+        self.hub.on_connection("gw-1", True, t_ms=wall_ms())
+        self.hub.gateway_nodes["gw-1"] = {}   # it has said which nodes it has: none to certify
+        self.seq = 0
+        self.wall_ms = wall_ms
+
+    async def asyncTearDown(self):
+        for task in list(self.hub.tasks):
+            task.cancel()
+        self.hub.recorder.close()
+        self.folder.cleanup()
+
+    def frame(self):
+        from tests.test_found import frame, person
+        self.seq += 1
+        self.hub.on_packet("gw-1", {**frame(self.seq, person()), "gateway_uptime_ms": 1000 + 100 * self.seq},
+                           t_ms=self.wall_ms())   # one after another, as a gateway sends them
+
+    async def settle(self):
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    async def switch(self, change):
+        self.hub.update_settings(change)
+        await self.settle()
+
+    async def test_paused_and_back_on_a_frame_from_before_is_not_watching(self):
+        self.frame()
+        self.assertTrue(self.state.reporting(self.wall_ms()))
+        await self.switch({"privacy": {"paused": True}})
+        await self.switch({"privacy": {"paused": False}})
+        self.assertEqual(self.told, [f"S2I stopped watching {self.room} for falls", f"S2I is not watching {self.room} yet"])
+        self.frame()   # the first frame since
+        await self.settle()
+        self.assertEqual(self.told[2:], [f"S2I is watching {self.room} for falls again"])
+        self.frame()
+        await self.settle()
+        self.assertEqual(len(self.told), 3, "told once")
+
+    async def test_the_radar_slow_to_start_again_is_not_watching_until_it_sends(self):
+        self.frame()
+        await self.switch({"care": {"enabled": False}})
+        await self.switch({"care": {"enabled": True}})
+        await asyncio.sleep(.05)
+        await self.settle()
+        self.assertEqual(self.told[-1], f"S2I is not watching {self.room} yet")
+        self.frame()
+        await self.settle()
+        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+
+    async def test_the_gateway_away_stays_not_watching(self):
+        await self.switch({"privacy": {"paused": True}})
+        await self.switch({"privacy": {"paused": False}})
+        await asyncio.sleep(.05)
+        await self.settle()
+        self.assertEqual(self.told, [f"S2I stopped watching {self.room} for falls", f"S2I is not watching {self.room} yet"])
+
+    async def test_paused_again_while_waiting_says_nothing_of_watching(self):
+        self.frame()
+        await self.switch({"privacy": {"paused": True}})
+        await self.switch({"privacy": {"paused": False}})
+        await self.switch({"privacy": {"paused": True}})
+        self.frame()
+        await self.settle()
+        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
+
+    async def test_s2i_switched_on_waits_for_a_frame_too(self):
+        self.frame()
+        await self.switch({"system": {"on": False}})
+        await self.switch({"system": {"on": True}})
+        self.assertEqual(self.told[-1], f"S2I is on, but not watching {self.room} yet")
+        self.frame()
+        await self.settle()
+        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+
+    async def test_s2i_switched_on_with_watching_for_falls_off_says_so(self):
+        await self.switch({"care": {"enabled": False}})
+        await self.switch({"system": {"on": False}})
+        await self.switch({"system": {"on": True}})
+        self.assertEqual(self.told[-1], f"S2I is on, but not watching {self.room}")
+
+
 class LateCallKeptToItsSetting(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.hub = Hub(Config(Path(self.folder.name)))
-        self.hub.states = {g: mock.Mock(kind="gateway", connected=True, connected_ms=1) for g in ("gw-1", "gw-2")}
+        self.concerns = {"gw-1": {}, "gw-2": {}}   # each room's open concerns in the Hub
+        self.hub.states = {g: mock.Mock(kind="gateway", connected=True, connected_ms=1,
+                                        open_concerns=lambda g=g: self.concerns[g]) for g in ("gw-1", "gw-2")}
         self.told, self.notes = [], []
         self.hub.spoken = lambda gateway, answer: self.told.append((gateway, answer)) or []
         self.hub.voice_note = lambda room, detail, text: self.notes.append((room, detail["meaning"]))
         self.service = VoiceService(self.hub, Path(self.folder.name) / "models", link=None, worker=mock.Mock())
+        self.service.say, self.service.stop = mock.Mock(), mock.Mock()   # no speaker node here
 
     def test_with_help_at_any_time_off_a_late_call_is_told_only_if_it_was_listening(self):
         """Codex's review 18A: with "Help!" at any time off, the same call heard late went straight to staff."""
@@ -553,6 +657,58 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         assistant = self.service.assistant
         self.assertEqual((assistant.awake_until, assistant.confirming_ms), (None, None))
         self.assertEqual(assistant.state(1000), "idle")
+
+    def test_another_room_does_not_take_the_check_in_with_it(self):
+        """Codex's review 20B: gw-1 asking after someone, Voice moved to gw-2, and until the next sync gw-2's "Help!"
+        was gw-1's answer, told to staff with "Help!" at any time off."""
+        from s2i_hub.clock import wall_ms
+        self.hub.settings["voice"]["help_anytime"] = False
+        self.hub.settings["voice"]["ask_on_check"] = True
+        self.concerns["gw-1"] = {("still", 1, None): "check"}
+        self.assertEqual(self.service.gateway(), "gw-1")
+        now = wall_ms()
+        self.service._follow_the_hub(now)
+        assistant = self.service.assistant
+        self.assertEqual(assistant.state(now), "asking")
+        self.hub.settings["voice"]["gateway"] = "gw-2"
+        self.assertEqual(self.service.gateway(), "gw-2")
+        self.assertEqual((assistant.state(now), assistant.concerns), ("idle", {}), "before any sync")
+        asyncio.run(self.service._hear(self.service.stream, "救命", "zh", now + 1000))
+        self.assertEqual(self.told, [], "not the last room's answer")
+
+    def test_the_new_rooms_own_check_in_is_taken_up_at_once(self):
+        """The same track number in both rooms: gw-2's check-in is its own, asked there, not one already asked."""
+        from s2i_hub.clock import wall_ms
+        self.hub.settings["voice"]["ask_on_check"] = True
+        key = ("still", 1, None)
+        self.concerns["gw-1"] = {key: "check"}
+        self.assertEqual(self.service.gateway(), "gw-1")
+        now = wall_ms()
+        self.service._follow_the_hub(now)
+        assistant = self.service.assistant
+        assistant.asked_about.add(key)
+        assistant.answered = True   # answered in gw-1
+        self.concerns["gw-2"] = {key: "check"}
+        self.hub.settings["voice"]["gateway"] = "gw-2"
+        self.assertEqual(self.service.gateway(), "gw-2")
+        self.assertEqual(assistant.concerns, {key: "check"})
+        self.assertEqual((assistant.asked_about, assistant.answered), (set(), False))
+        self.assertEqual(assistant.state(now), "asking")
+
+    def test_the_last_rooms_alarm_stops_and_stays_open_in_the_hub(self):
+        from s2i_hub.clock import wall_ms
+        self.concerns["gw-1"] = {("still", 1, None): "alert"}
+        self.assertEqual(self.service.gateway(), "gw-1")
+        now = wall_ms()
+        self.service._follow_the_hub(now)
+        assistant = self.service.assistant
+        self.assertTrue(assistant.alarm or assistant.state(now) == "alarm")
+        self.service.stop.reset_mock()
+        self.hub.settings["voice"]["gateway"] = "gw-2"
+        self.assertEqual(self.service.gateway(), "gw-2")
+        self.service.stop.assert_called()
+        self.assertEqual((assistant.alarm, assistant.state(now)), (False, "idle"))
+        self.assertEqual(self.concerns["gw-1"], {("still", 1, None): "alert"}, "the Hub's own is left as it is")
 
 
 class LightNodeBackUnseen(unittest.TestCase):
