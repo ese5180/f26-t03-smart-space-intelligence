@@ -259,6 +259,10 @@ class GatewayState:
     def _unobserved(self, now_ms):
         self.watching_since_ms = None
         self.anchor = None
+        # The night path's light no longer by track numbers: frames stopped, whoever lit it may come back under another
+        # number and another under theirs, before a new run of the radar is known (its new link said late). Its time
+        # holds; back in that bed under that number, someone else put it out after 13 s (Codex's review 37A).
+        self.services.forget_tracks()
         self.rest_tracks, self.tracks_seen = {}, set()
         resting = next((z for z in self.zones.zones for (zone, _), presence in self.zones.present.items()
                         if presence.confirmed and z["id"] == zone and z["kind"] in REST_KINDS), None)

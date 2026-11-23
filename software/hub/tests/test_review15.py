@@ -1739,6 +1739,28 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
         self.assertEqual([n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"], [180])
 
+    def test_frames_stopped_the_same_number_into_the_same_bed_leaves_the_path_lit(self):
+        """Codex's review 37A: the resident out of bed A at 22:10:01.7, the path lit; no frames for 11.6 s; the new
+        run's track 1, its first frames lost, numbered on, into bed A; its new link said after that: the path went out
+        13 s after it was lit."""
+        from datetime import datetime
+
+        def people_at(n):
+            if n < 6000:
+                return [{"id": 1, "x_mm": 0, "y_mm": 2000}]
+            if n < 6030:
+                return [{"id": 1, "x_mm": 0, "y_mm": 2000 + min(n - 6000, 13) * 100}]   # up, the path lit
+            if n < 6146:
+                return None
+            return [{"id": 1, "x_mm": 0, "y_mm": 4000 - min(n - 6146, 20) * 100}]   # someone into bed A
+        state, notes = self.radar_again([self.BED], {}, datetime(2026, 11, 24, 22, 0, 0), people_at, again_at=6175,
+                                        number_at=lambda n: n if n < 6030 else 6030 + (n - 6146),
+                                        diagnostics={10: "subscribed", 6175: "subscribed"})
+        switched = [(n, detail["on"]) for n, kind, detail in notes if kind == "service.light"]
+        entered = [n for n, kind, detail in notes if kind == "zone.entered" and detail.get("zone") == "bed" and n > 6146]
+        self.assertTrue(entered and entered[0] < 6175, entered)
+        self.assertEqual(switched, [(6017, True)], "lit to its time")
+
     def test_a_frame_or_two_out_of_order_is_not_a_new_run(self):
         """Codex's review 32A: frame 20 and then 19, the link as it was: taken for the radar started again, and the one
         who lit the path back in bed did not put it out."""
