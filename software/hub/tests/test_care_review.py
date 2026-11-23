@@ -248,6 +248,35 @@ class NumberMovesOn(unittest.TestCase):
         self.assertNotIn("care.cleared", run.kinds())
         self.assertEqual(run.care.snapshot(run.t)["stage"], ALERT)
 
+    @staticmethod
+    def frames_at(run, times_ms, where):
+        for t in times_ms:
+            run.t = t
+            run.until(t / 1000 + .001, where)
+        return run
+
+    def test_up_in_sparse_frames_does_not_end_it(self):
+        """Codex's review of 09ac4cd: up at 130.0, 131.7 and 133.4 s with nothing between was cleared as upright."""
+        run = Run().until(130, {1: (1.0, 2.0, "floor")})
+        self.frames_at(run, [130_000, 131_700, 133_400, 135_100, 136_800, 138_500], {1: (1.0, 2.0, "stand")})
+        self.assertNotIn("care.cleared", run.kinds())
+        self.assertEqual(run.care.snapshot(run.t)["stage"], ALERT)
+
+    def test_up_with_heavy_frame_loss_does_not_end_it(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor")})
+        self.frames_at(run, range(130_000, 145_000, 600), {1: (1.0, 2.0, "stand")})
+        self.assertNotIn("care.cleared", run.kinds())
+
+    def test_up_in_frames_that_come_unevenly_still_ends_it(self):
+        """The radar's frames are not evenly spaced: 80 to 300 ms apart, now and then, is still frame after frame."""
+        run = Run().until(130, {1: (1.0, 2.0, "floor")})
+        steps, times, t = [80, 120, 150, 300, 90, 110, 400], [], 130_000
+        while t < 140_000:
+            times.append(t)
+            t += steps[len(times) % len(steps)]
+        self.frames_at(run, times, {1: (1.0, 2.0, "stand")})
+        self.assertIn("care.cleared", run.kinds())
+
     def test_up_without_a_break_still_ends_it_as_before(self):
         run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(140, {1: (1.0, 2.0, "stand")})
         self.assertEqual(run.kinds()[-1], "care.cleared")

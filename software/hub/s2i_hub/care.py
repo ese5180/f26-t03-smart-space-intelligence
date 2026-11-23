@@ -46,6 +46,8 @@ SOMEONE_THERE_MS = 2 * UP_MS   # someone else up beside a lost track this long e
 RISE_MS = 1500           # read up, near where they were down, this long before the track is theirs on their feet
 REJOIN_MS = 3000         # a track back where it jumped from within this was a spike, and takes its concern back
 HOLD_MS = 300            # a jump away holds this long before the concern is left where they were (one-frame spikes do not)
+RISE_GAP_MS = 500        # getting up is read frame by frame: the radar sends about 10 a second, and a gap past this (four
+                         # frames lost) starts it again
 
 OK, CHECK, ALERT = "ok", "check", "alert"
 REST_RULES = ("sleep", "still", "sudden", "sofa", "night")   # rest.py's concerns: a place's, whoever is there
@@ -327,7 +329,7 @@ class CareWatch:
                 return [("care.adopted", {**self._detail(track, watch), "was": old})] if watch.stage != OK else []
         return []
 
-    def _still_down(self, track, watch, x, y, t_ms, crossed, low, up):
+    def _still_down(self, track, watch, x, y, t_ms, crossed, low, up, gap_ms=0):
         """A concern about someone read on the floor, under a track that has not yet shown them getting up. Returns
         (notes, done); done when nothing more is to be done with this watch in this frame.
 
@@ -363,8 +365,12 @@ class CareWatch:
             return [], True   # away, for now: it may come back, or hold and leave the concern behind
         if up:
             # Getting up is read without a break, near where they were down: a frame of no posture, a gap or a lost
-            # track starts it again (Codex's review of 3e7d73b: one frame up, then 1.7 s of nothing, ended an alert)
-            watch.risen_ms = watch.risen_ms or t_ms
+            # track starts it again (Codex's review of 3e7d73b: one frame up, then 1.7 s of nothing, ended an alert).
+            # So does a gap between this track's frames longer than RISE_GAP_MS, frames for nobody included: the time
+            # between is not seen, whatever was read either side (Codex's review of 09ac4cd).
+            if watch.risen_ms is None or gap_ms > RISE_GAP_MS:
+                watch.risen_ms = t_ms
+                watch.up_ms = None
             watch.rose = t_ms - watch.risen_ms >= RISE_MS
         else:
             watch.risen_ms = watch.up_ms = None
@@ -433,6 +439,7 @@ class CareWatch:
             if track not in self.watches:
                 notes += self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
+            gap_ms = t_ms - watch.seen_ms   # since this track's last frame
             watch.seen_ms = t_ms
             crossed = self._crossed(watch, x, y, t_ms)
             notes += self._rejoin(track, x, y, t_ms)
@@ -455,10 +462,11 @@ class CareWatch:
             free = True   # not a concern about someone down that has yet to see them get up
             # Seen up for RISE_MS, it is still checked in every frame until the concern ends: a frame with no height, or
             # a jump, before then starts getting up again (Codex's review of 3db1049: up 1.5 s, then nothing, then one
-            # frame up ended the alert on the old time). Only up and at a person's pace may they walk off and end it.
+            # frame up ended the alert on the old time). Only up and at a person's pace may they walk off and end it,
+            # and only frame after frame: three frames up 1.7 s apart ended an alert (Codex's review of 09ac4cd).
             # Acknowledged: someone has looked.
-            if watch.floor and not watch.acked and not (watch.rose and up and crossed <= JUMP_M_S):
-                more, done = self._still_down(track, watch, x, y, t_ms, crossed, low, up)
+            if watch.floor and not watch.acked and not (watch.rose and up and crossed <= JUMP_M_S and gap_ms <= RISE_GAP_MS):
+                more, done = self._still_down(track, watch, x, y, t_ms, crossed, low, up, gap_ms)
                 notes += more
                 if done:
                     continue

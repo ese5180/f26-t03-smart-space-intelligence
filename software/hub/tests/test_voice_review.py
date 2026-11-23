@@ -203,10 +203,18 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
                      "救命！我在卫生间", "我摔倒了起不来", "i fell down and i cant get up"):
             self.assertEqual(U.call_level(said), "tell", said)
 
-    def test_a_fall_long_ago_or_someone_else_not_getting_up_is_not_told_at_once(self):
+    def test_a_fall_long_ago_or_a_habit_is_not_told_at_once(self):
         for said in ("我去年摔倒了，他现在还是站不起来", "I fell last week. I can't get up before seven.",
-                     "我上周摔倒了，现在早上起不来", "我摔倒过一次，我妈妈现在起不来", "My dad fell and can't get up"):
+                     "我上周摔倒了，现在早上起不来", "我摔倒过一次，我妈妈现在起不来", "他昨天晕倒了", "我差点晕倒",
+                     "My dad fell last year and still can't get up the stairs", "他手机没反应了", "The TV isn't responding",
+                     "I almost fainted"):
             self.assertNotEqual(U.call_level(said), "tell", said)
+
+    def test_someone_with_them_down_now_is_told_at_once(self):
+        """Codex's review of 09ac4cd: both waited for a yes."""
+        for said in ("My dad fell and can't get up.", "My grandpa just fell and isn't responding.", "我爸爸摔倒了，起不来",
+                     "我妈妈摔倒了，叫她没反应", "他晕倒了", "She's not breathing", "Someone collapsed and won't wake up"):
+            self.assertEqual(U.call_level(said), "tell", said)
 
 
 if __name__ == "__main__":

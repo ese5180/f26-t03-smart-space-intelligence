@@ -403,21 +403,45 @@ NOT_NOW = re.compile(r"去年|上周|上个月|上星期|昨天|前天|以前|�
                      r"\blast (week|month|year|night|time)\b|\byesterday\b|\bago\b|\bonce\b|\bbefore\b|\buntil\b|\bin the morning\b|"
                      r"早上才|才能|之后才", re.I)
 CLAUSE_BREAK = re.compile(r"[，,。！？!?；;.]+")
+# Someone else seen going down, said by whoever is with them ("My dad fell and can't get up")
+THEY_FELL = re.compile(r"\b(he|she|they|someone|somebody|grandma|grandpa|my (mom|mum|dad|wife|husband|son|daughter|grandma|grandpa|"
+                       r"grandmother|grandfather|mother|father|friend|neighbou?r)|an? (old|elderly) (man|woman|lady|person))"
+                       r"\s+(just\s+|has\s+|'s\s+)?(fell|fallen|collapsed|fainted|passed out|is on the (floor|ground))", re.I)
+# Not answering or not breathing, of a person: an emergency whoever says it
+GONE = re.compile(r"昏倒|晕倒|昏过去|晕过去|不省人事|叫不醒|没有?呼吸|不呼吸|没气了|没意识|失去意识|没反应|没有反应|叫(他|她)?不应|"
+                  r"\bunconscious\b|passed out|fainted|not breathing|isn'?t breathing|stopped breathing|won'?t wake up|"
+                  r"can'?t wake (him|her|them)|(isn'?t|is not|not) responding|unresponsive|won'?t respond|doesn'?t respond", re.I)
+THINGS = re.compile(r"手机|电脑|电视|遥控|机器|网络|屏幕|\b(phone|computer|tv|remote|app|screen|wi-?fi|laptop|printer)\b", re.I)
+ALMOST = re.compile(r"差点|差一点|几乎|险些|\balmost\b|\bnearly\b", re.I)
 
 
 def fell_and_stuck(text):
-    """They say they have fallen and cannot get up: both of themselves, now, not taken back. "I fell and can't get up"
-    shares its subject; "我去年摔倒了，他现在还是站不起来" and "I fell last week. I can't get up before seven." are not
-    calls (Codex's review of ab2cf17)."""
+    """Having fallen and not getting up, now: of themselves ("I fell and can't get up", one subject for both), or of
+    someone they are with ("My dad fell and can't get up", "My grandpa just fell and isn't responding"; Codex's review
+    of 09ac4cd), or someone with them not answering or not breathing. Not a fall that is past or a habit ("我去年摔倒
+    了，他现在还是站不起来", "I fell last week. I can't get up before seven.": Codex's review of ab2cf17), not "almost",
+    not a phone that is not responding, and not taken back."""
     parts = [NEGATED.sub(" ", clean(part)) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
     if re.search(r"没有?摔|\bdidn'?t fall\b|\bnot fall", clean(text), re.I) or FINE_WORDS.search(clean(text)):
         return False
     for n, part in enumerate(parts):
-        if not FALLEN.search(part) or SOMEONE_ELSE.search(part) or NOT_NOW.search(part):
+        if NOT_NOW.search(part) or ALMOST.search(part):
+            continue
+        if GONE.search(part) and SOMEONE_ELSE.search(part) and not THINGS.search(part):
+            return True   # "他晕倒了", "she's not breathing"
+        mine = FALLEN.search(part) and not SOMEONE_ELSE.search(part)
+        theirs = THEY_FELL.search(part) or (FALLEN.search(part) and SOMEONE_ELSE.search(part))
+        if not (mine or theirs):
             continue
         for stuck in parts[n:n + 2]:
-            if CANNOT_GET_UP.search(stuck) and not NOT_NOW.search(stuck) and not (stuck is not part and SOMEONE_ELSE.search(stuck)):
-                return True
+            if NOT_NOW.search(stuck) or ALMOST.search(stuck) or THINGS.search(stuck):
+                continue
+            if not (CANNOT_GET_UP.search(stuck) or GONE.search(stuck)):
+                continue
+            # the next clause about someone else is another person's, unless the fall was someone else's too
+            if stuck is not part and SOMEONE_ELSE.search(stuck) and not theirs:
+                continue
+            return True
     return False
 
 

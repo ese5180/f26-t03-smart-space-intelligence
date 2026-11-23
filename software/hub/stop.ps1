@@ -23,17 +23,30 @@ function All-Hub-Processes {
     })
 }
 
+function Port-Of([string]$line) {
+    # The port a Hub, its supervise or its launcher was started for: --port N or --port=N, else the Hub's own default
+    if ($line -match '--port[= ]+(\d+)') { return [int]$Matches[1] }
+    return 8785
+}
+
 function Hub-Processes {
     # The Hub this closes: the one holding $port, the supervise and launcher processes above it, and what runs under
-    # them. A Hub on another port, or with another data folder, is left alone (Codex's review of 3db1049). Only when no
-    # Hub holds the port at all (one stuck starting, under a supervise starting it again) are all of them taken.
+    # them. A Hub on another port, or with another data folder, is left alone (Codex's review of 3db1049). When no Hub
+    # holds the port (one stuck starting, or a supervise waiting to start it again), those started for $port, and what
+    # runs under them: another port's Hub and supervise were taken too (Codex's review of 09ac4cd). A voice worker on
+    # its own, with no Hub of this port above it, is not this one's.
     $all = @(All-Hub-Processes)
-    $owner = @(Listening | ForEach-Object { $_.OwningProcess } | Select-Object -First 1)
-    if (-not $owner.Count) { return $all }
     $byId = @{}
     foreach ($p in @(Get-CimInstance Win32_Process)) { $byId[[int]$p.ProcessId] = $p }
     $mine = New-Object System.Collections.Generic.HashSet[int]
-    $id = [int]$owner[0]
+    $owner = @(Listening | ForEach-Object { $_.OwningProcess } | Select-Object -First 1)
+    if (-not $owner.Count) {
+        foreach ($p in $all) {
+            if ($p.CommandLine -notmatch 'voice[\\/]worker\.py' -and (Port-Of $p.CommandLine) -eq $port) { [void]$mine.Add([int]$p.ProcessId) }
+        }
+        $owner = @()
+    }
+    $id = if ($owner.Count) { [int]$owner[0] } else { -1 }
     while ($byId.ContainsKey($id) -and $byId[$id].Name -match '^(python|pythonw|cmd)\.exe$' -and $mine.Add($id)) { $id = [int]$byId[$id].ParentProcessId }
     $grew = $true
     while ($grew) {   # and everything under them (the voice worker)

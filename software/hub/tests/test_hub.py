@@ -387,8 +387,9 @@ class ApiTests(unittest.TestCase):
         async def send(*args, **kwargs):
             return sent
 
+        alert = self.hub._alert_state(state.id, "trying")
         with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.RESEND_S", ()):
-            asyncio.run(self.hub._send(state, "t", "m", True, care=True))
+            asyncio.run(self.hub._send(state, "t", "m", True, care=True, alert=alert))
             self.assertEqual(self.hub.staff_last[state.id]["failed"], ["webhook"])
             sent[:] = [("ntfy", None), ("webhook", None)]
             asyncio.run(self.hub._send(state, "Worth a look", "m", False))   # not about someone needing help
@@ -406,8 +407,9 @@ class ApiTests(unittest.TestCase):
         async def sleep(seconds):
             waits.append(seconds)
 
+        alert = self.hub._alert_state(state.id, "trying")
         with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.asyncio.sleep", sleep):
-            asyncio.run(self.hub._send(state, "t", "m", True, care=True))
+            asyncio.run(self.hub._send(state, "t", "m", True, care=True, alert=alert))
         self.assertEqual((waits, answers), ([10, 30], []))
         self.assertEqual(self.hub.staff_last[state.id]["failed"], [])
 

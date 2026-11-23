@@ -369,11 +369,15 @@ class Hub:
         practice = state.kind == "simulator"
         notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
-            self._alert_state(state.id, "none")
+            alert = self._alert_state(state.id, "none")
+            if state.id in self.told:
+                self.told[state.id]["alert"] = alert
             return
         # What the voice may say of this alert: staff told, being tried, or nobody to tell (review of 11/23, B-153).
         # Home Assistant is not a way of telling them: its state going out says nobody has seen it.
         alert = self._alert_state(state.id, "trying" if notify_set else "none")
+        if state.id in self.told:
+            self.told[state.id]["alert"] = alert   # the reminders are this alert's (Codex's review of 09ac4cd)
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else ''}Please check on {room}"
@@ -436,7 +440,9 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice, care=True, alert=self._latest_alert(state))
+        # not the alert's own message: whether it goes says nothing of whether staff have the alert (Codex's review of
+        # 09ac4cd), so it neither settles the alert's state nor the page's word on the last message to staff
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice, care=True)
 
     def _send_spoken(self, state, words):
         """What the speaker node heard, once staff are already on their way."""
@@ -444,7 +450,7 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice, care=True, alert=self._latest_alert(state))
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice, care=True)
 
     def _deliver(self, state, title, message, urgent, care=False, alert=None):
         task = asyncio.create_task(self._send(state, title, message, urgent, care, alert))
@@ -459,13 +465,14 @@ class Hub:
             for channel, error in results:
                 kind = "notify.failed" if error else "notify.sent"
                 self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
-            if results and care:
+            current = self.alert_states.get(state.id)
+            if results and care and alert is not None and current is not None and current["id"] == alert:
+                # Only the room's current alert's own messages (its first, its retries, its reminders), known by its id,
+                # say how telling staff of it went: an earlier alert's answer coming late, or a wave's message, was taken
+                # for it (Codex's reviews of ab2cf17 and 09ac4cd). The page shows the last of them.
                 self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error],
                                              "all_failed": all(error for _, error in results)}
-                current = self.alert_states.get(state.id)
-                if alert is not None and current is not None and current["id"] == alert and current["state"] != "sent":
-                    # this alert's own result, known by its id: an earlier alert's answer coming late was taken for it
-                    # (Codex's review of ab2cf17). A service took it, or every way failed this time.
+                if current["state"] != "sent":
                     current["state"] = "sent" if any(error is None for _, error in results) else "failed"
             if not urgent or wait_s is None or not any(error for _, error in results):
                 return
@@ -475,11 +482,8 @@ class Hub:
         """A new alert in this room, and what is known of its message to staff. Returns its id."""
         self.alert_count += 1
         self.alert_states[gateway_id] = {"id": self.alert_count, "state": value, "since_ms": wall_ms()}
+        self.staff_last.pop(gateway_id, None)   # nothing is known yet of this one's messages
         return self.alert_count
-
-    def _latest_alert(self, state):
-        """The alert a later message about it (told again, a wave, words heard) belongs to: the room's latest one."""
-        return (self.alert_states.get(state.id) or {}).get("id")
 
     def alert_state(self, gateway_id):
         """The latest alert's message to staff in this room: "trying" (not answered yet), "sent" (a service took it),
@@ -1155,7 +1159,7 @@ class Hub:
         room = self.settings["room_name"]
         self._deliver(state, f"{'Practice: ' if practice else ''}Still needs help: {room}",
                       f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
-                      f"first told.", urgent=not practice, care=True, alert=self._latest_alert(state))
+                      f"first told.", urgent=not practice, care=True, alert=told.get("alert"))
 
     def _guarded(self, part, work, *args):
         try:
