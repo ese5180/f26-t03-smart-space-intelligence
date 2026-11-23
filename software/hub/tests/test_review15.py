@@ -593,6 +593,35 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
         self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
 
+    async def test_paused_again_after_the_new_frame_before_it_is_told(self):
+        """Codex's review 21A: the first frame queued "watching again", and paused before it went, it went all the same."""
+        self.frame()
+        await self.switch({"privacy": {"paused": True}})
+        await self.switch({"privacy": {"paused": False}})
+        self.frame()                                                  # queues the telling
+        self.hub.update_settings({"privacy": {"paused": True}})      # before it runs
+        await self.settle()
+        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
+
+    async def test_switches_in_a_row_tell_only_what_is_still_so(self):
+        self.frame()
+        for paused in (True, False, True):   # none told before the next
+            self.hub.update_settings({"privacy": {"paused": paused}})
+        await self.settle()
+        self.assertFalse(self.hub.watch_back_pending, "nothing waited for with sensing paused")
+        self.assertNotIn(f"S2I is not watching {self.room} yet", self.told)
+        self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
+
+    async def test_s2i_switched_off_before_its_on_is_told(self):
+        self.frame()
+        await self.switch({"system": {"on": False}})
+        self.hub.update_settings({"system": {"on": True}})
+        self.hub.update_settings({"system": {"on": False}})
+        await self.settle()
+        self.assertFalse(any(title.startswith("S2I is on") for title in self.told))
+        self.assertFalse(self.hub.watch_back_pending)
+
     async def test_s2i_switched_on_waits_for_a_frame_too(self):
         self.frame()
         await self.switch({"system": {"on": False}})
@@ -744,6 +773,79 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.assertEqual(assistant.concerns, {key: "check"})
         self.assertEqual((assistant.asked_about, assistant.answered), (set(), False))
         self.assertEqual(assistant.state(now), "asking")
+
+    def test_a_sentence_queued_before_a_change_of_room_is_heard_in_its_own(self):
+        """Codex's review 21A: "Help!" heard in gw-1, idle with "Help!" at any time off, queued; Voice moved to gw-2,
+        asking after someone, before it was taken up: staff told for gw-1, and gw-2's question taken as answered."""
+        from s2i_hub.clock import wall_ms
+        self.hub.settings["voice"]["help_anytime"] = False
+        self.hub.settings["voice"]["ask_on_check"] = True
+        self.concerns["gw-2"] = {("still", 1, None): "check"}
+
+        async def go():
+            self.service.loop = asyncio.get_running_loop()
+            self.assertEqual(self.service.gateway(), "gw-1")
+            self.service._handle(("sentence", {"text": "救命", "lang": "zh", "stream": self.service.stream}))
+            self.hub.settings["voice"]["gateway"] = "gw-2"   # before the sentence is taken up
+            self.assertEqual(self.service.gateway(), "gw-1", "the sentence first")
+            for _ in range(20):
+                await asyncio.sleep(0)
+            return self.service.gateway()
+        self.assertEqual(asyncio.run(go()), "gw-2", "then the change")
+        self.assertEqual(self.told, [], "neither by gw-2's question nor by \"Help!\" at any time, which is off")
+        assistant = self.service.assistant
+        self.assertEqual((assistant.concerns, assistant.answered, assistant.state(wall_ms())),
+                         ({("still", 1, None): "check"}, False, "asking"))
+
+    def test_a_sentence_waiting_on_the_model_is_answered_in_its_own_room(self):
+        """Codex's review 21A: both rooms asking; gw-1's answer waited on the model while Voice moved to gw-2, and
+        gw-2's question was taken as answered too."""
+        from s2i_hub.clock import wall_ms
+        from s2i_hub.voice import understand as U
+        self.hub.settings["voice"]["ask_on_check"] = True
+        self.hub.settings["voice"]["understand_with_llm"] = True
+        key = ("still", 1, None)
+        self.concerns["gw-1"] = {key: "check"}
+        self.concerns["gw-2"] = {key: "check"}
+
+        async def go():
+            release = asyncio.Event()
+
+            async def llm(said, asking):
+                await release.wait()
+                return U.Meaning(U.HELP)
+            self.service.llm = llm
+            self.service.loop = asyncio.get_running_loop()
+            self.assertEqual(self.service.gateway(), "gw-1")
+            self.service._follow_the_hub(wall_ms())
+            with mock.patch.object(U, "by_rules", return_value=U.Meaning(U.UNCLEAR)):   # for the model to place
+                self.service._handle(("sentence", {"text": "我有点不对", "lang": "zh", "stream": self.service.stream}))
+                for _ in range(10):
+                    await asyncio.sleep(0)
+                self.hub.settings["voice"]["gateway"] = "gw-2"
+                self.assertEqual(self.service.gateway(), "gw-1", "while the model thinks")
+                release.set()
+                for _ in range(20):
+                    await asyncio.sleep(0)
+            return self.service.gateway()
+        self.assertEqual(asyncio.run(go()), "gw-2")
+        self.assertEqual(self.told, [("gw-1", "help")], "the answer for the room it was said in")
+        assistant = self.service.assistant
+        self.assertEqual((assistant.concerns, assistant.answered, assistant.state(wall_ms())),
+                         ({key: "check"}, False, "asking"), "gw-2's question its own")
+
+    def test_a_late_answer_tells_staff_only_by_its_streams_rules(self):
+        from s2i_hub.voice import service as S
+        self.hub.settings["voice"]["help_anytime"] = False
+        self.assertEqual(self.service.gateway(), "gw-1")
+        old = self.service.stream
+        self.service.new_stream()   # ended idle, "Help!" at any time off
+        token = S.HEARD_IN.set(old)
+        try:
+            self.assertEqual(self.service.spoken("help"), [])
+        finally:
+            S.HEARD_IN.reset(token)
+        self.assertEqual(self.told, [])
 
     def test_the_last_rooms_alarm_stops_and_stays_open_in_the_hub(self):
         from s2i_hub.clock import wall_ms

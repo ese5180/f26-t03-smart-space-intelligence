@@ -254,6 +254,31 @@ class Heights(unittest.TestCase):
             postures.frame([person(z_mm=-1040)], 1.46, NOON - 60_000 + i * 100)
         self.assertEqual(postures.of(1), "floor")
 
+    def test_the_clock_put_back_in_a_replay_holds_up_no_move(self):
+        """Codex's review 21A: the walk People said it saw kept its time from before the clock went back, and the track
+        read standing 6 s longer before it sat down. Through GatewayState, People's own walk included."""
+        from tests.test_state import targets
+
+        def first(jump, then_z, want):
+            state = GatewayState("gw-1", "replay", "x", [], DEFAULTS)
+            state.connection(True, 0)
+            t = NOON
+            for i in range(420):
+                if i == 125 and jump:
+                    t -= 6001
+                packet = {**targets(seq=i, frame=i + 1), "gateway_uptime_ms": 1000 + i * 100}
+                packet["targets"] = [{"id": 1, "x_mm": 0, "y_mm": 3000 - min(i, 60) * 25, "z_mm": 150 if i < 150 else then_z}]
+                state.packet(packet, t)
+                shown = state.frame and state.frame["targets"]
+                if i >= 150 and shown and shown[0].get("posture") == want:
+                    return i
+                t += 100
+            return None
+        sat, sat_put_back = first(False, -400, "sit"), first(True, -400, "sit")
+        self.assertIsNotNone(sat)
+        self.assertLessEqual(sat_put_back - sat, 2, (sat, sat_put_back))
+        self.assertEqual(first(True, -1040, "floor"), first(False, -1040, "floor"))
+
     def test_the_clock_put_back_a_few_seconds_does_not_hold_up_someone_reaching_the_floor(self):
         """B-156: put back 6 s, the sitting readings stayed in the window with the new ones, and read them sitting."""
         postures = Postures()

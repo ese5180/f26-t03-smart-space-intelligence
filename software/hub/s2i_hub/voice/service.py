@@ -25,7 +25,7 @@ import time
 
 from . import brain, llm, lmstudio, replies, room_facts
 from . import understand as U
-from .assistant import CONFIRM_MS, Assistant
+from .assistant import CONFIRM_MS, HEARING_MOST_MS, Assistant
 from .gateway_link import GatewayLink
 from .link import MIC_PLAYING, RATE, find_port
 from .worker_client import WorkerClient, missing
@@ -103,6 +103,7 @@ class VoiceService:
         self.heard_count = 0
         self.saying = None              # what is being said now, for the page
         self.prepared = None
+        self.in_hand = []   # when each sentence handed to the assistant came, until it has been worked on (gateway)
         self.recent = deque(maxlen=RECENT)
         self.said_log = deque(maxlen=8)   # (time, its own words, cleaned): heard back, they are no one's call (echo)
 
@@ -138,6 +139,10 @@ class VoiceService:
             choice = (next((g for g in speaker if g in connected), None) or (speaker[0] if speaker else None)
                       or (current if current in connected else None)
                       or (connected or real or list(self.hub.states) or [None])[0])
+        if current is not None and choice != current and self._in_hand():
+            # a sentence heard here is worked on here first: queued, or waiting on the model, and taken up after the
+            # change, it was answered with the next room's question, and told staff by its rules (Codex's review 21A)
+            return current
         if current is not None and choice != current:
             self.stream_rooms.setdefault(self.stream, current)   # the stream ending was the last room's
         self._voice_room = choice
@@ -148,6 +153,11 @@ class VoiceService:
                 # up before anything is heard in it (Codex's review 20B)
                 self.assistant.another_room(self._room_concerns(choice), wall_ms())
         return choice
+
+    def _in_hand(self):
+        now = wall_ms()
+        self.in_hand = [at for at in self.in_hand if now - at < HEARING_MOST_MS]   # none waited on for ever
+        return bool(self.in_hand)
 
     def _room_concerns(self, gateway):
         state = self.hub.states.get(gateway)
@@ -301,6 +311,7 @@ class VoiceService:
             # what it wrote going round in a loop, by the words: stopping at its limit alone says nothing of noise, and
             # a clear call cut short there is still a call (Codex's review 13, B-032)
             looped = U.looped(info["text"])
+            self.in_hand.append(now)
             self.loop.create_task(self._hear(info.get("stream", self.stream), info["text"], info["lang"], now,
                                              keyword=info.get("keyword"), voice=info.get("voice"), looped=looped))
         elif kind == "speech":
@@ -569,19 +580,31 @@ class VoiceService:
         level = max(10, min(100, self.settings["volume"] + (20 if way == "up" else -20)))
         self.hub.update_settings({"voice": {"volume": level}})
 
-    async def _hear(self, stream, *args, **kwargs):
-        """The assistant hears it as heard in this stream: what it does with it goes to that stream's room."""
+    async def _hear(self, stream, text, lang, now, **kwargs):
+        """The assistant hears it as heard in this stream: what it does with it goes to that stream's room. One taken up
+        after its stream ended all the same is a late sentence of that room's, as _heard_before says (Codex's review
+        21A): the assistant, which serves the next room now, does not hear it."""
         HEARD_IN.set(stream)
-        return await self.assistant.heard(*args, **kwargs)
+        try:
+            if stream != self.stream:
+                self._heard_before(stream, {"text": text}, now)
+                return None
+            return await self.assistant.heard(text, lang, now, **kwargs)
+        finally:
+            if now in self.in_hand:
+                self.in_hand.remove(now)
+            self.gateway()   # a change of room that waited for it
 
     def spoken(self, answer):
         gateway = self.gateway()
         heard_in = HEARD_IN.get()
         if heard_in is not None and heard_in != self.stream:
-            # heard before the stream changed (the model took its time): a call goes to the room it was heard in, and
-            # nothing else to any room (Codex's review 16, B-103)
+            # heard before the stream changed (the model took its time): a call goes to the room it was heard in, by the
+            # rules its stream had then, and nothing else to any room (Codex's reviews 16 and 21A, B-103)
             room = self.stream_rooms.get(heard_in)
-            return self.hub.spoken(room, "help") if answer == "help" and room in self.hub.states else []
+            if answer != "help" or room not in self.hub.states or not self.stream_open.get(heard_in):
+                return []
+            return self.hub.spoken(room, "help")
         return self.hub.spoken(gateway, answer) if gateway else []
 
     def lights(self, change):

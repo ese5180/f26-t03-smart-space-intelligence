@@ -254,6 +254,9 @@ class Hub:
         self.frames_in = {}
         self.watch_back_at = None
         self.watch_back_pending = False
+        # counts the switches of S²I, watching for falls and sensing: what one of them is to tell staff of watching is
+        # told only while it is still the last (Codex's review 21A)
+        self.watch_cycle = 0
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.history_lost = None  # History's database that could not be read, kept aside (B-044)
         self.close_task = None    # the one close_down, once asked for (B-041)
@@ -355,7 +358,7 @@ class Hub:
             self.frames_in[state.id] = self.frames_in.get(state.id, 0) + 1
             if self.watch_back_pending and self._room_observed(now):
                 self.watch_back_pending = False   # the first frame since watching came back on: staff hear it is
-                self._spawn(self._watching_again(), "watching again")
+                self._spawn(self._watching_again(self.watch_cycle), "watching again")
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, now)
         if (state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial")
@@ -1248,15 +1251,17 @@ class Hub:
         if not watching_now or (kept["system"], kept["care"], kept["sensing"]) != (
                 now_safety["system"], now_safety["care"], now_safety["sensing"]):
             self.watch_back_pending = False   # what this switch tells takes the place of what was waited for
+        if (kept["system"], kept["care"], kept["sensing"]) != (now_safety["system"], now_safety["care"], now_safety["sensing"]):
+            self.watch_cycle += 1
         if kept["system"] != now_safety["system"]:
-            self._spawn(self._switched(now_safety["system"]), "switching S2I")
+            self._spawn(self._switched(now_safety["system"], self.watch_cycle), "switching S2I")
         elif (now_safety["system"] and (kept["care"], kept["sensing"]) != (now_safety["care"], now_safety["sensing"])
               and self._loop_running()):
             # watching for falls switched on its own, or sensing paused, S2I staying on: staff hear of it as of S2I
             # switched, rather than only History (review of 11/23, B-053), and as it is: care switched on with sensing
             # paused was told as watching again (Codex's review 18A)
-            self._spawn(self._care_switched(now_safety["care"], now_safety["sensing"], kept["care"] and kept["sensing"]),
-                        "switching care")
+            self._spawn(self._care_switched(now_safety["care"], now_safety["sensing"], kept["care"] and kept["sensing"],
+                                            self.watch_cycle), "switching care")
         if (kept["system"] and kept["sensing"]) != (now_safety["system"] and now_safety["sensing"]):
             if not self.radar_wanted():
                 self.radar_off_ms = wall_ms()   # what the radar does from now on says whether it stopped
@@ -1264,7 +1269,15 @@ class Hub:
                 self._send_radar_power(state, wall_ms(), force=True)
         return values
 
-    async def _switched(self, on):
+    def _still_the_switch(self, cycle):
+        """This switch is still the last: told after another, its "watching again" or "not watching yet" was out of date,
+        and set staff waiting for a frame with sensing paused again (Codex's review 21A)."""
+        return cycle is None or cycle == self.watch_cycle
+
+    def _watching_on(self):
+        return system_on(self.settings) and self.settings["care"]["enabled"] and not self.settings["privacy"]["paused"]
+
+    async def _switched(self, on, cycle=None):
         """S²I switched on or off from its own switch. Off, the language model leaves the graphics card once the
         assistant has stopped: the assistant turned off on its own leaves it loaded, to start again quickly, but S²I
         switched off is for when the computer is wanted for something else. Staff hear either way."""
@@ -1279,6 +1292,8 @@ class Hub:
                     await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"])
         room = self.settings["room_name"]
         care, sensing = self.settings["care"]["enabled"], not self.settings["privacy"]["paused"]
+        if on and not self._still_the_switch(cycle):
+            return   # switched again since: that switch tells its own
         if on and care and sensing and self._room_observed(wall_ms()):
             await self._tell_staff(f"S2I is watching {room} again", f"S2I was switched on, so it is watching {room} for falls again.")
         elif on and care and sensing:
@@ -1316,15 +1331,25 @@ class Hub:
                    and (since is None or self.frames_in.get(state.id, 0) > since.get(state.id, 0))
                    for state in self.states.values())
 
-    async def _watching_again(self):
+    async def _watching_again(self, cycle):
+        """The first frame since watching came back on. Told only if it is still on, by the same switch, with this
+        round's frames: queued, then paused again before it went, it said watching with sensing paused (Codex's
+        review 21A)."""
+        if not (self._still_the_switch(cycle) and self._watching_on()):
+            return
+        if not self._room_observed(wall_ms()):
+            self.watch_back_pending = True   # gone again before it was told: the next frame tells it
+            return
         room = self.settings["room_name"]
         await self._tell_staff(f"S2I is watching {room} for falls again",
                                f"Frames are coming from {room}'s gateway and radar, so S2I is watching {room} for falls "
                                f"again.")
 
-    async def _care_switched(self, care, sensing, was_watching):
+    async def _care_switched(self, care, sensing, was_watching, cycle=None):
         """What staff hear when watching for falls or sensing is switched, S2I staying on: whether the room is watched
         now, and if not, why."""
+        if care and sensing and not self._still_the_switch(cycle):
+            return   # switched again since: that switch tells its own
         room = self.settings["room_name"]
         observed = self._room_observed(wall_ms())
         if care and sensing and not observed:

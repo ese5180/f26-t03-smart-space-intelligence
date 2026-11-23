@@ -333,6 +333,10 @@ class Postures:
     def __init__(self):
         self.tracks = {}
         self.t_ms = 0
+        # track: (a time the caller's walked said before the clock went back, how far back it went since). The caller's
+        # own times do not move with it: said again, that time was ahead of the new clock, and held the track standing
+        # as just after a walk for as long as the clock went back (Codex's review 21A)
+        self.hints = {}
 
     def _put_back(self, by_ms):
         """The clock went back by_ms: every time kept moves back with it, as if it had not. Kept as they were, readings
@@ -815,7 +819,13 @@ class Postures:
         sitting posture there and walked too little in its first 3 s for a sitter's 1.2 m: read sitting 20 s, standing.
         So a walk People has seen counts here too, and after a walk the line says, whatever the posture was."""
         if self.t_ms and t_ms < self.t_ms - BACK_MS:
-            self._put_back(self.t_ms - t_ms)
+            by = self.t_ms - t_ms
+            for track in self.tracks:
+                said = walked(track)
+                if said is not None:
+                    hint = self.hints.get(track)
+                    self.hints[track] = (said, hint[1] + by if hint and hint[0] == said else by)
+            self._put_back(by)
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []
@@ -848,6 +858,9 @@ class Postures:
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= (SEATED_WALKED_M if seated else WALKED_M) and not just:
                 entry.walked_ms, entry.stood_ms = t_ms, None
             went = walked(track)
+            hint = self.hints.get(track)
+            if hint is not None and went == hint[0]:
+                went -= hint[1]   # said before the clock went back: on this clock, as the rest
             if went is not None and t_ms - went < AFTER_WALK_MS and (entry.walked_ms is None or went > entry.walked_ms):
                 entry.walked_ms, entry.stood_ms = went, None
             self._moves(entry, t_ms, x, y, math.hypot(x, y))
@@ -873,6 +886,7 @@ class Postures:
             if entry.posture == STAND and entry.recent[-1][1] >= UPRIGHT_FROM_M:
                 entry.standing_ms = t_ms
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
+        self.hints = {track: hint for track, hint in self.hints.items() if track in self.tracks}
         return notes
 
 
