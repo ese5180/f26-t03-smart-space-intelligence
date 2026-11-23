@@ -15,15 +15,16 @@ def header_text(text):
     return f"=?UTF-8?B?{b64encode(text.encode('utf-8')).decode('ascii')}?="
 
 
-async def send(notify, title, message, *, urgent=False):
-    """Returns a list of (channel, error or None), one for each channel that is set up. Both at once: one after the
-    other, a slow ntfy held the webhook up by its whole timeout (fifth review, 11/21)."""
+async def send(notify, title, message, *, urgent=False, only=None):
+    """Returns a list of (channel, error or None), one for each channel that is set up, or of those in only. Both at
+    once: one after the other, a slow ntfy held the webhook up by its whole timeout (fifth review, 11/21)."""
     posts = []
+    wanted = lambda channel: only is None or channel in only
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-        if notify["ntfy_url"]:
+        if notify["ntfy_url"] and wanted("ntfy"):
             headers = {"Title": header_text(title), "Priority": "urgent" if urgent else "default", "Tags": "warning" if urgent else "bell"}
             posts.append(("ntfy", _post(client, notify["ntfy_url"], content=message.encode("utf-8"), headers=headers)))
-        if notify["webhook_url"]:
+        if notify["webhook_url"] and wanted("webhook"):
             body = {"title": title, "message": message, "urgent": urgent}
             posts.append(("webhook", _post(client, notify["webhook_url"], json=body)))
         errors = await asyncio.gather(*(post for _, post in posts))

@@ -26,6 +26,9 @@ SETTLED_MS = 10 * 60_000 # in bed this long before getting up counts as a night 
 TRIP_MS = 60_000         # back within this was not really up
 VISIT_MS = 30_000        # in the bathroom area this long is a visit, not walking past
 GAP_KEEP_MS = 60_000     # who is up at night, in the bathroom or out of bed is kept through a gap in frames this long
+# What may be raised, or stay open, with no frames: the guest's own switches, nobody up yet this morning, and the radar
+# not reporting. The rest say where someone is, which nothing can say then (B-155).
+BLIND_OK = ("dnd", "morning", "silent", "service")
 DEMO_SHORTEN = 20        # a minute of a wait is three seconds on the demo timer
 SEEN_LATELY_MS = 60_000            # occupied lasts ten minutes after anyone was seen, which is not someone being in
 UNRENTED_IN_MS = 10 * 60_000       # someone in a room marked not rented for this long
@@ -59,6 +62,7 @@ class Routines:
         self.silent_ms = None
         self.door_ms = None      # when someone was last at the door at night
         self.unsure_ms = None    # since when the areas have been unknown (frames stopped, or a new layout)
+        self.set_aside = set()   # raised and told, then set aside in a gap in frames: picked up again untold (B-155)
 
     @property
     def shorten(self):
@@ -76,6 +80,9 @@ class Routines:
 
     def _raise(self, what, t_ms, **detail):
         self.open[what] = {"what": what, "since_ms": t_ms, **detail}
+        if what in self.set_aside:   # staff were told before the gap in frames: not told again (B-155)
+            self.set_aside.discard(what)
+            self.open[what]["resumed"] = True
         return [("routine.raised", dict(self.open[what]))]
 
     def _clear(self, what, reason="ok"):
@@ -83,6 +90,7 @@ class Routines:
 
     def _forget(self):
         """Without frames, nothing is known about who is where."""
+        self.set_aside = set()
         self.visit = None
         self.up_ms = None
         self.bed_ms = None
@@ -313,9 +321,26 @@ class Routines:
         if self.unsure_ms is not None and t_ms - self.unsure_ms >= GAP_KEEP_MS:
             self.unsure_ms = None
             forgotten = self._forget()
-        return forgotten + (self._service(t_ms) + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
-                + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
-                + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
+        notes = forgotten + (self._service(t_ms) + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
+                             + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
+                             + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
+        if reporting:
+            return notes
+        # Without frames nothing new is said of where anyone is, and what was said waits for the frames to come back
+        # (or for GAP_KEEP_MS to forget it): "a long time in the bathroom" was raised, and stayed, of a room nobody could
+        # see (B-155). Who is where is kept meanwhile, so the same visit picks up again, staff not told twice.
+        kept = []
+        for kind, detail in notes:
+            if kind == "routine.raised" and detail["what"] not in BLIND_OK:
+                self.open.pop(detail["what"], None)
+                if detail.get("resumed"):
+                    self.set_aside.add(detail["what"])
+                continue
+            kept.append((kind, detail))
+        for what in [what for what in self.open if what not in BLIND_OK]:
+            self.set_aside.add(what)
+            kept += self._clear(what, "unknown")
+        return kept
 
     def snapshot(self):
         return {"open": list(self.open.values()), "away": self.away_since_ms is not None, "away_s": self.away_s, "night": self.night}

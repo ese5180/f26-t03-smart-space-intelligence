@@ -193,8 +193,21 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.3)
         self.hub.gateway_nodes.clear()
         self.hub.gateway_boards.clear()
+        self.state.version = "0.3.15"   # as its GATEWAY_INFO says: it never says which nodes it has
         await wait_for(lambda: self.state.frame)
         self.assertTrue(self.hub.node_ok("gw-1", "radar"))
+
+    async def test_a_newer_gateway_that_has_not_named_its_nodes_waits_then_is_used(self):
+        """B-154: before its IDENTITY a link's nodes were taken as certified. They wait, IDENTITY_WAIT_MS at most."""
+        from unittest import mock
+        from s2i_hub import hub as H
+        self.fake.serial = None
+        await asyncio.sleep(.3)
+        self.hub.gateway_nodes.clear()
+        self.hub.gateway_boards.clear()
+        self.assertFalse(self.hub.node_ok("gw-1", "radar"), "0.3.16 says which nodes it has: wait for it")
+        with mock.patch.object(H, "IDENTITY_WAIT_MS", 0):
+            self.assertTrue(self.hub.node_ok("gw-1", "radar"), "never for good")
 
 
 class Searching(unittest.IsolatedAsyncioTestCase):

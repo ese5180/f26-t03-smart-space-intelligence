@@ -120,6 +120,27 @@ class Bathroom(unittest.TestCase):
         self.routines.note("zone.state", {"zone": "bathroom", "state": "unknown"}, MIN_MS, DAY)
         self.assertEqual(run(self.routines, 60, start_min=2, occupancy=UNSURE), [])
 
+    def test_a_gap_in_frames_raises_nothing_and_the_visit_picks_up_after(self):
+        """B-155: with the link down for a moment as the half hour came, "a long time in the bathroom" was raised of a
+        room nobody could see, and stayed open."""
+        self.go_in()
+        notes = run(self.routines, 29, occupancy=lambda t: empty(0))
+        for at in (29.5, 30, 30.5):   # frames stop just before the half hour, for under a minute
+            notes += self.routines.tick(int(at * MIN_MS), DAY, UNSURE, reporting=False)
+        self.assertNotIn("routine.raised", kinds(notes))
+        back = self.routines.tick(31 * MIN_MS, DAY, empty(0))
+        self.assertEqual([(kind, detail.get("resumed")) for kind, detail in back if kind == "routine.raised"], [("routine.raised", None)])
+
+    def test_one_told_before_a_gap_is_set_aside_and_not_told_again(self):
+        self.go_in()
+        run(self.routines, 31, occupancy=lambda t: empty(0))
+        self.assertEqual([item["what"] for item in self.routines.snapshot()["open"]], ["bathroom"])
+        gap = self.routines.tick(32 * MIN_MS, DAY, UNSURE, reporting=False)
+        self.assertEqual(gap, [("routine.cleared", {"what": "bathroom", "reason": "unknown"})])
+        self.assertEqual(self.routines.snapshot()["open"], [])
+        back = self.routines.tick(33 * MIN_MS, DAY, empty(0))
+        self.assertEqual([detail.get("resumed") for kind, detail in back if kind == "routine.raised"], [True])
+
 
 class UpAtNight(unittest.TestCase):
     """With beds and sofas off. With them on, rest.py asks instead (test_rest.UpAtNight)."""

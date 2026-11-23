@@ -87,6 +87,8 @@ QUIT_LIGHT_WAIT_S = 3   # for the light strips to say they are dark; the Hub clo
 QUIT_MODEL_WAIT_S = 20   # for a language model being loaded to finish, so that it can be let go
 CLOSE_BUDGET_S = 25      # all of close_down: stop.ps1 waits 30 s for /api/quit before it stops the Hub outright
 TASK_AGAIN_S = 5         # a loop of the Hub's own that failed is started again this long after
+IDENTITY_WAIT_MS = 10_000   # a new link's nodes wait this long for its IDENTITY before what they send is used (B-154)
+IDENTITY_FROM = (0, 3, 16)  # the first gateway software that says which nodes it has
 CLOSE_VOICE_S = 5        # for the assistant to stop
 CLOSE_RELEASE_S = 8      # for LM Studio to unload the model
 
@@ -180,6 +182,7 @@ class Hub:
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
         self.identified.pop(gateway_id, None)   # which board is at the other end is said again on every link (B-057)
+        self.gateway_nodes.pop(gateway_id, None)   # and which nodes it has: the last link's may be another board's (B-154)
         if not connected:
             self.boards.forget_sent(gateway_id)   # a gateway that restarts has no binding: the next session sends it
             self.radar_sent.pop(gateway_id, None)   # the switch is sent again to the next session (B-040)
@@ -267,8 +270,24 @@ class Hub:
         """Whether what this gateway's node of this kind sends may be used, and it may be sent anything: it is certified
         for this gateway, or none is connected. A gateway from before 0.3.16 says nothing of its nodes, and its are used."""
         nodes = self.gateway_nodes.get(gateway_id)
-        found = nodes.get(kind) if nodes else None
+        if nodes is None:
+            return self._no_identity_coming(gateway_id)
+        found = nodes.get(kind)
         return found is None or self.boards.certified(self.gateway_boards.get(gateway_id), kind, found["address"])
+
+    def _no_identity_coming(self, gateway_id):
+        """With no IDENTITY yet on this link, whether its nodes may be used: a gateway whose software says nothing of them
+        (before 0.3.16, or one that never says its version), or one that has not said for IDENTITY_WAIT_MS. Until then
+        what they send waits: taken as certified, the first frames of every link were used whatever node sent them
+        (B-154). Never for good, which would leave the room unwatched."""
+        state = self.states.get(gateway_id)
+        if state is None or state.kind != "gateway":
+            return True
+        if state.version is not None and ota.version_key(ota.short_version(state.version)) < IDENTITY_FROM:
+            return True
+        if state.info_silent:
+            return True
+        return wall_ms() - state.connected_ms >= IDENTITY_WAIT_MS
 
     def board_names(self, gateway_id):
         """This gateway's board and the nodes it has, by name and whether each is certified, for the page."""
@@ -602,8 +621,8 @@ class Hub:
     def _send_routine(self, state, kind, detail):
         """Worth a look, not an emergency, so these are never urgent."""
         practice = state.kind == "simulator"
-        if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
-            return
+        if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]) or detail.get("resumed"):
+            return   # resumed: staff were told before a gap in frames set it aside (B-155)
         room = self.settings["room_name"]
         seen = {"occupied": "Someone has been seen lately.", "vacant": "Nobody has been seen lately."}.get(detail.get("room"), "It cannot tell if anyone is in.")
         words = {"bathroom": f"{room}: a long time in the bathroom, about {detail.get('minutes')} min. Worth a look.",
@@ -644,24 +663,33 @@ class Hub:
 
     async def _send(self, state, title, message, urgent, care=False, alert=None):
         """An urgent message that did not go is tried again after 10, 30 and 60 s, rather than at the next reminder
-        5 min later (fifth review, 11/21). alert: the id of the alert this message is for, whose state it settles."""
+        5 min later (fifth review, 11/21): only on the ways it did not go, and not once someone has said they looked.
+        Every way was sent again when one failed, so staff got the same alarm twice or more, and after "They are OK"
+        too (B-102). alert: the id of the alert this message is for, whose state it settles."""
+        went = {}   # channel -> error or None, the latest try of each
         for wait_s in (*RESEND_S, None):
-            results = await notify.send(self.settings["notify"], title, message, urgent=urgent)
+            failed = [channel for channel, error in went.items() if error]
+            results = await notify.send(self.settings["notify"], title, message, urgent=urgent,
+                                        **({"only": failed} if went else {}))
             for channel, error in results:
+                went[channel] = error
                 kind = "notify.failed" if error else "notify.sent"
                 self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
             current = self.alert_states.get(state.id)
-            if results and care and alert is not None and current is not None and current["id"] == alert:
+            if went and care and alert is not None and current is not None and current["id"] == alert:
                 # Only the room's current alert's own messages (its first, its retries, its reminders), known by its id,
                 # say how telling staff of it went: an earlier alert's answer coming late, or a wave's message, was taken
                 # for it (Codex's reviews of ab2cf17 and 09ac4cd). The page shows the last of them.
-                self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error],
-                                             "all_failed": all(error for _, error in results)}
+                self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
+                                             "all_failed": all(error for error in went.values())}
                 if current["state"] != "sent":
-                    current["state"] = "sent" if any(error is None for _, error in results) else "failed"
-            if not urgent or wait_s is None or not any(error for _, error in results):
+                    current["state"] = "sent" if any(error is None for error in went.values()) else "failed"
+            if not urgent or wait_s is None or not any(error for error in went.values()):
                 return
             await asyncio.sleep(wait_s)
+            current = self.alert_states.get(state.id)
+            if care and alert is not None and current is not None and current["id"] == alert and current.get("looked"):
+                return   # someone has said they looked
 
     def _alert_state(self, gateway_id, value):
         """A new alert in this room, and what is known of its message to staff. Returns its id."""
@@ -1099,6 +1127,9 @@ class Hub:
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
         notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
+        current = self.alert_states.get(gateway_id)
+        if current is not None:
+            current["looked"] = True   # its messages are not tried again (B-102)
         if by:
             notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
         self._notes(state, notes, now)
