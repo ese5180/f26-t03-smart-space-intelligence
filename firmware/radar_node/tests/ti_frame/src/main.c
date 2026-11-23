@@ -1,6 +1,7 @@
 #include <string.h>
 #include <zephyr/ztest.h>
 #include "ti_frame.h"
+#include "rx_gaps.h"
 
 #define FRAME_SIZE TI_FRAME_MAX_LEN
 #define UNIT_M     0.01f
@@ -718,6 +719,164 @@ ZTEST(ti_frame, test_a_frame_ending_like_a_magic_waits_for_the_next_and_both_are
 	zassert_equal(n_read, 2);
 	zassert_equal(read_frames[0], 1);
 	zassert_equal(read_frames[1], 2);
+}
+
+/*
+ * The UART's side (rx_gaps.c), as radar_ctrl.c uses it: the stream here is what went into the ring, positions are
+ * counts of it, and the radar thread takes bytes as pump_stream does (Codex's review 20C).
+ */
+static struct rx_gaps gaps;
+static struct ti_framer gap_framer;
+static uint32_t taken;   /* ring_out */
+
+static void gaps_start(void)
+{
+	memset(&gaps, 0, sizeof(gaps));
+	ti_framer_init(&gap_framer);
+	taken = 0;
+	n_parsed = 0;
+}
+
+/* The radar thread, with in bytes put into the ring so far */
+static void pump_to(uint32_t in, size_t chunk, int64_t now_ms)
+{
+	while (true) {
+		uint32_t want = rx_gaps_readable(&gaps, taken, chunk, in, now_ms);
+
+		want = MIN(want, in - taken);
+		if (want == 0) {
+			return;
+		}
+		rx_gaps_feed(&gaps, &gap_framer, &stream[taken], want, taken, on_parsed, NULL);
+		taken += want;
+	}
+}
+
+static bool was_parsed(uint32_t number)
+{
+	for (int k = 0; k < n_parsed; k++) {
+		if (parsed[k] == number) {
+			return true;
+		}
+	}
+	return false;
+}
+
+ZTEST(ti_frame, test_the_ring_full_again_and_again_at_one_place_is_one_gap)
+{
+	gaps_start();
+	size_t len = put_frame(0, 10, 0, 0);
+	size_t cut = len + 60;
+
+	len = put_frame(len, 11, 60, 100);   /* 100 bytes of frame 11 never went in */
+	len = put_frame(len, 12, 0, 0);
+	len = put_frame(len, 13, 0, 0);
+	for (int k = 0; k < 9; k++) {
+		rx_gaps_lost(&gaps, cut, cut);   /* batch after batch refused, nothing taken between */
+	}
+	zassert_equal(gaps.put - gaps.got, 1, "one gap, not nine");
+	pump_to(len, 64, 0);
+	zassert_true(was_parsed(10));
+	zassert_false(was_parsed(11));
+	zassert_true(was_parsed(12) && was_parsed(13));
+}
+
+ZTEST(ti_frame, test_a_loss_with_no_room_left_is_not_passed_by)
+{
+	/* Codex's review 20C: eight gaps waiting, the ninth was not kept, and the frame it cut went on as whole */
+	gaps_start();
+	size_t len = put_frame(0, 0, 0, 0);
+	size_t cuts[9];
+
+	for (uint32_t number = 1; number <= 10; number++) {
+		if (number <= 8 || number == 10) {
+			cuts[number <= 8 ? number - 1 : 8] = len + 60;
+			len = put_frame(len, number, 60, 30);
+		} else {
+			len = put_frame(len, number, 0, 0);
+		}
+	}
+	len = put_frame(len, 11, 0, 0);
+	len = put_frame(len, 12, 0, 0);
+	for (int k = 0; k < 9; k++) {
+		rx_gaps_lost(&gaps, cuts[k], cuts[k]);
+	}
+	zassert_equal(gaps.put - gaps.got, RX_GAPS);
+	zassert_equal(gaps.merged, 1);
+	pump_to(len, 64, 0);
+	zassert_true(was_parsed(0));
+	for (uint32_t number = 1; number <= 10; number++) {
+		zassert_false(was_parsed(number), "frame %u: cut, or between two cuts with no room to tell them apart",
+			      (unsigned)number);
+	}
+	zassert_true(was_parsed(11) && was_parsed(12), "read again from the next whole frame");
+}
+
+ZTEST(ti_frame, test_what_a_stopped_reception_still_hands_over_is_let_go)
+{
+	/* The driver says UART_RX_STOPPED, then hands over what was left of that reception, then UART_RX_DISABLED, and
+	 * nowhere which byte was wrong. Here the rest of frame 11 and all of frame 12 come after the stop, frame 12
+	 * looking whole with one byte wrong */
+	for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
+		gaps_start();
+		size_t len = put_frame(0, 10, 0, 0);
+		uint32_t stopped = len + 100;   /* in frame 11 */
+
+		len = put_frame(len, 11, 0, 0);
+		size_t twelve = len;
+
+		len = put_frame(len, 12, 0, 0);   /* all of it in what the stopped reception still hands over */
+		stream[twelve + 60] ^= 0x40;      /* in its track: it parses, wrong */
+		uint32_t ended = len;
+
+		len = put_frame(len, 13, 0, 0);
+		len = put_frame(len, 14, 0, 0);
+		pump_to(stopped, chunk, 0);            /* handed over before the error */
+		rx_gaps_stopped(&gaps, stopped, 0);
+		pump_to(ended, chunk, 10);             /* the rest of that reception: none of it is read yet */
+		zassert_equal(taken, stopped, "chunk %u: nothing past the stop", (unsigned)chunk);
+		rx_gaps_disabled(&gaps, ended);
+		pump_to(len, chunk, 20);               /* received again */
+		zassert_true(was_parsed(10), "chunk %u", (unsigned)chunk);
+		zassert_false(was_parsed(11), "chunk %u: the frame it stopped in", (unsigned)chunk);
+		zassert_false(was_parsed(12), "chunk %u: a frame in what it handed over after, looking whole", (unsigned)chunk);
+		zassert_true(was_parsed(13) && was_parsed(14), "chunk %u: received again", (unsigned)chunk);
+	}
+}
+
+ZTEST(ti_frame, test_a_stop_never_ended_by_the_driver_ends_by_itself)
+{
+	gaps_start();
+	size_t len = put_frame(0, 10, 0, 0);
+	uint32_t stopped = len + 50;
+
+	len = put_frame(len, 11, 0, 0);
+	uint32_t in = len;
+
+	pump_to(stopped, 64, 0);
+	rx_gaps_stopped(&gaps, stopped, 0);
+	pump_to(in, 64, RX_STOP_SETTLE_MS - 1);
+	zassert_equal(taken, stopped);
+	pump_to(in, 64, RX_STOP_SETTLE_MS);       /* all it handed over by then is let go */
+	len = put_frame(len, 12, 0, 0);
+	pump_to(len, 64, RX_STOP_SETTLE_MS + 10);
+	zassert_true(was_parsed(10));
+	zassert_false(was_parsed(11));
+	len = put_frame(len, 13, 0, 0);
+	pump_to(len, 64, RX_STOP_SETTLE_MS + 20);
+	zassert_true(was_parsed(12) && was_parsed(13));
+}
+
+ZTEST(ti_frame, test_a_gap_after_a_whole_frame_through_the_uarts_side_loses_nothing)
+{
+	gaps_start();
+	size_t len = put_frame(0, 10, 0, 0);
+
+	rx_gaps_lost(&gaps, len, len);
+	len = put_frame(len, 11, 0, 0);
+	pump_to(len, 7, 0);
+	zassert_equal(n_parsed, 2);
+	zassert_true(was_parsed(10) && was_parsed(11));
 }
 
 ZTEST_SUITE(ti_frame, NULL, NULL, NULL, NULL, NULL);

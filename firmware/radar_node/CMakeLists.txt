@@ -7,5 +7,6 @@ target_sources(app PRIVATE
 	src/main.c
 	src/ti_frame.c
 	src/radar_ctrl.c
+	src/rx_gaps.c
 	src/ble_svc.c
 )
