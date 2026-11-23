@@ -27,6 +27,10 @@ BLOCK_FRAMES = 5                 # 100 ms, as the node sent over USB
 # The node numbers every frame, sent or not (ble_audio.c), so the number comes round again only after this long: a frame
 # that says it follows a quiet spell yet is behind the last one, sooner than that, is one from before (B-074)
 WRAP_S = 0x8000 * MIC_SAMPLES / RATE
+# ...and one come late is at most this far behind (what the gateway and Bluetooth hold); further behind, the node has
+# begun its numbering again, as it does when it restarts (Codex's review 15, B-074)
+LATE_FRAMES = 64
+MIC_NEW = 0x100                  # on a block: the first of a new stream (another room, connection or node), not the node's
 PCM_SAMPLES = 320                # each speech frame down
 STATUS_FRESH_S = 3
 QUEUE_BLOCKS = 50                # 5 s of microphone for a busy assistant, then the oldest goes
@@ -45,6 +49,10 @@ class GatewayLink(NodeLink):
         self.mic = queue.Queue(QUEUE_BLOCKS)
         self.parts, self.flags, self.mic_seq, self.blocks = [], 0, None, 0
         self.mic_at = None        # when the last frame taken came (time.monotonic)
+        self.stream_key = None    # whose microphone it is: room, that link's connection, the speaker node (B-103)
+        self.streams = 0          # streams begun, the first included
+        self.fresh = False        # the next block is the first of a stream
+        self.uptime_s = None      # the node's, from its status: when it goes back, it has restarted (B-074)
         self.coder = (0, 0)       # the speech coder's predictor and index, carried across a stream's frames
         self.lead_s = LEAD_S
         self.sent_frames = 0
@@ -76,10 +84,25 @@ class GatewayLink(NodeLink):
             self.mic_mode = mode
             self.send(MIC, bytes([mode]))
 
+    def _new_stream(self, key):
+        """Another microphone, or the same one begun again: nothing of the last goes with it. Kept, a room's frames
+        waiting went out joined to the next room's, and its numbering made the next one's first frames old (Codex's
+        review 15, B-103, B-074). The block after says so (MIC_NEW), so the worker lets go of what it was hearing."""
+        self.stream_key = key
+        self.streams += 1
+        self.parts, self.flags, self.mic_seq, self.mic_at = [], 0, None, None
+        self.fresh = True
+        while True:
+            try:
+                self.mic.get_nowait()
+            except queue.Empty:
+                break
+
     def _deliver(self):
         if not self.parts:
             return
-        block = (self.blocks & 0xFFFF, self.flags, b"".join(self.parts))
+        block = (self.blocks & 0xFFFF, self.flags | (MIC_NEW if self.fresh else 0), b"".join(self.parts))
+        self.fresh = False
         self.blocks += 1
         self.parts, self.flags = [], 0
         if self.mic.full():
@@ -97,16 +120,24 @@ class GatewayLink(NodeLink):
 
     # Up, on the Hub's thread
 
-    def feed(self, data):
-        """A frame from the node, as its gateway passed it on."""
+    def feed(self, data, stream=None):
+        """A frame from the node, as its gateway passed it on. stream: whose it is, from the Hub (its room, that
+        gateway's connection, the speaker node's address); another is a new stream."""
         if not data:
             return
+        if stream != self.stream_key:
+            self._new_stream(stream)
         if data[0] == UP_MIC and len(data) == MIC_LEN:
             _, seq, flags, predictor, index = MIC_HEADER.unpack_from(data)
             if index > adpcm.INDEX_MAX:
                 return
             step = (seq - self.mic_seq) & 0xFFFF if self.mic_seq is not None else 1
             behind = step == 0 or step >= 0x8000
+            late = behind and (-step) & 0xFFFF <= LATE_FRAMES
+            if behind and not late:
+                # far behind: the node has begun again from 0, its numbering a new stream's (Codex's review 15)
+                self._new_stream(self.stream_key)
+                step, behind = 1, False
             if behind and not flags & MIC_RESUMED:
                 return   # the same frame again, or one from before: no gap, and nothing new (Codex's review 13)
             if behind and time.monotonic() - self.mic_at < WRAP_S:
@@ -140,6 +171,10 @@ class GatewayLink(NodeLink):
             except ValueError:
                 return
             came = not self.connected
+            uptime = status.get("uptime_s")
+            if came or (uptime is not None and self.uptime_s is not None and uptime < self.uptime_s):
+                self._new_stream(self.stream_key)   # newly heard from, or restarted: its numbering begins again
+            self.uptime_s = uptime
             self.status, self.status_at = status, time.monotonic()
             self.port, self.error = "through the gateway", None
             if came:

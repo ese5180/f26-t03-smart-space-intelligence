@@ -19,33 +19,60 @@ READY_S = 600        # from connecting to ready: models load on a cold start; on
 PING_S = 10       # once ready, the worker is asked this often whether its loop still runs
 STUCK_S = 90      # and is ended, and started again, when it has not answered for this long (B-067)
 QUIT_S = 5        # for the worker to end by itself before it is ended
-END_TRIES = 3     # times ending it is tried, RESTART_S apart, before another is started all the same
+END_TRIES = 3     # times ending it is tried, RESTART_S apart; then every HELD_RETRY_S, and none starts meanwhile
+HELD_RETRY_S = 30
 LOG = Path.home() / ".s2i" / "hub" / "voice-worker.log"
 
 
-def end_tree(proc):
-    """Ends the worker and what it started, and says whether it has: on Windows a venv's python.exe is a launcher with
-    the real interpreter as its child, and killing the launcher alone left the worker running, holding the GPU and the
-    speaker (11/19). So a taskkill that fails or hangs is no end, and the launcher is not killed on its own: with it gone
-    nothing would end its child (Codex's review 14, B-067)."""
-    if proc is None or proc.poll() is not None:
-        return True
-    if os.name == "nt":
-        try:
-            done = subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15,
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            ended = done.returncode == 0
-        except (subprocess.TimeoutExpired, OSError):
-            ended = False
-        if not ended and proc.poll() is None:
-            return False
-    else:
-        proc.kill()
+def worker_processes(port):
+    """On Windows, the processes of the worker started for this port, the launcher and its child (the real
+    interpreter) both, by their command line: each start has a port of its own. None when they could not be looked for."""
+    if port is None:
+        return None
+    query = f"Get-CimInstance Win32_Process -Filter \"Name like 'python%' and CommandLine like '%worker.py%--port {int(port)} %'\" | ForEach-Object {{ $_.ProcessId }}"
     try:
-        proc.wait(QUIT_S)
-    except subprocess.TimeoutExpired:
-        return False
-    return True
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", query], capture_output=True,
+                              text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if done.returncode != 0:
+        return None
+    return [int(line) for line in done.stdout.split() if line.strip().isdigit()]
+
+
+def end_tree(proc, port=None):
+    """Ends the worker and what it started, and says whether all of it has ended: on Windows a venv's python.exe is a
+    launcher with the real interpreter as its child, and killing the launcher alone left the worker running, holding the
+    GPU and the speaker (11/19). A taskkill that fails or hangs is no end (Codex's review 14), and with the launcher gone
+    its child is still looked for, by the port on its command line: "ended" was said of a launcher that had gone with
+    its child still there (Codex's review 15, B-067). Where they cannot be looked for, the launcher's end is taken."""
+    if os.name != "nt":
+        if proc is None or proc.poll() is not None:
+            return True
+        proc.kill()
+        try:
+            proc.wait(QUIT_S)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    left = worker_processes(port)
+    pids = set(left or ())
+    if proc is not None and proc.poll() is None:
+        pids.add(proc.pid)
+    if pids:
+        try:
+            subprocess.run(["taskkill", "/T", "/F", *[part for pid in sorted(pids) for part in ("/PID", str(pid))]],
+                           capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.wait(QUIT_S)
+        except subprocess.TimeoutExpired:
+            return False
+    if left is None:
+        return True   # nothing more can be known than the launcher's end
+    return not worker_processes(port)
 
 
 def cut(conn):
@@ -101,6 +128,8 @@ class WorkerClient:
         self.sound_bytes = 0
         self.waiting = threading.Condition()
         self.dropped = 0
+        self.port = None    # the port the last worker was started for, on its command line (B-067)
+        self.held = False   # an earlier worker would not end: none is started until it has
         self.connected_at = None  # when the worker connected (time.monotonic)
         self.pinged = self.ponged = 0
         self.ponged_at = None     # when the worker last answered a ping (time.monotonic)
@@ -124,7 +153,7 @@ class WorkerClient:
             try:
                 self.proc.wait(QUIT_S)
             except subprocess.TimeoutExpired:
-                end_tree(self.proc)
+                end_tree(self.proc, self.port)
         with self.waiting:
             self.waiting.notify_all()
         with self.lock:
@@ -211,18 +240,26 @@ class WorkerClient:
 
     def _end(self, proc):
         """Ends the last worker before another is started, trying again while it will not end: one left running held
-        the graphics card beside the next (Codex's review 14, B-067). After END_TRIES, the launcher goes all the same,
-        and the page says one may be left."""
+        the graphics card beside the next (Codex's review 14, B-067). None starts until it has ended: after END_TRIES
+        it is tried every HELD_RETRY_S, and the page says so all that time; started anyway, the next one's ready took
+        the warning off (Codex's review 15). Returns whether it ended (False only once the Hub is stopping)."""
+        port = self.port
         for attempt in range(END_TRIES):
-            if end_tree(proc):
+            if end_tree(proc, port):
                 return True
             self.error = f"The voice worker could not be ended (try {attempt + 1} of {END_TRIES})"
             if not self.running:
-                break
+                return False
             time.sleep(RESTART_S)
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-        self.error = "An earlier voice worker could not be ended and may still be running (Task Manager: python)"
+        while self.running:
+            self.held = True
+            self.error = ("An earlier voice worker could not be ended and is still running (Task Manager: python). "
+                          f"No other is started until it has; tried again every {HELD_RETRY_S} s")
+            time.sleep(HELD_RETRY_S)
+            if end_tree(proc, port):
+                self.held = False
+                self.error = "An earlier voice worker could not be ended for a while; it has now, and another is started"
+                return True
         return False
 
     def _run(self):
@@ -234,6 +271,7 @@ class WorkerClient:
             try:
                 LOG.parent.mkdir(parents=True, exist_ok=True)
                 # Its messages go to a file: a pipe nobody reads fills up and stops the worker
+                self.port = listener.address[1]
                 with open(LOG, "ab") as log:
                     self.proc = self.popen([self.python, "-X", "utf8", str(WORKER), "--port", str(listener.address[1]),
                                             "--models", self.models, "--mode", self.mode, "--tts", self.tts,
@@ -287,4 +325,4 @@ class WorkerClient:
 
     def snapshot(self):
         return {"ready": self.ready, "mode": self.mode, "info": self.info, "error": self.error, "starts": self.starts,
-                "dropped": self.dropped}
+                "dropped": self.dropped, "held": self.held}

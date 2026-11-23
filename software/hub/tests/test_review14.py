@@ -195,7 +195,7 @@ class EndingOnWindows(unittest.TestCase):
             with self.subTest(result=type(result).__name__):
                 proc = Alive()
                 run = mock.Mock(side_effect=result) if isinstance(result, Exception) else mock.Mock(return_value=result)
-                with mock.patch.object(W.subprocess, "run", run):
+                with mock.patch.object(W.subprocess, "run", run), mock.patch.object(W, "QUIT_S", .1):
                     self.assertFalse(W.end_tree(proc))
                 self.assertEqual(proc.killed, 0, "with the launcher gone, nothing would end its child")
 
@@ -208,16 +208,56 @@ class EndingOnWindows(unittest.TestCase):
         with mock.patch.object(W.subprocess, "run", taskkill):
             self.assertTrue(W.end_tree(proc))
 
+    def test_with_the_launcher_gone_its_child_is_still_looked_for(self):
+        """Codex's review 15: with the launcher gone, "ended" was said while its child was still there."""
+        proc = Alive()
+        proc.ended.set()   # the launcher has gone
+        left = [[4321], [4321]]   # its child, found by the port on its command line, still there after taskkill
+        killed = []
+        with mock.patch.object(W, "worker_processes", lambda port: left.pop(0) if left else []), \
+                mock.patch.object(W.subprocess, "run", lambda args, **_: killed.append(args) or subprocess.CompletedProcess(args, 1)):
+            self.assertFalse(W.end_tree(proc, 5000))
+            self.assertIn("4321", killed[0])
+            self.assertTrue(W.end_tree(proc, 5000), "gone once it is not found")
+
+    def test_where_they_cannot_be_looked_for_the_launchers_end_is_taken(self):
+        proc = Alive()
+        proc.ended.set()
+        with mock.patch.object(W, "worker_processes", lambda port: None):
+            self.assertTrue(W.end_tree(proc, 5000))
+
 
 class TriedAgain(unittest.TestCase):
-    def test_it_is_tried_again_and_then_the_launcher_goes(self):
+    def test_one_that_will_not_end_is_held_and_tried_again_until_it_has(self):
+        """Codex's review 15: after three tries the launcher was killed and another started, its ready taking the
+        warning off."""
         voice = W.WorkerClient("python", ".", "full", lambda message: None, popen=None)
         voice.running = True
         proc = Alive()
-        with mock.patch.object(W, "end_tree", lambda p: False), mock.patch.object(W, "RESTART_S", 0):
-            self.assertFalse(voice._end(proc))
-        self.assertEqual(proc.killed, 1)
-        self.assertIn("may still be running", voice.error)
+        tries, seen = [], []
+
+        def end(p, port=None):
+            tries.append(port)
+            seen.append((voice.held, voice.error))
+            return len(tries) >= 6
+        voice.port = 5000
+        with mock.patch.object(W, "end_tree", end), mock.patch.object(W, "RESTART_S", 0), mock.patch.object(W, "HELD_RETRY_S", 0):
+            self.assertTrue(voice._end(proc))
+        self.assertEqual(tries, [5000] * 6)
+        self.assertEqual(proc.killed, 0, "the launcher is not killed alone")
+        self.assertTrue(all(held and "still running" in error for held, error in seen[3:]), seen)
+        self.assertFalse(voice.held)
+
+    def test_held_while_the_hub_stops_it_gives_up(self):
+        voice = W.WorkerClient("python", ".", "full", lambda message: None, popen=None)
+        voice.running = True
+
+        def end(p, port=None):
+            if voice.held:
+                voice.running = False
+            return False
+        with mock.patch.object(W, "end_tree", end), mock.patch.object(W, "RESTART_S", 0), mock.patch.object(W, "HELD_RETRY_S", 0):
+            self.assertFalse(voice._end(Alive()))
 
     def test_a_stuck_worker_is_let_go_by_its_reader_and_none_starts_until_it_has_ended(self):
         """Codex's review 14: the watchdog returned, and the reader stayed in recv() with the worker still there."""
@@ -237,7 +277,7 @@ class TriedAgain(unittest.TestCase):
             return proc
         tries = []
 
-        def end(proc):
+        def end(proc, port=None):
             tries.append((proc, len(procs)))
             if sum(p is proc for p, _ in tries) < 3:
                 return False   # taskkill failed twice

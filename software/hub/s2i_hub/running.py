@@ -14,7 +14,9 @@ BEAT_S = 30
 
 class Running:
     def __init__(self, folder: Path):
-        self.path = Path(folder) / NAME
+        self.folder = Path(folder)
+        self.path = self.folder / NAME
+        self.port = None
         self.started_ms = None
         self.beat_ms = 0
         self.before = self._read()   # what the last Hub left if it did not stop cleanly, or None
@@ -26,8 +28,10 @@ class Running:
             return None
         return found if isinstance(found, dict) else None
 
-    def start(self, now_ms):
-        self.started_ms = now_ms
+    def start(self, now_ms, port=None):
+        """port: the one this Hub holds, so stop.ps1 closes a Hub by its port's marker only: one data folder can serve
+        a Hub on another port, and that one was stopped (Codex's review 15, B-104)."""
+        self.started_ms, self.port = now_ms, port
         self.beat(now_ms, force=True)
 
     def beat(self, now_ms, force=False):
@@ -35,7 +39,8 @@ class Running:
             return   # not before start(): the last Hub's marker is kept until this one is the one running
         self.beat_ms = now_ms
         try:
-            write_whole(self.path, json.dumps({"pid": os.getpid(), "started_ms": self.started_ms, "beat_ms": now_ms}))
+            write_whole(self.path, json.dumps({"pid": os.getpid(), "started_ms": self.started_ms, "beat_ms": now_ms,
+                                               "port": self.port, "data_dir": str(self.folder.resolve())}))
         except OSError:
             pass   # a full disk says so elsewhere; this only helps the next start explain itself
 

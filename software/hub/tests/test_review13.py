@@ -96,7 +96,7 @@ class NeverReady(unittest.TestCase):
             threading.Thread(target=run, daemon=True).start()
             return proc
         voice = W.WorkerClient("python", ".", "full", lambda message: None, popen=popen)
-        with mock.patch.object(W, "end_tree", lambda p: p.ended.set() or True), mock.patch.object(W, "READY_S", .5), \
+        with mock.patch.object(W, "end_tree", lambda p, port=None: p.ended.set() or True), mock.patch.object(W, "READY_S", .5), \
                 mock.patch.object(W, "RESTART_S", 60):
             voice.start()
             self.assertTrue(wait_for(lambda: proc.ended.is_set(), 6))

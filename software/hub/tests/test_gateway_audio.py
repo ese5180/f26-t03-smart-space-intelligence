@@ -141,7 +141,7 @@ class ThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: len(self.heard) == 2)
         self.assertEqual([len(pcm) // (2 * MIC_SAMPLES) for _, _, pcm in self.heard], [3, 5],
                          "what came before goes on its own")
-        self.assertEqual([flags for _, flags, _ in self.heard], [0, 0], "nothing was lost, so no gap")
+        self.assertEqual([flags & MIC_GAP for _, flags, _ in self.heard], [0, 0], "nothing was lost, so no gap")
         self.assertEqual(self.link.heard_gaps, 0)
 
     async def test_another_rooms_speaker_frames_are_not_heard(self):

@@ -1,12 +1,16 @@
 # Close S2I Hub and everything it runs: the speaker quiet, the light strip dark, the language model unloaded from
 # LM Studio, the Hub and its voice assistant stopped, and the Hub's own windows closed. The desktop's "Close S2I Hub"
 # runs this. A Hub that does not answer is stopped outright; its light strip is then left as it was.
-param([switch]$Quiet)   # no message box at the end, for scripts
+param(
+    [switch]$Quiet,   # no message box at the end, for scripts
+    [int]$Port = 8785,   # the Hub on this port (its --port), and only that one
+    [string]$DataDir = (Join-Path $env:USERPROFILE ".s2i\hub")   # its --data-dir, where its running.json is
+)
 
-$url = "http://127.0.0.1:8785"
-$port = 8785
-$log = Join-Path $env:USERPROFILE ".s2i\hub\stop.log"
-$runningFile = Join-Path $env:USERPROFILE ".s2i\hub\running.json"   # the Hub's own word of its process id
+$url = "http://127.0.0.1:$Port"
+$port = $Port
+$log = Join-Path $DataDir "stop.log"
+$runningFile = Join-Path $DataDir "running.json"   # the Hub's own word of its process id and port
 $said = New-Object System.Collections.Generic.List[string]
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 
@@ -31,14 +35,24 @@ function Port-Of([string]$line) {
 }
 
 function Recorded-Hub([object[]]$all) {
-    # The process id the Hub wrote when it took its port (running.py), when that process is still a Hub: the very
-    # instance, by its id, rather than any Python whose command line looks like one (review of 11/23, B-104)
+    # The process id the Hub wrote when it took its port (running.py), when that process is still a Hub of this port:
+    # the very instance, by its id, rather than any Python whose command line looks like one (review of 11/23, B-104).
+    # Of this port: one data folder can serve a Hub on another port, and that one was stopped (Codex's review 15)
     try {
-        $said = Get-Content -Raw -Path $runningFile -ErrorAction Stop | ConvertFrom-Json
-        $id = [int]$said.pid
+        $marker = Get-Content -Raw -Path $runningFile -ErrorAction Stop | ConvertFrom-Json
+        $id = [int]$marker.pid
     } catch { return -1 }
-    if (@($all | Where-Object { [int]$_.ProcessId -eq $id }).Count) { return $id }
-    return -1
+    $found = @($all | Where-Object { [int]$_.ProcessId -eq $id })
+    if (-not $found.Count) { return -1 }
+    $markedPort = if ($null -ne $marker.port) { [int]$marker.port } else { Port-Of $found[0].CommandLine }
+    if ($markedPort -ne $port -or (Port-Of $found[0].CommandLine) -ne $port) { return -1 }
+    return $id
+}
+
+function Same-Process($p) {
+    # still the process taken, not another given its id since: the same start time and command line (Codex's review 15)
+    $now = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$p.ProcessId)" -ErrorAction SilentlyContinue
+    return [bool]($now -and $now.CreationDate -eq $p.CreationDate -and $now.CommandLine -eq $p.CommandLine)
 }
 
 function Hub-Processes {
@@ -51,7 +65,10 @@ function Hub-Processes {
     $byId = @{}
     foreach ($p in @(Get-CimInstance Win32_Process)) { $byId[[int]$p.ProcessId] = $p }
     $mine = New-Object System.Collections.Generic.HashSet[int]
-    $owner = @(Listening | ForEach-Object { $_.OwningProcess } | Select-Object -First 1)
+    # the port held by a Hub: another program on it is no Hub's, and a Hub of this port still starting is looked
+    # for as when nothing holds it (Codex's review 15, B-104)
+    $allIds = @($all | ForEach-Object { [int]$_.ProcessId })
+    $owner = @(Listening | Where-Object { $allIds -contains [int]$_.OwningProcess } | ForEach-Object { $_.OwningProcess } | Select-Object -First 1)
     if (-not $owner.Count) {
         $recorded = Recorded-Hub $all
         if ($recorded -ge 0) {
@@ -99,13 +116,20 @@ function Stop-Tree([int]$id) {
 
 $running = @(Hub-Processes).Count + @(Hub-Listening).Count
 $target = @(Hub-Processes)   # who this closes, taken while the Hub still holds its port
+$targetIds = @($target | ForEach-Object { [int]$_.ProcessId })
 $answered = $false
+# Asked to quit only on the port this Hub holds itself: a Hub still starting holds none, and whatever else had the
+# port by then was sent the request (Codex's review 15, B-104)
+$asking = @(Listening | Where-Object { $targetIds -contains [int]$_.OwningProcess }).Count -gt 0
+if ($running -and -not $asking) {
+    Note "The Hub has not opened port $port (starting, or stuck); stopping it outright."
+}
 if ($running) {
-    try {
+    if ($asking) { try {
         $done = Invoke-RestMethod -Method Post -Uri "$url/api/quit" -TimeoutSec 30
         $answered = $true
-        if (@($done.lights_off).Count) { Note "Light strip turned off ($(@($done.lights_off) -join ', '))." }
-        if (@($done.lights_not_answering).Count) { Note "No answer from the light strip of $(@($done.lights_not_answering) -join ', '): it may still be lit." }
+        if (@($done.lights_off | Where-Object { $_ }).Count) { Note "Light strip turned off ($(@($done.lights_off) -join ', '))." }
+        if (@($done.lights_not_answering | Where-Object { $_ }).Count) { Note "No answer from the light strip of $(@($done.lights_not_answering) -join ', '): it may still be lit." }
         if ($done.model_released) { Note "Language model unloaded from LM Studio." }
     } catch {
         $status = $null
@@ -119,12 +143,14 @@ if ($running) {
             exit 2
         }
         Note "The Hub did not answer ($($_.Exception.Message)); stopping it outright."
-    }
+    } }
     if (-not $answered) {
         # s2i_hub.supervise would start a Hub stopped outright again: it goes first, with the Hub under it (review of 11/23)
-        foreach ($keeper in @($target | Where-Object { $_.CommandLine -match 's2i_hub\.supervise' })) { Stop-Tree $keeper.ProcessId }
+        foreach ($keeper in @($target | Where-Object { $_.CommandLine -match 's2i_hub\.supervise' })) {
+            if (Same-Process $keeper) { Stop-Tree $keeper.ProcessId }
+        }
     }
-    function Still-Running { @($target | Where-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }) }
+    function Still-Running { @($target | Where-Object { Same-Process $_ }) }
 
     for ($i = 0; $i -lt 40 -and (@(Still-Running).Count -or @(Hub-Listening).Count); $i++) { Start-Sleep -Milliseconds 500 }
 
@@ -159,7 +185,7 @@ if ($windows.Count) {
 if ($running -and -not $answered) {
     $model = "qwen3.5-4b"
     try {
-        $settings = Get-Content (Join-Path $env:USERPROFILE ".s2i\hub\settings.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        $settings = Get-Content (Join-Path $DataDir "settings.json") -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($settings.voice.llm_model) { $model = $settings.voice.llm_model }
     } catch {}
     try {

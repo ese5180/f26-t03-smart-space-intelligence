@@ -25,6 +25,7 @@ from . import brain, llm, lmstudio, replies, room_facts
 from . import understand as U
 from .assistant import Assistant
 from .gateway_link import GatewayLink
+from .gateway_link import MIC_NEW
 from .link import MIC_PLAYING, RATE, find_port
 from .worker_client import WorkerClient, missing
 
@@ -77,6 +78,9 @@ class VoiceService:
         self.link = link
         self.worker = worker
         self.assistant = Assistant(hub.settings, self)
+        # the microphone stream the worker is hearing, so what it heard of an earlier one, another room's, is let go
+        # (Codex's review 15, B-103)
+        self.stream = 0
         self.problem = None
         self.llm_problem = None
         self.muted = False
@@ -177,6 +181,9 @@ class VoiceService:
     def _mic(self, seq, flags, pcm):
         if not self.worker:
             return
+        if flags & MIC_NEW:
+            self.stream += 1
+            self.worker.send(("reset", self.stream))   # what it was hearing is the last stream's
         if flags & MIC_PLAYING or not self.settings["enabled"]:
             if not self.muted:
                 self.worker.send(("reset",))   # what the node said itself: start again after it
@@ -200,10 +207,13 @@ class VoiceService:
 
     def _handle(self, message):
         kind, now = message[0], wall_ms()
+        if kind in ("wake", "sentence") and isinstance(message[1], dict) and message[1].get("stream", self.stream) != self.stream:
+            return   # heard in a stream before this one: another room's, or one begun again (B-103)
         if kind == "ready":
             self.assistant.hearing(False, now)   # whatever the last worker was hearing when it stopped is over
             self.worker.send(("speed", self.settings["speed"]))
             self.worker.send(("prepare", self.phrases()))
+            self.worker.send(("reset", self.stream))   # a new worker counts from where the Hub is
         elif kind == "wake" and message[1].get("barge"):
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
                 self.assistant.barge(now, stop=bool(message[1].get("stop")))

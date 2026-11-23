@@ -328,6 +328,9 @@ class Worker:
         self.cache.mkdir(parents=True, exist_ok=True)
 
     def send(self, *message):
+        if message[0] in ("wake", "sentence") and isinstance(message[1], dict):
+            # the stream it was heard in, so the Hub lets go of an earlier one's (Codex's review 15, B-103)
+            message = (message[0], {**message[1], "stream": getattr(self, "stream", 0)}, *message[2:])
         with self.send_lock:
             self.conn.send(message)
 
@@ -530,6 +533,8 @@ class Worker:
                             self.send("wake", {"by": "keyword", "word": found, "barge": True, "stop": stop})
                 continue
             if kind == "reset":
+                if len(message) > 1:
+                    self.stream = message[1]   # a new microphone stream: what follows is heard in it
                 self.vad.reset_states()
                 pending = np.zeros(0, np.float32)
                 if speech is not None:

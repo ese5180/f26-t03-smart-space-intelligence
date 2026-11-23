@@ -666,7 +666,10 @@ class Hub:
         link = getattr(self.voice, "link", None) if self.voice else None
         if (state.kind == "gateway" and hasattr(link, "feed") and link.room() == state.id
                 and self.node_ok(state.id, "speaker")):
-            link.feed(data)
+            # whose microphone: this room, this connection of its gateway, its speaker node; another is begun anew
+            # (Codex's review 15, B-103)
+            speaker = (self.gateway_nodes.get(state.id) or {}).get("speaker")
+            link.feed(data, (state.id, state.connected_ms, speaker and speaker.get("address")))
 
     def _keeps(self, packet):
         if packet.get("kind") == protocol.AUDIO:
@@ -1360,7 +1363,7 @@ class Hub:
             await asyncio.sleep(.1)
         now = wall_ms()
         before = self.running.before
-        self.running.start(now)
+        self.running.start(now, getattr(self, "port", None))
         self.timeline.add("hub", "hub.started", {"pid": os.getpid()}, now, persist=True)
         if before is not None:
             detail = {"started_ms": before.get("started_ms"), "last_seen_ms": before.get("beat_ms"), "pid": before.get("pid")}
