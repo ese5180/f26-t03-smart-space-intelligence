@@ -586,5 +586,33 @@ class LightNodeBackUnseen(unittest.TestCase):
         self.assertIsNone(director.shown, "taken as dark, to be sent again")
 
 
+class LessOnTheLoop(unittest.TestCase):
+    def test_an_image_unchanged_is_not_hashed_again(self):
+        """B-107: every look at the images hashed all of them."""
+        import os
+        from s2i_hub import ota
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "zephyr.signed.bin"
+            path.write_bytes(b"not an image")
+            with mock.patch.object(ota, "read_image", wraps=ota.read_image) as read:
+                first = ota.read_image_kept(path)
+                again = ota.read_image_kept(path)
+                self.assertEqual(read.call_count, 1)
+                self.assertEqual(first, again)
+                path.write_bytes(b"another, longer file")
+                os.utime(path, ns=(path.stat().st_mtime_ns + 10**9,) * 2)
+                ota.read_image_kept(path)
+                self.assertEqual(read.call_count, 2, "read again once it changed")
+
+    def test_history_writes_through_at_checkpoints(self):
+        from s2i_hub.store import Timeline
+        with tempfile.TemporaryDirectory() as folder:
+            timeline = Timeline(Path(folder) / "hub.db")
+            try:
+                self.assertEqual(timeline.db.execute("PRAGMA synchronous").fetchone()[0], 1)   # NORMAL
+            finally:
+                timeline.db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

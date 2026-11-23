@@ -57,6 +57,10 @@ class Timeline:
         for a file that is not a database or is damaged."""
         try:
             self.db.execute("PRAGMA journal_mode=WAL")
+            # written through to the disk at each checkpoint, not at each note: an fsync for every note, on the Hub's own
+            # loop, held everything up for seconds while the disk was busy (review of 11/23, B-107). In WAL this keeps
+            # the file whole; a power cut can lose the last notes before a checkpoint
+            self.db.execute("PRAGMA synchronous=NORMAL")
         except sqlite3.Error:
             pass
         self.db.execute("CREATE TABLE IF NOT EXISTS timeline (id INTEGER PRIMARY KEY, t_ms INTEGER, "

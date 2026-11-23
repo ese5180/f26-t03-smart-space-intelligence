@@ -152,8 +152,29 @@ def image_files(folder):
     return sorted(plain.values())
 
 
+_READ = {}   # what read_image said, while the file, its folder's marks and the keys are as they were
+
+
+def read_image_kept(path, keys=(TEAM_KEY_HASH,)):
+    """read_image, said again while nothing it reads has changed: every look at the images hashed all of them, on the
+    Hub's own loop (review of 11/23, B-107)."""
+    path = Path(path)
+    try:
+        seen = path.stat()
+        marks = tuple(mark.stat().st_mtime_ns if mark.exists() else None
+                      for mark in (path.parent / WITHDRAWN_MARK, path.parent / MANIFEST_FILE))
+    except OSError:
+        return read_image(path, keys)
+    key = (str(path), seen.st_mtime_ns, seen.st_size, tuple(keys), marks)
+    if key not in _READ:
+        if len(_READ) > 256:
+            _READ.clear()
+        _READ[key] = read_image(path, keys)
+    return dict(_READ[key])
+
+
 def list_images(folders, keys=(TEAM_KEY_HASH,)):
-    found = [read_image(path, keys) for folder in folders if Path(folder).is_dir() for path in image_files(folder)]
+    found = [read_image_kept(path, keys) for folder in folders if Path(folder).is_dir() for path in image_files(folder)]
     return sorted(found, key=lambda image: (version_key(image["version"]) if image["version"] else (), image["name"]), reverse=True)
 
 
