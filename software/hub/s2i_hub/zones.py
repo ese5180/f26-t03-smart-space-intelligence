@@ -46,7 +46,7 @@ class ZoneEngine:
     def set_zones(self, zones):
         self.zones = list(zones)
         self.present = {}        # (zone id, track id) -> Presence
-        self.departed = {}       # (zone id, track id) -> where it was last seen, of those that left in the last frame
+        self.departed = {}       # (zone id, track id) -> (where it was last seen, when it went), of those that left in the last frame
         self.state = {z["id"]: UNKNOWN for z in self.zones}
         self.since = {z["id"]: None for z in self.zones}
         self.last_seen = {}
@@ -94,7 +94,7 @@ class ZoneEngine:
             del self.present[key]
             zone = next(z for z in self.zones if z["id"] == zone_id)
             last = presence.last or {}
-            self.departed[key] = last
+            self.departed[key] = (last, presence.outside_ms)
             lost = track not in seen and contains(zone, last.get("x_mm", 0) / 1000, last.get("y_mm", 0) / 1000, MARGIN_M)
             notes.append(("zone.left", {"zone": zone_id, "name": zone["name"], "kind": zone["kind"], "track": track, "lost": lost, "stayed_ms": t_ms - presence.first_ms,
                                         "heading": heading(presence.last) if presence.last else None}))

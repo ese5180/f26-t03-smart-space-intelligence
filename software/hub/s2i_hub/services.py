@@ -97,7 +97,11 @@ class RoomServices:
     def tick(self, t_ms):
         notes = []
         if self.light["on"] and self.light_off_ms is not None and t_ms >= self.light_off_ms:
-            notes += self._light_out(t_ms)
+            if self.unknown_until is not None and t_ms < self.unknown_until:
+                # lit for someone no longer known: to their time, though a later one asked for less (Codex's 32A)
+                self.light_off_ms = self.unknown_until
+            else:
+                notes += self._light_out(t_ms)
         curtain = self.curtain
         if curtain["target"] is not None and self._curtain_position(t_ms) == curtain["target"]:
             self.curtain = {"position": curtain["target"], "from": curtain["target"], "target": None, "moved_ms": None}
