@@ -4,7 +4,7 @@ import {LightsPage} from './lights-page.js';
 import {VoicePage, wakeButton} from './voice-page.js';
 import {Volume} from './volume.js';
 import {Closing} from './closing.js';
-import {SafetyBanner, ask, radarSummary} from './guard.js';
+import {SafetyBanner, ask, postConfirmed, radarSummary} from './guard.js';
 import {Power} from './power.js';
 import {BoardsCard} from './boards-card.js';
 import {radarView} from './geometry.js';
@@ -1530,12 +1530,9 @@ function renderUpdatePanel() {
 }
 
 async function startUpdate() {
-  const response = await fetch('/api/updates/start', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({gateway: selected, image: $('update-image').value, allow_older: $('update-older').checked})});
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    $('update-note').textContent = body?.detail ?? 'The update could not start.';
-  }
+  const {ok, detail} = await postConfirmed('/api/updates/start',
+    {gateway: selected, image: $('update-image').value, allow_older: $('update-older').checked});
+  if (!ok && detail !== null) $('update-note').textContent = detail || 'The update could not start.';
 }
 
 function selectDevice(id) {

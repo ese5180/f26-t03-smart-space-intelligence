@@ -37,6 +37,13 @@ FAULT_LOG_S = 60
 RESEND_S = (10, 30, 60)      # an urgent message that did not go is tried again after these
 TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has said they looked (SRS-05)
 RADAR_RESEND_MS = 30_000     # the radar switch is told again this often while the gateway has not said it matches
+# What only the person can say, asked on the page before going on (ota.NeedsConfirm)
+ALONE_WORDS = ("This gateway's software ({version}) cannot say which gateway it is over Bluetooth, so the Hub would update "
+               "whichever S²I gateway answers. Switch off every other S²I gateway near this computer, then confirm. "
+               "From 0.3.21 a gateway says which it is, and this is not asked.")
+NEW_BOARD_WORDS = ("New board writes a new bootloader and software to the board on the USB cable, which the Hub cannot "
+                   "check is this gateway. Only for a board that has never run S²I, alone on the cable. Go ahead?")
+BLE_JOBS = ("slots", "damaged", "signature", "faulty")   # Software jobs that reach the gateway over Bluetooth
 RADAR_ACK_MS = 2000          # a RADAR_STATE this long after the switch was sent is not its answer, but news
 RADAR_SETTLE_MS = 1000       # the radar node's counts from this long after the switch on say what the radar does
 RADAR_QUIET_MS = 3000        # its frame count standing still this long says the radar has stopped
@@ -674,8 +681,9 @@ class Hub:
                      "hash": "practice-new", "sha256": "", "problem": None}]
         return ota.list_images(self.config.images, self.workshop.keys())
 
-    def start_update(self, gateway_id, name, allow_older):
-        """Returns why it cannot start, or None once it has."""
+    def start_update(self, gateway_id, name, allow_older, alone=False):
+        """Returns why it cannot start, or None once it has. alone: the person has said on the page that every other
+        gateway near this computer is switched off, for a gateway that cannot say which it is (B-013)."""
         state = self.states[gateway_id]
         if self.closing:
             return CLOSING
@@ -701,23 +709,32 @@ class Hub:
                 ota.check_signed(data, image, self.workshop.keys())   # the bytes sent are the build listed, as it is now
             except ValueError as error:
                 return f"{Path(image['file']).name} {error}"
-            link = self._ble_link(gateway_id)
+            if not self.gateway_ble.get(gateway_id) and not alone:
+                return ota.NeedsConfirm(ALONE_WORDS.format(version=state.version or "it runs"), "alone")
+            link = self._ble_link(gateway_id, alone)
         self.updater.start(image, data, state, link, allow_older)
         return None
 
-    def _ble_link(self, gateway_id):
+    def _ble_link(self, gateway_id, alone=False):
         """Bluetooth links for one job on this room's gateway, all to the same gateway (ota.BleLink): its own address
-        when its IDENTITY says it, otherwise the one gateway on the air running what this one says it runs over Wi-Fi,
-        kept from then on (Codex's review of 3009a88, B-013)."""
-        target = {"address": self.gateway_ble.get(gateway_id), "version": self.states[gateway_id].version}
+        when its IDENTITY says it, otherwise, once the person has said every other gateway is off (alone), the one
+        gateway on the air running what this one says it runs over Wi-Fi, kept from then on (Codex's reviews of 3009a88
+        and 34a9450, B-013)."""
+        target = {"address": self.gateway_ble.get(gateway_id), "version": self.states[gateway_id].version, "alone": alone}
         return lambda: ota.BleLink(target)
 
-    def start_software(self, gateway_id, job, image, whole):
-        """Returns why it cannot start, or None once it has."""
+    def start_software(self, gateway_id, job, image, whole, alone=False, new_board=False):
+        """Returns why it cannot start, or None once it has. alone: as for start_update. new_board: the person has said on
+        the page that the board on the cable is a new one to set up, bootloader and all (B-029)."""
         state = self.states[gateway_id]
         if self.closing:
             return CLOSING
-        link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else self._ble_link(gateway_id)
+        real = state.kind == "gateway"
+        if real and job in BLE_JOBS and not self.gateway_ble.get(gateway_id) and not alone:
+            return ota.NeedsConfirm(ALONE_WORDS.format(version=state.version or "it runs"), "alone")
+        if real and job == "install" and whole and not new_board:
+            return ota.NeedsConfirm(NEW_BOARD_WORDS, "new_board")
+        link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else self._ble_link(gateway_id, alone)
         # Who this gateway is, for writing it over USB: the board its IDENTITY named, and that board's J-Link (B-029)
         board = self.boards.boards.get(self.gateway_boards.get(gateway_id)) or {}
         expect = {"serial": self.gateway_boards.get(gateway_id), "jlink": board.get("usb")}

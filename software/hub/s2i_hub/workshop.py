@@ -194,6 +194,12 @@ def xiao_ports():
     return [port.device for port in list_ports.comports() if (port.vid, port.pid) == XIAO_USB and not audio(port)]
 
 
+def xiao_boards():
+    """Every XIAO plugged in, the speaker node's included, by its USB serial number: one board has two ports."""
+    from serial.tools import list_ports
+    return {port.serial_number or port.device for port in list_ports.comports() if (port.vid, port.pid) == XIAO_USB}
+
+
 def says_radar(port):
     """Whether the XIAO on this port is a radar node: its log, every 5 s, counts what it has read from the radar
     ("rx_bytes=... frames=... parse_err=..."), which no other node's does. Opened at the log's speed, never the 1200
@@ -345,7 +351,7 @@ class Workshop:
                 self._artifacts(chosen, job, whole)
             except ValueError as error:
                 return str(error)
-            refused = None if job == "install" and whole else self._wrong_key(image, expect.get("jlink"))
+            refused = None if job == "install" and whole else self._wrong_key(image, expect.get("jlink"), gateway.version)
             if refused:
                 return refused
         work = {"slots": lambda: self._slots(link),
@@ -563,17 +569,22 @@ class Workshop:
         """What the board on this J-Link says it is over its USB shell, {"serial", "jlink"}, or None when nothing there
         answers. Only this J-Link's own ports are asked; with none, nothing is: asking any port found another board,
         which answered for this one (Codex's review of 3009a88)."""
+        failed = None
         for port in gateway_wifi.jlink_ports(board):
             shell = None
             try:
                 shell = gateway_wifi.usb_shell(port)
                 if shell:
                     return gateway_wifi.identify(shell)
-            except gateway_wifi.WifiError:
-                continue
+            except gateway_wifi.WifiError as error:
+                failed = error
             finally:
                 if shell:
                     shell.close()
+        if failed is not None:
+            # a port another program holds, or that would not open, is not a board that said nothing: it may be a
+            # running gateway (Codex's review of 34a9450)
+            raise ValueError(f"The Hub could not ask the board who it is: {failed}. Close any other program using it, then try again")
         return None
 
     def _which(self, board, expect, whole):
@@ -607,12 +618,12 @@ class Workshop:
         """The gateways the Hub has seen on USB (boards.py's records), set by the Hub."""
         return []
 
-    def _install_blocking(self, folder, whole, expect=None, name=None):
+    def _install_blocking(self, folder, whole, expect=None, name=None, running=None):
         tools = self.tools()
         env = tools.environment()
         board = self._board(tools, env)
         self._which(board, expect or {}, whole)
-        refused = None if whole or name is None else self._wrong_key(name, board)   # by this board's own bootloader
+        refused = None if whole or name is None else self._wrong_key(name, board, running)   # by this board's own bootloader
         if refused:
             raise ValueError(refused)
         steps =([("network", "radio.hex"), ("application", "boot.hex")] if whole else []) + [("application", "zephyr.signed.hex")]
@@ -640,7 +651,7 @@ class Workshop:
                 return True
         return False
 
-    def _wrong_key(self, name, jlink=None):
+    def _wrong_key(self, name, jlink=None, running=None):
         """Why this software must not go onto this board alone (its bootloader stays), or None. A bootloader starts only
         software signed with the key it holds: the team's, unless this Hub wrote its own bootloader to this very board
         with New board, which it records. Both ways are refused: this computer's own key onto a board with the team's
@@ -651,7 +662,11 @@ class Workshop:
         except ValueError as error:
             return str(error)
         key = image.get("key_hash")
-        held = (self.results.get("boards", {}).get(str(jlink).lstrip("0")) if jlink else None) or ota.TEAM_KEY_HASH
+        held = self._held_key(jlink, running)
+        if held is None:
+            return ("The Hub does not know which key this board's bootloader holds: it has no record of the board, and "
+                    "none of this computer's builds is the software it runs. Install a build signed as the one it runs, "
+                    "or tick New board")
         if key is None or key == held:
             return None
         if held == ota.TEAM_KEY_HASH:
@@ -659,6 +674,16 @@ class Workshop:
                     "start. Tick New board to write this computer's bootloader with it")
         return ("This board's bootloader holds this computer's own key (New board wrote it), and will not start software "
                 "signed with another. Choose a build signed here, or tick New board to write that build's bootloader with it")
+
+    def _held_key(self, jlink, running):
+        """The key this board's bootloader holds: as this Hub wrote it with New board, else the signer of this computer's
+        build of the version the board runs, which its bootloader took. A board set up elsewhere with its own bootloader
+        was taken to hold the team's key (Codex's review of 34a9450). None when nothing says."""
+        record = self.results.get("boards", {}).get(str(jlink).lstrip("0")) if jlink else None
+        if record:
+            return record
+        signers = {image.get("key_hash") for image in self.usable_images() if running and image["version"] == running}
+        return signers.pop() if len(signers) == 1 else None
 
     def _artifacts(self, image, job, whole):
         """Every file this job will write, checked before any is written: they are all there, the signed image in each
@@ -687,15 +712,24 @@ class Workshop:
                     ota.check_hex(folder / name)
             except ValueError as error:
                 raise ValueError(f"{name} {error}. Nothing was written") from error
+        # The build's own list of what it made, written when it was built: every file written must be on it, as it was
+        # made. Matching versions and lengths alone do not say two files are of one build (Codex's review of 34a9450).
         manifest = folder / MANIFEST_FILE
-        if manifest.is_file():
-            try:
-                listed = json.loads(manifest.read_text(encoding="utf-8")).get("files", {})
-            except (ValueError, AttributeError):
-                raise ValueError(f"This build's {MANIFEST_FILE} cannot be read, so nothing was written") from None
-            for name in names:
-                if name in listed and hashlib.sha256((folder / name).read_bytes()).hexdigest() != listed[name]:
-                    raise ValueError(f"{name} is not the file this build made (its {MANIFEST_FILE} says otherwise). Nothing was written")
+        try:
+            made = json.loads(manifest.read_text(encoding="utf-8"))
+            listed = made["files"]
+            if made.get("version") != image["version"] or not isinstance(listed, dict):
+                raise ValueError
+        except FileNotFoundError:
+            raise ValueError(f"This build has no {MANIFEST_FILE} saying which files it made together, so nothing was "
+                             "written. Build it again on this computer") from None
+        except (ValueError, KeyError, TypeError, OSError):
+            raise ValueError(f"This build's {MANIFEST_FILE} cannot be read, or is for another version, so nothing was written") from None
+        for name in names:
+            if name not in listed:
+                raise ValueError(f"This build's {MANIFEST_FILE} does not list {name}, so nothing was written")
+            if hashlib.sha256((folder / name).read_bytes()).hexdigest() != listed[name]:
+                raise ValueError(f"{name} is not the file this build made (its {MANIFEST_FILE} says otherwise). Nothing was written")
         return [folder / name for name in names]
 
     async def _install(self, gateway, name, whole, expect=None):
@@ -705,7 +739,7 @@ class Workshop:
             return False, "Only software built by this Hub can be written to a new board"
         self._artifacts(image, "install", whole)   # again, as they are now, just before writing
         boot = gateway.boot_id
-        board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name)
+        board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name, gateway.version)
         if await self._came_back(gateway, boot, image["version"]):
             if whole:
                 # this board's bootloader now holds this key
@@ -734,6 +768,11 @@ class Workshop:
                              "while it runs, and wait for it to start")
         if len(radars) > 1:
             raise ValueError("More than one radar node is plugged in. Leave only the one to write")
+        if len(xiao_boards()) > 1:
+            # nothing ties the drive that appears to one XIAO among several (Codex's review of 34a9450): the radar's
+            # is to be the only one on USB
+            raise ValueError("Another XIAO is plugged in beside the radar's (a light or speaker node). Unplug it, so the "
+                             "drive that appears can only be the radar's")
         radar, others = radars[0], set(ports) - set(radars)
         self.say("Restarting the radar's XIAO into its bootloader")
         touch(radar)
@@ -759,8 +798,12 @@ class Workshop:
         for _ in range(int(UF2_WAIT_S / TOUCH_S)):
             time.sleep(TOUCH_S)
             if radar in xiao_ports():
-                return
-        raise ValueError("The XIAO did not come back. Check its cable, then try again")
+                break
+        else:
+            raise ValueError("The XIAO did not come back. Check its cable, then try again")
+        if not says_radar(radar):
+            raise ValueError("The XIAO came back but does not say it is a radar node: the file may not have been the "
+                             "radar's, or it did not start")
 
     async def _radar(self, name):
         path = next((path for path in self._radar_images() if path.name == name), None)
@@ -775,7 +818,7 @@ class Workshop:
         if plain is None:
             return False, "This build has no unencrypted image, and the bootloader writes code into place as it comes"
         self._artifacts(image, "recover", False)   # the file the bootloader gets is this build's, checked as it is now
-        refused = self._wrong_key(name, (expect or {}).get("jlink"))
+        refused = self._wrong_key(name, (expect or {}).get("jlink"), gateway.version)
         if refused:
             return False, refused
         data = plain.read_bytes()

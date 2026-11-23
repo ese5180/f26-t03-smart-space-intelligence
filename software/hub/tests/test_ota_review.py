@@ -38,19 +38,19 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
 
     async def test_two_gateways_on_the_air_are_not_guessed_between(self):
         made, error = await self.opened([("S2I-Gateway", "AA:01"), ("S2I-Gateway", "AA:02"), ("Phone", "CC:01")],
-                                        {"version": "0.3.20"})
+                                        {"version": "0.3.20", "alone": True})
         self.assertIsInstance(error, ota.Refused)
         self.assertEqual(made, [])
 
     async def test_the_one_gateway_on_the_air_running_this_rooms_version_is_kept_for_the_job(self):
-        target = {"version": "0.3.20"}
+        target = {"version": "0.3.20", "alone": True}
         made, error = await self.opened([("Phone", "CC:01"), ("S2I-Gateway", "AA:01")], target, {"AA:01": "0.3.20.0"})
         self.assertIsNone(error)
         self.assertEqual((made, target["address"]), (["AA:01"], "AA:01"))
 
     async def test_the_only_gateway_on_the_air_being_another_is_refused(self):
         """Codex's review of 3009a88: the one candidate was another room's gateway, and was connected to."""
-        target = {"version": "0.3.20"}
+        target = {"version": "0.3.20", "alone": True}
         made, error = await self.opened([("S2I-Gateway", "BB:02")], target, {"BB:02": "0.3.18"})
         self.assertIsInstance(error, ota.Refused)
         self.assertIsNone(target.get("address"))
@@ -68,13 +68,13 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(made, [])
 
     async def test_no_gateway_on_the_air_is_tried_again_later(self):
-        made, error = await self.opened([("Phone", "CC:01")], {"version": "0.3.20"})
+        made, error = await self.opened([("Phone", "CC:01")], {"version": "0.3.20", "alone": True})
         self.assertIsInstance(error, ota.LinkLost)
         self.assertEqual(made, [])
 
     async def test_nothing_is_sent_or_restarted_on_another_gateway_in_a_whole_update(self):
         """Through Updater: retries and the restart all go to the gateway first checked, never one that turns up later."""
-        target = {"version": "0.3.20"}
+        target = {"version": "0.3.20", "alone": True}
         air = [[("S2I-Gateway", "AA:01")], [("S2I-Gateway", "BB:02")]]
         made, sent = [], []
 
@@ -287,7 +287,9 @@ class Keys(Bench):
         bench = self.workshop()
         bench.results["boards"] = {EXPECT["jlink"]: own}
         self.assertIsNone(bench._wrong_key("0.2.7", EXPECT["jlink"]))
-        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111"))   # another board has the team's
+        self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111"))   # nothing says, of another board
+        self.image((0, 2, 6))
+        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111", "0.2.6"))   # it runs the team's 0.2.6
 
 
 class Identity(unittest.TestCase):
@@ -312,7 +314,7 @@ class Identity(unittest.TestCase):
                     first, second = hub._ble_link("gw-1")(), hub._ble_link("gw-1")()
                 return first.target, second.target
         first, second = asyncio.run(run())
-        self.assertEqual(first, {"address": "D4:3A:2C:11:22:33", "version": "0.3.21"})
+        self.assertEqual(first, {"address": "D4:3A:2C:11:22:33", "version": "0.3.21", "alone": False})
         self.assertIsNot(first, second)   # each job its own; every link of one job shares one
 
 
@@ -329,6 +331,104 @@ class Closing(unittest.TestCase):
                 return (hub.start_update("gw-1", "0.3.20", False), hub.start_software("gw-1", "install", "0.3.20", False),
                         hub.start_software("gw-1", "recover", "0.3.20", False))
         self.assertEqual(asyncio.run(run()), (CLOSING, CLOSING, CLOSING))
+
+
+class Confirmed(unittest.TestCase):
+    """Codex's review of 34a9450: what only the person can say is asked on the page before going on."""
+
+    def hub(self, folder, ble=None):
+        hub = hub_in(folder)
+        state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+        state.version, state.connected = "0.3.20", True
+        hub.states[state.id] = state
+        hub.gateway_ble[state.id] = ble
+        return hub
+
+    def test_a_gateway_that_cannot_say_which_it_is_asks_that_the_others_are_off(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = self.hub(folder)
+                image = {"name": "0.3.21", "version": "0.3.21", "problem": None, "file": str(Path(folder) / "x.bin"), "hash": "h"}
+                Path(image["file"]).write_bytes(b"x")
+                with mock.patch.object(hub, "images", lambda gid: [image]), mock.patch.object(ota, "check_signed", lambda *a, **k: None),                         mock.patch.object(hub.updater, "start", lambda *a, **k: None):
+                    asked = hub.start_update("gw-1", "0.3.21", False)
+                    went = hub.start_update("gw-1", "0.3.21", False, alone=True)
+                    asked_job = hub.start_software("gw-1", "slots", None, False)
+                return asked, went, asked_job
+        asked, went, asked_job = asyncio.run(run())
+        self.assertIsInstance(asked, ota.NeedsConfirm)
+        self.assertEqual(asked.confirm, "alone")
+        self.assertIsNone(went)
+        self.assertEqual(getattr(asked_job, "confirm", None), "alone")
+
+    def test_a_new_board_install_asks_first(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                return self.hub(folder, ble="D4:3A:2C:11:22:33").start_software("gw-1", "install", "0.3.21", True)
+        asked = asyncio.run(run())
+        self.assertEqual(getattr(asked, "confirm", None), "new_board")
+
+    def test_the_page_is_told_what_to_confirm(self):
+        from fastapi.testclient import TestClient
+        from s2i_hub.api import create_app
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder)
+            with mock.patch.object(hub, "start_update", lambda *a, **k: ota.NeedsConfirm("Switch the others off", "alone")):
+                answer = TestClient(create_app(hub)).post("/api/updates/start", json={"gateway": "gw-1", "image": "0.3.21"})
+        self.assertEqual(answer.status_code, 409)
+        self.assertEqual(answer.json()["detail"], {"words": "Switch the others off", "confirm": "alone"})
+
+    def test_bluetooth_without_an_address_or_a_yes_writes_nothing(self):
+        async def run():
+            link = ota.BleLink({"version": "0.3.20"})
+            link._make = mock.Mock()
+            with mock.patch("bleak.BleakScanner.discover", mock.AsyncMock(return_value=[SimpleNamespace(name="S2I-Gateway", address="AA:01")])):
+                with self.assertRaises(ota.Refused):
+                    await link.open()
+            return link._make.call_count
+        self.assertEqual(asyncio.run(run()), 0)
+
+
+class Manifest(Bench):
+    def refused(self, job="install"):
+        return self.workshop().begin(job, Live(), ota.Updater(), Link, None, image="0.2.7", expect=EXPECT)
+
+    def test_a_build_without_its_list_of_files_writes_nothing(self):
+        self.image((0, 2, 7))
+        (self.images / "0.2.7" / workshop.MANIFEST_FILE).unlink()
+        self.assertIn("no manifest.json", self.refused())
+
+    def test_a_file_the_list_does_not_name_writes_nothing(self):
+        import json
+        self.image((0, 2, 7))
+        path = self.images / "0.2.7" / workshop.MANIFEST_FILE
+        made = json.loads(path.read_text())
+        del made["files"]["zephyr.signed.hex"]
+        path.write_text(json.dumps(made))
+        self.assertIn("does not list zephyr.signed.hex", self.refused())
+
+    def test_a_list_for_another_version_writes_nothing(self):
+        import json
+        self.image((0, 2, 7))
+        path = self.images / "0.2.7" / workshop.MANIFEST_FILE
+        path.write_text(json.dumps({**json.loads(path.read_text()), "version": "0.2.6"}))
+        self.assertIn("for another version", self.refused())
+
+    def test_recovery_with_an_unencrypted_file_signed_by_another_key_writes_nothing(self):
+        self.image((0, 2, 7), encrypted=True)
+        folder = self.images / "0.2.7"
+        (folder / "zephyr.signed.bin").write_bytes(signed((0, 2, 7), key="11" * 32))
+        self.assertIsNotNone(self.refused("recover"))
+
+
+class AskingTheBoard(Bench):
+    def test_a_port_that_will_not_open_is_not_a_board_that_said_nothing(self):
+        def busy(port=None):
+            raise gateway_wifi.WifiError("access denied")
+        with mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: ["COM9"]),                 mock.patch.object(gateway_wifi, "usb_shell", busy):
+            with self.assertRaises(ValueError) as said:
+                self.workshop()._which("1050999999", {"serial": None, "jlink": None}, True)
+        self.assertIn("could not ask the board", str(said.exception))
 
 
 if __name__ == "__main__":

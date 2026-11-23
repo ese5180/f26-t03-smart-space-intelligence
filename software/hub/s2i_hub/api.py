@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import closing, gateway_wifi
+from . import closing, gateway_wifi, ota
 from .incidents import KINDS as INCIDENT_KINDS, incidents
 from .rooms import (HEIGHT_UNITS, ITEM_TYPES, OPENING_TYPES, RADAR_HEIGHT_M, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area,
                     shortest_wall, tangled)
@@ -173,6 +173,7 @@ class UpdateRequest(BaseModel):
     gateway: str
     image: str
     allow_older: bool = False
+    alone: bool = False       # every other gateway is switched off (asked on the page when needed)
 
 
 class SoftwareJob(BaseModel):
@@ -180,6 +181,8 @@ class SoftwareJob(BaseModel):
     job: Literal[JOBS]
     image: str | None = None
     whole: bool = False
+    alone: bool = False       # as for UpdateRequest
+    new_board: bool = False   # the board on the cable is a new one to set up (asked on the page when needed)
 
 
 class Practice(BaseModel):
@@ -665,13 +668,19 @@ def create_app(hub):
             raise HTTPException(404, "No such gateway")
         return [{key: image[key] for key in ("name", "version", "bytes", "hash", "problem")} for image in hub.images(gateway)]
 
+    def refuse(reason):
+        """409 with why; one the person may lift by confirming carries what to confirm, for the page to ask."""
+        if isinstance(reason, ota.NeedsConfirm):
+            raise HTTPException(409, {"words": str(reason), "confirm": reason.confirm})
+        if reason:
+            raise HTTPException(409, reason)
+
     @app.post("/api/updates/start", status_code=202)
     async def start_update(request: UpdateRequest):
         if request.gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
-        reason = hub.start_update(request.gateway, request.image, request.allow_older)
-        if reason:
-            raise HTTPException(409, reason)
+        reason = hub.start_update(request.gateway, request.image, request.allow_older, request.alone)
+        refuse(reason)
         return {"accepted": True}
 
     @app.get("/api/software")
@@ -682,9 +691,8 @@ def create_app(hub):
     async def start_software(request: SoftwareJob):
         if request.gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
-        reason = hub.start_software(request.gateway, request.job, request.image, request.whole)
-        if reason:
-            raise HTTPException(409, reason)
+        reason = hub.start_software(request.gateway, request.job, request.image, request.whole, request.alone, request.new_board)
+        refuse(reason)
         return {"accepted": True}
 
     async def ask_gateway(gateway, work):

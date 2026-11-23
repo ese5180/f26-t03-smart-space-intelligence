@@ -54,6 +54,28 @@ export function confirmSafety(path, value) {
   return ask(question);
 }
 
+// A request the Hub may answer with something only the person can say (409 with {words, confirm}: every other gateway
+// switched off, or a new board on the cable): asked here, and sent again with it said. Resolves {ok, detail}, detail
+// being why it did not start.
+const CONFIRMS = {
+  alone: {title: 'Only this gateway switched on?', ok: 'They are off, update it', field: 'alone'},
+  new_board: {title: 'Set up a new board?', ok: 'Write it', field: 'new_board'},
+};
+
+export async function postConfirmed(url, body) {
+  const send = (sent) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(sent)});
+  let response = await send(body);
+  let answer = response.ok ? null : await response.json().catch(() => null);
+  const question = CONFIRMS[answer?.detail?.confirm];
+  if (question) {
+    if (!await ask({title: question.title, body: answer.detail.words, ok: question.ok, keep: 'Not now'})) return {ok: false, detail: null};
+    response = await send({...body, [question.field]: true});
+    answer = response.ok ? null : await response.json().catch(() => null);
+  }
+  const detail = answer?.detail;
+  return {ok: response.ok, detail: typeof detail === 'string' ? detail : detail?.words ?? null};
+}
+
 // The confirm dialog for any question: {title, body, ok, keep}. Resolves true to go ahead.
 export function ask({title, body, ok, keep = 'Keep it on'}) {
   const dialog = $('confirm-dialog');

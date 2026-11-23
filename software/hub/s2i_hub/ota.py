@@ -133,6 +133,16 @@ def version_key(text):
     return tuple(int(part) for part in text.split("."))
 
 
+class NeedsConfirm(str):
+    """A refusal the person may lift by confirming, on the page, what only they can see; confirm names what. The page
+    asks, then sends the same request again with it confirmed."""
+
+    def __new__(cls, words, confirm):
+        made = super().__new__(cls, words)
+        made.confirm = confirm
+        return made
+
+
 def short_version(text):
     """major.minor.revision: SMP may add the build number ("0.3.20.0")."""
     return ".".join(str(text).split(".")[:3]) if text else None
@@ -169,6 +179,8 @@ def check_signed(data, image, keys=(TEAM_KEY_HASH,), plain=False):
         listed = image.get("code_bytes")   # an encrypted build rounds its code up to whole 16-byte blocks
         if flags & FLAG_ENCRYPTED or (listed is not None and listed not in (size, -(-size // 16) * 16)):
             raise ValueError(f"is not the unencrypted copy of the {image['version']} chosen: the build's files do not match")
+        if image.get("key_hash") and tlvs.get(TLV_KEY_HASH, b"").hex() != image["key_hash"]:
+            raise ValueError(f"is signed with another key than the {image['version']} chosen: the build's files do not match")
     elif tlvs[TLV_SHA256].hex() != image["hash"]:
         raise ValueError(f"is another {version} than the one chosen: the build's files do not match")
     if tlvs.get(TLV_KEY_HASH, b"").hex() not in keys:
@@ -269,6 +281,11 @@ class BleLink:
         except self.lost as lost:
             raise LinkLost(str(lost) or "Bluetooth is not available") from lost
         address = self.target.get("address")
+        if not address and not self.target.get("alone"):
+            # nothing says which gateway is this room's: only the person can, by switching the others off and saying so
+            # on the page (Codex's review of 34a9450)
+            raise Refused("This gateway's software cannot say which gateway it is over Bluetooth. Switch off every other "
+                          "S²I gateway near this computer and confirm, or update it over USB")
         if address:
             found = [d for d in found if same_address(d.address, address)]
             if not found:

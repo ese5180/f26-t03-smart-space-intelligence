@@ -1,5 +1,6 @@
 // The Software page: everything the teaching team asks to see, one row and one button each.
 import {icon} from './devices.js';
+import {postConfirmed} from './guard.js';
 
 const $ = (id) => document.getElementById(id);
 const ROWS = [
@@ -106,14 +107,12 @@ export class SoftwarePage {
     box.hidden = !text;
   }
 
+  // A refusal the person can lift (every other gateway off, a new board on the cable) is asked about first
   async post(url, body, fallback) {
     this.say(null);
-    const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    if (!response.ok) {
-      const answer = await response.json().catch(() => null);
-      this.say(typeof answer?.detail === 'string' ? answer.detail : fallback);
-    }
-    return response.ok;
+    const {ok, detail} = await postConfirmed(url, body);
+    if (!ok && detail !== null) this.say(detail || fallback);
+    return ok;
   }
 
   async start(job) {

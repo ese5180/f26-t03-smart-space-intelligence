@@ -64,6 +64,15 @@ def build(folder, version, key=ota.TEAM_KEY_HASH, whole=False, plain=True, encry
     if whole:
         for name in ("boot.hex", "radio.hex"):
             (folder / name).write_text(to_hex(bytes(32), 0))
+    manifest(folder, version)
+
+
+def manifest(folder, version):
+    """The build's list of what it made, as the Hub writes it when it builds (workshop._build_blocking)."""
+    import hashlib
+    files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.iterdir()
+             if path.is_file() and path.name != workshop.MANIFEST_FILE}
+    (folder / workshop.MANIFEST_FILE).write_text(json.dumps({"version": ".".join(map(str, version)), "files": files}))
 
 
 class FakeTools:
@@ -536,9 +545,12 @@ class Installing(Bench):
         own = "ab" * 32
         (self.private / workshop.KEY_HASH_FILE).write_text(own)
         self.image((0, 2, 7), key=own, whole=True)
+        self.image((0, 2, 6))                    # what the board runs: the team's, so its bootloader holds the team's key
+        self.gateway.version = "0.2.6"
         bench = self.workshop(run=self.board(["1050764645"]))
         refused = bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7", expect=EXPECT)
         self.assertIn("New board", refused)
+        self.gateway.version = "0.2.7"           # what it will run once written
         with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
             self.assertTrue((await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True))["good"])
             self.gateway.boot_id = 1
@@ -602,6 +614,7 @@ class RadarNode(Bench):
         radars = ports[:1] if radars is None else radars
         written = lambda: any(self.drive.iterdir())
         mock.patch.object(workshop, "says_radar", lambda port: port in radars).start()
+        mock.patch.object(workshop, "xiao_boards", lambda: set(ports)).start()
         mock.patch.object(workshop, "xiao_ports", lambda: [p for p in ports if p not in self.touched or written()]).start()
         mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else
                           ([self.drive] if self.touched and not written() else [])).start()
@@ -642,11 +655,20 @@ class RadarNode(Bench):
         self.assertIn("More than one", result["words"])
         self.assertEqual(self.touched, [])
 
-    async def test_the_radar_beside_the_light_node_is_the_one_written(self):
+    async def test_the_radar_beside_another_xiao_is_not_written(self):
+        """Codex's review of 34a9450: nothing ties the drive that appears to one XIAO among several."""
         self.plugged(["COM23", "COM8"], radars=["COM8"])
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
-        self.assertTrue(result["good"], result)
-        self.assertEqual(self.touched, ["COM8"])
+        self.assertIn("Another XIAO", result["words"])
+        self.assertEqual(self.touched, [])
+
+    async def test_a_radar_that_comes_back_saying_otherwise_is_reported(self):
+        self.plugged(["COM8"])
+        saying = iter((True, False))
+        mock.patch.object(workshop, "says_radar", lambda port: next(saying)).start()
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertFalse(result["good"])
+        self.assertIn("does not say it is a radar node", result["words"])
 
     async def test_a_xiao_that_does_not_say_it_is_a_radar_is_not_written(self):
         """Codex's review of 3009a88: a XIAO with the right USB IDs and no description was taken for the radar."""
@@ -659,6 +681,7 @@ class RadarNode(Bench):
     async def test_a_drive_that_is_not_the_radars_is_not_written(self):
         """The radar's port is still there when a drive appears: it is some other XIAO's."""
         mock.patch.object(workshop, "says_radar", lambda port: True).start()
+        mock.patch.object(workshop, "xiao_boards", lambda: {"COM8"}).start()
         mock.patch.object(workshop, "xiao_ports", lambda: ["COM8"]).start()
         mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
@@ -667,6 +690,7 @@ class RadarNode(Bench):
 
     async def test_a_board_that_does_not_come_back_is_reported(self):
         mock.patch.object(workshop, "says_radar", lambda port: True).start()
+        mock.patch.object(workshop, "xiao_boards", lambda: {"COM8"}).start()
         mock.patch.object(workshop, "xiao_ports", lambda: [] if self.touched else ["COM8"]).start()
         mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched and not any(self.drive.iterdir()) else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
@@ -727,6 +751,7 @@ class Recovery(Bench):
         folder.mkdir()
         (folder / "zephyr.signed.bin").write_bytes(signed((0, 2, 7)))
         (folder / "zephyr.signed.encrypted.bin").write_bytes(signed((0, 2, 7), encrypted=True))
+        manifest(folder, (0, 2, 7))
         result, sent = await self.recover(folder)
         self.assertTrue(result["good"], result)
         self.assertEqual(sent, [signed((0, 2, 7))])
