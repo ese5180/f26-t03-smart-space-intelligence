@@ -37,6 +37,9 @@ FAULT_LOG_S = 60
 RESEND_S = (10, 30, 60)      # an urgent message that did not go is tried again after these
 TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has said they looked (SRS-05)
 RADAR_RESEND_MS = 30_000     # the radar switch is told again this often while the gateway has not said it matches
+CLOCK_SAID_MS = 120_000      # the computer's clock this far from the Hub's is said in the log
+REHEARSALS = ("fall", "full", "posture")   # drills in which someone lies down as if fallen
+REHEARSAL_WORDS = 'This is a rehearsal in {room}, not a real call.'
 # What only the person can say, asked on the page before going on (ota.NeedsConfirm)
 ALONE_WORDS = ("This gateway's software ({version}) cannot say which gateway it is over Bluetooth, so the Hub would update "
                "whichever S²I gateway answers. Switch off every other S²I gateway near this computer, then confirm. "
@@ -62,8 +65,8 @@ HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gat
 CLOSING = "S²I Hub is closing. Open it again to do this"
 
 
-def wall_ms():
-    return int(time.time() * 1000)
+from . import clock  # noqa: E402
+from .clock import wall_ms  # noqa: E402  steady: care timers never stall or jump with the computer's clock (B-054)
 
 
 @dataclass
@@ -116,6 +119,7 @@ class Hub:
         self.radar_sent = {}      # gateway id -> (on, when) the switch was last sent
         self.radar_counts = {}    # gateway id -> the radar node's last (when, its boot, frames read): radar_running()
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
+        self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
 
@@ -142,6 +146,7 @@ class Hub:
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
         self.homeassistant = HomeAssistant(self.settings, self.states, self.workshop.private / PASSWORD_FILE)
+        self.homeassistant.rehearsing = lambda state_id: self._rehearsal_told(self.states[state_id])
         self.voice = None
 
     # Sources call these. t_ms is the recorded time during replay.
@@ -414,13 +419,16 @@ class Hub:
         alert, nor told again (review of 11/23, B-009)."""
         director = self.directors.get(state.id)
         for kind, detail in notes:
+            rehearsal = kind.startswith("care.") and self._rehearsing(state)
             if kind == "care.alert" and state.kind != "replay":
                 told = self.told.setdefault(state.id, {"since_ms": now, "last_ms": now, "times": 0})
                 told["last_ms"], told["times"] = now, told["times"] + 1
+                told["rehearsal"] = told.get("rehearsal", True) and rehearsal   # its reminders too, after it ends
             steps = []
             if kind == "care.alert":
                 steps.append(("staff", self._send_alert, state, detail))
-            if kind in ("care.check", "care.alert"):
+            if kind in ("care.check", "care.alert") and not rehearsal:
+                # a rehearsal is no real check-in or alert for Memfault's counts (B-038)
                 steps.append(("care event", self._send_care_event, state, kind, detail))
             if kind in ("routine.raised", "routine.housekeeping"):
                 steps.append(("routine", self._send_routine, state, kind, detail))
@@ -436,7 +444,7 @@ class Hub:
                 steps.append(("light", director.note, kind, detail, now))
             if self._kept(state, kind, detail):
                 steps.append(("timeline", self._record, state, kind, detail, now))
-            if state.kind == "gateway":
+            if state.kind == "gateway" and not rehearsal:   # nor for the day's counts
                 steps.append(("insights", self.insights.event, kind, now, detail))
             if kind == "gesture.wave" and self.drill and self.drill.running and state.id == self.drill_gateway:
                 steps.append(("drill", self.drill.wave, now))
@@ -444,6 +452,15 @@ class Hub:
                 steps.append(("drill", self.drill.care, kind, now))
             for part, work, *args in steps:
                 self._guarded(f"{kind} ({part})", work, *args)
+
+    def _rehearsing(self, state):
+        """A rehearsal of a fall (a Fall, Full or Posture drill) running in this room. What it raises is told to staff as
+        a rehearsal, not urgent, and counted nowhere: it went out as a real alert, to Memfault and Home Assistant as
+        one too (review of 11/23, B-038)."""
+        return bool(self.drill and self.drill.running and state.id == self.drill_gateway and self.drill.kind in REHEARSALS)
+
+    def _rehearsal_told(self, state):
+        return self._rehearsing(state) or bool((self.told.get(state.id) or {}).get("rehearsal"))
 
     def _record(self, state, kind, detail, now):
         entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")
@@ -465,7 +482,8 @@ class Hub:
             self.told[state.id]["alert"] = alert   # the reminders are this alert's (Codex's review of 09ac4cd)
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
-        title = f"{'Practice: ' if practice else ''}Please check on {room}"
+        rehearsal = self._rehearsal_told(state)
+        title = f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Please check on {room}"
         place = {"bed": "in bed", "sofa": "on the sofa"}.get(detail.get("place"), "in a chair")
         hours = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
         words = {"sleep": f"They have been {place} for about {hours} and have not answered",
@@ -482,7 +500,9 @@ class Hub:
         if detail.get("unasked"):
             where = f"{where}. The Hub could not ask them first"
         message = f"Someone may need help in {room}. {where}."
-        self._deliver(state, title, message, urgent=not practice, care=True, alert=alert)
+        if rehearsal:
+            message = f"{REHEARSAL_WORDS.format(room=room)} {message}"
+        self._deliver(state, title, message, urgent=not (practice or rehearsal), care=True, alert=alert)
 
     def _send_care_event(self, state, kind, detail):
         """Memfault hears, through the gateway, each time the Hub asked after someone and each time it told staff, with the
@@ -1233,6 +1253,16 @@ class Hub:
             if ticks % TIDY_EVERY_S == 0:
                 self._guarded("tidy", self.tidy_records)
             self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))
+            self._guarded("clock", self._watch_clock)
+
+    def _watch_clock(self):
+        """The computer's clock set more than CLOCK_SAID_MS from the Hub's is said in the log, once for each change: the
+        Hub's times (History, the night hours) follow the clock it started with until it starts again (B-054)."""
+        drift = clock.drift_ms()
+        if abs(drift) > CLOCK_SAID_MS and abs(drift - self.clock_said) > CLOCK_SAID_MS:
+            self.clock_said = drift
+            print(f"hub: the computer's clock is {drift / 1000:+.0f} s from the Hub's; the Hub's times keep to the clock "
+                  "it started with until it is started again", file=sys.stderr, flush=True)
 
     def _tick_room(self, state, now):
         """Each part on its own: a fault in the timed care must not stop the light strip following the alarm, nor the
@@ -1269,9 +1299,12 @@ class Hub:
         if practice and not self.settings["notify"]["practice"]:
             return
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Still needs help: {room}",
-                      f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
-                      f"first told.", urgent=not practice, care=True, alert=told.get("alert"))
+        rehearsal = told.get("rehearsal")
+        words = (f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
+                 f"first told.")
+        self._deliver(state, f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Still needs help: {room}",
+                      f"{REHEARSAL_WORDS.format(room=room)} {words}" if rehearsal else words,
+                      urgent=not (practice or rehearsal), care=True, alert=told.get("alert"))
 
     def _guarded(self, part, work, *args):
         try:

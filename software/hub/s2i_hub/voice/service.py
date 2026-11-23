@@ -49,8 +49,7 @@ def wake_words_in(saying, stop=False):
     return any(word in text for word in (("别说了",) if stop else ("小i", "s2i", "小爱")))
 
 
-def wall_ms():
-    return int(time.time() * 1000)
+from ..clock import wall_ms  # noqa: E402  the Hub's own steady clock, so the two never disagree (B-054)
 
 
 def chime():

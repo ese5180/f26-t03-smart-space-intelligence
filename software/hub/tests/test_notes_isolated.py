@@ -113,5 +113,42 @@ class AlertReceipts(unittest.TestCase):
                          [("failed", ["ntfy"]), ("sent", [])])
 
 
+class Rehearsal(unittest.TestCase):
+    """Review of 11/23 (B-038): a Fall drill in a real room went to staff as a real, urgent alert, to Memfault and Home
+    Assistant as one, and into the day's counts."""
+
+    def test_a_rehearsals_alert_says_so_and_counts_nowhere(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                hub.settings.values["notify"]["ntfy_url"] = "http://127.0.0.1:9/never"
+                state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+                hub.states[state.id] = state
+                hub.drill, hub.drill_gateway = mock.Mock(running=True, kind="fall"), state.id
+                sent, events, counted = [], [], []
+
+                async def send(settings, title, message, urgent=False):
+                    sent.append((title, message, urgent))
+                    return [("ntfy", None)]
+
+                with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.RESEND_S", ()),                         mock.patch.object(hub, "_record", lambda *args: None),                         mock.patch.object(hub, "_send_care_event", lambda *args: events.append(args)),                         mock.patch.object(hub.insights, "event", lambda *args: counted.append(args)):
+                    hub._notes(state, [("care.check", {"track": 1, "floor": True, "still_s": 40}),
+                                       ("care.alert", {"track": 1, "floor": True, "still_s": 120})], 1_000_000)
+                    while hub.sending:
+                        await asyncio.sleep(0)
+                    helps = hub.homeassistant.rehearsing(state.id)
+                    hub.drill = None                           # the drill ends, they are still down: told again
+                    with mock.patch.object(state, "concern", lambda now: {"stage": "alert"}):
+                        hub._tell_again(state, 1_000_000 + 10 * 60_000)
+                    while hub.sending:
+                        await asyncio.sleep(0)
+                return sent, events, counted, helps
+        sent, events, counted, helps = asyncio.run(run())
+        self.assertTrue(all(title.startswith("Rehearsal: ") and "rehearsal" in message and not urgent for title, message, urgent in sent), sent)
+        self.assertEqual(len(sent), 2)
+        self.assertEqual((events, [args for args in counted if args[0].startswith("care.")]), ([], []))
+        self.assertTrue(helps)
+
+
 if __name__ == "__main__":
     unittest.main()

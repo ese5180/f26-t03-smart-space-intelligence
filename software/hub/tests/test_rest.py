@@ -148,7 +148,9 @@ class Sleep(unittest.TestCase):
         day.run(at(13, 1), at(13, 3) + 30_000, notes_first=[left(SOFA, lost=True)], targets=())
         self.assertIn("sofa", watch.stays, "two and a half minutes, never two of them without a point")
 
-    def test_an_asked_question_ends_when_the_area_has_been_empty(self):
+    def test_an_asked_question_is_not_ended_by_an_area_that_looks_empty(self):
+        """Review of 11/23 (B-026): someone still under a duvet gives no point for minutes, and the question, or the alert
+        staff had been sent, ended by itself as "left_unseen"."""
         points = {"now": 1}
         watch = RestWatch(settings())
         day = Day(watch, points_in=lambda zone: points["now"])
@@ -156,8 +158,17 @@ class Sleep(unittest.TestCase):
         notes = day.run(at(13, 1), at(13, 32), notes_first=[left(SOFA, lost=True)], targets=())
         self.assertEqual(rules(notes), [("care.check", "still")])
         points["now"] = 0
-        notes = day.run(at(13, 32), at(13, 35))
-        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes if kind == "care.cleared"], [("care.cleared", "left_unseen")])
+        notes = day.run(at(13, 32), at(13, 50), targets=())
+        self.assertNotIn("care.cleared", kinds(notes))
+        self.assertIn(("care.alert", "still"), rules(notes))
+
+    def test_an_area_that_looks_empty_still_ends_a_stay_nobody_was_asked_about(self):
+        points = {"now": 0}
+        watch = RestWatch(settings())
+        day = Day(watch, points_in=lambda zone: points["now"])
+        day.run(at(13), at(13, 1), notes_first=[entered(SOFA)])
+        day.run(at(13, 1), at(13, 5), notes_first=[left(SOFA, lost=True)], targets=())
+        self.assertEqual(watch.stays, {})
 
     def test_without_a_point_cloud_a_lost_track_is_still_kept(self):
         day = Day(RestWatch(settings()), points_in=lambda zone: None)
@@ -232,6 +243,19 @@ class Sudden(unittest.TestCase):
         self.assertEqual(rules(notes), [("care.check", "sudden"), ("care.alert", "sudden")])
         asked = next(detail for kind, detail in notes if kind == "care.check")
         self.assertEqual(asked["still_s"], 20)
+
+    def test_a_gap_in_the_frames_does_not_put_the_alert_off(self):
+        """Review of 11/23 (B-022): asked at 20 s, a 3 s Wi-Fi gap deleted the question; the stay came back as a fresh
+        30 min of stillness, and staff were told at 35 min instead of 5."""
+        watch = RestWatch(settings())
+        day = Day(watch, self.dropped(at(14)))
+        notes = day.run(at(14), at(14) + 30_000, step_s=1, notes_first=[entered(BED)])
+        self.assertEqual(rules(notes), [("care.check", "sudden")])
+        self.assertEqual(rules(watch.no_data()), [])
+        told = []
+        for second in range(30, 400):
+            told += watch.tick(at(14) + second * 1000, minute_of(at(14) + second * 1000), None, reporting=False)
+        self.assertEqual(rules(told), [("care.alert", "sudden")])
 
     def test_moving_after_the_drop_is_lying_down_as_usual(self):
         day = Day(RestWatch(settings()), self.dropped(at(14)))

@@ -45,6 +45,7 @@ def paho_client(client_id):
 class HomeAssistant:
     def __init__(self, settings, states, password_file, make_client=paho_client if Client else None):
         self.settings, self.states, self.password_file, self.make_client = settings, states, password_file, make_client
+        self.rehearsing = lambda state_id: False   # set by the Hub: a rehearsal's alert in that room (B-038)
         self.password = password_file.read_text(encoding="utf-8") if password_file.is_file() else ""
         self.client = self.using = None  # using is what the client was made with
         self.device = self.root = self.available = None
@@ -160,7 +161,8 @@ class HomeAssistant:
                 # A still person loses their track, so an occupied room with nobody in view still has someone in it.
                 "people": str(max(len(people), 1)) if room == "occupied" else "0" if room == "vacant" else NOT_SURE,
                 # Off says something was watching. With care turned off, or the room not yet read, nothing was.
-                "help": ON if care and care["stage"] == ALERT else NOT_SURE if room == "unknown" or not self.settings["care"]["enabled"] else OFF,
+                # a rehearsal's alert is no one needing help (B-038)
+                "help": ON if care and care["stage"] == ALERT and not self.rehearsing(state.id) else NOT_SURE if room == "unknown" or not self.settings["care"]["enabled"] else OFF,
                 "posture": people[0]["posture"] if len(people) == 1 and people[0]["posture"] in ("stand", "sit", "floor") else "unknown",
                 **{f"area-{zone['id']}": READS.get(zone["state"], NOT_SURE) for zone in self._areas(state)}}
 

@@ -209,7 +209,10 @@ class RestWatch:
                     stay.empty_ms = None
                 elif count is not None:
                     stay.empty_ms = stay.empty_ms or t_ms
-                    if t_ms - stay.empty_ms >= EMPTY_MS:
+                    # Asked about or told of, an area that looks empty does not end it: someone still under a duvet gives
+                    # no point for minutes, and the alert went by itself (review of 11/23, B-026). Seen leaving, moving
+                    # or someone looking ends it.
+                    if t_ms - stay.empty_ms >= EMPTY_MS and stay.stage in (OK, REMIND):
                         stay.left_ms = stay.empty_ms   # they went unseen when the points did
                         out += self._end(stay, minute, "left_unseen")
                         continue
@@ -327,6 +330,20 @@ class RestWatch:
     # Up at night, from Routines' record of it
 
     def tick(self, t_ms, minute, up_ms, reporting=True):
+        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting)
+
+    def _tick_stays(self, t_ms, reporting):
+        """While frames are away, a question kept through the gap (no_data) still comes to its alert on time."""
+        notes = []
+        if reporting or not self.on:
+            return notes
+        for stay in self.stays.values():
+            if stay.stage == CHECK and t_ms - stay.asked_ms >= self._ms(TELL[stay.rule]):
+                stay.stage = ALERT
+                notes.append(("care.alert", self._detail(stay, t_ms)))
+        return notes
+
+    def _tick_up(self, t_ms, minute, up_ms, reporting=True):
         """up_ms is when someone settled in bed got up at night, while they are not back, or None. reporting is False
         while frames are missing: Routines then forgets who is up, and staff told of someone up at night were told it
         had ended ("back_in_bed") after 2 s of Wi-Fi trouble (eighth review). Such an alert stays until someone says they
@@ -425,9 +442,12 @@ class RestWatch:
         (seventh review, as for Care in the sixth)."""
         notes = []
         for zone, stay in list(self.stays.items()):
-            if stay.stage == ALERT:
+            if stay.stage == ALERT or (stay.stage == CHECK and stay.rule == "sudden"):
+                # A question about someone who went down suddenly in a bed or sofa area is kept too, with its time, and
+                # told on time while frames are away (tick): deleted, it came back as a fresh 30 min of stillness, and
+                # the 5 min alert became 35 (review of 11/23, B-022)
                 stay.tracks.clear()
-                stay.left_ms = None
+                stay.left_ms = stay.empty_ms = None
                 continue
             if stay.stage != OK:
                 notes.append(("care.unknown", self._detail(stay, stay.asked_ms or stay.reminded_ms or stay.since_ms)))
