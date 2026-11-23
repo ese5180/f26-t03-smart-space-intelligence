@@ -345,7 +345,7 @@ class Hub:
         # so the frame is made while the last points packet is in hand
         new_frame = state.frame is not frame and state.frame
         if new_frame and state.kind == "gateway":
-            self.insights.frame(self._countable(state), now, state.link_health.expected_fps)
+            self.insights.frame(self._countable(state), now, state.link_health.expected_fps, state.id)
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, now)
         if (state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial")

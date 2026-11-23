@@ -403,5 +403,32 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(len(missing(system.executable, models, "light", "0.6B")), 1, "nothing to write down speech")
 
 
+class DayCounts(unittest.TestCase):
+    def test_two_gateways_each_count_their_own_frames(self):
+        """B-109: one time for all, two gateways at 10 a second were a link at 200%."""
+        from s2i_hub.insights import Insights
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            start = 1_763_900_000_000
+            for k in range(600):   # 60 s, each gateway 10 frames a second, between each other's
+                insights.frame([], start + k * 100, 10, "gw-1")
+                insights.frame([], start + k * 100 + 50, 10, "gw-2")
+            day = insights.report(insights.today["day"])
+            self.assertAlmostEqual(day["watched_s"], 59.95, delta=.2, msg="watched once, by either")
+            self.assertAlmostEqual(day["frames"] / day["due_frames"], 1.0, delta=.01)
+
+    def test_cells_count_the_time_as_it_comes(self):
+        """B-093: rounded each frame, 0.08 s a frame counted 0.1 at 12.5 a second, and 0.05 counted nothing at 20."""
+        from s2i_hub.insights import Insights
+        with tempfile.TemporaryDirectory() as folder:
+            for fps in (10, 12.5, 20):
+                insights = Insights(Path(folder) / str(fps))
+                start = 1_763_900_000_000
+                for k in range(int(100 * fps)):
+                    insights.frame([{"x_mm": 500, "y_mm": 500}], start + round(k * 1000 / fps), fps, "gw-1")
+                cells = insights.report(insights.today["day"])["cells"]
+                self.assertAlmostEqual(sum(cells.values()), 100, delta=.5, msg=fps)
+
+
 if __name__ == "__main__":
     unittest.main()

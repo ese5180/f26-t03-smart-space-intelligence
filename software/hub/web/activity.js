@@ -168,7 +168,8 @@ export class Activity {
       row.append(element('span', {textContent: name}), element('b', {textContent: spoken(seconds)}));
       return row;
     }) : [element('li', {className: 'empty', textContent: 'Nothing yet.'})]));
-    const expected = report.watched_s * report.expected_fps;
+    // what each gateway's radar should have sent, summed (B-109); days written before it, as they were
+    const expected = report.due_frames || report.watched_s * report.expected_fps;
     const held = expected ? Math.min(100, report.frames / expected * 100) : 0;
     $('link-health').textContent = report.frames
       ? `${spoken(report.watched_s)} watched, ${report.frames.toLocaleString('en-GB')} radar updates, ${held.toFixed(1)}% of what was due. ${report.reconnects} lost connections, ${report.restarts} restarts.`

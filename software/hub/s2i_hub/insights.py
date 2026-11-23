@@ -18,7 +18,7 @@ STEP_MAX_S = .5          # a frame counts for the time since the one before, up 
 
 
 def blank_day(day):
-    return {"day": day, "cells": {}, "hours": [0.0] * 24, "areas": {}, "watched_s": 0.0, "frames": 0, "restarts": 0, "reconnects": 0,
+    return {"day": day, "cells": {}, "hours": [0.0] * 24, "areas": {}, "watched_s": 0.0, "frames": 0, "due_frames": 0.0, "restarts": 0, "reconnects": 0,
             "night_trips": 0, "bathroom_visits": 0, "floor": 0, "concerns": 0, "waves": 0, "away_s": 0,
             "empty_s": 0, "empty_long_s": 0, "still_s": 0, "expected_fps": float(EXPECTED_FPS)}
 
@@ -42,7 +42,8 @@ class Insights:
         self.dirty_s = 0
         self.problem = None   # why the day could not be written last time
         self.waiting = {}     # earlier days that could not be written when the day changed
-        self.last_ms = None
+        self.last_ms = {}       # each gateway's last frame: one for all, two gateways' frames came between each other's
+        self.last_any_ms = None  # and the last of any, for the time something was watched (B-109)
 
     def _path(self, day):
         return self.folder / f"{day}.json"
@@ -72,26 +73,33 @@ class Insights:
             self.today = self.waiting.pop(day, None) or self._load(day)
         return self.today
 
-    def frame(self, targets, t_ms, expected_fps=None):
-        """Each frame counts for the time since the one before: a fixed 0.1 s made a radar sending 12.5 a second
-        count 125% of every hour (fourth review, 11/21). expected_fps: what the radar should send, for the report."""
+    def frame(self, targets, t_ms, expected_fps=None, gateway=None):
+        """Each frame counts for the time since the one before from the same gateway: a fixed 0.1 s made a radar
+        sending 12.5 a second count 125% of every hour (fourth review, 11/21), and one time for all gateways counted two
+        gateways' frames as coming twice as often, and their link as 200% (review of 11/23, B-109). expected_fps: what
+        this gateway's radar should send: what was due is summed for each gateway."""
         today = self._day(t_ms)
         today["frames"] += 1
         if expected_fps:
             today["expected_fps"] = float(expected_fps)
         step = FRAME_S
-        if self.last_ms is not None:
-            elapsed_s = (t_ms - self.last_ms) / 1000
+        last = self.last_ms.get(gateway)
+        if last is not None:
+            elapsed_s = (t_ms - last) / 1000
             if 0 < elapsed_s <= LINK_GAP_S:   # by the clock, or frames that never came could not show
-                today["watched_s"] += elapsed_s
+                today["due_frames"] += elapsed_s * float(expected_fps or today["expected_fps"])
             if 0 < elapsed_s <= STEP_MAX_S:
                 step = elapsed_s
-        self.last_ms = t_ms
+        if self.last_any_ms is not None and 0 < (t_ms - self.last_any_ms) / 1000 <= LINK_GAP_S:
+            today["watched_s"] += (t_ms - self.last_any_ms) / 1000   # watched by any of them, once
+        self.last_ms[gateway] = self.last_any_ms = t_ms
         if targets:
             today["hours"][datetime.fromtimestamp(t_ms / 1000).hour] += step
         for target in targets:
             cell = f"{int(target.get('x_mm', 0) // (CELL_M * 1000))},{int(target.get('y_mm', 0) // (CELL_M * 1000))}"
-            today["cells"][cell] = round(today["cells"].get(cell, 0) + step, 1)
+            # summed as they come, rounded only in the report: rounded each frame, 0.08 s a frame counted 0.1 at
+            # 12.5 a second and nothing at 20 (review of 11/23, B-093)
+            today["cells"][cell] = today["cells"].get(cell, 0) + step
         self.dirty_s += step
         if self.dirty_s >= SAVE_EVERY_S:
             self.flush()
@@ -185,6 +193,7 @@ class Insights:
         if day is None:
             day = datetime.now().strftime("%Y-%m-%d")
         data = self.today if self.today and self.today["day"] == day else self._load(day)
-        rounded = {**data, "hours": [round(h) for h in data["hours"]], "areas": {k: round(v) for k, v in data["areas"].items()}}
+        rounded = {**data, "hours": [round(h) for h in data["hours"]], "areas": {k: round(v) for k, v in data["areas"].items()},
+                   "cells": {k: round(v, 1) for k, v in data["cells"].items()}, "due_frames": round(data["due_frames"])}
         return {**rounded, "occupied_s": round(sum(data["hours"])), "cell_m": CELL_M,
                 "expected_fps": data["expected_fps"]}
