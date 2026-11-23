@@ -543,14 +543,20 @@ class Updater:
         self._set(FAILED, error=f"{error}. The gateway is still running its old software.")
         return False
 
+    # Which start of the gateway, and which build, it was on before anything was sent: taken once sending was over, a
+    # gateway that restarted as the last of it came in was on its new start already, and its restart was never seen
+    # (review of 11/23, B-148)
+
     async def _update(self, image, data, gateway, link_factory, allow_older):
+        before = (gateway.boot_id, gateway.build_id)
         if await self._deliver(image, data, link_factory, allow_older):
-            await self._await_return(image, gateway, link_factory)
+            await self._await_return(image, gateway, link_factory, before)
 
     async def _prove(self, image, data, gateway, link_factory, at_least_s):
         try:
+            before = (gateway.boot_id, gateway.build_id)
             if await self._deliver(image, data, link_factory, True):
-                await self._await_refusal(gateway, link_factory, at_least_s)
+                await self._await_refusal(gateway, link_factory, at_least_s, before)
         except Exception as error:
             self._set(FAILED, error=str(error) or type(error).__name__)
 
@@ -566,11 +572,11 @@ class Updater:
         finally:
             await link.close()
 
-    async def _await_refusal(self, gateway, link_factory, at_least_s):
+    async def _await_refusal(self, gateway, link_factory, at_least_s, before=None):
         """Back on the same build and confirmed. If something else confirms itself, the test has failed. If something else
         is running unconfirmed, it is on trial, and a restart must bring the old software back."""
         self._set(RESTARTING)
-        boot, build = gateway.boot_id, gateway.build_id
+        boot, build = before or (gateway.boot_id, gateway.build_id)
         for poll in range(int(RETURN_S / POLL_S)):
             await asyncio.sleep(POLL_S)
             if gateway.boot_id == boot:
@@ -593,12 +599,12 @@ class Updater:
         self._set(FAILED, error="The gateway did not restart, and the test image is still waiting for its next restart." if stuck
                   else "The gateway has not come back. Check that it has power.")
 
-    async def _await_return(self, image, gateway, link_factory):
+    async def _await_return(self, image, gateway, link_factory, before=None):
         """Back on the new version and confirmed. Still up on the old boot after NUDGE_S, it never got the restart, which
         is told again, as the refusal tests do: it was not, and the image waited for whatever restarted the gateway
         next, a power blip at night, costing minutes of radar (fifth review, 11/21)."""
         self._set(RESTARTING)
-        boot, build = gateway.boot_id, gateway.build_id
+        boot, build = before or (gateway.boot_id, gateway.build_id)
         reinstall = self.state["before"] == image["version"]  # only the build can tell these apart
         for poll in range(int(RETURN_S / POLL_S)):
             await asyncio.sleep(POLL_S)

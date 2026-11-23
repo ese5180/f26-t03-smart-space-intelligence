@@ -589,6 +589,21 @@ class SameBuild(unittest.TestCase):
 
 
 class UpdateSucceeds(unittest.IsolatedAsyncioTestCase):
+    async def test_a_restart_as_the_last_of_it_came_is_seen(self):
+        """B-148: the start it was on was taken once sending was over; restarted as the last of it came in, it was on its
+        new start already, and the update was said not to have restarted."""
+        updater = ota.Updater()
+        updater.state = {"stage": ota.SENDING, "before": "0.3.20"}
+        gateway = SimpleNamespace(boot_id=1, build_id="cc" * 8, version="0.3.20", confirmed=True, connected=True, board=None)
+
+        async def delivered(*_):
+            gateway.boot_id, gateway.version, gateway.build_id = 2, "0.3.21", BUILD_A[:16]   # restarted at once
+            return True
+        updater._deliver = delivered
+        with mock.patch("asyncio.sleep", mock.AsyncMock()):
+            await updater._update({"version": "0.3.21", "build_id": BUILD_A}, b"x", gateway, None, False)
+        self.assertEqual(updater.state["stage"], ota.DONE, updater.state.get("error"))
+
     async def test_another_build_of_the_version_sent_is_not_a_success(self):
         updater = ota.Updater()
         updater.state = {"stage": ota.RESTARTING, "before": "0.3.20"}
