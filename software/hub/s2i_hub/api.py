@@ -470,6 +470,9 @@ def foreign_origin(headers):
     return bool(origin) and urlsplit(origin).hostname not in LOCAL_HOSTS
 
 
+STOP_BUDGET_S = 8   # for Hub.stop once closed: the tasks, the recordings and History (B-041)
+
+
 def create_app(hub):
     @asynccontextmanager
     async def lifespan(_):
@@ -477,12 +480,11 @@ def create_app(hub):
         yield
         # Closed without /api/quit (Ctrl+C, the console closed, a service stop): the lights, the model and staff are seen
         # to as on a quit, as far as there is time (review of 11/23, B-041)
-        if not hub.closing:
-            try:
-                await asyncio.wait_for(hub.close_down(), 20)
-            except Exception as exc:
-                print(f"hub: closing down: {exc!r}", file=sys.stderr, flush=True)
-        await hub.stop()
+        await hub.close_once()   # the same one close as /api/quit's, if that came first
+        try:
+            await asyncio.wait_for(hub.stop(), STOP_BUDGET_S)
+        except Exception as exc:   # noqa: BLE001 - the process ends however this went
+            print(f"hub: stopping: {exc!r}", file=sys.stderr, flush=True)
 
     app = FastAPI(title="S2I Hub", lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
@@ -520,9 +522,10 @@ def create_app(hub):
         if why:
             raise HTTPException(409, f"{why}. Closing now could leave the gateway unable to start: wait for it to finish")
         hub.closing = True   # at once, with nothing awaited since the check: no write may start while it closes (CX-031)
-        done = await hub.close_down()
-        hub.quit()
-        return done
+        try:
+            return await hub.close_once()
+        finally:
+            hub.quit()   # whatever closing met, the Hub ends (Codex's review 9, B-041)
 
     @app.post("/api/close", status_code=202)
     async def close_everything():
@@ -537,8 +540,10 @@ def create_app(hub):
         # port would have closed the real one (third review, 11/21). That Hub closes itself.
         if hub.port == closing.STOP_SCRIPT_PORT and closing.run_stop_script():
             return {"by": "stop.ps1"}
-        done = await hub.close_down()
-        hub.quit()
+        try:
+            done = await hub.close_once()
+        finally:
+            hub.quit()
         return {"by": "hub", **done}
 
     @app.get("/api/drills/falls")

@@ -139,6 +139,8 @@ export class SoftwarePage {
       return {state: gateway?.connected ? 'good' : 'idle', words: gateway?.connected ? `Connected at ${gateway.address}` : 'Not connected right now'};
     }
     if (row.id === 'update' && !update.proof && !AT_REST.has(update.stage)) return {state: 'idle', words: 'Running'};
+    // a build with no build id is known only by its version: said so, not shown as checked (Codex's review 9, B-057)
+    if (row.id === 'update' && !update.proof && update.stage === 'done' && update.unchecked) return {state: 'idle', words: update.unchecked};
     if (row.id === 'update' && !update.proof && update.stage === 'done') return {state: 'good', words: `Updated to ${update.version}`};
     if (row.id === 'update' && !update.proof && update.stage === 'failed') return {state: 'bad', words: update.error};
     const last = software.results?.[row.id];

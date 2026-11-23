@@ -431,37 +431,71 @@ def unsaid(part):
     return NOT_HAPPENED.sub(" ", NEGATED.sub(" ", clean(part)))
 
 
+# Who a clause is about, as far as its words say: a relation by name, a pronoun, or the speaker; None when it says no
+# one, and goes on about whoever the clause before it was about. Relations first: "my dad" and "我爸爸" are the dad.
+WHO = tuple((name, re.compile(words, re.I)) for name, words in (
+    ("dad", r"爸爸|父亲|老爸|\bdad\b|\bfather\b|\bpapa\b"), ("mom", r"妈妈|母亲|老妈|\bmom\b|\bmum\b|\bmother\b|\bmama\b"),
+    ("grandpa", r"爷爷|外公|姥爷|\bgrandpa\b|\bgrandfather\b"), ("grandma", r"奶奶|外婆|姥姥|\bgrandma\b|\bgrandmother\b"),
+    ("husband", r"老公|丈夫|\bhusband\b"), ("wife", r"老婆|妻子|\bwife\b"), ("son", r"儿子|\bson\b"),
+    ("daughter", r"女儿|\bdaughter\b"), ("partner", r"老伴"), ("child", r"孩子|\bchild\b|\bkid\b"),
+    ("friend", r"朋友|\bfriend\b"), ("neighbour", r"邻居|\bneighbou?r\b"),
+    ("someone", r"别人|有人|\bsomeone\b|\bsomebody\b|\ban? (old|elderly) (man|woman|lady|person)\b"),
+    ("he", r"他|\bhe\b|\bhim\b|\bhis\b"), ("she", r"她|\bshe\b|\bher\b"), ("they", r"\bthey\b|\bthem\b|\btheir\b"),
+    ("self", r"我|\bi\b|\bi'?m\b|\bme\b|\bmy\b")))
+MEN, WOMEN = {"dad", "grandpa", "husband", "son"}, {"mom", "grandma", "wife", "daughter"}
+ANYONE = {"partner", "child", "friend", "neighbour", "someone"}
+
+
+def who(part):
+    return next((name for name, words in WHO if words.search(part)), None)
+
+
+def same_person(a, b):
+    """Whether two clauses' people can be one: the same, or a pronoun that fits ("my dad ... he")."""
+    if a == b:
+        return True
+    if "self" in (a, b):
+        return False
+    if "they" in (a, b):
+        return True
+    return any(pronoun in (a, b) and ({a, b} - {pronoun}) <= (group | ANYONE)
+               for pronoun, group in (("he", MEN), ("she", WOMEN)))
+
+
 def fell_and_stuck(text):
     """Having fallen and not getting up, now: of themselves ("I fell and can't get up", one subject for both), or of
     someone they are with ("My dad fell and can't get up", "My grandpa just fell and isn't responding"; Codex's review
     of 09ac4cd), or someone with them not answering or not breathing. Not a fall that is past or a habit ("我去年摔倒
     了，他现在还是站不起来", "I fell last week. I can't get up before seven.": Codex's review of ab2cf17), not "almost",
-    not a phone that is not responding, and not taken back."""
+    not a phone that is not responding, and not taken back.
+
+    Each clause is about someone (who): a fall and not getting up go together only if they are of the same person, and
+    being fine takes back only that person's fall. Two people other than the speaker were one: "我妈妈没事" took back the
+    dad's fall, and "My dad fell. My mom can't get up." was one person's emergency (Codex's review 9, B-030). Not
+    breathing or not answering is taken back only in its own clause: an emergency is not missed for a word of comfort
+    beside it."""
     said = [clean(part) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
     parts = [unsaid(part) for part in said]
-    # Being fine takes back a fall only of whoever it is said of: "I'm fine" the speaker's, "他没事" the other person's.
-    # Said anywhere, it took back everything, and "I'm fine, but my dad isn't breathing" was nothing (Codex's review 8,
-    # B-030). Not breathing or not answering is taken back only in its own clause: an emergency is not missed for a
-    # word of comfort beside it.
-    fine_self = any(FINE_WORDS.search(part) and not SOMEONE_ELSE.search(part) for part in said)
-    fine_other = any(FINE_WORDS.search(part) and SOMEONE_ELSE.search(part) for part in said)
+    people = [who(part) for part in said]
+    fine = [person or "self" for part, person in zip(said, people) if FINE_WORDS.search(part)]
     for n, part in enumerate(parts):
         if NOT_NOW.search(part) or ALMOST.search(part):
             continue
         if GONE.search(part) and SOMEONE_ELSE.search(part) and not THINGS.search(part) and not FINE_WORDS.search(said[n]):
             return True   # "他晕倒了", "she's not breathing"
-        mine = FALLEN.search(part) and not SOMEONE_ELSE.search(part) and not fine_self
-        theirs = (THEY_FELL.search(part) or (FALLEN.search(part) and SOMEONE_ELSE.search(part))) and not fine_other
-        if not (mine or theirs):
+        if not (THEY_FELL.search(part) or FALLEN.search(part)):
             continue
-        for stuck in parts[n:n + 2]:
+        fallen = people[n] or "self"
+        if any(same_person(fallen, person) for person in fine):
+            continue
+        for m in (n, n + 1)[:len(parts) - n]:
+            stuck = parts[m]
             if NOT_NOW.search(stuck) or ALMOST.search(stuck) or THINGS.search(stuck):
                 continue
             if not (CANNOT_GET_UP.search(stuck) or GONE.search(stuck)):
                 continue
-            # the next clause about someone else is another person's, unless the fall was someone else's too
-            if stuck is not part and SOMEONE_ELSE.search(stuck) and not theirs:
-                continue
+            if m != n and people[m] is not None and not same_person(fallen, people[m]):
+                continue   # the next clause is another person's
             return True
     return False
 

@@ -289,8 +289,8 @@ class Keys(Bench):
         self.assertIsNone(bench._wrong_key("0.2.7", EXPECT["jlink"]))
         self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111"))   # nothing says, of another board
         # the board says its software was started with the team's key: its bootloader holds that, not this computer's
-        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111", ota.TEAM_KEY_HASH[:6]))
-        self.assertIsNone(bench._wrong_key("0.2.7", "1050111111", own[:6]))
+        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111", ota.TEAM_KEY_HASH))
+        self.assertIsNone(bench._wrong_key("0.2.7", "1050111111", own))
 
     def test_only_the_key_the_board_says_started_it_counts(self):
         """Codex's review 8 (B-029): one build may be signed with either key, so the build a board runs said nothing of
@@ -299,9 +299,10 @@ class Keys(Bench):
         (self.private / workshop.KEY_HASH_FILE).write_text(own)
         self.image((0, 2, 7), key=own)
         bench = self.workshop()
-        self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111", "cd" * 3))   # no key of ours
-        with mock.patch.object(bench, "keys", lambda: (ota.TEAM_KEY_HASH, ota.TEAM_KEY_HASH[:6] + "00" * 29)):
-            self.assertIsNone(bench._held_key("1050111111", ota.TEAM_KEY_HASH[:6]), "two keys here match: nothing says")
+        self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111", "cd" * 32))   # no key of ours
+        # Codex's review 9: three bytes of the hash said only which of this computer's keys it might be
+        self.assertIsNone(bench._held_key("1050111111", ota.TEAM_KEY_HASH[:6]))
+        self.assertIsNone(bench._held_key("1050111111", own[:6]))
 
 
 class Identity(unittest.TestCase):
@@ -451,7 +452,7 @@ class KeepTrial(unittest.TestCase):
     """B-057: a trial image keeps itself only once the Hub, having read which board it is and its very build, says to
     keep it (Codex's review 8: the version alone kept another build of it)."""
 
-    def keep(self, version, build, images, identified=True, target=None):
+    def keep(self, version, build, images, identified=True, target=None, board="board-1"):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
@@ -461,7 +462,7 @@ class KeepTrial(unittest.TestCase):
             if identified:
                 hub.identified[state.id] = "board-1"
             if target is not None:
-                hub.update_target = (state.id, target)
+                hub.update_target = (state.id, target, board)
                 hub.updater.task = SimpleNamespace(done=lambda: False)   # an update under way
             with mock.patch.object(hub, "images", lambda gid: images):
                 hub._keep_image(state, version, build)
@@ -492,6 +493,12 @@ class KeepTrial(unittest.TestCase):
         self.assertEqual(self.keep("0.3.22", BUILD_A[:16], [{"version": "0.3.21", "problem": None, "build_id": BUILD_A}]), [])
         self.assertEqual(self.keep("0.3.19", BUILD_A[:16], [{"version": "0.3.19", "problem": "0.3.19 was withdrawn",
                                                              "build_id": BUILD_A}]), [])
+
+    def test_during_an_update_only_the_board_it_began_on_keeps_it(self):
+        """Codex's review 9: another board on the link, trying the very build, was told to keep it."""
+        sent = {"version": "0.3.21", "problem": None, "build_id": BUILD_A}
+        self.assertEqual(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-2"), [])
+        self.assertEqual(len(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-1")), 1)
 
     def test_the_link_says_again_which_board_it_is_after_every_reconnect(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -543,6 +550,31 @@ class UpdateSucceeds(unittest.IsolatedAsyncioTestCase):
             await updater._await_return({"version": "0.3.21", "build_id": BUILD_A}, gateway, None)
         self.assertEqual(updater.state["stage"], ota.FAILED)
         self.assertIn("not the build sent", updater.state["error"])
+
+    async def test_another_board_coming_back_is_not_the_update_done(self):
+        """Codex's review 9: the update was judged by whatever board answered on the link."""
+        updater = ota.Updater()
+        updater.state = {"stage": ota.RESTARTING, "before": "0.3.20", "board": "board-1"}
+        gateway = SimpleNamespace(boot_id=1, build_id="cc" * 8, version="0.3.20", confirmed=True, connected=True, board="board-1")
+
+        async def came_back(*_):
+            gateway.boot_id, gateway.version, gateway.build_id, gateway.board = 2, "0.3.21", BUILD_A[:16], "board-2"
+        with mock.patch("asyncio.sleep", came_back):
+            await updater._await_return({"version": "0.3.21", "build_id": BUILD_A}, gateway, None)
+        self.assertEqual(updater.state["stage"], ota.FAILED)
+        self.assertIn("Another gateway", updater.state["error"])
+
+    async def test_a_build_known_only_by_its_version_is_done_but_said_unchecked(self):
+        updater = ota.Updater()
+        updater.state = {"stage": ota.RESTARTING, "before": "0.3.4"}
+        gateway = SimpleNamespace(boot_id=1, build_id="cc" * 8, version="0.3.4", confirmed=True, connected=True, board=None)
+
+        async def came_back(*_):
+            gateway.boot_id, gateway.version, gateway.build_id = 2, "0.3.5", "dd" * 8
+        with mock.patch("asyncio.sleep", came_back):
+            await updater._await_return({"version": "0.3.5", "build_id": None}, gateway, None)
+        self.assertEqual(updater.state["stage"], ota.DONE)
+        self.assertIn("could not be checked", updater.state["unchecked"])
 
 
 def tiny_elf(build_id):

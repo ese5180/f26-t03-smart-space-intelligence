@@ -170,15 +170,20 @@ class Settings:
         Raises OSError with nothing changed."""
         values = merged(self.values, change)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Whole or not at all, with the last good file kept: a cut-short file read as all defaults and lost the staff
-        # message address (backend review, 11/21)
-        temp = self.path.with_name(self.path.name + ".tmp")
+        # Whole or not at all, with the last good settings kept: a cut-short file read as all defaults and lost the
+        # staff message address (backend review, 11/21). The copy is of the values in use, which were read and checked,
+        # never of the file: a damaged file copied over a good copy, and a failed save, lost both (Codex's review 9).
+        self._write(self.backup, self.values)
+        self._write(self.path, values)
+        self.values = values
+        return self.values
+
+    @staticmethod
+    def _write(path, values):
+        """All of it or none: the old file stays until the new one is whole on disk."""
+        temp = path.with_name(path.name + ".tmp")
         with temp.open("w", encoding="utf-8") as stream:
             stream.write(json.dumps(values, indent=1))
             stream.flush()
             os.fsync(stream.fileno())
-        if self.path.is_file():
-            shutil.copyfile(self.path, self.backup)
-        os.replace(temp, self.path)
-        self.values = values
-        return self.values
+        os.replace(temp, path)

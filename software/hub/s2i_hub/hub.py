@@ -93,6 +93,34 @@ CLOSE_VOICE_S = 5        # for the assistant to stop
 CLOSE_RELEASE_S = 8      # for LM Studio to unload the model
 
 
+def set_aside(path):
+    """Moves a damaged database and its -wal and -shm aside together, under a name no earlier one has, and returns where
+    the database went. All or none: a -wal left behind would be read into the new database, so if any part cannot be
+    moved, those moved go back and OSError is raised, with nothing claimed (Codex's review 9, B-044)."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for number in range(1000):
+        kept = path.with_name(f"{path.stem}-unreadable-{stamp}{f'-{number}' if number else ''}{path.suffix}")
+        if not any(kept.with_name(kept.name + suffix).exists() for suffix in ("", "-wal", "-shm")):
+            break
+    else:
+        raise OSError(f"no free name to keep {path.name} aside")
+    moved = []
+    try:
+        for suffix in ("", "-wal", "-shm"):
+            part = path.with_name(path.name + suffix)
+            if part.exists():
+                os.replace(part, kept.with_name(kept.name + suffix))
+                moved.append(suffix)
+    except OSError as error:
+        for suffix in reversed(moved):
+            try:
+                os.replace(kept.with_name(kept.name + suffix), path.with_name(path.name + suffix))
+            except OSError as back:
+                print(f"hub: {kept.name}{suffix} could not be put back: {back!r}", file=sys.stderr, flush=True)
+        raise OSError(f"{path.name} could not be kept aside: {error}") from error
+    return kept
+
+
 def damaged(error):
     """Whether SQLite said the file itself is damaged or is not a database, rather than that it is busy or cannot be
     opened (those are OperationalError, and the file is left alone)."""
@@ -140,6 +168,8 @@ class Hub:
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.history_lost = None  # History's database that could not be read, kept aside (B-044)
+        self.close_task = None    # the one close_down, once asked for (B-041)
+        self.stopping = False     # Hub.stop has begun: its tasks are cancelled for good (B-043)
         # gateway id -> {care.concern_key: whether the rehearsal raised it}, decided when the concern is first raised
         # and kept to its end, so a real concern during a rehearsal stays real (Codex's review 8, B-038)
         self.concern_owner = {}
@@ -170,7 +200,7 @@ class Hub:
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
         self.homeassistant = HomeAssistant(self.settings, self.states, self.workshop.private / PASSWORD_FILE)
         # only while every alert open in the room is the rehearsal's: a real one beside it is real (B-038)
-        self.homeassistant.rehearsing = lambda state_id: bool((self.told.get(state_id) or {}).get("rehearsal"))
+        self.homeassistant.rehearsing = lambda state_id: self._only_rehearsal_alerts(self.states[state_id])
         self.voice = None
 
     # Sources call these. t_ms is the recorded time during replay.
@@ -257,6 +287,7 @@ class Hub:
         self.gateway_boards[state.id] = board["id"]
         if live:
             self.identified[state.id] = board["id"]
+            state.board = board["id"]
         self.gateway_nodes[state.id] = packet["nodes"]
         self._notes(state, notes, now)
         source = self.sources.get(state.id)
@@ -310,6 +341,8 @@ class Hub:
             return   # asked again every INFO_PERIOD_S while on trial (wants_info), after its IDENTITY
         target = self.update_target
         if target is not None and target[0] == state.id and self.updater.busy:
+            if target[2] is not None and self.identified.get(state.id) != target[2]:
+                return   # another board on this link: only the one the update began on keeps it (Codex's review 9)
             candidates = [target[1]]
         else:
             candidates = [image for image in self.images(state.id) if not image["problem"]]
@@ -499,7 +532,6 @@ class Hub:
             if kind == "care.alert" and state.kind != "replay":
                 told = self.told.setdefault(state.id, {"since_ms": now, "last_ms": now, "times": 0})
                 told["last_ms"], told["times"] = now, told["times"] + 1
-                told["rehearsal"] = told.get("rehearsal", True) and rehearsal   # its reminders too, after it ends
             steps = []
             if kind == "care.alert":
                 steps.append(("staff", self._send_alert, state, detail, rehearsal))
@@ -537,24 +569,44 @@ class Hub:
 
     def _judge_rehearsal(self, state, kind, detail, now):
         """Whether this care note is of a concern the rehearsal itself raised. That is decided when the concern is first
-        raised (a check-in or an alert) and kept to its end, its reminders after the rehearsal included: the rehearsal's
-        if a rehearsal of a fall runs in this room, the concern began after it did, and nobody else is in view. A call
-        for help out loud makes it real from then on, as is a concern from before, another person's, or one whose owner
-        is not clear. Told by the room, a real call for help during a rehearsal went out as a rehearsal, not urgent, and
-        Home Assistant said nobody needed help (Codex's review 8, B-038)."""
+        raised (a check-in or an alert), kept while it is open, its reminders after the rehearsal included, and dropped
+        when it ends, so the next concern of the same track is judged afresh. A call for help out loud makes it real from
+        then on. Told by the room, a real call for help during a rehearsal went out as a rehearsal (Codex's review 8);
+        judged by the time and the head count alone, someone out of view, or a track cleared and back, was too (Codex's
+        review 9, B-038)."""
         owners = self.concern_owner.setdefault(state.id, {})
         key = concern_key(detail)
         if kind == "care.adopted" and key not in owners:   # a new track carries the concern on, and its owner
             was = concern_key({**detail, "track": detail.get("was")})
             if was in owners:
-                owners[key] = owners[was]
+                owners[key] = owners.pop(was)
         if detail.get("voice") == "help":
             owners[key] = False
         if key not in owners and kind in ("care.check", "care.alert"):
-            began = now - 1000 * (detail.get("still_s") or 0)
-            seen = len(((state.frame or {}).get("targets")) or ())
-            owners[key] = bool(self._rehearsing(state) and began >= getattr(self.drill, "started_ms", now + 1) and seen <= 1)
-        return owners.get(key, False)
+            owners[key] = self._rehearsals_own(state, detail, now)
+        owned = owners.get(key, False)
+        if kind in ("care.cleared", "care.unknown"):
+            owners.pop(key, None)
+        return owned
+
+    def _rehearsals_own(self, state, detail, now):
+        """A concern just raised is the rehearsal's only when a rehearsal of a fall runs in this room, the concern began
+        after it did, and the one person in view is the very track it is about. Nobody in view, someone else, or no
+        track to go by: real."""
+        if not self._rehearsing(state):
+            return False
+        if now - 1000 * (detail.get("still_s") or 0) < getattr(self.drill, "started_ms", now + 1):
+            return False
+        seen = ((state.frame or {}).get("targets")) or ()
+        track = detail.get("track")
+        return track is not None and len(seen) == 1 and seen[0].get("id") == track
+
+    def _only_rehearsal_alerts(self, state):
+        """Whether every alert open in this room now is a rehearsal's: what Home Assistant and the reminders go by. Any
+        real one open makes the room's real, and one that has ended counts no more (Codex's review 9, B-038)."""
+        owners = self.concern_owner.get(state.id) or {}
+        alerts = [key for key, stage in state.open_concerns().items() if stage == "alert"]
+        return bool(alerts) and all(owners.get(key) for key in alerts)
 
     def _forget_owners(self, state):
         """With no concern open and no rehearsal running, whose each concern was is over."""
@@ -841,7 +893,7 @@ class Hub:
                 return ota.NeedsConfirm(ALONE_WORDS.format(version=state.version or "it runs"), "alone")
             link = self._ble_link(gateway_id, alone)
         self.updater.start(image, data, state, link, allow_older)
-        self.update_target = (gateway_id, image)
+        self.update_target = (gateway_id, image, self.identified.get(gateway_id))
         return None
 
     def _ble_link(self, gateway_id, alone=False):
@@ -974,6 +1026,22 @@ class Hub:
         self.voice = VoiceService(self, self.config.voice_models, self.config.voice_python)
         await self.voice.start()
 
+    async def close_once(self):
+        """close_down once, however many ask (/api/quit, the page's Close, the app ending without either), within
+        CLOSE_BUDGET_S and never raising: a step that raised returned 500 with closing set, the Hub's own quit never ran,
+        and it stayed up refusing every write (Codex's review 9, B-041)."""
+        if self.close_task is None:
+            self.close_task = asyncio.create_task(self._close_safely())
+        return await asyncio.shield(self.close_task)
+
+    async def _close_safely(self):
+        try:
+            return await asyncio.wait_for(self.close_down(), CLOSE_BUDGET_S + 2)
+        except Exception as exc:   # noqa: BLE001 - closing goes on whatever it met
+            print(f"hub: closing down: {exc!r}", file=sys.stderr, flush=True)
+            return {"lights_off": [], "lights_not_answering": sorted(self.directors), "model_released": False,
+                    "error": type(exc).__name__}
+
     async def close_down(self):
         """Before the Hub closes for good (stop.ps1, the desktop's Close S2I Hub, the launcher once its last window has
         closed): the speaker quiet and the assistant stopped, every light strip dark, and the language model out of the
@@ -987,17 +1055,21 @@ class Hub:
         staff = asyncio.create_task(self._tell_staff_closing())
         if self.voice and self.voice.link:
             self.voice.stop()
+        # each step on its own: one that fails or hangs leaves the others to be tried (Codex's review 9, B-041)
+        loading = getattr(self.voice, "model_task", None)
         try:
             async with asyncio.timeout(CLOSE_VOICE_S):
                 async with self.voice_lock:
                     loading = getattr(self.voice, "model_task", None)
                     await self._stop_voice()
-        except TimeoutError:
-            loading = getattr(self.voice, "model_task", None)
-            print("hub: the voice assistant did not stop in time; closing anyway", file=sys.stderr, flush=True)
+        except Exception as exc:   # noqa: BLE001 - TimeoutError included
+            print(f"hub: the voice assistant did not stop ({exc!r}); closing anyway", file=sys.stderr, flush=True)
         now = wall_ms()
-        for director in self.directors.values():
-            director.close(now)
+        for gateway_id, director in self.directors.items():
+            try:
+                director.close(now)
+            except Exception as exc:   # noqa: BLE001
+                print(f"hub: the light strip of {gateway_id} could not be closed: {exc!r}", file=sys.stderr, flush=True)
         for _ in range(int(QUIT_LIGHT_WAIT_S / .05)):
             if all(director.closed() for director in self.directors.values()):
                 break
@@ -1007,18 +1079,19 @@ class Hub:
             from .voice import lmstudio
             voice = self.settings["voice"]
             left = CLOSE_BUDGET_S - (time.monotonic() - began)
-            if loading is not None and not loading.done() and left > CLOSE_RELEASE_S:
-                # still loading: unloaded before it finished, it would stay in the graphics card with no Hub (third review)
-                await asyncio.wait({loading}, timeout=min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
             try:
+                if loading is not None and not loading.done() and left > CLOSE_RELEASE_S:
+                    # still loading: unloaded before it finished, it would stay in the graphics card with no Hub (third review)
+                    await asyncio.wait({loading}, timeout=min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
                 released = bool(await asyncio.wait_for(asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"]),
                                                        CLOSE_RELEASE_S))
-            except TimeoutError:
-                released = False   # stop.ps1 unloads it itself when the Hub says it did not
+            except Exception as exc:   # noqa: BLE001 - stop.ps1 unloads it itself when the Hub says it did not
+                print(f"hub: the language model was not let go: {exc!r}", file=sys.stderr, flush=True)
+                released = False
         try:
             await asyncio.wait_for(staff, max(1.0, CLOSE_BUDGET_S - (time.monotonic() - began)))
-        except TimeoutError:
-            print("hub: the message to staff that S2I closed did not go in time", file=sys.stderr, flush=True)
+        except Exception as exc:   # noqa: BLE001
+            print(f"hub: the message to staff that S2I closed did not go: {exc!r}", file=sys.stderr, flush=True)
         return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and d.closed()),
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
                 "model_released": released}
@@ -1436,7 +1509,7 @@ class Hub:
         if practice and not self.settings["notify"]["practice"]:
             return
         room = self.settings["room_name"]
-        rehearsal = told.get("rehearsal")
+        rehearsal = self._only_rehearsal_alerts(state)
         words = (f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
                  f"first told.")
         self._deliver(state, f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Still needs help: {room}",
@@ -1536,15 +1609,7 @@ class Hub:
         except sqlite3.DatabaseError as error:
             if not damaged(error):
                 raise   # held by another program, or no right to it: the file is fine and is left where it is
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            kept = path.with_name(f"{path.stem}-unreadable-{stamp}{path.suffix}")
-            for suffix in ("", "-wal", "-shm"):
-                part = path.with_name(path.name + suffix)
-                if part.exists():
-                    try:
-                        os.replace(part, kept.with_name(kept.name + suffix))
-                    except OSError as moved:
-                        print(f"hub: {part.name} could not be moved aside: {moved!r}", file=sys.stderr, flush=True)
+            kept = set_aside(path)
             print(f"hub: History could not be read ({error!r}); kept as {kept.name}, and a new one started",
                   file=sys.stderr, flush=True)
             self.history_lost = {"kept": kept.name, "error": str(error)}
@@ -1561,15 +1626,16 @@ class Hub:
         def ended(finished):
             if finished in self.tasks:
                 self.tasks.remove(finished)
-            if finished.cancelled():
-                return
-            error = finished.exception()
+            done = lambda: self.closing or self.stopping
+            error = None if finished.cancelled() else finished.exception()
             if error is not None:
                 print(f"hub: {name} failed: {error!r}", file=sys.stderr, flush=True)
-            if again is not None and not self.closing:
+            if again is not None and not done():
+                # cancelled by anything but the Hub closing is as ending: it stayed stopped (Codex's review 9, B-043)
+                why = "was cancelled" if finished.cancelled() else "ended" if error is None else "failed"
                 if error is None:
-                    print(f"hub: {name} ended; starting it again", file=sys.stderr, flush=True)
-                asyncio.get_running_loop().call_later(TASK_AGAIN_S, lambda: self.closing or self._spawn(again(), name, again))
+                    print(f"hub: {name} {why}; starting it again", file=sys.stderr, flush=True)
+                asyncio.get_running_loop().call_later(TASK_AGAIN_S, lambda: done() or self._spawn(again(), name, again))
 
         task.add_done_callback(ended)
         return task
@@ -1615,6 +1681,7 @@ class Hub:
         return self.light_seq
 
     async def stop(self):
+        self.stopping = True
         self.workshop.stop()
         await self._stop_voice()
         pending = [*self.tasks, *self.sending, *(t for t in (self.replay_task, self.update_task, self.updater.task, self.workshop.task) if t)]

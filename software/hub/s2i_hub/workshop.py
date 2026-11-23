@@ -679,17 +679,16 @@ class Workshop:
 
     def _held_key(self, jlink, running):
         """The key this board's bootloader holds: as this Hub wrote it with New board, else the one the board says its
-        running software is signed with. running is the first bytes of that key's hash as the board reports it
-        (GATEWAY_INFO boot_key, 0.3.21 on), read from the software's own signature TLVs: its bootloader started it, so
-        holds that key. The build id said only which code it runs, and one build may be signed with either key (Codex's
-        review 8, B-029). It must match exactly one key this computer has. None when nothing says."""
+        running software is signed with. running is that key's whole hash as the board reports it (BOOT_KEY, 0.3.21 on),
+        read from the software's own signature TLVs: its bootloader started it, so holds that key. The build id said only
+        which code it runs, and one build may be signed with either key (Codex's review 8); three bytes of the hash only
+        which of this computer's keys it might be (Codex's review 9, B-029). It must be one of this computer's keys
+        exactly. None when nothing says."""
         record = self.results.get("boards", {}).get(str(jlink).lstrip("0")) if jlink else None
         if record:
             return record
-        if not running:
-            return None
-        found = {key for key in self.keys() if key.startswith(str(running).lower())}
-        return found.pop() if len(found) == 1 else None
+        running = str(running or "").lower()
+        return running if len(running) == 64 and running in self.keys() else None
 
     def _artifacts(self, image, job, whole):
         """Every file this job will write, checked before any is written: they are all there, the signed image in each

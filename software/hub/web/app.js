@@ -5,6 +5,7 @@ import {VoicePage, wakeButton} from './voice-page.js';
 import {Volume} from './volume.js';
 import {Closing} from './closing.js';
 import {SafetyBanner, ask, postConfirmed, radarSummary, saveSettings} from './guard.js';
+import {LiveGate, STATE_STALE_MS} from './live-state.js';
 import {Power} from './power.js';
 import {BoardsCard} from './boards-card.js';
 import {radarView} from './geometry.js';
@@ -32,9 +33,7 @@ const UPDATE_WAIT_MS = 3 * 60 * 1000;
 const HUB_PATIENCE_MS = 8000;
 // The Hub sends its state every second: none for this long, with the connection still open, and what is shown is no
 // longer what is going on (review of 11/23, B-014: stuck or failing, the figure still moved and new alerts never came)
-const STATE_STALE_MS = 5000;
 const FRESH_ASK_MS = 3000;   // for /api/state after a stall: a request that hangs is given up (Codex's review 8, B-014)
-const FRESH_TRIES = 2;       // given up this often in a row, the page starts a new connection, whose first state is live
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'lights', 'voice', 'devices', 'software', 'history', 'settings'];
@@ -297,11 +296,8 @@ let lastStateMs = null;   // when the Hub's state last came, by this page's own 
 // No state to show as live: the Hub stalled on an open connection, or this connection has brought none yet. Frames and
 // points are not shown meanwhile, and the banner says so (B-014; Codex's review of fac9b7a)
 let stateStale = false;
-let connectionHadState = false;   // a new connection's first state is current: nothing can have queued behind it
-let freshStateT = null;           // after a stall on this connection, when the Hub made the state it gave just now
+const gate = new LiveGate();      // which pushed states are live (live-state.js)
 let askingFresh = false;
-let freshRound = 0;               // which stall or connection an answer to /api/state is for: a late one is not this one's
-let freshFailed = 0;              // asks of this stall in a row that came to nothing
 let toastTimer = null;
 let heardCue = '';
 
@@ -1533,7 +1529,7 @@ function renderUpdatePanel() {
   bar.hidden = state.stage !== 'sending';
   if (state.total) $('update-fill').style.width = `${Math.round(state.sent / state.total * 100)}%`;
   const words = state.stage === 'idle' ? ($('update-image').options.length ? '' : 'No signed software found on this computer.')
-    : `${UPDATE_WORDS[state.stage]}${state.stage === 'sending' ? ` ${Math.round(state.sent / state.total * 100)}%` : ''}${state.version ? ` (${state.version})` : ''}${state.error ? `. ${state.error}` : ''}`;
+    : `${UPDATE_WORDS[state.stage]}${state.stage === 'sending' ? ` ${Math.round(state.sent / state.total * 100)}%` : ''}${state.version ? ` (${state.version})` : ''}${state.error ? `. ${state.error}` : ''}${state.unchecked ? `. ${state.unchecked}` : ''}`;
   $('update-note').textContent = words;
 }
 
@@ -1827,8 +1823,7 @@ function staleWords() {
 function hubGone(stalled = false) {
   hubLostMs ??= performance.now();
   stateStale = true;
-  freshStateT = null;
-  freshRound += 1;   // an answer asked for before this is not about what follows it
+  gate.stalled();   // only the first call of a stall starts one: an answer asked for before it is of no use
   for (const g of hub?.gateways ?? []) {
     g.connected = false;
     g.alerts = [];
@@ -1852,47 +1847,38 @@ setInterval(() => {
   hubGone(true);
 }, 1000);
 
-// Whether this state is live and may be shown. A new connection's first state is. After a stall on an open connection,
-// states that queued during it come first, however far apart they arrive (Codex's reviews of fac9b7a and 6a5bf7f): the
-// page asks the Hub for its state as it is now, and only a pushed state made no earlier than that one is live.
+// Whether this state is live and may be shown (live-state.js), and what it asks: the Hub's state as it is now, or a new
+// connection.
 function liveState(message) {
-  if (!connectionHadState) {
-    connectionHadState = true;
-    return true;
-  }
-  if (!stateStale) return true;
-  if (freshStateT === null) {
-    askFresh();
-    return false;
-  }
-  return message.t_ms >= freshStateT;
+  const said = gate.state(message.t_ms, performance.now());
+  if (!said.live && !stateStale) hubGone(true);   // live until now, and this one far behind: say so at once
+  if (said.ask) askFresh();
+  if (said.restart) restartLink();
+  return said.live;
 }
 
-// Asked of this connection and this stall only, and given up after FRESH_ASK_MS: one request that hung kept the page
-// out of date for good, whatever the connection brought (Codex's review 8, B-014). Given up FRESH_TRIES times in a row,
-// the connection is started again, and a new connection's first state is live without asking.
+// Started again on purpose: the banner says it is reconnecting, not that the Hub has stopped.
+function restartLink() {
+  if (liveSocket?.readyState !== WebSocket.OPEN) return;
+  hubLostMs = performance.now();
+  liveSocket.close();   // its close handler reconnects
+}
+
+// Asked of this stall only, and given up after FRESH_ASK_MS: one request that hung kept the page out of date for good,
+// whatever the connection brought (Codex's review 8, B-014).
 function askFresh() {
   if (askingFresh) return;
   askingFresh = true;
-  const round = freshRound;
-  const socket = liveSocket;
+  const round = gate.round;
   const giveUp = new AbortController();
   const timer = setTimeout(() => giveUp.abort(), FRESH_ASK_MS);
   fetch('/api/state', {cache: 'no-store', signal: giveUp.signal}).then((answer) => answer.json())
     .then((state) => {
       if (typeof state?.t_ms !== 'number') throw new Error('no state');
-      if (round !== freshRound || socket !== liveSocket || !stateStale) return;   // late: of another stall or connection
-      freshStateT = state.t_ms;
-      freshFailed = 0;
+      gate.answered(state.t_ms, performance.now(), round);   // a late one, of another stall or connection, is not taken
     })
     .catch(() => {
-      if (round !== freshRound || socket !== liveSocket) return;
-      freshFailed += 1;
-      if (freshFailed >= FRESH_TRIES && socket?.readyState === WebSocket.OPEN) {
-        freshFailed = 0;
-        hubLostMs = performance.now();   // the banner says it is reconnecting, not that the Hub has stopped
-        socket.close();   // its close handler reconnects
-      }
+      if (gate.gaveUp(round).restart) restartLink();
     })
     .finally(() => {
       clearTimeout(timer);
@@ -1928,10 +1914,7 @@ function connect() {
     // review of fac9b7a: open hid the warning and let frames through before any state came)
     lastStateMs = performance.now();   // its first state is due within a second
     stateStale = true;
-    connectionHadState = false;
-    freshStateT = null;
-    freshRound += 1;
-    freshFailed = 0;
+    gate.opened();
   });
   socket.addEventListener('close', () => {
     if (closing.closing) {
@@ -1944,11 +1927,11 @@ function connect() {
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'state') {
-      lastStateMs = performance.now();
+      // only a live state says the Hub is keeping up: one that comes far behind is no sign of life (Codex's review 9)
       if (!liveState(message)) return;
+      lastStateMs = performance.now();
       if (stateStale) {
         stateStale = false;
-        freshStateT = null;
         hubLostMs = null;
         $('hub-lost').hidden = true;
         if (selected) loadTimeline();   // what came while it was stuck or away

@@ -21,7 +21,7 @@ class Live(Gateway):
     connected = True
     version = "0.2.7"
     build_id = "0.2.7-build"   # as its manifest keeps it (build): what it runs, said by its GATEWAY_INFO
-    boot_key = ota.TEAM_KEY_HASH[:6]   # 0.3.21 on: the team's key started what it runs (GATEWAY_INFO)
+    boot_key = ota.TEAM_KEY_HASH   # 0.3.21 on: the team's key started what it runs (BOOT_KEY)
 
 
 def source_tree(folder):

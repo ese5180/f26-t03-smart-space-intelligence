@@ -489,7 +489,9 @@ class Updater:
         self.state = {**self.state, "stage": stage, **fields}
 
     def start(self, image, data, gateway, link_factory, allow_older=False):
-        self.state = {"stage": CHECKING, "name": image["name"], "version": image["version"], "total": len(data), "sent": 0, "error": None, "before": gateway.version}
+        # the board it starts on, by its IDENTITY: the one that must come back with the build (Codex's review 9, B-057)
+        self.state = {"stage": CHECKING, "name": image["name"], "version": image["version"], "total": len(data), "sent": 0,
+                      "error": None, "before": gateway.version, "board": getattr(gateway, "board", None)}
         self.task = asyncio.create_task(self._run(image, data, gateway, link_factory, allow_older))
 
     def prove(self, name, data, image_hash, gateway, link_factory, at_least_s=0):
@@ -606,6 +608,13 @@ class Updater:
                 continue
             if gateway.version is None:
                 continue
+            board = self.state.get("board")
+            if board is not None and getattr(gateway, "board", None) is None:
+                continue   # which board this is comes with its IDENTITY, just after
+            if board is not None and gateway.board != board:
+                self._set(FAILED, error="Another gateway answered on this link, so whether the update took is not known. "
+                                        "Connect the gateway that was updated.")
+                return
             if gateway.version != image["version"]:
                 self._set(FAILED, error=f"The gateway went back to {gateway.version}.")
                 return
@@ -614,7 +623,9 @@ class Updater:
                 self._set(FAILED, error=f"The gateway runs {gateway.version}, but not the build sent: it went back to the one it had.")
                 return
             if gateway.confirmed:
-                self._set(DONE)
+                # a build with no build id is known only by its version: said so, not called checked (Codex's review 9)
+                self._set(DONE, unchecked=None if image.get("build_id") else
+                          f"The gateway runs {gateway.version}. This build has no build id, so which build it runs could not be checked.")
                 return
         if gateway.connected and gateway.boot_id == boot:
             self._set(FAILED, error="The gateway did not restart, so it still runs its old software; the new one waits for its next "

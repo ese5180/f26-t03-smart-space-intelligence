@@ -27,6 +27,16 @@ def _group_sql(group):
     return "(" + " OR ".join(f"kind LIKE '{start}%'" for start in GROUPS[group]) + ")"
 
 
+def stored_detail(text):
+    """A row's detail as written, or {"unreadable": True} for one that is not JSON: one row cut short kept the
+    Hub from starting, and then History and the incident list from opening (Codex's review 9, B-044)."""
+    try:
+        detail = json.loads(text)
+    except (TypeError, ValueError):
+        return {"unreadable": True}
+    return detail if isinstance(detail, dict) else {"unreadable": True}
+
+
 class Timeline:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,11 +49,7 @@ class Timeline:
             self.db.close()   # left open, Windows would not let the damaged file be moved aside (B-044)
             raise
         for row in reversed(rows):
-            try:
-                detail = json.loads(row[4])
-            except (TypeError, ValueError):
-                detail = {"unreadable": True}   # one row cut short kept the whole Hub from starting (review of 11/23, B-044)
-            self.entries.append({"id": row[0], "t_ms": row[1], "gateway": row[2], "kind": row[3], "detail": detail})
+            self.entries.append({"id": row[0], "t_ms": row[1], "gateway": row[2], "kind": row[3], "detail": stored_detail(row[4])})
         self.next_id = rows[0][0] + 1 if rows else 1
 
     def _open(self):
@@ -107,7 +113,7 @@ class Timeline:
         rows = self.db.execute(f"SELECT id, t_ms, gateway, kind, detail FROM timeline WHERE gateway = ? "
                                f"AND kind IN ({marks}) ORDER BY id DESC LIMIT ?",
                                (gateway, *kinds, limit)).fetchall()
-        stored = [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": json.loads(r[4])} for r in rows]
+        stored = [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": stored_detail(r[4])} for r in rows]
         return stored or [e for e in reversed(self.entries) if e["gateway"] == gateway and e["kind"] in kinds][:limit]
 
     def prune(self, before_ms):
@@ -155,7 +161,7 @@ class Timeline:
                 values += list(only)
             rows = self.db.execute(f"SELECT id, t_ms, gateway, kind, detail FROM timeline WHERE {' AND '.join(where)} "
                                    f"ORDER BY id DESC LIMIT ?", (*values, limit)).fetchall()
-            return [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": json.loads(r[4])} for r in reversed(rows)]
+            return [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": stored_detail(r[4])} for r in reversed(rows)]
         rows = [e for e in self.entries if e["id"] > after_id and gateway in (None, e["gateway"])
                 and (before_id is None or e["id"] < before_id) and (group is None or group_of(e["kind"]) == group)
                 and e["kind"] not in skip and (not only or e["kind"] in only)]

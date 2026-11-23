@@ -2,6 +2,7 @@
 written before they are used (B-042)."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -190,6 +191,141 @@ class HistoryDamaged(unittest.TestCase):
             self.assertEqual(again.entries[1]["detail"], {"unreadable": True})
             self.assertEqual(again.next_id, 3)
             again.db.close()
+
+
+class Review9(unittest.TestCase):
+    """Codex's review 9 of the Hub's core."""
+
+    def test_a_step_that_raises_does_not_keep_the_hub_from_quitting(self):
+        """B-041: the assistant's shutdown raising returned 500, and the Hub's own quit never ran."""
+        from s2i_hub import api
+
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                quits = []
+                hub.on_quit = lambda: quits.append(1)
+
+                async def broken():
+                    raise OSError(5, "the pipe broke")
+                hub.voice = mock.Mock(link=None, model_task=None, shut_down=broken)
+                told = []
+
+                async def tell(title, message):
+                    told.append(title)
+                app = api.create_app(hub)
+                quit_hub = next(route.endpoint for route in app.routes if getattr(route, "path", "") == "/api/quit")
+                with mock.patch.object(hub, "_tell_staff", tell):
+                    done = await quit_hub()
+                    again = await hub.close_once()   # the app ending after: the same one close
+                return quits, done, again, told
+        quits, done, again, told = asyncio.run(run())
+        self.assertEqual(quits, [1])
+        self.assertIn("model_released", done)
+        self.assertIs(done, again)
+        self.assertEqual(len(told), 1)
+
+    def test_a_save_that_fails_keeps_the_good_copy(self):
+        """B-042: a damaged settings.json was copied over a good settings.json.bak by a save that then failed."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            backup = Path(folder) / "settings.json.bak"
+            path.write_text('{"room_name": "Cut sh', encoding="utf-8")
+            backup.write_text(json.dumps({"room_name": "Last known good room"}), encoding="utf-8")
+            settings = Settings(path)
+            self.assertEqual(settings["room_name"], "Last known good room")
+            real = os.replace
+
+            def last_fails(source, target):
+                if Path(target) == path:
+                    raise OSError(28, "No space left on device")
+                return real(source, target)
+            with mock.patch("s2i_hub.settings.os.replace", last_fails):
+                with self.assertRaises(OSError):
+                    settings.update({"room_name": "New"})
+            self.assertEqual(settings["room_name"], "Last known good room")
+            self.assertEqual(json.loads(backup.read_text(encoding="utf-8"))["room_name"], "Last known good room")
+            self.assertEqual(Settings(path)["room_name"], "Last known good room", "and after a restart")
+
+    def test_a_loop_cancelled_by_anything_but_closing_starts_again(self):
+        """B-043: a cancelled loop stayed stopped for good."""
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                runs = []
+
+                async def loop():
+                    runs.append(1)
+                    await asyncio.sleep(60)
+                with mock.patch.object(H, "TASK_AGAIN_S", .05), mock.patch("sys.stderr"):
+                    task = hub._spawn(loop(), "the test loop", again=loop)
+                    await asyncio.sleep(0)
+                    task.cancel()
+                    await asyncio.sleep(.2)
+                    ran = len(runs)
+                    hub.stopping = True
+                    for each in list(hub.tasks):
+                        each.cancel()
+                    await asyncio.sleep(.2)
+                return ran, len(runs)
+        ran, after_stop = asyncio.run(run())
+        self.assertEqual(ran, 2)
+        self.assertEqual(after_stop, 2, "not once the Hub is stopping")
+
+    def test_a_bad_row_is_marked_on_every_read_and_the_good_ones_still_come(self):
+        """B-044: History and the incident list raised on a row cut short."""
+        import sqlite3
+        from s2i_hub.store import Timeline
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "hub.db"
+            timeline = Timeline(path)
+            timeline.add("gw", "care.alert", {"track": 1}, 1_000, persist=True)
+            timeline.add("gw", "care.alert", {"track": 2}, 2_000, persist=True)
+            timeline.db.close()
+            db = sqlite3.connect(path)
+            db.execute("UPDATE timeline SET detail = '{\"track\": ' WHERE id = 1")
+            db.commit()
+            db.close()
+            again = Timeline(path)
+            again.stored.add("gw")
+            listed = again.history("gw", ["care.alert"])
+            self.assertEqual([e["detail"] for e in listed], [{"track": 2}, {"unreadable": True}])
+            self.assertEqual([e["detail"] for e in again.list("gw")], [{"unreadable": True}, {"track": 2}])
+            again.db.close()
+
+    def test_a_database_kept_aside_twice_in_a_second_keeps_both(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "hub.db"
+            names = []
+            for _ in range(2):
+                path.write_bytes(b"x" * 4096)
+                names.append(H.set_aside(path).name)
+            self.assertEqual(len(set(names)), 2)
+
+    def test_a_part_that_cannot_be_moved_puts_the_rest_back(self):
+        """A -wal left behind would be read into the new database."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "hub.db"
+            path.write_bytes(b"x" * 4096)
+            (Path(folder) / "hub.db-wal").write_bytes(b"w" * 100)
+            real = os.replace
+
+            def wal_held(source, target):
+                if str(source).endswith("-wal"):
+                    raise PermissionError(13, "in use")
+                return real(source, target)
+            with mock.patch("s2i_hub.hub.os.replace", wal_held), self.assertRaises(OSError):
+                H.set_aside(path)
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ["hub.db", "hub.db-wal"])
+            hub = hub_in(folder)
+
+            def held(source, target):   # SQLite itself deletes a -wal it cannot read: here the database is held
+                if str(source).endswith("hub.db"):
+                    raise PermissionError(13, "in use")
+                return real(source, target)
+            with mock.patch("s2i_hub.hub.os.replace", held), self.assertRaises(OSError):
+                hub._open_timeline(path)
+            self.assertIsNone(hub.history_lost, "nothing claimed")
 
 
 if __name__ == "__main__":

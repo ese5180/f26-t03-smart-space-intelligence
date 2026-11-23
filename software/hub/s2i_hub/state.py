@@ -154,6 +154,7 @@ class GatewayState:
         self.address = address
         self.connected = False
         self.connected_ms = 0
+        self.board = None         # the board this link's IDENTITY named (the Hub sets it), None until it does (B-057)
         self.error = "Waiting for gateway"
         self.boot_id = None
         self.seq = None
@@ -291,7 +292,7 @@ class GatewayState:
         self.version = None
         self.confirmed = None
         self.build_id = None
-        self.boot_key = None      # the first bytes of the hash of the key its running software is signed with (0.3.21 on)
+        self.boot_key = None      # the hash of the key its running software is signed with (BOOT_KEY, 0.3.21 on)
         self.info_silent = False
 
     def new_layout(self, zones, now_ms):
@@ -326,6 +327,10 @@ class GatewayState:
             self.radar.link = self.light.link = self.speaker.link = None
             self.error = detail
             notes += self._unobserved(now_ms)
+        if connected != self.connected:
+            # which board is at the other end, and which key started it, are said again on every link (B-029, B-057)
+            self.board = None
+            self.boot_key = None
         self.connected = connected
         return self._serve(notes, now_ms)
 
@@ -516,6 +521,8 @@ class GatewayState:
             notes += self._diagnostics(p, now_ms)
         elif kind == protocol.GATEWAY_INFO:
             notes += self._info(p, now_ms)
+        elif kind == protocol.BOOT_KEY:
+            self.boot_key = p["boot_key"]
         elif kind == protocol.LIGHT_ACK:
             self.light_ack = {"seq": p["command_seq"], "result": p["result"], "t_ms": now_ms}
         elif kind == protocol.POINTS:
@@ -883,7 +890,6 @@ class GatewayState:
         elif p["confirmed"] and self.confirmed is False:
             notes.append(("gateway.confirmed", {"version": p["version"]}))
         self.version, self.confirmed, self.build_id = p["version"], p["confirmed"], p["build_id"]
-        self.boot_key = p.get("boot_key")
         if p["confirmed"]:
             self.settled = p["version"]
         self.info_silent = False
