@@ -47,7 +47,6 @@ struct event {
 	uint8_t role;
 	uint8_t light[S2I_LIGHT_WRITE_MAX];
 	uint8_t light_len;
-	uint8_t epoch;   /* EV_START: stop_epoch when it was asked for; a stop since makes it stale (B-059) */
 };
 enum sub_kind { SUB_KIND_DATA, SUB_KIND_STATUS, SUB_KIND_POINTS };
 struct subscription {
@@ -87,10 +86,12 @@ static int64_t resume_at;
 #define CLOSING_RETRY_MS 5000
 #define CLOSING_GIVE_UP_MS 30000
 #define STALE_RESTART_MS 120000   /* a link the controller will not close for this long after being let go: restart */
-/* `s2i_ble stop`, kept apart from the event queue: a stop asked for while the receiver was starting again after a lost
- * event was refused as busy, and the old mode came back (Codex's review 8, B-059). The control thread reads it each
- * round, before anything is started again. */
-static atomic_t stop_asked;
+/* What the receiver was last asked to be, `s2i_ble stop`, `live`, `live_radar` or `test` or the start once the network
+ * is up, kept apart from the event queue: (number << 4) | mode, the number one more for each. The control thread takes
+ * the latest each round, so the last asked always holds, whatever order they were asked and taken in: a stop refused
+ * during a recovery, a start queued before a stop, and a stop taken after the start asked after it each undid the last
+ * one asked (Codex's reviews 8, 10 and 11, B-059). */
+static atomic_t asked;
 static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
 /* The Hub's switch (from 0.3.21): off, the radar node's targets are not asked for, so it keeps its radar stopped, on
@@ -105,9 +106,6 @@ static atomic_t radar_keep;   /* a Hub's switch is to be kept */
 /* `s2i_ble stop` lasts until `s2i_ble live`, `live_radar` or `test`, restarts included: kept only in memory, the
  * restart for a link that would not close started the receiver again at boot (Codex's review 9, B-059). */
 static atomic_t receiver_stopped;
-/* Counts `s2i_ble stop`s: a start queued before the latest stop is not taken when it comes out of the queue (Codex's
- * review 10, B-059). */
-static atomic_t stop_epoch;
 static atomic_t receiver_stopped_kept = ATOMIC_INIT(-1);   /* as last written to flash; -1 not known */
 
 #ifdef CONFIG_SETTINGS
@@ -644,19 +642,6 @@ static void light_command(const uint8_t *data, uint8_t len)
 }
 static void handle_event(struct event *e)
 {
-	if (e->type == EV_START && e->epoch != (uint8_t)atomic_get(&stop_epoch)) {
-		LOG_INF("a start asked for before the last stop: not taken");
-		return;
-	}
-	if (e->type == EV_START || e->type == EV_STOP) {
-		atomic_set(&mode, e->type == EV_START ? e->err : 0);
-		resume_mode = 0;   /* a start or stop asked for now is what holds, not one from before a lost event (B-059) */
-		for (int i = 0; i < S2I_ROLES; ++i) {
-			if (peers[i].conn) { close_peer(&peers[i], 0); }
-		}
-		LOG_INF("BLE receiver mode=%ld (0=off,1=live,2=test,3=radar-only)", atomic_get(&mode));
-		return;
-	}
 	if (e->type == EV_PAUSE || e->type == EV_RESUME || e->type == EV_RECONNECT) {
 		struct peer *p = &peers[0];
 		/* Not connected: radar_wanted is applied when it is (EV_SUB_STATUS) */
@@ -793,9 +778,20 @@ static void handle_event(struct event *e)
 	}
 	if (err) { close_peer(p, err); }
 }
+/* Asks for this mode (0 off, 1 live, 2 test, 3 radar only), after whatever was asked before. */
+static void ask_mode(atomic_val_t wanted)
+{
+	atomic_val_t was;
+
+	do {
+		was = atomic_get(&asked);
+	} while (!atomic_cas(&asked, was, (((was >> 4) + 1) << 4) | (wanted & 0xF)));
+}
+
 static void control(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+	atomic_val_t taken = 0;   /* what was asked, as last taken: nothing yet */
 	while (true) {
 		struct event e;
 		if (k_msgq_get(&events, &e, K_MSEC(100)) == 0) {
@@ -816,13 +812,16 @@ static void control(void *a, void *b, void *c)
 			resume_at = k_uptime_get() + OVERFLOW_PAUSE_MS;
 			LOG_ERR("BLE event lost; links closed, receiver starts again in %d ms", OVERFLOW_PAUSE_MS);
 		}
-		if (atomic_clear(&stop_asked)) {
-			atomic_clear(&mode);
+		atomic_val_t now_asked = atomic_get(&asked);
+		if (now_asked != taken) {
+			/* the last asked holds, over a recovery under way too: what was asked before is gone */
+			taken = now_asked;
+			atomic_set(&mode, now_asked & 0xF);
 			resume_mode = 0;
 			for (int i = 0; i < S2I_ROLES; ++i) {
 				if (peers[i].conn && peers[i].phase != CLOSING) { close_peer(&peers[i], 0); }
 			}
-			LOG_INF("BLE receiver stopped");
+			LOG_INF("BLE receiver mode=%ld (0=off,1=live,2=test,3=radar-only)", atomic_get(&mode));
 		}
 		save_radar_switch();
 		save_receiver_stop();
@@ -928,27 +927,25 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 		return 0;
 	}
 	if (!strcmp(argv[1], "nearby")) { return nearby_command(sh); }
-	struct event e = {.type = EV_START};
-	if (!strcmp(argv[1], "live")) { e.err = 1; }
-	else if (!strcmp(argv[1], "live_radar")) { e.err = 3; }
-	else if (!strcmp(argv[1], "test")) { e.err = 2; }
-	else if (!strcmp(argv[1], "stop")) {
-		atomic_inc(&stop_epoch);            /* any start still queued is stale */
-		atomic_set(&receiver_stopped, 1);   /* and after a restart too, until started again */
-		atomic_set(&stop_asked, 1);   /* taken whatever the receiver is doing, a recovery included */
-		shell_print(sh, "Requested stop");
+	static const char *const modes[] = {"stop", "live", "test", "live_radar"};
+	for (int wanted = 0; wanted < (int)ARRAY_SIZE(modes); ++wanted) {
+		if (strcmp(argv[1], modes[wanted])) { continue; }
+		/* stopped, it stays so after a restart too, until started again by hand */
+		atomic_set(&receiver_stopped, wanted == 0);
+		ask_mode(wanted);
+		shell_print(sh, "Requested %s", argv[1]);
+		if (wanted == 1 || wanted == 3) { shell_print(sh, "Live target subscription can start radar sensing"); }
 		return 0;
 	}
-	else if (!strcmp(argv[1], "targets_off")) { e.type = EV_PAUSE; atomic_clear(&radar_wanted); }
+	struct event e = {.type = EV_PAUSE};
+	if (!strcmp(argv[1], "targets_off")) { e.type = EV_PAUSE; atomic_clear(&radar_wanted); }
 	else if (!strcmp(argv[1], "targets_on")) { e.type = EV_RESUME; atomic_set(&radar_wanted, 1); }
 	else if (!strcmp(argv[1], "reconnect")) { e.type = EV_RECONNECT; }
 	else { return -EINVAL; }
 	if (atomic_get(&event_overflow) || resume_mode) { return -EBUSY; }   /* starting again after a lost event */
-	e.epoch = (uint8_t)atomic_get(&stop_epoch);
 	if (k_msgq_put(&events, &e, K_NO_WAIT)) { return -ENOBUFS; }
-	if (e.type == EV_START) { atomic_clear(&receiver_stopped); }   /* started again by hand: no longer kept stopped */
 	shell_print(sh, "Requested %s", argv[1]);
-	if (e.err == 1 || e.err == 3 || e.type == EV_RESUME) { shell_print(sh, "Live target subscription can start radar sensing"); }
+	if (e.type == EV_RESUME) { shell_print(sh, "Live target subscription can start radar sensing"); }
 	return 0;
 }
 SHELL_CMD_ARG_REGISTER(s2i_ble, NULL, "status|test|live|live_radar|targets_off|targets_on|reconnect|stop|nearby", command, 2, 0);
@@ -970,15 +967,15 @@ int s2i_ble_receiver_start(void)
 void s2i_ble_receiver_follow_radar(void)
 {
 	static atomic_t requested;
-	struct event e = {.type = EV_START, .err = 1, .epoch = (uint8_t)atomic_get(&stop_epoch)}; /* the radar, and the light node */
 
-	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`; nor can a restart (receiver_stopped). */
+	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`; nor can a restart (receiver_stopped). Asked
+	 * like any other, so a stop asked after it holds. */
 	if (atomic_get(&receiver_stopped)) {
 		LOG_INF("receiver kept stopped (s2i_ble stop); `s2i_ble live` starts it");
 		return;
 	}
-	if (atomic_cas(&requested, 0, 1) && k_msgq_put(&events, &e, K_NO_WAIT)) {
-		LOG_WRN("radar start request dropped");
+	if (atomic_cas(&requested, 0, 1)) {
+		ask_mode(1);   /* the radar, and the light node */
 	}
 }
 
