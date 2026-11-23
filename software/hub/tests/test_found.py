@@ -130,13 +130,26 @@ class Care(unittest.TestCase):
                                      on_sofa=lambda track: True)
         self.assertEqual(kinds(notes), [])
 
-    def test_a_concern_ends_once_they_are_on_the_sofa(self):
+    def test_a_floor_concern_from_outside_the_sofa_is_not_ended_by_drifting_onto_it(self):
+        """Review of 11/23 (B-006): down beside a sofa area, asked about and staff told, the track drifted 0.3 m into
+        the area and the alert was cleared as "on_sofa". The user's sofa rule is for someone first read low on it."""
         self.still(12, NOON, "floor")
         self.assertIn(self.care.snapshot(NOON + 12_000)["stage"], ("check", "alert"))
-        notes = self.care.frame([person()], None, lambda track: True, NOON + 12_100, posture=lambda track: "floor",
-                                on_sofa=lambda track: True)
-        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "on_sofa")])
-        self.assertIsNone(self.care.snapshot(NOON + 12_100))
+        notes = []
+        for i in range(100):
+            notes += self.care.frame([person()], None, lambda track: True, NOON + 12_100 + i * 100, posture=lambda track: "floor",
+                                     on_sofa=lambda track: True)
+        self.assertNotIn("care.cleared", kinds(notes))
+        self.assertEqual(self.care.snapshot(NOON + 22_000)["stage"], "alert")
+
+    def test_a_moment_low_at_the_sofas_edge_is_still_the_sofas(self):
+        """Read low just outside for under SOFA_GRACE_MS, then in the area: the sofa rules, as on 11/21."""
+        self.still(2, NOON, "floor")
+        notes = []
+        for i in range(600):
+            notes += self.care.frame([person()], None, lambda track: True, NOON + 2000 + i * 100, posture=lambda track: "floor",
+                                     on_sofa=lambda track: True)
+        self.assertEqual(kinds(notes), [])
 
     def test_off_the_sofa_the_floor_rule_still_applies(self):
         self.assertEqual(kinds(self.still(30, NOON, "floor")), ["care.check", "care.alert"])

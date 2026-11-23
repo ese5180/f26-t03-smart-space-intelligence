@@ -366,6 +366,8 @@ class Hub:
             where = "Someone asked for help out loud" if detail.get("track") is None else f"{where}, and they asked for help out loud"
         elif detail.get("said_fine"):
             where = f"{where}. They said they were fine but have not got up"
+        if detail.get("radar_silent"):
+            where = f"{where}. The radar has stopped reporting since, so the Hub cannot see them now"
         message = f"Someone may need help in {room}. {where}."
         self._deliver(state, title, message, urgent=not practice, care=True)
 

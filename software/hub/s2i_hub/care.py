@@ -37,6 +37,12 @@ CLEAR_MS = 1500          # moving again this long ends a concern
 UP_MS = 3000             # sitting or standing this long ends one
 SAME_PLACE_M = 1.0       # a new track this close to a lost one is the same person
 RETURN_MS = 30_000       # the tracker finds someone still again within this, so an acknowledged track is kept that long
+JUMP_M_S = 1.5           # a floor track crossing this fast before it reads up is the radar giving its number to someone
+                         # else (11/21 20:56: 0.6 m in 0.35 s onto a person standing beside them), not them getting up
+SPEED_OVER_MS = 250      # that speed is measured over at least this long
+SOFA_GRACE_MS = 5000     # on the floor this long outside a sofa area, the floor rules stay when the track drifts into it
+ABRUPT_CARRY_MS = 6000   # an abrupt stop seen while the posture still read upright counts if the floor follows this soon
+SOMEONE_THERE_MS = 2 * UP_MS   # someone else up beside a lost track this long ends a question about it (never an alert)
 
 OK, CHECK, ALERT = "ok", "check", "alert"
 REST_RULES = ("sleep", "still", "sudden", "sofa", "night")   # rest.py's concerns: a place's, whoever is there
@@ -67,6 +73,12 @@ class Watch:
         self.wave_noted = False
         self.said_fine = False   # said out loud they were fine while this could not end it
         self.lost = False
+        self.floor_ms = None     # when they were first read on the floor
+        self.abrupt_ms = None    # when an abrupt stop was seen, carried to the watch that follows an upright reading
+        self.acked = False       # quiet because someone acknowledged, not because they waved
+        self.rose = False        # read up, where they were on the floor, with no jump of the track on the way
+        self.jump = 0.0          # fastest the track has crossed the room since it last read the floor (m/s)
+        self.trail = []          # (t_ms, x, y) of the last second, for that speed
 
 
 class CareWatch:
@@ -78,26 +90,44 @@ class CareWatch:
         self.watches = {}
         self.recent = {}         # track id -> (t_ms, speed) of the last fast moment
         self.spare = -1000       # keys no track has, for a lost watch whose number the radar gave to someone else
+        self.took = {}           # track -> the spare key of the concern whose number it took: never "someone there" for it
         self.called_ms = None    # someone asked for help out loud with nobody of concern on the radar; staff were told
 
     def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
         self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
         self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
 
+    @staticmethod
+    def _down(watch):
+        """Read on the floor, or stopped abruptly: what the floor rules protect. Nothing but an acknowledgement or the
+        person seen up where they were down may end it; a gap, a lost track or a track number moving on only delays."""
+        return watch.floor or watch.abrupt
+
     def no_data(self):
-        """Frames stopped: what the person is doing is unknown, so a question ends without a verdict. A concern staff
-        have been told of stays, kept as lost, until someone acknowledges it or the person is seen up: a Wi-Fi blip
-        ended the siren and the red light with someone still on the floor (sixth review). So does a question about
-        someone on the floor, with its timer: ended by a 3 s gap, staff were never told (fourth review, 11/21)."""
+        """Frames stopped: what the person is doing is unknown, so a question about someone off the floor ends without a
+        verdict. A concern staff have been told of stays, kept as lost, until someone acknowledges it or the person is
+        seen up: a Wi-Fi blip ended the siren and the red light with someone still on the floor (sixth review). So does
+        any concern about someone down, with its timer, asked about yet or not: ended by a 3 s gap before the first
+        question, it was never asked again and staff were never told (review of 11/23, B-003)."""
         notes = []
         for track, watch in list(self.watches.items()):
-            if watch.stage == ALERT or (watch.stage == CHECK and watch.floor):
+            if watch.stage == ALERT or self._down(watch):
                 watch.lost = True
                 continue
             if watch.stage != OK:
                 notes.append(("care.unknown", self._detail(track, watch)))
             del self.watches[track]
         self.recent.clear()
+        return notes
+
+    def tick(self, t_ms):
+        """Without frames, a concern about someone down still comes to its question and its alert on time: with the
+        radar or the gateway gone, staff heard nothing until frames came back (review of 11/23, B-004). Called only while
+        no frames arrive; the notes say so."""
+        notes = []
+        for track, watch in list(self.watches.items()):
+            if watch.lost and self._down(watch) and not watch.waved_off:
+                notes += [(kind, {**detail, "radar_silent": True}) for kind, detail in self._escalate(track, watch, t_ms)]
         return notes
 
     def acknowledge(self, reason="acknowledged"):
@@ -110,7 +140,7 @@ class CareWatch:
             if watch.stage != OK:
                 notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
                 watch.stage = OK
-            watch.waved_off = True
+            watch.waved_off = watch.acked = True
             if watch.lost:
                 del self.watches[track]
         return notes
@@ -194,6 +224,8 @@ class CareWatch:
         if watch.stage == OK:
             watch.x, watch.y, watch.still_ms = x, y, t_ms
             watch.abrupt = watch.floor = watch.dropped = watch.waved_off = watch.wave_noted = watch.said_fine = False
+            watch.acked = watch.rose = False
+            watch.floor_ms, watch.jump = None, 0.0
             return []
         watch.moved_ms = watch.moved_ms or t_ms
         if t_ms - watch.moved_ms < CLEAR_MS:
@@ -214,23 +246,50 @@ class CareWatch:
             notes.append(("care.alert", {**self._detail(track, watch), "still_s": round(still_ms / 1000)}))
         return notes
 
-    def _upright(self, track, watch, t_ms, reason="upright"):
-        """Sitting or standing, however still, is nobody's emergency."""
+    def _upright(self, track, watch, t_ms, reason="upright", wait_ms=UP_MS):
+        """Sitting or standing, however still, is nobody's emergency. An abrupt stop seen in the last seconds goes with
+        the new watch: a fall reads upright for a few seconds before it reads the floor, and the stop was lost with each
+        new watch, so a fall seen only as one waited twice as long (review of 11/23, B-024)."""
         if watch.stage != OK:
             watch.up_ms = watch.up_ms or t_ms
-            if t_ms - watch.up_ms < UP_MS:
+            if t_ms - watch.up_ms < wait_ms:
                 return []
         notes = [("care.cleared", {**self._detail(track, watch), "reason": reason})] if watch.stage != OK else []
-        self.watches[track] = Watch(watch.x, watch.y, t_ms)
+        fresh = self.watches[track] = Watch(watch.x, watch.y, t_ms)
+        if watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS:
+            fresh.abrupt_ms = watch.abrupt_ms
+        fresh.trail = watch.trail
         return notes
 
-    @staticmethod
-    def _up_nearby(watch, targets, posture, heard):
+    def _up_nearby(self, key, watch, targets, posture, heard):
         """One body can hold two tracks, and the low one is the one that ends. Whoever is up beside a lost track is either
-        that person on their feet or someone there with them, and the Hub cannot tell which, so it says only that."""
-        return any(posture(target["id"]) in OFF_THE_FLOOR and heard(target["id"])
+        that person on their feet or someone there with them, and the Hub cannot tell which, so it says only that. Not
+        the track that took this concern's number: on 11/21 it was someone else's, and the person on the floor had none."""
+        return any(posture(target["id"]) in OFF_THE_FLOOR and heard(target["id"]) and self.took.get(target["id"]) != key
                    and math.hypot(target.get("x_mm", 0) / 1000 - watch.x, target.get("y_mm", 0) / 1000 - watch.y) <= SAME_PLACE_M
                    for target in targets)
+
+    @staticmethod
+    def _crossed(watch, x, y, t_ms):
+        """How fast the track has crossed the room, over at least SPEED_OVER_MS so the estimate's own jitter on someone
+        lying still is not a jump (m/s). The trail is the last second of places."""
+        watch.trail = [(t, px, py) for t, px, py in watch.trail if t_ms - 1000 <= t < t_ms]
+        before = [(t, px, py) for t, px, py in watch.trail if t_ms - t >= SPEED_OVER_MS]
+        then = before[-1] if before else (watch.trail[0] if watch.trail else None)
+        watch.trail.append((t_ms, x, y))
+        return math.hypot(x - then[1], y - then[2]) * 1000 / (t_ms - then[0]) if then else 0.0
+
+    def _keep_apart(self, track, watch, x, y, t_ms):
+        """The track of someone on the floor went somewhere else without getting up: the radar gave its number to someone
+        else. The concern stays where they were down, under a key no track has, with its timers; the track gets a new
+        watch, which may not end the concern as "someone there" (review of 11/23, B-005: an alert cleared as "moving")."""
+        self.spare -= 1
+        watch.lost = True
+        self.watches[self.spare] = watch
+        self.took[track] = self.spare
+        fresh = self.watches[track] = Watch(x, y, t_ms)
+        fresh.trail = [(t_ms, x, y)]
+        return [("care.adopted", {**self._detail(self.spare, watch), "was": track})] if watch.stage != OK else []
 
     def _adopt(self, track, x, y):
         """A track appearing where one vanished is the same person, with the same concern. A concern carried over is
@@ -241,6 +300,7 @@ class CareWatch:
                 del self.watches[old]
                 watch.lost = False
                 watch.adopted = True
+                watch.trail = []   # a new track's speed starts with it, not from where the old one was last seen
                 self.watches[track] = watch
                 return [("care.adopted", {**self._detail(track, watch), "was": old})] if watch.stage != OK else []
         return []
@@ -263,9 +323,10 @@ class CareWatch:
                                                              target.get("y_mm", 0) / 1000 - watch.y) <= SAME_PLACE_M:
                 continue
             del self.watches[target["id"]]
-            if watch.stage != OK or watch.floor:
+            if watch.stage != OK or self._down(watch):
                 self.spare -= 1
                 self.watches[self.spare] = watch
+                self.took[target["id"]] = self.spare
                 if watch.stage != OK:
                     notes.append(("care.adopted", {**self._detail(self.spare, watch), "was": target["id"]}))
         for track in seen & self.watches.keys():
@@ -281,36 +342,71 @@ class CareWatch:
                 notes += self._adopt(track, x, y)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
             watch.seen_ms = t_ms
-            if on_sofa(track):
+            crossed = self._crossed(watch, x, y, t_ms)
+            if on_sofa(track) and not (watch.floor and (watch.stage != OK or t_ms - watch.floor_ms >= SOFA_GRACE_MS)):
                 # On a drawn sofa only the sofa rules apply (rest.py: reminders, a sudden drop by day, long stillness by
                 # day), however low the radar reads it: lying on a sofa read 0.59 m, under the floor line, and was asked
                 # about as a fall. The user's choice on 11/21, told that a fall inside the area then gets only those:
-                # "沙发区一律不按地上算".
+                # "沙发区一律不按地上算". Only for someone first read low on it: someone already on the floor outside it,
+                # asked about or told of, keeps the floor rules when their track drifts in, as it does at the sofa's
+                # edge; the alert was cleared as "on_sofa" (review of 11/23, B-006).
                 if watch.stage != OK:
                     notes.append(("care.cleared", {**self._detail(track, watch), "reason": "on_sofa"}))
-                self.watches[track] = Watch(x, y, t_ms)
+                fresh = self.watches[track] = Watch(x, y, t_ms)
+                fresh.trail = [(t_ms, x, y)]
                 continue
+            if watch.floor and not (watch.rose and posture(track) != FLOOR):
+                # Not yet seen getting up where they were down. Getting up and crawling happen in place or slowly; the
+                # radar handing the number to someone else is a jump (11/21 20:56: 0.6 m in 0.35 s onto someone
+                # standing), often before the posture has caught up. Where they went down stays where it was.
+                watch.jump = max(watch.jump, crossed)
+                spot = math.hypot(x - watch.x, y - watch.y)
+                up = posture(track) in OFF_THE_FLOOR and heard(track)
+                if (watch.jump > JUMP_M_S and spot > STILL_M) or (up and spot > SAME_PLACE_M):
+                    notes += self._keep_apart(track, watch, x, y, t_ms)
+                    continue
+                if spot <= STILL_M:
+                    watch.jump = 0.0
+                watch.rose = up
             if math.hypot(x - watch.x, y - watch.y) > STILL_M:
-                if watch.stage == OK or (posture(track) != FLOOR and not (watch.floor and watch.adopted)):
+                if watch.floor and (posture(track) == FLOOR or watch.adopted):
+                    # Moving about down there says nothing, and crawling no longer starts the wait again (B-052)
+                    watch.x, watch.y = x, y
+                elif watch.stage == OK or posture(track) != FLOOR:
                     notes += self._moved(track, watch, x, y, t_ms)
                     continue
-                watch.x, watch.y = x, y
+                else:
+                    watch.x, watch.y = x, y
             watch.moved_ms = None
             if speed <= STOPPED_M_S and track in self.recent and t_ms - self.recent[track][0] <= HARD_STOP_MS:
                 peak = self.recent[track][1]
                 hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S and peak >= QUICK_M_S
-                watch.abrupt = watch.abrupt or bool(hand) or peak >= 2 * HARD_STOP_M_S
+                if bool(hand) or peak >= 2 * HARD_STOP_M_S:
+                    watch.abrupt, watch.abrupt_ms = True, t_ms
             if posture(track) in OFF_THE_FLOOR and heard(track):
-                notes += self._upright(track, watch, t_ms, "someone_there" if watch.floor and watch.adopted else "upright")
+                if watch.floor and watch.adopted:
+                    # A new track up where someone was on the floor is them on their feet or someone with them. Once staff
+                    # have been told, only someone who has looked says which (review of 11/23, B-007)
+                    if watch.stage != ALERT:
+                        notes += self._upright(track, watch, t_ms, "someone_there", SOMEONE_THERE_MS)
+                    continue
+                notes += self._upright(track, watch, t_ms)
                 continue
             watch.up_ms = None
+            if watch.waved_off and not watch.acked and not watch.floor and posture(track) == FLOOR:
+                watch.waved_off = False   # a wave said they were fine while up; on the floor now, it no longer does (B-021)
             if (resting(track) and posture(track) != FLOOR and not watch.floor) or watch.waved_off:
                 if watch.stage == OK:
                     watch.still_ms = t_ms
                 continue
-            watch.floor = watch.floor or posture(track) == FLOOR
+            if posture(track) == FLOOR and not watch.floor:
+                watch.floor, watch.floor_ms = True, t_ms
+                if watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS:
+                    watch.abrupt = True
             watch.dropped = watch.dropped or dropped(track)
             notes += self._escalate(track, watch, t_ms)
+        for track in [t for t in self.took if t not in seen or self.took[t] not in self.watches]:
+            del self.took[track]
         for track in [t for t, watch in self.watches.items() if t not in seen]:
             watch = self.watches[track]
             self.recent.pop(track, None)
@@ -319,15 +415,19 @@ class CareWatch:
                 if t_ms - watch.seen_ms > RETURN_MS:
                     del self.watches[track]
                 continue
-            if not watch.lost and ((leaving(watch.x, watch.y) and not watch.floor) or (watch.stage == OK and t_ms - watch.still_ms < self._limits(watch)[0] / 4)):
-                # Walked out, or a passing track that was never of concern.
+            passing = watch.stage == OK and not self._down(watch) and t_ms - watch.still_ms < self._limits(watch)[0] / 4
+            if not watch.lost and ((leaving(watch.x, watch.y) and not watch.floor) or passing):
+                # Walked out, or a passing track that was never of concern. Never someone read on the floor or stopped
+                # abruptly: lost 5 s after going down, they were dropped as passing and never asked about (B-002).
                 del self.watches[track]
                 if watch.stage != OK:
                     notes.append(("care.cleared", {**self._detail(track, watch), "reason": "left"}))
                 continue
             watch.lost = True
-            if watch.stage != OK and self._up_nearby(watch, targets, posture, heard):
-                notes += self._upright(track, watch, t_ms, "someone_there")
+            if watch.stage == CHECK and self._up_nearby(track, watch, targets, posture, heard):
+                # Not once staff have been told: a track standing up beside a lost alarm cleared it with the person
+                # still on the floor (review of 11/23, B-007). Only someone who has looked ends an alert.
+                notes += self._upright(track, watch, t_ms, "someone_there", SOMEONE_THERE_MS)
                 continue
             watch.up_ms = None
             notes += self._escalate(track, watch, t_ms)

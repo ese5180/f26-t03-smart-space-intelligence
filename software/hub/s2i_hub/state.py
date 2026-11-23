@@ -635,8 +635,10 @@ class GatewayState:
         return zone is not None and zone["kind"] in REST_KINDS
 
     def _on_sofa(self, track):
+        """The sofa areas leave someone low on them to the sofa rules (rest.py). With those rules off, nothing would be
+        watching there at all, so the floor rules stay (review of 11/23, B-023)."""
         zone = self.zones.holding(track)
-        return zone is not None and zone["kind"] == "sofa"
+        return zone is not None and zone["kind"] == "sofa" and self.rest.on
 
     def _parts(self, people, cloud, radar):
         """Each person's points as head, torso, arms and legs, and what the posture rules read, for the body view."""
@@ -898,6 +900,8 @@ class GatewayState:
             notes.append(("radar.stale", {}))
         notes += self._review(now_ms) + self.services.tick(now_ms)
         reporting = not self.framed or self._frame_is_fresh(now_ms)
+        if not reporting:
+            notes += self.care.tick(now_ms)
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting)
 
