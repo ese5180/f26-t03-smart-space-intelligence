@@ -146,12 +146,18 @@ def _open_concerns(care, rest):
     return out
 
 
+def _overlap(a, b):
+    """Two areas with any ground in common (both drawn as x0..x1, y0..y1)."""
+    return bool(a and b) and a["x0"] <= b["x1"] and b["x0"] <= a["x1"] and a["y0"] <= b["y1"] and b["y0"] <= a["y1"]
+
+
 class GatewayState:
     def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR, outline=None):
         self.id = gateway_id
         self.radar_pose = radar
         self.outline = outline    # the walls of a room someone has drawn
         self.bed_tracks = set()   # the tracks in a bed, all the bed areas as one, as the rules have heard (_for_rules)
+        self.bed_lost = set()     # (bed area, track) lost in it while someone else was in a bed: maybe still there
         self.tracing = False      # someone is walking the walls, which may not be where they were drawn
         self.anchor = None        # (x, y, t_ms) where someone has been staying
         self.rested_ms = None     # when a track ended in a bed or chair
@@ -288,18 +294,22 @@ class GatewayState:
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms, self.beyond_ms or 0)
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
-    def _in_bed(self, now_ms=None):
+    def _in_bed_area(self, now_ms):
+        """Anyone in a bed area in the frame now, held by it yet or not: by the bed's edge, held by a walkway drawn over
+        it before the bed had them, they were taken for up (Codex's review 27A). Only for the morning rule to wait on:
+        one frame of it after getting out of bed is not being back in it (Codex's review 28A)."""
+        if not self._frame_is_fresh(now_ms) or not self.frame:
+            return False
+        beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
+        return any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M)
+                   for target in self.frame.get("targets") or () for zone in beds)
+
+    def _in_bed(self):
         """A track held by a bed area, last seen in it, any of them (two can be drawn over each other). Not the area's
         own state, which stays occupied EMPTY_MS after the last one left: out of the only bed and then out of sight, up
         was let go in those seconds (Codex's review 24A). By where it was last seen, not whether it is seen this very
-        frame: a moment unseen in the larger of two beds took someone out of the smaller for up (Codex's review 25A).
-        And, with now_ms, anyone in a bed area in the frame now, held by it yet or not: by the bed's edge, held by a
-        walkway drawn over it before the bed had them, they were taken for up (Codex's review 27A)."""
+        frame: a moment unseen in the larger of two beds took someone out of the smaller for up (Codex's review 25A)."""
         beds = {zone["id"]: zone for zone in self.zones.zones if zone.get("kind") == "bed"}
-        if now_ms is not None and self._frame_is_fresh(now_ms) and self.frame:
-            for target in self.frame.get("targets") or ():
-                if any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M) for zone in beds.values()):
-                    return True
         for (zone_id, _), presence in self.zones.present.items():
             zone = beds.get(zone_id)
             last = presence.last or {}
@@ -523,35 +533,82 @@ class GatewayState:
         return {**p, "wave_motions": [summarise(t, own[t["id"]]) for t in ordered]}
 
     def _serve(self, notes, now_ms):
-        """Rules read the same notes the timeline gets, and their decisions join them: every bed area as one bed
-        (_for_rules)."""
+        """Rules read the same notes the timeline gets, and their decisions join them: the night path each one's way
+        in and out of the beds (_for_each), the routines the room's (_for_rules)."""
         if not notes:
             return notes
         minute = self._minute(now_ms)
         held = self._bed_held()
-        self.bed_tracks &= held
-        ruled = [(kind, detail) for kind, detail in notes if self._for_rules(kind, detail, held)]
-        return notes + [note for kind, detail in ruled for rule in (self.services, self.routines) for note in rule.note(kind, detail, now_ms, minute)]
+        each = self._for_each(notes, self.bed_tracks, held)
+        room = self._for_rules(notes, held)
+        return (notes + [note for kind, detail in each for note in self.services.note(kind, detail, now_ms, minute)]
+                + [note for kind, detail in room for note in self.routines.note(kind, detail, now_ms, minute)])
 
     def _bed_held(self):
         beds = {zone["id"] for zone in self.zones.zones if zone.get("kind") == "bed"}
         return {track for (zone_id, track), presence in self.zones.present.items() if zone_id in beds and presence.confirmed}
 
-    def _for_rules(self, kind, detail, held):
-        """Whether the rules hear of this note: of the bed areas, all of them as one bed for the room, only the first
-        one into a bed of an empty room and the last one out. History has each; the rules took one of two beds drawn
-        over each other for the bed, and out of it, still in the other, ended the night in bed and was taken for up
-        (Codex's review 26A); and their night is the room's, so someone else out of another bed ended it with the
-        resident still in theirs (Codex's review 27A)."""
-        if kind not in ("zone.entered", "zone.left") or detail.get("kind") != "bed":
-            return True
-        track = detail.get("track")
-        if kind == "zone.entered":
-            first = not self.bed_tracks
-            self.bed_tracks.add(track)
-            return first       # into a bed of a room with someone in one already: nothing new for the room
-        self.bed_tracks.discard(track)
-        return not held and not self.bed_tracks   # the last one out of every bed
+    @staticmethod
+    def _for_each(notes, before, held):
+        """The notes the night path hears: of the bed areas, each one's first into a bed and out of the last, all of
+        them as one bed for that one (two can be drawn over each other: out of one, in the other, is not getting up,
+        Codex's review 26A). Someone else's getting up, the resident still in bed, is a way to light all the same:
+        with the beds as one for the room, the second one out of bed went in the dark (review of 11/23)."""
+        bed = [i for i, (kind, detail) in enumerate(notes) if kind in ("zone.entered", "zone.left") and detail.get("kind") == "bed"]
+        if not bed:
+            return notes
+        keep, into, out = set(), set(), {}
+        for i in bed:
+            kind, detail = notes[i]
+            track = detail.get("track")
+            if kind == "zone.entered" and track not in before and track not in into:
+                keep.add(i)
+                into.add(track)
+            elif kind == "zone.left" and track not in held:
+                out[track] = i   # out of the last bed holding it
+        keep |= set(out.values())
+        return [note for i, note in enumerate(notes) if i not in bed or i in keep]
+
+    def _for_rules(self, notes, held):
+        """The notes the routines hear: of the bed areas, all of them as one bed for the room, only the first one into a
+        bed of a room with nobody in one, and the last one out, once a frame. History has each; the rules took one of
+        two beds drawn over each other for the bed, and out of it, still in the other, ended the night in bed and was
+        taken for up (Codex's review 26A); and their night is the room's, so someone else out of another bed ended it
+        with the resident still in theirs (Codex's review 27A).
+
+        The last one out is lost in bed, for the rules, if anyone was lost in a bed since and not found in it again:
+        the resident lost in theirs and someone else out of another in the same frame, the last of the two the rules
+        heard was the one up, and the night in bed ended (Codex's review 28A)."""
+        bed = [i for i, (kind, detail) in enumerate(notes) if kind in ("zone.entered", "zone.left") and detail.get("kind") == "bed"]
+        beds = [notes[i] for i in bed]
+
+        def only(index=None, note=None):   # the notes in their order, of the bed areas' only the one at index
+            return [note if i == index else n for i, n in enumerate(notes) if i not in bed or i == index]
+        if not bed and held == self.bed_tracks:
+            return notes
+        areas = {zone["id"]: zone for zone in self.zones.zones}
+        someone_before = bool(self.bed_tracks)
+        self.bed_tracks = set(held)
+        for kind, detail in beds:
+            if kind == "zone.entered":   # someone in a bed someone was lost in: found again, or in their place
+                area = areas.get(detail.get("zone"))
+                self.bed_lost = {(zone_id, track) for zone_id, track in self.bed_lost if not _overlap(areas.get(zone_id), area)}
+            elif detail.get("lost"):
+                self.bed_lost.add((detail.get("zone"), detail.get("track")))
+        if not someone_before and self.bed_tracks:
+            first = next((i for i in bed if notes[i][0] == "zone.entered"), None)
+            return only(first, notes[first] if first is not None else None)
+        if someone_before and not self.bed_tracks:
+            out = [i for i in bed if notes[i][0] == "zone.left"]
+            lost = bool(self.bed_lost) or any(notes[i][1].get("lost") for i in out)
+            self.bed_lost = set()
+            if not out:
+                return only()
+            last = next((i for i in out if notes[i][1].get("lost")), out[-1])
+            return only(last, ("zone.left", {**notes[last][1], "lost": True}) if lost else notes[last])
+        if not self.bed_tracks:
+            self.bed_lost = set()
+        return only()
 
     @staticmethod
     def _minute(now_ms):
@@ -1001,7 +1058,8 @@ class GatewayState:
         reporting = not self.framed or self.reporting(now_ms)
         if not reporting:
             notes += self.care.tick(now_ms)
-        occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms), "in_bed": self._in_bed(now_ms)}
+        occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms), "in_bed": self._in_bed(),
+                     "in_bed_area": self._in_bed_area(now_ms)}
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting)
 

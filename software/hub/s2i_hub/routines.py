@@ -290,14 +290,20 @@ class Routines:
             self.seen_up = self.morning_done = False
             self.elsewhere_ms = None
             notes = self._clear("morning", "a new day")
-        elsewhere = self.elsewhere_ms is not None and self.bed_since is None and not occupancy.get("in_bed")
-        self.elsewhere_ms = None
+        # out of bed, or elsewhere, and nobody in a bed: up. Held by a bed, they are not; in a bed's area now with no
+        # bed holding them, the next look says which: let go, one frame back in the bed's area after getting out of it
+        # took the getting up away (Codex's review 28A). A bed taking them lets it go (bed_since, in_bed).
+        out = self.elsewhere_ms is not None and self.bed_since is None and not occupancy.get("in_bed")
+        undecided = out and bool(occupancy.get("in_bed_area"))
+        elsewhere = out and not undecided
+        if not undecided:
+            self.elsewhere_ms = None
         if minute >= MORNING_FROM and (occupancy.get("up_out_of_bed") or elsewhere) and not self.seen_up:
             # someone seen out of bed, nobody in it: up, whether or not an area said so. Their track lost in bed, they
             # got up where no area is drawn and were said at 10:00 not to be up (review of 11/23, B-095)
             self.seen_up = True
             notes += self._clear("morning")
-        if minute < max(MORNING_FROM, by) or self.morning_done or not self._on("morning_on"):
+        if minute < max(MORNING_FROM, by) or self.morning_done or not self._on("morning_on") or (undecided and not self.seen_up):
             return notes
         self.morning_done = True
         return notes + self._raise("morning", t_ms) if not self.seen_up and occupancy["state"] == "occupied" else notes

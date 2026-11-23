@@ -1184,10 +1184,40 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
 
         def frame(n, people):
             packet = {**targets(seq=n, frame=n), "gateway_uptime_ms": 1000 + n * 100, "targets": people}
-            state.packet(packet, t0 + n * 100)
+            notes = state.packet(packet, t0 + n * 100)
             if n % 10 == 0:
-                state.tick(t0 + n * 100)
+                notes = notes + state.tick(t0 + n * 100)
+            return notes
         return state, frame
+
+    def night_of_two(self, lost_at, other_out_at, found=None):
+        """The resident in the first bed from 22:00, someone else walking into the other at 22:05; the resident lost in
+        theirs at frame lost_at (seen no more), the other walking out of theirs from other_out_at (out of its edge 7
+        frames on) and out of sight 3 s later. found: (from, to), someone walking into the first bed from frame from,
+        and out of it from to. Returns the state, the bed areas' leaving notes by frame, and the frames the night path
+        was lit in."""
+        from datetime import datetime
+        other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
+        state, frame = self.zoned([self.BED, other], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        left, lit = {}, []
+        for n in range(1, 8000):
+            people = []
+            if n < lost_at:
+                people.append({"id": 1, "x_mm": 0, "y_mm": 2000})
+            if 3000 <= n < other_out_at:   # walks in: one appearing where they lie is taken for a ghost
+                people.append({"id": 2, "x_mm": 2700, "y_mm": 6000 - min(n - 3000, 25) * 100})
+            elif other_out_at <= n < other_out_at + 30:
+                people.append({"id": 2, "x_mm": 2700, "y_mm": 3500 + min(n - other_out_at, 25) * 100})
+            if found and found[0] <= n < found[1] + 30:
+                y = 4500 - min(n - found[0], 25) * 100 if n < found[1] else 2000 + min(n - found[1], 25) * 100
+                people.append({"id": 3, "x_mm": 0, "y_mm": y})
+            notes = frame(n, people)
+            outs = [(d["track"], d["lost"]) for k, d in notes if k == "zone.left" and d.get("kind") == "bed"]
+            if outs:
+                left[n] = outs
+            if any(k == "service.light" and d.get("on") for k, d in notes):
+                lit.append(n)
+        return state, left, lit
 
     def test_someone_else_out_of_another_bed_leaves_the_resident_in_theirs(self):
         """Codex's review 27A: the resident in one bed all night, someone else into another at 22:05 and out at 22:10:
@@ -1218,6 +1248,52 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
             frame(n, [{"id": 1, "x_mm": at_x, "y_mm": 2000}] if n >= 3 else [])
         self.assertFalse(state.routines.seen_up)
         self.assertIn("morning", state.routines.open)
+
+    def test_out_of_another_bed_in_the_frame_the_resident_is_lost_in_theirs_is_not_up(self):
+        """Codex's review 28A: at 22:10:06, in one frame, the resident lost in their bed and someone else out of the
+        other: the rules heard the second as the last one out, and the night in bed was 10 minutes, up at 22:10."""
+        state, left, _ = self.night_of_two(lost_at=6007, other_out_at=6000)
+        self.assertEqual(sorted(left.get(6017, [])), [(1, True), (2, False)], f"both out in one frame: {left}")
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
+        self.assertIsNone(state.routines.night["up_at"])
+
+    def test_out_of_another_bed_after_the_resident_was_lost_in_theirs_is_not_up(self):
+        """The same a little apart: the resident lost in their bed at 22:10, the other out of theirs at 22:10:30."""
+        state, left, _ = self.night_of_two(lost_at=6000, other_out_at=6300)
+        self.assertEqual((left.get(6010), left.get(6317)), ([(1, True)], [(2, False)]), left)
+        self.assertIsNotNone(state.routines.in_bed_ms)
+        self.assertIsNone(state.routines.night["up_at"])
+
+    def test_someone_in_the_bed_the_resident_was_lost_in_and_out_of_it_is_up(self):
+        """Lost in bed, then someone into that bed and, the other bed empty by then, out of it: up then."""
+        state, left, _ = self.night_of_two(lost_at=6000, other_out_at=6200, found=(6100, 6400))
+        self.assertIn((3, False), left.get(6416, []) + left.get(6417, []), left)
+        self.assertIsNone(state.routines.in_bed_ms)
+        self.assertIsNotNone(state.routines.night["up_at"])
+
+    def test_someone_else_out_of_bed_at_night_has_the_path_lit(self):
+        """Review of 11/23: with the beds as one for the room, someone out of the other bed at 22:10, the resident still
+        in theirs, got up in the dark: the night path is each one's way out of bed."""
+        state, left, lit = self.night_of_two(lost_at=8000, other_out_at=6000)
+        self.assertEqual(left.get(6017), [(2, False)])
+        self.assertEqual(lit, [6017])
+        self.assertIsNotNone(state.routines.in_bed_ms, "and the resident's night in bed goes on")
+
+    def test_one_frame_back_in_the_bed_after_getting_out_is_still_up(self):
+        """Codex's review 28A: out of the only bed at 09:59:51.9, its note at 09:59:52.9, and at the next look, 09:59:53.0,
+        one frame of them in the bed's area: up was let go, and at 10:00 they were said not to be up."""
+        from datetime import datetime
+        state, frame = self.zoned([self.BED], {"morning_on": True, "morning_by": "10:00"}, datetime(2026, 11, 24, 9, 59, 40))
+        left_at = None
+        for n in range(1, 400):
+            in_bed = {"id": 1, "x_mm": 0, "y_mm": 2000}
+            people = [in_bed] if n < 119 or n == 130 else [{"id": 1, "x_mm": 0, "y_mm": 3000}] if n < 150 else []
+            notes = frame(n, people)
+            if any(k == "zone.left" and d.get("kind") == "bed" and not d["lost"] for k, d in notes):
+                left_at = n
+        self.assertEqual(left_at, 129)
+        self.assertTrue(state.routines.seen_up)
+        self.assertNotIn("morning", state.routines.open)
 
     def test_where_no_area_is_drawn_is_up(self):
         state = self.state([])
