@@ -63,7 +63,8 @@ class Privacy(unittest.TestCase):
         routines.note(*entered("bathroom"), 21 * MIN_MS, NIGHT)
         notes = run(routines, 60, start_min=22, minute=NIGHT)
         self.assertEqual([kind for kind in kinds(notes) if kind.startswith("routine.") and kind != "routine.away"], [])
-        self.assertEqual(routines.snapshot()["night"], {"up": 0, "bathroom": 0, "longest_ms": 0, "bed_at": None, "up_at": None, "in_bed_ms": 0})
+        self.assertEqual(routines.snapshot()["night"], {"up": 0, "bathroom": 0, "longest_ms": 0, "bed_at": None, "up_at": None, "in_bed_ms": 0,
+                                                     "left_unseen": False})
 
 
 class Bathroom(unittest.TestCase):
@@ -303,6 +304,22 @@ class NightSummary(unittest.TestCase):
         summary = next(detail for kind, detail in run(self.routines, 1, start_min=630, minute=9 * 60 + 30)
                        if kind == "routine.night_summary")
         self.assertEqual((summary["in_bed_min"], summary["up_at"]), (15, None), "to when it went quiet; up unknown")
+
+    def test_a_room_found_empty_leaves_when_they_got_up_unknown(self):
+        """Codex's review 24A: found empty, the night said "still there", or the time they got up the first time."""
+        def summary(steps):
+            routines = Routines(settings(night_on=True))
+            run(routines, 1, minute=NIGHT)
+            for note, at in steps:
+                routines.note(*note, at * MIN_MS, 22 * 60 + at)
+            run(routines, 1, start_min=45, minute=22 * 60 + 45, occupancy=lambda t: empty(35 * MIN_MS))
+            return next(detail for kind, detail in run(routines, 1, start_min=630, minute=9 * 60 + 30)
+                        if kind == "routine.night_summary")
+        once = summary([(entered("bed"), 0), (left("bed", lost=True), 30)])
+        self.assertEqual((once["in_bed_min"], once["up_at"], once["left_unseen"]), (35, None, True))
+        twice = summary([(entered("bed"), 0), (left("bed"), 10), (entered("bed"), 20), (left("bed", lost=True), 30)])
+        self.assertEqual((twice["in_bed_min"], twice["up_at"], twice["left_unseen"]), (25, None, True),
+                         "not 22:10, the first time up")
 
     def test_still_in_bed_at_the_summary_is_counted_to_then(self):
         run(self.routines, 1, minute=NIGHT)

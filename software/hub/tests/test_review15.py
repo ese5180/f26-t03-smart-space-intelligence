@@ -773,6 +773,44 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
 
+    async def test_a_tracks_packet_sent_again_is_no_new_frame(self):
+        """Codex's review 24A: frame 2's tracks held before the pause, the same sent again after it: the frame let go
+        was taken for one that came after, by its frame number, and the one sent again was a repeat."""
+        from s2i_hub import protocol
+        self.hub.update_settings({"tracking": {"own_summaries": True}})
+        await self.settle()
+
+        def tracks(k, seq):
+            self.hub.on_packet("gw-1", {"kind": protocol.TARGETS, "gateway_boot_id": 1, "gateway_seq": seq,
+                                        "gateway_uptime_ms": 1000 + 10 * seq, "source": "live_radar", "seq": 0,
+                                        "frame": k, "targets": [{"id": 1, "x_mm": 100, "y_mm": 2000}]},
+                               t_ms=self.wall_ms())
+
+        def cloud(k, seq):
+            body = [[dx, 2000, -300, 800, 88] for dx in (-60, -20, 20, 60)]
+            for part in (0, 1):
+                self.hub.on_packet("gw-1", {"kind": protocol.POINTS, "gateway_boot_id": 1, "gateway_seq": seq + part,
+                                            "gateway_uptime_ms": 1000 + 10 * (seq + part), "frame": k,
+                                            "part": part, "parts": 2, "points": body[2 * part:2 * part + 2]},
+                                   t_ms=self.wall_ms())
+        tracks(1, 1)
+        cloud(1, 2)
+        tracks(2, 4)                                        # waits for its cloud
+        await self.switch({"privacy": {"paused": True}})
+        await self.switch({"privacy": {"paused": False}})
+        tracks(2, 4)                                        # the same packet again: frame 2 let go, from before
+        await self.settle()
+        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        cloud(2, 5)                                         # its cloud: a repeat, taken for nothing
+        await self.settle()
+        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        tracks(2, 7)                                        # the radar's frame number again, a new packet
+        await self.settle()
+        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told, "still waiting for its cloud")
+        cloud(2, 8)
+        await self.settle()
+        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+
     async def test_s2i_switched_on_waits_for_a_frame_too(self):
         self.frame()
         await self.switch({"system": {"on": False}})
@@ -907,6 +945,32 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual((state.zones.state["bed"], state.zones.state["outer"]), ("empty", "occupied"))
         self.assertTrue(state._in_bed())
         self.assertFalse(state._up_out_of_bed(1000 + 139 * 100))
+
+    def test_out_of_the_only_bed_and_then_out_of_sight_is_up(self):
+        """Codex's review 24A: out of the bed at 09:59:52 and gone from sight; the bed read occupied 10 s longer, the
+        leaving was let go, and at 10:00 they were told not to be up."""
+        from datetime import datetime
+        from s2i_hub.settings import DEFAULTS, merged
+        from s2i_hub.state import GatewayState
+        from tests.test_state import targets
+        settings = merged(DEFAULTS, {"routines": {"morning_on": True, "morning_by": "10:00"}})
+        state = GatewayState("gw-1", "gateway", "x", [self.BED], settings)
+        state.connection(True, 0)
+        t0 = int(datetime(2026, 11, 24, 9, 59, 0).timestamp() * 1000)
+
+        def frame(n, people):
+            packet = {**targets(seq=n, frame=n), "gateway_uptime_ms": 1000 + n * 100, "targets": people}
+            state.packet(packet, t0 + n * 100)
+            if n % 10 == 0:
+                state.tick(t0 + n * 100)
+        for n in range(1, 521):          # in bed to 09:59:52
+            frame(n, [{"id": 1, "x_mm": 100, "y_mm": 2000}])
+        for n in range(521, 551):        # out of it, 1.5 m off, to 09:59:55
+            frame(n, [{"id": 1, "x_mm": 1600, "y_mm": 3500}])
+        for n in range(551, 1000):       # then out of sight, past 10:00
+            frame(n, [])
+        self.assertTrue(state.routines.seen_up)
+        self.assertNotIn("morning", state.routines.open)
 
     def test_where_no_area_is_drawn_is_up(self):
         state = self.state([])

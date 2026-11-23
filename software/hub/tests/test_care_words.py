@@ -125,5 +125,23 @@ class EventsKept(unittest.TestCase):
         self.assertEqual(many, {"after_many_live": 1000, "rows": 1000})
 
 
+NIGHT = Path(__file__).resolve().parent / "js" / "night_words.js"
+
+
+@unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
+class NightWords(unittest.TestCase):
+    def test_a_room_found_empty_is_not_still_in_bed(self):
+        """Codex's review 24A, B-094: when they got up unknown, the room found empty, read "still there"."""
+        command, env = runtime()
+        done = subprocess.run([*command, str(NIGHT), str(WEB / "app.js")], env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        words = json.loads(done.stdout)
+        self.assertIn("to 06:30", words["up"])
+        self.assertIn("still there", words["still"])
+        self.assertIn("left unseen", words["unseen"])
+        self.assertNotIn("still there", words["unseen"])
+
+
 if __name__ == "__main__":
     unittest.main()

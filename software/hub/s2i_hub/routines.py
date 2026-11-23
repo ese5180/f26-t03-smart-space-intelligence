@@ -73,7 +73,7 @@ class Routines:
 
     @staticmethod
     def _new_night():
-        return {"up": 0, "bathroom": 0, "longest_ms": 0, "bed_at": None, "up_at": None, "in_bed_ms": 0}
+        return {"up": 0, "bathroom": 0, "longest_ms": 0, "bed_at": None, "up_at": None, "in_bed_ms": 0, "left_unseen": False}
 
     def _on(self, key):
         return self.practice or self.settings["routines"][key]
@@ -199,10 +199,12 @@ class Routines:
             return
         if arriving and self.in_bed_ms is None and self._is_night(minute):
             self.in_bed_ms = t_ms
+            self.night["left_unseen"] = False
             self.night["bed_at"] = self.night["bed_at"] or f"{minute // 60:02d}:{minute % 60:02d}"
         elif not arriving and not lost and self.in_bed_ms is not None:
             self.night["in_bed_ms"] += max(0, t_ms - self.in_bed_ms)   # a clock put back adds nothing
             self.night["up_at"] = f"{minute // 60:02d}:{minute % 60:02d}"
+            self.night["left_unseen"] = False
             self.in_bed_ms = None
 
     def _bathroom(self, t_ms, minute, occupancy):
@@ -243,6 +245,9 @@ class Routines:
             until = min(t_ms, max(self.in_bed_ms, occupancy.get("since_ms") or t_ms))
             self.night["in_bed_ms"] += max(0, until - self.in_bed_ms)
             self.in_bed_ms = None
+            # and when they last got up is not known: a time from before stood for it, and "still there" for none
+            # (Codex's review 24A)
+            self.night["up_at"], self.night["left_unseen"] = None, True
         if occupancy.get("up_out_of_bed") or occupancy["state"] == "vacant":
             # up, or the room known empty, at any hour: a track lost in bed is not them still there. Kept until night,
             # 11:00 in bed and up at 12:00 was in bed from 11:00 at 21:00 (Codex's review 19B); and the room known
@@ -266,7 +271,8 @@ class Routines:
                 night["up_at"], self.in_bed_ms = None, None
             if self._on("night_on") or self._on("bathroom_on"):
                 notes.append(("routine.night_summary", {"up": night["up"], "bathroom": night["bathroom"], "longest_min": round(night["longest_ms"] / 60_000),
-                                                        "bed_at": night["bed_at"], "up_at": night["up_at"], "in_bed_min": round(night["in_bed_ms"] / 60_000)}))
+                                                        "bed_at": night["bed_at"], "up_at": night["up_at"], "in_bed_min": round(night["in_bed_ms"] / 60_000),
+                                                        "left_unseen": night["left_unseen"]}))
         return notes
 
     def _morning(self, t_ms, minute, occupancy):

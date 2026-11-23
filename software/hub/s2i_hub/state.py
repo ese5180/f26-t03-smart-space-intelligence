@@ -288,8 +288,12 @@ class GatewayState:
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
     def _in_bed(self):
-        """Someone held by a bed area now, any of them (two can be drawn over each other)."""
-        return any(self.zones.state.get(zone["id"]) == "occupied" for zone in self.zones.zones if zone.get("kind") == "bed")
+        """A track held by a bed area now and in it, any of them (two can be drawn over each other). Not the area's own
+        state, which stays occupied EMPTY_MS after the last one left: out of the only bed and then out of sight, up was
+        let go in those seconds, and they were told not to be up (Codex's review 24A)."""
+        beds = {zone["id"] for zone in self.zones.zones if zone.get("kind") == "bed"}
+        return any(zone_id in beds and presence.confirmed and presence.outside_ms is None
+                   for (zone_id, _), presence in self.zones.present.items())
 
     def _up_out_of_bed(self, now_ms):
         """Someone seen now outside every bed area, with every bed known empty: for the morning rule, up (B-095). Known
@@ -767,7 +771,8 @@ class GatewayState:
                             now_ms)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
-        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside)}
+        self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside),
+                      "came": p.get("came")}   # the number its tracks packet came to the Hub with, if it said
         self.watching_since_ms = self.watching_since_ms or now_ms
         self.framed = True
         if len(inside) < len(p["targets"]):

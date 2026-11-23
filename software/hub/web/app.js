@@ -53,7 +53,9 @@ const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', mo
 function nightWords(night) {
   const trips = {0: 'not up', 1: 'up once', 2: 'up twice'}[night.up] ?? `up ${night.up} times`;
   const visits = {0: 'no bathroom visits', 1: 'one bathroom visit'}[night.bathroom] ?? `${night.bathroom} bathroom visits`;
-  const bed = night.bed_at ? `in bed from ${night.bed_at}${night.up_at ? ` to ${night.up_at}` : ', still there'}${night.in_bed_min ? ` (${span(night.in_bed_min * 60)})` : ''}, ` : '';
+  // gone from an empty room unseen is not still in bed (Codex's review 24A)
+  const end = night.up_at ? ` to ${night.up_at}` : night.left_unseen ? ', left unseen' : ', still there';
+  const bed = night.bed_at ? `in bed from ${night.bed_at}${end}${night.in_bed_min ? ` (${span(night.in_bed_min * 60)})` : ''}, ` : '';
   return `${bed}${trips}, ${visits}${night.longest_min ? `, longest ${night.longest_min} min` : ''}`;
 }
 

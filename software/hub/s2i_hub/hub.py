@@ -255,10 +255,6 @@ class Hub:
         # a frame held for the gateway to say which board it is, let go after the switch, was told as watching again
         # (Codex's review 22A). Numbered, not timed: a frame and the switch can share a millisecond
         self.frame_came = {}
-        # gateway: {frame number: the number its tracks packet came with}, for a frame let go later than it came: the
-        # tracks wait for their cloud with tracking.own_*, and the frame before is let go when the next tracks come
-        # (Codex's review 23A)
-        self.targets_came = {}
         self.watch_back_at = None
         self.watch_back_pending = False
         # counts the switches of S²I, watching for falls and sensing: what one of them is to tell staff of watching is
@@ -358,13 +354,12 @@ class Hub:
                 self.recorder.write(gateway_id, {**self._recordable(state, record), "received_unix_ms": arrived})
         elif state.kind == "gateway" and self._keeps(packet):
             self.recorder.write(gateway_id, {**self._recordable(state, packet), "received_unix_ms": now})
-        if state.kind == "gateway" and packet.get("kind") == protocol.TARGETS and "invalid" not in packet:
-            came_with = self.targets_came.setdefault(state.id, {})
-            came_with[packet.get("frame")] = came
-            while len(came_with) > 64:
-                came_with.pop(next(iter(came_with)))
         cloud, frame = state.cloud, state.frame
-        self._notes(state, state.packet(packet, now), now)
+        # the tracks packet carries the number it came with into the state, and the frame made of it carries it out:
+        # let go later (tracking.own_* holds tracks for their cloud, and the next tracks let the one before go), a
+        # frame was known by the packet that let it go, or by a frame number a repeated packet shared (Codex's 23A, 24A)
+        given = {**packet, "came": came} if packet.get("kind") == protocol.TARGETS else packet
+        self._notes(state, state.packet(given, now), now)
         if state.cloud is not cloud and state.cloud:
             self._publish({"type": "points", "gateway": gateway_id, **state.cloud})
         # Not this packet's kind: with tracking.own_* on, a tracks packet waits for its points (GatewayState._own_packet),
@@ -372,9 +367,10 @@ class Hub:
         new_frame = state.frame is not frame and state.frame
         if new_frame and state.kind == "gateway":
             self.insights.frame(self._countable(state), now, state.link_health.expected_fps, state.id)
-            # by when its own tracks came, not the packet that let it go
-            own = self.targets_came.get(state.id, {}).pop(state.frame.get("frame"), came)
-            self.frame_came[state.id] = max(self.frame_came.get(state.id, 0), own)
+            # by when its own tracks came; a frame that does not say is no word of the room now
+            own = state.frame.get("came")
+            if own is not None:
+                self.frame_came[state.id] = max(self.frame_came.get(state.id, 0), own)
             if self.watch_back_pending and self._room_observed(now):
                 self.watch_back_pending = False   # the first frame since watching came back on: staff hear it is
                 self._spawn(self._watching_again(self.watch_cycle), "watching again")
