@@ -389,10 +389,36 @@ STRONG_CALL = re.compile(
     r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
 # Words that only ask nicely or hurry: beside a call they are not ordinary talk ("Help me, please!" was asked about)
 POLITE_ONLY = re.compile(r"((please|pls|quick|quickly|now|right now|hurry|请|拜托|求求你|求你了|快|快点|快快|赶快|马上|现在)\s*(啊|呀|吧)?\s*)+", re.I)
-# Having fallen and not being able to get up says it all, said to nobody in particular (B-030); not of someone else
-CANNOT_GET_UP = re.compile(r"(?<![他她它])(起不来|起不了|爬不起来|站不起来|动不了)|"
-                           r"\bi (can ?not|can'?t|am unable to) (get|stand) up|\bi can'?t move", re.I)
+# Where they are, beside a call, is not ordinary talk ("Help! I'm in the bathroom.": Codex's review of ab2cf17)
+WHERE_ONLY = re.compile(r"((i'?m|i am|我在|我人在|在)\s*(in|on|at|by|near)?\s*(the |my )?\s*"
+                        r"(bathroom|toilet|kitchen|bedroom|living room|floor|bath|shower|hall|stairs|"
+                        r"卫生间|浴室|厕所|洗手间|厨房|卧室|客厅|地上|床边|门口|阳台|走廊|楼梯)(里|上|边|这里|这儿)?\s*)", re.I)
+# Having fallen and not being able to get up says it all, said to nobody in particular (B-030): of themselves, now
+CANNOT_GET_UP = re.compile(r"起不来|起不了|爬不起来|站不起来|动不了|(can ?not|can'?t|am unable to|unable to) (get|stand) up|"
+                           r"can'?t move", re.I)
+SOMEONE_ELSE = re.compile(r"他|她|它|别人|妈妈|爸爸|老伴|老公|老婆|奶奶|爷爷|外婆|外公|儿子|女儿|孩子|朋友|邻居|"
+                          r"\b(he|she|they|him|her|his|their)\b|\bmy (mom|mum|dad|wife|husband|son|daughter|"
+                          r"grandma|grandpa|mother|father|friend|neighbou?r)\b", re.I)
+NOT_NOW = re.compile(r"去年|上周|上个月|上星期|昨天|前天|以前|之前|那次|上次|小时候|年前|天前|月前|周前|摔倒过|摔过|跌倒过|"
+                     r"\blast (week|month|year|night|time)\b|\byesterday\b|\bago\b|\bonce\b|\bbefore\b|\buntil\b|\bin the morning\b|"
+                     r"早上才|才能|之后才", re.I)
 CLAUSE_BREAK = re.compile(r"[，,。！？!?；;.]+")
+
+
+def fell_and_stuck(text):
+    """They say they have fallen and cannot get up: both of themselves, now, not taken back. "I fell and can't get up"
+    shares its subject; "我去年摔倒了，他现在还是站不起来" and "I fell last week. I can't get up before seven." are not
+    calls (Codex's review of ab2cf17)."""
+    parts = [NEGATED.sub(" ", clean(part)) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
+    if re.search(r"没有?摔|\bdidn'?t fall\b|\bnot fall", clean(text), re.I) or FINE_WORDS.search(clean(text)):
+        return False
+    for n, part in enumerate(parts):
+        if not FALLEN.search(part) or SOMEONE_ELSE.search(part) or NOT_NOW.search(part):
+            continue
+        for stuck in parts[n:n + 2]:
+            if CANNOT_GET_UP.search(stuck) and not NOT_NOW.search(stuck) and not (stuck is not part and SOMEONE_ELSE.search(stuck)):
+                return True
+    return False
 
 
 def strong_call(text):
@@ -406,7 +432,7 @@ def call_level(text):
     nicely or hurrying beside it; or having fallen and not getting up, said of themselves and not taken back. Ask: any
     other call, or any other clause of distress (review of 11/23, B-011, B-030; Codex's review of 6f366f7)."""
     parts = [part for part in CLAUSE_BREAK.split(text or "") if part.strip() and not filler(part)]
-    parts = [part for part in parts if not POLITE_ONLY.fullmatch(clean(part))] or parts
+    parts = [part for part in parts if not (POLITE_ONLY.fullmatch(clean(part)) or WHERE_ONLY.fullmatch(clean(part)))] or parts
     if not parts:
         return None
     strong = [strong_call(part) for part in parts]
@@ -416,9 +442,7 @@ def call_level(text):
     # ("这个电视剧救命啊太好笑了")
     distress = [not c and by_rules(CALLS.sub(" ", clean(part))).kind == HELP for part, c in zip(parts, calls)]
     talk = [not c and not d for c, d in zip(calls, distress)]
-    whole = NEGATED.sub(" ", clean(text))   # "我没有摔倒，我只是说他起不来" is neither
-    if (FALLEN.search(whole) and CANNOT_GET_UP.search(whole) and not FINE_WORDS.search(whole)
-            and not re.search(r"没有?摔|\bdidn'?t fall\b|\bnot fall", clean(text), re.I)):
+    if fell_and_stuck(text):
         return "tell"
     if not any(talk) and (any(strong) or (any(weak) and any(distress))):
         return "tell"
@@ -434,9 +458,10 @@ def distress_only(text):
     """Every part of it a call or distress, nothing of ordinary talk: as the answer to "shall I call the staff?", that
     is a yes ("我起不来"), and "救命，太好笑了" is not (Codex's review of 6f366f7)."""
     parts = [part for part in CLAUSE_BREAK.split(text or "") if part.strip() and not filler(part)]
-    parts = [part for part in parts if not POLITE_ONLY.fullmatch(clean(part))]
-    return bool(parts) and all(strong_call(part) or call_alone(part) or by_rules(CALLS.sub(" ", clean(part))).kind == HELP
-                               for part in parts)
+    parts = [part for part in parts if not (POLITE_ONLY.fullmatch(clean(part)) or WHERE_ONLY.fullmatch(clean(part)))]
+    strong = [strong_call(part) or (not call_alone(part) and by_rules(CALLS.sub(" ", clean(part))).kind == HELP) for part in parts]
+    # A weak call ("有人吗？") is no yes, even said again: it stays a question (Codex's review of ab2cf17)
+    return bool(parts) and any(strong) and all(s or call_alone(part) for s, part in zip(strong, parts))
 
 
 # What makes a sentence a call only by words people use for any favour ("帮我", "help", "需要人", "叫人", "快来"):

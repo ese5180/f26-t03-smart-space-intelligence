@@ -114,6 +114,7 @@ class Hub:
         # messages: a practice reminder that went through made a real room's failed alarm read "told" (third review)
         self.staff_last = {}
         self.alert_states = {}    # room -> the latest alert's message to staff: alert_state()
+        self.alert_count = 0      # each alert's id, which its messages carry
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
         self.drill = None
@@ -372,7 +373,7 @@ class Hub:
             return
         # What the voice may say of this alert: staff told, being tried, or nobody to tell (review of 11/23, B-153).
         # Home Assistant is not a way of telling them: its state going out says nobody has seen it.
-        self._alert_state(state.id, "trying" if notify_set else "none")
+        alert = self._alert_state(state.id, "trying" if notify_set else "none")
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else ''}Please check on {room}"
@@ -392,7 +393,7 @@ class Hub:
         if detail.get("unasked"):
             where = f"{where}. The Hub could not ask them first"
         message = f"Someone may need help in {room}. {where}."
-        self._deliver(state, title, message, urgent=not practice, care=True)
+        self._deliver(state, title, message, urgent=not practice, care=True, alert=alert)
 
     def _send_care_event(self, state, kind, detail):
         """Memfault hears, through the gateway, each time the Hub asked after someone and each time it told staff, with the
@@ -435,7 +436,7 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice, care=True)
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice, care=True, alert=self._latest_alert(state))
 
     def _send_spoken(self, state, words):
         """What the speaker node heard, once staff are already on their way."""
@@ -443,17 +444,16 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice, care=True)
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice, care=True, alert=self._latest_alert(state))
 
-    def _deliver(self, state, title, message, urgent, care=False):
-        task = asyncio.create_task(self._send(state, title, message, urgent, care))
+    def _deliver(self, state, title, message, urgent, care=False, alert=None):
+        task = asyncio.create_task(self._send(state, title, message, urgent, care, alert))
         self.sending.add(task)
         task.add_done_callback(self.sending.discard)
 
-    async def _send(self, state, title, message, urgent, care=False):
+    async def _send(self, state, title, message, urgent, care=False, alert=None):
         """An urgent message that did not go is tried again after 10, 30 and 60 s, rather than at the next reminder
-        5 min later (fifth review, 11/21)."""
-        began = wall_ms()
+        5 min later (fifth review, 11/21). alert: the id of the alert this message is for, whose state it settles."""
         for wait_s in (*RESEND_S, None):
             results = await notify.send(self.settings["notify"], title, message, urgent=urgent)
             for channel, error in results:
@@ -463,15 +463,23 @@ class Hub:
                 self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error],
                                              "all_failed": all(error for _, error in results)}
                 current = self.alert_states.get(state.id)
-                if current is not None and current["since_ms"] <= began and current["state"] != "sent":
-                    # this alert's own result: a service took it, or every way failed this time
+                if alert is not None and current is not None and current["id"] == alert and current["state"] != "sent":
+                    # this alert's own result, known by its id: an earlier alert's answer coming late was taken for it
+                    # (Codex's review of ab2cf17). A service took it, or every way failed this time.
                     current["state"] = "sent" if any(error is None for _, error in results) else "failed"
             if not urgent or wait_s is None or not any(error for _, error in results):
                 return
             await asyncio.sleep(wait_s)
 
     def _alert_state(self, gateway_id, value):
-        self.alert_states[gateway_id] = {"state": value, "since_ms": wall_ms()}
+        """A new alert in this room, and what is known of its message to staff. Returns its id."""
+        self.alert_count += 1
+        self.alert_states[gateway_id] = {"id": self.alert_count, "state": value, "since_ms": wall_ms()}
+        return self.alert_count
+
+    def _latest_alert(self, state):
+        """The alert a later message about it (told again, a wave, words heard) belongs to: the room's latest one."""
+        return (self.alert_states.get(state.id) or {}).get("id")
 
     def alert_state(self, gateway_id):
         """The latest alert's message to staff in this room: "trying" (not answered yet), "sent" (a service took it),
@@ -1147,7 +1155,7 @@ class Hub:
         room = self.settings["room_name"]
         self._deliver(state, f"{'Practice: ' if practice else ''}Still needs help: {room}",
                       f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
-                      f"first told.", urgent=not practice, care=True)
+                      f"first told.", urgent=not practice, care=True, alert=self._latest_alert(state))
 
     def _guarded(self, part, work, *args):
         try:

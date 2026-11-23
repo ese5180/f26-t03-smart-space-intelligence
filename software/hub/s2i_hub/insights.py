@@ -87,7 +87,9 @@ class Insights:
                 # the day before could not be written: it waits to be, rather than being dropped for the new one
                 # (Codex's review of aea101d)
                 self.waiting[self.today["day"]] = self.today
-            self.today = self._load(day)
+            # a day still waiting to be written is the one taken up again: loaded from the disk, it was older, and its
+            # flush wrote over what waited (Codex's review of 3db1049)
+            self.today = self.waiting.pop(day, None) or self._load(day)
         return self.today
 
     def frame(self, targets, t_ms, expected_fps=None):

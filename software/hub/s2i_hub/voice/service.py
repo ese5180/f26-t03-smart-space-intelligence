@@ -305,7 +305,7 @@ class VoiceService:
 
     ECHO_S = 15   # its own words heard back this long after it began them
 
-    def echo(self, text):
+    def heard_back(self, text):
         """Whether what was heard is its own words come back through the microphone: most of one thing it said in the
         last seconds. "要不要我现在就叫工作人员过来？" heard back was a call for help (Codex's review of 6f366f7). A
         short answer inside it ("叫工作人员") is not most of it, so it is still heard."""

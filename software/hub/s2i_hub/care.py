@@ -358,7 +358,8 @@ class CareWatch:
         if any(since is not None and t_ms - since >= HOLD_MS for since in (watch.jump_ms, watch.far_ms)):
             return self._keep_apart(track, watch, x, y, t_ms, spike=True), True
         if watch.jump_ms is not None or watch.far_ms is not None:
-            watch.risen_ms = None
+            watch.risen_ms = watch.up_ms = None
+            watch.rose = False
             return [], True   # away, for now: it may come back, or hold and leave the concern behind
         if up:
             # Getting up is read without a break, near where they were down: a frame of no posture, a gap or a lost
@@ -366,7 +367,8 @@ class CareWatch:
             watch.risen_ms = watch.risen_ms or t_ms
             watch.rose = t_ms - watch.risen_ms >= RISE_MS
         else:
-            watch.risen_ms = None
+            watch.risen_ms = watch.up_ms = None
+            watch.rose = False
         return [], False
 
     @staticmethod
@@ -451,7 +453,11 @@ class CareWatch:
             low = posture(track) == FLOOR
             up = posture(track) in OFF_THE_FLOOR and heard(track)
             free = True   # not a concern about someone down that has yet to see them get up
-            if watch.floor and not watch.acked and not (watch.rose and not low):   # acknowledged: someone has looked
+            # Seen up for RISE_MS, it is still checked in every frame until the concern ends: a frame with no height, or
+            # a jump, before then starts getting up again (Codex's review of 3db1049: up 1.5 s, then nothing, then one
+            # frame up ended the alert on the old time). Only up and at a person's pace may they walk off and end it.
+            # Acknowledged: someone has looked.
+            if watch.floor and not watch.acked and not (watch.rose and up and crossed <= JUMP_M_S):
                 more, done = self._still_down(track, watch, x, y, t_ms, crossed, low, up)
                 notes += more
                 if done:

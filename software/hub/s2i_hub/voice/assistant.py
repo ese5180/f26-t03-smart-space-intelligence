@@ -523,6 +523,12 @@ class Assistant:
             rest = text   # a name misheard, then a call ("你好小安我摔倒了"): the call, not the name alone (sixth review)
         said = rest if woke else text
         reply_lang = self._lang(lang)
+        heard_back = getattr(self.act, "heard_back", None)
+        if callable(heard_back) and heard_back(said) is True:
+            # Its own words heard back: "要不要我现在就叫工作人员过来？" read as a call, and while it asks after someone
+            # "要不要我叫人来帮你呀" would be read as an answer (Codex's reviews of 6f366f7 and ab2cf17)
+            self._note(U.Meaning(U.NONE, source="echo"), text, lang, woke)
+            return U.Meaning(U.NONE, source="echo")
         if self.asking or self.alarm:
             if woke and not rest:
                 # Its name alone while it asks after someone: the question goes on, not "I'm here" over it (third review)
@@ -538,11 +544,6 @@ class Assistant:
             return U.Meaning("wake")
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
         awake = (self.awake_until is not None and now < self.awake_until) or woke
-        echo = getattr(self.act, "echo", None)
-        if echo is not None and echo(said):
-            # Its own words heard back: "要不要我现在就叫工作人员过来？" read as a call (Codex's review of 6f366f7)
-            self._note(U.Meaning(U.NONE, source="echo"), text, lang, woke)
-            return U.Meaning(U.NONE, source="echo")
         if U.call_level(said) == "tell" and (awake or confirming or self.voice["help_anytime"]):
             # A clear call counts the same whatever is going on: waiting for yes or no, in a conversation or not
             # ("Call 112" after "有人吗？" was no answer, and awake it was not understood: Codex's review of 6f366f7)

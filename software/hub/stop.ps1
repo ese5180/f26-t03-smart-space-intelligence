@@ -14,13 +14,33 @@ function Note([string]$text) {
     Add-Content -Path $log -Value "$(Get-Date -Format s) $text" -Encoding UTF8
 }
 
-function Hub-Processes {
+function All-Hub-Processes {
     # Every Hub (from whichever folder it runs), its voice assistant, and the launcher that waits on its windows
     @(Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" | Where-Object {
         $line = $_.CommandLine
         $line -and (($line -match 'run\.py' -and $line -match '--gateway|--simulate') -or $line -match '-m s2i_hub' -or
                     $line -match 's2i_hub[\\/]voice[\\/]worker\.py' -or $line -match 'software[\\/]hub[\\/]app\.py')
     })
+}
+
+function Hub-Processes {
+    # The Hub this closes: the one holding $port, the supervise and launcher processes above it, and what runs under
+    # them. A Hub on another port, or with another data folder, is left alone (Codex's review of 3db1049). Only when no
+    # Hub holds the port at all (one stuck starting, under a supervise starting it again) are all of them taken.
+    $all = @(All-Hub-Processes)
+    $owner = @(Listening | ForEach-Object { $_.OwningProcess } | Select-Object -First 1)
+    if (-not $owner.Count) { return $all }
+    $byId = @{}
+    foreach ($p in @(Get-CimInstance Win32_Process)) { $byId[[int]$p.ProcessId] = $p }
+    $mine = New-Object System.Collections.Generic.HashSet[int]
+    $id = [int]$owner[0]
+    while ($byId.ContainsKey($id) -and $byId[$id].Name -match '^(python|pythonw|cmd)\.exe$' -and $mine.Add($id)) { $id = [int]$byId[$id].ParentProcessId }
+    $grew = $true
+    while ($grew) {   # and everything under them (the voice worker)
+        $grew = $false
+        foreach ($p in $byId.Values) { if ($mine.Contains([int]$p.ParentProcessId) -and $mine.Add([int]$p.ProcessId)) { $grew = $true } }
+    }
+    @($all | Where-Object { $mine.Contains([int]$_.ProcessId) })
 }
 
 function Listening {
@@ -32,6 +52,7 @@ function Stop-Tree([int]$id) {
 }
 
 $running = (Hub-Processes).Count + (Listening).Count
+$target = @(Hub-Processes)   # who this closes, taken while the Hub still holds its port
 $answered = $false
 if ($running) {
     try {
@@ -55,12 +76,13 @@ if ($running) {
     }
     if (-not $answered) {
         # s2i_hub.supervise would start a Hub stopped outright again: it goes first, with the Hub under it (review of 11/23)
-        foreach ($keeper in @(Hub-Processes | Where-Object { $_.CommandLine -match 's2i_hub\.supervise' })) { Stop-Tree $keeper.ProcessId }
+        foreach ($keeper in @($target | Where-Object { $_.CommandLine -match 's2i_hub\.supervise' })) { Stop-Tree $keeper.ProcessId }
     }
+    function Still-Running { @($target | Where-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }) }
 
-    for ($i = 0; $i -lt 40 -and ((Hub-Processes).Count -or (Listening).Count); $i++) { Start-Sleep -Milliseconds 500 }
+    for ($i = 0; $i -lt 40 -and ((Still-Running).Count -or (Listening).Count); $i++) { Start-Sleep -Milliseconds 500 }
 
-    $left = @(Hub-Processes | Sort-Object { if ($_.CommandLine -match 's2i_hub\.supervise') { 0 } else { 1 } })
+    $left = @(Still-Running | Sort-Object { if ($_.CommandLine -match 's2i_hub\.supervise') { 0 } else { 1 } })
     foreach ($process in $left) { Stop-Tree $process.ProcessId }
     foreach ($socket in Listening) {
         $owner = Get-Process -Id $socket.OwningProcess -ErrorAction SilentlyContinue

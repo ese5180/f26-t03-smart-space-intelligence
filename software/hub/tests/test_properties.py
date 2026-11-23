@@ -1272,8 +1272,9 @@ class Pipeline(RuleBasedStateMachine):
             # Only a concern staff were already told of outlasts a gap in frames (sixth review: a Wi-Fi blip ended the
             # siren with someone still on the floor); nothing new is raised without frames
             # a concern about someone down is kept, and comes to its alert, without frames (review of 11/23, B-003, B-004)
-            assert (snapshot["care"] is None or snapshot["care"]["stage"] == "alert" or snapshot["care"]["floor"]
-                    or snapshot["care"]["abrupt"]), "a concern without fresh frames"
+            # a rest-rule concern (the night rule) has no floor or abrupt in its snapshot (Codex's review of 3db1049)
+            assert (snapshot["care"] is None or snapshot["care"]["stage"] == "alert" or snapshot["care"].get("floor")
+                    or snapshot["care"].get("abrupt")), "a concern without fresh frames"
             assert not self.state.routines.open.keys() - {"dnd", "morning", "silent", "service"}, "a routine open without fresh frames"
         if room == "vacant":
             assert self.run is not None and self.now - self.run >= VACANT_MS, f"vacant after {self.now - (self.run or self.now)} ms of looking"

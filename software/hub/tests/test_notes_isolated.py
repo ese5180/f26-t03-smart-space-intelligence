@@ -43,5 +43,47 @@ class NotesIsolated(unittest.TestCase):
             self.assertIsNone(insights.problem)
 
 
+class AlertReceipts(unittest.TestCase):
+    """Codex's review of ab2cf17: alert A's message, answered after alert B was raised in the same room, made B read
+    "sent", and B's own message failing everywhere after left it so: the voice would then say staff had the message."""
+
+    def after(self, a, b, later=None):
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                hub.settings.values["notify"]["ntfy_url"] = "http://127.0.0.1:9/never"
+                state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+                answers = [a, b] + ([later] if later else [])
+
+                async def send(settings, title, message, urgent=False):
+                    await asyncio.sleep(0)
+                    return answers.pop(0)
+
+                with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.RESEND_S", ()), \
+                        mock.patch.object(hub, "_notes", lambda *args: None):
+                    hub._send_alert(state, {"track": None, "voice": "help", "still_s": 0})        # A: a call for help
+                    hub._send_alert(state, {"track": 1, "floor": True, "still_s": 120})           # B: on the floor
+                    while hub.sending:
+                        await asyncio.sleep(0)
+                    states = [hub.alert_state(state.id)]
+                    if later:
+                        hub._deliver(state, "Still needs help", "x", urgent=True, care=True, alert=hub._latest_alert(state))
+                        while hub.sending:
+                            await asyncio.sleep(0)
+                        states.append(hub.alert_state(state.id))
+                return states
+        return asyncio.run(run())
+
+    def test_an_earlier_alerts_receipt_is_not_this_ones(self):
+        self.assertEqual(self.after([("ntfy", None)], [("ntfy", "refused")]), ["failed"])
+
+    def test_this_alerts_own_receipt_counts_whatever_came_of_the_one_before(self):
+        self.assertEqual(self.after([("ntfy", "refused")], [("ntfy", None)]), ["sent"])
+        self.assertEqual(self.after([("ntfy", None)], [("ntfy", None), ("webhook", "timed out")]), ["sent"])
+
+    def test_a_later_message_about_the_same_alert_that_goes_through_counts(self):
+        self.assertEqual(self.after([("ntfy", None)], [("ntfy", "refused")], later=[("ntfy", None)]), ["failed", "sent"])
+
+
 if __name__ == "__main__":
     unittest.main()

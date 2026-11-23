@@ -75,6 +75,26 @@ class DaysKept(unittest.TestCase):
             self.assertEqual(kept["day"], "2026-11-22")
             self.assertIsNone(insights.problem)
 
+    def test_the_clock_going_back_to_a_day_that_waits_keeps_what_waited(self):
+        """Codex's review of 3db1049: writes failing over midnight, then a note on the day before: [2, 1], not [3, 1]."""
+        from unittest import mock
+        from datetime import datetime
+        import json
+        from s2i_hub.insights import Insights
+        day1 = int(datetime(2026, 11, 22, 23, 59).timestamp() * 1000)
+        day2 = int(datetime(2026, 11, 23, 0, 1).timestamp() * 1000)
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            insights.event("care.check", day1)
+            insights.event("care.check", day1)
+            with mock.patch("s2i_hub.insights.write_whole", side_effect=OSError(28, "full")):
+                insights.event("care.check", day2)
+                insights.event("care.check", day1 + 30_000)   # the clock set back a minute
+            insights.flush()
+            counts = [json.loads((Path(folder) / f"{day}.json").read_text(encoding="utf-8"))["concerns"]
+                      for day in ("2026-11-22", "2026-11-23")]
+            self.assertEqual(counts, [3, 1])
+
 
 class PruneWhileLocked(unittest.TestCase):
     def test_old_history_the_database_refused_to_delete_goes_after_the_next_write(self):

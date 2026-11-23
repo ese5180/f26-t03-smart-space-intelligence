@@ -224,6 +224,35 @@ class NumberMovesOn(unittest.TestCase):
             run.until(130 + (i + 1) / 10, {1: (1.0 + 0.08 * (i + 1), 2.0, "stand")})
         self.assertNotIn("care.cleared", run.kinds())
 
+    def test_up_long_enough_then_no_height_starts_getting_up_again(self):
+        """Codex's review of 3db1049: up 130.0-131.5 s, no posture to 133.0 s, then the first frame up ended the alert."""
+        run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(131.6, {1: (1.0, 2.0, "stand")})
+        run.until(133.1, {1: (1.0, 2.0, None)}).until(133.2, {1: (1.0, 2.0, "stand")})
+        self.assertNotIn("care.cleared", run.kinds())
+        run.until(140, {1: (1.0, 2.0, "stand")})
+        self.assertEqual(run.kinds()[-1], "care.cleared")
+        self.assertGreaterEqual(run.when("care.cleared"), 134.6)   # 1.5 s up again, from 133.1 s
+
+    def test_up_long_enough_then_moving_off_with_no_height_does_not_end_it(self):
+        """Codex's review of 3db1049: up 1.5 s, then no height and 1 m sideways: ended as "moving" at 133.1 s."""
+        run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(131.6, {1: (1.0, 2.0, "stand")})
+        for i in range(15):
+            run.until(131.6 + (i + 1) / 10, {1: (1.0 + 0.07 * (i + 1), 2.0, None)})
+        run.until(145, {1: (2.05, 2.0, None)})
+        self.assertNotIn("care.cleared", run.kinds())
+        self.assertEqual(run.care.snapshot(run.t)["stage"], ALERT)
+
+    def test_up_long_enough_then_a_jump_does_not_end_it(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(131.6, {1: (1.0, 2.0, "stand")})
+        run.until(145, {1: (3.0, 2.0, "stand")})
+        self.assertNotIn("care.cleared", run.kinds())
+        self.assertEqual(run.care.snapshot(run.t)["stage"], ALERT)
+
+    def test_up_without_a_break_still_ends_it_as_before(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(140, {1: (1.0, 2.0, "stand")})
+        self.assertEqual(run.kinds()[-1], "care.cleared")
+        self.assertLess(run.when("care.cleared"), 134)
+
     def test_a_slow_drift_with_no_height_keeps_them_down(self):
         """B-052: with no posture, a 0.5 m drift cleared the floor."""
         run = Run().until(5, {1: (1.0, 2.0, "floor")})

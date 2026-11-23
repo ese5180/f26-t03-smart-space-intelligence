@@ -58,7 +58,10 @@ def supervise(command, folder, sleep=time.sleep, clock=time.monotonic, runs=None
                 code = hub.wait()
                 lived = clock() - began
                 if code in (0, ALREADY_RUNNING):
-                    say(log, f"the Hub ended with {code}; not starting it again")
+                    try:
+                        say(log, f"the Hub ended with {code}; not starting it again")
+                    except OSError:
+                        pass   # a closing decided is kept: the log failing does not start it again (Codex's review of 3db1049)
                     return code
                 fails = 0 if lived >= SETTLED_S else fails + 1
                 wait = WAITS_S[min(fails, len(WAITS_S) - 1)]

@@ -82,7 +82,7 @@ class Unprompted(unittest.TestCase):
 
     def test_its_own_question_heard_back_is_nothing(self):
         a, act = assistant()
-        act.echo = lambda text: U.clean(text) == U.clean("要不要我现在就叫工作人员过来？")
+        act.heard_back = lambda text: U.clean(text) == U.clean("要不要我现在就叫工作人员过来？")
         hear(a, "有人吗？", 0)
         hear(a, "要不要我现在就叫工作人员过来？", 2_000)
         self.assertFalse(helped(act))
@@ -129,9 +129,84 @@ class EchoAndStatus(unittest.TestCase):
     def test_its_own_words_heard_back_are_an_echo_but_a_short_answer_is_not(self):
         service = self.service()
         service.said_log = [(time.time(), U.clean("要不要我现在就叫工作人员过来？"))]
-        self.assertTrue(service.echo("要不要我现在就叫工作人员过来"))
-        self.assertFalse(service.echo("叫工作人员"))
-        self.assertFalse(service.echo("救命"))
+        self.assertTrue(service.heard_back("要不要我现在就叫工作人员过来"))
+        self.assertFalse(service.heard_back("叫工作人员"))
+        self.assertFalse(service.heard_back("救命"))
+
+
+class RealService(unittest.TestCase):
+    """Codex's review of ab2cf17: built as the Hub builds it, the echo canceller's report (self.echo) hid the echo check;
+    once one came in, every call for help failed with TypeError before it was understood."""
+
+    def setUp(self):
+        self.dirs = []
+        self.fresh()
+
+    def fresh(self):
+        import tempfile
+        from s2i_hub.hub import Config, Hub
+        folder = tempfile.TemporaryDirectory()
+        self.dirs.append(folder)
+        self.service = VoiceService(Hub(Config(Path(folder.name))), Path(folder.name) / "models", link=mock.Mock(),
+                                    worker=mock.Mock())
+        self.service.say = mock.Mock(side_effect=self.said)
+        self.service.spoken = mock.Mock(return_value=[])
+
+    def tearDown(self):
+        for folder in self.dirs:
+            folder.cleanup()
+
+    def said(self, key, lang, chime=False, then=None, text=None, parts=None):
+        self.service.said_log.append((time.time(), U.clean({"confirm_help": "要不要我现在就叫工作人员过来？"}.get(key, key))))
+        if then:
+            then()
+
+    def helped(self):
+        return mock.call("help") in self.service.spoken.call_args_list
+
+    def test_its_own_question_heard_back_is_nothing_before_and_after_an_echo_report(self):
+        for report in (False, True):
+            self.fresh()
+            if report:
+                self.service._handle(("echo", {"erle_db": 12}))
+            hear(self.service.assistant, "有人吗？", 0)
+            hear(self.service.assistant, "要不要我现在就叫工作人员过来？", 2_000)
+            hear(self.service.assistant, "要不要我现在就叫工作人员过来？", 3_000)
+            self.assertFalse(self.helped(), report)
+
+    def test_a_real_call_still_counts_after_an_echo_report(self):
+        for said, lang in (("救命", "zh"), ("help", "en"), ("Call 112", "en")):
+            self.fresh()
+            self.service._handle(("echo", {"erle_db": 12}))
+            hear(self.service.assistant, said, 0, lang=lang)
+            self.assertTrue(self.helped(), said)
+            self.assertEqual(self.service.snapshot()["echo"]["erle_db"], 12)   # the page keeps its diagnostics
+
+    def test_ordinary_talk_after_an_echo_report_is_still_understood(self):
+        self.service._handle(("echo", {"erle_db": 12}))
+        self.assertEqual(hear(self.service.assistant, "今天天气不错", 0).kind, U.NONE)
+
+
+class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
+    """Codex's review of ab2cf17."""
+
+    def test_a_weak_call_said_again_is_no_yes(self):
+        a, act = assistant()
+        hear(a, "有人吗？", 0)
+        hear(a, "有人吗？", 3_000)
+        self.assertFalse(helped(act))
+        hear(a, "好", 6_000)
+        self.assertTrue(helped(act))
+
+    def test_falling_and_not_getting_up_with_one_subject_and_a_call_with_where_they_are(self):
+        for said in ("I fell and can't get up", "I fell and cannot get up", "Help! I'm in the bathroom.",
+                     "救命！我在卫生间", "我摔倒了起不来", "i fell down and i cant get up"):
+            self.assertEqual(U.call_level(said), "tell", said)
+
+    def test_a_fall_long_ago_or_someone_else_not_getting_up_is_not_told_at_once(self):
+        for said in ("我去年摔倒了，他现在还是站不起来", "I fell last week. I can't get up before seven.",
+                     "我上周摔倒了，现在早上起不来", "我摔倒过一次，我妈妈现在起不来", "My dad fell and can't get up"):
+            self.assertNotEqual(U.call_level(said), "tell", said)
 
 
 if __name__ == "__main__":

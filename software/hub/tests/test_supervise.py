@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub.__main__ import ALREADY_RUNNING
@@ -37,6 +38,23 @@ class Supervise(unittest.TestCase):
         last, waits, _ = self.run_it(ALREADY_RUNNING)
         self.assertEqual((last, waits), (ALREADY_RUNNING, []))
 
+    def test_a_closing_is_kept_when_the_log_cannot_say_so(self):
+        """Codex's review of 3db1049: the Hub ended with 0, writing that to the log failed, and it was started again."""
+        from s2i_hub import supervise as S
+        real = S.say
+
+        def say(log, text):
+            if "ended with" in text:
+                raise OSError("disk full")
+            real(log, text)
+
+        for code in (0, ALREADY_RUNNING):
+            waits = []
+            with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(S, "say", say):
+                last = supervise(exits_with(code), Path(folder), sleep=waits.append, runs=3)
+                started = (Path(folder) / "hub.log").read_text(encoding="utf-8").count("starting the Hub")
+            self.assertEqual((last, waits, started), (code, [], 1), code)
+
     def test_it_finds_the_hubs_data_folder_in_its_arguments(self):
         self.assertEqual(data_dir(["--gateway", "auto", "--data-dir", "D:/x"]), Path("D:/x"))
         self.assertEqual(data_dir(["--data-dir=D:/y"]), Path("D:/y"))
@@ -58,7 +76,8 @@ class RealStart(unittest.TestCase):
             marker.write_text(json.dumps({"pid": 1, "started_ms": 1, "beat_ms": 2}), encoding="utf-8")
             done = subprocess.run([sys.executable, "-X", "utf8", "-m", "s2i_hub", "--simulate", "--no-voice", "--data-dir", folder,
                                    "--port", str(port), "--images", folder, "--private", folder],
-                                  cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60)
+                                  cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=60)
             # uvicorn ends a port it cannot bind with 1; a startup that fails in the lifespan returns, and gets 4
             self.assertIn(done.returncode, (1, DID_NOT_START), done.stdout + done.stderr)
             self.assertIn("did not start", done.stdout)
