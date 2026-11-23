@@ -474,6 +474,7 @@ class StaffToldAsItIs(unittest.IsolatedAsyncioTestCase):
             async def tell(title, body):
                 told.append(title)
             hub._tell_staff = tell
+            hub._room_observed = lambda now: True   # frames coming from the room
             room = hub.settings["room_name"]
             for change in ({"privacy": {"paused": True}}, {"care": {"enabled": False}}, {"care": {"enabled": True}},
                            {"privacy": {"paused": False}}):
@@ -482,6 +483,27 @@ class StaffToldAsItIs(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0)
             self.assertEqual(told, [f"S2I stopped watching {room} for falls", f"S2I is still not watching {room}",
                                     f"S2I is watching {room} for falls again"])
+            for task in list(hub.tasks):
+                task.cancel()
+
+
+class NotWatchingYet(unittest.IsolatedAsyncioTestCase):
+    async def test_switched_on_with_the_gateway_away_is_not_watching_again(self):
+        """Codex's review 19A: sensing back on with the gateway never connected was told as watching again."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = Hub(Config(Path(folder)))
+            told = []
+
+            async def tell(title, body):
+                told.append(title)
+            hub._tell_staff = tell
+            hub._room_observed = lambda now: False   # the gateway away
+            room = hub.settings["room_name"]
+            for change in ({"privacy": {"paused": True}}, {"privacy": {"paused": False}}):
+                hub.update_settings(change)
+                for _ in range(5):
+                    await asyncio.sleep(0)
+            self.assertEqual(told, [f"S2I stopped watching {room} for falls", f"S2I is not watching {room} yet"])
             for task in list(hub.tasks):
                 task.cancel()
 
@@ -509,6 +531,28 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         listened = self.service.new_stream() - 1
         self.service._heard_before(listened, {"text": "救命"}, 0)
         self.assertEqual(self.told, [("gw-1", "help")])
+
+    def test_a_late_call_goes_by_the_setting_its_stream_had(self):
+        """Codex's review 19A: "Help!" at any time switched on after the stream ended let its late call through."""
+        self.hub.settings["voice"]["help_anytime"] = False
+        self.assertEqual(self.service.gateway(), "gw-1")
+        old = self.service.stream
+        self.service.new_stream()
+        self.hub.settings["voice"]["help_anytime"] = True
+        self.service._heard_before(old, {"text": "救命"}, 0)
+        self.assertEqual(self.told, [], "as it would have been then")
+
+    def test_another_room_does_not_take_the_conversation_with_it(self):
+        """Codex's review 19A: woken in gw-1, moved to gw-2 by hand, and gw-2's "Help!" told staff unwoken."""
+        self.hub.settings["voice"]["help_anytime"] = False
+        self.assertEqual(self.service.gateway(), "gw-1")
+        self.service.assistant.awake_until = 30_000   # woken in gw-1 (as wake() leaves it)
+        self.service.assistant.confirming_ms = 0
+        self.hub.settings["voice"]["gateway"] = "gw-2"
+        self.assertEqual(self.service.gateway(), "gw-2")
+        assistant = self.service.assistant
+        self.assertEqual((assistant.awake_until, assistant.confirming_ms), (None, None))
+        self.assertEqual(assistant.state(1000), "idle")
 
 
 class LightNodeBackUnseen(unittest.TestCase):

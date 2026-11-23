@@ -143,12 +143,16 @@ class VoiceService:
         self._voice_room = choice
         if current is not None and choice != current:
             self.new_stream()   # another room: what was heard is the last room's (Codex's review 16)
+            if getattr(self, "assistant", None) is not None:
+                self.assistant.another_room()   # and so was the conversation (Codex's review 19A)
         return choice
 
     def new_stream(self):
         """A new microphone stream: another room, or the same one connected or begun again. The worker lets go of
         what it was hearing, and what it says it heard before this is the last stream's. Returns its number."""
-        listening = self._listening()
+        # whether a clear call in the stream ending would have told staff then: in a conversation or waiting for an
+        # answer, or "Help!" at any time on then, whatever it is changed to after (Codex's review 19A)
+        listening = self._listening() or bool(self.settings["help_anytime"])
         with self.stream_lock:
             self.stream_open[self.stream] = listening   # the stream ending, as it was
             self.stream_rooms.setdefault(self.stream, getattr(self, "_voice_room", None))   # the first one's too
@@ -173,7 +177,7 @@ class VoiceService:
         level = U.call_level(text)
         if room not in self.hub.states or level is None:
             return
-        if level == "tell" and (self.settings["help_anytime"] or self.stream_open.get(stream)):
+        if level == "tell" and self.stream_open.get(stream):
             # as it would have been told then: with "Help!" at any time switched off, only in a conversation or an
             # answer being waited for (Codex's review 18A)
             self.hub.spoken(room, "help")

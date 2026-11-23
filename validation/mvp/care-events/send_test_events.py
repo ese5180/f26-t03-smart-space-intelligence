@@ -3,7 +3,12 @@
 Stop the Hub first: the gateway keeps one receiver. The script writes nothing to the gateway's shell except an empty line
 to find the prompt and, at the end, `s2i upload`, so the heartbeat with the counts goes up as well.
 
-    python send_test_events.py GATEWAY_IP
+    python send_test_events.py GATEWAY_IP [--port COMx]
+
+With more than one gateway on USB, name the one at GATEWAY_IP with --port: the first that answered was taken, and its
+log could be another gateway's (review of 11/23, B-140). The two test events count in Memfault as a real check-in and
+alert do (room_care_checks, room_care_alerts): run it on a gateway whose counts are for testing. It ends with PASS or
+FAIL: the two events taken, the unknown one refused.
 """
 import socket
 import sys
@@ -22,18 +27,27 @@ SEGGER_VID = 0x1366
 KEEP = ("Care ", "Alert upload", "Diagnostics", "release check")
 
 
-def find_shell():
-    """The gateway's USB console: the J-Link port that answers with the shell prompt."""
-    for port in sorted(info.device for info in list_ports.comports() if info.vid == SEGGER_VID):
+def find_shell(wanted=None):
+    """The gateway's USB console: the J-Link port that answers with the shell prompt. wanted: the one named; without
+    it, the only one: with two, whichever answered first was taken."""
+    found = []
+    ports = [wanted] if wanted else sorted(info.device for info in list_ports.comports() if info.vid == SEGGER_VID)
+    for port in ports:
         link = serial.Serial(port, 115200, timeout=.1)
         link.write(b"\r\n")
         seen, end = b"", time.monotonic() + 2
         while time.monotonic() < end:
             seen += link.read(256)
         if b"uart:~$" in seen:
-            return port, link
-        link.close()
-    return None, None
+            found.append((port, link))
+        else:
+            link.close()
+    if len(found) > 1:
+        for _, link in found:
+            link.close()
+        sys.exit(f"More than one gateway on USB ({', '.join(port for port, _ in found)}): name the one at the address "
+                 f"given with --port")
+    return found[0] if found else (None, None)
 
 
 def show_log(link, stop):
@@ -66,8 +80,8 @@ def last_status(decoder, sock, seconds):
     return last
 
 
-def main(host):
-    port, link = find_shell()
+def main(host, wanted=None):
+    port, link = find_shell(wanted)
     print("USB shell:", port, flush=True)
     stop = threading.Event()
     if link:
@@ -85,6 +99,7 @@ def main(host):
                  p.envelope(p.CARE_EVENT, p.encode_care_event("alert", "floor", sudden=True)))
     after = last_status(decoder, sock, 4)
     print("after:  frames_rejected", after and after["frames_rejected"], flush=True)
+    print("  (the two test events count in Memfault as a real check-in and alert do)", flush=True)
 
     sock.sendall(p.envelope(p.CARE_EVENT, bytes((1, 9, 1, 0))))   # an unknown event must be refused
     bad = last_status(decoder, sock, 3)
@@ -100,10 +115,23 @@ def main(host):
         stop.set()
         time.sleep(.3)
         link.close()
+    # judged: the two taken (nothing more refused), the unknown one refused once
+    counts = [status and status["frames_rejected"] for status in (before, after, bad)]
+    passed = None not in counts and counts[1] == counts[0] and counts[2] == counts[1] + 1
+    print("PASS" if passed else f"FAIL: frames_rejected before, after the two, after the unknown one: {counts}")
     print("done", time.strftime("%H:%M:%S"))
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    wanted = None
+    if "--port" in args:
+        at = args.index("--port")
+        if at + 1 >= len(args):
+            sys.exit(__doc__)
+        wanted = args[at + 1]
+        del args[at:at + 2]
+    if len(args) != 1:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    sys.exit(main(args[0], wanted))

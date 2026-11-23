@@ -1278,11 +1278,22 @@ class Hub:
             return False
         return True
 
+    def _room_observed(self, now):
+        """Whether frames are coming from a real room's gateway now."""
+        return any(state.kind == "gateway" and state.reporting(now) for state in self.states.values())
+
     async def _care_switched(self, care, sensing, was_watching):
         """What staff hear when watching for falls or sensing is switched, S2I staying on: whether the room is watched
         now, and if not, why."""
         room = self.settings["room_name"]
-        if care and sensing:
+        observed = self._room_observed(wall_ms())
+        if care and sensing and not observed:
+            # switched on, and nothing yet comes from the room: not "watching again" with its gateway still away
+            # (Codex's review 19A)
+            await self._tell_staff(f"S2I is not watching {room} yet",
+                                   f"Watching for falls and sensing are on in S2I Hub, but nothing is coming from the "
+                                   f"room's gateway and radar yet, so it is not watching {room}. Check the gateway.")
+        elif care and sensing:
             await self._tell_staff(f"S2I is watching {room} for falls again",
                                    f"Watching for falls and sensing are both on in S2I Hub, so it is watching {room} again.")
         elif not was_watching and care:
