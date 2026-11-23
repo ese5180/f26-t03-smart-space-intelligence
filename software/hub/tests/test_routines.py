@@ -321,6 +321,18 @@ class NightSummary(unittest.TestCase):
         self.assertEqual((twice["in_bed_min"], twice["up_at"], twice["left_unseen"]), (25, None, True),
                          "not 22:10, the first time up")
 
+    def test_lost_in_bed_and_then_seen_out_of_every_bed_is_out_by_then(self):
+        """Codex's review 25A: lost in bed at 22:00, seen out of it 12 s later and about the room all night: in bed
+        510 min, "still there"."""
+        run(self.routines, 1, minute=NIGHT)
+        self.routines.note(*entered("bed"), 0, 22 * 60)
+        self.routines.note(*left("bed", lost=True), 0, 22 * 60)
+        up = lambda t: {"state": "occupied", "since_ms": t, "up_out_of_bed": True}
+        run(self.routines, 1, start_min=1, minute=22 * 60 + 1, occupancy=up)
+        night = self.routines.night
+        self.assertIsNone(self.routines.in_bed_ms)
+        self.assertEqual((round(night["in_bed_ms"] / 60_000), night["up_at"], night["left_unseen"]), (1, None, True))
+
     def test_still_in_bed_at_the_summary_is_counted_to_then(self):
         run(self.routines, 1, minute=NIGHT)
         self.routines.note(*entered("bed"), 0, 23 * 60)

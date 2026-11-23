@@ -1011,6 +1011,37 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertTrue(state.routines.seen_up)
         self.assertNotIn("morning", state.routines.open)
 
+    def test_a_moment_unseen_in_the_larger_of_two_beds_is_not_being_up(self):
+        """Codex's review 25A: out of the smaller of two beds, still in the larger, unseen for a moment as the morning
+        looked: up, and no reminder at 10:00."""
+        from datetime import datetime
+        from s2i_hub.settings import DEFAULTS, merged
+        from s2i_hub.state import GatewayState
+        from tests.test_state import targets
+        outer = {**self.BED, "id": "outer", "x0": -1.5, "x1": 1.5, "y0": 1.0, "y1": 3.0}
+        settings = merged(DEFAULTS, {"routines": {"morning_on": True, "morning_by": "10:00"}})
+        state = GatewayState("gw-1", "gateway", "x", [self.BED, outer], settings)
+        state.connection(True, 0)
+        t0 = int(datetime(2026, 11, 24, 9, 59, 0).timestamp() * 1000)
+
+        def frame(n, people):
+            packet = {**targets(seq=n, frame=n), "gateway_uptime_ms": 1000 + n * 100, "targets": people}
+            state.packet(packet, t0 + n * 100)
+            if n % 10 == 0:
+                state.tick(t0 + n * 100)
+        for n in range(1, 401):          # in both, to 09:59:40
+            frame(n, [{"id": 1, "x_mm": 0, "y_mm": 2000}])
+        left = None
+        for n in range(401, 1000):       # in the larger alone; unseen for 0.5 s round the look after leaving the smaller
+            look = None if left is None else (left // 10 + 1) * 10
+            unseen = look is not None and look - 2 <= n <= look + 2
+            frame(n, [] if unseen else [{"id": 1, "x_mm": 1300, "y_mm": 2700}])
+            if left is None and "bed" not in {key[0] for key in state.zones.present}:
+                left = n                 # the smaller one's leaving has come
+        self.assertIsNotNone(left)
+        self.assertFalse(state.routines.seen_up)
+        self.assertIn("morning", state.routines.open)
+
     def test_where_no_area_is_drawn_is_up(self):
         state = self.state([])
         self.frame(state, 1, 100, 2000, 1000)

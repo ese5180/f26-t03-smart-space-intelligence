@@ -248,6 +248,12 @@ class Routines:
             # and when they last got up is not known: a time from before stood for it, and "still there" for none
             # (Codex's review 24A)
             self.night["up_at"], self.night["left_unseen"] = None, True
+        if occupancy.get("up_out_of_bed") and self.in_bed_ms is not None:
+            # seen out of every bed, every bed known empty, with no getting up seen (their track lost in bed): out by
+            # now, when unknown. Counted on, it was in bed all night with them up (Codex's review 25A)
+            self.night["in_bed_ms"] += max(0, t_ms - self.in_bed_ms)
+            self.in_bed_ms = None
+            self.night["up_at"], self.night["left_unseen"] = None, True
         if occupancy.get("up_out_of_bed") or occupancy["state"] == "vacant":
             # up, or the room known empty, at any hour: a track lost in bed is not them still there. Kept until night,
             # 11:00 in bed and up at 12:00 was in bed from 11:00 at 21:00 (Codex's review 19B); and the room known
