@@ -32,6 +32,11 @@ class RoomServices:
         self.light_off_ms = t_ms + path["hold_s"] * 1000
         return [("service.light", {"on": True, "brightness": path["brightness"], "reason": reason})]
 
+    def forget_tracks(self):
+        """The radar's numbers start again: whoever lit the path is no longer known by one. The light stays on and goes
+        out when its time is up."""
+        self.light_for = set()
+
     def _light_out(self, t_ms):
         self.light_for = set()
         self.light = {"on": False, "brightness": 0, "since_ms": t_ms, "reason": None}

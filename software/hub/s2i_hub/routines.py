@@ -49,6 +49,7 @@ class Routines:
         self.bed_since = None    # when someone last got into bed, at any hour, until seen getting out (B-094)
         self.elsewhere_ms = None  # when someone last came into an area other than a bed, for the morning's next look
         self.out_of_bed = False   # and whether it was getting out of a bed, not only coming into another area
+        self.elsewhere_tracks = set()   # the tracks that came into another area: up once one of them is seen outside every bed
         self.up_ms = None        # when someone was seen out of bed at night
         self.up_counted = False
         self.seen_up = False     # someone was up and about this morning
@@ -183,7 +184,11 @@ class Routines:
             # in it for up, and its note can come before the bed's (Codex's review 22A, B-095); and out of one of two
             # beds drawn over each other is still in the other (Codex's review 23A). Up in the night is not this morning
             if minute >= MORNING_FROM:
+                if self.elsewhere_ms is None:
+                    self.elsewhere_tracks = set()
                 self.out_of_bed = (self.elsewhere_ms is not None and self.out_of_bed) or place == "bed"
+                if place != "bed":
+                    self.elsewhere_tracks.add(detail.get("track"))
                 self.elsewhere_ms = t_ms
         if place == "bed":
             self._bed_times(t_ms, minute, arriving, detail.get("lost"))
@@ -283,6 +288,20 @@ class Routines:
                                                         "left_unseen": night["left_unseen"]}))
         return notes
 
+    def _seen_outside(self, occupancy):
+        """One of the tracks that came into another area seen outside every bed now; for a note with no track, or
+        a room that does not say whose, anyone."""
+        tracks = occupancy.get("outside_tracks")
+        return any(track in tracks if track is not None and tracks is not None else bool(occupancy.get("outside_beds"))
+                   for track in self.elsewhere_tracks)
+
+    def forget_tracks(self):
+        """The radar's numbers start again: coming into another area under a number says nothing of whose it is now.
+        Getting out of a bed stays."""
+        if self.elsewhere_ms is not None and not self.out_of_bed:
+            self.elsewhere_ms = None
+        self.elsewhere_tracks = set()
+
     def _morning(self, t_ms, minute, occupancy):
         by = clock_minutes(self.settings["routines"]["morning_by"])
         slept = self.ticked_ms is not None and self.ticked_ms < t_ms - minute * 60_000  # a computer can sleep through the small hours
@@ -297,10 +316,11 @@ class Routines:
         # let go). Out of a bed, the bed's own word: up unless someone is in a bed's area now, with no bed holding them,
         # and then the next look says which (one frame back in the bed's area took getting up away, Codex's review
         # 28A). Into another area only, which can be drawn over a bed's edge: up once someone is seen outside every bed;
-        # a frame with nobody in it says nothing (it was taken for up, Codex's review 29A).
+        # a frame with nobody in it says nothing (it was taken for up, Codex's review 29A). Seen outside: the one that
+        # came into it, not anyone, a visitor across the room was taken for the one by the bed (Codex's review 30A).
         out = self.elsewhere_ms is not None and self.bed_since is None and not occupancy.get("in_bed")
         in_area = bool(occupancy.get("in_bed_area"))
-        elsewhere = out and (not in_area if self.out_of_bed else bool(occupancy.get("outside_beds")))
+        elsewhere = out and (not in_area if self.out_of_bed else self._seen_outside(occupancy))
         undecided = out and not elsewhere
         if not undecided:
             self.elsewhere_ms = None

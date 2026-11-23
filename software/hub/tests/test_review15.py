@@ -1354,6 +1354,94 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual([on for _, on in switched], [True, False], "out once they are back in bed")
         self.assertGreater(switched[1][0], 6100)
 
+    def test_a_new_track_held_in_bed_in_the_frame_the_old_one_is_lost_is_them_found(self):
+        """Codex's review 30A: in the only bed, track 1 lost and track 2, in the same place, held by the bed in the same
+        frame; then track 2 out of bed for real at 22:10:12: taken for lost in bed, and no getting up."""
+        from datetime import datetime
+        state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        at = {}
+        for n in range(1, 6400):
+            if n < 6000:
+                people = [{"id": 1, "x_mm": 0, "y_mm": 2000}]
+            elif n < 6007:
+                people = []                                       # unseen 0.7 s
+            elif n < 6105:
+                people = [{"id": 2, "x_mm": 0, "y_mm": 2000}]     # a new number where they were
+            else:
+                people = [{"id": 2, "x_mm": 0, "y_mm": 2000 + min(n - 6105, 20) * 100}]   # and out of bed, to 4 m
+            for kind, detail in frame(n, people):
+                if kind in ("zone.entered", "zone.left") and detail.get("kind") == "bed":
+                    at.setdefault(n, []).append((kind, detail["track"], detail.get("lost")))
+        self.assertEqual(sorted(at.get(6010, [])), [("zone.entered", 2, None), ("zone.left", 1, True)], at)
+        self.assertIn(("zone.left", 2, False), at.get(6122, []), at)
+        self.assertIsNone(state.routines.in_bed_ms)
+        self.assertIsNotNone(state.routines.night["up_at"], "out of bed for real, at 22:10")
+        self.assertFalse(state.routines.night["left_unseen"])
+
+    def test_two_in_one_bed_a_metre_apart_are_two(self):
+        """The resident lost in the bed at x=-0.5 m, the other one in it at x=0.5 m held all along and then up: the
+        other is not the resident found again, and the resident's night in bed goes on."""
+        from datetime import datetime
+        state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        for n in range(1, 6500):
+            people = [{"id": 1, "x_mm": -500, "y_mm": 2000}] if n < 6000 else []
+            if 100 <= n < 6300:
+                people.append({"id": 2, "x_mm": 500, "y_mm": 4500 - min(n - 100, 25) * 100})   # walks in, lies there
+            elif 6300 <= n < 6330:
+                people.append({"id": 2, "x_mm": 500, "y_mm": 2000 + min(n - 6300, 25) * 100})  # and up, out of sight
+            frame(n, people)
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
+        self.assertIsNone(state.routines.night["up_at"])
+
+    def test_a_visitor_across_the_room_is_not_the_one_by_the_bed_up(self):
+        """Codex's review 30A: the walkway over the bed's edge held the one by the bed first, the bed was still to; a
+        visitor across the room, outside every bed, was taken for them up, and no reminder at 10:00."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+        state, frame = self.zoned([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                  datetime(2026, 11, 24, 9, 59, 55))
+        for n in range(1, 400):
+            people = [{"id": 2, "x_mm": 3800, "y_mm": 6000 - min(n, 40) * 100}]   # the visitor walks in, to 3.8 m, 2 m
+            if n >= 23:   # walks to the bed's edge (a track appearing where it stands is taken for a ghost), then in
+                people.append({"id": 1, "x_mm": 1100 if n < 49 else 950, "y_mm": 2000 + max(0, 43 - n) * 100})
+            frame(n, people)
+        self.assertFalse(state.routines.seen_up)
+        self.assertIn("morning", state.routines.open)
+
+    def test_after_the_gateway_starts_again_the_same_number_into_bed_is_someone_else(self):
+        """Codex's review 30A: the resident out of bed, the path lit for track 1; the gateway started again, and someone
+        else into another bed as the new stream's track 1 put it out."""
+        from datetime import datetime
+        from s2i_hub.settings import DEFAULTS, merged
+        from s2i_hub.state import GatewayState
+        from tests.test_state import targets
+        other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
+        state = GatewayState("gw-1", "gateway", "x", [self.BED, other], merged(DEFAULTS, {}))
+        state.connection(True, 0)
+        t0 = int(datetime(2026, 11, 24, 22, 0, 0).timestamp() * 1000)
+        switched, entered, on_after = [], [], None
+        for n in range(1, 6300):
+            boot, seq = (1, n) if n < 6030 else (2, n - 6029)   # the gateway starts again at 22:10:03
+            if n < 6000:
+                people = [{"id": 1, "x_mm": 0, "y_mm": 2000}]
+            elif n < 6030:
+                people = [{"id": 1, "x_mm": 0, "y_mm": 2000 + min(n - 6000, 13) * 100}]   # up, the path lit
+            elif n >= 6050:   # someone else, the new stream's track 1, walks into the other bed
+                people = [{"id": 1, "x_mm": 2700, "y_mm": 6000 - min(n - 6050, 25) * 100}]
+            else:
+                people = []
+            packet = {**targets(boot=boot, seq=seq, frame=n), "gateway_uptime_ms": 1000 + seq * 100, "targets": people}
+            notes = state.packet(packet, t0 + n * 100)
+            if n % 10 == 0:
+                notes = notes + state.tick(t0 + n * 100)
+            switched += [(n, detail["on"]) for kind, detail in notes if kind == "service.light"]
+            entered += [n for kind, detail in notes if kind == "zone.entered" and detail.get("zone") == "other"]
+            if n == 6110:
+                on_after = state.services.light["on"]
+        self.assertEqual(switched[0], (6017, True), switched)
+        self.assertTrue(entered and entered[0] < 6110, entered)
+        self.assertTrue(on_after, f"still lit, someone else into bed under the old number: {switched}")
+
     def test_one_frame_back_in_the_bed_after_getting_out_is_still_up(self):
         """Codex's review 28A: out of the only bed at 09:59:51.9, its note at 09:59:52.9, and at the next look, 09:59:53.0,
         one frame of them in the bed's area: up was let go, and at 10:00 they were said not to be up."""

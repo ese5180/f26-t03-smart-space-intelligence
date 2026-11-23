@@ -146,6 +146,23 @@ def _open_concerns(care, rest):
     return out
 
 
+FOUND_M = 0.5   # someone held by a bed this near where one was lost in it is them found again, or in their place
+
+
+def _found_again(lost, here, areas):
+    """Whether one lost in a bed is held by a bed again: someone in one now within FOUND_M of where they were last
+    seen; with no last place known, someone in the bed they were lost in. Two in one bed, a metre apart, are two."""
+    zone_id, _, at = lost
+    for last in here:
+        x, y = last.get("x_mm", 0) / 1000, last.get("y_mm", 0) / 1000
+        if at is None:
+            if zone_id in areas and contains(areas[zone_id], x, y, ZONE_MARGIN_M):
+                return True
+        elif math.hypot(x - at[0], y - at[1]) <= FOUND_M:
+            return True
+    return False
+
+
 class GatewayState:
     def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR, outline=None):
         self.id = gateway_id
@@ -313,13 +330,17 @@ class GatewayState:
                 return True
         return False
 
-    def _outside_beds(self, now_ms):
-        """Someone in the frame now outside every bed area, by the margin a track must clear to leave one."""
+    def _outside_tracks(self, now_ms):
+        """The tracks in the frame now outside every bed area, by the margin a track must clear to leave one."""
         if not self._frame_is_fresh(now_ms) or not self.frame or not self.frame.get("targets"):
-            return False
+            return set()
         beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
-        return any(not any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M) for zone in beds)
-                   for target in self.frame["targets"])
+        return {target.get("id") for target in self.frame["targets"]
+                if not any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M) for zone in beds)}
+
+    def _outside_beds(self, now_ms):
+        """Someone in the frame now outside every bed area."""
+        return bool(self._outside_tracks(now_ms))
 
     def _up_out_of_bed(self, now_ms):
         """Someone seen now outside every bed area, with every bed known empty: for the morning rule, up (B-095). Known
@@ -590,16 +611,18 @@ class GatewayState:
         someone_before = bool(self.bed_tracks)
         self.bed_tracks = set(held)
         for kind, detail in beds:
-            if kind == "zone.entered":   # someone where one was lost in a bed: found again, or in their place
-                # by where they are: by the areas touching, someone into the far end of a bed drawn 20 cm over the
-                # resident's was taken for the resident found (Codex's review 29A)
-                last = getattr(self.zones.present.get((detail.get("zone"), detail.get("track"))), "last", None) or {}
-                if last:
-                    x, y = last.get("x_mm", 0) / 1000, last.get("y_mm", 0) / 1000
-                    self.bed_lost = {(zone_id, track) for zone_id, track in self.bed_lost
-                                     if not (zone_id in areas and contains(areas[zone_id], x, y, ZONE_MARGIN_M))}
-            elif detail.get("lost"):
-                self.bed_lost.add((detail.get("zone"), detail.get("track")))
+            if kind == "zone.left" and detail.get("lost"):
+                last = self.zones.departed.get((detail.get("zone"), detail.get("track"))) or {}
+                at = (last["x_mm"] / 1000, last["y_mm"] / 1000) if "x_mm" in last and "y_mm" in last else None
+                self.bed_lost.add((detail.get("zone"), detail.get("track"), at))
+        # found again: someone held by a bed now, where one was last seen lost in it, once the whole frame is in. By
+        # where they are, not by the areas touching: someone into the far end of a bed drawn 20 cm over the resident's
+        # was taken for the resident found (Codex's review 29A); and checked as each one came in, a new track in the
+        # same frame as the old one's loss, in the same place, was not taken for them (Codex's review 30A)
+        if self.bed_lost:
+            here = [presence.last for (zone_id, _), presence in self.zones.present.items()
+                    if presence.confirmed and presence.last and areas.get(zone_id, {}).get("kind") == "bed"]
+            self.bed_lost = {lost for lost in self.bed_lost if not _found_again(lost, here, areas)}
         if not someone_before and self.bed_tracks:
             first = next((i for i in bed if notes[i][0] == "zone.entered"), None)
             return only(first, notes[first] if first is not None else None)
@@ -733,8 +756,16 @@ class GatewayState:
         self.bodies = Bodies()
         self.facing = Facing()
         self._reset_info()
+        self._new_tracks()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
+
+    def _new_tracks(self):
+        """The radar's track numbers start again (the gateway or the radar node started again, and the radar's board
+        with it): a number heard before is someone else now. The night path held one for whoever lit it, and someone
+        else into bed under the same number put it out (Codex's review 30A)."""
+        self.services.forget_tracks()
+        self.routines.forget_tracks()
 
     def _frame_is_fresh(self, now_ms):
         return self.frame is not None and abs(now_ms - self.frame["t_ms"]) <= FRAME_EXPIRY_MS  # abs: the clock can be put back
@@ -991,6 +1022,7 @@ class GatewayState:
         boot = p["node_boot_id"]
         if self.radar.boot_id is not None and boot != self.radar.boot_id:
             notes.append(("radar.rebooted", {"boot_id": boot}))
+            self._new_tracks()
         self.radar.boot_id = boot
         self.radar.status = {k: p[k] for k in protocol.STATUS_FIELDS} | {key: p.get(key) for key in ("points_peak", "processing_us", "sending_us")} \
             | {"profile": p.get("profile", "standard"), "frame_ms": p.get("frame_ms") or protocol.FRAME_MS}
@@ -1064,7 +1096,8 @@ class GatewayState:
         if not reporting:
             notes += self.care.tick(now_ms)
         occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms), "in_bed": self._in_bed(),
-                     "in_bed_area": self._in_bed_area(now_ms), "outside_beds": self._outside_beds(now_ms)}
+                     "in_bed_area": self._in_bed_area(now_ms), "outside_beds": self._outside_beds(now_ms),
+                     "outside_tracks": self._outside_tracks(now_ms)}
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting)
 
