@@ -415,10 +415,12 @@ THINGS = re.compile(r"手机|电脑|电视|遥控|机器|网络|屏幕|\b(phone|
 # An event said not to have happened, taken out of its clause before anything is looked for in it: "他没有晕倒" and "My
 # father never fainted" were told at once (Codex's review of 11b729f). Not "没有呼吸" or "not breathing", which is the
 # emergency itself.
-NOT_HAPPENED = re.compile(r"(没有?|并没有?|从来没有?|从没|不曾|未)(摔倒|摔|跌倒|滑倒|晕倒|昏倒|晕过去|昏过去|倒在地上|倒地)(过)?|"
+NOT_HAPPENED = re.compile(r"(没有?|并没有?|从来没有?|从没|不曾|未)(摔倒|摔|跌倒|滑倒|晕倒|昏倒|晕过去|昏过去|倒在地上|倒地|"
+                          r"失去意识|失去知觉|不省人事)(过)?|"
+                          r"不是(没有?反应|没有?意识|叫不醒|昏迷)|"
                           r"\b(never|didn'?t|did not|hasn'?t|has not|haven'?t|have not|wasn'?t|was not|isn'?t|is not|not)\s+"
                           r"(ever\s+|really\s+|actually\s+)?(fall|fell|fallen|faint|fainted|collapse|collapsed|pass out|passed out|"
-                          r"unconscious|on the (floor|ground))\b", re.I)
+                          r"unconscious|unresponsive|on the (floor|ground)|lose consciousness|lost consciousness)\b", re.I)
 ALMOST = re.compile(r"差点|差一点|几乎|险些|\balmost\b|\bnearly\b", re.I)
 
 

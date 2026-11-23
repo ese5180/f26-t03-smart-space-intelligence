@@ -231,6 +231,10 @@ class Care(unittest.TestCase):
         self.still(1, NOON + 6000, x_mm=3000)
         self.still(1, NOON + 7000)
         self.still(6, NOON + 8000, "floor")
+        # still on the floor after someone looked (B-050): a wave ends the wait, they are asked again, and the next
+        # wave is passed on in that new concern
+        self.assertEqual(kinds(self.care.waved(1)), [])
+        self.assertIn("care.check", kinds(self.still(1, NOON + 14_000, "floor")))
         self.assertEqual(kinds(self.care.waved(1)), ["care.waved"])
 
 

@@ -33,7 +33,6 @@ const HUB_PATIENCE_MS = 8000;
 // The Hub sends its state every second: none for this long, with the connection still open, and what is shown is no
 // longer what is going on (review of 11/23, B-014: stuck or failing, the figure still moved and new alerts never came)
 const STATE_STALE_MS = 5000;
-const STATE_RECOVER_MS = 700;   // the Hub sends its state once a second; a backlog arrives far closer together
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'lights', 'voice', 'devices', 'software', 'history', 'settings'];
@@ -297,7 +296,8 @@ let lastStateMs = null;   // when the Hub's state last came, by this page's own 
 // points are not shown meanwhile, and the banner says so (B-014; Codex's review of fac9b7a)
 let stateStale = false;
 let connectionHadState = false;   // a new connection's first state is current: nothing can have queued behind it
-let recoverFrom = null;           // after a stall on this connection, when the first state came again
+let freshStateT = null;           // after a stall on this connection, when the Hub made the state it gave just now
+let askingFresh = false;
 let toastTimer = null;
 let heardCue = '';
 
@@ -1110,9 +1110,13 @@ function chime() {
   }
 }
 
+// On the care card and on the bar every page shows: staff may be on any page when the browser keeps sound off
+// (Codex's review of 6a5bf7f)
 function soundBlocked(blocked) {
-  const note = $('sound-blocked');
-  if (note) note.hidden = !blocked;
+  for (const id of ['sound-blocked', 'sound-blocked-bar']) {
+    const note = $(id);
+    if (note) note.hidden = !blocked;
+  }
 }
 
 // Any click lets the browser play sound: the note goes once it can
@@ -1819,7 +1823,7 @@ function staleWords() {
 function hubGone(stalled = false) {
   hubLostMs ??= performance.now();
   stateStale = true;
-  recoverFrom = null;
+  freshStateT = null;
   for (const g of hub?.gateways ?? []) {
     g.connected = false;
     g.alerts = [];
@@ -1844,20 +1848,28 @@ setInterval(() => {
 }, 1000);
 
 // Whether this state is live and may be shown. A new connection's first state is. After a stall on an open connection,
-// a state that had queued during it came first and was taken for live: two states a second apart, as the Hub sends
-// them, say it is sending again; a burst of old ones comes all at once (Codex's review of fac9b7a).
-function liveState() {
-  const now = performance.now();
+// states that queued during it come first, however far apart they arrive (Codex's reviews of fac9b7a and 6a5bf7f): the
+// page asks the Hub for its state as it is now, and only a pushed state made no earlier than that one is live.
+function liveState(message) {
   if (!connectionHadState) {
     connectionHadState = true;
     return true;
   }
   if (!stateStale) return true;
-  if (recoverFrom === null) {
-    recoverFrom = now;
+  if (freshStateT === null) {
+    askFresh();
     return false;
   }
-  return now - recoverFrom >= STATE_RECOVER_MS;
+  return message.t_ms >= freshStateT;
+}
+
+function askFresh() {
+  if (askingFresh) return;
+  askingFresh = true;
+  fetch('/api/state', {cache: 'no-store'}).then((answer) => answer.json())
+    .then((state) => { if (stateStale && typeof state.t_ms === 'number') freshStateT = state.t_ms; })
+    .catch(() => {})
+    .finally(() => { askingFresh = false; });
 }
 
 let savedShape = null;   // the room as last saved, for words about its walls
@@ -1889,7 +1901,7 @@ function connect() {
     lastStateMs = performance.now();   // its first state is due within a second
     stateStale = true;
     connectionHadState = false;
-    recoverFrom = null;
+    freshStateT = null;
   });
   socket.addEventListener('close', () => {
     if (closing.closing) {
@@ -1903,10 +1915,10 @@ function connect() {
     const message = JSON.parse(event.data);
     if (message.type === 'state') {
       lastStateMs = performance.now();
-      if (!liveState()) return;
+      if (!liveState(message)) return;
       if (stateStale) {
         stateStale = false;
-        recoverFrom = null;
+        freshStateT = null;
         hubLostMs = null;
         $('hub-lost').hidden = true;
         if (selected) loadTimeline();   // what came while it was stuck or away

@@ -680,6 +680,9 @@ class CareMachine(RuleBasedStateMachine):
         if watch and not watch.lost and not watch.floor and watch.stage != ALERT:
             source = "ack" if watch.acked else "wave"   # acknowledged is kept until they move, waving or not
             self.quiet[track] = watch.x, watch.y, self.now, source, None
+        held = self.quiet.get(track)
+        if held and held[4] is not None and watch is not None and watch.floor and watch.stage == OK:
+            self.quiet[track] = (*held[:4], self.now)   # a wave from the floor ends the wait after someone looked (B-050)
         calling = watch is not None and watch.stage != OK and (watch.floor or watch.stage == ALERT) and track not in self.told
         notes = self.care.waved(track)
         assert not calling or kinds(notes) == ["care.waved"], "a wave for help went unheard"

@@ -160,6 +160,9 @@ class CareWatch:
                 watch.stage = OK
             watch.acked = True
             if watch.floor and reason != "off":
+                # still a floor watch: only them seen getting up, for RISE_MS, ends it; one frame misread as standing
+                # took the place of the concern, and nobody was asked again (Codex's review of 6a5bf7f)
+                watch.acked = False
                 watch.waved_off = False
                 watch.still_ms = (watch.seen_ms if t_ms is None else t_ms) + ACK_HOLD_MS
                 watch.wave_noted = False
@@ -178,6 +181,11 @@ class CareWatch:
         if watch is None:
             return []
         if watch.floor or watch.stage == ALERT:
+            if watch.stage == OK and watch.floor and watch.still_ms > watch.seen_ms:
+                # after someone looked (acknowledge), a wave from the floor ends the wait: they are asked about again at
+                # the next frame, rather than ACK_HOLD_MS on (B-050)
+                watch.still_ms = watch.seen_ms - self._limits(watch)[0]
+                return []
             if watch.stage == OK or watch.wave_noted:
                 return []
             watch.wave_noted = True

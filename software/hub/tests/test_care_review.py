@@ -320,6 +320,21 @@ class AfterSomeoneLooked(unittest.TestCase):
         run.until(700, {1: (1.0, 2.0, "stand")})
         self.assertEqual(run.kinds().count("care.check"), 1)
 
+    def test_one_frame_up_and_then_lost_after_someone_looked_is_asked_about_again(self):
+        """Codex's review of 6a5bf7f: alert at 120 s, They are OK at 131 s, one frame read standing, then no track: by
+        490 s the concern was gone and nobody was asked again."""
+        from s2i_hub.care import ACK_HOLD_MS
+        run = Run().until(131, {1: (1.0, 2.0, "floor")})
+        run.care.acknowledge(t_ms=run.t)
+        run.until(131.1, {1: (1.0, 2.0, "stand")})
+        run.until(131 + ACK_HOLD_MS / 1000 + 200, {})
+        self.assertEqual(run.kinds().count("care.check"), 2)
+
+    def test_they_are_all_ok_answers_every_concern_shown(self):
+        run = Run().until(140, {1: (1.0, 2.0, "floor"), 2: (3.0, 2.0, "floor")})
+        cleared = [detail["track"] for kind, detail in run.care.acknowledge(t_ms=run.t) if kind == "care.cleared"]
+        self.assertEqual(sorted(cleared), [1, 2])
+
     def test_switched_off_keeps_everyone_quiet_until_they_move(self):
         run = Run().until(130, {1: (1.0, 2.0, "floor")})
         run.care.acknowledge("off", t_ms=run.t)

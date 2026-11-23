@@ -30,6 +30,11 @@ export class FlatStage {
     try {
       for (const canvas of host.querySelectorAll('canvas:not(.zone-overlay)')) canvas.remove();   // a renderer made half way
       host.dataset.flat = 'true';
+      if (!this.overlayContext) {
+        // nothing can be drawn, so nothing is to be drawn blind: areas are set in their forms (Codex's review of 6a5bf7f)
+        overlayCanvas.style.pointerEvents = 'none';
+        host.dataset.draw = 'off';
+      }
       const note = document.createElement('p');
       note.className = 'stage-flat';
       note.setAttribute('role', 'status');
