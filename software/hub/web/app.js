@@ -294,6 +294,8 @@ let eventsPaged = false;    // its first page is here: until then there is no ea
 let eventsCaught = null;    // behind: {of, list} of the events that come meanwhile, of that room and group, for Show latest
 let selects = 0;            // each choice of a room numbered: only the last one's History is asked for
 let webBuild = null;        // the build of the page the Hub served when this one was loaded
+let failedPage = null;      // the page shown, if its reads were not answered
+const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
 const EVENTS_PAGE = 200;
 let history = [];
@@ -416,7 +418,12 @@ async function loadHistory() {
     renderDetail(current());
     return;
   }
-  const response = await fetch(`/api/devices/${encodeURIComponent(asked)}/history`);
+  let response;
+  try {
+    response = await fetch(`/api/devices/${encodeURIComponent(asked)}/history`);
+  } catch {
+    return;   // what was shown stays (review C5-13, B-082)
+  }
   if (response.ok && asked === selected) {
     history = await response.json();
     renderDetail(current());
@@ -432,7 +439,14 @@ function recordingName(name) {
 }
 
 async function loadRecordings() {
-  const list = await (await fetch('/api/recordings')).json();
+  let list;
+  try {
+    const response = await fetch('/api/recordings');
+    if (!response.ok) throw new Error('not read');
+    list = await response.json();
+  } catch {
+    return;   // the list shown stays (review C5-13, B-082)
+  }
   const worthPlaying = list.filter((item) => item.bytes >= MIN_RECORDING_BYTES);
   $('recordings-empty').hidden = worthPlaying.length > 0;
   $('recording-rows').replaceChildren(...worthPlaying.map((item) => {
@@ -1872,7 +1886,14 @@ function renderRestore() {
 }
 
 async function loadLayouts(note) {
-  const versions = await (await fetch(`${ROOM_API}/versions`)).json();
+  let versions;
+  try {
+    const response = await fetch(`${ROOM_API}/versions`);
+    if (!response.ok) throw new Error('not read');
+    versions = await response.json();
+  } catch {
+    versions = [];   // the older layouts left out until the Hub answers (review C5-13, B-082)
+  }
   const picker = $('zone-versions');
   picker.replaceChildren(...versions.slice().reverse().map((v) => {
     const label = `${moment(v.saved_ms)}, ${areaCount(v.zones)}`;
@@ -1889,12 +1910,31 @@ async function loadLayouts(note) {
 
 // Unsaved changes wait here until the person comes back to them.
 async function openEditor() {
-  const layout = await (await fetch(`${ROOM_API}/layout`)).json();
-  if (page !== 'areas') return;
+  let layout;
+  try {
+    const response = await fetch(`${ROOM_API}/layout`);
+    if (!response.ok) throw new Error('not read');
+    layout = await response.json();
+  } catch {
+    // said under the areas, and the editor not shown on nothing (review C5-13, B-082)
+    zoneNote = NOT_ANSWERING;
+    renderZoneForm();
+    return false;
+  }
+  if (page !== 'areas') return true;
   if (!editor.dirty) editor.load(layout.zones, pickedZone);
   editor.show(pickedZone);
   pickedZone = null;
   await loadLayouts(layout.version ? 'All changes saved.' : 'This is the sample room.');
+}
+
+// A page whose reads the Hub did not answer is opened again once it answers; one that opened is left as it is, its
+// drafts with it (review C5-13, B-082: opened while the Hub was away, a page stayed empty or "Checking..." for good).
+function remember(opening) {
+  const at = page;
+  failedPage = null;
+  Promise.resolve(opening).then((ok) => { if (ok === false && page === at) failedPage = at; },
+    () => { if (page === at) failedPage = at; });
 }
 
 function setPage(next) {
@@ -1927,17 +1967,17 @@ function setPage(next) {
   if (leaving === 'voice' && page !== 'voice') voicePage.close();
   if (drawing) stage.setView('plan');
   else if (leaving === 'areas' || leaving === 'room') stage.setView(view);
-  if (page === 'areas') openEditor();
-  if (page === 'room') roomPage.open();
-  if (page === 'settings') settingsPage.open();
+  if (page === 'areas') remember(openEditor());
+  if (page === 'room') remember(roomPage.open());
+  if (page === 'settings') remember(settingsPage.open());
   if (page === 'devices') loadDevices();
   if (page === 'history') {
     loadRecordings();
     loadEvents();
   }
-  if (page === 'software') softwarePage.open();
-  if (page === 'lights') lightsPage.open();
-  if (page === 'voice') voicePage.open();
+  if (page === 'software') remember(softwarePage.open());
+  if (page === 'lights') remember(lightsPage.open());
+  if (page === 'voice') remember(voicePage.open());
   render();
   renderEvents();
 }
@@ -1976,7 +2016,12 @@ function concernRow(c) {
 async function loadAlerts() {
   const asked = selected;
   if (!asked) return;
-  const response = await fetch(`/api/incidents?gateway=${encodeURIComponent(asked)}&days=${$('alerts-days').value}`);
+  let response;
+  try {
+    response = await fetch(`/api/incidents?gateway=${encodeURIComponent(asked)}&days=${$('alerts-days').value}`);
+  } catch {
+    return;   // what was shown stays (review C5-13, B-082)
+  }
   if (!response.ok || asked !== selected) return;
   const concerns = await response.json();
   alertRows = concerns.map(concernRow);
@@ -2045,7 +2090,16 @@ async function runChecks() {
   const list = $('checks');
   list.hidden = false;
   list.replaceChildren(Object.assign(document.createElement('li'), {textContent: 'Checking...'}));
-  const checks = await (await fetch('/api/check')).json();
+  let checks;
+  try {
+    const response = await fetch('/api/check');
+    if (!response.ok) throw new Error('not read');
+    checks = await response.json();
+  } catch {
+    // not "Checking..." for ever (review C5-13, B-082)
+    list.replaceChildren(Object.assign(document.createElement('li'), {textContent: NOT_ANSWERING}));
+    return;
+  }
   list.replaceChildren(...checks.map((check) => {
     const item = document.createElement('li');
     item.dataset.good = check.good;
@@ -2187,6 +2241,10 @@ function connect() {
         if (selected) loadTimeline();   // what came while it was stuck or away
         if (selected && page === 'history') loadEvents();
         loadShape(page === 'room');     // and the room, drawn again elsewhere meanwhile (review C5-22, B-132)
+        if (failedPage && failedPage === page) {   // and the page that could not be read before (B-082)
+          failedPage = null;
+          setPage(page);
+        }
       }
       hub = message;
       // the Hub serves another build of this page now (it was updated): told, and the page is loaded again when it is

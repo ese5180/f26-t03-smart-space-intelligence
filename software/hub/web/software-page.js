@@ -82,7 +82,14 @@ export class SoftwarePage {
   }
 
   async open() {
-    this.details = await (await fetch('/api/software')).json();
+    try {
+      const response = await fetch('/api/software');
+      if (!response.ok) throw new Error('not read');
+      this.details = await response.json();
+    } catch {
+      this.say('S²I Hub is not responding. Try again in a moment.');   // said, not left empty (review C5-13, B-082)
+      return false;
+    }
     for (const entry of this.rows.values()) {
       if (!entry.pick) continue;
       const chosen = entry.pick.value;
@@ -90,6 +97,7 @@ export class SoftwarePage {
       if (chosen) entry.pick.value = chosen;
     }
     this.render();
+    return true;
   }
 
   choices(entry) {

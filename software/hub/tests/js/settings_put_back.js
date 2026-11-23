@@ -358,5 +358,15 @@ async function settle() {
   gets[1].fail();
   await settle();
   out.counted_late = {shown: page.shownValues().room_name, field: room.value};
+
+  // opened while the Hub does not answer: said so, nothing filled, and the page told it was not read (B-082)
+  page = fresh();
+  page.values = undefined;
+  const unread = page.open();
+  await settle();
+  gets[0].fail();
+  gets[1].answer({height: 2, unit: 'm', entered: true});
+  const read_it = await unread;
+  out.unread = {read_it, said: document.getElementById('set-status').textContent, values: page.values === undefined};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

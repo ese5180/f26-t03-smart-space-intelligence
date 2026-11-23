@@ -111,7 +111,7 @@ export class RoomPage {
     } catch {
       this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
       this.render();
-      return;
+      return false;   // opened again once the Hub answers (review C5-13, B-082)
     }
     const {shape, radar} = answer;
     this.custom = shape;

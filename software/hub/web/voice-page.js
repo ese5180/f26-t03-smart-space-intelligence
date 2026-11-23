@@ -104,13 +104,23 @@ export class VoicePage {
     const opening = this.opening = (this.opening ?? 0) + 1;
     clearInterval(this.timer);
     this.timer = null;
-    const settings = await (await fetch('/api/settings')).json();
-    if (!this.opened || opening !== this.opening) return;
+    let settings;
+    try {
+      const response = await fetch('/api/settings');
+      if (!response.ok) throw new Error('not read');
+      settings = await response.json();
+    } catch {
+      // said, and no poll started on nothing (review C5-13, B-082)
+      if (this.opened && opening === this.opening) this.said('S²I Hub is not responding. Try again in a moment.', true);
+      return false;
+    }
+    if (!this.opened || opening !== this.opening) return true;
     this.values = settings.voice;
     this.fill();
     await this.poll();
-    if (!this.opened || opening !== this.opening) return;
+    if (!this.opened || opening !== this.opening) return true;
     this.timer = setInterval(() => this.poll(), POLL_MS);
+    return true;
   }
 
   close() {

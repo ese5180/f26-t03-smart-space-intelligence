@@ -12,7 +12,9 @@ const ctx = {
   console, JSON, Math, Number, Array, Object, Promise,
   document: {getElementById: field, createElement: () => field(`made-${Math.random()}`)},
   answers: [],
-  fetch: () => new Promise((resolve) => ctx.answers.push(() => resolve({ok: true, json: async () => ({voice: {}})}))),
+  failing: false,
+  fetch: () => new Promise((resolve) => ctx.answers.push(() => resolve(ctx.failing ? {ok: false, json: async () => ({})}
+    : {ok: true, json: async () => ({voice: {}})}))),
   live: new Set(), made: 0,
   setInterval: () => { ctx.made += 1; ctx.live.add(ctx.made); return ctx.made; },
   clearInterval: (id) => ctx.live.delete(id),
@@ -47,5 +49,12 @@ async function settle() {
   out.opened_twice = live.size;
   page.close();
   out.closed = live.size;
+  // opened while the Hub does not answer: said so, no poll, and told it was not read (review C5-13, B-082)
+  failing = true;
+  const unread = page.open();
+  await settle();
+  answers.shift()();
+  out.unread = {read_it: await unread, live: live.size, said: document.getElementById('voice-said').textContent};
+  page.close();
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

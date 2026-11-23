@@ -238,9 +238,15 @@ export class LightsPage {
 
   async open() {
     this.opened = true;
-    const response = await fetch('/api/settings');
+    let response;
+    try {
+      response = await fetch('/api/settings');
+    } catch {
+      return false;   // opened again once the Hub answers (review C5-13, B-082)
+    }
     // Left before the answer came: the drawing loop started on Home and ran until Lights was next opened (sixth review)
-    if (!response.ok || !this.opened) return;
+    if (!response.ok) return false;
+    if (!this.opened) return true;
     this.values = (await response.json()).lights;
     this.scene = {...this.values.scene};
     this.showControls();

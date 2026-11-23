@@ -288,14 +288,25 @@ export class SettingsPage {
     } catch { /* what was read last stays, with what was saved since; the next read brings the rest */ }
   }
 
+  // Whether it could be read: not, and it says so, and the page is opened again once the Hub answers (app.js).
   async open() {
     const opened = ++this.opens;
     const asked = ++this.reads;
-    const [settings, radar] = await Promise.all([fetch(API), fetch(HEIGHT_API)]);
-    const [values, height] = await Promise.all([settings.json(), radar.json()]);
+    let settings, values, height;
+    try {
+      let radar;
+      [settings, radar] = await Promise.all([fetch(API), fetch(HEIGHT_API)]);
+      if (!settings.ok || !radar.ok) throw new Error('not read');
+      [values, height] = await Promise.all([settings.json(), radar.json()]);
+    } catch {
+      // the Hub not answering: said, and nothing filled from nothing; a save after it threw in fill() (review C5-13,
+      // B-082)
+      if (opened === this.opens) this.say('S²I Hub is not responding. Try again in a moment.', true);
+      return false;
+    }
     // opened again meanwhile (the page shown again, or the settings changed elsewhere): that one's reads are newer,
     // the radar's height with them (Codex's review 29C)
-    if (opened !== this.opens) return;
+    if (opened !== this.opens) return true;
     this.radar = height;
     // the settings as read, unless read again since: a save meanwhile reads them again, and that read has it (an older
     // read here put back what was saved, Codex's review 27C)
@@ -303,6 +314,7 @@ export class SettingsPage {
     this.fill();
     this.showRadar();
     this.say('');
+    return true;
   }
 
   // Every field from what the Hub has, but the one being typed in: saving another rewrote it under the cursor (review of

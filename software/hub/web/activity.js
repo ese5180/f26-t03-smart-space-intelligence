@@ -148,7 +148,14 @@ export class Activity {
   }
 
   async load(day) {
-    const report = await (await fetch(`/api/insights${day ? `?day=${day}` : ''}`)).json();
+    let report;
+    try {
+      const response = await fetch(`/api/insights${day ? `?day=${day}` : ''}`);
+      if (!response.ok) throw new Error('not read');
+      report = await response.json();
+    } catch {
+      return;   // the day shown stays as it was (review C5-13, B-082)
+    }
     const picker = $('activity-day');
     picker.replaceChildren(...[...new Set([...report.days, report.day])].sort().reverse().map((value) => new Option(value, value)));
     picker.value = report.day;

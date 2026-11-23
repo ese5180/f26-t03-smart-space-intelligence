@@ -2279,7 +2279,8 @@ class PagesKeptRight(unittest.TestCase):
 
     def test_the_voice_page_leaves_no_poll_running(self):
         """Review C5-18, B-128: Voice left before its answers came went on asking every second; opened twice, twice."""
-        self.assertEqual(run_js("voice_poll.js", "voice-page.js"), {"left_early": 0, "opened_twice": 1, "closed": 0})
+        self.assertEqual(run_js("voice_poll.js", "voice-page.js"), {"left_early": 0, "opened_twice": 1, "closed": 0,
+                         "unread": {"read_it": False, "live": 0, "said": "S²I Hub is not responding. Try again in a moment."}})
 
     def test_the_boards_list_puts_last_seen_in_place(self):
         """Review C5-19, B-129: every IDENTITY, 10 s apart, made the boards list again, the focus and a click lost."""
