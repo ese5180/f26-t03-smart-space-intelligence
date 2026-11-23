@@ -223,8 +223,15 @@ export class SettingsPage {
     this.say('');
   }
 
-  fill() {
-    for (const [id, path, type] of FIELDS) show($(id), type, read(this.values, path));
+  // Every field from what the Hub has, but the one being typed in: saving another rewrote it under the cursor (review of
+  // 11/23, B-081). all: that one too, to put back a value the Hub refused.
+  fill(all = false) {
+    const typing = document.activeElement;
+    for (const [id, path, type] of FIELDS) {
+      const field = $(id);
+      if (!all && field === typing && type !== 'check') continue;
+      show(field, type, read(this.values, path));
+    }
     $('set-test').disabled = !(this.values.notify.ntfy_url || this.values.notify.webhook_url);
   }
 
@@ -236,7 +243,7 @@ export class SettingsPage {
 
   async change(field, path, type) {
     if (!(await confirmSafety(path, take(field, type)))) {
-      this.fill();   // kept on: the switch goes back
+      this.fill(true);   // kept on: the switch goes back
       return;
     }
     try {
@@ -244,7 +251,7 @@ export class SettingsPage {
       const body = await response.json().catch(() => null);
       const ours = path.startsWith('homeassistant.');
       if (!response.ok) {
-        this.fill();
+        this.fill(true);
         this.say(this.reason(body?.detail), true);
         if (ours) this.note(this.reason(body?.detail), true);
         else this.fieldError(field, this.reason(body?.detail));

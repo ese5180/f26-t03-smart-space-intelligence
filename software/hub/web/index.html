@@ -79,7 +79,9 @@
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span id="safety-words"></span>
     <button type="button" class="button" id="safety-on">Turn back on</button>
   </p>
-  <aside class="care-bar" id="care-bar" role="alert" hidden>
+  <p class="visually-hidden" id="care-announce" role="alert"></p>
+  <p class="toast" id="toast" role="status" hidden></p>
+  <aside class="care-bar" id="care-bar" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
     <p><strong id="care-bar-title"></strong> <span id="care-bar-note"></span>
       <span id="sound-blocked-bar" hidden> The browser is keeping the alarm silent: click anywhere on the page.</span></p>
@@ -110,7 +112,7 @@
       </div>
       <p class="stage-note" id="stage-note">Drag to turn the room. It is a model; the figures show where the radar senses someone. No cameras.</p>
       <aside class="update" id="update" aria-label="Gateway update" aria-live="polite" hidden></aside>
-      <aside class="care" id="care" role="alert" hidden>
+      <aside class="care" id="care" hidden>
         <h2 id="care-title"></h2>
         <p id="care-note"></p>
         <p class="care-small" id="sound-blocked" hidden>The browser is keeping this page's sound off. Click anywhere on the page to let the alarm be heard.</p>
@@ -120,7 +122,6 @@
         </div>
         <p class="care-small">A prompt to go and look. S²I is not a medical device and cannot notice every fall.</p>
       </aside>
-      <p class="toast" id="toast" role="status" hidden></p>
     </section>
 
     <aside class="side" id="side-home" aria-label="What is happening">

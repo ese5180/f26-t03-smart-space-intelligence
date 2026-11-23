@@ -1066,6 +1066,16 @@ async function acknowledge(gateway) {
 // replay said "Staff have been told. Please go and look." of a moment long past (Codex's review 14, B-034)
 const SOURCE_LABEL = {replay: 'Recording', simulator: 'Practice'};
 
+// What a screen reader says of an alarm: its title, once each time it changes. The card and the bar were alerts
+// themselves, and their words, which count the seconds, were read out again every second (review of 11/23, B-083)
+let announced = '';
+
+function readOut(text) {
+  if (text === announced) return;
+  announced = text;
+  $('care-announce').textContent = text;
+}
+
 function careWords(care, g) {
   // With S²I Hub not updating the page, what it shows is how it was: said so first, as a recording's is (B-075)
   const label = hubLostMs !== null ? 'Last heard' : SOURCE_LABEL[g?.kind];
@@ -1150,6 +1160,7 @@ function renderCareBar() {
   bar.dataset.gateway = g.id;
   const title = `${words.title}${concerns.length > 1 ? ` (${name})` : ''}`;
   $('care-bar-title').textContent = /[?!.]$/.test(title) ? title : `${title}.`;
+  readOut($('care-bar-title').textContent);
   const more = (g.open ?? 1) > 1 ? ` ${g.open} concerns are open here.` : '';
   $('care-bar-note').textContent = (others.length > 1 ? `${words.note}${more} Another room needs a look too.` : `${words.note}${more}`)
     + staleWords();
@@ -1208,6 +1219,7 @@ function renderCare(g) {
   const more = (g.open ?? 1) > 1;   // the card shows the worst; They are OK answers every one
   card.dataset.stage = care.stage;
   $('care-title').textContent = words.title;
+  readOut(words.title);
   $('care-note').textContent = (more ? `${words.note} ${g.open} concerns are open here, and They are OK answers them all.` : words.note)
     + staleWords();
   $('care-ok').textContent = more ? 'They are all OK' : 'They are OK';

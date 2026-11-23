@@ -189,7 +189,7 @@ main[data-page="areas"] .update { display: none; }
 .care-by { flex: 1; min-width: 140px; }
 .care-by input { width: 100%; font: inherit; font-size: 16px; padding: 5px 12px; border: 2px solid var(--line); border-radius: 999px; background: var(--oat); color: var(--walnut); }
 .care .care-small { font-size: 15px; color: var(--walnut-soft); }
-.toast { position: absolute; z-index: 3; left: 50%; bottom: 96px; transform: translateX(-50%); padding: var(--space-2) var(--space-5); border-radius: 999px; background: var(--walnut); color: var(--cream); font-weight: 700; white-space: nowrap; box-shadow: 0 4px 14px rgba(74, 47, 33, .3); }
+.toast { position: fixed; z-index: 30; left: 50%; bottom: 96px; transform: translateX(-50%); padding: var(--space-2) var(--space-5); border-radius: 999px; background: var(--walnut); color: var(--cream); font-weight: 700; white-space: nowrap; box-shadow: 0 4px 14px rgba(74, 47, 33, .3); }
 main[data-page="areas"] .care, main[data-page="room"] .care { display: none; }
 .side { grid-area: side; min-height: 0; overflow-y: auto; background: var(--oat); padding: var(--space-4) var(--space-5) var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
 .side h2 { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--space-2); }
