@@ -424,6 +424,28 @@ NOT_HAPPENED = re.compile(r"(没有?|并没有?|从来没有?|从没|不曾|未)
 ALMOST = re.compile(r"差点|差一点|几乎|险些|\balmost\b|\bnearly\b", re.I)
 
 
+LOOP_REPEATS = 6   # a person calls three or four times; the recogniser going round, to the end of what it may write
+
+
+def looped(text):
+    """Whether the recogniser went round in a loop: one piece (a word, a Chinese character, or up to four of them) six
+    times or more in a row, making up most of what it wrote. Noise came out as "help help help help…", which matched a
+    call and told staff at once (review of 11/23, B-032)."""
+    units = re.findall(r"[a-z0-9']+|[^\W\d_a-z]", (text or "").lower())
+    total = len(units)
+    if total < LOOP_REPEATS:
+        return False
+    for size in range(1, 5):
+        for start in range(size):
+            run, best = 1, 1
+            for i in range(start + size, total - size + 1, size):
+                run = run + 1 if units[i:i + size] == units[i - size:i] else 1
+                best = max(best, run)
+            if best >= LOOP_REPEATS and best * size >= .8 * total:
+                return True
+    return False
+
+
 def unsaid(part):
     """A clause with what it says did not happen taken out ("他没有晕倒", "My dad is not unresponsive", "他不是没呼吸"),
     which is what telling staff and asking first both look in: only the telling did, and the asking read the denial as
@@ -599,6 +621,8 @@ def explicit_help(text):
 ANSWER_CALLS = re.compile(r"叫不醒|没(有)?反应|醒不过来|不省人事|\bcollapsed\b|unresponsive|won'?t wake|not responding|"
                           r"isn'?t responding|气短|气不够|看不清|看不见|眼前(有点)?模糊|视线模糊|"
                           r"(麻烦|请)(你们|你)?(过来|来一下|来看看|快来)|过来(一下|看看)(我)?", re.I)
+# Asking someone over, which ANSWER_CALLS also holds: a call only beside something of the person (B-069)
+COME_OVER = re.compile(r"(麻烦|请)(你们|你)?(过来|来一下|来看看|快来)|过来(一下|看看)(我)?", re.I)
 # Spanish "no" before "estoy bien", read with its comma: "No estoy bien" is not fine, "No, estoy bien" is.
 NO_ESTOY_BIEN = re.compile(r"\bno\s+(no\s+)?estoy bien|\bestoy bien\s*\?\s*no\b", re.I)
 

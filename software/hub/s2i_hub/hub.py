@@ -91,6 +91,7 @@ RECORD_IDLE_S = 600      # a recording file nothing has been written to for this
 IDENTITY_WAIT_MS = 10_000   # a new link's nodes wait this long for its IDENTITY before what they send is used (B-154)
 IDENTITY_FROM = (0, 3, 16)  # the first gateway software that says which nodes it has
 HOLD_PACKETS = 64           # a link's packets kept until it says which board it is (B-028)
+HANDSHAKE = (protocol.GATEWAY_INFO, protocol.BOOT_KEY, protocol.RADAR_STATE)   # held apart from the frames
 CLOSE_VOICE_S = 5        # for the assistant to stop
 CLOSE_RELEASE_S = 8      # for LM Studio to unload the model
 
@@ -174,12 +175,17 @@ def set_aside(path, copies=None):
     for suffix, copy in list(copies.items()):
         moved_to = kept.with_name(kept.name + suffix)
         try:
-            if moved_to.exists() and copy.exists() and copy.read_bytes() != moved_to.read_bytes():
+            same = moved_to.exists() and copy.exists() and copy.read_bytes() == moved_to.read_bytes()
+            if not same and copy.exists():
                 os.replace(copy, moved_to.with_name(moved_to.name + BEFORE_OPEN))
+            if not same:
                 copies.pop(suffix)
         except OSError as unkept:
-            print(f"hub: {copy.name} could not be kept: {unkept!r}", file=sys.stderr, flush=True)
-    drop_copies(copies)   # those just as their own file was
+            # the only copy of what it held before opening stays where it is, never deleted (Codex's review 12)
+            copies.pop(suffix, None)
+            print(f"hub: {copy} could not be moved beside the kept History, so it is left there: {unkept!r}",
+                  file=sys.stderr, flush=True)
+    drop_copies(copies)   # only those just as their own file was
     return kept
 
 
@@ -229,6 +235,7 @@ class Hub:
         self.unidentified = {}    # gateway id -> its nodes used with no IDENTITY on this link, said once (B-154)
         self.waived = {}          # gateway id -> this link taken with no IDENTITY: older software, or none in time (B-028)
         self.held = {}            # gateway id -> its packets before its IDENTITY, used once it is taken (B-028)
+        self.held_handshake = {}  # gateway id -> its GATEWAY_INFO, BOOT_KEY and RADAR_STATE meanwhile, never pushed out
         self.update_target = None # (gateway id, image) of the last update started over the air
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
@@ -283,6 +290,7 @@ class Hub:
         self.identified.pop(gateway_id, None)   # which board is at the other end is said again on every link (B-057)
         self.waived.pop(gateway_id, None)
         self.held.pop(gateway_id, None)
+        self.held_handshake.pop(gateway_id, None)
         self.gateway_ble.pop(gateway_id, None)   # its address too: the last link's board's (Codex's review 11, B-057)
         self.gateway_nodes.pop(gateway_id, None)   # and which nodes it has: the last link's may be another board's (B-154)
         self.unidentified.pop(gateway_id, None)
@@ -357,29 +365,48 @@ class Hub:
         if kind == protocol.IDENTITY and "invalid" not in packet and packet.get("serial"):
             if self._identity(state, packet, now, live=True) is False:   # None is taken
                 self.held.pop(state.id, None)   # another room's board: what it sent goes with it
+                self.held_handshake.pop(state.id, None)
                 state.info_held = False
                 return None
+            asked = any(p.get("kind") == protocol.GATEWAY_INFO for p in self.held_handshake.get(state.id, ()))
             self._let_held_go(state)
+            source = self.sources.get(state.id)
+            if not asked and source is not None and (state.info_ms is None or state.info_ms < state.connected_ms):
+                # its answer to the first INFO_REQUEST lost: asked once more, so the link is not left without its
+                # version (Codex's review 12, B-028)
+                source.send(protocol.INFO_REQUEST)
             return "judged"
         held = self.held.setdefault(state.id, collections.deque(maxlen=HOLD_PACKETS))
         old = (kind == protocol.GATEWAY_INFO and "invalid" not in packet
                and ota.version_key(ota.short_version(packet["version"])) < IDENTITY_FROM)
         # early only on this link's word that it is too old to say: a GATEWAY_INFO from before 0.3.16. Silence is no
         # word (a modern gateway's INFO may come late): it waits IDENTITY_WAIT_MS, and is noted (Codex's review 11)
+        # a room with a board of its own takes nothing until it says it is that board: taken after the wait, another
+        # board's late IDENTITY came after its version and frames were this room's (Codex's review 12, B-028, B-062)
+        if not old and self.boards.slot_of(state.id) is not None:
+            if kind in HANDSHAKE:
+                self.held_handshake.setdefault(state.id, []).append(packet)
+            else:
+                held.append(packet)
+            return None
         if old or now - state.connected_ms >= IDENTITY_WAIT_MS:
             self.waived[state.id] = True
             if not old:
                 self._no_identity_noted(state)
             self._let_held_go(state)
             return "go"
-        held.append(packet)
+        if kind in HANDSHAKE:
+            # kept apart from the frames, so 64 frames do not push out what says which software it is (review 12)
+            self.held_handshake.setdefault(state.id, []).append(packet)
+        else:
+            held.append(packet)
         if kind == protocol.GATEWAY_INFO:
             state.info_held = True   # it has answered: not "version unreported" while it waits here
         return None
 
     def _let_held_go(self, state):
         state.info_held = False
-        for packet in self.held.pop(state.id, ()):
+        for packet in [*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())]:
             self._packet(state.id, packet, None)
 
     def _identity(self, state, packet, now, live=True):
@@ -712,8 +739,11 @@ class Hub:
             was = concern_key({**detail, "track": detail.get("was")})
             if was in owners:
                 owners[key] = owners.pop(was)
-        if kind == "care.adopted" and detail.get("was") is not None and detail.get("was") == self.drill_person:
-            self.drill_person = detail.get("track")   # the person rehearsing, under the track the care watch gave them
+        if (kind == "care.adopted" and detail.get("was") is not None and detail.get("was") == self.drill_person
+                and state.id == self.drill_gateway and self._rehearsing(state)):
+            # the person rehearsing, under the track the care watch gave them: in this room and this rehearsal only,
+            # another room's track of the same number was taken for them (Codex's review 12, B-038)
+            self.drill_person = detail.get("track")
         if detail.get("voice") == "help":
             owners[key] = False
         if key not in owners and kind in ("care.check", "care.alert"):

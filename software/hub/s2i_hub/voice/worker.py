@@ -31,7 +31,8 @@ import traceback
 RATE = 16000
 WINDOW = 512                  # Silero's step at 16 kHz
 PREROLL_S = .25               # kept from before the start of speech
-MIN_SPEECH_S = .3
+MIN_SPEECH_S = .6              # the 0.25 s kept from before included: shorter is a click or a cough (B-032)
+ASR_TOKENS = 96                # the GPU recogniser stops here; a sentence that does was going round in a loop (B-032)
 MAX_SPEECH_S = 8.0
 MIN_SILENCE_MS = 450          # a pause this long ends a sentence
 WAKE_ALONE_S = .7             # this little speech after the keyword spotter fired: the wake word was said on its own
@@ -423,6 +424,7 @@ class Worker:
 
     def recognise(self, samples):
         np = self.np
+        self.cut_short = False
         if self.asr_cpu is not None:
             s = self.asr_cpu.create_stream()
             s.accept_waveform(RATE, np.asarray(samples, np.float32))
@@ -433,7 +435,8 @@ class Worker:
             torch = self.torch
             inputs = self.processor.apply_transcription_request(audio=samples).to(self.asr.device, self.asr.dtype)
             with self.gpu_lock, torch.inference_mode():
-                out = self.asr.generate(**inputs, max_new_tokens=96, do_sample=False)
+                out = self.asr.generate(**inputs, max_new_tokens=ASR_TOKENS, do_sample=False)
+            self.cut_short = out.shape[1] - inputs["input_ids"].shape[1] >= ASR_TOKENS
             parsed = self.processor.decode(out[:, inputs["input_ids"].shape[1]:], return_format="parsed")[0]
             lang = (parsed.get("language") or "").strip().lower()
             return (parsed.get("transcription") or "").strip(), ASR_LANGUAGES.get(lang, lang[:2])
@@ -467,6 +470,9 @@ class Worker:
                 continue
             if kind == "cancel":
                 self.cancelled.add(message[1])
+                continue
+            if kind == "ping":   # from this loop, so a loop that has stopped answers nothing (B-067)
+                self.send("pong", message[1])
                 continue
             if kind == "speed":
                 self.speed = min(1.6, max(.6, float(message[1])))
@@ -575,6 +581,7 @@ class Worker:
                         if text:
                             self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
                                                    "asr_ms": round(1000 * (time.perf_counter() - started)),
+                                                   "looped": bool(getattr(self, "cut_short", False)),
                                                    "keyword": kws_hit, "voice": self.voiceprint(speech)})
                         elif kws_hit and ended:
                             # its name, and nothing written down after it: the name alone, said at once

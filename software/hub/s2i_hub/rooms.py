@@ -129,9 +129,11 @@ def _good_strip(strip, walls):
 def _strips_kept(shape):
     """The room with only the light strips that can be used: one written wrong (by hand, or by an older Hub) stopped the
     page's state, the light strip and the alarm light that follow it (review of 11/23, B-099)."""
-    strips = shape.get("lights")
-    if strips is None:
+    if "lights" not in shape:
         return shape
+    strips = shape["lights"]
+    if strips is None:
+        return {**shape, "lights": []}   # null, as an older Hub or a hand wrote it, is none (Codex's review 12)
     walls = len(shape["outline"])
     kept = [strip for strip in strips if _good_strip(strip, walls)] if isinstance(strips, list) else []
     if not isinstance(strips, list) or len(kept) != len(strips):

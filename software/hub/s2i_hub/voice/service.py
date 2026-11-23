@@ -196,8 +196,9 @@ class VoiceService:
         elif kind == "sentence":
             info = message[1]
             self.heard_count += 1
+            looped = bool(info.get("looped")) or U.looped(info["text"])
             self.loop.create_task(self.assistant.heard(info["text"], info["lang"], now, keyword=info.get("keyword"),
-                                                       voice=info.get("voice")))
+                                                       voice=info.get("voice"), looped=looped))
         elif kind == "speech":
             future = self.pending.pop(message[1], None)
             if future and not future.done():

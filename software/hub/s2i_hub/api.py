@@ -738,8 +738,14 @@ def create_app(hub):
     def expected_serial(gateway):
         """The device serial of the gateway chosen, as its IDENTITY said it, or None when the Hub does not know it (practice,
         or software before 0.3.16): what a Wi-Fi change checks the board on the USB cable against (B-064)."""
-        board = hub.gateway_boards.get(gateway)
-        return board.partition(":")[2] or None if board and hub.states[gateway].kind == "gateway" else None
+        if hub.states[gateway].kind != "gateway":
+            return None
+        online, own = hub.gateway_boards.get(gateway), hub.boards.slot_of(gateway)
+        if online and own and online != own:
+            raise HTTPException(409, "The board on this link is not the one this room keeps as its gateway, so "
+                                     "nothing was changed. See Devices, Boards")
+        board = online or own   # kept from before: a restart with no IDENTITY yet changed whichever board was plugged in
+        return board.partition(":")[2] or None if board else None
 
     def usb_board(gateway):
         """Which board is plugged in by USB, by name, and whether it is the gateway chosen on the page."""

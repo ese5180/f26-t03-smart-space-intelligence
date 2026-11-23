@@ -329,8 +329,19 @@ export class LightsPage {
     const gateway = this.source();
     const lights = gateway?.lights;
     // what it shows as the light node said; what it is asked while that is not known, said so (Codex's review 11)
-    const [title, why] = SHOWING[lights?.showing ?? lights?.wanted] ?? ['', ''];
-    const unsure = lights && !lights.showing ? (lights.result && lights.result !== 'ok' ? ` (the light node did not take it: ${lights.result})` : ' (not shown yet)') : '';
+    // what it shows as the light node said; what it is asked while that is not known, said so (Codex's reviews 11, 12)
+    const shown = lights?.showing;
+    const pending = lights && lights.wanted !== shown && ['asking', 'alarm'].includes(lights.wanted);
+    let [title, why] = SHOWING[pending ? lights.wanted : shown] ?? ['', ''];
+    if (!pending && lights?.effect === 'static' && ['asking', 'alarm'].includes(shown)) {
+      why = shown === 'alarm' ? 'Steady red, as this light node shows only steady colours, until someone looks or they move.'
+        : 'Steady amber, as this light node shows only steady colours, while the Hub asks.';
+    }
+    if (pending) {
+      why = lights.result && lights.result !== 'ok' && !lights.waiting
+        ? `The light node did not take it (${lights.result}). The Hub is trying again.` : 'Sent to the light node; not shown yet.';
+    }
+    const unsure = pending ? (lights.result && lights.result !== 'ok' && !lights.waiting ? ' (not taken)' : ' (not shown yet)') : '';
     const sum = $('lights-sum');
     if (!lights) {
       sum.textContent = 'No gateway';
@@ -340,7 +351,7 @@ export class LightsPage {
       sum.dataset.tone = 'warn';
     } else {
       sum.textContent = `Light strip: ${title.toLowerCase()}${unsure}`;
-      sum.dataset.tone = ['asking', 'alarm'].includes(lights.showing ?? lights.wanted) || unsure ? 'warn' : '';
+      sum.dataset.tone = ['asking', 'alarm'].includes(pending ? lights.wanted : shown) ? 'warn' : '';
     }
     $('lights-why').textContent = why;
     $('lights-why').hidden = !why;

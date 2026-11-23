@@ -499,16 +499,17 @@ class Assistant:
 
     # What it hears
 
-    async def heard(self, text, lang, now, keyword=None, voice=None):
+    async def heard(self, text, lang, now, keyword=None, voice=None, looped=False):
         """One sentence the recogniser wrote down; keyword is the wake word the spotter heard in it, if any, and voice
-        its voiceprint, if the speaker model is there. Returns the meaning it was given."""
+        its voiceprint, if the speaker model is there; looped, that the recogniser went round in a loop writing it
+        (U.looped). Returns the meaning it was given."""
         self.working.append(now)
         try:
-            return await self._heard(text, lang, now, keyword, voice)
+            return await self._heard(text, lang, now, keyword, voice, looped)
         finally:
             self.working.remove(now)
 
-    async def _heard(self, text, lang, now, keyword, voice):
+    async def _heard(self, text, lang, now, keyword, voice, looped=False):
         self._clock = max(self._clock, now)
         if not self.voice["enabled"]:
             return None
@@ -529,6 +530,16 @@ class Assistant:
             # "要不要我叫人来帮你呀" would be read as an answer (Codex's reviews of 6f366f7 and ab2cf17)
             self._note(U.Meaning(U.NONE, source="echo"), text, lang, woke)
             return U.Meaning(U.NONE, source="echo")
+        if looped:
+            # what a loop wrote is as often noise as speech: never staff told at once, nor an answer to a question; a
+            # call in it is asked about, as one said to nobody is (review of 11/23, B-032)
+            self._note(U.Meaning(U.NONE, source="looped"), text, lang, woke)
+            refused = self.refused_ms is not None and now - self.refused_ms < REFUSED_MS
+            if not (self.asking or self.alarm) and self.voice["help_anytime"] and U.call_level(said) and not refused:
+                self.unprompted_ms = now
+                self.confirm_pending = True
+                self._say_pieces([("confirm_help", None)], self._lang(lang))
+            return U.Meaning(U.NONE, source="looped")
         if self.asking or self.alarm:
             if woke and not rest:
                 # Its name alone while it asks after someone: the question goes on, not "I'm here" over it (third review)
@@ -959,10 +970,16 @@ class Assistant:
     def _call_after_fine(said):
         """A call or feeling unwell as ordinary talk, or taking back "I'm fine" ("我说没事是骗你的", "其实还是叫一下吧":
         ninth review)."""
-        if U.RETRACT.search(U.clean(said)) or U.ANSWER_CALLS.search(U.clean(said)):
+        clean = U.clean(said)
+        if U.RETRACT.search(clean):
+            return U.Meaning(U.HELP)
+        # "come here" alone is the television's as often as theirs: with nothing of them in it, what may be a call is
+        # asked about as any is, not told (review of 11/23, B-069: "快来看" told staff at once)
+        come = U.ANSWER_CALLS.search(clean)
+        if come and not U.COME_OVER.fullmatch(come.group(0)):
             return U.Meaning(U.HELP)
         meaning = U.by_rules(said)
-        return meaning if meaning.kind == U.HELP else None
+        return meaning if meaning.kind == U.HELP and not U.only_generic_help(said) else None
 
     async def _model_hears_a_call(self, clause, rules):
         """Whether the model takes what the rules could not place for a call. Asked as ordinary talk, not as an answer to

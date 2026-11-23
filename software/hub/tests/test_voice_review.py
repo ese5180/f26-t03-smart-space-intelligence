@@ -43,6 +43,34 @@ def helped(act):
     return ("spoken", "help") in act.done
 
 
+class Looped(unittest.TestCase):
+    """B-032: noise came out of the recogniser as "help help help help…", matched a call and told staff at once."""
+
+    def test_a_loop_is_told_from_calls_said_again(self):
+        for said in ("help help help help help help help help", "救命救命救命救命救命救命救命", "好的好的好的好的好的好的"):
+            self.assertTrue(U.looped(said), said)
+        for said in ("help help help help", "救命救命救命救命", "救命！救命！", "I fell and I can't get up", "help me"):
+            self.assertFalse(U.looped(said), said)
+
+    def test_a_looped_call_is_asked_about_never_told(self):
+        import asyncio
+        a, act = assistant()
+        asyncio.run(a.heard("help help help help help help help help", "en", 0, looped=True))
+        self.assertFalse(helped(act))
+        self.assertIn(("say", "confirm_help", "en"), act.done)
+        asyncio.run(a.heard("help", "en", 30_000))   # said plainly after: told as ever
+        self.assertTrue(helped(act))
+
+
+class AfterFine(unittest.TestCase):
+    def test_the_televisions_come_here_is_no_call_after_im_fine(self):
+        """B-069: just after "I'm fine", the television's "快来看" told staff at once."""
+        for said in ("快来看", "快来看，这个好好笑", "你过来一下", "帮我叫个人"):
+            self.assertIsNone(Assistant._call_after_fine(said), said)
+        for said in ("其实我不太好你过来一下", "我胸口好闷", "叫不醒", "我说没事是骗你的"):
+            self.assertIsNotNone(Assistant._call_after_fine(said), said)
+
+
 class Unprompted(unittest.TestCase):
     """Through Assistant.heard, as the speaker node's words come in, with nobody speaking to it."""
 

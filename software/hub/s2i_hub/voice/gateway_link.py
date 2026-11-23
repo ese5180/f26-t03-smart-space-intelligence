@@ -5,18 +5,20 @@ AUDIO_COMMAND down; firmware/common/s2i_ble.h). Speech goes down in IMA ADPCM, a
 link keeps its room. Everything above the frames is NodeLink's: the speech is paced the same way, and the microphone
 reaches the assistant in the same 100 ms blocks, from a thread of its own."""
 import queue
+import math
 import struct
 import threading
 import time
 
 from .. import protocol
 from . import adpcm
-from .link import END, MIC_GAP, MIC_PLAYING, NodeLink, PCM, STOP, VOLUME, decode_status
+from .link import END, MIC_GAP, MIC_PLAYING, NodeLink, PCM, RATE, STOP, VOLUME, decode_status
 
 UP_MIC, UP_STATUS = 1, 2
 MIC = 5                          # down: how the microphone is sent up
 MIC_OFF, MIC_ALWAYS, MIC_SPEECH = 0, 1, 2   # not at all, all of it, only while someone speaks (11/21)
 MIC_RESUMED = 4                  # the first frame after a quiet spell the node did not send: nothing was lost
+GAP_FILL_S = .6                  # the most silence put where lost microphone frames were: more than the worker's 0.45 s pause
 MIC_HEADER = struct.Struct("<BHBhB")
 MIC_SAMPLES = 320                # 20 ms
 MIC_LEN = MIC_HEADER.size + MIC_SAMPLES // 2
@@ -100,15 +102,21 @@ class GatewayLink(NodeLink):
                 return
             if flags & MIC_RESUMED:
                 self._deliver()   # what came before the quiet spell goes on its own, not joined to what comes after
-            elif self.mic_seq is not None and (seq - self.mic_seq) & 0xFFFF != 1:
+            pcm, _, _ = adpcm.decode(data[MIC_HEADER.size:], predictor, index)
+            if not flags & MIC_RESUMED and self.mic_seq is not None and (seq - self.mic_seq) & 0xFFFF != 1:
                 flags |= MIC_GAP
                 self.heard_gaps += 1
+                # silence where the lost frames were, up to GAP_FILL_S: joined end to end, the words either side were
+                # written down as one, which could say the opposite; a longer quiet than the worker's pause ends the
+                # sentence there (review of 11/23, B-074)
+                lost = ((seq - self.mic_seq) & 0xFFFF) - 1
+                most = math.ceil(GAP_FILL_S * RATE / max(1, len(pcm) // 2))
+                self.parts.extend([bytes(len(pcm))] * min(lost, most))
             self.heard_frames += 1
             self.mic_seq = seq
-            pcm, _, _ = adpcm.decode(data[MIC_HEADER.size:], predictor, index)
             self.parts.append(pcm)
             self.flags |= flags & (MIC_GAP | MIC_PLAYING)   # what the assistant knows of
-            if len(self.parts) == BLOCK_FRAMES:
+            if len(self.parts) >= BLOCK_FRAMES:
                 self._deliver()
         elif data[0] == UP_STATUS:
             try:

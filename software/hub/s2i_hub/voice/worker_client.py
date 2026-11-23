@@ -1,5 +1,6 @@
 """The Hub's end of the voice worker (worker.py): starts it with the voice environment's Python, sends it the room's
 sound, and hands back what it hears and the speech it makes. Standard library only."""
+import collections
 from multiprocessing.connection import Listener
 import os
 from pathlib import Path
@@ -11,6 +12,11 @@ import time
 WORKER = Path(__file__).with_name("worker.py")
 RESTART_S = 5
 ACCEPT_S = 120   # the worker connects before it loads its models; a worker that never does is ended
+SOUND_KEPT = 100   # sound frames waiting for the worker (about 2 s): older ones go first when it is not reading
+SOUND = ("audio", "far", "echo")
+PING_S = 10       # once ready, the worker is asked this often whether its loop still runs
+STUCK_S = 90      # and is ended, and started again, when it has not answered for this long (B-067)
+QUIT_S = 5        # for the worker to end by itself before it is ended
 LOG = Path.home() / ".s2i" / "hub" / "voice-worker.log"
 
 
@@ -61,6 +67,15 @@ class WorkerClient:
         self.info = None          # what it said when it was ready
         self.error = None
         self.starts = 0
+        # What goes to the worker, written by a thread of its own: written on the Hub's loop, a worker busy loading its
+        # models stopped reading, the pipe filled, and the whole Hub (radar, care timers) waited on it (review of
+        # 11/23, B-031). Sound is let go first, oldest first; nothing else is.
+        self.outbox = collections.deque()
+        self.sound = collections.deque(maxlen=SOUND_KEPT)
+        self.waiting = threading.Condition()
+        self.dropped = 0
+        self.pinged = self.ponged = 0
+        self.ponged_at = None     # when the worker last answered a ping (time.monotonic)
 
     @property
     def ready(self):
@@ -72,13 +87,18 @@ class WorkerClient:
         self.thread.start()
 
     def stop(self):
+        """Asks the worker to quit and ends it if it has not in QUIT_S. Never waits on the pipe: asked to quit while
+        holding the lock, a worker that read nothing kept the Hub waiting, and the old worker on the graphics card
+        (review of 11/23, B-067)."""
         self.running = False
         self.send(("quit",))
         if self.proc:
             try:
-                self.proc.wait(5)
+                self.proc.wait(QUIT_S)
             except subprocess.TimeoutExpired:
                 end_tree(self.proc)
+        with self.waiting:
+            self.waiting.notify_all()
         with self.lock:
             if self.conn is not None:
                 try:
@@ -89,14 +109,54 @@ class WorkerClient:
             self.thread.join(3)
 
     def send(self, message):
-        with self.lock:
-            if self.conn is None:
-                return False
+        """Queues it for the worker and returns at once: False when there is no worker to send it to."""
+        if self.conn is None:
+            return False
+        with self.waiting:
+            if message[0] in SOUND:
+                if len(self.sound) == self.sound.maxlen:
+                    self.dropped += 1
+                self.sound.append(message)
+            else:
+                self.outbox.append(message)
+            self.waiting.notify()
+        return True
+
+    def _write(self, conn):
+        """Writes what is queued to this connection, the rest before sound, until it closes; once the worker is ready,
+        a ping every PING_S, answered from the worker's own loop."""
+        next_ping = time.monotonic() + PING_S
+        while self.conn is conn:
+            now = time.monotonic()
+            if self.info is not None and now >= next_ping:
+                next_ping = now + PING_S
+                if self.pinged == self.ponged:
+                    self.pinged += 1
+                    with self.waiting:
+                        self.outbox.append(("ping", self.pinged))
+            with self.waiting:
+                if not self.outbox and not self.sound:
+                    self.waiting.wait(min(1, PING_S))
+                message = self.outbox.popleft() if self.outbox else self.sound.popleft() if self.sound else None
+            if message is None:
+                continue
             try:
-                self.conn.send(message)
-                return True
+                conn.send(message)
             except (OSError, EOFError, ValueError):
-                return False
+                return
+
+    def _watch(self, conn):
+        """A worker that has stopped answering is ended, so its reader starts another: stuck, it held the graphics card
+        and the Hub went on thinking it was there (review of 11/23, B-067). From the time it was ready: loading takes
+        what it takes."""
+        while self.conn is conn:
+            time.sleep(1)
+            if self.info is None or self.ponged_at is None:
+                continue
+            if time.monotonic() - self.ponged_at > STUCK_S:
+                self.error = f"The voice worker stopped answering for {STUCK_S} s, so it was started again"
+                end_tree(self.proc)
+                return
 
     def _run(self):
         while self.running:
@@ -122,13 +182,25 @@ class WorkerClient:
                 time.sleep(RESTART_S)
                 continue
             listener.close()
+            with self.waiting:
+                self.outbox.clear()   # what was meant for an earlier worker
+                self.sound.clear()
+            self.pinged = self.ponged = 0
+            self.ponged_at = None
             with self.lock:
                 self.conn = conn
+            writer = threading.Thread(target=self._write, args=(conn,), name="voice-worker-send", daemon=True)
+            writer.start()
+            threading.Thread(target=self._watch, args=(conn,), name="voice-worker-watch", daemon=True).start()
             try:
                 while True:
                     message = conn.recv()
                     if message[0] == "ready":
                         self.info, self.error = message[1], None
+                        self.ponged_at = time.monotonic()
+                    elif message[0] == "pong":
+                        self.ponged, self.ponged_at = message[1], time.monotonic()
+                        continue
                     elif message[0] == "error":
                         self.error = str(message[1]).strip().splitlines()[-1][:300]
                     self.on_message(message)
@@ -136,6 +208,9 @@ class WorkerClient:
                 pass
             with self.lock:
                 self.conn = None
+            with self.waiting:
+                self.waiting.notify_all()
+            writer.join(2)
             self.info = None
             end_tree(self.proc)
             if self.running:
@@ -143,4 +218,5 @@ class WorkerClient:
                 time.sleep(RESTART_S)
 
     def snapshot(self):
-        return {"ready": self.ready, "mode": self.mode, "info": self.info, "error": self.error, "starts": self.starts}
+        return {"ready": self.ready, "mode": self.mode, "info": self.info, "error": self.error, "starts": self.starts,
+                "dropped": self.dropped}

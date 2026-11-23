@@ -1284,7 +1284,7 @@ class Pipeline(RuleBasedStateMachine):
             # a rest-rule concern (the night rule) has no floor or abrupt in its snapshot (Codex's review of 3db1049)
             # and a question about someone who went down suddenly in a bed or sofa area (B-022)
             assert (snapshot["care"] is None or snapshot["care"]["stage"] == "alert" or snapshot["care"].get("floor")
-                    or snapshot["care"].get("abrupt") or snapshot["care"].get("rule") == "sudden"), "a concern without fresh frames"
+                    or snapshot["care"].get("abrupt") or snapshot["care"].get("rule") in ("sudden", "night")), "a concern without fresh frames"
             assert not self.state.routines.open.keys() - {"dnd", "morning", "silent", "service"}, "a routine open without fresh frames"
         if room == "vacant":
             assert self.run is not None and self.now - self.run >= VACANT_MS, f"vacant after {self.now - (self.run or self.now)} ms of looking"
@@ -1313,6 +1313,11 @@ class PipelineFound(unittest.TestCase):
 
     def test_quiet_for_a_second_then_the_link_drops(self):
         self.run_steps([lambda m: m.a_long_steady_look(where={1: (2.5, 3.4)}, z=0), lambda m: m.silence(seconds=1),
+                        lambda m: m.the_link_drops()])
+
+    def test_a_question_about_someone_up_at_night_is_kept_through_the_gap(self):
+        """The night question kept through a gap by design (rest.py, ninth review): the property had left it out."""
+        self.run_steps([lambda m: m.up_in_the_night(minutes=1), lambda m: m.a_long_steady_look(where={1: (0, 3)}, z=0),
                         lambda m: m.the_link_drops()])
 
     def test_the_link_drops_then_a_second_passes(self):
