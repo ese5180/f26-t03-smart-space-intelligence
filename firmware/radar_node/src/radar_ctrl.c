@@ -86,6 +86,34 @@ static struct radar_stats stats = {.state = RADAR_UNKNOWN};   /* so even with ra
 static atomic_t uart_errors;   /* ring overflows + UART RX errors, as reported */
 static atomic_t ring_overflows;
 static atomic_t rx_stopped;
+
+/*
+ * Where bytes were lost, for the framer to be told at that byte (B-036): ring_in counts the bytes put into the ring,
+ * ring_out those taken from it (the radar thread's own), and each loss is kept as ring_in then.
+ */
+#define GAPS 8
+static atomic_t ring_in;
+static uint32_t ring_out;
+static uint32_t gaps[GAPS];
+static atomic_t gaps_put, gaps_got;
+
+static void note_gap(void)
+{
+	atomic_val_t put = atomic_get(&gaps_put);
+
+	if (put - atomic_get(&gaps_got) < GAPS) {
+		gaps[put % GAPS] = (uint32_t)atomic_get(&ring_in);
+		atomic_set(&gaps_put, put + 1);
+	}
+}
+
+static uint32_t ring_take(uint8_t *data, uint32_t size)
+{
+	uint32_t n = ring_buf_get(&rx_ring, data, size);
+
+	ring_out += n;
+	return n;
+}
 static atomic_t rx_bytes;
 static atomic_t rx_events;      /* every byte batch or receive error, counted whatever the state: what silence is told by */
 static atomic_t points_peak;    /* most points in one frame since the status last took it */
@@ -115,10 +143,13 @@ static void uart_cb(const struct device *dev, struct uart_event *evt, void *user
 		uint32_t len = evt->data.rx.len;
 		uint32_t put = ring_buf_put(&rx_ring, evt->data.rx.buf + evt->data.rx.offset, len);
 
+		atomic_add(&ring_in, (atomic_val_t)put);
 		atomic_add(&rx_bytes, len);
 		atomic_inc(&rx_events);
+		if (put < len) {
+			note_gap();   /* the thread fell behind: what came after these bytes follows a gap */
+		}
 		if (put < len && atomic_get(&count_errors)) {
-			/* Thread fell behind; the lost bytes surface as framer resyncs. */
 			atomic_inc(&uart_errors);
 			atomic_inc(&ring_overflows);
 		}
@@ -130,6 +161,7 @@ static void uart_cb(const struct device *dev, struct uart_event *evt, void *user
 		rx_next ^= 1;
 		break;
 	case UART_RX_STOPPED:
+		note_gap();   /* an error on the line: bytes lost here */
 		atomic_inc(&rx_events);   /* bytes at another rate come as errors: not silence */
 		if (atomic_get(&count_errors)) {
 			atomic_inc(&uart_errors);
@@ -185,6 +217,8 @@ static int set_baud(uint32_t baud)
 		nrf_uarte_baudrate_set(NRF_UARTE0, (nrf_uarte_baudrate_t)UARTE_BAUDRATE_500K);
 	}
 	ring_buf_reset(&rx_ring);
+	ring_out = (uint32_t)atomic_get(&ring_in);   /* nothing left to take, nor any gap in it */
+	atomic_set(&gaps_got, atomic_get(&gaps_put));
 	err = rx_start();
 	if (err == 0) {
 		k_spinlock_key_t key = k_spin_lock(&stats_lock);
@@ -218,7 +252,7 @@ static void rx_drain(void)
 {
 	uint8_t scratch[64];
 
-	while (ring_buf_get(&rx_ring, scratch, sizeof(scratch)) > 0) {
+	while (ring_take(scratch, sizeof(scratch)) > 0) {
 	}
 }
 
@@ -235,7 +269,7 @@ static int cli_wait(k_timeout_t timeout)
 	text[0] = '\0';
 	while (!sys_timepoint_expired(end)) {
 		uint8_t chunk[64];
-		uint32_t n = ring_buf_get(&rx_ring, chunk, sizeof(chunk));
+		uint32_t n = ring_take(chunk, sizeof(chunk));
 
 		if (n == 0) {
 			k_sem_take(&rx_sem, K_MSEC(20));
@@ -514,8 +548,26 @@ static void pump_stream(void)
 		rx_start();
 	}
 	k_sem_take(&rx_sem, K_MSEC(100));
-	while ((n = ring_buf_get(&rx_ring, chunk, sizeof(chunk))) > 0) {
-		ti_framer_feed(&framer, chunk, n, on_frame, NULL);
+	while ((n = ring_take(chunk, sizeof(chunk))) > 0) {
+		uint32_t start = ring_out - n;
+
+		for (uint32_t at = 0; at < n;) {
+			uint32_t take = n - at;
+
+			if (atomic_get(&gaps_got) != atomic_get(&gaps_put)) {
+				int32_t before = (int32_t)(gaps[atomic_get(&gaps_got) % GAPS] - (start + at));
+
+				if (before <= 0) {
+					/* bytes were lost here: the framer is told at this byte (B-036) */
+					ti_framer_gap(&framer, on_frame, NULL);
+					atomic_inc(&gaps_got);
+					continue;
+				}
+				take = MIN(take, (uint32_t)before);
+			}
+			ti_framer_feed(&framer, chunk + at, take, on_frame, NULL);
+			at += take;
+		}
 	}
 
 	k_spinlock_key_t key = k_spin_lock(&stats_lock);

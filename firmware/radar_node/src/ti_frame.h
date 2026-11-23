@@ -45,6 +45,7 @@ struct ti_framer {
 	uint32_t resync_bytes;
 	uint32_t invalid_headers;
 	uint32_t cut_frames; /* frames cut short by bytes lost on the UART: the next one's magic came first */
+	uint32_t gaps;       /* places the UART said bytes were lost (ti_framer_gap) */
 	size_t scanned;      /* how far into buf no magic but the first was found, so each byte is looked at once */
 };
 
@@ -56,6 +57,13 @@ void ti_framer_init(struct ti_framer *f);
 /* Feed raw UART bytes; calls cb once per complete frame found. */
 void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_frame_cb cb,
 		    void *user);
+
+/*
+ * Bytes were lost here: the UART or the ring before the framer said so. Whole frames before it still go to cb; the frame
+ * it cut does not, and what comes after is read from the next magic. Without it, bytes lost across the end of a frame
+ * could leave one that reads as whole, its tracks from the wrong bytes (Codex's review 19A, B-036).
+ */
+void ti_framer_gap(struct ti_framer *f, ti_frame_cb cb, void *user);
 
 struct ti_targets {
 	uint32_t frame;

@@ -149,6 +149,34 @@ static enum next_frame next_frame(struct ti_framer *f, size_t size, size_t *at)
 	return NEXT_NONE;
 }
 
+void ti_framer_gap(struct ti_framer *f, ti_frame_cb cb, void *user)
+{
+	while (true) {
+		sync_to_magic(f);
+		if (f->len < TI_FRAME_HEADER_LEN || !header_valid(f->buf)) {
+			break;
+		}
+		uint32_t size = get_u32(f->buf + 12);
+		bool inner = false;
+
+		if (f->len < size) {
+			break;   /* the one the gap cut */
+		}
+		for (size_t i = 1; i + sizeof(magic) <= size && !inner; i++) {
+			inner = memcmp(f->buf + i, magic, sizeof(magic)) == 0;
+		}
+		if (inner) {
+			break;   /* whether it is whole was for what follows it to say, and that is lost */
+		}
+		f->frames++;
+		cb(f->buf, size, user);
+		discard(f, size);
+	}
+	f->gaps++;
+	f->resync_bytes += f->len;
+	discard(f, f->len);
+}
+
 void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_frame_cb cb,
 		    void *user)
 {

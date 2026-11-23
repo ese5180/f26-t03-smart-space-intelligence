@@ -635,6 +635,67 @@ ZTEST(ti_frame, test_a_block_lost_anywhere_never_loses_a_frame_it_did_not_reach)
 	}
 }
 
+/* The stream fed in chunk-byte pieces, the framer told of a gap before byte gap_at */
+static void feed_with_gap(size_t len, size_t gap_at, size_t chunk)
+{
+	static struct ti_framer framer;
+
+	ti_framer_init(&framer);
+	n_parsed = 0;
+	for (size_t at = 0; at < len;) {
+		size_t take = MIN(chunk, len - at);
+
+		if (at < gap_at && at + take > gap_at) {
+			take = gap_at - at;
+		}
+		ti_framer_feed(&framer, &stream[at], take, on_parsed, NULL);
+		at += take;
+		if (at == gap_at) {
+			ti_framer_gap(&framer, on_parsed, NULL);
+		}
+	}
+}
+
+ZTEST(ti_frame, test_a_gap_the_uart_saw_drops_the_frame_it_cut_and_nothing_else)
+{
+	/* Codex's review 19A: bytes lost across the end of a frame left one that read as whole, its track from the next
+	 * frame's bytes. Told where bytes were lost, the frame cut there goes, whatever the bytes after it make */
+	for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
+		for (size_t lost = 1; lost <= 200; lost += 13) {
+			size_t len = put_frame(0, 10, 0, 0);
+			size_t cut = len + 60;   /* in frame 11, after its header */
+
+			len = put_frame(len, 11, 0, 0);
+			len = put_frame(len, 12, 0, 0);
+			len = put_frame(len, 13, 0, 0);
+			memmove(&stream[cut], &stream[cut + lost], len - cut - lost);
+			len -= lost;
+			feed_with_gap(len, cut, chunk);
+			bool ten = false, eleven = false;
+
+			for (int k = 0; k < n_parsed; k++) {
+				ten |= parsed[k] == 10;
+				eleven |= parsed[k] == 11;
+			}
+			zassert_true(ten, "lost %u, chunk %u: the frame before the gap is read", (unsigned)lost, (unsigned)chunk);
+			zassert_false(eleven, "lost %u, chunk %u: the frame the gap cut is not", (unsigned)lost, (unsigned)chunk);
+			zassert_equal(parsed[n_parsed - 1], 13, "lost %u, chunk %u", (unsigned)lost, (unsigned)chunk);
+		}
+	}
+}
+
+ZTEST(ti_frame, test_a_gap_just_after_a_whole_frame_loses_nothing_of_it)
+{
+	size_t len = put_frame(0, 10, 0, 0);
+	size_t cut = len;
+
+	len = put_frame(len, 11, 0, 0);
+	feed_with_gap(len, cut, 7);
+	zassert_equal(n_parsed, 2);
+	zassert_equal(parsed[0], 10);
+	zassert_equal(parsed[1], 11);
+}
+
 ZTEST(ti_frame, test_an_empty_frame_is_read_and_so_is_the_next)
 {
 	size_t len = put_extra_frame(0, 20, 0, 0, EMPTY);
