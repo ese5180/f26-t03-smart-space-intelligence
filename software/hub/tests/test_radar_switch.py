@@ -35,6 +35,13 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.decode(p.envelope(p.RADAR_STATE, bytes([1, 2, 0])))
 
+    def test_the_radar_nodes_own_word_on_its_radar(self):
+        base = p.STATUS.pack(1, 0, 7, 1000, 17, 0, 0, 0, 500000, 0, 0) + bytes([0]) + bytes(2) + bytes(8) + (100).to_bytes(2, "little")
+        self.assertEqual(len(base), 51)
+        self.assertIsNone(p.decode(p.envelope(p.NODE_STATUS, base))["radar_state"])               # an older node
+        self.assertEqual(p.decode(p.envelope(p.NODE_STATUS, base + bytes([0])))["radar_state"], "idle")
+        self.assertEqual(p.decode(p.envelope(p.NODE_STATUS, base + bytes([2])))["radar_state"], "streaming")
+
 
 class Switch(unittest.TestCase):
     def setUp(self):
@@ -61,40 +68,47 @@ class Switch(unittest.TestCase):
                 await asyncio.sleep(0)
         asyncio.run(run())
 
-    def counts(self, frames, seconds=1, boot=7, step=1):
-        """The radar node's status once a second, with its count of frames read from the radar."""
+    def says(self, radar, seconds=1, boot=7):
+        """The radar node's status once a second, with what its control thread says of the radar (None: too old to say)."""
         for _ in range(seconds):
             self.clock[0] += 1000
-            self.hub._radar_frames(self.state, {"node_boot_id": boot, "rx_frames": frames}, self.clock[0])
-            frames += step
-        return frames
+            self.hub._radar_frames(self.state, {"node_boot_id": boot, "rx_frames": 17, "radar_state": radar}, self.clock[0])
 
-    def test_switching_off_tells_the_gateway_and_the_page_says_stopped_only_once_the_radar_has(self):
-        """Codex's review of 9067454: the gateway letting go of the targets was taken for the radar stopped."""
+    def test_switching_off_tells_the_gateway_and_the_page_says_stopped_only_once_the_radar_node_does(self):
+        """Codex's reviews of 9067454 and 1196308: the gateway letting go of the targets, then a frame count standing
+        still while UART errors rose, were both taken for the radar stopped."""
         self.switch(False)
         self.assertEqual(self.source.switches(), [0])
         self.assertEqual(self.hub.radar_running("gw-1"), "unknown")   # no word from the radar node yet
         self.answer(False, False)                                     # the gateway let go: not proof
-        frames = self.counts(100, seconds=3, step=10)                 # the radar still reads frames
+        self.says("streaming", seconds=3)
         self.assertEqual(self.hub.radar_running("gw-1"), "stopping")
-        self.counts(frames, seconds=5, step=0)                        # its count stands still
+        self.says("error", seconds=2)                                 # a fault is no stop
+        self.assertEqual(self.hub.radar_running("gw-1"), "stopping")
+        self.says("idle")
         self.assertEqual(self.hub.radar_running("gw-1"), "stopped")
         self.switch(True)
         self.assertEqual(self.source.switches(), [0, 1])
 
-    def test_a_radar_still_counting_long_after_is_said_to_be_running(self):
+    def test_a_radar_still_streaming_long_after_is_said_to_be_running(self):
         self.switch(False)
-        self.counts(100, seconds=40, step=10)
+        self.says("streaming", seconds=40)
         self.assertEqual(self.hub.radar_running("gw-1"), "running")
 
-    def test_a_radar_node_gone_quiet_says_nothing_known(self):
+    def test_a_radar_node_too_old_to_say_is_never_said_stopped(self):
         self.switch(False)
-        frames = self.counts(100, seconds=5, step=0)
+        self.says(None, seconds=10)
+        self.assertEqual(self.hub.radar_running("gw-1"), "unconfirmed")
+
+    def test_a_radar_node_gone_quiet_or_its_link_gone_says_nothing_known(self):
+        self.switch(False)
+        self.says("idle", seconds=2)
         self.assertEqual(self.hub.radar_running("gw-1"), "stopped")
         self.clock[0] += 10_000
         self.assertEqual(self.hub.radar_running("gw-1"), "unknown")
-        self.counts(frames, seconds=5, step=0, boot=8)                # it restarted: only counts since then
-        self.assertEqual(self.hub.radar_running("gw-1"), "stopped")
+        self.says("idle", seconds=2)
+        self.hub.on_connection("gw-1", False)
+        self.assertEqual(self.hub.radar_running("gw-1"), "unknown")
 
     def test_a_switch_the_link_refused_is_sent_again_at_the_next_chance(self):
         self.source.send = lambda kind, payload: self.source.sent.append((kind, payload)) and False

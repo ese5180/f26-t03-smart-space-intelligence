@@ -28,7 +28,9 @@ SCAN_S = 6               # Bluetooth is searched this long for gateways before e
 # images with a file named WITHDRAWN in it is refused the same way (review of 11/23, B-027).
 WITHDRAWN = {"0.3.19": "0.3.19 was withdrawn: its 2M Bluetooth link crowded the gateway's Wi-Fi. Never install it"}
 WITHDRAWN_MARK = "WITHDRAWN"
-RETURN_S = 600           # measured 11/2 with 896 KB slots: swap 130 s, watchdog on a hung image 180 s, swap back and Wi-Fi 140 s
+# measured 11/2 with 896 KB slots: swap 130 s, watchdog on a hung image 180 s, swap back and Wi-Fi 140 s; from 0.3.21 a
+# trial nobody keeps waits 300 s for the Hub before it goes back (gateway main.c), so 130 + 10 + 300 + 130 + 140
+RETURN_S = 780
 POLL_S = 1
 NUDGE_S = 60             # a gateway still up this long after being told to restart never got the message
 PRACTICE_BYTES = 810_000
@@ -185,6 +187,28 @@ def check_signed(data, image, keys=(TEAM_KEY_HASH,), plain=False):
         raise ValueError(f"is another {version} than the one chosen: the build's files do not match")
     if tlvs.get(TLV_KEY_HASH, b"").hex() not in keys:
         raise ValueError("was not signed with a key this computer trusts")
+
+
+def elf_build_id(path):
+    """The GNU build id an ELF carries (hex), or None. A gateway reports the first 8 bytes of it as its build_id
+    (GATEWAY_INFO, from Memfault's build info), which says which build it runs, not only which version."""
+    try:
+        data = Path(path).read_bytes()
+        if data[:4] != b"\x7fELF" or data[4] != 1:
+            return None
+        shoff = struct.unpack_from("<I", data, 0x20)[0]
+        size, count, names = struct.unpack_from("<HHH", data, 0x2E)
+        sections = [struct.unpack_from("<10I", data, shoff + i * size) for i in range(count)]
+        table = sections[names][4]
+        for section in sections:
+            if data[table + section[0]:].split(b"\0", 1)[0] == b".note.gnu.build-id":
+                at = section[4]
+                name_size, desc_size, _ = struct.unpack_from("<III", data, at)
+                start = at + 12 + ((name_size + 3) & ~3)
+                return data[start:start + desc_size].hex()
+    except (OSError, struct.error, IndexError):
+        return None
+    return None
 
 
 def check_hex(path):

@@ -60,6 +60,7 @@ struct peer {
 	enum phase phase;
 	uint8_t role;
 	int64_t deadline, retry_at;
+	int64_t closing_at;   /* when it was asked to disconnect: a link that never says it has is let go (B-059) */
 	int left_behind;
 	bt_addr_le_t addr;
 	struct bt_gatt_exchange_params exchange;
@@ -77,6 +78,8 @@ static atomic_t overflow_recoveries;   /* times the receiver started again after
 static atomic_val_t resume_mode;       /* the mode to start again in, once every link has closed; control thread only */
 static int64_t resume_at;
 #define OVERFLOW_PAUSE_MS 2000
+#define CLOSING_RETRY_MS 5000
+#define CLOSING_GIVE_UP_MS 30000
 static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
 /* The Hub's switch (from 0.3.21): off, the radar node's targets are not asked for, so it keeps its radar stopped, on
@@ -84,6 +87,11 @@ static atomic_t radar_targets;
  * Hub's word came (Codex's review of 9067454, B-040). The control thread puts the link right each round, so a switch
  * whose event did not fit the queue, or two in quick turn, still lands. */
 static atomic_t radar_wanted = ATOMIC_INIT(1);
+/* The switch as last written to flash, or -1 when that is not known: a save that failed is tried again each round
+ * (save_radar_switch), not only when the switch changes (Codex's review of 1196308). */
+static atomic_t radar_kept = ATOMIC_INIT(-1);
+static atomic_t radar_keep;   /* a Hub's switch is to be kept */
+
 #ifdef CONFIG_SETTINGS
 static int radar_setting(const char *name, size_t len, settings_read_cb read, void *arg)
 {
@@ -92,11 +100,28 @@ static int radar_setting(const char *name, size_t len, settings_read_cb read, vo
 	if (strcmp(name, "on") != 0) { return -ENOENT; }
 	if (len != 1 || read(arg, &on, 1) != 1) { return -EINVAL; }
 	atomic_set(&radar_wanted, on ? 1 : 0);
+	atomic_set(&radar_kept, on ? 1 : 0);
 	LOG_INF("radar switch from flash: %s", on ? "on" : "off");
 	return 0;
 }
 SETTINGS_STATIC_HANDLER_DEFINE(s2i_radar, "s2i_radar", NULL, radar_setting, NULL, NULL);
 #endif
+
+static void save_radar_switch(void)
+{
+#ifdef CONFIG_SETTINGS
+	atomic_val_t want = atomic_get(&radar_wanted);
+	if (!atomic_get(&radar_keep) || atomic_get(&radar_kept) == want) { return; }
+	uint8_t value = want;
+	int err = settings_save_one("s2i_radar/on", &value, sizeof(value));
+	if (err) {
+		static int64_t said;
+		if (k_uptime_get() - said > 60000) { LOG_WRN("radar switch not kept in flash: %d; trying again", err); said = k_uptime_get(); }
+		return;
+	}
+	atomic_set(&radar_kept, want);
+#endif
+}
 static atomic_t wanted[S2I_ROLES];
 static bool scan_active;
 /* How the gateway is scanning: off, fast for a missing radar, or slow and passive while only the light is missing, so
@@ -349,7 +374,11 @@ static void close_peer(struct peer *p, int reason)
 {
 	LOG_WRN("role=%u closing, reason=%d", p->role, reason);
 	phase_set(p, CLOSING);
-	if (p->conn) { bt_conn_disconnect(p->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN); }
+	p->closing_at = k_uptime_get();
+	if (p->conn) {
+		int err = bt_conn_disconnect(p->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		if (err && err != -ENOTCONN) { LOG_WRN("role=%u disconnect failed=%d; tried again", p->role, err); }
+	}
 }
 static struct peer *find_peer(struct bt_conn *conn)
 {
@@ -569,6 +598,7 @@ static void handle_event(struct event *e)
 {
 	if (e->type == EV_START || e->type == EV_STOP) {
 		atomic_set(&mode, e->type == EV_START ? e->err : 0);
+		resume_mode = 0;   /* a start or stop asked for now is what holds, not one from before a lost event (B-059) */
 		for (int i = 0; i < S2I_ROLES; ++i) {
 			if (peers[i].conn) { close_peer(&peers[i], 0); }
 		}
@@ -734,6 +764,7 @@ static void control(void *a, void *b, void *c)
 			resume_at = k_uptime_get() + OVERFLOW_PAUSE_MS;
 			LOG_ERR("BLE event lost; links closed, receiver starts again in %d ms", OVERFLOW_PAUSE_MS);
 		}
+		save_radar_switch();
 		/* The radar's link as the switch says, whatever events were lost or came in quick turn (B-040) */
 		struct peer *r = &peers[S2I_ROLE_RADAR];
 		bool want = atomic_get(&radar_wanted);
@@ -741,17 +772,26 @@ static void control(void *a, void *b, void *c)
 			int err = want ? subscribe(r, false) : pause_radar(r);
 			if (err) { close_peer(r, err); }
 		}
+		/* A link closing that never says it has (its disconnect lost with an event, or refused): asked again every
+		 * CLOSING_RETRY_MS, let go once it reads disconnected, and in any case after CLOSING_GIVE_UP_MS, so no lost
+		 * event or stuck driver keeps a role, and the receiver, waiting for ever (Codex's review of e72ad1a) */
+		for (int i = 0; i < S2I_ROLES; ++i) {
+			struct peer *p = &peers[i];
+			int64_t closing_for = k_uptime_get() - p->closing_at;
+			if (p->phase != CLOSING || !p->conn || closing_for < CLOSING_RETRY_MS) { continue; }
+			struct bt_conn_info info;
+			bool gone = bt_conn_get_info(p->conn, &info) == 0 && info.state == BT_CONN_STATE_DISCONNECTED;
+			if (gone || closing_for >= CLOSING_GIVE_UP_MS) {
+				if (!gone) { LOG_ERR("role=%u never said it disconnected; let go", p->role); }
+				release_peer(p);
+			} else if (closing_for / CLOSING_RETRY_MS != (closing_for - 100) / CLOSING_RETRY_MS) {
+				bt_conn_disconnect(p->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+			}
+		}
 		if (resume_mode && k_uptime_get() >= resume_at) {
 			bool closing = false;
 			for (int i = 0; i < S2I_ROLES; ++i) {
-				struct peer *p = &peers[i];
-				struct bt_conn_info info;
-				/* its disconnect may have been lost too: a link already gone is let go here, or it waits for ever */
-				if (p->conn && p->phase == CLOSING && bt_conn_get_info(p->conn, &info) == 0 &&
-				    info.state == BT_CONN_STATE_DISCONNECTED) {
-					release_peer(p);
-				}
-				closing = closing || p->phase == CLOSING;
+				closing = closing || peers[i].phase == CLOSING;
 			}
 			if (closing) {
 				resume_at = k_uptime_get() + 1000;
@@ -869,15 +909,7 @@ int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count
 int s2i_ble_radar_power(bool on, bool keep)
 {
 	bool changed = atomic_set(&radar_wanted, on) != on;
-#ifdef CONFIG_SETTINGS
-	if (keep && changed) {
-		uint8_t value = on;
-		int err = settings_save_one("s2i_radar/on", &value, sizeof(value));
-		if (err) { LOG_WRN("radar switch not kept in flash: %d", err); }
-	}
-#else
-	ARG_UNUSED(keep);
-#endif
+	if (keep) { atomic_set(&radar_keep, 1); }
 	struct event e = {.type = on ? EV_RESUME : EV_PAUSE};
 	/* Only to act at once: the control thread puts the link right each round anyway, so a full queue loses nothing.
 	 * Not post(), which would close the links. */

@@ -6,8 +6,9 @@
 /* Callbacks may only copy into the bounded queue. Parsing and I/O run elsewhere. */
 int s2i_transport_start(void);
 void s2i_transport_network_state(int ready);
-/* Whether a Hub has said HELLO to this gateway since it started: a trial image keeps itself only then (main.c). */
-bool s2i_transport_hub_seen(void);
+/* Whether a Hub has read this gateway's version and said to keep it (KEEP_IMAGE): a trial image keeps itself only
+ * then (main.c, B-057). */
+bool s2i_transport_keep_asked(void);
 int s2i_transport_targets(const uint8_t *data, size_t len);
 int s2i_transport_status(const uint8_t *data, size_t len);
 /* role 0=radar, 1=light, 2=audio. link 0=disconnected, 1=connecting, 2=subscribed. */

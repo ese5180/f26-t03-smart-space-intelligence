@@ -289,7 +289,12 @@ class Keys(Bench):
         self.assertIsNone(bench._wrong_key("0.2.7", EXPECT["jlink"]))
         self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111"))   # nothing says, of another board
         self.image((0, 2, 6))
-        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111", "0.2.6"))   # it runs the team's 0.2.6
+        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111", "0.2.6-build"))   # it runs the team's 0.2.6
+
+    def test_the_version_alone_does_not_say_which_build_a_board_runs(self):
+        """Codex's review of f358a4c: two builds of one version may be signed with different keys."""
+        self.image((0, 2, 6))
+        self.assertIn("does not know which key", self.workshop()._wrong_key("0.2.6", "1050111111", "someone-elses-0.2.6"))
 
 
 class Identity(unittest.TestCase):
@@ -429,6 +434,54 @@ class AskingTheBoard(Bench):
             with self.assertRaises(ValueError) as said:
                 self.workshop()._which("1050999999", {"serial": None, "jlink": None}, True)
         self.assertIn("could not ask the board", str(said.exception))
+
+
+class KeepTrial(unittest.TestCase):
+    """B-057: a trial image keeps itself only once the Hub, having read its version, says to keep it."""
+
+    def keep(self, version, images):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            hub.states[state.id] = state
+            sent = []
+            hub.sources[state.id] = SimpleNamespace(send=lambda kind, payload: sent.append((kind, payload)) or True)
+            with mock.patch.object(hub, "images", lambda gid: images):
+                hub._keep_image(state, version)
+            return sent
+
+    def test_one_of_this_computers_builds_is_kept(self):
+        from s2i_hub import protocol
+        sent = self.keep("0.3.21", [{"version": "0.3.21", "problem": None}])
+        self.assertEqual(sent, [(protocol.KEEP_IMAGE, bytes([1, 0, 3, 21]))])
+
+    def test_software_the_hub_does_not_know_or_withdrew_is_not(self):
+        self.assertEqual(self.keep("0.3.22", [{"version": "0.3.21", "problem": None}]), [])
+        self.assertEqual(self.keep("0.3.19", [{"version": "0.3.19", "problem": "0.3.19 was withdrawn"}]), [])
+
+
+def tiny_elf(build_id):
+    """An ELF32 with no code: a null section, its section names, and a GNU build-id note."""
+    import struct
+    names = b"\0.shstrtab\0.note.gnu.build-id\0"
+    note = struct.pack("<III", 4, len(build_id), 3) + b"GNU\0" + build_id
+    body_at = 52
+    names_at, note_at = body_at, body_at + len(names)
+    sections_at = note_at + len(note)
+    header = b"\x7fELF" + bytes([1, 1, 1]) + bytes(9) + struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, sections_at, 0, 52, 0, 0, 40, 3, 1)
+    sections = (bytes(40) + struct.pack("<10I", 1, 3, 0, 0, names_at, len(names), 0, 0, 1, 0)
+                + struct.pack("<10I", 11, 7, 2, 0, note_at, len(note), 0, 0, 4, 0))
+    return header + names + note + sections
+
+
+class BuildId(unittest.TestCase):
+    def test_a_builds_elf_says_which_build_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "zephyr.elf"
+            path.write_bytes(tiny_elf(bytes.fromhex("66bebd4dbc74296b103b4a1b513ffb68cf073daa")))
+            self.assertEqual(ota.elf_build_id(path), "66bebd4dbc74296b103b4a1b513ffb68cf073daa")
+            path.write_bytes(b"not an elf")
+            self.assertIsNone(ota.elf_build_id(path))
 
 
 if __name__ == "__main__":

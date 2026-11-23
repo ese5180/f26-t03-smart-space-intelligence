@@ -213,7 +213,7 @@ static inline bool s2i_targets_decode(const uint8_t *buf, size_t len, struct s2i
  */
 
 #define S2I_STATUS_MIN_LEN 38
-#define S2I_STATUS_LEN     51
+#define S2I_STATUS_LEN     52   /* from 11/23 byte 51: the radar node's control state (S2I_RADAR_*) */
 #define S2I_STATUS_MAX_LEN 64
 
 enum s2i_radar_profile {
@@ -239,7 +239,16 @@ struct s2i_radar_status {
 	uint32_t processing_us; /* the radar's own longest processing between frames since the last status, and... */
 	uint32_t sending_us;    /* ...its longest sending of a frame; with the chirps they fill the frame. 0 from older nodes */
 	uint16_t frame_ms;      /* the frame period the radar was set to; 100 for older nodes */
+	uint8_t radar_state;    /* S2I_RADAR_*: idle only once the radar's stream has gone quiet; unknown from older nodes */
 };
+
+/* What the radar node's control thread knows of the radar (radar_ctrl.h): the Hub says the radar has stopped only on
+ * IDLE, which comes only once its stream has gone quiet (review of 11/23, B-040). */
+#define S2I_RADAR_IDLE        0
+#define S2I_RADAR_CONFIGURING 1
+#define S2I_RADAR_STREAMING   2
+#define S2I_RADAR_ERROR       3
+#define S2I_RADAR_UNKNOWN     0xFF
 
 static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t *buf,
 				       size_t size)
@@ -252,6 +261,7 @@ static inline size_t s2i_status_encode(const struct s2i_radar_status *s, uint8_t
 	sys_put_le32(s->processing_us, &buf[41]);
 	sys_put_le32(s->sending_us, &buf[45]);
 	sys_put_le16(s->frame_ms, &buf[49]);
+	buf[51] = s->radar_state;
 	buf[0] = S2I_BLE_FORMAT_VERSION;
 	buf[1] = s->source;
 	sys_put_le32(s->boot_id, &buf[2]);
@@ -277,6 +287,7 @@ static inline bool s2i_status_decode(const uint8_t *buf, size_t len, struct s2i_
 	s->processing_us = len > 48 ? sys_get_le32(&buf[41]) : 0;
 	s->sending_us = len > 48 ? sys_get_le32(&buf[45]) : 0;
 	s->frame_ms = len > 50 ? sys_get_le16(&buf[49]) : 100;
+	s->radar_state = len > 51 ? buf[51] : S2I_RADAR_UNKNOWN;
 	s->source = buf[1];
 	s->boot_id = sys_get_le32(&buf[2]);
 	s->uptime_ms = sys_get_le32(&buf[6]);

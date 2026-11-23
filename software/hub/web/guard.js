@@ -25,6 +25,7 @@ const RADAR_CLAUSE = {
   stopped: 'the radar has stopped',
   stopping: 'the radar is being stopped',
   running: 'the radar is no longer read but is still running: its gateway or radar node did not stop it',
+  unconfirmed: 'the radar is no longer read; its radar node cannot say whether the radar has stopped (it needs newer software)',
   unknown: 'the radar is no longer read; whether it has stopped is not known (its gateway needs software 0.3.21 to stop it)',
   none: 'the radar is not read',
 };
@@ -33,7 +34,8 @@ export function radarSummary(states) {
   if (!states.length) return 'none';
   if (states.every((s) => s === 'stopped')) return 'stopped';
   if (states.some((s) => s === 'running')) return 'running';
-  return states.some((s) => s === 'unknown' || s === 'measuring') ? 'unknown' : 'stopping';
+  if (states.some((s) => s === 'unknown' || s === 'measuring')) return 'unknown';
+  return states.some((s) => s === 'unconfirmed') ? 'unconfirmed' : 'stopping';
 }
 
 // What is off, from the Hub's state, in words for the banner, and the change that turns it all back on

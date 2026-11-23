@@ -58,9 +58,12 @@ BIND = 133
 # From gateway 0.3.17 the speaker node is the gateway's third node (11/21: its sound goes through the gateway, and the
 # computer is not connected to it). Its frames pass through as they are (voice/gateway_link.py; s2i_ble.h).
 AUDIO, AUDIO_COMMAND = 9, 134
+RADAR_STATES = {0: "idle", 1: "configuring", 2: "streaming", 3: "error"}   # the radar node's byte 51 (radar_ctrl.h)
 # From gateway 0.3.21 the Hub's switch stops the radar itself, not only its reading (B-040): RADAR_POWER is format 1
 # and on 1/0; RADAR_STATE comes back on each switch and with every IDENTITY, format 1, what was asked, measuring now.
 RADAR_STATE, RADAR_POWER = 10, 135
+# From 0.3.21 a trial image keeps itself only once the Hub has read its version and says to keep it (B-057)
+KEEP_IMAGE = 136
 AUDIO_FRAME_MAX = 166
 BIND_HEADER = struct.Struct("<BBBB")    # format 1, role, mode, count; then count addresses of 7 bytes
 BIND_ANY, BIND_ONLY, BIND_EXCEPT, BIND_MAX = 0, 1, 2, 4
@@ -141,6 +144,12 @@ def encode_light_effect(seq, effect, mask, brightness, colour, colour2=(0, 0, 0)
             not all(0 <= value <= 255 for value in (*colour, *colour2, speed, param)) or len(colour) != 3 or len(colour2) != 3:
         raise ValueError("Invalid light effect")
     return LIGHT_EFFECT_PAYLOAD.pack(seq & 0xFFFF, LIGHT_EFFECTS.index(effect), mask, brightness, *colour, *colour2, speed, param)
+
+
+def encode_keep_image(version):
+    """Keep this version: the Hub has read it running, on a session that works both ways."""
+    major, minor, patch = (int(part) for part in version.split(".")[:3])
+    return bytes([1, major, minor, patch])
 
 
 def encode_radar_power(on):
@@ -341,6 +350,9 @@ def decode(data):
         timing = STATUS_TIMING.unpack_from(payload, 41) if len(payload) >= 41 + STATUS_TIMING.size else (None, None)
         result.update(processing_us=timing[0], sending_us=timing[1])   # 0 from a radar that sends no stats
         result.update(frame_ms=int.from_bytes(payload[49:51], "little") if len(payload) >= 51 else FRAME_MS)
+        # From the radar node of 11/23: what its own control thread knows of the radar, "idle" only once the radar's
+        # stream has gone quiet (radar_ctrl.c); None from an older node, which cannot say (B-040)
+        result.update(radar_state=RADAR_STATES.get(payload[51], "unknown") if len(payload) > 51 else None)
     elif kind == POINTS:
         result.update(decode_points(payload))
     elif kind == LIGHT_COMMAND:

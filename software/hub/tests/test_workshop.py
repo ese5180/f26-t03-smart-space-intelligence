@@ -20,6 +20,7 @@ class Live(Gateway):
     kind = "gateway"
     connected = True
     version = "0.2.7"
+    build_id = "0.2.7-build"   # as its manifest keeps it (build): what it runs, said by its GATEWAY_INFO
 
 
 def source_tree(folder):
@@ -68,11 +69,13 @@ def build(folder, version, key=ota.TEAM_KEY_HASH, whole=False, plain=True, encry
 
 
 def manifest(folder, version):
-    """The build's list of what it made, as the Hub writes it when it builds (workshop._build_blocking)."""
+    """The build's list of what it made, as the Hub writes it when it builds (workshop._build_blocking), with a build id
+    named for its version and signer, as a gateway running it reports it."""
     import hashlib
     files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.iterdir()
              if path.is_file() and path.name != workshop.MANIFEST_FILE}
-    (folder / workshop.MANIFEST_FILE).write_text(json.dumps({"version": ".".join(map(str, version)), "files": files}))
+    name = ".".join(map(str, version))
+    (folder / workshop.MANIFEST_FILE).write_text(json.dumps({"version": name, "files": files, "build_id": f"{name}-build"}))
 
 
 class FakeTools:
@@ -546,11 +549,11 @@ class Installing(Bench):
         (self.private / workshop.KEY_HASH_FILE).write_text(own)
         self.image((0, 2, 7), key=own, whole=True)
         self.image((0, 2, 6))                    # what the board runs: the team's, so its bootloader holds the team's key
-        self.gateway.version = "0.2.6"
+        self.gateway.version, self.gateway.build_id = "0.2.6", "0.2.6-build"
         bench = self.workshop(run=self.board(["1050764645"]))
         refused = bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7", expect=EXPECT)
         self.assertIn("New board", refused)
-        self.gateway.version = "0.2.7"           # what it will run once written
+        self.gateway.version, self.gateway.build_id = "0.2.7", "0.2.7-build"   # what it will run once written
         with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
             self.assertTrue((await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True))["good"])
             self.gateway.boot_id = 1

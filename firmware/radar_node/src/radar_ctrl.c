@@ -504,6 +504,13 @@ static void radar_thread(void *a, void *b, void *c)
 		case RADAR_IDLE:
 		case RADAR_ERROR:
 			atomic_set(&count_errors, 0);
+			if (!want && state == RADAR_ERROR && radar_stop() != 0) {
+				/* A radar that stalled or failed to start may still be sending: idle is said only once it is quiet,
+				 * as from streaming, since the Hub takes idle for the radar stopped (review of 11/23, B-040) */
+				LOG_ERR("radar stop not confirmed after an error, retrying");
+				k_sem_take(&wake_sem, RETRY_DELAY);
+				break;
+			}
 			if (!want) {
 				/* Nobody drains the ring while idle, so stop receiving. */
 				rx_stop();

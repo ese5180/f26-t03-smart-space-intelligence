@@ -351,7 +351,7 @@ class Workshop:
                 self._artifacts(chosen, job, whole)
             except ValueError as error:
                 return str(error)
-            refused = None if job == "install" and whole else self._wrong_key(image, expect.get("jlink"), gateway.version)
+            refused = None if job == "install" and whole else self._wrong_key(image, expect.get("jlink"), gateway.build_id)
             if refused:
                 return refused
         work = {"slots": lambda: self._slots(link),
@@ -534,7 +534,8 @@ class Workshop:
                 shutil.copy(origin, output / name)
         files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(output.iterdir())
                  if path.is_file() and path.name != MANIFEST_FILE}
-        write_whole(output / MANIFEST_FILE, json.dumps({"version": version, "files": files}, indent=1))
+        write_whole(output / MANIFEST_FILE, json.dumps({"version": version, "files": files,
+                                                        "build_id": ota.elf_build_id(output / "zephyr.elf")}, indent=1))
         data = (output / "zephyr.signed.bin").read_bytes()
         _, _, header_size, _, size, *_ = ota.HEADER.unpack_from(data)
         key_hash = ota._tlvs(data, header_size + size)[ota.TLV_KEY_HASH].hex()
@@ -665,8 +666,8 @@ class Workshop:
         held = self._held_key(jlink, running)
         if held is None:
             return ("The Hub does not know which key this board's bootloader holds: it has no record of the board, and "
-                    "none of this computer's builds is the software it runs. Install a build signed as the one it runs, "
-                    "or tick New board")
+                    "none of this computer's builds is the very software it runs (by its build id). Connect it over Wi-Fi "
+                    "so it says which it runs, or tick New board")
         if key is None or key == held:
             return None
         if held == ota.TEAM_KEY_HASH:
@@ -676,13 +677,23 @@ class Workshop:
                 "signed with another. Choose a build signed here, or tick New board to write that build's bootloader with it")
 
     def _held_key(self, jlink, running):
-        """The key this board's bootloader holds: as this Hub wrote it with New board, else the signer of this computer's
-        build of the version the board runs, which its bootloader took. A board set up elsewhere with its own bootloader
-        was taken to hold the team's key (Codex's review of 34a9450). None when nothing says."""
+        """The key this board's bootloader holds: as this Hub wrote it with New board, else the signer of the very build the
+        board runs, which its bootloader took. running is the board's build id as it reports it (GATEWAY_INFO): two
+        builds of one version may be signed with different keys, so the version alone said nothing (Codex's reviews of
+        34a9450 and f358a4c). A build is known by the build id its manifest keeps. None when nothing says."""
         record = self.results.get("boards", {}).get(str(jlink).lstrip("0")) if jlink else None
         if record:
             return record
-        signers = {image.get("key_hash") for image in self.usable_images() if running and image["version"] == running}
+        if not running:
+            return None
+        signers = set()
+        for image in self.usable_images():
+            try:
+                made = json.loads((Path(image["file"]).parent / MANIFEST_FILE).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(made.get("build_id"), str) and made["build_id"].startswith(str(running).lower()):
+                signers.add(image.get("key_hash"))
         return signers.pop() if len(signers) == 1 else None
 
     def _artifacts(self, image, job, whole):
@@ -739,7 +750,7 @@ class Workshop:
             return False, "Only software built by this Hub can be written to a new board"
         self._artifacts(image, "install", whole)   # again, as they are now, just before writing
         boot = gateway.boot_id
-        board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name, gateway.version)
+        board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name, gateway.build_id)
         if await self._came_back(gateway, boot, image["version"]):
             if whole:
                 # this board's bootloader now holds this key
@@ -818,7 +829,7 @@ class Workshop:
         if plain is None:
             return False, "This build has no unencrypted image, and the bootloader writes code into place as it comes"
         self._artifacts(image, "recover", False)   # the file the bootloader gets is this build's, checked as it is now
-        refused = self._wrong_key(name, (expect or {}).get("jlink"), gateway.version)
+        refused = self._wrong_key(name, (expect or {}).get("jlink"), gateway.build_id)
         if refused:
             return False, refused
         data = plain.read_bytes()

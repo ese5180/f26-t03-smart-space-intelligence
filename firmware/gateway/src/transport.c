@@ -47,6 +47,8 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define RADAR_POWER 135     /* from 0.3.21: format 1, on 1/0: the Hub's switch for the radar (B-040) */
 #define RADAR_STATE 10      /* from 0.3.21: format 1, what the Hub asked (on 1/0), measuring now (1/0) */
 #define RADAR_POWER_LEN 2
+#define KEEP_IMAGE 136      /* from 0.3.21: format 1, major, minor, patch: the Hub has seen this version running and keeps it */
+#define KEEP_IMAGE_LEN 4
 #define RADAR_STATE_LEN 3
 #define TCP_PAYLOAD_MAX S2I_AUDIO_DOWN_FRAME_MAX /* the longest the Hub sends: an audio frame */
 #define BIND_HEADER 4       /* format 1, role, mode, count; then count addresses of BIND_ADDR bytes */
@@ -91,13 +93,10 @@ static bool tcp_registered;
 static uint8_t tcp_input[2 * (LAN_HEADER + TCP_PAYLOAD_MAX)];
 static size_t tcp_used;
 static atomic_t network_ready, network_epoch;
-static atomic_t hub_seen;   /* a Hub has said HELLO since this boot (B-057) */
-/* A Hub before this one never sends the radar switch, and the radar was always on for it: a session that has not
- * sent it in RADAR_HUB_WAIT_MS gets the radar on, not kept in flash, so a gateway switched off by a newer Hub still
- * measures for an older one (B-040). Worker thread only. */
-#define RADAR_HUB_WAIT_MS 10000
-static int64_t session_ms;
-static bool radar_heard;
+/* A Hub has read this gateway's GATEWAY_INFO, version and all, on a session that works both ways, and said to keep
+ * that version (KEEP_IMAGE): what a trial image waits for before it keeps itself (main.c). A HELLO alone, one packet in
+ * one direction, kept a trial whose replies never reached the Hub (Codex's review of e72ad1a, B-057). */
+static atomic_t keep_asked;
 static struct sockaddr_in peer;
 static int64_t peer_seen;
 static struct s2i_rx_stream streams[S2I_ROLES] = {{.source = 255}, {.source = 255}, {.source = 255}};
@@ -107,9 +106,9 @@ static uint8_t peer_identity[S2I_ROLES][IDENTITY_PEER];
 static struct k_spinlock identity_lock;
 static atomic_t identity_changed;
 
-bool s2i_transport_hub_seen(void)
+bool s2i_transport_keep_asked(void)
 {
-	return atomic_get(&hub_seen);
+	return atomic_get(&keep_asked);
 }
 
 void s2i_transport_network_state(int ready)
@@ -294,6 +293,11 @@ static void tally(bool via_tcp, bool sent, uint32_t messages)
  * worker takes from the queue now goes out together, flushed at the end of the round. */
 static uint8_t batch[TCP_BATCH];
 static size_t batch_len;
+/* Where each message in the batch ends: a message is counted as sent once all of it has gone, and as not sent if the
+ * rest it is in is given up. Counting by batch called a message sent with the batch only part gone, and its whole
+ * rest not sent when given up, the messages that had gone with it too (Codex's review of e72ad1a, B-115). */
+#define BATCH_MESSAGES (TCP_BATCH / LAN_HEADER)
+static uint16_t message_ends[BATCH_MESSAGES];
 static uint32_t batch_messages;
 BUILD_ASSERT(LAN_HEADER + MAX(MESSAGE_MAX, IDENTITY_LEN) <= TCP_BATCH, "every message fits an empty batch");
 
@@ -307,9 +311,27 @@ BUILD_ASSERT(LAN_HEADER + MAX(MESSAGE_MAX, IDENTITY_LEN) <= TCP_BATCH, "every me
 #define TAIL_GIVE_UP_MS 2000
 static bool tail_waiting;
 static int64_t tail_since;
-/* Messages in the rest still going: counted as sent once it has all gone, as not sent if it is given up. They were
- * counted as sent as soon as part of the batch went, and never as errors (review of 11/23, B-115). */
-static uint32_t tail_pending;
+
+/* The messages wholly within the first `sent` bytes of the batch have gone: counted, and taken off its front. */
+static void batch_sent(size_t sent)
+{
+	uint32_t gone = 0;
+
+	while (gone < batch_messages && message_ends[gone] <= sent) { gone++; }
+	tally(true, true, gone);
+	for (uint32_t i = gone; i < batch_messages; i++) { message_ends[i - gone] = message_ends[i] - sent; }
+	batch_messages -= gone;
+	memmove(batch, batch + sent, batch_len - sent);
+	batch_len -= sent;
+}
+
+/* Whatever is in the batch never went. */
+static void batch_dropped(void)
+{
+	tally(true, false, batch_messages);
+	batch_len = 0;
+	batch_messages = 0;
+}
 
 static bool timed_out(int err)
 {
@@ -318,14 +340,11 @@ static bool timed_out(int err)
 
 static void end_session(void)
 {
-	tally(true, false, batch_messages + tail_pending);   /* what was in the batch never went */
+	batch_dropped();
 	zsock_close(client);
 	client = -1;
 	tcp_registered = false;
 	tcp_used = 0;
-	batch_len = 0;
-	batch_messages = 0;
-	tail_pending = 0;
 	tail_waiting = false;
 	tcp_closes++;
 }
@@ -340,11 +359,14 @@ static void flush_tcp(void)
 		if (n <= 0) { err = n < 0 ? errno : EPIPE; break; }
 		sent += n;
 	}
-	if (client < 0 || sent == batch_len) {
-		tally(true, sent == batch_len, batch_messages + tail_pending);
-		batch_len = 0;
-		batch_messages = 0;
-		tail_pending = 0;
+	if (sent == batch_len) {
+		batch_sent(sent);
+		tail_waiting = false;
+		return;
+	}
+	if (client < 0) {
+		batch_sent(sent);
+		batch_dropped();
 		tail_waiting = false;
 		return;
 	}
@@ -355,9 +377,7 @@ static void flush_tcp(void)
 	/* On a phone hotspot the link stalls for a moment about every 100 s (11/1). A batch that could not
 	 * start is dropped and the stream goes on; one cut off part way goes on next round. */
 	if (sent == 0 && !tail_waiting) {
-		tally(true, false, batch_messages);
-		batch_len = 0;
-		batch_messages = 0;
+		batch_dropped();
 		return;
 	}
 	if (!tail_waiting) {
@@ -365,10 +385,7 @@ static void flush_tcp(void)
 		tail_since = k_uptime_get();
 		tcp_tails++;
 	}
-	memmove(batch, batch + sent, batch_len - sent);
-	batch_len -= sent;
-	tail_pending += batch_messages;   /* on their way, counted once they have gone */
-	batch_messages = 0;
+	batch_sent(sent);   /* the messages that went whole count now; the rest waits at the front */
 	if (k_uptime_get() - tail_since > TAIL_GIVE_UP_MS) {
 		end_session();
 	}
@@ -409,7 +426,7 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	}
 	if (via_tcp) {
 		batch_len += LAN_HEADER + len;
-		batch_messages++;
+		message_ends[batch_messages++] = batch_len;
 		return;
 	}
 	int result = zsock_sendto(fd, packet, LAN_HEADER + len, 0, (struct sockaddr *)&peer, sizeof(peer));
@@ -486,10 +503,8 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 	if (packet[5] == HELLO && len == LAN_HEADER) {
 		if (sender) { peer = *sender; peer_seen = k_uptime_get(); }
 		else {
-			if (!tcp_registered) { session_ms = k_uptime_get(); radar_heard = false; }   /* a new Hub session */
 			tcp_registered = true;
 		}
-		atomic_set(&hub_seen, 1);
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
 		send_gateway_info();
@@ -510,10 +525,20 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		int err = s2i_ble_bind(packet[LAN_HEADER + 1], packet[LAN_HEADER + 2], &packet[LAN_HEADER + BIND_HEADER],
 				       packet[LAN_HEADER + 3]);
 		if (err == -EINVAL) { rejected++; }
+	} else if (packet[5] == KEEP_IMAGE && registered(sender) && len == LAN_HEADER + KEEP_IMAGE_LEN && packet[LAN_HEADER] == 1) {
+		/* only for the version running: one meant for another (an older answer, another build) keeps nothing */
+		if (packet[LAN_HEADER + 1] == APP_VERSION_MAJOR && packet[LAN_HEADER + 2] == APP_VERSION_MINOR &&
+		    packet[LAN_HEADER + 3] == APP_PATCHLEVEL) {
+			atomic_set(&keep_asked, 1);
+		} else {
+			rejected++;
+		}
 	} else if (packet[5] == RADAR_POWER && registered(sender) && len == LAN_HEADER + RADAR_POWER_LEN &&
 		   packet[LAN_HEADER] == 1 && packet[LAN_HEADER + 1] <= 1) {
+		/* Kept until a Hub switches it again: a session that has not sent it yet does not switch the radar on, so a
+		 * gateway switched off stays off however its next session begins (Codex's review of 1196308). A Hub too
+		 * old to send it cannot switch it on: the shell's targets_on can. */
 		s2i_ble_radar_power(packet[LAN_HEADER + 1], true);
-		radar_heard = true;
 		send_radar_state();
 	} else if (packet[5] == AUDIO_COMMAND && registered(sender) && len > LAN_HEADER &&
 		   len <= LAN_HEADER + S2I_AUDIO_DOWN_FRAME_MAX) {
@@ -541,14 +566,11 @@ static void udp_incoming(void)
 static void close_client(void)
 {
 	if (client >= 0) { zsock_close(client); }
-	if (batch_messages + tail_pending) { tally(true, false, batch_messages + tail_pending); }   /* never went (B-115) */
+	batch_dropped();   /* never went (B-115) */
 	client = -1;
 	tcp_registered = false;
 	tcp_used = 0;
 	tail_waiting = false;
-	tail_pending = 0;
-	batch_len = 0;
-	batch_messages = 0;
 }
 
 static int open_listener(void)
@@ -584,8 +606,7 @@ static void accept_client(void)
 	client = accepted;
 	tcp_used = 0;
 	tcp_registered = false;
-	batch_len = 0;
-	batch_messages = 0;
+	batch_dropped();
 	tail_waiting = false;
 	LOG_INF("TCP receiver connected port=%u", TCP_PORT);
 }
@@ -720,10 +741,6 @@ static void worker(void *a, void *b, void *c)
 				send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
 			}
 			next_health = k_uptime_get() + 1000;
-		}
-		if (session_ms && !radar_heard && tcp_registered && k_uptime_get() - session_ms > RADAR_HUB_WAIT_MS) {
-			session_ms = 0;
-			if (s2i_ble_radar_power(true, false)) { LOG_INF("This Hub does not switch the radar: radar on"); }
 		}
 		if (atomic_cas(&identity_changed, 1, 0) || k_uptime_get() >= next_identity) {
 			send_identity();

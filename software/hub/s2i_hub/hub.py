@@ -49,7 +49,6 @@ NEW_BOARD_WORDS = ("New board writes a new bootloader and software to the board 
 BLE_JOBS = ("slots", "damaged", "signature", "faulty")   # Software jobs that reach the gateway over Bluetooth
 RADAR_ACK_MS = 2000          # a RADAR_STATE this long after the switch was sent is not its answer, but news
 RADAR_SETTLE_MS = 1000       # the radar node's counts from this long after the switch on say what the radar does
-RADAR_QUIET_MS = 3000        # its frame count standing still this long says the radar has stopped
 RADAR_STOP_WAIT_MS = 30_000  # still counting this long after the switch, it is running whatever was asked
 RADAR_STATUS_STALE_MS = 5000 # the radar node reports once a second: nothing for this long and nothing is known
 SUBSCRIBER_QUEUE = 128
@@ -117,7 +116,8 @@ class Hub:
         self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
         self.radar_power = {}     # gateway id -> its last RADAR_STATE: {wanted, measuring, t_ms} (0.3.21 on)
         self.radar_sent = {}      # gateway id -> (on, when) the switch was last sent
-        self.radar_counts = {}    # gateway id -> the radar node's last (when, its boot, frames read): radar_running()
+        self.radar_counts = {}    # gateway id -> the radar node's last (when, its boot, what it says of the radar)
+        self.kept_refused = {}    # gateway id -> the trial version last not kept, said once (B-057)
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
@@ -159,8 +159,9 @@ class Hub:
         now = wall_ms() if t_ms is None else t_ms
         if not connected:
             self.boards.forget_sent(gateway_id)   # a gateway that restarts has no binding: the next session sends it
-            self.radar_sent.pop(gateway_id, None)   # nor the radar switch, which it starts on (B-040)
+            self.radar_sent.pop(gateway_id, None)   # the switch is sent again to the next session (B-040)
             self.radar_power.pop(gateway_id, None)
+            self.radar_counts.pop(gateway_id, None)   # what its radar node said is of a link now gone
         self._notes(state, state.connection(connected, now, detail), now)
 
     def on_packet(self, gateway_id, packet, t_ms=None):
@@ -196,6 +197,9 @@ class Hub:
             self._radar_state(state, packet, now)
         if state.kind == "gateway" and packet.get("kind") == protocol.NODE_STATUS and "invalid" not in packet and t_ms is None:
             self._radar_frames(state, packet, now)
+        if (state.kind == "gateway" and packet.get("kind") == protocol.GATEWAY_INFO and "invalid" not in packet and t_ms is None
+                and not packet.get("confirmed")):
+            self._keep_image(state, packet["version"])
         director = self.directors.get(gateway_id)
         if director and packet.get("kind") == protocol.LIGHT_ACK and "invalid" not in packet:
             director.acked(packet["command_seq"], packet["result"], now)
@@ -250,6 +254,20 @@ class Hub:
                                            "certified": self.boards.certified(board and board["id"], kind, found["address"])}
                           for kind, found in nodes.items()}}
 
+    def _keep_image(self, state, version):
+        """A gateway on trial software has told the Hub its version over a working session: it is told to keep it, if it
+        is one of this computer's builds this Hub would install. Software the Hub does not know, or has withdrawn, is
+        not kept, and the gateway goes back to what it ran before (B-057)."""
+        source = self.sources.get(state.id)
+        trusted = any(image["version"] == version and not image["problem"] for image in self.images(state.id))
+        if source is None or not trusted:
+            if self.kept_refused.get(state.id) != version:
+                self.kept_refused[state.id] = version
+                print(f"hub: {state.id} runs {version} on trial, which is none of this computer's builds; not kept",
+                      file=sys.stderr, flush=True)
+            return
+        source.send(protocol.KEEP_IMAGE, protocol.encode_keep_image(version))
+
     def _radar_state(self, state, packet, now):
         """The gateway says what its radar switch is and whether the radar is measuring (0.3.21 on, B-040)."""
         self.radar_power[state.id] = {"wanted": packet["wanted"], "measuring": packet["measuring"], "t_ms": now}
@@ -283,24 +301,27 @@ class Hub:
             self.radar_sent[state.id] = (wanted, now)
 
     def _radar_frames(self, state, packet, now):
-        """The radar node's own count of frames read from its radar, once a second: that it stopped is what says the radar
-        has, not the gateway's letting go of its targets (Codex's review of 9067454, B-040)."""
+        """What the radar node says of its radar, once a second: its own control thread's state, which is "idle" only once
+        the radar's stream has gone quiet, is what says the radar has stopped. Not the gateway's letting go of its
+        targets, nor a frame count standing still, which a broken line does too (Codex's reviews of 9067454 and
+        1196308, B-040)."""
         seen = self.radar_counts.setdefault(state.id, collections.deque(maxlen=12))
-        seen.append((now, packet.get("node_boot_id"), packet.get("rx_frames")))
+        seen.append((now, packet.get("node_boot_id"), packet.get("radar_state")))
 
     def radar_running(self, gateway_id):
-        """What the page may say of this gateway's radar while S²I is off or sensing paused: "stopped" only once the
-        radar node's frame count has stood still for RADAR_QUIET_MS since then; "stopping" until RADAR_STOP_WAIT_MS has
-        passed, "running" after; "unknown" with no word from the radar node. On: "measuring"."""
+        """What the page may say of this gateway's radar while S²I is off or sensing paused: "stopped" only once its radar
+        node has said "idle" since then; "stopping" until RADAR_STOP_WAIT_MS has passed, "running" after; "unconfirmed"
+        from a radar node too old to say; "unknown" with no word from it. On: "measuring"."""
         if self.radar_wanted():
             return "measuring"
         now = wall_ms()
-        counts = [c for c in self.radar_counts.get(gateway_id, ()) if c[0] >= self.radar_off_ms + RADAR_SETTLE_MS]
-        if not counts or now - counts[-1][0] > RADAR_STATUS_STALE_MS:
+        said = [c for c in self.radar_counts.get(gateway_id, ()) if c[0] >= self.radar_off_ms + RADAR_SETTLE_MS]
+        if not said or now - said[-1][0] > RADAR_STATUS_STALE_MS:
             return "unknown"
-        last = counts[-1]
-        before = [c for c in counts if last[0] - c[0] >= RADAR_QUIET_MS and c[1] == last[1]]
-        if before and before[-1][2] == last[2]:
+        radar = said[-1][2]
+        if radar is None:
+            return "unconfirmed"
+        if radar == "idle":
             return "stopped"
         return "stopping" if now - self.radar_off_ms < RADAR_STOP_WAIT_MS else "running"
 
