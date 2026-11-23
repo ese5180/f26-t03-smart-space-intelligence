@@ -511,5 +511,36 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.assertEqual(self.told, [("gw-1", "help")])
 
 
+class LightNodeBackUnseen(unittest.TestCase):
+    def test_a_light_node_connected_again_between_two_diagnostics_is_told_as_back(self):
+        """B-098: restarted dark and connected again within a second, no change of link was seen, and the alarm
+        light was not sent again."""
+        from s2i_hub import protocol
+        from s2i_hub.rooms import DEFAULT_RADAR
+        from s2i_hub.settings import DEFAULTS
+        from s2i_hub.state import GatewayState
+        from tests.test_state import diag
+        state = GatewayState("gw-1", "gateway", "x", [], DEFAULTS, {**DEFAULT_RADAR, "height": 1.63})
+        state.connection(True, 0)
+
+        def light(epoch, seq):
+            return {**diag("subscribed", seq=seq, role="light"), "link_epoch": epoch}
+        notes = state.packet(light(3, 1), 1000)
+        self.assertIn(("light.link", {"link": "subscribed", "mtu": 247}), notes)
+        self.assertNotIn("light.link", [kind for kind, _ in state.packet(light(3, 2), 2000)], "the same connection")
+        again = [detail for kind, detail in state.packet(light(4, 3), 3000) if kind == "light.link"]
+        self.assertEqual(again, [{"link": "subscribed", "mtu": 247, "again": True}])
+
+    def test_the_strip_is_sent_again_when_told_so(self):
+        from s2i_hub.lights import LightDirector
+        from s2i_hub.settings import DEFAULTS
+        sent = []
+        director = LightDirector(DEFAULTS, lambda: {"lights": []}, sent.append)
+        director.note("light.link", {"link": "subscribed"}, 0)
+        director.shown = ("alarm", None)
+        director.note("light.link", {"link": "subscribed", "again": True}, 1000)
+        self.assertIsNone(director.shown, "taken as dark, to be sent again")
+
+
 if __name__ == "__main__":
     unittest.main()

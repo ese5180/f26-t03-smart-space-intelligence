@@ -102,6 +102,7 @@ class Node:
         self.link = None
         self.diag = None
         self.status = None
+        self.epoch = None        # the gateway's count of its connections to this node, from its diagnostics
         self.boot_id = None
         self.last_report_ms = 0
         self.stale = False
@@ -895,6 +896,12 @@ class GatewayState:
         notes = []
         if role == "radar":
             self.link_health.attempts(p["link_epoch"], now_ms)
+        if (role == "light" and p["link"] == node.link == "subscribed" and node.epoch is not None
+                and p["link_epoch"] != node.epoch):
+            # connected again between two diagnostics, a second apart: restarted, dark, and no change of link said so,
+            # so the alarm light was not sent again (review of 11/23, B-098)
+            notes.append(("light.link", {"link": "subscribed", "mtu": p["mtu"], "again": True}))
+        node.epoch = p["link_epoch"]
         if p["link"] != node.link:
             if node.link is not None or p["link"] != "disconnected":
                 notes.append((f"{role}.link", {"link": p["link"], "mtu": p["mtu"]}))

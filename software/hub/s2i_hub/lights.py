@@ -91,6 +91,8 @@ class LightDirector:
         elif kind == "service.light":
             self.path = detail["brightness"] if detail["on"] else None
         elif kind == "light.link":
+            if detail.get("again"):
+                self.link(False, now)   # connected again with no change seen: as gone and back (B-098)
             self.link(detail.get("link") == "subscribed", now)
             return
         elif kind == "link.lost":
