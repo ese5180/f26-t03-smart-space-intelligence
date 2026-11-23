@@ -187,6 +187,22 @@ class FindingTheHub(unittest.TestCase):
         self.assertLessEqual(clock[0], 20 + 1e-6)
         self.assertTrue(all(budget <= 3 for budget in budgets))
 
+    def test_an_answer_cut_short_of_its_length_is_not_the_hub(self):
+        """Codex's review 26C: 11 bytes of the 139 it said, then closed, and the window opened."""
+        def short(connection):
+            connection.recv(1024)
+            connection.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 139\r\n\r\n{\"open\": 0}")
+        port = self.serve(short)
+        with mock.patch.object(app, "PORT", port):
+            self.assertEqual(app.port_holder(), "busy")
+
+        def whole(connection):
+            connection.recv(1024)
+            connection.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 11\r\n\r\n{\"open\": 0}")
+        port = self.serve(whole)
+        with mock.patch.object(app, "PORT", port):
+            self.assertEqual(app.port_holder(), "hub")
+
     def test_an_answer_that_is_not_http_is_another_program(self):
         """Codex's review 19B: a status line that was not HTTP raised in the launcher."""
         def garbage(connection):

@@ -69,6 +69,10 @@ def whole(snapshot):
     was taken for the model, and the worker went to load it and failed (Codex's review 24C)."""
     if not (snapshot / "config.json").is_file():
         return False
+    # the weights in one file first, as the loader takes them: an index left beside them kept them from being used
+    # (Codex's review 26C)
+    if (snapshot / "model.safetensors").is_file() or (snapshot / "pytorch_model.bin").is_file():
+        return True
     for index in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
         if (snapshot / index).is_file():
             try:
@@ -80,7 +84,7 @@ def whole(snapshot):
             if not parts or not all(isinstance(part, str) and part.strip() and Path(part).name == part for part in parts):
                 return False
             return all((snapshot / part).is_file() for part in parts)
-    return (snapshot / "model.safetensors").is_file() or (snapshot / "pytorch_model.bin").is_file()
+    return False
 
 
 def local_model(models, repo):

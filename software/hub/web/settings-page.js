@@ -102,6 +102,12 @@ function take(field, type) {
   return type === 'number' ? Number(field.value) : field.value.trim();
 }
 
+// which change of the settings an answer shows, as the Hub numbers them; NaN when it does not say
+function numbered(response) {
+  const said = response.headers?.get?.('X-Settings-Version');
+  return said === null || said === undefined || said === '' ? NaN : Number(said);
+}
+
 export class SettingsPage {
   constructor(onChange) {
     this.onChange = onChange;
@@ -109,6 +115,7 @@ export class SettingsPage {
     // (Codex's review 23C: an older answer, come late, put back 22:00 over the 23:00 saved after it)
     this.saves = 0;
     this.shown = 0;
+    this.version = -1;   // which change of the settings the page shows, as the Hub numbers them
     this.lastSave = {};
     // and one save at a time for each field, the next sent once the last is answered, with what the field says
     // then: two in the air could reach the Hub in the other order, and the older was what it kept (Codex's review 24C)
@@ -226,7 +233,10 @@ export class SettingsPage {
   }
 
   async open() {
-    [this.values, this.radar] = await Promise.all([fetch(API), fetch(HEIGHT_API)].map(async (r) => (await r).json()));
+    const [settings, radar] = await Promise.all([fetch(API), fetch(HEIGHT_API)]);
+    [this.values, this.radar] = await Promise.all([settings.json(), radar.json()]);
+    const version = numbered(settings);
+    if (Number.isFinite(version)) this.version = version;
     this.fill();
     this.showRadar();
     this.say('');
@@ -291,8 +301,13 @@ export class SettingsPage {
         else this.fieldError(field, this.reason(body?.detail));
         return;
       }
-      if (save > this.shown) {   // the settings as the newest answer has them, not an older one come late
-        this.shown = save;
+      // the settings as the newest change has them, by the Hub's own number: by the order the page sent them, the
+      // Hub's later change of another field, answered first, was taken for the older (Codex's review 26C)
+      const version = numbered(response);
+      const newer = Number.isFinite(version) ? version > this.version : save > this.shown;
+      if (newer) {
+        if (Number.isFinite(version)) this.version = version;
+        this.shown = Math.max(this.shown, save);
         this.values = body;
         this.fill();
         this.onChange(body);

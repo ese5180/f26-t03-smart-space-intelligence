@@ -80,6 +80,8 @@ class SettingsPutBack(unittest.TestCase):
                          "no error left under the later value saved")
         self.assertEqual(said["queued_value"], {"sent": ["22:00", "23:00"], "shown": "20:00"},
                          "a queued save sends what was given, and what is being typed stays (Codex's review 25C)")
+        self.assertEqual(said["two_fields"], {"room": "East wing", "from": "23:00", "version": 2},
+                         "the newest by the Hub's number, not by the order sent (Codex's review 26C)")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -115,7 +117,9 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed, waiting, same_group, group = json.loads(done.stdout)
+        earlier, live, latest, many, crossed, waiting, same_group, failed, group = json.loads(done.stdout)
+        self.assertEqual(failed, {"failed_latest": {"behind": True, "latest_shown": True, "unchanged": True}},
+                         "a failed Show latest leaves the list as it was, nothing after a gap (Codex's review 26C)")
         self.assertEqual(same_group, {"same_group": {"behind_before": True, "kept_alarm": True, "behind": False}},
                          "Show latest in the same group keeps an alarm that comes meanwhile (Codex's review 25C)")
         self.assertEqual(waiting, {"waiting": {"asked_earlier": 0, "kept_alarm": True, "behind": False,

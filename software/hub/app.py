@@ -61,6 +61,16 @@ def port_holder(budget=3.0):
         return "busy"   # took the connection and let it go unanswered: a Hub starting or stopping, or not one
     head, _, body = answer.partition(b"\r\n\r\n")
     status = head.split(b"\r\n", 1)[0].split()
+    for line in head.split(b"\r\n")[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
+            try:
+                length = int(value.strip())
+            except ValueError:
+                return "other"
+            if len(body) < length:
+                return "busy"   # closed short of what it said it would send: not an answer (Codex's review 26C)
+            body = body[:length]
     if len(status) < 2 or not status[0].startswith(b"HTTP/"):
         return "other"   # an answer, but not HTTP
     if status[1] != b"200":

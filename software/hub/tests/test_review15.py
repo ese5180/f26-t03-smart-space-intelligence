@@ -534,6 +534,33 @@ class ModelsThere(unittest.TestCase):
                 with mock.patch.object(worker_client, "has_cuda", return_value=True):
                     self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [], parts)
 
+    def test_whole_weights_in_one_file_are_taken_whatever_index_is_left_beside(self):
+        """Codex's review 26C: model.safetensors whole, an index left beside it with a part that is no name: not here."""
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = self.snapshot(Path(folder), WK.ASR_MODEL)   # config and model.safetensors
+            (snapshot / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"a": None}}), encoding="utf-8")
+            self.assertTrue(WK.whole(snapshot))
+            (snapshot / "model.safetensors").unlink()
+            self.assertFalse(WK.whole(snapshot), "the index alone, and bad")
+
+    def test_the_settings_say_which_change_they_show(self):
+        from fastapi.testclient import TestClient
+        from s2i_hub import api
+        from tests.test_notes_isolated import hub_in
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        hub = hub_in(folder.name)
+        try:
+            client = TestClient(api.create_app(hub))
+            first = int(client.get("/api/settings").headers["X-Settings-Version"])
+            after = client.put("/api/settings", json={"room_name": "East wing"})
+            self.assertEqual(after.status_code, 200)
+            self.assertEqual(int(after.headers["X-Settings-Version"]), first + 1)
+            self.assertEqual(int(client.get("/api/settings").headers["X-Settings-Version"]), first + 1)
+        finally:
+            hub.recorder.close()
+
     def test_a_check_that_fails_says_so_and_the_hub_goes_on(self):
         from s2i_hub.voice import service as S
         service = S.VoiceService.__new__(S.VoiceService)

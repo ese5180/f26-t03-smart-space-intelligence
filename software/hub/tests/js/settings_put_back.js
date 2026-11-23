@@ -16,7 +16,8 @@ const ctx = {
   fetch: (url, options) => new Promise((resolve) => ctx.calls.push({
     sent: JSON.parse(options.body),
     refuse: () => resolve({ok: false, json: async () => ({detail: [{msg: 'Value error, no'}]})}),
-    accept: (values) => resolve({ok: true, json: async () => values}),
+    accept: (values, version = null) => resolve({ok: true, json: async () => values,
+      headers: {get: (name) => (name === 'X-Settings-Version' && version !== null ? String(version) : null)}}),
   })),
   out: {},
 };
@@ -120,5 +121,21 @@ async function settle() {
   calls[1].accept(snapshot(page, '23:00'));
   await two;
   out.queued_value = {sent: calls.map((c) => c.sent.rest.night_from), shown: from.value};
+
+  // two fields saved at once, kept by the Hub the other way round, each answer numbered by it (Codex's review 26C)
+  page = fresh();
+  page.version = 0;
+  document.activeElement = null;
+  room.value = 'East wing';
+  const named = page.change(room, 'room_name', 'text');
+  from.value = '23:00';
+  const timed = page.change(from, 'rest.night_from', 'text');
+  await settle();
+  const base = page.values;
+  calls[1].accept({...base, rest: {...base.rest, night_from: '23:00'}}, 1);            // kept first, answered first
+  await timed;
+  calls[0].accept({...base, room_name: 'East wing', rest: {...base.rest, night_from: '23:00'}}, 2);   // kept after
+  await named;
+  out.two_fields = {room: page.values.room_name, from: page.values.rest.night_from, version: page.version};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

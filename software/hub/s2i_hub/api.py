@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -676,18 +676,26 @@ def create_app(hub):
         agreed = any(hub.settings["routines"][key] for key in ("bathroom_on", "night_on", "morning_on"))
         return {**hub.insights.report(day), "days": hub.insights.days(), "week": hub.insights.week(day) if agreed else []}
 
+    # Each answer says which change of the settings it shows (X-Settings-Version): saves of two fields at once could
+    # be kept by the Hub in the other order, and the page took the older for the newer (Codex's review 26C)
+    def versioned(response):
+        response.headers["X-Settings-Version"] = str(getattr(hub, "settings_version", 0))
+
     @app.get("/api/settings")
-    async def get_settings():
+    async def get_settings(response: Response):
+        versioned(response)
         return hub.settings.values
 
     @app.put("/api/settings")
-    async def put_settings(change: dict):
+    async def put_settings(change: dict, response: Response):
         try:
             full = checked_settings(merged(hub.settings.values, change))
         except ValidationError as error:
             raise HTTPException(422, [{"msg": item["msg"]} for item in error.errors()]) from error
         try:
-            return hub.update_settings(within(change, full))   # kept as read, not as sent (backend review, 11/21)
+            kept = hub.update_settings(within(change, full))   # kept as read, not as sent (backend review, 11/21)
+            versioned(response)
+            return kept
         except OSError as error:
             # nothing was changed (B-042): the page says why rather than a bare 500
             raise HTTPException(503, f"The settings could not be saved on this computer ({error.strerror or error}). "

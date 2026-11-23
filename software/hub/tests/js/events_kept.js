@@ -14,7 +14,7 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
-const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
+const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'eventsPaged', 'eventsCaught', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
   new RegExp(`^(async function|function|const|let) ${p}\\b`, 'm').test(src));
 const els = {};
 const el = (id) => (els[id] ??= {id, hidden: true, value: 'all', children: [], prepend(row) { this.children.unshift(row); },
@@ -34,11 +34,11 @@ const ctx = {
     for (let id = Math.max(1, before - limit); id < before; id++) {
       rows.push({id, kind: alerts ? 'care.alert' : 'zone.entered', t_ms: id});
     }
-    const reply = {ok: true, json: async () => rows};
+    const reply = ctx.failing ? {ok: false, json: async () => ({})} : {ok: true, json: async () => rows};
     if (!ctx.holding) return reply;
     return new Promise((resolve) => ctx.pending.push(() => resolve(reply)));   // answered when the test says
   },
-  holding: false, pending: [],
+  holding: false, pending: [], failing: false,
 };
 vm.createContext(ctx);
 vm.runInContext(`${parts.map(take).join('\n')}
@@ -94,6 +94,22 @@ vm.runInContext(`${parts.map(take).join('\n')}
   pending[0]();
   await latest_again;
   out.push({same_group: {behind_before, kept_alarm: events.some((e) => e.id === ${NEWEST} + 2), behind: eventsBehind}});
+  // behind, Show latest fails: still behind, and what came meanwhile is not put after the old page (Codex's 26C)
+  holding = false;
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  const oldest_before = events[0].id, newest_before = events.at(-1).id;
+  holding = true;
+  failing = true;
+  pending.length = 0;
+  const failed = loadEvents(false);
+  addEvent({id: ${NEWEST} + 3, kind: 'care.alert', t_ms: 1});
+  pending[0]();
+  await failed;
+  failing = false;
+  addEvent({id: ${NEWEST} + 4, kind: 'care.alert', t_ms: 1});
+  out.push({failed_latest: {behind: eventsBehind, latest_shown: !$('events-latest').hidden,
+                            unchanged: events[0].id === oldest_before && events.at(-1).id === newest_before}});
   holding = false;
   $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)

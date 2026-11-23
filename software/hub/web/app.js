@@ -291,6 +291,7 @@ let eventsBehind = false;   // it shows earlier events, the newest left out to k
 let eventsAsked = 0;        // counts the asks for a page of History: only the last one's answer is used
 let eventsOf = null;        // the room and the group the list holds: another, and it starts again
 let eventsPaged = false;    // its first page is here: until then there is no earlier one to ask for
+let eventsCaught = null;    // while the latest page is asked for, behind: the events that come meanwhile
 const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
@@ -1485,9 +1486,10 @@ async function loadEvents(earlier = false) {
   const of = `${asked}|${filter}`;
   if (earlier && (of !== eventsOf || !eventsPaged)) return;   // nothing earlier of this group to show yet
   const ask = ++eventsAsked;
-  // the latest asked for: from now new events go in, as its page will have the ones before them. Behind until it
-  // came, an alarm of the wait was let go (Codex's review 25C)
-  if (!earlier) eventsBehind = false;
+  // the latest asked for, behind: what comes meanwhile is kept apart and joined once its page is here. Behind until it
+  // came, an alarm of the wait was let go (Codex's review 25C); joined at once, a failed ask left it after an old page,
+  // 200 events missing between (Codex's review 26C)
+  if (!earlier && eventsBehind) eventsCaught = [];
   if (of !== eventsOf) {
     // another group, or room, from now: its list starts empty, events of it that come meanwhile go in, and there is
     // nothing earlier to show until its first page is here. Changed when the answer came, the alarms of the wait
@@ -1502,13 +1504,20 @@ async function loadEvents(earlier = false) {
   const query = new URLSearchParams({gateway: asked, limit: EVENTS_PAGE, skip: 'zone.state'});
   if (filter !== 'all') query.set('group', filter);
   if (earlier && events.length) query.set('before_id', events[0].id);
-  const response = await fetch(`/api/timeline?${query}`);
-  if (!response.ok || ask !== eventsAsked || asked !== selected || filter !== $('event-filter').value) return;
-  const rows = await response.json();
-  if (ask !== eventsAsked || of !== eventsOf) return;
+  let rows = null;
+  try {
+    const response = await fetch(`/api/timeline?${query}`);
+    if (response.ok && ask === eventsAsked && asked === selected && filter === $('event-filter').value) rows = await response.json();
+  } catch { /* as if it had not been asked */ }
+  if (ask !== eventsAsked) return;   // a later ask has the list
+  const caught = eventsCaught ?? [];
+  eventsCaught = null;
+  if (rows === null || of !== eventsOf) return;   // failed: the list as it was, still behind
   eventsPaged = true;
   const last = rows.at(-1)?.id ?? 0;   // what came over the socket while this was asked for stays (third review)
-  events = earlier ? [...rows, ...events] : [...rows, ...events.filter((e) => e.id > last)];
+  const after = earlier ? [] : [...events, ...caught].filter((e) => e.id > last);
+  const seen = new Set();
+  events = earlier ? [...rows, ...events] : [...rows, ...after].filter((e) => !seen.has(e.id) && seen.add(e.id));
   if (!earlier) eventsBehind = false;
   if (events.length > EVENTS_KEPT) {
     // further back, the newest go: page after page of Show earlier grew the list and the table past EVENTS_KEPT
@@ -1545,7 +1554,10 @@ function renderEvents() {
 const EVENTS_KEPT = 1000;
 
 function addEvent(entry) {
-  if (eventsBehind) return;   // showing earlier ones: the newest are for Show latest, not this end of the list
+  if (eventsBehind) {   // showing earlier ones: the newest are for Show latest, not this end of the list
+    eventsCaught?.push(entry);   // unless it is being asked for: then they join it
+    return;
+  }
   events.push(entry);
   if (events.length > EVENTS_KEPT) {
     events.splice(0, events.length - EVENTS_KEPT);

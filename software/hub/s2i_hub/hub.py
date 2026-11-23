@@ -1239,6 +1239,7 @@ class Hub:
         return self.settings["voice"]["enabled"] and system_on(self.settings)
 
     def update_settings(self, change):
+        self.settings_version = getattr(self, "settings_version", 0) + 1   # each change numbered, for the page
         was = {**self.settings["voice"], "enabled": self.voice_on()}
         kept = self.safety()
         values = self.settings.update(change)
