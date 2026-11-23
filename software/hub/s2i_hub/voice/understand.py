@@ -417,11 +417,18 @@ THINGS = re.compile(r"手机|电脑|电视|遥控|机器|网络|屏幕|\b(phone|
 # emergency itself.
 NOT_HAPPENED = re.compile(r"(没有?|并没有?|从来没有?|从没|不曾|未)(摔倒|摔|跌倒|滑倒|晕倒|昏倒|晕过去|昏过去|倒在地上|倒地|"
                           r"失去意识|失去知觉|不省人事)(过)?|"
-                          r"不是(没有?反应|没有?意识|叫不醒|昏迷)|"
+                          r"不是(没有?反应|没有?意识|叫不醒|昏迷|没有?呼吸|不呼吸|没气)|"
                           r"\b(never|didn'?t|did not|hasn'?t|has not|haven'?t|have not|wasn'?t|was not|isn'?t|is not|not)\s+"
                           r"(ever\s+|really\s+|actually\s+)?(fall|fell|fallen|faint|fainted|collapse|collapsed|pass out|passed out|"
                           r"unconscious|unresponsive|on the (floor|ground)|lose consciousness|lost consciousness)\b", re.I)
 ALMOST = re.compile(r"差点|差一点|几乎|险些|\balmost\b|\bnearly\b", re.I)
+
+
+def unsaid(part):
+    """A clause with what it says did not happen taken out ("他没有晕倒", "My dad is not unresponsive", "他不是没呼吸"),
+    which is what telling staff and asking first both look in: only the telling did, and the asking read the denial as
+    distress (Codex's review 8, B-030)."""
+    return NOT_HAPPENED.sub(" ", NEGATED.sub(" ", clean(part)))
 
 
 def fell_and_stuck(text):
@@ -430,16 +437,21 @@ def fell_and_stuck(text):
     of 09ac4cd), or someone with them not answering or not breathing. Not a fall that is past or a habit ("我去年摔倒
     了，他现在还是站不起来", "I fell last week. I can't get up before seven.": Codex's review of ab2cf17), not "almost",
     not a phone that is not responding, and not taken back."""
-    parts = [NOT_HAPPENED.sub(" ", NEGATED.sub(" ", clean(part))) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
-    if re.search(r"没有?摔|\bdidn'?t fall\b|\bnot fall", clean(text), re.I) or FINE_WORDS.search(clean(text)):
-        return False
+    said = [clean(part) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
+    parts = [unsaid(part) for part in said]
+    # Being fine takes back a fall only of whoever it is said of: "I'm fine" the speaker's, "他没事" the other person's.
+    # Said anywhere, it took back everything, and "I'm fine, but my dad isn't breathing" was nothing (Codex's review 8,
+    # B-030). Not breathing or not answering is taken back only in its own clause: an emergency is not missed for a
+    # word of comfort beside it.
+    fine_self = any(FINE_WORDS.search(part) and not SOMEONE_ELSE.search(part) for part in said)
+    fine_other = any(FINE_WORDS.search(part) and SOMEONE_ELSE.search(part) for part in said)
     for n, part in enumerate(parts):
         if NOT_NOW.search(part) or ALMOST.search(part):
             continue
-        if GONE.search(part) and SOMEONE_ELSE.search(part) and not THINGS.search(part):
+        if GONE.search(part) and SOMEONE_ELSE.search(part) and not THINGS.search(part) and not FINE_WORDS.search(said[n]):
             return True   # "他晕倒了", "she's not breathing"
-        mine = FALLEN.search(part) and not SOMEONE_ELSE.search(part)
-        theirs = THEY_FELL.search(part) or (FALLEN.search(part) and SOMEONE_ELSE.search(part))
+        mine = FALLEN.search(part) and not SOMEONE_ELSE.search(part) and not fine_self
+        theirs = (THEY_FELL.search(part) or (FALLEN.search(part) and SOMEONE_ELSE.search(part))) and not fine_other
         if not (mine or theirs):
             continue
         for stuck in parts[n:n + 2]:
@@ -473,7 +485,7 @@ def call_level(text):
     calls = [s or w for s, w in zip(strong, weak)]
     # Distress in its own words, feeling unwell included ("我胸口好闷！救命！"), not a call word inside other talk
     # ("这个电视剧救命啊太好笑了")
-    distress = [not c and by_rules(CALLS.sub(" ", clean(part))).kind == HELP for part, c in zip(parts, calls)]
+    distress = [not c and by_rules(CALLS.sub(" ", unsaid(part))).kind == HELP for part, c in zip(parts, calls)]
     talk = [not c and not d for c, d in zip(calls, distress)]
     if fell_and_stuck(text):
         return "tell"

@@ -24,7 +24,7 @@ class NotesIsolated(unittest.TestCase):
                 hub = hub_in(folder)
                 state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
                 sent = []
-                with mock.patch.object(hub, "_send_alert", lambda s, d: sent.append(d)), \
+                with mock.patch.object(hub, "_send_alert", lambda s, d, *rest: sent.append(d)), \
                         mock.patch.object(hub.insights, "event", side_effect=OSError(28, "No space left on device")):
                     hub._notes(state, [("care.check", {"track": 1, "floor": True, "still_s": 40}),
                                        ("care.alert", {"track": 1, "floor": True, "still_s": 120})], 1_000_000)
@@ -124,7 +124,7 @@ class Rehearsal(unittest.TestCase):
                 hub.settings.values["notify"]["ntfy_url"] = "http://127.0.0.1:9/never"
                 state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
                 hub.states[state.id] = state
-                hub.drill, hub.drill_gateway = mock.Mock(running=True, kind="fall"), state.id
+                hub.drill, hub.drill_gateway = mock.Mock(running=True, kind="fall", started_ms=900_000), state.id
                 sent, events, counted = [], [], []
 
                 async def send(settings, title, message, urgent=False):
@@ -148,6 +148,64 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(len(sent), 2)
         self.assertEqual((events, [args for args in counted if args[0].startswith("care.")]), ([], []))
         self.assertTrue(helps)
+
+    def told(self, notes, people=1, then=None, then_people=None):
+        """What staff get for these notes with a Fall rehearsal running since 900 s, and what Home Assistant says."""
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                hub.settings.values["notify"]["ntfy_url"] = "http://127.0.0.1:9/never"
+                state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+                state.frame = {"targets": [{"id": n} for n in range(people)], "t_ms": 1_000_000}
+                hub.states[state.id] = state
+                hub.drill, hub.drill_gateway = mock.Mock(running=True, kind="fall", started_ms=900_000), state.id
+                sent, events = [], []
+
+                async def send(settings, title, message, urgent=False):
+                    sent.append((title, urgent))
+                    return [("ntfy", None)]
+                with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.RESEND_S", ()), \
+                        mock.patch.object(hub, "_record", lambda *args: None), \
+                        mock.patch.object(hub, "_send_care_event", lambda *args: events.append(args[1])):
+                    hub._notes(state, notes, 1_000_000)
+                    if then:
+                        if then_people is not None:
+                            state.frame = {"targets": [{"id": n} for n in range(then_people)], "t_ms": 1_001_000}
+                        hub._notes(state, then, 1_001_000)
+                    while hub.sending:
+                        await asyncio.sleep(0)
+                return sent, events, hub.homeassistant.rehearsing(state.id)
+        return asyncio.run(run())
+
+    def test_a_call_for_help_out_loud_during_a_rehearsal_is_real(self):
+        """Codex's review 8: a voice call for help went out as "Rehearsal:", not urgent, and Home Assistant said OFF."""
+        sent, events, rehearsing = self.told([("care.alert", {"track": 2, "voice": "help", "still_s": 0})])
+        self.assertEqual(sent, [("Please check on Demo room", True)])
+        self.assertEqual(events, ["care.alert"])
+        self.assertFalse(rehearsing)
+
+    def test_the_rehearsals_own_fall_stays_one_and_a_real_alert_beside_it_is_real(self):
+        rehearsal = [("care.check", {"track": 1, "floor": True, "still_s": 40}),
+                     ("care.alert", {"track": 1, "floor": True, "still_s": 70})]
+        sent, events, rehearsing = self.told(rehearsal, then=[("care.alert", {"track": 2, "voice": "help", "still_s": 0})])
+        self.assertEqual([urgent for _, urgent in sent], [False, True])
+        self.assertTrue(sent[0][0].startswith("Rehearsal: "))
+        self.assertEqual(events, ["care.alert"], "only the real alert is counted")
+        self.assertFalse(rehearsing, "Home Assistant: someone needs help")
+
+    def test_a_concern_from_before_the_rehearsal_or_with_someone_else_there_is_real(self):
+        before = [("care.alert", {"track": 1, "floor": True, "still_s": 300})]   # down since 700 s, the drill began at 900
+        self.assertEqual([urgent for _, urgent in self.told(before)[0]], [True])
+        crowded = [("care.alert", {"track": 1, "floor": True, "still_s": 40})]
+        self.assertEqual([urgent for _, urgent in self.told(crowded, people=2)[0]], [True])
+
+    def test_a_rehearsal_concern_taken_on_by_a_new_track_stays_the_rehearsals(self):
+        rehearsal = [("care.check", {"track": 1, "floor": True, "still_s": 40})]
+        adopted = [("care.adopted", {"track": 5, "was": 1, "floor": True, "still_s": 41}),
+                   ("care.alert", {"track": 5, "floor": True, "still_s": 100})]
+        sent, events, rehearsing = self.told(rehearsal, then=adopted, then_people=2)   # two tracks in view while it is taken on
+        self.assertEqual([urgent for _, urgent in sent], [False])
+        self.assertTrue(rehearsing)
 
 
 if __name__ == "__main__":

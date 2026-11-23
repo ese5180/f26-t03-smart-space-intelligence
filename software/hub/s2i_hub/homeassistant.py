@@ -15,6 +15,7 @@ import json
 import secrets
 import time
 
+from .clock import wall_ms
 from .care import ALERT
 from .files import write_whole
 
@@ -223,7 +224,7 @@ class HomeAssistant:
         try:
             while True:
                 await asyncio.sleep(CHECK_S)
-                await self.step(int(time.time() * 1000))
+                await self.step(int(wall_ms()))   # the clock frames are stamped with: online or not by it (B-054)
         finally:
             await self._close()
 

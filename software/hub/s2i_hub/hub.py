@@ -12,6 +12,7 @@ import sys
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol, strips
+from .care import concern_key
 from .boards import Boards
 from .homeassistant import PASSWORD_FILE, HomeAssistant
 from .insights import Insights
@@ -131,10 +132,15 @@ class Hub:
         self.radar_power = {}     # gateway id -> its last RADAR_STATE: {wanted, measuring, t_ms} (0.3.21 on)
         self.radar_sent = {}      # gateway id -> (on, when) the switch was last sent
         self.radar_counts = {}    # gateway id -> the radar node's last (when, its boot, what it says of the radar)
-        self.kept_refused = {}    # gateway id -> the trial version last not kept, said once (B-057)
+        self.kept_refused = {}    # gateway id -> the trial build last not kept, said once (B-057)
+        self.identified = {}      # gateway id -> the board its IDENTITY named on the link now up, none until it does
+        self.update_target = None # (gateway id, image) of the last update started over the air
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.history_lost = None  # History's database that could not be read, kept aside (B-044)
+        # gateway id -> {care.concern_key: whether the rehearsal raised it}, decided when the concern is first raised
+        # and kept to its end, so a real concern during a rehearsal stays real (Codex's review 8, B-038)
+        self.concern_owner = {}
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
 
@@ -161,7 +167,8 @@ class Hub:
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
         self.homeassistant = HomeAssistant(self.settings, self.states, self.workshop.private / PASSWORD_FILE)
-        self.homeassistant.rehearsing = lambda state_id: self._rehearsal_told(self.states[state_id])
+        # only while every alert open in the room is the rehearsal's: a real one beside it is real (B-038)
+        self.homeassistant.rehearsing = lambda state_id: bool((self.told.get(state_id) or {}).get("rehearsal"))
         self.voice = None
 
     # Sources call these. t_ms is the recorded time during replay.
@@ -172,6 +179,7 @@ class Hub:
     def _connection(self, gateway_id, connected, detail, t_ms):
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
+        self.identified.pop(gateway_id, None)   # which board is at the other end is said again on every link (B-057)
         if not connected:
             self.boards.forget_sent(gateway_id)   # a gateway that restarts has no binding: the next session sends it
             self.radar_sent.pop(gateway_id, None)   # the switch is sent again to the next session (B-040)
@@ -214,7 +222,7 @@ class Hub:
             self._radar_frames(state, packet, now)
         if (state.kind == "gateway" and packet.get("kind") == protocol.GATEWAY_INFO and "invalid" not in packet and t_ms is None
                 and not packet.get("confirmed")):
-            self._keep_image(state, packet["version"])
+            self._keep_image(state, packet["version"], packet["build_id"])
         director = self.directors.get(gateway_id)
         if director and packet.get("kind") == protocol.LIGHT_ACK and "invalid" not in packet:
             director.acked(packet["command_seq"], packet["result"], now)
@@ -244,6 +252,8 @@ class Hub:
             # its own Bluetooth address, from 0.3.21; one sent before its Bluetooth started says none yet
             self.gateway_ble[state.id] = packet.get("ble")
         self.gateway_boards[state.id] = board["id"]
+        if live:
+            self.identified[state.id] = board["id"]
         self.gateway_nodes[state.id] = packet["nodes"]
         self._notes(state, notes, now)
         source = self.sources.get(state.id)
@@ -269,19 +279,29 @@ class Hub:
                                            "certified": self.boards.certified(board and board["id"], kind, found["address"])}
                           for kind, found in nodes.items()}}
 
-    def _keep_image(self, state, version):
-        """A gateway on trial software has told the Hub its version over a working session: it is told to keep it, if it
-        is one of this computer's builds this Hub would install. Software the Hub does not know, or has withdrawn, is
-        not kept, and the gateway goes back to what it ran before (B-057)."""
+    def _keep_image(self, state, version, build_id):
+        """A gateway on trial software has told the Hub its version and build over a working session: it is told to keep
+        that build if it is the very one this Hub sent it, or, with no update of this gateway under way, one of this
+        computer's builds this Hub would install, known by its build id. Only once the link has said which board it is:
+        an INFO came before the IDENTITY. Software the Hub does not know, has withdrawn, or knows only by its version is
+        not kept, and the gateway goes back to what it ran before (Codex's review 8, B-057). ota.same_build is the test
+        the update's own success uses."""
         source = self.sources.get(state.id)
-        trusted = any(image["version"] == version and not image["problem"] for image in self.images(state.id))
-        if source is None or not trusted:
-            if self.kept_refused.get(state.id) != version:
-                self.kept_refused[state.id] = version
-                print(f"hub: {state.id} runs {version} on trial, which is none of this computer's builds; not kept",
-                      file=sys.stderr, flush=True)
+        if source is None or self.identified.get(state.id) is None:
+            return   # asked again every INFO_PERIOD_S while on trial (wants_info), after its IDENTITY
+        target = self.update_target
+        if target is not None and target[0] == state.id and self.updater.busy:
+            candidates = [target[1]]
+        else:
+            candidates = [image for image in self.images(state.id) if not image["problem"]]
+        trusted = any(image.get("build_id") and ota.same_build(image, version, build_id) for image in candidates)
+        if not trusted:
+            if self.kept_refused.get(state.id) != (version, build_id):
+                self.kept_refused[state.id] = (version, build_id)
+                print(f"hub: {state.id} runs {version} (build {build_id}) on trial, which is not the build sent or one of this "
+                      f"computer's; not kept", file=sys.stderr, flush=True)
             return
-        source.send(protocol.KEEP_IMAGE, protocol.encode_keep_image(version))
+        source.send(protocol.KEEP_IMAGE, protocol.encode_keep_image(version, build_id))
 
     def _radar_state(self, state, packet, now):
         """The gateway says what its radar switch is and whether the radar is measuring (0.3.21 on, B-040)."""
@@ -334,7 +354,8 @@ class Hub:
         if not said or now - said[-1][0] > RADAR_STATUS_STALE_MS:
             return "unknown"
         radar = said[-1][2]
-        if radar is None:
+        if radar is None or radar == "unknown":
+            # too old to say, or a radar node that has not yet seen its radar stop (Codex's review 8, B-040)
             return "unconfirmed"
         if radar == "idle":
             return "stopped"
@@ -455,14 +476,14 @@ class Hub:
         alert, nor told again (review of 11/23, B-009)."""
         director = self.directors.get(state.id)
         for kind, detail in notes:
-            rehearsal = kind.startswith("care.") and self._rehearsing(state)
+            rehearsal = kind.startswith("care.") and self._judge_rehearsal(state, kind, detail, now)
             if kind == "care.alert" and state.kind != "replay":
                 told = self.told.setdefault(state.id, {"since_ms": now, "last_ms": now, "times": 0})
                 told["last_ms"], told["times"] = now, told["times"] + 1
                 told["rehearsal"] = told.get("rehearsal", True) and rehearsal   # its reminders too, after it ends
             steps = []
             if kind == "care.alert":
-                steps.append(("staff", self._send_alert, state, detail))
+                steps.append(("staff", self._send_alert, state, detail, rehearsal))
             if kind in ("care.check", "care.alert") and not rehearsal:
                 # a rehearsal is no real check-in or alert for Memfault's counts (B-038)
                 steps.append(("care event", self._send_care_event, state, kind, detail))
@@ -495,15 +516,39 @@ class Hub:
         one too (review of 11/23, B-038)."""
         return bool(self.drill and self.drill.running and state.id == self.drill_gateway and self.drill.kind in REHEARSALS)
 
-    def _rehearsal_told(self, state):
-        return self._rehearsing(state) or bool((self.told.get(state.id) or {}).get("rehearsal"))
+    def _judge_rehearsal(self, state, kind, detail, now):
+        """Whether this care note is of a concern the rehearsal itself raised. That is decided when the concern is first
+        raised (a check-in or an alert) and kept to its end, its reminders after the rehearsal included: the rehearsal's
+        if a rehearsal of a fall runs in this room, the concern began after it did, and nobody else is in view. A call
+        for help out loud makes it real from then on, as is a concern from before, another person's, or one whose owner
+        is not clear. Told by the room, a real call for help during a rehearsal went out as a rehearsal, not urgent, and
+        Home Assistant said nobody needed help (Codex's review 8, B-038)."""
+        owners = self.concern_owner.setdefault(state.id, {})
+        key = concern_key(detail)
+        if kind == "care.adopted" and key not in owners:   # a new track carries the concern on, and its owner
+            was = concern_key({**detail, "track": detail.get("was")})
+            if was in owners:
+                owners[key] = owners[was]
+        if detail.get("voice") == "help":
+            owners[key] = False
+        if key not in owners and kind in ("care.check", "care.alert"):
+            began = now - 1000 * (detail.get("still_s") or 0)
+            seen = len(((state.frame or {}).get("targets")) or ())
+            owners[key] = bool(self._rehearsing(state) and began >= getattr(self.drill, "started_ms", now + 1) and seen <= 1)
+        return owners.get(key, False)
+
+    def _forget_owners(self, state):
+        """With no concern open and no rehearsal running, whose each concern was is over."""
+        if state.id in self.concern_owner and not self._rehearsing(state) and not state.open_concerns():
+            del self.concern_owner[state.id]
 
     def _record(self, state, kind, detail, now):
         entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")
         self._publish({"type": "timeline", "entry": entry})
 
-    def _send_alert(self, state, detail):
-        """Replays never call anyone. Practice says so in the message, so nobody runs to an empty room."""
+    def _send_alert(self, state, detail, rehearsal=False):
+        """Replays never call anyone. Practice says so in the message, so nobody runs to an empty room. rehearsal: this
+        alert is of a concern the rehearsal raised (_judge_rehearsal)."""
         practice = state.kind == "simulator"
         notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
@@ -518,7 +563,6 @@ class Hub:
             self.told[state.id]["alert"] = alert   # the reminders are this alert's (Codex's review of 09ac4cd)
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
-        rehearsal = self._rehearsal_told(state)
         title = f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Please check on {room}"
         place = {"bed": "in bed", "sofa": "on the sofa"}.get(detail.get("place"), "in a chair")
         hours = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
@@ -769,6 +813,7 @@ class Hub:
                 return ota.NeedsConfirm(ALONE_WORDS.format(version=state.version or "it runs"), "alone")
             link = self._ble_link(gateway_id, alone)
         self.updater.start(image, data, state, link, allow_older)
+        self.update_target = (gateway_id, image)
         return None
 
     def _ble_link(self, gateway_id, alone=False):
@@ -1248,9 +1293,11 @@ class Hub:
         keep_days = self.settings["privacy"]["keep_days"]
         if not keep_days:
             return []
-        oldest = time.time() - keep_days * DAY_S
+        # History by the clock its events are stamped with: by the computer's, a clock 30 days fast pruned what this
+        # Hub had just written (Codex's review 8, B-054). Recordings by their files' own times, which are the computer's.
         if self.timeline is not None:
-            self.timeline.prune(int(oldest * 1000))
+            self.timeline.prune(int(wall_ms() - keep_days * DAY_S * 1000))
+        oldest = time.time() - keep_days * DAY_S
         if not self.recorder.directory.is_dir():
             return []
         writing = {Path(stream.name) for stream in self.recorder.files.values()}
@@ -1328,6 +1375,7 @@ class Hub:
         if state.kind != "replay":
             self._guarded(f"{state.id} care", lambda: self._notes(state, state.tick(now), now))
             self._guarded(f"{state.id} staff", self._tell_again, state, now)
+            self._guarded(f"{state.id} rehearsal", self._forget_owners, state)
         if state.id in self.directors:
             self._guarded(f"{state.id} lights", self._tick_lights, state, now)
         if state.kind == "gateway":

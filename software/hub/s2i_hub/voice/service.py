@@ -211,12 +211,12 @@ class VoiceService:
             if pieces is not None:
                 pieces.put_nowait(None)
             if message[2].get("rate") is not None:
-                self.speech_made = {**message[2], "t": time.time()}
+                self.speech_made = {**message[2], "t": wall_ms() / 1000}
         elif kind == "prepared":
             self.prepared = message[1]
             self.loop.create_task(self._remember_replies())
         elif kind == "echo":
-            self.echo = {**message[1], "t": time.time()}
+            self.echo = {**message[1], "t": wall_ms() / 1000}
 
     async def _remember_replies(self):
         """Every fixed reply into memory, so that none waits on the worker when it is needed."""
@@ -311,7 +311,7 @@ class VoiceService:
         said = U.clean(text)
         if len(said) < 4:
             return False
-        now = time.time()
+        now = wall_ms() / 1000
         return any(now - when <= self.ECHO_S and len(said) >= .6 * len(words)
                    and SequenceMatcher(None, said, words).ratio() >= .7 for when, words in self.said_log)
 
@@ -338,8 +338,8 @@ class VoiceService:
                 spoken.append((words, voice, not own))
         words = " ".join(w for w, _, _ in spoken)
         self.saying = {"text": words, "lang": spoken[0][1]}
-        self.said_log.append((time.time(), U.clean(words)))
-        if self.recent and self.recent[-1].get("reply") is None and time.time() - self.recent[-1]["t"] < 15:
+        self.said_log.append((wall_ms() / 1000, U.clean(words)))
+        if self.recent and self.recent[-1].get("reply") is None and wall_ms() / 1000 - self.recent[-1]["t"] < 15:
             self.recent[-1]["reply"] = words
         # then only once words were heard: after a restart the question and "told" came out as the chime alone (the
         # worker still loading) and counted as said, and nothing asked again (eighth review)
@@ -441,7 +441,7 @@ class VoiceService:
     def conversation(self):
         """The last two exchanges, if they were in the last two minutes: what was said, what it meant, what was said
         back (the sentence being answered now is noted only once it has been understood, so it is not among them)."""
-        cutoff = time.time() - HISTORY_S
+        cutoff = wall_ms() / 1000 - HISTORY_S
         turns = [r for r in self.recent
                  if r["t"] >= cutoff and r.get("reply") and r.get("meaning") not in ("wake", "none", None)]
         return [(r["text"], r.get("meaning") or "chat", r["reply"]) for r in turns[-2:]]
@@ -494,7 +494,7 @@ class VoiceService:
         detail = {"meaning": meaning.kind, "lang": lang, "woke": woke, "by": meaning.source}
         if meaning.light:
             detail["light"] = meaning.light
-        self.recent.append({"t": time.time(), "text": text, **detail, "reply": None})
+        self.recent.append({"t": wall_ms() / 1000, "text": text, **detail, "reply": None})
         if self.settings["keep_text"]:
             detail["text"] = text
         self.hub.voice_note(gateway, detail, text)

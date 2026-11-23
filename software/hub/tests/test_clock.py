@@ -29,5 +29,71 @@ class Steady(unittest.TestCase):
         self.assertIs(hub.wall_ms, clock.wall_ms)
         self.assertIs(service.wall_ms, clock.wall_ms)
 
+    def test_nothing_else_reads_the_computers_clock_for_the_hubs_own_times(self):
+        """Codex's review 8: History was pruned, incidents listed and Home Assistant timed by the computer's clock."""
+        from s2i_hub import api, homeassistant, loopwatch, workshop
+        for module in (api, homeassistant, loopwatch, workshop):
+            self.assertIs(module.wall_ms, clock.wall_ms, module.__name__)
+
+
+class ClockJumps(unittest.TestCase):
+    """The computer's clock 30 days fast, then 30 days slow, with the Hub's clock where it was."""
+
+    def hub(self, folder):
+        from s2i_hub.store import Timeline
+        from tests.test_notes_isolated import hub_in
+        hub = hub_in(folder)
+        hub.timeline = Timeline(Path(folder) / "hub.db")
+        return hub
+
+    def test_history_written_now_is_kept_however_the_computers_clock_is_set(self):
+        import tempfile
+        from s2i_hub import hub as H
+        real = clock.time.time
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder)
+            hub.settings.values["privacy"]["keep_days"] = 7
+            hub.timeline.add("gw-1", "care.alert", {"track": 1}, clock.wall_ms(), persist=True)
+            hub.timeline.stored.add("gw-1")
+            for jump in (30 * 86_400, -30 * 86_400):
+                with mock.patch.object(H.time, "time", lambda: real() + jump):
+                    hub.tidy_records()
+                self.assertEqual([e["kind"] for e in hub.timeline.history("gw-1", ["care.alert"], limit=10)], ["care.alert"])
+            hub.timeline.db.close()
+
+    def test_the_incident_list_and_home_assistant_go_by_the_hubs_clock(self):
+        import asyncio
+        import tempfile
+        from s2i_hub import api, homeassistant
+        from s2i_hub.state import GatewayState
+        from s2i_hub.rooms import DEFAULT_RADAR
+        real = clock.time.time
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder)
+            state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            hub.states[state.id] = state
+            hub.timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, clock.wall_ms(), persist=True)
+            app = api.create_app(hub)   # no lifespan without `with`: the Hub is not started
+            listing = next(route.endpoint for route in app.routes if getattr(route, "path", "") == "/api/incidents")
+            with mock.patch.object(api.time, "time", lambda: real() + 30 * 86_400):
+                listed = asyncio.run(listing(gateway="gw-1", days=7))   # on this thread, which SQLite needs
+            self.assertEqual(len(listed), 1)
+            hub.timeline.db.close()
+        # Home Assistant takes its time from the Hub's clock, which frames are stamped with
+        steps = []
+
+        async def step(now_ms):
+            steps.append(now_ms)
+            raise asyncio.CancelledError
+        link = homeassistant.HomeAssistant.__new__(homeassistant.HomeAssistant)
+        link.step, link._close = step, (lambda: asyncio.sleep(0))
+        with mock.patch.object(homeassistant, "CHECK_S", 0), mock.patch.object(homeassistant.time, "time", lambda: real() + 30 * 86_400):
+            try:
+                asyncio.run(link.run())
+            except asyncio.CancelledError:
+                pass
+        self.assertLess(abs(steps[0] - clock.wall_ms()), 5_000)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .clock import wall_ms
 from . import closing, gateway_wifi, ota
 from .incidents import KINDS as INCIDENT_KINDS, incidents
 from .rooms import (HEIGHT_UNITS, ITEM_TYPES, OPENING_TYPES, RADAR_HEIGHT_M, ROOM_ID, TEMPLATE, ZONE_KINDS, floor_area,
@@ -554,7 +555,7 @@ def create_app(hub):
         """Each check-in and alarm of the last days, newest first, with how fast it was answered (History, Alerts)."""
         if gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
-        since = time.time() * 1000 - days * 86_400_000
+        since = wall_ms() - days * 86_400_000   # the clock History is stamped with (B-054)
         entries = [e for e in reversed(hub.timeline.history(gateway, INCIDENT_KINDS, limit=20_000)) if e["t_ms"] >= since]
         # only for a real room: a replay keeps its recording's own times, which this computer's restarts would split
         restarts = ([e["t_ms"] for e in hub.timeline.history("hub", ["hub.started"], limit=1000) if e["t_ms"] >= since]
@@ -736,7 +737,7 @@ def create_app(hub):
         if not serial:
             return None
         if usb.get("jlink"):
-            hub.boards.seen("gateway", serial, int(time.time() * 1000), usb=usb["jlink"])
+            hub.boards.seen("gateway", serial, int(wall_ms()), usb=usb["jlink"])
         board = hub.boards.boards.get(f"gateway:{serial}")
         return {"name": board and board["name"], "this": hub.gateway_boards.get(gateway) == f"gateway:{serial}",
                 "known": board is not None}
@@ -935,7 +936,7 @@ def create_app(hub):
     @app.post("/api/coach", status_code=202)
     async def coach(request: CoachRequest):
         """What to do next, for the body view to show, with a countdown: for tuning the rules with someone in the room."""
-        hub.coach = {"text": request.text, "seconds": request.seconds, "t_ms": int(time.time() * 1000)}
+        hub.coach = {"text": request.text, "seconds": request.seconds, "t_ms": int(wall_ms())}
         hub.publish({"type": "coach", **hub.coach})
         return hub.coach
 

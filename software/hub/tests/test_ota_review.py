@@ -288,13 +288,20 @@ class Keys(Bench):
         bench.results["boards"] = {EXPECT["jlink"]: own}
         self.assertIsNone(bench._wrong_key("0.2.7", EXPECT["jlink"]))
         self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111"))   # nothing says, of another board
-        self.image((0, 2, 6))
-        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111", "0.2.6-build"))   # it runs the team's 0.2.6
+        # the board says its software was started with the team's key: its bootloader holds that, not this computer's
+        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111", ota.TEAM_KEY_HASH[:6]))
+        self.assertIsNone(bench._wrong_key("0.2.7", "1050111111", own[:6]))
 
-    def test_the_version_alone_does_not_say_which_build_a_board_runs(self):
-        """Codex's review of f358a4c: two builds of one version may be signed with different keys."""
-        self.image((0, 2, 6))
-        self.assertIn("does not know which key", self.workshop()._wrong_key("0.2.6", "1050111111", "someone-elses-0.2.6"))
+    def test_only_the_key_the_board_says_started_it_counts(self):
+        """Codex's review 8 (B-029): one build may be signed with either key, so the build a board runs said nothing of
+        its bootloader's key. Only the key hash its running software carries, matching exactly one key here, does."""
+        own = "ab" * 32
+        (self.private / workshop.KEY_HASH_FILE).write_text(own)
+        self.image((0, 2, 7), key=own)
+        bench = self.workshop()
+        self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111", "cd" * 3))   # no key of ours
+        with mock.patch.object(bench, "keys", lambda: (ota.TEAM_KEY_HASH, ota.TEAM_KEY_HASH[:6] + "00" * 29)):
+            self.assertIsNone(bench._held_key("1050111111", ota.TEAM_KEY_HASH[:6]), "two keys here match: nothing says")
 
 
 class Identity(unittest.TestCase):
@@ -436,28 +443,106 @@ class AskingTheBoard(Bench):
         self.assertIn("could not ask the board", str(said.exception))
 
 
-class KeepTrial(unittest.TestCase):
-    """B-057: a trial image keeps itself only once the Hub, having read its version, says to keep it."""
+BUILD_A = "aaaaaaaaaaaaaaaa" + "11" * 12   # a build's GNU build id, as its manifest keeps it
+BUILD_B = "bbbbbbbbbbbbbbbb" + "22" * 12   # another build of the same version
 
-    def keep(self, version, images):
+
+class KeepTrial(unittest.TestCase):
+    """B-057: a trial image keeps itself only once the Hub, having read which board it is and its very build, says to
+    keep it (Codex's review 8: the version alone kept another build of it)."""
+
+    def keep(self, version, build, images, identified=True, target=None):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
             hub.states[state.id] = state
             sent = []
             hub.sources[state.id] = SimpleNamespace(send=lambda kind, payload: sent.append((kind, payload)) or True)
+            if identified:
+                hub.identified[state.id] = "board-1"
+            if target is not None:
+                hub.update_target = (state.id, target)
+                hub.updater.task = SimpleNamespace(done=lambda: False)   # an update under way
             with mock.patch.object(hub, "images", lambda gid: images):
-                hub._keep_image(state, version)
+                hub._keep_image(state, version, build)
             return sent
 
-    def test_one_of_this_computers_builds_is_kept(self):
+    def test_the_very_build_is_kept(self):
         from s2i_hub import protocol
-        sent = self.keep("0.3.21", [{"version": "0.3.21", "problem": None}])
-        self.assertEqual(sent, [(protocol.KEEP_IMAGE, bytes([1, 0, 3, 21]))])
+        sent = self.keep("0.3.21", BUILD_A[:16], [{"version": "0.3.21", "problem": None, "build_id": BUILD_A}])
+        self.assertEqual(sent, [(protocol.KEEP_IMAGE, bytes([1, 0, 3, 21]) + bytes.fromhex(BUILD_A[:16]))])
+
+    def test_another_build_of_the_same_version_is_not(self):
+        self.assertEqual(self.keep("0.3.21", BUILD_B[:16], [{"version": "0.3.21", "problem": None, "build_id": BUILD_A}]), [])
+
+    def test_a_build_known_only_by_its_version_is_not(self):
+        self.assertEqual(self.keep("0.3.21", BUILD_A[:16], [{"version": "0.3.21", "problem": None, "build_id": None}]), [])
+
+    def test_nothing_is_kept_before_the_link_says_which_board_it_is(self):
+        images = [{"version": "0.3.21", "problem": None, "build_id": BUILD_A}]
+        self.assertEqual(self.keep("0.3.21", BUILD_A[:16], images, identified=False), [])
+
+    def test_during_an_update_only_the_build_sent_is_kept(self):
+        here = [{"version": "0.3.21", "problem": None, "build_id": BUILD_A}, {"version": "0.3.21", "problem": None, "build_id": BUILD_B}]
+        sent_b = {"version": "0.3.21", "problem": None, "build_id": BUILD_B}
+        self.assertEqual(self.keep("0.3.21", BUILD_A[:16], here, target=sent_b), [])
+        self.assertEqual(len(self.keep("0.3.21", BUILD_B[:16], here, target=sent_b)), 1)
 
     def test_software_the_hub_does_not_know_or_withdrew_is_not(self):
-        self.assertEqual(self.keep("0.3.22", [{"version": "0.3.21", "problem": None}]), [])
-        self.assertEqual(self.keep("0.3.19", [{"version": "0.3.19", "problem": "0.3.19 was withdrawn"}]), [])
+        self.assertEqual(self.keep("0.3.22", BUILD_A[:16], [{"version": "0.3.21", "problem": None, "build_id": BUILD_A}]), [])
+        self.assertEqual(self.keep("0.3.19", BUILD_A[:16], [{"version": "0.3.19", "problem": "0.3.19 was withdrawn",
+                                                             "build_id": BUILD_A}]), [])
+
+    def test_the_link_says_again_which_board_it_is_after_every_reconnect(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            hub.states[state.id] = state
+            hub.identified[state.id] = "board-1"
+            hub.on_connection(state.id, False)
+            self.assertNotIn(state.id, hub.identified)
+            hub.identified[state.id] = "board-1"
+            hub.on_connection(state.id, True)
+            self.assertNotIn(state.id, hub.identified, "a new link starts not knowing")
+
+
+class SameBuild(unittest.TestCase):
+    """The one test for keeping a trial image and for an update's success (Codex's review 8, B-057)."""
+
+    def test_the_version_and_the_build_where_it_is_known(self):
+        image = {"version": "0.3.21", "build_id": BUILD_A}
+        self.assertTrue(ota.same_build(image, "0.3.21", BUILD_A[:16]))
+        self.assertTrue(ota.same_build(image, "0.3.21.0", BUILD_A[:16]))
+        self.assertFalse(ota.same_build(image, "0.3.21", BUILD_B[:16]))
+        self.assertFalse(ota.same_build(image, "0.3.21", "0" * 16))
+        self.assertFalse(ota.same_build(image, "0.3.21", None))
+        self.assertFalse(ota.same_build(image, "0.3.20", BUILD_A[:16]))
+        self.assertTrue(ota.same_build({"version": "0.3.5", "build_id": None}, "0.3.5", "0" * 16), "an old build, by version")
+
+    def test_a_manifest_says_the_build_only_of_the_file_it_lists(self):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "zephyr.signed.bin"
+            path.write_bytes(b"image")
+            digest = hashlib.sha256(b"image").hexdigest()
+            (Path(folder) / ota.MANIFEST_FILE).write_text(json.dumps({"files": {"zephyr.signed.bin": digest}, "build_id": BUILD_A}))
+            self.assertEqual(ota.manifest_build_id(path, digest), BUILD_A)
+            self.assertIsNone(ota.manifest_build_id(path, "0" * 64), "another file of that name")
+
+
+class UpdateSucceeds(unittest.IsolatedAsyncioTestCase):
+    async def test_another_build_of_the_version_sent_is_not_a_success(self):
+        updater = ota.Updater()
+        updater.state = {"stage": ota.RESTARTING, "before": "0.3.20"}
+        gateway = SimpleNamespace(boot_id=1, build_id="cc" * 8, version="0.3.20", confirmed=True, connected=True)
+
+        async def came_back(*_):
+            gateway.boot_id, gateway.version, gateway.build_id = 2, "0.3.21", BUILD_B[:16]
+        with mock.patch("asyncio.sleep", came_back):
+            await updater._await_return({"version": "0.3.21", "build_id": BUILD_A}, gateway, None)
+        self.assertEqual(updater.state["stage"], ota.FAILED)
+        self.assertIn("not the build sent", updater.state["error"])
 
 
 def tiny_elf(build_id):

@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 
+from .clock import wall_ms
 from . import gateway_wifi, ota
 from .files import write_whole
 
@@ -43,7 +44,7 @@ POLL_S = 1
 TOOL_S = 900             # no tool here takes this long; one that does has hung
 FAULTY_RAN_S = 150       # measured 450 s on 11/2: the swap, the watchdog and the swap back. Quicker means it never ran
 RESULTS_FILE = "software.json"
-MANIFEST_FILE = "manifest.json"   # a build's version and each file's SHA-256, written beside them when it is built
+MANIFEST_FILE = ota.MANIFEST_FILE   # a build's version and each file's SHA-256, written beside them when it is built
 NO_SDK = "This needs the nRF Connect SDK v3.4.0 on this computer"
 NOT_LIVE = "This needs the real gateway, connected"
 NO_USB = "Plug the gateway into this computer by USB first"
@@ -351,7 +352,7 @@ class Workshop:
                 self._artifacts(chosen, job, whole)
             except ValueError as error:
                 return str(error)
-            refused = None if job == "install" and whole else self._wrong_key(image, expect.get("jlink"), gateway.build_id)
+            refused = None if job == "install" and whole else self._wrong_key(image, expect.get("jlink"), gateway.boot_key)
             if refused:
                 return refused
         work = {"slots": lambda: self._slots(link),
@@ -373,7 +374,7 @@ class Workshop:
             good, words, *extra = await work()
         except Exception as error:  # Whatever it was, the page must not wait for ever.
             good, words, extra = False, str(error) or type(error).__name__, []
-        self.results[job] = {"good": good, "words": words, "t_ms": int(time.time() * 1000), **(extra[0] if extra else {})}
+        self.results[job] = {"good": good, "words": words, "t_ms": int(wall_ms()), **(extra[0] if extra else {})}
         if not good:
             self.results[job]["log"] = self.state.get("log", [])  # the tool's own last words are the useful part
         self.state = {"job": None}
@@ -666,8 +667,8 @@ class Workshop:
         held = self._held_key(jlink, running)
         if held is None:
             return ("The Hub does not know which key this board's bootloader holds: it has no record of the board, and "
-                    "none of this computer's builds is the very software it runs (by its build id). Connect it over Wi-Fi "
-                    "so it says which it runs, or tick New board")
+                    "the software it runs does not say which key started it (0.3.20 and earlier cannot, and it must be "
+                    "connected over Wi-Fi to say). Tick New board to write the bootloader too")
         if key is None or key == held:
             return None
         if held == ota.TEAM_KEY_HASH:
@@ -677,24 +678,18 @@ class Workshop:
                 "signed with another. Choose a build signed here, or tick New board to write that build's bootloader with it")
 
     def _held_key(self, jlink, running):
-        """The key this board's bootloader holds: as this Hub wrote it with New board, else the signer of the very build the
-        board runs, which its bootloader took. running is the board's build id as it reports it (GATEWAY_INFO): two
-        builds of one version may be signed with different keys, so the version alone said nothing (Codex's reviews of
-        34a9450 and f358a4c). A build is known by the build id its manifest keeps. None when nothing says."""
+        """The key this board's bootloader holds: as this Hub wrote it with New board, else the one the board says its
+        running software is signed with. running is the first bytes of that key's hash as the board reports it
+        (GATEWAY_INFO boot_key, 0.3.21 on), read from the software's own signature TLVs: its bootloader started it, so
+        holds that key. The build id said only which code it runs, and one build may be signed with either key (Codex's
+        review 8, B-029). It must match exactly one key this computer has. None when nothing says."""
         record = self.results.get("boards", {}).get(str(jlink).lstrip("0")) if jlink else None
         if record:
             return record
         if not running:
             return None
-        signers = set()
-        for image in self.usable_images():
-            try:
-                made = json.loads((Path(image["file"]).parent / MANIFEST_FILE).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(made.get("build_id"), str) and made["build_id"].startswith(str(running).lower()):
-                signers.add(image.get("key_hash"))
-        return signers.pop() if len(signers) == 1 else None
+        found = {key for key in self.keys() if key.startswith(str(running).lower())}
+        return found.pop() if len(found) == 1 else None
 
     def _artifacts(self, image, job, whole):
         """Every file this job will write, checked before any is written: they are all there, the signed image in each
@@ -750,7 +745,7 @@ class Workshop:
             return False, "Only software built by this Hub can be written to a new board"
         self._artifacts(image, "install", whole)   # again, as they are now, just before writing
         boot = gateway.boot_id
-        board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name, gateway.build_id)
+        board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name, gateway.boot_key)
         if await self._came_back(gateway, boot, image["version"]):
             if whole:
                 # this board's bootloader now holds this key
@@ -829,7 +824,7 @@ class Workshop:
         if plain is None:
             return False, "This build has no unencrypted image, and the bootloader writes code into place as it comes"
         self._artifacts(image, "recover", False)   # the file the bootloader gets is this build's, checked as it is now
-        refused = self._wrong_key(name, (expect or {}).get("jlink"), gateway.build_id)
+        refused = self._wrong_key(name, (expect or {}).get("jlink"), gateway.boot_key)
         if refused:
             return False, refused
         data = plain.read_bytes()

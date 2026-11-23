@@ -85,6 +85,9 @@ class ProtocolTests(unittest.TestCase):
         got = p.decode(p.envelope(p.GATEWAY_INFO, payload))
         self.assertEqual((got["version"], got["confirmed"]), ("0.2.1", False))
         self.assertEqual(got["build_id"], "0001020304050607")
+        self.assertIsNone(got["boot_key"], "before 0.3.21 the three bytes are spare")
+        keyed = p.decode(p.envelope(p.GATEWAY_INFO, p.encode_gateway_info((0, 3, 21), confirmed=False, key=bytes([0xab, 0xcd, 0xef]))))
+        self.assertEqual((keyed["boot_key"], keyed["confirmed"]), ("abcdef", False))
         self.assertTrue(p.decode(p.envelope(p.GATEWAY_INFO, p.encode_gateway_info((1, 0, 0), confirmed=True)))["confirmed"])
         for bad in (payload[:-1], bytes([2]) + payload[1:]):
             with self.assertRaises(ValueError):

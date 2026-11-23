@@ -6,6 +6,8 @@ import asyncio
 import sys
 import threading
 import time
+
+from .clock import wall_ms
 import traceback
 
 TICK_S = .25
@@ -33,7 +35,7 @@ class LoopWatch:
             while True:
                 now = time.monotonic()
                 if self.reported is not None:
-                    self.stalls.append((time.time(), now - self.stamp))
+                    self.stalls.append((wall_ms() / 1000, now - self.stamp))
                     self._print(f"hub: the event loop ran again after {now - self.stamp:.1f} s")
                     self.reported = None
                 self.stamp = now

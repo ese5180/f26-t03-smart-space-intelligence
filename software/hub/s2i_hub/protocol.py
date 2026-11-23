@@ -24,7 +24,7 @@ def frames_at(count, rate):
     return max(1, round(count * rate))
 BLE_DIAG = struct.Struct("!4BHH8I")
 HEALTH = struct.Struct("!5I")
-GATEWAY_INFO_PAYLOAD = struct.Struct("!5B3x8s")
+GATEWAY_INFO_PAYLOAD = struct.Struct("!5B3s8s")   # the three after the flags: the boot key's, with INFO_KEY (0.3.21 on)
 
 HELLO, TARGETS, NODE_STATUS, GATEWAY_STATUS = 0, 1, 2, 3
 BLE_DIAGNOSTICS, LIGHT_ACK, GATEWAY_INFO, POINTS = 4, 5, 6, 7
@@ -77,6 +77,7 @@ MOTION_ID = 254          # a reserved entry in the target list: the node's summa
 MOTION_IDS = range(MOTION_ID - MAX_TARGETS + 1, MOTION_ID + 1)   # one for each track, the nearest at 254 and the next below
 INFO_FORMAT = 1
 INFO_CONFIRMED = 0x01
+INFO_KEY = 0x02   # the gateway says the first three bytes of the hash of the key its running software is signed with
 
 TARGET_FIELDS = ("id", "x_mm", "y_mm", "z_mm", "vx_mm_s", "vy_mm_s", "vz_mm_s")
 MOTION = struct.Struct("<BBBBhhhBB")
@@ -146,10 +147,14 @@ def encode_light_effect(seq, effect, mask, brightness, colour, colour2=(0, 0, 0)
     return LIGHT_EFFECT_PAYLOAD.pack(seq & 0xFFFF, LIGHT_EFFECTS.index(effect), mask, brightness, *colour, *colour2, speed, param)
 
 
-def encode_keep_image(version):
-    """Keep this version: the Hub has read it running, on a session that works both ways."""
+def encode_keep_image(version, build_id):
+    """Keep this build: the Hub has read it running, on a session that works both ways. The build id is the eight bytes
+    the gateway reports (GATEWAY_INFO): the version alone kept another build of it too (Codex's review 8, B-057)."""
     major, minor, patch = (int(part) for part in version.split(".")[:3])
-    return bytes([1, major, minor, patch])
+    build = bytes.fromhex(build_id)
+    if len(build) != 8:
+        raise ValueError("A build id is 8 bytes")
+    return bytes([1, major, minor, patch]) + build
 
 
 def encode_radar_power(on):
@@ -267,10 +272,10 @@ def encode_bind(role, mode, addresses=()):
     return BIND_HEADER.pack(1, role, mode, len(addresses)) + b"".join(address_bytes(*found) for found in addresses)
 
 
-def encode_gateway_info(version, *, confirmed, build_id=bytes(8)):
+def encode_gateway_info(version, *, confirmed, build_id=bytes(8), key=None):
     major, minor, patch = version
-    flags = INFO_CONFIRMED if confirmed else 0
-    return GATEWAY_INFO_PAYLOAD.pack(INFO_FORMAT, major, minor, patch, flags, build_id)
+    flags = (INFO_CONFIRMED if confirmed else 0) | (INFO_KEY if key is not None else 0)
+    return GATEWAY_INFO_PAYLOAD.pack(INFO_FORMAT, major, minor, patch, flags, key or bytes(3), build_id)
 
 
 def _numbers(packet, fields, types=(int,)):
@@ -394,11 +399,12 @@ def decode(data):
     elif kind == GATEWAY_INFO:
         if len(payload) != GATEWAY_INFO_PAYLOAD.size:
             raise ValueError("Invalid gateway info size")
-        fmt, major, minor, patch, flags, build_id = GATEWAY_INFO_PAYLOAD.unpack(payload)
+        fmt, major, minor, patch, flags, key, build_id = GATEWAY_INFO_PAYLOAD.unpack(payload)
         if fmt != INFO_FORMAT:
             raise ValueError("Invalid gateway info format")
+        # boot_key: which key started the software it runs, so which its bootloader holds; None before 0.3.21 (B-029)
         result.update(version=f"{major}.{minor}.{patch}", confirmed=bool(flags & INFO_CONFIRMED),
-                      build_id=build_id.hex())
+                      build_id=build_id.hex(), boot_key=key.hex() if flags & INFO_KEY else None)
     elif kind == BIND:
         if len(payload) < BIND_HEADER.size:
             raise ValueError("Short binding")

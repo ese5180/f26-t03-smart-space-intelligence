@@ -6,6 +6,7 @@ restart brings the old one back. So the Hub checks a file, sends it, asks for a 
 an image, because that would remove the way back."""
 import asyncio
 import hashlib
+import json
 from pathlib import Path
 import struct
 
@@ -19,6 +20,7 @@ LOAD_ADDRESS = 0x10000   # from 0.3.0, when MCUboot gave the application 64 KB; 
 MAX_IMAGE = 0xE0000 - 0xA00
 IMAGE_GLOB = "*/zephyr.signed.bin"
 ENCRYPTED_GLOB = "*/zephyr.signed.encrypted.bin"   # what goes over the air from 0.3.0
+MANIFEST_FILE = "manifest.json"   # a build's version, each file's SHA-256 and its build id, written beside them
 FLAG_ENCRYPTED = 0x0C    # AES-128 or AES-256
 ATTEMPTS = 4
 RETRY_S = 3
@@ -107,6 +109,7 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
         if not flags & FLAG_ENCRYPTED and hashlib.sha256(data[:end]).hexdigest() != image["hash"]:
             raise ValueError("The file is damaged")
         image["key_hash"] = tlvs.get(TLV_KEY_HASH, b"").hex()
+        image["build_id"] = manifest_build_id(path, image["sha256"])
         if image["key_hash"] not in keys:
             raise ValueError("This image was not signed with the team's key")
         if image["version"] in WITHDRAWN:
@@ -116,6 +119,29 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
     except (ValueError, struct.error) as error:
         image["problem"] = str(error) if isinstance(error, ValueError) and not isinstance(error, struct.error) else "The file is damaged"
     return image
+
+
+def manifest_build_id(path, sha256):
+    """The build id the build's manifest keeps (the GNU build id of its ELF), only where the manifest lists this very
+    file: a manifest beside another file says nothing of it. None when unknown."""
+    try:
+        made = json.loads((Path(path).parent / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(made, dict) or (made.get("files") or {}).get(Path(path).name) != sha256:
+        return None
+    found = made.get("build_id")
+    return found.lower() if isinstance(found, str) and len(found) >= 16 else None
+
+
+def same_build(image, version, build_id):
+    """Whether a gateway that says this version and build id runs this very image: the version, and the build wherever
+    the image's is known. Two builds of one version are told apart by their build id alone: kept, or called a success,
+    by the version, another build of it was too (Codex's review 8, B-057)."""
+    if short_version(version) != image.get("version"):
+        return False
+    known = image.get("build_id")
+    return not known or (bool(build_id) and set(build_id) != {"0"} and known.startswith(str(build_id).lower()))
 
 
 def image_files(folder):
@@ -580,8 +606,12 @@ class Updater:
                 continue
             if gateway.version is None:
                 continue
-            if gateway.version != image["version"] or (reinstall and gateway.build_id == build):
+            if gateway.version != image["version"]:
                 self._set(FAILED, error=f"The gateway went back to {gateway.version}.")
+                return
+            if not same_build(image, gateway.version, gateway.build_id) or (reinstall and not image.get("build_id")
+                                                                             and gateway.build_id == build):
+                self._set(FAILED, error=f"The gateway runs {gateway.version}, but not the build sent: it went back to the one it had.")
                 return
             if gateway.confirmed:
                 self._set(DONE)

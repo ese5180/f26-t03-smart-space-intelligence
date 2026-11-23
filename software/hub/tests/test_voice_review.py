@@ -214,8 +214,22 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
 
     def test_not_breathing_is_the_emergency_not_a_denial(self):
         for said in ("他没有呼吸了", "She's not breathing", "我妈妈晕倒了，没有反应", "他失去意识了", "他没意识了",
-                     "My dad is unresponsive"):
+                     "My dad is unresponsive", "My dad isn't breathing"):
             self.assertEqual(U.call_level(said), "tell", said)
+
+    def test_a_denial_alone_asks_nothing(self):
+        """Codex's review 8: "My dad is not unresponsive" was asked about, and "他不是没呼吸" told at once."""
+        for said in ("他没有失去意识", "My dad is not unresponsive", "他不是没呼吸", "她不是没反应", "He never lost consciousness",
+                     "他没有晕倒", "My father never fainted.", "She didn't pass out"):
+            self.assertIsNone(U.call_level(said), said)
+
+    def test_one_person_being_fine_does_not_hide_anothers_emergency(self):
+        """Codex's review 8: "I'm fine" anywhere took everything back."""
+        for said in ("I'm fine, but my dad isn't breathing", "我没事，但是他没有呼吸了", "I didn't fall, but my dad isn't breathing",
+                     "I'm okay, he fell and can't get up"):
+            self.assertEqual(U.call_level(said), "tell", said)
+        for said in ("他摔倒了，不过他没事", "我摔倒了，没事，能起来"):
+            self.assertNotEqual(U.call_level(said), "tell", said)
 
     def test_someone_with_them_down_now_is_told_at_once(self):
         """Codex's review of 09ac4cd: both waited for a yes."""

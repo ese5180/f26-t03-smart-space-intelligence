@@ -291,6 +291,7 @@ class GatewayState:
         self.version = None
         self.confirmed = None
         self.build_id = None
+        self.boot_key = None      # the first bytes of the hash of the key its running software is signed with (0.3.21 on)
         self.info_silent = False
 
     def new_layout(self, zones, now_ms):
@@ -882,6 +883,7 @@ class GatewayState:
         elif p["confirmed"] and self.confirmed is False:
             notes.append(("gateway.confirmed", {"version": p["version"]}))
         self.version, self.confirmed, self.build_id = p["version"], p["confirmed"], p["build_id"]
+        self.boot_key = p.get("boot_key")
         if p["confirmed"]:
             self.settled = p["version"]
         self.info_silent = False

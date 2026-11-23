@@ -33,6 +33,8 @@ const HUB_PATIENCE_MS = 8000;
 // The Hub sends its state every second: none for this long, with the connection still open, and what is shown is no
 // longer what is going on (review of 11/23, B-014: stuck or failing, the figure still moved and new alerts never came)
 const STATE_STALE_MS = 5000;
+const FRESH_ASK_MS = 3000;   // for /api/state after a stall: a request that hangs is given up (Codex's review 8, B-014)
+const FRESH_TRIES = 2;       // given up this often in a row, the page starts a new connection, whose first state is live
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'lights', 'voice', 'devices', 'software', 'history', 'settings'];
@@ -298,6 +300,8 @@ let stateStale = false;
 let connectionHadState = false;   // a new connection's first state is current: nothing can have queued behind it
 let freshStateT = null;           // after a stall on this connection, when the Hub made the state it gave just now
 let askingFresh = false;
+let freshRound = 0;               // which stall or connection an answer to /api/state is for: a late one is not this one's
+let freshFailed = 0;              // asks of this stall in a row that came to nothing
 let toastTimer = null;
 let heardCue = '';
 
@@ -1824,6 +1828,7 @@ function hubGone(stalled = false) {
   hubLostMs ??= performance.now();
   stateStale = true;
   freshStateT = null;
+  freshRound += 1;   // an answer asked for before this is not about what follows it
   for (const g of hub?.gateways ?? []) {
     g.connected = false;
     g.alerts = [];
@@ -1863,13 +1868,36 @@ function liveState(message) {
   return message.t_ms >= freshStateT;
 }
 
+// Asked of this connection and this stall only, and given up after FRESH_ASK_MS: one request that hung kept the page
+// out of date for good, whatever the connection brought (Codex's review 8, B-014). Given up FRESH_TRIES times in a row,
+// the connection is started again, and a new connection's first state is live without asking.
 function askFresh() {
   if (askingFresh) return;
   askingFresh = true;
-  fetch('/api/state', {cache: 'no-store'}).then((answer) => answer.json())
-    .then((state) => { if (stateStale && typeof state.t_ms === 'number') freshStateT = state.t_ms; })
-    .catch(() => {})
-    .finally(() => { askingFresh = false; });
+  const round = freshRound;
+  const socket = liveSocket;
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), FRESH_ASK_MS);
+  fetch('/api/state', {cache: 'no-store', signal: giveUp.signal}).then((answer) => answer.json())
+    .then((state) => {
+      if (typeof state?.t_ms !== 'number') throw new Error('no state');
+      if (round !== freshRound || socket !== liveSocket || !stateStale) return;   // late: of another stall or connection
+      freshStateT = state.t_ms;
+      freshFailed = 0;
+    })
+    .catch(() => {
+      if (round !== freshRound || socket !== liveSocket) return;
+      freshFailed += 1;
+      if (freshFailed >= FRESH_TRIES && socket?.readyState === WebSocket.OPEN) {
+        freshFailed = 0;
+        hubLostMs = performance.now();   // the banner says it is reconnecting, not that the Hub has stopped
+        socket.close();   // its close handler reconnects
+      }
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      askingFresh = false;
+    });
 }
 
 let savedShape = null;   // the room as last saved, for words about its walls
@@ -1902,6 +1930,8 @@ function connect() {
     stateStale = true;
     connectionHadState = false;
     freshStateT = null;
+    freshRound += 1;
+    freshFailed = 0;
   });
   socket.addEventListener('close', () => {
     if (closing.closing) {
