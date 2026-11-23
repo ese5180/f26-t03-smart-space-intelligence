@@ -34,6 +34,38 @@ def source_tree(folder):
     (folder / "firmware" / "common" / "s2i_ble.h").write_text("#define S2I 1\n")
 
 
+def to_hex(data, address=ota.LOAD_ADDRESS):
+    """Intel HEX putting data at address, as the build's .hex files do."""
+    lines, base = [], None
+
+    def record(kind, at, payload):
+        raw = bytes([len(payload)]) + at.to_bytes(2, "big") + bytes([kind]) + payload
+        return ":" + (raw + bytes([-sum(raw) & 0xFF])).hex().upper()
+
+    for offset in range(0, len(data), 16):
+        here = address + offset
+        if here >> 16 != base:
+            base = here >> 16
+            lines.append(record(4, 0, base.to_bytes(2, "big")))
+        lines.append(record(0, here & 0xFFFF, data[offset:offset + 16]))
+    lines.append(record(1, 0, b""))
+    return "\n".join(lines) + "\n"
+
+
+def build(folder, version, key=ota.TEAM_KEY_HASH, whole=False, plain=True, encrypted=False):
+    """A build's folder as the Hub makes it: the signed image, its .hex, and for a new board the bootloader and radio."""
+    folder.mkdir(parents=True, exist_ok=True)
+    data = signed(version, key=key, encrypted=encrypted)
+    if plain:
+        (folder / "zephyr.signed.bin").write_bytes(signed(version, key=key))
+    if encrypted:
+        (folder / "zephyr.signed.encrypted.bin").write_bytes(data)
+    (folder / "zephyr.signed.hex").write_text(to_hex(data))
+    if whole:
+        for name in ("boot.hex", "radio.hex"):
+            (folder / name).write_text(to_hex(bytes(32), 0))
+
+
 class FakeTools:
     def __init__(self, folder):
         self.sdk = folder
@@ -57,10 +89,8 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         self.commands = []
         self.done = []
 
-    def image(self, version):
-        folder = self.images / ".".join(map(str, version))
-        folder.mkdir()
-        (folder / "zephyr.signed.bin").write_bytes(signed(version))
+    def image(self, version, **options):
+        build(self.images / ".".join(map(str, version)), version, **options)
 
     def workshop(self, tools=True, run=None, test_images=None):
         made = workshop.Workshop([self.images], test_images, self.private, self.data, self.tree, tools=lambda: FakeTools(self.root) if tools else None,
@@ -495,9 +525,7 @@ class Installing(Bench):
         self.assertIn("not been seen", result["words"])
 
     async def test_a_new_board_also_gets_its_bootloader_and_radio_software(self):
-        self.image((0, 2, 7))
-        for name in ("boot.hex", "radio.hex"):
-            (self.images / "0.2.7" / name).write_text("x")
+        self.image((0, 2, 7), whole=True)
         with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
             await self.finish(self.workshop(run=self.board(["1050764645"])), "install", self.gateway, image="0.2.7", whole=True)
         written = [Path(command[command.index("--firmware") + 1]).name for command in self.commands if "--firmware" in command]
@@ -507,10 +535,7 @@ class Installing(Bench):
         """Fifth review, 11/21: an own-key image written alone onto a board with the team's bootloader never started."""
         own = "ab" * 32
         (self.private / workshop.KEY_HASH_FILE).write_text(own)
-        folder = self.images / "0.2.7"
-        folder.mkdir()
-        (folder / "zephyr.signed.bin").write_bytes(signed((0, 2, 7), key=own))
-        (folder / "boot.hex").write_text("x")
+        self.image((0, 2, 7), key=own, whole=True)
         bench = self.workshop(run=self.board(["1050764645"]))
         refused = bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7", expect=EXPECT)
         self.assertIn("New board", refused)
@@ -522,8 +547,10 @@ class Installing(Bench):
 
     async def test_a_new_board_needs_software_built_here(self):
         self.image((0, 2, 7))
-        result = await self.finish(self.workshop(run=self.board(["1"])), "install", image="0.2.7", whole=True)
-        self.assertFalse(result["good"])
+        refused = self.workshop(run=self.board(["1"])).begin("install", Live(), ota.Updater(), Link, None, image="0.2.7",
+                                                             whole=True, expect=EXPECT)
+        self.assertIn("no radio.hex or boot.hex", refused)
+        self.assertEqual(self.commands, [])
 
     async def test_no_board_means_no_writing(self):
         self.image((0, 2, 7))
@@ -569,10 +596,15 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "UF2_WAIT_S", .05).start()
         mock.patch.object(workshop, "touch", self.touched.append).start()
 
-    def plugged(self, ports, drives=None):
-        """drives: what is there before any touch; by default the board's drive appears once it is touched."""
-        mock.patch.object(workshop, "xiao_ports", lambda: ports).start()
-        mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else ([self.drive] if self.touched else [])).start()
+    def plugged(self, ports, drives=None, radars=None):
+        """drives: what is there before any touch; by default the touched board's port goes, its drive appears, and the
+        port comes back once a file is on the drive. radars: the ports whose log says radar (by default the first)."""
+        radars = ports[:1] if radars is None else radars
+        written = lambda: any(self.drive.iterdir())
+        mock.patch.object(workshop, "says_radar", lambda port: port in radars).start()
+        mock.patch.object(workshop, "xiao_ports", lambda: [p for p in ports if p not in self.touched or written()]).start()
+        mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else
+                          ([self.drive] if self.touched and not written() else [])).start()
 
     async def test_the_file_goes_onto_the_board(self):
         self.plugged(["COM8"])
@@ -604,18 +636,49 @@ class RadarNode(Bench):
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertEqual(result["words"], workshop.NO_XIAO)
 
-    async def test_two_boards_are_not_guessed_between(self):
-        self.plugged(["COM8", "COM11"])
+    async def test_two_radars_are_not_guessed_between(self):
+        self.plugged(["COM8", "COM11"], radars=["COM8", "COM11"])
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertIn("More than one", result["words"])
         self.assertEqual(self.touched, [])
 
-    async def test_a_board_that_does_not_come_back_is_reported(self):
-        ports = iter((["COM8"],))
-        mock.patch.object(workshop, "xiao_ports", lambda: next(ports, [])).start()
+    async def test_the_radar_beside_the_light_node_is_the_one_written(self):
+        self.plugged(["COM23", "COM8"], radars=["COM8"])
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertTrue(result["good"], result)
+        self.assertEqual(self.touched, ["COM8"])
+
+    async def test_a_xiao_that_does_not_say_it_is_a_radar_is_not_written(self):
+        """Codex's review of 3009a88: a XIAO with the right USB IDs and no description was taken for the radar."""
+        self.plugged(["COM23"], radars=[])
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("says it is a radar node", result["words"])
+        self.assertEqual(self.touched, [])
+        self.assertFalse(any(self.drive.iterdir()))
+
+    async def test_a_drive_that_is_not_the_radars_is_not_written(self):
+        """The radar's port is still there when a drive appears: it is some other XIAO's."""
+        mock.patch.object(workshop, "says_radar", lambda port: True).start()
+        mock.patch.object(workshop, "xiao_ports", lambda: ["COM8"]).start()
         mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("may not be the radar's", result["words"])
+        self.assertFalse(any(self.drive.iterdir()))
+
+    async def test_a_board_that_does_not_come_back_is_reported(self):
+        mock.patch.object(workshop, "says_radar", lambda port: True).start()
+        mock.patch.object(workshop, "xiao_ports", lambda: [] if self.touched else ["COM8"]).start()
+        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched and not any(self.drive.iterdir()) else []).start()
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertFalse(result["good"])
+        self.assertIn("did not come back", result["words"])
+
+    def test_practice_writes_no_radar(self):
+        practice = Live()
+        practice.kind = "simulator"
+        self.plugged(["COM8"])
+        self.assertEqual(self.workshop().begin("radar", practice, ota.Updater(), Link, None, image="radar.uf2"), workshop.NOT_LIVE)
+        self.assertEqual(self.touched, [])
 
     def test_the_files_are_offered(self):
         self.assertEqual(self.workshop().details()["radar_images"], ["radar.uf2"])
@@ -669,13 +732,9 @@ class Recovery(Bench):
         self.assertEqual(sent, [signed((0, 2, 7))])
 
     async def test_an_encrypted_image_alone_is_not_written_through_the_bootloader(self):
-        folder = self.images / "0.2.7"
-        folder.mkdir()
-        (folder / "zephyr.signed.encrypted.bin").write_bytes(signed((0, 2, 7), encrypted=True))
-        result, sent = await self.recover(folder)
-        self.assertFalse(result["good"])
-        self.assertIn("unencrypted", result["words"])
-        self.assertEqual(sent, [])
+        self.image((0, 2, 7), plain=False, encrypted=True)
+        refused = self.workshop().begin("recover", Live(), ota.Updater(), Link, None, image="0.2.7", expect=EXPECT)
+        self.assertIn("no zephyr.signed.bin", refused)
 
 
 if __name__ == "__main__":

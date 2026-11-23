@@ -51,6 +51,9 @@ IDENTITY = 8
 IDENTITY_SERIAL = 20
 IDENTITY_PAYLOAD_TWO = struct.Struct(f"<B{IDENTITY_SERIAL}s8s8s")       # 0.3.16: the radar and light node
 IDENTITY_PAYLOAD = struct.Struct(f"<B{IDENTITY_SERIAL}s8s8s8s")        # from 0.3.17, the speaker's audio node too
+# From 0.3.21, and the gateway's own Bluetooth address (type, address last byte first), so an update over Bluetooth
+# goes to this gateway and no other (review of 11/23, B-013)
+IDENTITY_PAYLOAD_OWN = struct.Struct(f"<B{IDENTITY_SERIAL}s8s8s8s7s")
 BIND = 133
 # From gateway 0.3.17 the speaker node is the gateway's third node (11/21: its sound goes through the gateway, and the
 # computer is not connected to it). Its frames pass through as they are (voice/gateway_link.py; s2i_ble.h).
@@ -228,11 +231,14 @@ def address_bytes(text, kind):
     return bytes([kind]) + bytes(reversed(bytes.fromhex(text.replace(":", ""))))
 
 
-def encode_identity(serial, radar=None, light=None, speaker=None):
-    """For tests and practice: each node is (address, type) or None."""
+def encode_identity(serial, radar=None, light=None, speaker=None, own=None):
+    """For tests and practice: each node is (address, type) or None; own, the gateway's own (address, type), as 0.3.21
+    sends it."""
     def node(found):
         return b"\x01" + address_bytes(*found) if found else bytes(8)
 
+    if own:
+        return IDENTITY_PAYLOAD_OWN.pack(1, serial.encode("ascii"), node(radar), node(light), node(speaker), address_bytes(*own))
     return IDENTITY_PAYLOAD.pack(1, serial.encode("ascii"), node(radar), node(light), node(speaker))
 
 
@@ -385,9 +391,14 @@ def decode(data):
             raise ValueError("Invalid audio frame size")
         result["data"] = bytes(payload)
     elif kind == IDENTITY:
-        if len(payload) not in (IDENTITY_PAYLOAD.size, IDENTITY_PAYLOAD_TWO.size):
+        layouts = {layout.size: layout for layout in (IDENTITY_PAYLOAD_TWO, IDENTITY_PAYLOAD, IDENTITY_PAYLOAD_OWN)}
+        if len(payload) not in layouts:
             raise ValueError("Invalid identity size")
-        fmt, serial, *found = (IDENTITY_PAYLOAD if len(payload) == IDENTITY_PAYLOAD.size else IDENTITY_PAYLOAD_TWO).unpack(payload)
+        fmt, serial, *found = layouts[len(payload)].unpack(payload)
+        own = found.pop() if len(payload) == IDENTITY_PAYLOAD_OWN.size else None
+        if own is not None and (own[0] not in (0, 1) or not any(own[1:])):
+            raise ValueError("Invalid identity fields")
+        result["ble"] = address_text(own[1:]) if own is not None else None
         found += [bytes(8)] * (len(ROLES) - len(found))
         serial = serial.rstrip(b"\0")
         if fmt != 1 or not all(raw[0] in (0, 1) and raw[1] in (0, 1) for raw in found) or not all(32 < c < 127 for c in serial):

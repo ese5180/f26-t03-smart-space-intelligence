@@ -9,6 +9,7 @@ bootloader was built with, so such a board has to be installed in full over USB 
 
 The SDK's own tools do the work. They can run for minutes, so each runs on a thread with its output read a line at a time."""
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,6 +43,7 @@ POLL_S = 1
 TOOL_S = 900             # no tool here takes this long; one that does has hung
 FAULTY_RAN_S = 150       # measured 450 s on 11/2: the swap, the watchdog and the swap back. Quicker means it never ran
 RESULTS_FILE = "software.json"
+MANIFEST_FILE = "manifest.json"   # a build's version and each file's SHA-256, written beside them when it is built
 NO_SDK = "This needs the nRF Connect SDK v3.4.0 on this computer"
 NOT_LIVE = "This needs the real gateway, connected"
 NO_USB = "Plug the gateway into this computer by USB first"
@@ -54,6 +56,8 @@ UF2_INFO = "INFO_UF2.TXT"
 TOUCH_BAUD = 1200
 TOUCH_S = .3
 UF2_WAIT_S = 20
+RADAR_LOG = re.compile(rb"rx_bytes=\d+ frames=\d+ parse_err=\d+")   # the radar node's own log line (radar_node/src/main.c)
+RADAR_LISTEN_S = 6                                                  # it logs that line every 5 s
 JOBS = ("slots", "report", "crash", "damaged", "signature", "faulty", "recover", "build", "install", "radar")
 
 
@@ -190,6 +194,24 @@ def xiao_ports():
     return [port.device for port in list_ports.comports() if (port.vid, port.pid) == XIAO_USB and not audio(port)]
 
 
+def says_radar(port):
+    """Whether the XIAO on this port is a radar node: its log, every 5 s, counts what it has read from the radar
+    ("rx_bytes=... frames=... parse_err=..."), which no other node's does. Opened at the log's speed, never the 1200
+    baud that restarts it. A board that says nothing in RADAR_LISTEN_S is not taken for one (Codex's review of 3009a88:
+    any XIAO with the right USB IDs was written)."""
+    import serial
+    try:
+        with serial.Serial(port, 115200, timeout=.2) as link:
+            heard, end = b"", time.monotonic() + RADAR_LISTEN_S
+            while time.monotonic() < end:
+                heard = (heard + link.read(4096))[-8192:]
+                if RADAR_LOG.search(heard):
+                    return True
+    except (serial.SerialException, OSError):
+        return False
+    return False
+
+
 def touch(port):
     """Opening the port at this speed is how the XIAO is told to restart into its bootloader."""
     import serial
@@ -301,8 +323,8 @@ class Workshop:
         live = gateway.kind == "gateway" and gateway.connected
         if job in ("damaged", "signature", "faulty") and not live:
             return NOT_LIVE
-        if job in ("recover", "install") and gateway.kind != "gateway":
-            return NOT_LIVE   # practice writes no real board (Codex R1, CX-007)
+        if job in ("recover", "install", "radar") and gateway.kind != "gateway":
+            return NOT_LIVE   # practice writes no real board, the radar's XIAO included (Codex R1, CX-007; review of 3009a88)
         expect = expect or {}
         if job == "install" and not whole and not expect.get("serial"):
             return ("The Hub does not know which board this gateway is yet. Connect it over Wi-Fi first, or tick New board "
@@ -316,8 +338,14 @@ class Workshop:
             return "The firmware sources are not here"
         if job == "faulty" and self._faulty() is None:
             return "There is no faulty test image on this computer"
-        if job == "install" and not whole:
-            refused = self._wrong_key(image, expect.get("jlink"))
+        if job in ("install", "recover"):
+            # every file it would write, and the board's own bootloader, are checked before anything starts
+            try:
+                chosen = self._image(image)
+                self._artifacts(chosen, job, whole)
+            except ValueError as error:
+                return str(error)
+            refused = None if job == "install" and whole else self._wrong_key(image, expect.get("jlink"))
             if refused:
                 return refused
         work = {"slots": lambda: self._slots(link),
@@ -498,6 +526,9 @@ class Workshop:
                              (build / "s2i-gateway/zephyr/zephyr.elf", "zephyr.elf")):
             if origin.exists():
                 shutil.copy(origin, output / name)
+        files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(output.iterdir())
+                 if path.is_file() and path.name != MANIFEST_FILE}
+        write_whole(output / MANIFEST_FILE, json.dumps({"version": version, "files": files}, indent=1))
         data = (output / "zephyr.signed.bin").read_bytes()
         _, _, header_size, _, size, *_ = ota.HEADER.unpack_from(data)
         key_hash = ota._tlvs(data, header_size + size)[ota.TLV_KEY_HASH].hex()
@@ -528,10 +559,29 @@ class Workshop:
             raise ValueError(NO_USB if not serials else "More than one board is plugged in. Leave only the gateway")
         return serials[0]
 
+    def _ask_board(self, board):
+        """What the board on this J-Link says it is over its USB shell, {"serial", "jlink"}, or None when nothing there
+        answers. Only this J-Link's own ports are asked; with none, nothing is: asking any port found another board,
+        which answered for this one (Codex's review of 3009a88)."""
+        for port in gateway_wifi.jlink_ports(board):
+            shell = None
+            try:
+                shell = gateway_wifi.usb_shell(port)
+                if shell:
+                    return gateway_wifi.identify(shell)
+            except gateway_wifi.WifiError:
+                continue
+            finally:
+                if shell:
+                    shell.close()
+        return None
+
     def _which(self, board, expect, whole):
         """That the one board on the cable is this gateway, or why not. By its J-Link's serial when the Hub has seen it;
-        otherwise by asking the board itself over its USB shell. A New board install may go to a board that has never
-        run S²I, but never to one the Hub knows as another gateway's (review of 11/23, B-029)."""
+        otherwise by asking the board itself over its own J-Link's shell, where both its device serial and that J-Link
+        must be this gateway's. A New board install may go to a board that does not answer as an S²I gateway (it has
+        never run S²I, or is not running now), never to one the Hub knows as another gateway's, and never to one that
+        answers as another gateway (review of 11/23, B-029; Codex's review of 3009a88)."""
         same = lambda a, b: bool(a) and bool(b) and str(a).lstrip("0") == str(b).lstrip("0")
         others = [b for b in self.known_jlinks() if not same(b.get("id"), expect.get("serial"))]
         if any(same(other.get("usb"), board) for other in others):
@@ -540,18 +590,18 @@ class Workshop:
             if not same(board, expect["jlink"]):
                 raise ValueError("The board plugged in is not this gateway. Plug in this gateway alone")
             return
-        if whole:
-            return
-        try:
-            shell = gateway_wifi.usb_shell((gateway_wifi.jlink_ports(board) or [None])[0])
-            said = gateway_wifi.identify(shell) if shell else {}
-        except gateway_wifi.WifiError as error:
-            raise ValueError(f"The board plugged in did not say who it is: {error}") from error
-        finally:
-            if "shell" in locals() and shell:
-                shell.close()
-        if not same(said.get("serial"), expect.get("serial")):
-            raise ValueError("The board plugged in is not this gateway, or did not say which it is. Plug in this gateway alone")
+        said = self._ask_board(board)
+        if said and said.get("jlink") and not same(said["jlink"], board):
+            raise ValueError("The board that answered is not the one that would be written. Plug in this gateway alone")
+        if said and said.get("serial"):
+            if same(said["serial"], expect.get("serial")):
+                return
+            raise ValueError("The board plugged in is running S²I as another gateway. New board is for a board that is not; "
+                             "to set up this one, connect it over Wi-Fi first" if whole else
+                             "The board plugged in is not this gateway. Plug in this gateway alone")
+        if not whole:
+            raise ValueError("The board plugged in did not say which gateway it is. Plug in this gateway alone, running, "
+                             "or tick New board for a board that has never run S²I")
 
     def known_jlinks(self):
         """The gateways the Hub has seen on USB (boards.py's records), set by the Hub."""
@@ -591,26 +641,69 @@ class Workshop:
         return False
 
     def _wrong_key(self, name, jlink=None):
-        """Why software signed with this computer's own key must not go onto this board alone, or None. A board whose
-        bootloader holds the team's key will not start it, and stays dead until a New board install (fifth review,
-        11/21). Allowed once this Hub has written its own bootloader to this very board (New board): the record was one
-        for all boards, so another board passed too (review of 11/23, B-029)."""
+        """Why this software must not go onto this board alone (its bootloader stays), or None. A bootloader starts only
+        software signed with the key it holds: the team's, unless this Hub wrote its own bootloader to this very board
+        with New board, which it records. Both ways are refused: this computer's own key onto a board with the team's
+        bootloader (fifth review, 11/21), and the team's onto a board this Hub gave its own (Codex's review of 3009a88).
+        Either way the board would stay dead until a New board install."""
         try:
             image = self._image(name)
         except ValueError as error:
             return str(error)
         key = image.get("key_hash")
-        boards = self.results.get("boards", {})
-        if key in (None, ota.TEAM_KEY_HASH) or (jlink and boards.get(str(jlink).lstrip("0")) == key):
+        held = (self.results.get("boards", {}).get(str(jlink).lstrip("0")) if jlink else None) or ota.TEAM_KEY_HASH
+        if key is None or key == held:
             return None
-        return ("This software is signed with this computer's own key, which a board with the team's bootloader will not "
-                "start. Tick New board to write this computer's bootloader with it")
+        if held == ota.TEAM_KEY_HASH:
+            return ("This software is signed with this computer's own key, which a board with the team's bootloader will not "
+                    "start. Tick New board to write this computer's bootloader with it")
+        return ("This board's bootloader holds this computer's own key (New board wrote it), and will not start software "
+                "signed with another. Choose a build signed here, or tick New board to write that build's bootloader with it")
+
+    def _artifacts(self, image, job, whole):
+        """Every file this job will write, checked before any is written: they are all there, the signed image in each
+        is the build chosen (ota.check_signed: version, code, signer, not withdrawn), and each matches the build's
+        manifest where it has one. The list checked one file of a build and USB wrote another, and a New board install
+        found a file missing only after writing the first (Codex's review of 3009a88, B-027, B-029). Returns the paths
+        in the order they are written; raises ValueError saying what is wrong."""
+        folder = Path(image["file"]).parent
+        if (folder / ota.WITHDRAWN_MARK).exists():
+            raise ValueError(f"{image['version']} was withdrawn (its folder says so). Never install it")
+        keys = self.keys()
+        if job == "install":
+            names = (["radio.hex", "boot.hex"] if whole else []) + ["zephyr.signed.hex"]
+        else:
+            names = ["zephyr.signed.bin"]
+        missing = [name for name in names if not (folder / name).is_file()]
+        if missing:
+            raise ValueError(f"This build has no {' or '.join(missing)}, so nothing was written")
+        for name in names:
+            try:
+                if name == "zephyr.signed.hex":
+                    ota.check_signed(ota.hex_image(folder / name), image, keys)
+                elif name == "zephyr.signed.bin":
+                    ota.check_signed((folder / name).read_bytes(), image, keys, plain=Path(image["file"]).name != name)
+                else:
+                    ota.check_hex(folder / name)
+            except ValueError as error:
+                raise ValueError(f"{name} {error}. Nothing was written") from error
+        manifest = folder / MANIFEST_FILE
+        if manifest.is_file():
+            try:
+                listed = json.loads(manifest.read_text(encoding="utf-8")).get("files", {})
+            except (ValueError, AttributeError):
+                raise ValueError(f"This build's {MANIFEST_FILE} cannot be read, so nothing was written") from None
+            for name in names:
+                if name in listed and hashlib.sha256((folder / name).read_bytes()).hexdigest() != listed[name]:
+                    raise ValueError(f"{name} is not the file this build made (its {MANIFEST_FILE} says otherwise). Nothing was written")
+        return [folder / name for name in names]
 
     async def _install(self, gateway, name, whole, expect=None):
         image = self._image(name)
         folder = Path(image["file"]).parent
         if whole and not (folder / "boot.hex").exists():
             return False, "Only software built by this Hub can be written to a new board"
+        self._artifacts(image, "install", whole)   # again, as they are now, just before writing
         boot = gateway.boot_id
         board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name)
         if await self._came_back(gateway, boot, image["version"]):
@@ -621,22 +714,31 @@ class Workshop:
         return False, f"Wrote {image['version']} over USB, but the gateway has not been seen running it. If it was signed with another key, tick New board"
 
     def _radar_blocking(self, path):
-        """Copying the file is the whole of it: the board writes it and restarts by itself, often before the copy returns."""
+        """Copying the file is the whole of it: the board writes it and restarts by itself, often before the copy returns.
+
+        Only a XIAO that says it is a radar node is restarted (says_radar), and only the drive that appears as that very
+        port goes away, with every other XIAO's port still there, is written: the light and speaker nodes are XIAOs with
+        the same USB IDs, and look the same in their bootloader (review of 11/23, B-071; Codex's review of 3009a88)."""
+        if uf2_drives():
+            # A XIAO already waiting in its bootloader could be any node's: only a drive that appears after the radar's
+            # own XIAO is told to restart is written
+            raise ValueError("A XIAO is already waiting in its bootloader, and the Hub cannot tell which node it is. "
+                             "Unplug it and plug it back in, then try again")
         ports = xiao_ports()
-        if len(ports) > 1:
-            raise ValueError("More than one XIAO is plugged in. Leave only the radar's")
-        before = set(uf2_drives())
-        if before:
-            # A XIAO already waiting in its bootloader could be the speaker node's, which looks the same there: only a
-            # drive that appears after the radar's own XIAO is told to restart is written (B-071)
-            raise ValueError("A XIAO is already waiting in its bootloader, and the Hub cannot tell whether it is the "
-                             "radar's or the speaker's. Unplug it and plug it back in, then try again")
         if not ports:
             raise ValueError(NO_XIAO)
-        self.say("Restarting the XIAO into its bootloader")
-        touch(ports[0])
+        self.say("Finding the radar's XIAO")
+        radars = [port for port in ports if says_radar(port)]
+        if not radars:
+            raise ValueError("No XIAO plugged in says it is a radar node, so nothing was written. Plug in the radar's XIAO "
+                             "while it runs, and wait for it to start")
+        if len(radars) > 1:
+            raise ValueError("More than one radar node is plugged in. Leave only the one to write")
+        radar, others = radars[0], set(ports) - set(radars)
+        self.say("Restarting the radar's XIAO into its bootloader")
+        touch(radar)
         for _ in range(int(UF2_WAIT_S / TOUCH_S)):
-            drives = [drive for drive in uf2_drives() if drive not in before]
+            drives = uf2_drives()
             if len(drives) > 1:
                 raise ValueError("More than one XIAO started its bootloader. Leave only the radar's plugged in")
             if drives:
@@ -644,6 +746,11 @@ class Workshop:
             time.sleep(TOUCH_S)
         else:
             raise ValueError("The XIAO's drive did not appear. Unplug it and plug it back in, then try again")
+        now = set(xiao_ports())
+        if radar in now or not others <= now:
+            # the drive is not the radar's: its port is still there, or another node's went away instead
+            raise ValueError("The drive that appeared may not be the radar's XIAO, so nothing was written. Unplug the other "
+                             "XIAOs, then try again")
         self.say(f"Writing {path.name}")
         try:
             shutil.copyfile(path, drives[0] / path.name)
@@ -651,7 +758,7 @@ class Workshop:
             pass  # The board can vanish as the last block lands; whether it worked shows when it comes back.
         for _ in range(int(UF2_WAIT_S / TOUCH_S)):
             time.sleep(TOUCH_S)
-            if xiao_ports():
+            if radar in xiao_ports():
                 return
         raise ValueError("The XIAO did not come back. Check its cable, then try again")
 
@@ -667,6 +774,10 @@ class Workshop:
         plain = self._plain(image)
         if plain is None:
             return False, "This build has no unencrypted image, and the bootloader writes code into place as it comes"
+        self._artifacts(image, "recover", False)   # the file the bootloader gets is this build's, checked as it is now
+        refused = self._wrong_key(name, (expect or {}).get("jlink"))
+        if refused:
+            return False, refused
         data = plain.read_bytes()
         boot = gateway.boot_id
         self.say("Looking for the waiting bootloader")

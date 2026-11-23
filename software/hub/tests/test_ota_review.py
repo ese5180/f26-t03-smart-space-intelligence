@@ -15,16 +15,19 @@ from s2i_hub.rooms import DEFAULT_RADAR
 from s2i_hub.state import GatewayState
 from tests.test_notes_isolated import hub_in
 from tests.test_ota import Link, signed
-from tests.test_workshop import EXPECT, Bench, Live
+from tests.test_workshop import EXPECT, Bench, Live, to_hex
 
 
 class Bluetooth(unittest.IsolatedAsyncioTestCase):
     """B-013: every gateway advertises "S2I-Gateway", and connecting by the name reached whichever answered first."""
 
-    async def opened(self, found):
-        link = ota.BleLink()
+    async def opened(self, found, target=None, running=None):
+        """found: (name, address) on the air; running: address -> the version its slot 0 runs."""
+        running = running or {}
+        link = ota.BleLink(target)
         made = []
         link._make = lambda address: made.append(address) or mock.Mock(connect=mock.AsyncMock())
+        link.slots = mock.AsyncMock(side_effect=lambda: [{"slot": 0, "version": running.get(made[-1])}])
         on_air = [SimpleNamespace(name=name, address=address) for name, address in found]
         with mock.patch("bleak.BleakScanner.discover", mock.AsyncMock(return_value=on_air)):
             try:
@@ -34,19 +37,66 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
         return made, None
 
     async def test_two_gateways_on_the_air_are_not_guessed_between(self):
-        made, error = await self.opened([("S2I-Gateway", "AA:01"), ("S2I-Gateway", "AA:02"), ("Phone", "CC:01")])
+        made, error = await self.opened([("S2I-Gateway", "AA:01"), ("S2I-Gateway", "AA:02"), ("Phone", "CC:01")],
+                                        {"version": "0.3.20"})
         self.assertIsInstance(error, ota.Refused)
         self.assertEqual(made, [])
 
-    async def test_the_one_gateway_on_the_air_is_reached_by_its_address(self):
-        made, error = await self.opened([("Phone", "CC:01"), ("S2I-Gateway", "AA:01")])
+    async def test_the_one_gateway_on_the_air_running_this_rooms_version_is_kept_for_the_job(self):
+        target = {"version": "0.3.20"}
+        made, error = await self.opened([("Phone", "CC:01"), ("S2I-Gateway", "AA:01")], target, {"AA:01": "0.3.20.0"})
         self.assertIsNone(error)
-        self.assertEqual(made, ["AA:01"])
+        self.assertEqual((made, target["address"]), (["AA:01"], "AA:01"))
 
-    async def test_no_gateway_on_the_air_is_tried_again_later(self):
-        made, error = await self.opened([("Phone", "CC:01")])
+    async def test_the_only_gateway_on_the_air_being_another_is_refused(self):
+        """Codex's review of 3009a88: the one candidate was another room's gateway, and was connected to."""
+        target = {"version": "0.3.20"}
+        made, error = await self.opened([("S2I-Gateway", "BB:02")], target, {"BB:02": "0.3.18"})
+        self.assertIsInstance(error, ota.Refused)
+        self.assertIsNone(target.get("address"))
+
+    async def test_a_gateway_that_says_its_address_is_found_among_others(self):
+        made, error = await self.opened([("S2I-Gateway", "BB:02"), ("S2I-Gateway", "aa:01")], {"address": "AA:01", "version": "0.3.21"})
+        self.assertIsNone(error)
+        self.assertEqual(made, ["aa:01"])
+
+    async def test_this_jobs_gateway_off_the_air_is_waited_for_and_no_other_used(self):
+        """Codex's review of 3009a88: the right gateway not advertising for now, or another turning up half way."""
+        target = {"address": "AA:01", "version": "0.3.20"}
+        made, error = await self.opened([("S2I-Gateway", "BB:02")], target, {"BB:02": "0.3.20"})
         self.assertIsInstance(error, ota.LinkLost)
         self.assertEqual(made, [])
+
+    async def test_no_gateway_on_the_air_is_tried_again_later(self):
+        made, error = await self.opened([("Phone", "CC:01")], {"version": "0.3.20"})
+        self.assertIsInstance(error, ota.LinkLost)
+        self.assertEqual(made, [])
+
+    async def test_nothing_is_sent_or_restarted_on_another_gateway_in_a_whole_update(self):
+        """Through Updater: retries and the restart all go to the gateway first checked, never one that turns up later."""
+        target = {"version": "0.3.20"}
+        air = [[("S2I-Gateway", "AA:01")], [("S2I-Gateway", "BB:02")]]
+        made, sent = [], []
+
+        def link():
+            made_link = ota.BleLink(target)
+            made_link._make = lambda address: made.append(address) or mock.Mock(connect=mock.AsyncMock(), disconnect=mock.AsyncMock())
+            made_link.slots = mock.AsyncMock(return_value=[{"slot": 0, "version": "0.3.20", "hash": "old", "confirmed": True}])
+
+            async def send(data, allow_older, progress):
+                sent.append(made[-1])
+                raise ota.LinkLost("dropped")
+            made_link.send = send
+            made_link.close = mock.AsyncMock()
+            return made_link
+
+        scans = iter(air + [air[1]] * 10)
+        with mock.patch("bleak.BleakScanner.discover", mock.AsyncMock(side_effect=lambda timeout: [SimpleNamespace(name=n, address=a) for n, a in next(scans)])), \
+                mock.patch.object(ota, "RETRY_S", 0):
+            updater = ota.Updater()
+            await updater._deliver({"hash": "new", "version": "0.3.21"}, b"x", link, False)
+        self.assertEqual(sent, ["AA:01"])
+        self.assertNotIn("BB:02", made)
 
 
 class Withdrawn(Bench):
@@ -105,18 +155,21 @@ class OwnJLink(Bench):
         reason = self.workshop().begin("recover", Live(), ota.Updater(), Link, None, image="0.2.7", expect={"serial": "F4CE36001658"})
         self.assertIn("never seen this gateway on USB", reason)
 
-    def which(self, board, expect, whole=False, said=None):
+    def which(self, board, expect, whole=False, said=None, ports=("COM9",)):
         bench = self.workshop()
         bench.known_jlinks = lambda: [{"id": "F4CE36001658", "usb": "1050764645", "kind": "gateway"},
                                       {"id": "AB12CD34EF56", "usb": "1050111111", "kind": "gateway"}]
+        asked = []
         shell = mock.Mock()
-        with mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: ["COM9"]), \
-                mock.patch.object(gateway_wifi, "usb_shell", lambda port=None: shell), \
+        with mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: list(ports)), \
+                mock.patch.object(gateway_wifi, "usb_shell", lambda port=None: asked.append(port) or shell), \
                 mock.patch.object(gateway_wifi, "identify", lambda s: said or {}):
             try:
                 bench._which(board, expect, whole)
             except ValueError as error:
+                self.asked = asked
                 return str(error)
+        self.asked = asked
         return None
 
     def test_only_this_gateways_board_is_written(self):
@@ -125,12 +178,31 @@ class OwnJLink(Bench):
         self.assertIn("another gateway", self.which("1050111111", EXPECT, whole=True))   # New board too
         self.assertIn("not this gateway", self.which("1050999999", EXPECT))
 
-    def test_a_board_never_seen_on_usb_is_asked_who_it_is(self):
+    def test_a_board_never_seen_on_usb_is_asked_who_it_is_on_its_own_jlink(self):
         expect = {"serial": "F4CE36001658", "jlink": None}
-        self.assertIsNone(self.which("1050999999", expect, said={"serial": "F4CE36001658"}))
-        self.assertIn("not this gateway", self.which("1050999999", expect, said={"serial": "0000AAAA0000"}))
-        self.assertIn("not this gateway", self.which("1050999999", expect, said={}))
-        self.assertIsNone(self.which("1050999999", {"serial": None, "jlink": None}, whole=True))   # a new board
+        self.assertIsNone(self.which("1050999999", expect, said={"serial": "F4CE36001658", "jlink": "001050999999"}))
+        self.assertEqual(self.asked, ["COM9"])
+        self.assertIn("not this gateway", self.which("1050999999", expect, said={"serial": "0000AAAA0000", "jlink": "1050999999"}))
+        self.assertIn("did not say which gateway", self.which("1050999999", expect, said={}))
+
+    def test_a_board_whose_jlink_has_no_port_is_not_answered_for_by_another(self):
+        """Codex's review of 3009a88: with no port for the board's J-Link, any J-Link's shell was asked, and another
+        board answered for the one to be written."""
+        self.assertIn("did not say which gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
+                                                               said={"serial": "F4CE36001658"}, ports=()))
+        self.assertEqual(self.asked, [])
+
+    def test_the_board_that_answers_must_be_the_one_written(self):
+        self.assertIn("not the one that would be written", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
+                                                                      said={"serial": "F4CE36001658", "jlink": "1050222222"}))
+
+    def test_new_board_is_not_for_a_board_running_as_another_gateway(self):
+        """Codex's review of 3009a88: an unregistered gateway, running, passed as a new board."""
+        self.assertIsNone(self.which("1050999999", {"serial": None, "jlink": None}, whole=True))   # nothing answers: new
+        self.assertIn("running S²I as another gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
+                                                                   whole=True, said={"serial": "0000AAAA0000"}))
+        self.assertIsNone(self.which("1050999999", {"serial": "F4CE36001658", "jlink": None}, whole=True,
+                                     said={"serial": "F4CE36001658"}))
 
     def test_jlink_ports_by_serial(self):
         found = [SimpleNamespace(device="COM12", vid=gateway_wifi.SEGGER_VID, serial_number="001050111111"),
@@ -139,6 +211,109 @@ class OwnJLink(Bench):
         with mock.patch("serial.tools.list_ports.comports", return_value=found):
             self.assertEqual(gateway_wifi.jlink_ports("1050764645"), ["COM9"])
             self.assertEqual(gateway_wifi.jlink_ports(), ["COM12", "COM9"])
+
+
+class Files(Bench):
+    """Codex's review of 3009a88: the list checked one file of a build, USB wrote another, and a New board install
+    found a file missing only after writing the first."""
+
+    def refused(self, job="install", whole=False):
+        return self.workshop().begin(job, Live(), ota.Updater(), Link, None, image="0.2.7", whole=whole, expect=EXPECT)
+
+    def test_a_hex_from_another_build_is_refused_before_writing(self):
+        self.image((0, 2, 7))
+        (self.images / "0.2.7" / "zephyr.signed.hex").write_text(to_hex(signed((0, 2, 6))))
+        self.assertIn("zephyr.signed.hex holds 0.2.6", self.refused())
+        self.assertEqual(self.commands, [])
+
+    def test_a_hex_of_the_same_version_but_other_code_is_refused(self):
+        self.image((0, 2, 7))
+        (self.images / "0.2.7" / "zephyr.signed.hex").write_text(to_hex(signed((0, 2, 7), body=bytes(64))))
+        self.assertIn("another 0.2.7", self.refused())
+
+    def test_a_hex_cut_short_or_damaged_is_refused(self):
+        self.image((0, 2, 7))
+        hex_file = self.images / "0.2.7" / "zephyr.signed.hex"
+        lines = hex_file.read_text().splitlines()
+        hex_file.write_text("\n".join(lines[:len(lines) // 2]) + "\n")
+        self.assertIsNotNone(self.refused())
+        hex_file.write_text("\n".join(lines[:3] + [lines[3][:-2] + "00"] + lines[4:]) + "\n")
+        self.assertIn("zephyr.signed.hex", self.refused())
+
+    def test_a_new_board_install_with_a_file_missing_or_damaged_writes_nothing(self):
+        self.image((0, 2, 7), whole=True)
+        (self.images / "0.2.7" / "radio.hex").unlink()
+        self.assertIn("no radio.hex", self.refused(whole=True))
+        (self.images / "0.2.7" / "radio.hex").write_text(":1000000001\n")
+        self.assertIn("radio.hex", self.refused(whole=True))
+        self.assertEqual(self.commands, [])
+
+    def test_a_file_that_is_not_what_the_build_made_is_refused(self):
+        self.image((0, 2, 7))
+        folder = self.images / "0.2.7"
+        import hashlib
+        import json
+        files = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.iterdir()}
+        (folder / workshop.MANIFEST_FILE).write_text(json.dumps({"version": "0.2.7", "files": files}))
+        hex_file = folder / "zephyr.signed.hex"
+        hex_file.write_text(hex_file.read_text() + "\n")   # the same image, another file
+        self.assertIn("is not the file this build made", self.refused())
+
+    def test_recovery_checks_the_file_the_bootloader_gets(self):
+        self.image((0, 2, 7), encrypted=True)
+        (self.images / "0.2.7" / "zephyr.signed.bin").write_bytes(signed((0, 2, 6)))
+        self.assertIn("zephyr.signed.bin holds 0.2.6", self.refused("recover"))
+
+    def test_a_withdrawn_folder_is_refused_for_recovery_too(self):
+        self.image((0, 2, 7))
+        (self.images / "0.2.7" / ota.WITHDRAWN_MARK).write_text("x")
+        self.assertIsNotNone(self.refused("recover"))
+
+
+class Keys(Bench):
+    """Codex's review of 3009a88: the team's software was let onto a board this Hub had given its own bootloader."""
+
+    def test_the_teams_software_is_refused_on_a_board_with_this_computers_bootloader(self):
+        self.image((0, 2, 7))
+        bench = self.workshop()
+        bench.results["boards"] = {EXPECT["jlink"]: "ab" * 32}
+        for job in ("install", "recover"):
+            self.assertIn("holds this computer's own key", bench.begin(job, Live(), ota.Updater(), Link, None, image="0.2.7", expect=EXPECT))
+
+    def test_the_same_key_goes_on(self):
+        own = "ab" * 32
+        (self.private / workshop.KEY_HASH_FILE).write_text(own)
+        self.image((0, 2, 7), key=own)
+        bench = self.workshop()
+        bench.results["boards"] = {EXPECT["jlink"]: own}
+        self.assertIsNone(bench._wrong_key("0.2.7", EXPECT["jlink"]))
+        self.assertIn("own key", bench._wrong_key("0.2.7", "1050111111"))   # another board has the team's
+
+
+class Identity(unittest.TestCase):
+    def test_a_gateway_that_says_its_own_address_is_known_by_it(self):
+        from s2i_hub import protocol as p
+        packet = p.decode(p.envelope(p.IDENTITY, p.encode_identity("F4CE36001658", own=("D4:3A:2C:11:22:33", 1))))
+        self.assertEqual((packet["ble"], packet["serial"]), ("D4:3A:2C:11:22:33", "F4CE36001658"))
+
+    def test_an_older_gateway_says_none(self):
+        from s2i_hub import protocol as p
+        self.assertIsNone(p.decode(p.envelope(p.IDENTITY, p.encode_identity("F4CE36001658")))["ble"])
+
+    def test_the_hubs_bluetooth_link_for_a_room_is_to_its_gateway(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+                state.version = "0.3.21"
+                hub.states[state.id] = state
+                hub.gateway_ble[state.id] = "D4:3A:2C:11:22:33"
+                with mock.patch.object(ota.BleLink, "__init__", lambda link, target=None: setattr(link, "target", target)):
+                    first, second = hub._ble_link("gw-1")(), hub._ble_link("gw-1")()
+                return first.target, second.target
+        first, second = asyncio.run(run())
+        self.assertEqual(first, {"address": "D4:3A:2C:11:22:33", "version": "0.3.21"})
+        self.assertIsNot(first, second)   # each job its own; every link of one job shares one
 
 
 class Closing(unittest.TestCase):

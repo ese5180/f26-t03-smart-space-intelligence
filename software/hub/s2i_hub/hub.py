@@ -97,6 +97,7 @@ class Hub:
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
+        self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
 
@@ -193,6 +194,7 @@ class Hub:
             return False
         self.gateway_boards[state.id] = board["id"]
         self.gateway_nodes[state.id] = packet["nodes"]
+        self.gateway_ble[state.id] = packet.get("ble")   # its own Bluetooth address, from 0.3.21
         self._notes(state, notes, now)
         source = self.sources.get(state.id)
         if source is not None:
@@ -273,6 +275,7 @@ class Hub:
         for state_id, gateway in list(self.gateway_boards.items()):
             if gateway == wanted:
                 del self.gateway_boards[state_id]
+                self.gateway_ble.pop(state_id, None)
         self._push_binds()
         for state in self.states.values():
             if state.kind == "gateway":
@@ -618,16 +621,27 @@ class Hub:
             link = lambda: ota.PracticeLink(self.fake, image["version"])
         else:
             data = Path(image["file"]).read_bytes()
-            link = ota.BleLink
+            try:
+                ota.check_signed(data, image, self.workshop.keys())   # the bytes sent are the build listed, as it is now
+            except ValueError as error:
+                return f"{Path(image['file']).name} {error}"
+            link = self._ble_link(gateway_id)
         self.updater.start(image, data, state, link, allow_older)
         return None
+
+    def _ble_link(self, gateway_id):
+        """Bluetooth links for one job on this room's gateway, all to the same gateway (ota.BleLink): its own address
+        when its IDENTITY says it, otherwise the one gateway on the air running what this one says it runs over Wi-Fi,
+        kept from then on (Codex's review of 3009a88, B-013)."""
+        target = {"address": self.gateway_ble.get(gateway_id), "version": self.states[gateway_id].version}
+        return lambda: ota.BleLink(target)
 
     def start_software(self, gateway_id, job, image, whole):
         """Returns why it cannot start, or None once it has."""
         state = self.states[gateway_id]
         if self.closing:
             return CLOSING
-        link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else ota.BleLink
+        link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else self._ble_link(gateway_id)
         # Who this gateway is, for writing it over USB: the board its IDENTITY named, and that board's J-Link (B-029)
         board = self.boards.boards.get(self.gateway_boards.get(gateway_id)) or {}
         expect = {"serial": self.gateway_boards.get(gateway_id), "jlink": board.get("usb")}

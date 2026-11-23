@@ -93,6 +93,7 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
         if magic != MAGIC:
             raise ValueError("This is not a signed image")
         image["version"] = f"{major}.{minor}.{revision}"
+        image["code_bytes"] = size
         end = header_size + size + protected
         tlvs = _tlvs(data, header_size + size)
         if load != LOAD_ADDRESS or len(data) > MAX_IMAGE:
@@ -132,11 +133,106 @@ def version_key(text):
     return tuple(int(part) for part in text.split("."))
 
 
+def short_version(text):
+    """major.minor.revision: SMP may add the build number ("0.3.20.0")."""
+    return ".".join(str(text).split(".")[:3]) if text else None
+
+
+def same_address(a, b):
+    return bool(a) and bool(b) and a.replace("-", ":").upper() == b.replace("-", ":").upper()
+
+
+def check_signed(data, image, keys=(TEAM_KEY_HASH,), plain=False):
+    """That these bytes, about to be written, are the build chosen: a signed image of the same version and the same
+    code as the listed one, signed with a key this computer trusts, and not withdrawn. The list checked one file of a
+    build and USB wrote another (Codex's review of 3009a88, B-027). The hash an image carries covers its header, so
+    the build's unencrypted file (plain, for the bootloader) carries another than the encrypted one listed: it must
+    then be unencrypted, and of the same code length. Raises ValueError."""
+    try:
+        magic, load, header_size, protected, size, flags, major, minor, revision, _ = HEADER.unpack_from(data)
+        if magic != MAGIC or load != LOAD_ADDRESS:
+            raise ValueError("is not a signed image for this gateway")
+        tlvs = _tlvs(data, header_size + size)
+        version = f"{major}.{minor}.{revision}"
+        end = header_size + size + protected
+        if TLV_SHA256 not in tlvs or TLV_ECDSA not in tlvs:
+            raise ValueError("is not signed")
+        if not flags & FLAG_ENCRYPTED and hashlib.sha256(data[:end]).hexdigest() != tlvs[TLV_SHA256].hex():
+            raise ValueError("is damaged")
+    except struct.error as error:
+        raise ValueError("is damaged") from error
+    if version in WITHDRAWN:
+        raise ValueError(WITHDRAWN[version])
+    if version != image["version"]:
+        raise ValueError(f"holds {version}, not the {image['version']} chosen: the build's files do not match")
+    if plain:
+        listed = image.get("code_bytes")   # an encrypted build rounds its code up to whole 16-byte blocks
+        if flags & FLAG_ENCRYPTED or (listed is not None and listed not in (size, -(-size // 16) * 16)):
+            raise ValueError(f"is not the unencrypted copy of the {image['version']} chosen: the build's files do not match")
+    elif tlvs[TLV_SHA256].hex() != image["hash"]:
+        raise ValueError(f"is another {version} than the one chosen: the build's files do not match")
+    if tlvs.get(TLV_KEY_HASH, b"").hex() not in keys:
+        raise ValueError("was not signed with a key this computer trusts")
+
+
+def check_hex(path):
+    """That a file is whole Intel HEX, every line's checksum right and an end record at the end: a file cut short or
+    damaged is found before anything is written. Raises ValueError."""
+    ended = False
+    for number, line in enumerate(Path(path).read_text(encoding="ascii", errors="replace").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            raw = bytes.fromhex(line[1:]) if line.startswith(":") else b""
+        except ValueError:
+            raw = b""
+        if len(raw) < 5 or len(raw) != raw[0] + 5 or sum(raw) & 0xFF:
+            raise ValueError(f"is damaged at line {number}")
+        ended = raw[3] == 1
+    if not ended:
+        raise ValueError("is cut short")
+
+
+def hex_image(path):
+    """The signed image an Intel HEX file puts at LOAD_ADDRESS, as bytes (what USB writes there). Anything it leaves
+    out inside is 0xFF, which check_signed then finds damaged."""
+    memory, end, base = bytearray(b"\xff" * MAX_IMAGE), 0, 0
+    for number, line in enumerate(Path(path).read_text(encoding="ascii", errors="replace").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            raw = bytes.fromhex(line[1:]) if line.startswith(":") else b""
+        except ValueError:
+            raw = b""
+        if len(raw) < 5 or len(raw) != raw[0] + 5 or sum(raw) & 0xFF:
+            raise ValueError(f"line {number} is not Intel HEX, or is damaged")
+        count, address, kind = raw[0], int.from_bytes(raw[1:3], "big"), raw[3]
+        if kind == 0:
+            start = base + address - LOAD_ADDRESS
+            if 0 <= start and start + count <= MAX_IMAGE:
+                memory[start:start + count] = raw[4:4 + count]
+                end = max(end, start + count)
+        elif kind == 1:
+            break
+        elif kind == 2:
+            base = int.from_bytes(raw[4:6], "big") << 4
+        elif kind == 4:
+            base = int.from_bytes(raw[4:6], "big") << 16
+    if not end:
+        raise ValueError("puts nothing where the gateway's software goes")
+    return bytes(memory[:end])
+
+
 class BleLink:
     """The gateway's SMP service over Bluetooth."""
     DEVICE = "S2I-Gateway"
 
-    def __init__(self):
+    def __init__(self, target=None):
+        """target: which gateway this job is for, one dict shared by every attempt and restart of the job:
+        {"address": its Bluetooth address, as its IDENTITY reports it from 0.3.21 or as first checked here; "version":
+        what the room's gateway says it runs over Wi-Fi}. Nothing is written or restarted on any other gateway."""
         from bleak.exc import BleakError
         from smpclient import SMPClient
         from smpclient.exceptions import SMPBadSequence
@@ -145,6 +241,7 @@ class BleLink:
         self.lost = (OSError, TimeoutError, asyncio.TimeoutError, BleakError, SMPBadSequence, SMPTransportDisconnected, SMPBLETransportException)
         self.client = None   # made in open(), for the one gateway found
         self._make = lambda address: SMPClient(SMPBLETransport(winrt={"use_cached_services": False}), address, timeout_s=10)
+        self.target = target if target is not None else {}
 
     async def _ask(self, request):
         from smpclient.generics import error
@@ -159,23 +256,41 @@ class BleLink:
     async def open(self):
         """Every gateway advertises the same name, and connecting by it reached whichever answered first: with two
         switched on, an update, its trial and its restart could go to the other room's gateway (review of 11/23, B-013).
-        Until a gateway says its own Bluetooth address, the Hub goes ahead only when exactly one is advertising, and
-        connects to that one by its address, on every attempt and every restart."""
+
+        A gateway that reports its Bluetooth address in its IDENTITY (0.3.21 on) is reached at that address alone,
+        whoever else is on the air. One that does not (0.3.20 and before) is reached only when it is the one gateway
+        advertising, and only if it runs what the room's gateway says it runs over Wi-Fi; its address is then kept for
+        every later attempt and restart of the same job, so a different gateway turning up half way is never used
+        (Codex's review of 3009a88). Two gateways on the same version, one of them off the air, cannot be told apart
+        this way: the page says to switch the others off."""
         from bleak import BleakScanner
         try:
             found = [d for d in await BleakScanner.discover(timeout=SCAN_S) if (d.name or "") == self.DEVICE]
         except self.lost as lost:
             raise LinkLost(str(lost) or "Bluetooth is not available") from lost
-        if len(found) > 1:
+        address = self.target.get("address")
+        if address:
+            found = [d for d in found if same_address(d.address, address)]
+            if not found:
+                raise LinkLost("This room's gateway is not on Bluetooth right now")
+        elif len(found) > 1:
             raise Refused(f"{len(found)} S²I gateways are on Bluetooth, and the Hub cannot tell which one is this room's. "
                           "Switch the others off for the update, or update this one over USB")
-        if not found:
+        elif not found:
             raise LinkLost("No gateway found over Bluetooth")
         self.client = self._make(found[0].address)
         try:
             await self.client.connect(connect_timeout_s=30)
         except self.lost as lost:
             raise LinkLost(str(lost) or "Could not reach the gateway by Bluetooth") from lost
+        if not address:
+            want = self.target.get("version")
+            running = next((slot for slot in await self.slots() if slot["slot"] == 0), {})
+            if not want or short_version(running.get("version")) != short_version(want):
+                raise Refused(f"The gateway on Bluetooth runs {short_version(running.get('version')) or 'something unknown'}, "
+                              f"not the {want or 'version'} this room's gateway says it runs over Wi-Fi, so it may be another "
+                              "room's. Switch the other gateways off, or update this one over USB")
+            self.target["address"] = found[0].address   # this job's gateway from now on
 
     async def slots(self):
         from smpclient.requests.image_management import ImageStatesRead
