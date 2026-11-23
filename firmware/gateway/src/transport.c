@@ -464,21 +464,23 @@ static int running_key_hash(uint8_t hash[KEY_HASH_LEN])
 	off_t at = 0, end = 0;
 
 	err = flash_area_read(slot, 0, &image, sizeof(image));
-	if (!err && (image.magic != IMAGE_MAGIC || image.header < sizeof(image) ||
-		     (size_t)image.header + image.size + sizeof(info) > room)) { err = -EINVAL; }
+	/* by subtraction, so a damaged size cannot wrap round past the slot (Codex's review 10) */
+	if (!err && (image.magic != IMAGE_MAGIC || image.header < sizeof(image) || image.size > room ||
+		     image.header > room - image.size || room - image.size - image.header < sizeof(info))) { err = -EINVAL; }
 	if (!err) {
 		at = image.header + image.size;
 		err = flash_area_read(slot, at, &info, sizeof(info));
 	}
 	if (!err && info.magic == TLV_PROTECTED_MAGIC) {   /* its total counts its own four bytes */
-		if (info.total < sizeof(info) || info.total != image.protect || (size_t)at + info.total + sizeof(info) > room) {
+		if (info.total < sizeof(info) || info.total != image.protect || info.total > room - (size_t)at ||
+		    room - (size_t)at - info.total < sizeof(info)) {
 			err = -EINVAL;
 		} else {
 			at += info.total;
 			err = flash_area_read(slot, at, &info, sizeof(info));
 		}
 	}
-	if (!err && (info.magic != TLV_INFO_MAGIC || info.total < sizeof(info) || (size_t)at + info.total > room)) {
+	if (!err && (info.magic != TLV_INFO_MAGIC || info.total < sizeof(info) || info.total > room - (size_t)at)) {
 		err = -EINVAL;
 	}
 	if (!err) {
@@ -525,9 +527,9 @@ static void send_gateway_info(void)
 static void send_boot_key(void)
 {
 	static uint8_t key[BOOT_KEY_LEN] = {1};
-	static int key_read = 1;   /* 1: not read yet; read once, it cannot change while this software runs */
+	static int key_read = 1;   /* 1: not read yet; once read (or found absent), it cannot change while this runs */
 
-	if (key_read == 1) {
+	if (key_read != 0 && key_read != -ENOENT) {   /* a read that failed is tried again with the next INFO */
 		key_read = running_key_hash(&key[1]);
 		if (key_read) { LOG_WRN("running image's key hash not read: %d", key_read); }
 	}

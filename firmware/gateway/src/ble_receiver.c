@@ -47,6 +47,7 @@ struct event {
 	uint8_t role;
 	uint8_t light[S2I_LIGHT_WRITE_MAX];
 	uint8_t light_len;
+	uint8_t epoch;   /* EV_START: stop_epoch when it was asked for; a stop since makes it stale (B-059) */
 };
 enum sub_kind { SUB_KIND_DATA, SUB_KIND_STATUS, SUB_KIND_POINTS };
 struct subscription {
@@ -104,6 +105,9 @@ static atomic_t radar_keep;   /* a Hub's switch is to be kept */
 /* `s2i_ble stop` lasts until `s2i_ble live`, `live_radar` or `test`, restarts included: kept only in memory, the
  * restart for a link that would not close started the receiver again at boot (Codex's review 9, B-059). */
 static atomic_t receiver_stopped;
+/* Counts `s2i_ble stop`s: a start queued before the latest stop is not taken when it comes out of the queue (Codex's
+ * review 10, B-059). */
+static atomic_t stop_epoch;
 static atomic_t receiver_stopped_kept = ATOMIC_INIT(-1);   /* as last written to flash; -1 not known */
 
 #ifdef CONFIG_SETTINGS
@@ -640,6 +644,10 @@ static void light_command(const uint8_t *data, uint8_t len)
 }
 static void handle_event(struct event *e)
 {
+	if (e->type == EV_START && e->epoch != (uint8_t)atomic_get(&stop_epoch)) {
+		LOG_INF("a start asked for before the last stop: not taken");
+		return;
+	}
 	if (e->type == EV_START || e->type == EV_STOP) {
 		atomic_set(&mode, e->type == EV_START ? e->err : 0);
 		resume_mode = 0;   /* a start or stop asked for now is what holds, not one from before a lost event (B-059) */
@@ -855,7 +863,9 @@ static void control(void *a, void *b, void *c)
 				bt_conn_unref(p->stale);
 				p->stale = NULL;
 				LOG_INF("role=%u old link closed at last", p->role);
-			} else if (stale_for >= STALE_RESTART_MS) {
+			} else if (stale_for >= STALE_RESTART_MS && !atomic_get(&receiver_stopped)) {
+				/* stopped by hand, the receiver needs the link for nothing: no restart, which could start it again
+				 * if the stop had not reached flash (Codex's review 10, B-059) */
 				LOG_ERR("role=%u old link never closed; restarting", p->role);
 				sys_reboot(SYS_REBOOT_COLD);
 			} else {
@@ -923,6 +933,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	else if (!strcmp(argv[1], "live_radar")) { e.err = 3; }
 	else if (!strcmp(argv[1], "test")) { e.err = 2; }
 	else if (!strcmp(argv[1], "stop")) {
+		atomic_inc(&stop_epoch);            /* any start still queued is stale */
 		atomic_set(&receiver_stopped, 1);   /* and after a restart too, until started again */
 		atomic_set(&stop_asked, 1);   /* taken whatever the receiver is doing, a recovery included */
 		shell_print(sh, "Requested stop");
@@ -933,6 +944,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	else if (!strcmp(argv[1], "reconnect")) { e.type = EV_RECONNECT; }
 	else { return -EINVAL; }
 	if (atomic_get(&event_overflow) || resume_mode) { return -EBUSY; }   /* starting again after a lost event */
+	e.epoch = (uint8_t)atomic_get(&stop_epoch);
 	if (k_msgq_put(&events, &e, K_NO_WAIT)) { return -ENOBUFS; }
 	if (e.type == EV_START) { atomic_clear(&receiver_stopped); }   /* started again by hand: no longer kept stopped */
 	shell_print(sh, "Requested %s", argv[1]);
@@ -958,7 +970,7 @@ int s2i_ble_receiver_start(void)
 void s2i_ble_receiver_follow_radar(void)
 {
 	static atomic_t requested;
-	struct event e = {.type = EV_START, .err = 1}; /* the radar and, when it is there, the light node */
+	struct event e = {.type = EV_START, .err = 1, .epoch = (uint8_t)atomic_get(&stop_epoch)}; /* the radar, and the light node */
 
 	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`; nor can a restart (receiver_stopped). */
 	if (atomic_get(&receiver_stopped)) {
