@@ -973,13 +973,15 @@ class Assistant:
         clean = U.clean(said)
         if U.RETRACT.search(clean):
             return U.Meaning(U.HELP)
+        # what each clause says did not happen taken out first: "他不是没有反应" told staff (Codex's review 13)
+        said_now = " ".join(U.unsaid(part) for part in U.CLAUSE_BREAK.split(said) if part.strip())
         # "come here" alone is the television's as often as theirs: with nothing of them in it, what may be a call is
         # asked about as any is, not told (review of 11/23, B-069: "快来看" told staff at once)
-        come = U.ANSWER_CALLS.search(clean)
+        come = U.ANSWER_CALLS.search(said_now)
         if come and not U.COME_OVER.fullmatch(come.group(0)):
             return U.Meaning(U.HELP)
-        meaning = U.by_rules(said)
-        return meaning if meaning.kind == U.HELP and not U.only_generic_help(said) else None
+        meaning = U.by_rules(said_now)
+        return meaning if meaning.kind == U.HELP and not U.only_generic_help(said_now) else None
 
     async def _model_hears_a_call(self, clause, rules):
         """Whether the model takes what the rules could not place for a call. Asked as ordinary talk, not as an answer to

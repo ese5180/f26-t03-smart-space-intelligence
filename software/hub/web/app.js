@@ -1103,13 +1103,19 @@ function liveConcerns() {
 // A real room's concern on every page, whichever source is being looked at (UI review, 11/21: the card showed only on
 // Home and only for the selected source, so practice or a replay hid a real alarm)
 function renderCareBar() {
-  const shownOnCard = page === 'home' ? selected : null;
+  // narrow (half a screen), the card may be below the fold: the bar, which stays at the top, says it too (B-034)
+  const shownOnCard = page === 'home' && !NARROW.matches ? selected : null;
   const concerns = liveConcerns();
   for (const id of [...chimed.keys()]) {
     if (!concerns.some((c) => c.g.id === id) && id !== selected) chimed.delete(id);
   }
   for (const {g} of concerns) chimeFor(g.id, g.care.stage);
   const others = concerns.filter((c) => c.g.id !== shownOnCard);
+  if (NARROW.matches && page === 'home') {
+    // the room on the card, practice too, whose card may be below the fold (B-034); not chimed here, as before
+    const g = hub?.gateways?.find((x) => x.id === selected && x.kind !== 'gateway' && ['check', 'alert'].includes(x.care?.stage));
+    if (g) others.push({g, name: 'Practice', rank: g.care.stage === 'alert' ? 2 : 1});
+  }
   const bar = $('care-bar');
   bar.hidden = !others.length;
   const worst = concerns[0];
@@ -1191,6 +1197,9 @@ function renderListening(bursts) {
   box.hidden = !bursts;
   [...box.querySelectorAll('i')].forEach((dot, index) => { dot.dataset.on = String(index < bursts); });
 }
+
+const NARROW = window.matchMedia('(max-width: 62rem)');
+NARROW.addEventListener?.('change', () => render());
 
 function toast(text, ms = TOAST_MS) {
   const box = $('toast');

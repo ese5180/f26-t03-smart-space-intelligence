@@ -196,7 +196,9 @@ class VoiceService:
         elif kind == "sentence":
             info = message[1]
             self.heard_count += 1
-            looped = bool(info.get("looped")) or U.looped(info["text"])
+            # what it wrote going round in a loop, by the words: stopping at its limit alone says nothing of noise, and
+            # a clear call cut short there is still a call (Codex's review 13, B-032)
+            looped = U.looped(info["text"])
             self.loop.create_task(self.assistant.heard(info["text"], info["lang"], now, keyword=info.get("keyword"),
                                                        voice=info.get("voice"), looped=looped))
         elif kind == "speech":

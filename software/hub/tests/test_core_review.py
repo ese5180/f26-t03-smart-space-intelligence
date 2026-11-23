@@ -381,7 +381,7 @@ class Review9(unittest.TestCase):
                 timeline = hub._open_timeline(path)
             data = Path(folder) / "data"
             self.assertEqual((data / (hub.history_lost["kept"] + "-wal")).read_bytes(), wal)
-            self.assertEqual([p.name for p in data.iterdir() if p.name.endswith(H.BEFORE_OPEN)], [], "no copy left behind")
+            self.assertEqual([p.name for p in data.iterdir() if H.BEFORE_OPEN in p.name], [], "no copy left behind")
             timeline.db.close()
 
     def test_a_wal_that_opening_cut_short_is_kept_as_it_was_before(self):
@@ -414,7 +414,7 @@ class Review9(unittest.TestCase):
             hub = hub_in(folder)
             timeline = hub._open_timeline(path)
             self.assertIsNone(hub.history_lost)
-            self.assertEqual([p.name for p in path.parent.iterdir() if p.name.endswith(H.BEFORE_OPEN)], [])
+            self.assertEqual([p.name for p in path.parent.iterdir() if H.BEFORE_OPEN in p.name], [])
             self.assertEqual(len(timeline.entries), 40, "the rows in the -wal are there")
             timeline.db.close()
 

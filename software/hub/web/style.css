@@ -114,7 +114,8 @@ h3 { font-size: 17px; font-weight: 700; }
 .care-bar strong { font: 400 20px/1.2 var(--display); }
 .care-bar[data-stage="alert"] .button:not(.primary) { background: var(--cream); border-color: var(--cream); }
 .care-bar[data-stage="alert"] .button.primary { background: var(--walnut); border-color: var(--walnut); }
-@media (max-width: 62rem) { .care-bar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); } }
+/* Narrow, the page scrolls: the bar, with They are OK, stays at the top of the window (B-034) */
+@media (max-width: 62rem) { .care-bar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); position: sticky; top: 0; z-index: 40; } }
 .banner .button { margin-left: auto; }
 
 /* Work areas */

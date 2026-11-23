@@ -31,7 +31,8 @@ import traceback
 RATE = 16000
 WINDOW = 512                  # Silero's step at 16 kHz
 PREROLL_S = .25               # kept from before the start of speech
-MIN_SPEECH_S = .6              # the 0.25 s kept from before included: shorter is a click or a cough (B-032)
+MIN_SPEECH_S = .3              # the whole buffer, the 0.25 s kept from before included
+MIN_VOICED_S = .2              # speech the VAD heard, from its start to its end: shorter is a click or a cough (B-032)
 ASR_TOKENS = 96                # the GPU recogniser stops here; a sentence that does was going round in a loop (B-032)
 MAX_SPEECH_S = 8.0
 MIN_SILENCE_MS = 450          # a pause this long ends a sentence
@@ -450,6 +451,7 @@ class Worker:
         pending = np.zeros(0, np.float32)
         history = np.zeros(0, np.float32)     # the last PREROLL_S, for the start of a sentence
         speech = None                         # samples of the sentence being heard
+        voiced_from = 0                       # where the VAD said that speech began, by its sample count
         kws_hit = None
         kws_at = None                         # where in it the keyword spotter fired
         from scipy.signal import lfilter
@@ -563,13 +565,17 @@ class Worker:
                     speech = np.concatenate([speech, chunk])
                 if event and "start" in event and speech is None:
                     speech = np.concatenate([history, chunk])
+                    voiced_from = event["start"]   # the VAD's own sample count
                     self.send("hearing", True)   # someone is speaking: nothing is said over them (sixth review)
                 ended = event and "end" in event and speech is not None
+                # what the VAD heard as speech, not the buffer with the 0.25 s before it and the pause after it: a
+                # 32 ms blip after a full pre-roll passed the buffer's length (Codex's review 13, B-032)
+                voiced = ((event["end"] if ended else getattr(self.vad, "current_sample", 0)) - voiced_from) if speech is not None else 0
                 if speech is not None and (ended or len(speech) >= MAX_SPEECH_S * RATE):
                     if kws_hit and ended and len(speech) - (kws_at or 0) < WAKE_ALONE_S * RATE:
                         # Only the wake word: say so at once, without writing it down
                         self.send("wake", {"by": "keyword", "word": kws_hit, "alone": True, "voice": self.voiceprint(speech)})
-                    elif len(speech) >= MIN_SPEECH_S * RATE:
+                    elif len(speech) >= MIN_SPEECH_S * RATE and voiced >= MIN_VOICED_S * RATE:
                         started = time.perf_counter()
                         try:
                             text, lang = self.recognise(speech)
@@ -581,7 +587,7 @@ class Worker:
                         if text:
                             self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
                                                    "asr_ms": round(1000 * (time.perf_counter() - started)),
-                                                   "looped": bool(getattr(self, "cut_short", False)),
+                                                   "cut_short": bool(getattr(self, "cut_short", False)),
                                                    "keyword": kws_hit, "voice": self.voiceprint(speech)})
                         elif kws_hit and ended:
                             # its name, and nothing written down after it: the name alone, said at once

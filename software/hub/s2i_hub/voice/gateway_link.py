@@ -18,7 +18,8 @@ UP_MIC, UP_STATUS = 1, 2
 MIC = 5                          # down: how the microphone is sent up
 MIC_OFF, MIC_ALWAYS, MIC_SPEECH = 0, 1, 2   # not at all, all of it, only while someone speaks (11/21)
 MIC_RESUMED = 4                  # the first frame after a quiet spell the node did not send: nothing was lost
-GAP_FILL_S = .6                  # the most silence put where lost microphone frames were: more than the worker's 0.45 s pause
+GAP_JOIN_S = .1                  # lost microphone frames up to this long are silence inside the sentence
+GAP_FILL_S = .6                  # a longer loss is this much silence: more than the worker's 0.45 s pause, a sentence's end
 MIC_HEADER = struct.Struct("<BHBhB")
 MIC_SAMPLES = 320                # 20 ms
 MIC_LEN = MIC_HEADER.size + MIC_SAMPLES // 2
@@ -102,16 +103,21 @@ class GatewayLink(NodeLink):
                 return
             if flags & MIC_RESUMED:
                 self._deliver()   # what came before the quiet spell goes on its own, not joined to what comes after
+            step = (seq - self.mic_seq) & 0xFFFF if self.mic_seq is not None else 1
+            if not flags & MIC_RESUMED and (step == 0 or step >= 0x8000):
+                return   # the same frame again, or one from before: no gap, and nothing new (Codex's review 13)
             pcm, _, _ = adpcm.decode(data[MIC_HEADER.size:], predictor, index)
-            if not flags & MIC_RESUMED and self.mic_seq is not None and (seq - self.mic_seq) & 0xFFFF != 1:
+            if not flags & MIC_RESUMED and step != 1:
                 flags |= MIC_GAP
                 self.heard_gaps += 1
-                # silence where the lost frames were, up to GAP_FILL_S: joined end to end, the words either side were
-                # written down as one, which could say the opposite; a longer quiet than the worker's pause ends the
-                # sentence there (review of 11/23, B-074)
-                lost = ((seq - self.mic_seq) & 0xFFFF) - 1
-                most = math.ceil(GAP_FILL_S * RATE / max(1, len(pcm) // 2))
-                self.parts.extend([bytes(len(pcm))] * min(lost, most))
+                # Silence where the lost frames were: joined end to end, the words either side were written down as
+                # one, which could say the opposite (review of 11/23, B-074). Up to GAP_JOIN_S it is just that, inside
+                # the sentence; longer, GAP_FILL_S of it, more than the worker's pause, so the sentence ends there.
+                lost = step - 1
+                frame_s = max(1, len(pcm) // 2) / RATE
+                if lost * frame_s > GAP_JOIN_S:
+                    lost = math.ceil(GAP_FILL_S / frame_s)
+                self.parts.extend([bytes(len(pcm))] * lost)
             self.heard_frames += 1
             self.mic_seq = seq
             self.parts.append(pcm)

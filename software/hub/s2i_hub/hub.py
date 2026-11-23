@@ -25,7 +25,7 @@ from .settings import Settings, sensing_off, system_on
 from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
-from .state import INFO_WAIT_MS, GatewayState
+from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
 from .store import Recorder, Timeline
 from .workshop import Workshop
 from .zones import contains
@@ -124,10 +124,18 @@ def copy_companions(path):
     """Copies of the -wal and -shm beside History, made before it is opened, so that what they held is kept whatever
     opening it does. Returns {suffix: copy}."""
     copies = {}
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for suffix in COMPANIONS:
         part = path.with_name(path.name + suffix)
         if part.is_file():
-            copy = part.with_name(part.name + BEFORE_OPEN)
+            # a name of its own: one fixed name copied over a copy left from before, the only one of what it held
+            # (Codex's review 13, B-044)
+            for number in range(1000):
+                copy = part.with_name(f"{part.name}{BEFORE_OPEN}-{stamp}{f'-{number}' if number else ''}")
+                if not copy.exists():
+                    break
+            else:
+                continue
             shutil.copy2(part, copy)
             copies[suffix] = copy
     return copies
@@ -236,6 +244,7 @@ class Hub:
         self.waived = {}          # gateway id -> this link taken with no IDENTITY: older software, or none in time (B-028)
         self.held = {}            # gateway id -> its packets before its IDENTITY, used once it is taken (B-028)
         self.held_handshake = {}  # gateway id -> its GATEWAY_INFO, BOOT_KEY and RADAR_STATE meanwhile, never pushed out
+        self.held_count = 0       # numbers what is held as it comes, for the order it goes back in (B-028)
         self.update_target = None # (gateway id, image) of the last update started over the air
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
@@ -317,7 +326,7 @@ class Hub:
         if state.kind == "gateway" and packet.get("kind") in (protocol.TARGETS, protocol.POINTS) and not self.node_ok(gateway_id, "radar"):
             return   # a radar node nobody has certified: nothing it sends is used, or kept (boards.py)
         if state.kind == "gateway" and self._keeps(packet):
-            self.recorder.write(gateway_id, {**packet, "received_unix_ms": now})
+            self.recorder.write(gateway_id, {**self._recordable(state, packet), "received_unix_ms": now})
         cloud, frame = state.cloud, state.frame
         self._notes(state, state.packet(packet, now), now)
         if state.cloud is not cloud and state.cloud:
@@ -368,7 +377,7 @@ class Hub:
                 self.held_handshake.pop(state.id, None)
                 state.info_held = False
                 return None
-            asked = any(p.get("kind") == protocol.GATEWAY_INFO for p in self.held_handshake.get(state.id, ()))
+            asked = any(p.get("kind") == protocol.GATEWAY_INFO and "invalid" not in p for _, p in self.held_handshake.get(state.id, ()))
             self._let_held_go(state)
             source = self.sources.get(state.id)
             if not asked and source is not None and (state.info_ms is None or state.info_ms < state.connected_ms):
@@ -376,7 +385,6 @@ class Hub:
                 # version (Codex's review 12, B-028)
                 source.send(protocol.INFO_REQUEST)
             return "judged"
-        held = self.held.setdefault(state.id, collections.deque(maxlen=HOLD_PACKETS))
         old = (kind == protocol.GATEWAY_INFO and "invalid" not in packet
                and ota.version_key(ota.short_version(packet["version"])) < IDENTITY_FROM)
         # early only on this link's word that it is too old to say: a GATEWAY_INFO from before 0.3.16. Silence is no
@@ -384,10 +392,7 @@ class Hub:
         # a room with a board of its own takes nothing until it says it is that board: taken after the wait, another
         # board's late IDENTITY came after its version and frames were this room's (Codex's review 12, B-028, B-062)
         if not old and self.boards.slot_of(state.id) is not None:
-            if kind in HANDSHAKE:
-                self.held_handshake.setdefault(state.id, []).append(packet)
-            else:
-                held.append(packet)
+            self._keep_held(state, packet)
             return None
         if old or now - state.connected_ms >= IDENTITY_WAIT_MS:
             self.waived[state.id] = True
@@ -395,18 +400,25 @@ class Hub:
                 self._no_identity_noted(state)
             self._let_held_go(state)
             return "go"
-        if kind in HANDSHAKE:
-            # kept apart from the frames, so 64 frames do not push out what says which software it is (review 12)
-            self.held_handshake.setdefault(state.id, []).append(packet)
-        else:
-            held.append(packet)
-        if kind == protocol.GATEWAY_INFO:
-            state.info_held = True   # it has answered: not "version unreported" while it waits here
+        self._keep_held(state, packet)
         return None
+
+    def _keep_held(self, state, packet):
+        """Keeps a packet until the link is taken: what says which software it is apart from the frames, so 64 frames do
+        not push it out (Codex's review 12), each numbered as it came, so all go back in that order: handshake first,
+        a frame from between was taken for an old one (Codex's review 13, B-028)."""
+        self.held_count += 1
+        kept = (self.held_count, packet)
+        if packet.get("kind") in HANDSHAKE:
+            self.held_handshake.setdefault(state.id, []).append(kept)
+        else:
+            self.held.setdefault(state.id, collections.deque(maxlen=HOLD_PACKETS)).append(kept)
+        if packet.get("kind") == protocol.GATEWAY_INFO and "invalid" not in packet:
+            state.info_held = True   # it has answered: not "version unreported" while it waits here, on any path
 
     def _let_held_go(self, state):
         state.info_held = False
-        for packet in [*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())]:
+        for _, packet in sorted([*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())], key=lambda kept: kept[0]):
             self._packet(state.id, packet, None)
 
     def _identity(self, state, packet, now, live=True):
@@ -651,6 +663,39 @@ class Hub:
             return False
         privacy = self.settings["privacy"]
         return privacy["record"] and not (sensing_off(self.settings) and packet.get("kind") in (protocol.TARGETS, protocol.POINTS))
+
+    def _recordable(self, state, packet):
+        """What is written down of a packet: nothing of anyone in an area whose watching nobody has agreed to (the bed
+        without nights agreed, the bathroom without visits). Recorded raw, they were kept 90 days and shown on replay,
+        against SEC-06 (review of 11/23, B-106). Records keep the radar's own numbers; the areas are the room's."""
+        kind = packet.get("kind")
+        if kind not in (protocol.TARGETS, protocol.POINTS):
+            return packet
+        private = [zone for zone in state.zones.zones if not self._agreed(zone.get("kind"))]
+        if not private:
+            return packet
+        radar = state.radar_pose
+
+        def inside(x_mm, y_mm):
+            return any(contains(zone, x_mm / 1000, y_mm / 1000) for zone in private)
+        if kind == protocol.POINTS:
+            points = [point for point in packet.get("points") or () if not inside(*placed_point(point, radar)[:2])]
+            return {**packet, "points": points}
+        targets, gone = [], set()
+        for target in packet.get("targets") or ():
+            where = placed(target, radar)
+            if inside(where["x_mm"], where["y_mm"]):
+                gone.add(target.get("id"))
+            else:
+                targets.append(target)
+        if not gone:
+            return packet
+        kept = {**packet, "targets": targets}
+        if packet.get("motions") is not None:
+            kept["motions"] = [m for m in packet["motions"] if m.get("track") not in gone]
+        if packet.get("motion") is not None and packet["motion"].get("track") in gone:
+            kept["motion"] = kept["motions"][0] if kept.get("motions") else None
+        return kept
 
     def on_address(self, gateway_id, address):
         self.states[gateway_id].address = address

@@ -175,5 +175,24 @@ class NullStrips(unittest.TestCase):
                 self.assertEqual(Rooms(Path(folder)).shape["lights"], [])
 
 
+class PrivateAreas(unittest.TestCase):
+    def test_someone_in_an_area_not_agreed_to_is_not_recorded(self):
+        """B-106: the raw records kept whoever was in the bed area with nights not agreed, 90 days, shown on replay."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            bed = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 2, "x1": 1, "y1": 4}
+            state = GatewayState("gw-1", "gateway", "x", [bed], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            hub.settings.values["routines"]["night_on"] = False
+            frame = {"kind": protocol.TARGETS, "targets": [{"id": 1, "x_mm": 0, "y_mm": 3000}, {"id": 2, "x_mm": 2500, "y_mm": 1000}],
+                     "motions": [{"track": 1}, {"track": 2}]}
+            kept = hub._recordable(state, frame)
+            self.assertEqual([t["id"] for t in kept["targets"]], [2])
+            self.assertEqual([m["track"] for m in kept["motions"]], [2])
+            points = hub._recordable(state, {"kind": protocol.POINTS, "points": [[0, 3000, 0, 0, 10], [2500, 1000, 0, 0, 10]]})
+            self.assertEqual(points["points"], [[2500, 1000, 0, 0, 10]])
+            hub.settings.values["routines"]["night_on"] = True   # agreed: kept as it came
+            self.assertEqual(len(hub._recordable(state, frame)["targets"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

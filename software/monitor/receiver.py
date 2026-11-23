@@ -183,8 +183,14 @@ class Monitor:
                 time.sleep(1 / hz)
 
 
+RETIRED = ("This monitor speaks the gateway's protocol from before 0.3.16. Against a gateway today its TCP link drops "
+           "every second and the radar node's status is drawn as a person. Use S2I Hub instead (software/hub). Start this "
+           "with --old-gateway only to read a gateway that still runs software from before 0.3.16.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--old-gateway", action="store_true", help="The gateway runs software from before 0.3.16")
     parser.add_argument("--gateway", required=True, help="Gateway IPv4 address from its console")
     parser.add_argument("--transport", choices=["tcp", "udp"], default="tcp")
     parser.add_argument("--output", type=Path, required=True, help="Records directory outside the repository")
@@ -192,6 +198,8 @@ def main():
     parser.add_argument("--replay", type=Path, help="JSONL using frame + targets in integer mm and mm/s")
     parser.add_argument("--hz", type=float, default=10)
     args = parser.parse_args()
+    if not args.old_gateway:
+        raise SystemExit(RETIRED)   # review of 11/23, B-090
     if not 0 < args.hz <= 30:
         parser.error("hz must be in (0, 30]")
     monitor = Monitor(args.gateway, args.output, args.transport)

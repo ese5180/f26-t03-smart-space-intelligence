@@ -12,8 +12,10 @@ import time
 WORKER = Path(__file__).with_name("worker.py")
 RESTART_S = 5
 ACCEPT_S = 120   # the worker connects before it loads its models; a worker that never does is ended
-SOUND_KEPT = 100   # sound frames waiting for the worker (about 2 s): older ones go first when it is not reading
+SOUND_KEPT_S = 2.0   # sound waiting for the worker, by its length: older goes first when it is not reading
+BYTES_S = 2 * 16000  # 16-bit mono at 16 kHz
 SOUND = ("audio", "far", "echo")
+READY_S = 600        # from connecting to ready: models load on a cold start; one that never says ready is ended (B-067)
 PING_S = 10       # once ready, the worker is asked this often whether its loop still runs
 STUCK_S = 90      # and is ended, and started again, when it has not answered for this long (B-067)
 QUIT_S = 5        # for the worker to end by itself before it is ended
@@ -26,8 +28,11 @@ def end_tree(proc):
     if proc is None or proc.poll() is not None:
         return
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            proc.kill()   # taskkill itself hung: at least the launcher goes
     else:
         proc.kill()
 
@@ -67,13 +72,15 @@ class WorkerClient:
         self.info = None          # what it said when it was ready
         self.error = None
         self.starts = 0
-        # What goes to the worker, written by a thread of its own: written on the Hub's loop, a worker busy loading its
-        # models stopped reading, the pipe filled, and the whole Hub (radar, care timers) waited on it (review of
-        # 11/23, B-031). Sound is let go first, oldest first; nothing else is.
-        self.outbox = collections.deque()
-        self.sound = collections.deque(maxlen=SOUND_KEPT)
+        # What goes to the worker, in the order it was sent, written by a thread of its own: written on the Hub's loop,
+        # a worker busy loading its models stopped reading, the pipe filled, and the whole Hub (radar, care timers)
+        # waited on it (review of 11/23, B-031). Sound waiting is kept to SOUND_KEPT_S, oldest let go first; a reset
+        # lets go of the sound before it, which the worker would only throw away (Codex's review 13). Nothing else is.
+        self.queue = collections.deque()
+        self.sound_bytes = 0
         self.waiting = threading.Condition()
         self.dropped = 0
+        self.connected_at = None  # when the worker connected (time.monotonic)
         self.pinged = self.ponged = 0
         self.ponged_at = None     # when the worker last answered a ping (time.monotonic)
 
@@ -113,14 +120,27 @@ class WorkerClient:
         if self.conn is None:
             return False
         with self.waiting:
+            if message[0] == "reset":
+                self._let_sound_go(keep=0)
+            self.queue.append(message)
             if message[0] in SOUND:
-                if len(self.sound) == self.sound.maxlen:
-                    self.dropped += 1
-                self.sound.append(message)
-            else:
-                self.outbox.append(message)
+                self.sound_bytes += len(message[1])
+                self._let_sound_go(keep=SOUND_KEPT_S * BYTES_S)
             self.waiting.notify()
         return True
+
+    def _let_sound_go(self, keep):
+        """Oldest first, sound only, until no more than `keep` bytes of it wait; called holding the condition."""
+        if self.sound_bytes <= keep:
+            return
+        kept = collections.deque()
+        for message in self.queue:
+            if message[0] in SOUND and self.sound_bytes > keep:
+                self.sound_bytes -= len(message[1])
+                self.dropped += 1
+            else:
+                kept.append(message)
+        self.queue = kept
 
     def _write(self, conn):
         """Writes what is queued to this connection, the rest before sound, until it closes; once the worker is ready,
@@ -133,11 +153,13 @@ class WorkerClient:
                 if self.pinged == self.ponged:
                     self.pinged += 1
                     with self.waiting:
-                        self.outbox.append(("ping", self.pinged))
+                        self.queue.append(("ping", self.pinged))
             with self.waiting:
-                if not self.outbox and not self.sound:
+                if not self.queue:
                     self.waiting.wait(min(1, PING_S))
-                message = self.outbox.popleft() if self.outbox else self.sound.popleft() if self.sound else None
+                message = self.queue.popleft() if self.queue else None
+                if message is not None and message[0] in SOUND:
+                    self.sound_bytes -= len(message[1])
             if message is None:
                 continue
             try:
@@ -151,7 +173,15 @@ class WorkerClient:
         what it takes."""
         while self.conn is conn:
             time.sleep(1)
-            if self.info is None or self.ponged_at is None:
+            if self.info is None:
+                # connected and loading: allowed READY_S, then ended too, or a load that hung held it for good
+                # (Codex's review 13)
+                if self.connected_at is not None and time.monotonic() - self.connected_at > READY_S:
+                    self.error = f"The voice worker did not finish loading in {READY_S} s, so it was started again"
+                    end_tree(self.proc)
+                    return
+                continue
+            if self.ponged_at is None:
                 continue
             if time.monotonic() - self.ponged_at > STUCK_S:
                 self.error = f"The voice worker stopped answering for {STUCK_S} s, so it was started again"
@@ -183,10 +213,11 @@ class WorkerClient:
                 continue
             listener.close()
             with self.waiting:
-                self.outbox.clear()   # what was meant for an earlier worker
-                self.sound.clear()
+                self.queue.clear()   # what was meant for an earlier worker
+                self.sound_bytes = 0
             self.pinged = self.ponged = 0
             self.ponged_at = None
+            self.connected_at = time.monotonic()
             with self.lock:
                 self.conn = conn
             writer = threading.Thread(target=self._write, args=(conn,), name="voice-worker-send", daemon=True)
