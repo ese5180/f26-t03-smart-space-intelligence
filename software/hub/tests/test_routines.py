@@ -131,6 +131,31 @@ class Bathroom(unittest.TestCase):
         back = self.routines.tick(31 * MIN_MS, DAY, empty(0))
         self.assertEqual([(kind, detail.get("resumed")) for kind, detail in back if kind == "routine.raised"], [("routine.raised", None)])
 
+    def test_nothing_is_counted_while_blind(self):
+        """Codex's review 10: 32 s into a gap, the visit was counted and the night's bathroom count went up."""
+        self.go_in()
+        notes = [n for at in range(1, 40) for n in self.routines.tick(at * 1000, NIGHT, UNSURE, reporting=False)]
+        self.assertNotIn("routine.bathroom_visit", kinds(notes))
+        self.assertEqual(self.routines.snapshot()["night"]["bathroom"], 0)
+
+    def test_another_visit_after_a_gap_is_told(self):
+        """Codex's review 10: a visit to Bathroom B after one told of in A came back marked resumed, and staff were not told."""
+        self.go_in()
+        run(self.routines, 31, occupancy=lambda t: empty(0))
+        self.routines.blind()
+        self.routines.note(*left("bathroom", "Bathroom"), 32 * MIN_MS, DAY)
+        self.routines.tick(32 * MIN_MS + 1000, DAY, SEEN(32 * MIN_MS + 500))
+        self.routines.note(*entered("bathroom", "Bathroom B"), 33 * MIN_MS, DAY)
+        back = run(self.routines, 31, start_min=33, occupancy=lambda t: empty(0))
+        raised = [detail for kind, detail in back if kind == "routine.raised"]
+        self.assertEqual([(d["name"], d.get("resumed")) for d in raised], [("Bathroom B", None)])
+
+    def test_the_link_going_down_sets_it_aside_at_once(self):
+        self.go_in()
+        run(self.routines, 31, occupancy=lambda t: empty(0))
+        self.assertEqual(self.routines.blind(), [("routine.cleared", {"what": "bathroom", "reason": "unknown"})])
+        self.assertEqual(self.routines.snapshot()["open"], [])
+
     def test_one_told_before_a_gap_is_set_aside_and_not_told_again(self):
         self.go_in()
         run(self.routines, 31, occupancy=lambda t: empty(0))

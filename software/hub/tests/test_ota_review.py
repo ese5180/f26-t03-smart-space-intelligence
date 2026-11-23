@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import gateway_wifi, ota, workshop
 from s2i_hub.hub import CLOSING
 from s2i_hub.rooms import DEFAULT_RADAR
+from s2i_hub.settings import DEFAULTS as DEFAULT_SETTINGS
 from s2i_hub.state import GatewayState
 from tests.test_notes_isolated import hub_in
 from tests.test_ota import Link, signed
@@ -355,6 +356,7 @@ class Confirmed(unittest.TestCase):
         state.version, state.connected = "0.3.20", True
         hub.states[state.id] = state
         hub.gateway_ble[state.id] = ble
+        hub.identified[state.id] = "board-1"   # 0.3.16 on, it has said which board it is
         return hub
 
     def test_a_gateway_that_cannot_say_which_it_is_asks_that_the_others_are_off(self):
@@ -452,7 +454,7 @@ class KeepTrial(unittest.TestCase):
     """B-057: a trial image keeps itself only once the Hub, having read which board it is and its very build, says to
     keep it (Codex's review 8: the version alone kept another build of it)."""
 
-    def keep(self, version, build, images, identified=True, target=None, board="board-1"):
+    def keep(self, version, build, images, identified=True, target=None, board="board-1", busy=True):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
@@ -463,7 +465,8 @@ class KeepTrial(unittest.TestCase):
                 hub.identified[state.id] = "board-1"
             if target is not None:
                 hub.update_target = (state.id, target, board)
-                hub.updater.task = SimpleNamespace(done=lambda: False)   # an update under way
+                if busy:
+                    hub.updater.task = SimpleNamespace(done=lambda: False)   # an update under way
             with mock.patch.object(hub, "images", lambda gid: images):
                 hub._keep_image(state, version, build)
             return sent
@@ -500,6 +503,21 @@ class KeepTrial(unittest.TestCase):
         self.assertEqual(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-2"), [])
         self.assertEqual(len(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-1")), 1)
 
+    def test_after_an_update_that_failed_for_another_board_that_board_is_still_not_kept(self):
+        """Codex's review 10: once the update had ended, the wrong board was kept by the ordinary path."""
+        sent = {"version": "0.3.21", "problem": None, "build_id": BUILD_A}
+        self.assertEqual(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-2", busy=False), [])
+
+    def test_an_update_waits_for_the_gateway_to_say_which_board_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            state.connected, state.version = True, "0.3.20"
+            hub.states[state.id] = state
+            with mock.patch.object(hub, "images", lambda gid: [{"name": "0.3.21", "version": "0.3.21", "problem": None}]):
+                why = hub.start_update(state.id, "0.3.21", False)
+            self.assertIn("which board", why)
+
     def test_the_link_says_again_which_board_it_is_after_every_reconnect(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
@@ -511,6 +529,24 @@ class KeepTrial(unittest.TestCase):
             hub.identified[state.id] = "board-1"
             hub.on_connection(state.id, True)
             self.assertNotIn(state.id, hub.identified, "a new link starts not knowing")
+
+
+class BootKeyAskedAgain(unittest.TestCase):
+    def test_a_boot_key_that_did_not_come_is_asked_for_a_few_times(self):
+        """Codex's review 10: a confirmed 0.3.21 whose BOOT_KEY was lost was never asked again on that link."""
+        from s2i_hub import protocol
+        state = GatewayState("gw-1", "gateway", "x", [], DEFAULT_SETTINGS, {**DEFAULT_RADAR, "height": 1.63})
+        state.connection(True, 1_000)
+        state.packet({"kind": protocol.GATEWAY_INFO, "version": "0.3.21", "confirmed": True, "build_id": "aa" * 8,
+                      "gateway_boot_id": 1, "gateway_seq": 1, "gateway_uptime_ms": 1000}, 1_100)
+        asks = [state.wants_info() for _ in range(7)]
+        self.assertEqual(asks, [True] * 5 + [False] * 2, "a few times, not for ever")
+        state.packet({"kind": protocol.BOOT_KEY, "boot_key": "ab" * 32, "gateway_boot_id": 1, "gateway_seq": 2,
+                      "gateway_uptime_ms": 1100}, 1_200)
+        self.assertEqual(state.boot_key, "ab" * 32)
+        state.connection(False, 2_000)
+        state.connection(True, 3_000)
+        self.assertIsNone(state.boot_key, "said again on the next link")
 
 
 class SameBuild(unittest.TestCase):

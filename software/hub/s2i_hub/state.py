@@ -49,6 +49,15 @@ FILL_NEAR_MM = 800       # ...and beginning this near where the chip last had a 
                          # their way out of the door
 FILL_IDS = range(200, 230)   # the numbers it is shown under, clear of the chip's and of the node's summaries
 INFO_WAIT_MS = 3000
+BOOT_KEY_FROM = (0, 3, 21)   # the first gateway software that sends BOOT_KEY after its GATEWAY_INFO
+KEY_ASKS = 5                 # times INFO is asked for again on one link for a BOOT_KEY that has not come
+
+
+def version_tuple(text):
+    try:
+        return tuple(int(part) for part in str(text).split(".")[:3])
+    except ValueError:
+        return ()
 FPS_WINDOW_MS = 3000
 MOTION_FRESH_MS = 5000   # the node reports hand motion only from the software that added it
 REST_KINDS = ("bed", "seat", "sofa")
@@ -155,6 +164,8 @@ class GatewayState:
         self.connected = False
         self.connected_ms = 0
         self.board = None         # the board this link's IDENTITY named (the Hub sets it), None until it does (B-057)
+        self.info_ms = None       # when the last GATEWAY_INFO came: what it says is this link's only if after connected_ms
+        self.key_asks = 0         # INFO asked for again on this link for its BOOT_KEY (B-029)
         self.error = "Waiting for gateway"
         self.boot_id = None
         self.seq = None
@@ -224,7 +235,7 @@ class GatewayState:
                         if presence.confirmed and z["id"] == zone and z["kind"] in REST_KINDS), None)
         if resting:
             self._rested_in(resting, now_ms)
-        return self.zones.no_data(now_ms) + self.care.no_data() + self.rest.no_data()
+        return self.zones.no_data(now_ms) + self.care.no_data() + self.rest.no_data() + self.routines.blind()
 
     def _rested_in(self, zone, now_ms):
         self.rested_ms = now_ms
@@ -309,13 +320,21 @@ class GatewayState:
         return self._serve(notes, now_ms)
 
     def wants_info(self):
-        """Ask once per connection; ask again only while an image that answers is unconfirmed."""
-        return self.version is not None and self.confirmed is False
+        """Ask once per connection; ask again while an image that answers is unconfirmed, and, a few times, while one
+        that sends BOOT_KEY (0.3.21 on) has not yet: lost from a batch, it left the board refused a USB write until the
+        link was made again (Codex's review 10, B-029)."""
+        if self.version is not None and self.confirmed is False:
+            return True
+        if self.boot_key is None and self.version and version_tuple(self.version) >= BOOT_KEY_FROM and self.key_asks < KEY_ASKS:
+            self.key_asks += 1
+            return True
+        return False
 
     def connection(self, connected, now_ms, detail=""):
         notes = []
         if connected and not self.connected:
             self.connected_ms = now_ms
+            self.info_silent = False   # whether this link's gateway answers is for this link to say (B-154)
             self.error = ""
             notes.append(("link.connected", {"address": self.address}))
         elif not connected:
@@ -331,6 +350,7 @@ class GatewayState:
             # which board is at the other end, and which key started it, are said again on every link (B-029, B-057)
             self.board = None
             self.boot_key = None
+            self.key_asks = 0
         self.connected = connected
         return self._serve(notes, now_ms)
 
@@ -890,6 +910,7 @@ class GatewayState:
         elif p["confirmed"] and self.confirmed is False:
             notes.append(("gateway.confirmed", {"version": p["version"]}))
         self.version, self.confirmed, self.build_id = p["version"], p["confirmed"], p["build_id"]
+        self.info_ms = now_ms
         if p["confirmed"]:
             self.settled = p["version"]
         self.info_silent = False
@@ -897,7 +918,7 @@ class GatewayState:
 
     def tick(self, now_ms):
         notes = []
-        if (self.connected and self.version is None and not self.info_silent
+        if (self.connected and (self.info_ms is None or self.info_ms < self.connected_ms) and not self.info_silent
                 and now_ms - self.connected_ms >= INFO_WAIT_MS):
             self.info_silent = True
             notes.append(("gateway.version_unreported", {}))
@@ -907,7 +928,9 @@ class GatewayState:
             self.radar.stale = True
             notes.append(("radar.stale", {}))
         notes += self._review(now_ms) + self.services.tick(now_ms)
-        reporting = not self.framed or self._frame_is_fresh(now_ms)
+        # the one test of whether frames are coming, as occupancy() has: a frame still fresh from a link gone down is not
+        # one (Codex's review 10, B-155)
+        reporting = not self.framed or self.reporting(now_ms)
         if not reporting:
             notes += self.care.tick(now_ms)
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), self.occupancy(now_ms), reporting)

@@ -130,6 +130,7 @@ const TIMELINE_TEXT = {
   'gateway.version': (d) => `Gateway software ${d.version}${d.confirmed ? '' : ', on trial'}`,
   'gateway.confirmed': (d) => `Gateway software ${d.version} is now permanent`,
   'gateway.version_unreported': () => 'Gateway did not report its software version',
+  'gateway.identity_missing': (d) => `Gateway did not say which nodes it has within ${d.after_s} s: its readings are used, not known to be certified`,
   'gateway.updated': (d) => `Update finished in ${duration(d.frame_ms - d.lost_ms)}`,
   'gateway.went_back': (d) => `Went back to ${d.version_after}: ${d.version_before} never confirmed itself`,
   'gateway.restart_done': (d) => `Back after a restart in ${duration(d.frame_ms - d.lost_ms)}`,
@@ -1863,8 +1864,11 @@ function hubGone(stalled = false) {
 // Once a second: an open connection that brings no state is a Hub stuck or failing, not a quiet room (B-014)
 setInterval(() => {
   if (closing.closing || liveSocket?.readyState !== WebSocket.OPEN || lastStateMs === null) return;
-  if (performance.now() - lastStateMs < STATE_STALE_MS) return;
-  hubGone(true);
+  if (performance.now() - lastStateMs >= STATE_STALE_MS) hubGone(true);
+  // the recovery goes on with nothing coming at all: a silent connection never asked or started again (Codex's review 10)
+  const said = gate.tick(performance.now());
+  if (said.ask) askFresh();
+  if (said.restart) restartLink();
 }, 1000);
 
 // Whether this state is live and may be shown (live-state.js), and what it asks: the Hub's state as it is now, or a new
@@ -1890,12 +1894,13 @@ function askFresh() {
   if (askingFresh) return;
   askingFresh = true;
   const round = gate.round;
+  const askedAt = performance.now();
   const giveUp = new AbortController();
   const timer = setTimeout(() => giveUp.abort(), FRESH_ASK_MS);
   fetch('/api/state', {cache: 'no-store', signal: giveUp.signal}).then((answer) => answer.json())
     .then((state) => {
       if (typeof state?.t_ms !== 'number') throw new Error('no state');
-      gate.answered(state.t_ms, performance.now(), round);   // a late one, of another stall or connection, is not taken
+      gate.answered(state.t_ms, askedAt, round);   // a late one, of another stall or connection, is not taken
     })
     .catch(() => {
       if (gate.gaveUp(round).restart) restartLink();
@@ -1934,7 +1939,7 @@ function connect() {
     // review of fac9b7a: open hid the warning and let frames through before any state came)
     lastStateMs = performance.now();   // its first state is due within a second
     stateStale = true;
-    gate.opened();
+    gate.opened(performance.now());
   });
   socket.addEventListener('close', () => {
     if (closing.closing) {

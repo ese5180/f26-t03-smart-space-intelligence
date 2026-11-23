@@ -94,10 +94,57 @@ CLOSE_VOICE_S = 5        # for the assistant to stop
 CLOSE_RELEASE_S = 8      # for LM Studio to unload the model
 
 
-def set_aside(path):
+def lights_closed(director):
+    """Whether a light strip has said it is dark; one that cannot say is taken as not (B-041)."""
+    try:
+        return bool(director.closed())
+    except Exception:   # noqa: BLE001
+        return False
+
+
+SQLITE_HEADER = b"SQLite format 3\x00"
+COMPANIONS = ("-wal", "-shm")
+BEFORE_OPEN = ".before-open"   # a copy of a -wal or -shm made before History is opened (B-044)
+
+
+def not_sqlite(path):
+    """Whether the file is there, has something in it, and does not start as every SQLite database does: such a file is
+    kept aside without being opened, since opening it let SQLite drop the -wal beside it (Codex's review 10, B-044)."""
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(len(SQLITE_HEADER))
+    except OSError:
+        return False
+    return bool(head) and head != SQLITE_HEADER
+
+
+def copy_companions(path):
+    """Copies of the -wal and -shm beside History, made before it is opened, so that what they held is kept whatever
+    opening it does. Returns {suffix: copy}."""
+    copies = {}
+    for suffix in COMPANIONS:
+        part = path.with_name(path.name + suffix)
+        if part.is_file():
+            copy = part.with_name(part.name + BEFORE_OPEN)
+            shutil.copy2(part, copy)
+            copies[suffix] = copy
+    return copies
+
+
+def drop_copies(copies):
+    for copy in copies.values():
+        try:
+            copy.unlink()
+        except OSError:
+            pass
+
+
+def set_aside(path, copies=None):
     """Moves a damaged database and its -wal and -shm aside together, under a name no earlier one has, and returns where
     the database went. All or none: a -wal left behind would be read into the new database, so if any part cannot be
-    moved, those moved go back and OSError is raised, with nothing claimed (Codex's review 9, B-044)."""
+    moved, those moved go back and OSError is raised, with nothing claimed (Codex's review 9, B-044). copies: the -wal
+    and -shm as they were before opening (copy_companions), kept in place of any that opening took away."""
+    copies = copies or {}
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for number in range(1000):
         kept = path.with_name(f"{path.stem}-unreadable-{stamp}{f'-{number}' if number else ''}{path.suffix}")
@@ -107,8 +154,10 @@ def set_aside(path):
         raise OSError(f"no free name to keep {path.name} aside")
     moved = []
     try:
-        for suffix in ("", "-wal", "-shm"):
+        for suffix in ("", *COMPANIONS):
             part = path.with_name(path.name + suffix)
+            if not part.exists() and suffix in copies and copies[suffix].exists():
+                part = copies.pop(suffix)   # opening took it away: its copy is what it held
             if part.exists():
                 os.replace(part, kept.with_name(kept.name + suffix))
                 moved.append(suffix)
@@ -119,6 +168,7 @@ def set_aside(path):
             except OSError as back:
                 print(f"hub: {kept.name}{suffix} could not be put back: {back!r}", file=sys.stderr, flush=True)
         raise OSError(f"{path.name} could not be kept aside: {error}") from error
+    drop_copies(copies)   # those whose own file was there to keep
     return kept
 
 
@@ -165,11 +215,13 @@ class Hub:
         self.radar_counts = {}    # gateway id -> the radar node's last (when, its boot, what it says of the radar)
         self.kept_refused = {}    # gateway id -> the trial build last not kept, said once (B-057)
         self.identified = {}      # gateway id -> the board its IDENTITY named on the link now up, none until it does
+        self.unidentified = {}    # gateway id -> its nodes used with no IDENTITY on this link, said once (B-154)
         self.update_target = None # (gateway id, image) of the last update started over the air
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.history_lost = None  # History's database that could not be read, kept aside (B-044)
         self.close_task = None    # the one close_down, once asked for (B-041)
+        self.looked = collections.deque(maxlen=256)   # the alerts someone has said they looked at, by id (B-102)
         self.stopping = False     # Hub.stop has begun: its tasks are cancelled for good (B-043)
         # gateway id -> {care.concern_key: whether the rehearsal raised it}, decided when the concern is first raised
         # and kept to its end, so a real concern during a rehearsal stays real (Codex's review 8, B-038)
@@ -196,6 +248,7 @@ class Hub:
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
         self.drill = None
         self.drill_gateway = None
+        self.drill_spot = None    # where the person rehearsing was as the drill began (B-038)
         self.wifi = gateway_wifi.GatewayWifi()
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
@@ -214,6 +267,7 @@ class Hub:
         now = wall_ms() if t_ms is None else t_ms
         self.identified.pop(gateway_id, None)   # which board is at the other end is said again on every link (B-057)
         self.gateway_nodes.pop(gateway_id, None)   # and which nodes it has: the last link's may be another board's (B-154)
+        self.unidentified.pop(gateway_id, None)
         if not connected:
             self.boards.forget_sent(gateway_id)   # a gateway that restarts has no binding: the next session sends it
             self.radar_sent.pop(gateway_id, None)   # the switch is sent again to the next session (B-040)
@@ -315,11 +369,20 @@ class Hub:
         state = self.states.get(gateway_id)
         if state is None or state.kind != "gateway":
             return True
-        if state.version is not None and ota.version_key(ota.short_version(state.version)) < IDENTITY_FROM:
+        # only what this link has said: the last link's version let the next board's first frames through (Codex's
+        # review 10, B-154)
+        this_link = state.info_ms is not None and state.info_ms >= state.connected_ms
+        if this_link and state.version is not None and ota.version_key(ota.short_version(state.version)) < IDENTITY_FROM:
             return True
         if state.info_silent:
             return True
-        return wall_ms() - state.connected_ms >= IDENTITY_WAIT_MS
+        if wall_ms() - state.connected_ms < IDENTITY_WAIT_MS:
+            return False
+        # used, so the room is not left unwatched, but said: these nodes are not known to be certified
+        if not self.unidentified.get(gateway_id):
+            self.unidentified[gateway_id] = True
+            self._notes(state, [("gateway.identity_missing", {"after_s": IDENTITY_WAIT_MS // 1000})], wall_ms())
+        return True
 
     def board_names(self, gateway_id):
         """This gateway's board and the nodes it has, by name and whether each is certified, for the page."""
@@ -341,9 +404,11 @@ class Hub:
         if source is None or self.identified.get(state.id) is None:
             return   # asked again every INFO_PERIOD_S while on trial (wants_info), after its IDENTITY
         target = self.update_target
+        if target is not None and target[0] == state.id and target[2] is not None and self.identified.get(state.id) != target[2]:
+            # another board on this link than the last update's: nothing of it is kept, during that update or after it
+            # failed for answering in its place (Codex's reviews 9 and 10)
+            return
         if target is not None and target[0] == state.id and self.updater.busy:
-            if target[2] is not None and self.identified.get(state.id) != target[2]:
-                return   # another board on this link: only the one the update began on keeps it (Codex's review 9)
             candidates = [target[1]]
         else:
             candidates = [image for image in self.images(state.id) if not image["problem"]]
@@ -592,15 +657,29 @@ class Hub:
 
     def _rehearsals_own(self, state, detail, now):
         """A concern just raised is the rehearsal's only when a rehearsal of a fall runs in this room, the concern began
-        after it did, and the one person in view is the very track it is about. Nobody in view, someone else, or no
-        track to go by: real."""
+        after it did, it is where the person rehearsing is (within drills.FALL_NEAR_M of where they stood, as the Fall
+        drill finds them, or of where the only person in view was as the rehearsal began), and nobody else is in view
+        there. Anyone alone in view was taken for them, wherever they fell (Codex's review 10, B-038). No place to go by
+        (nobody, or more than one, in view as it began; a bed or sofa concern, which has no place): real."""
         if not self._rehearsing(state):
             return False
         if now - 1000 * (detail.get("still_s") or 0) < getattr(self.drill, "started_ms", now + 1):
             return False
+        spot = self._rehearsal_spot()
+        x, y = detail.get("x"), detail.get("y")
+        if spot is None or not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            return False
+        if math.dist((x, y), spot) > drills.FALL_NEAR_M:
+            return False
         seen = ((state.frame or {}).get("targets")) or ()
-        track = detail.get("track")
-        return track is not None and len(seen) == 1 and seen[0].get("id") == track
+        there = [t for t in seen if math.dist((t.get("x_mm", 0) / 1000, t.get("y_mm", 0) / 1000), spot) <= drills.FALL_NEAR_M]
+        return len(there) <= 1 and len(seen) <= 1
+
+    def _rehearsal_spot(self):
+        """Where the person rehearsing is: where the Fall drill saw them stand, else where they were as it began."""
+        found = getattr(self.drill, "_spot", None)
+        spot = found() if callable(found) else None
+        return spot if spot is not None else getattr(self, "drill_spot", None)
 
     def _only_rehearsal_alerts(self, state):
         """Whether every alert open in this room now is a rehearsal's: what Home Assistant and the reminders go by. Any
@@ -740,9 +819,8 @@ class Hub:
             if not urgent or wait_s is None or not any(error for error in went.values()):
                 return
             await asyncio.sleep(wait_s)
-            current = self.alert_states.get(state.id)
-            if care and alert is not None and current is not None and current["id"] == alert and current.get("looked"):
-                return   # someone has said they looked
+            if care and alert is not None and alert in self.looked:
+                return   # someone has said they looked at this one, whatever came after it (Codex's review 10, B-102)
 
     def _alert_state(self, gateway_id, value):
         """A new alert in this room, and what is known of its message to staff. Returns its id."""
@@ -874,6 +952,10 @@ class Hub:
             return "Something is running on the Software page. Wait for it to finish"
         if state.kind == "replay" or not state.connected:
             return "The gateway must be connected first"
+        if (state.kind == "gateway" and state.version and ota.version_key(ota.short_version(state.version)) >= IDENTITY_FROM
+                and self.identified.get(gateway_id) is None):
+            # it says which board it is: an update begun before it had was bound to no board (Codex's review 10, B-057)
+            return "The gateway has not yet said which board it is. Wait a few seconds and try again"
         image = next((i for i in self.images(gateway_id) if i["name"] == name), None)
         if image is None:
             return "That image is not here any more"
@@ -1054,8 +1136,11 @@ class Hub:
         # Staff first, while the rest goes on: told last, after up to 80 s of lights and the model, the message was cut
         # off when stop.ps1 gave up at 30 s (review of 11/23, B-041)
         staff = asyncio.create_task(self._tell_staff_closing())
-        if self.voice and self.voice.link:
-            self.voice.stop()
+        try:
+            if self.voice and self.voice.link:
+                self.voice.stop()   # quiet at once; raising, it skipped the assistant's shutdown and the lights (review 10)
+        except Exception as exc:   # noqa: BLE001
+            print(f"hub: the speaker could not be quietened: {exc!r}", file=sys.stderr, flush=True)
         # each step on its own: one that fails or hangs leaves the others to be tried (Codex's review 9, B-041)
         loading = getattr(self.voice, "model_task", None)
         try:
@@ -1072,7 +1157,7 @@ class Hub:
             except Exception as exc:   # noqa: BLE001
                 print(f"hub: the light strip of {gateway_id} could not be closed: {exc!r}", file=sys.stderr, flush=True)
         for _ in range(int(QUIT_LIGHT_WAIT_S / .05)):
-            if all(director.closed() for director in self.directors.values()):
+            if all(lights_closed(director) for director in self.directors.values()):
                 break
             await asyncio.sleep(.05)
         released = False
@@ -1093,8 +1178,8 @@ class Hub:
             await asyncio.wait_for(staff, max(1.0, CLOSE_BUDGET_S - (time.monotonic() - began)))
         except Exception as exc:   # noqa: BLE001
             print(f"hub: the message to staff that S2I closed did not go: {exc!r}", file=sys.stderr, flush=True)
-        return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and d.closed()),
-                "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
+        return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and lights_closed(d)),
+                "lights_not_answering": sorted(g for g, d in self.directors.items() if not lights_closed(d)),
                 "model_released": released}
 
     async def _tell_staff_closing(self):
@@ -1203,7 +1288,7 @@ class Hub:
         notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
         current = self.alert_states.get(gateway_id)
         if current is not None:
-            current["looked"] = True   # its messages are not tried again (B-102)
+            self.looked.append(current["id"])   # its messages are not tried again, even once another alert has come (B-102)
         if by:
             notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
         self._notes(state, notes, now)
@@ -1250,6 +1335,9 @@ class Hub:
                       "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now),
                       "strip": lambda: drills.Strip(self.rooms.walls(), now, self.rooms.shape.get("lights", []))}[kind]()
         self.drill_gateway = gateway_id
+        # where the person rehearsing is as it starts: the only one in view, or nobody to go by (Codex's review 10, B-038)
+        seen = ((state.frame or {}).get("targets")) or ()
+        self.drill_spot = (seen[0].get("x_mm", 0) / 1000, seen[0].get("y_mm", 0) / 1000) if len(seen) == 1 else None
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
@@ -1608,16 +1696,27 @@ class Hub:
         """History's database. One that cannot be read is kept aside, renamed with the time, and a new one started, so
         the Hub watches the room whatever happened to its History: a damaged hub.db kept the Hub from starting at all
         (review of 11/23, B-044). Staff hear of it once the Hub is running (_when_listening)."""
+        if not_sqlite(path):
+            return self._history_reset(path, "the file is not an SQLite database", {})
+        copies = copy_companions(path)   # opening may take a -wal SQLite cannot use away (Codex's review 10)
         try:
-            return Timeline(path)
+            timeline = Timeline(path)
         except sqlite3.DatabaseError as error:
             if not damaged(error):
+                drop_copies(copies)
                 raise   # held by another program, or no right to it: the file is fine and is left where it is
-            kept = set_aside(path)
-            print(f"hub: History could not be read ({error!r}); kept as {kept.name}, and a new one started",
-                  file=sys.stderr, flush=True)
-            self.history_lost = {"kept": kept.name, "error": str(error)}
-            return Timeline(path)
+            return self._history_reset(path, str(error), copies)
+        except BaseException:
+            drop_copies(copies)
+            raise
+        drop_copies(copies)
+        return timeline
+
+    def _history_reset(self, path, why, copies):
+        kept = set_aside(path, copies)
+        print(f"hub: History could not be read ({why}); kept as {kept.name}, and a new one started", file=sys.stderr, flush=True)
+        self.history_lost = {"kept": kept.name, "error": why}
+        return Timeline(path)
 
     def _spawn(self, work, name, again=None):
         """A task of the Hub's own, a coroutine or a task already made. Once it ends it leaves self.tasks; if it failed,

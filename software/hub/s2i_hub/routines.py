@@ -62,7 +62,7 @@ class Routines:
         self.silent_ms = None
         self.door_ms = None      # when someone was last at the door at night
         self.unsure_ms = None    # since when the areas have been unknown (frames stopped, or a new layout)
-        self.set_aside = set()   # raised and told, then set aside in a gap in frames: picked up again untold (B-155)
+        self.set_aside = {}      # what -> which one (_instance) was raised and told, then set aside in a gap in frames (B-155)
 
     @property
     def shorten(self):
@@ -78,10 +78,27 @@ class Routines:
     def _wait_ms(self, key):
         return self.settings["routines"][key] * 1000 / self.shorten
 
+    def _instance(self, what):
+        """Which one of its kind a routine is about: this bathroom visit, this time up at night, this time at the door."""
+        if what == "bathroom":
+            return (self.visit or {}).get("name"), (self.visit or {}).get("since_ms")
+        return {"night": self.up_ms, "left": self.door_ms, "away": self.away_since_ms, "mismatch": self.in_since_ms}.get(what)
+
+    def blind(self):
+        """The frames have stopped (the link went down, or they came too late): what says where someone is is set aside
+        at once, to be picked up as it was when they come back, and nothing new is said or counted meanwhile. Set aside
+        only at the next tick, it stayed open with the link down (Codex's review 10, B-155)."""
+        notes = []
+        for what in [what for what in self.open if what not in BLIND_OK]:
+            self.set_aside[what] = self._instance(what)
+            notes += self._clear(what, "unknown")
+        return notes
+
     def _raise(self, what, t_ms, **detail):
         self.open[what] = {"what": what, "since_ms": t_ms, **detail}
-        if what in self.set_aside:   # staff were told before the gap in frames: not told again (B-155)
-            self.set_aside.discard(what)
+        # the very one staff were told of before the gap in frames is not told again; another (a new visit) is
+        # (Codex's review 10, B-155)
+        if what in self.set_aside and self.set_aside.pop(what) == self._instance(what):
             self.open[what]["resumed"] = True
         return [("routine.raised", dict(self.open[what]))]
 
@@ -90,7 +107,7 @@ class Routines:
 
     def _forget(self):
         """Without frames, nothing is known about who is where."""
-        self.set_aside = set()
+        self.set_aside = {}
         self.visit = None
         self.up_ms = None
         self.bed_ms = None
@@ -321,26 +338,14 @@ class Routines:
         if self.unsure_ms is not None and t_ms - self.unsure_ms >= GAP_KEEP_MS:
             self.unsure_ms = None
             forgotten = self._forget()
-        notes = forgotten + (self._service(t_ms) + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
-                             + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
-                             + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
-        if reporting:
-            return notes
-        # Without frames nothing new is said of where anyone is, and what was said waits for the frames to come back
-        # (or for GAP_KEEP_MS to forget it): "a long time in the bathroom" was raised, and stayed, of a room nobody could
-        # see (B-155). Who is where is kept meanwhile, so the same visit picks up again, staff not told twice.
-        kept = []
-        for kind, detail in notes:
-            if kind == "routine.raised" and detail["what"] not in BLIND_OK:
-                self.open.pop(detail["what"], None)
-                if detail.get("resumed"):
-                    self.set_aside.add(detail["what"])
-                continue
-            kept.append((kind, detail))
-        for what in [what for what in self.open if what not in BLIND_OK]:
-            self.set_aside.add(what)
-            kept += self._clear(what, "unknown")
-        return kept
+        if not reporting:
+            # Without frames nothing is said or counted of where anyone is: the guest's own switches, the morning and
+            # the radar's silence only (B-155). Who is where is kept meanwhile, so the same visit picks up again.
+            return (forgotten + self.blind() + self._service(t_ms) + self._morning(t_ms, minute, occupancy)
+                    + self._long_dnd(t_ms, occupancy) + self._silent(t_ms, reporting))
+        return forgotten + (self._service(t_ms) + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
+                            + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
+                            + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
 
     def snapshot(self):
         return {"open": list(self.open.values()), "away": self.away_since_ms is not None, "away_s": self.away_s, "night": self.night}

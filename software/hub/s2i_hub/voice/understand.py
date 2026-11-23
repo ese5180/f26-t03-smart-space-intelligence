@@ -446,8 +446,27 @@ MEN, WOMEN = {"dad", "grandpa", "husband", "son"}, {"mom", "grandma", "wife", "d
 ANYONE = {"partner", "child", "friend", "neighbour", "someone"}
 
 
-def who(part):
-    return next((name for name, words in WHO if words.search(part)), None)
+def who(part, at=None):
+    """Who the clause says did what is at `at` (where the fall, or the not getting up, is said): its subject, the first
+    person named before it, "my dad" and "我爸爸" being the dad. The first person named anywhere took "I fell trying to
+    help my dad" for the dad's fall (Codex's review 10, B-030). With nobody named before it, the first after ("摔倒的是我
+    爸爸"); None when nobody is named."""
+    found = sorted((m.start(), m.end(), name) for name, words in WHO for m in words.finditer(part))
+    relations = [(start, name) for start, _, name in found if name not in ("self", "he", "she", "they")]
+    # "my" and "我" right before a relation are whose it is, not who
+    found = [(start, end, name) for start, end, name in found
+             if not (name == "self" and any(0 <= r - end <= 1 for r, _ in relations))]
+    if not found:
+        return None
+    if at is None:
+        return found[0][2]
+    before = [name for start, _, name in found if start < at]
+    return before[0] if before else found[0][2]
+
+
+def said_at(pattern, part):
+    found = pattern.search(part)
+    return found.start() if found else None
 
 
 def same_person(a, b):
@@ -476,25 +495,29 @@ def fell_and_stuck(text):
     beside it."""
     said = [clean(part) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
     parts = [unsaid(part) for part in said]
-    people = [who(part) for part in said]
-    fine = [person or "self" for part, person in zip(said, people) if FINE_WORDS.search(part)]
+    fine = [who(part, said_at(FINE_WORDS, part)) or "self" for part in said if FINE_WORDS.search(part)]
     for n, part in enumerate(parts):
         if NOT_NOW.search(part) or ALMOST.search(part):
             continue
         if GONE.search(part) and SOMEONE_ELSE.search(part) and not THINGS.search(part) and not FINE_WORDS.search(said[n]):
             return True   # "他晕倒了", "she's not breathing"
-        if not (THEY_FELL.search(part) or FALLEN.search(part)):
+        fell_at = said_at(THEY_FELL, part)
+        fell_at = said_at(FALLEN, part) if fell_at is None else fell_at
+        if fell_at is None:
             continue
-        fallen = people[n] or "self"
+        fallen = who(part, fell_at) or "self"
         if any(same_person(fallen, person) for person in fine):
             continue
         for m in (n, n + 1)[:len(parts) - n]:
             stuck = parts[m]
             if NOT_NOW.search(stuck) or ALMOST.search(stuck) or THINGS.search(stuck):
                 continue
-            if not (CANNOT_GET_UP.search(stuck) or GONE.search(stuck)):
+            stuck_at = said_at(CANNOT_GET_UP, stuck)
+            stuck_at = said_at(GONE, stuck) if stuck_at is None else stuck_at
+            if stuck_at is None:
                 continue
-            if m != n and people[m] is not None and not same_person(fallen, people[m]):
+            who_stuck = who(stuck, stuck_at)
+            if m != n and who_stuck is not None and not same_person(fallen, who_stuck):
                 continue   # the next clause is another person's
             return True
     return False

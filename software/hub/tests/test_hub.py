@@ -139,12 +139,16 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         await self.start_hub()
         director = self.hub.directors["gw-1"]
         await wait_for(lambda: director.online and self.fake.lights)
-        self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
-        await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
-        with self.assertRaisesRegex(ValueError, "alarm"):
-            self.hub.light("gw-1", 0b1111, 0, (0, 0, 0))
-        self.hub._notes(self.state, [("care.cleared", {"track": 7, "reason": "moving"})], 0)
-        self.hub.light("gw-1", 1, 10, (1, 1, 1))
+        open_ = {}   # what the room has open, as the care watch would say: the once-a-second sync follows it
+        with mock.patch.object(self.state, "open_concerns", lambda: dict(open_)):
+            open_[(None, 7, None)] = "alert"
+            self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
+            await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
+            with self.assertRaisesRegex(ValueError, "alarm"):
+                self.hub.light("gw-1", 0b1111, 0, (0, 0, 0))
+            open_.clear()
+            self.hub._notes(self.state, [("care.cleared", {"track": 7, "reason": "moving"})], 0)
+            self.hub.light("gw-1", 1, 10, (1, 1, 1))
 
     async def test_no_light_command_without_a_gateway(self):
         await self.start_hub()
@@ -412,6 +416,38 @@ class ApiTests(unittest.TestCase):
             asyncio.run(self.hub._send(state, "t", "m", True, care=True, alert=alert))
         self.assertEqual((waits, answers), ([10, 30], []))
         self.assertEqual(self.hub.staff_last[state.id]["failed"], [])
+
+    def test_a_resend_goes_only_where_it_failed_and_not_once_someone_looked(self):
+        """B-102, and Codex's review 10: alert A acknowledged, then alert B in the same room, and A was sent again."""
+        state = next(iter(self.hub.states.values()))
+        calls = []
+
+        async def send(settings, title, message, urgent=False, only=None):
+            calls.append((title, only))
+            return [(channel, "refused" if channel == "webhook" else None) for channel in (only or ["ntfy", "webhook"])]
+
+        async def run():
+            a = self.hub._alert_state(state.id, "trying")
+            waiting = asyncio.Event()
+            real_sleep = asyncio.sleep
+
+            async def sleep(seconds):
+                waiting.set()
+                await real_sleep(0)
+                await real_sleep(0)
+            with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.asyncio.sleep", sleep):
+                first = asyncio.create_task(self.hub._send(state, "alert A", "m", True, care=True, alert=a))
+                await waiting.wait()
+                self.hub.acknowledge_care(state.id)      # someone looked at A
+                b = self.hub._alert_state(state.id, "trying")   # then B
+                await first
+                await self.hub._send(state, "alert B", "m", True, care=True, alert=b)
+        asyncio.run(run())
+        a_calls = [only for title, only in calls if title == "alert A"]
+        self.assertEqual(a_calls, [None], "A is not sent again after someone looked")
+        b_calls = [only for title, only in calls if title == "alert B"]
+        self.assertEqual(b_calls[0], None)
+        self.assertTrue(all(only == ["webhook"] for only in b_calls[1:]) and len(b_calls) > 1, "B is resent on the failed way only")
 
     def test_state_lists_the_simulated_gateway(self):
         body = self.client.get("/api/state").json()

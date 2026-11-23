@@ -7,7 +7,10 @@
 // or they pile up behind), the page asks the Hub for its state as it is now (/api/state), and a pushed state is live
 // again only if it is no older than that answer and comes within RECOVER_LAG_MS of when it should. Given up on (no
 // answer, or the stream not catching up within RECOVER_WINDOW_MS) FRESH_TRIES times, the page starts a new connection.
-// Codex's reviews 6 to 9: queued states, a request that hung, and a stream that stayed 20 s behind were each shown live.
+// The page's timer calls tick() each second, so all this goes on when nothing comes at all; and an answer's age counts
+// from when it was asked for, so a slow answer does not hide how late the stream is.
+// Codex's reviews 6 to 10: queued states, a request that hung, a stream that stayed 20 s behind, a connection that went
+// silent, and a slow answer were each shown live or never left.
 
 export const STATE_STALE_MS = 5000;
 export const RECOVER_LAG_MS = 2000;
@@ -17,11 +20,12 @@ export const FRESH_TRIES = 2;
 export class LiveGate {
   constructor() {
     this.round = 0;
-    this.opened();
+    this.opened(0);
   }
 
   // A new connection: its first state will be live.
-  opened() {
+  opened(now) {
+    this.openedAt = now;
     this.first = true;
     this.stale = true;
     this.offset = null;    // the least now - t seen on this connection: how late a state that came at once comes
@@ -67,11 +71,24 @@ export class LiveGate {
     return {live: false};
   }
 
-  // The Hub's answer to /api/state, for the round it was asked in.
-  answered(t, now, round) {
+  // The Hub's answer to /api/state, for the round it was asked in. askedAt: when it was asked for, the earliest it can
+  // have been made, so the stream is judged against the answer's oldest possible time.
+  answered(t, askedAt, round) {
     if (round !== this.round || !this.stale || typeof t !== 'number') return;
     this.freshT = t;
-    this.freshAt = now;
+    this.freshAt = askedAt;
+  }
+
+  // Each second, whatever comes or does not: a stall asks, an answer the stream has not caught up with runs out, and a
+  // connection that has brought no state at all in STATE_STALE_MS + RECOVER_WINDOW_MS is started again.
+  tick(now) {
+    if (this.first) {
+      return now - this.openedAt > STATE_STALE_MS + RECOVER_WINDOW_MS ? {restart: true} : {};
+    }
+    if (!this.stale) return {};
+    if (this.freshT === null) return {ask: true};
+    if (now - this.freshAt > RECOVER_WINDOW_MS) return this.gaveUp(this.round);
+    return {};
   }
 
   // An ask of this round came to nothing (no answer in time, or the stream did not catch up after one).

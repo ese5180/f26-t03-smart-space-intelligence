@@ -1297,6 +1297,27 @@ class Pipeline(RuleBasedStateMachine):
 
 
 Pipeline.TestCase.settings = settings(RUN_SETTINGS, stateful_step_count=30)
+
+
+class PipelineFound(unittest.TestCase):
+    """The two shortest cases Codex's review 10 found (B-155), run as they were: frames in the bathroom at 01:58, then
+    the link down with a second either side."""
+
+    def run_steps(self, steps):
+        machine = Pipeline()
+        machine.begin(hour=1)
+        for step in steps:
+            step(machine)
+            machine.every_packet_is_counted()
+            machine.the_truth()
+
+    def test_quiet_for_a_second_then_the_link_drops(self):
+        self.run_steps([lambda m: m.a_long_steady_look(where={1: (2.5, 3.4)}, z=0), lambda m: m.silence(seconds=1),
+                        lambda m: m.the_link_drops()])
+
+    def test_the_link_drops_then_a_second_passes(self):
+        self.run_steps([lambda m: m.a_long_steady_look(where={1: (2.5, 3.4)}, z=0), lambda m: m.the_link_drops(),
+                        lambda m: m.silence(seconds=1)])
 PipelineRuns = Pipeline.TestCase
 
 

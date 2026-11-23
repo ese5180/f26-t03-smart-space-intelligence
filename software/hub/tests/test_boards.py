@@ -197,6 +197,13 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: self.state.frame)
         self.assertTrue(self.hub.node_ok("gw-1", "radar"))
 
+    async def test_the_last_links_version_does_not_let_the_next_boards_frames_through(self):
+        """Codex's review 10: a first link said 0.3.15, and the next board's first frames were used before it said anything."""
+        self.state.version, self.state.info_ms = "0.3.15", 0
+        self.hub.on_connection("gw-1", False)
+        self.hub.on_connection("gw-1", True)
+        self.assertFalse(self.hub.node_ok("gw-1", "radar"), "0.3.15 was the last link's word")
+
     async def test_a_newer_gateway_that_has_not_named_its_nodes_waits_then_is_used(self):
         """B-154: before its IDENTITY a link's nodes were taken as certified. They wait, IDENTITY_WAIT_MS at most."""
         from unittest import mock
@@ -208,6 +215,9 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.hub.node_ok("gw-1", "radar"), "0.3.16 says which nodes it has: wait for it")
         with mock.patch.object(H, "IDENTITY_WAIT_MS", 0):
             self.assertTrue(self.hub.node_ok("gw-1", "radar"), "never for good")
+            self.hub.node_ok("gw-1", "radar")
+        missing = [e for e in self.hub.timeline.list("gw-1") if e["kind"] == "gateway.identity_missing"]
+        self.assertEqual(len(missing), 1, "said once: used, not certified")
 
 
 class Searching(unittest.IsolatedAsyncioTestCase):

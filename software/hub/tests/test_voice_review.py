@@ -240,6 +240,14 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
         for said in ("My dad fell. My mom can't get up.", "我爸爸摔倒了，我妈妈起不来", "她摔倒了，他站不起来"):
             self.assertNotEqual(U.call_level(said), "tell", said)
 
+    def test_the_one_who_fell_is_the_subject_not_whoever_else_is_named(self):
+        """Codex's review 10: "I fell trying to help my dad" was taken for the dad's fall."""
+        for said in ("I fell trying to help my dad. I can't get up.", "我摔倒了想扶我爸爸，我自己起不来"):
+            self.assertEqual(U.call_level(said), "tell", said)
+        self.assertEqual(U.who("my dad fell", 7), "dad")
+        self.assertEqual(U.who("我爸爸摔倒了", 3), "dad")
+        self.assertEqual(U.who("i fell trying to help my dad", 2), "self")
+
     def test_someone_with_them_down_now_is_told_at_once(self):
         """Codex's review of 09ac4cd: both waited for a yes."""
         for said in ("My dad fell and can't get up.", "My grandpa just fell and isn't responding.", "我爸爸摔倒了，起不来",

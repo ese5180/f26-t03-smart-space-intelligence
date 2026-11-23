@@ -225,6 +225,30 @@ class Review9(unittest.TestCase):
         self.assertIs(done, again)
         self.assertEqual(len(told), 1)
 
+    def test_a_quieting_that_raises_skips_nothing_else(self):
+        """Codex's review 10: voice.stop raising skipped the assistant's shutdown and the lights."""
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                shut, closed = [], []
+
+                def stop():
+                    raise OSError(5, "the speaker is gone")
+
+                async def shut_down():
+                    shut.append(1)
+                hub.voice = mock.Mock(link=object(), model_task=None, stop=stop, shut_down=shut_down)
+                director = mock.Mock(online=True)
+                director.close = lambda now: closed.append(now)
+                director.closed = mock.Mock(side_effect=RuntimeError("no answer"))
+                hub.directors["gw-1"] = director
+                with mock.patch.object(hub, "_tell_staff", mock.AsyncMock()), mock.patch.object(H, "QUIT_LIGHT_WAIT_S", .1),                         mock.patch("sys.stderr"):
+                    done = await hub.close_once()
+                return shut, closed, done
+        shut, closed, done = asyncio.run(run())
+        self.assertEqual((len(shut), len(closed)), (1, 1))
+        self.assertEqual(done["lights_not_answering"], ["gw-1"])
+
     def test_a_save_that_fails_keeps_the_good_copy(self):
         """B-042: a damaged settings.json was copied over a good settings.json.bak by a save that then failed."""
         with tempfile.TemporaryDirectory() as folder:
@@ -301,6 +325,74 @@ class Review9(unittest.TestCase):
                 path.write_bytes(b"x" * 4096)
                 names.append(H.set_aside(path).name)
             self.assertEqual(len(set(names)), 2)
+
+    def real_wal(self, folder):
+        """A database in WAL mode with rows committed but not yet checkpointed, copied while open: its -wal holds them."""
+        import shutil
+        import sqlite3
+        live = Path(folder) / "live"
+        live.mkdir()
+        db = sqlite3.connect(live / "hub.db")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        db.execute("CREATE TABLE timeline (id INTEGER PRIMARY KEY, t_ms INTEGER, gateway TEXT, kind TEXT, detail TEXT)")
+        for n in range(40):
+            db.execute("INSERT INTO timeline VALUES (?, ?, 'gw', 'care.alert', '{}')", (n, n))
+        db.commit()
+        target = Path(folder) / "data"
+        target.mkdir()
+        for name in ("hub.db", "hub.db-wal"):
+            shutil.copy2(live / name, target / name)
+        db.close()
+        wal = (target / "hub.db-wal").read_bytes()
+        self.assertGreater(len(wal), 4096)
+        return target / "hub.db", wal
+
+    def test_a_database_that_is_not_one_is_kept_with_its_wal_unopened(self):
+        """Codex's review 10: opening the damaged database let SQLite drop a real -wal before it was kept."""
+        with tempfile.TemporaryDirectory() as folder:
+            path, wal = self.real_wal(folder)
+            path.write_bytes(b"not a database" * 300)
+            hub = hub_in(folder)
+            with mock.patch("sys.stderr"):
+                timeline = hub._open_timeline(path)
+            kept = Path(folder) / "data" / (hub.history_lost["kept"] + "-wal")
+            self.assertEqual(kept.read_bytes(), wal, "the -wal kept as it was")
+            timeline.db.close()
+
+    def test_a_wal_that_opening_takes_away_is_kept_from_its_copy(self):
+        """A database whose header is good but whose pages are not: SQLite may deal with the -wal before saying so."""
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            path, wal = self.real_wal(folder)
+            real = H.Timeline
+            calls = []
+
+            def opens_badly(where):
+                calls.append(1)
+                if len(calls) == 1:
+                    Path(str(where) + "-wal").unlink()   # as SQLite might, before it finds the damage
+                    error = sqlite3.DatabaseError("database disk image is malformed")
+                    error.sqlite_errorname = "SQLITE_CORRUPT"
+                    raise error
+                return real(where)
+            hub = hub_in(folder)
+            with mock.patch.object(H, "Timeline", opens_badly), mock.patch("sys.stderr"):
+                timeline = hub._open_timeline(path)
+            data = Path(folder) / "data"
+            self.assertEqual((data / (hub.history_lost["kept"] + "-wal")).read_bytes(), wal)
+            self.assertEqual([p.name for p in data.iterdir() if p.name.endswith(H.BEFORE_OPEN)], [], "no copy left behind")
+            timeline.db.close()
+
+    def test_a_database_that_opens_leaves_no_copies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, _ = self.real_wal(folder)
+            hub = hub_in(folder)
+            timeline = hub._open_timeline(path)
+            self.assertIsNone(hub.history_lost)
+            self.assertEqual([p.name for p in path.parent.iterdir() if p.name.endswith(H.BEFORE_OPEN)], [])
+            self.assertEqual(len(timeline.entries), 40, "the rows in the -wal are there")
+            timeline.db.close()
 
     def test_a_part_that_cannot_be_moved_puts_the_rest_back(self):
         """A -wal left behind would be read into the new database."""
