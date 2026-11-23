@@ -1285,6 +1285,74 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual(lit, [6017])
         self.assertIsNotNone(state.routines.in_bed_ms, "and the resident's night in bed goes on")
 
+    def test_into_the_far_end_of_a_bed_drawn_over_the_residents_is_not_the_resident_found(self):
+        """Codex's review 29A: the resident lost in their bed at x=-0.8 m; the visitor, in a third bed, into the far end
+        of one drawn 20 cm over the resident's, at x=2.45 m, and out of both: the night in bed ended at 22:10."""
+        from datetime import datetime
+        far = {**self.BED, "id": "far", "name": "Far bed", "x0": 0.8, "x1": 2.6}   # 20 cm over the resident's
+        third = {**self.BED, "id": "third", "name": "Third bed", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
+        state, frame = self.zoned([self.BED, far, third], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        held, left = set(), {}
+        for n in range(1, 7000):
+            people = [{"id": 1, "x_mm": -800, "y_mm": 2000}] if n < 6000 else []   # lost in bed at 22:10
+            if 3000 <= n < 6100:                                                     # walks into the third bed
+                people.append({"id": 2, "x_mm": 2700, "y_mm": 6000 - min(n - 3000, 25) * 100})
+            elif 6100 <= n < 6400:                                                   # and into the far end of the other
+                k = min(n - 6100, 12)
+                people.append({"id": 2, "x_mm": 2700 - k * 250 // 12, "y_mm": 3500 - k * 100})
+            elif 6400 <= n < 6440:                                                   # and out of it, east, out of sight
+                people.append({"id": 2, "x_mm": 2450 + (n - 6400) * 100, "y_mm": 2300})
+            for kind, detail in frame(n, people):
+                if kind in ("zone.entered", "zone.left") and detail.get("kind") == "bed":
+                    (held.add if kind == "zone.entered" else left.setdefault(n, []).append)((detail["zone"], detail["track"]))
+        self.assertIn(("far", 2), held, "the visitor in the far end of the bed over the resident's")
+        self.assertTrue(any(("far", 2) in outs for outs in left.values()), left)
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
+        self.assertIsNone(state.routines.night["up_at"])
+
+    def test_by_the_bed_held_by_a_walkway_first_and_then_unseen_is_not_up(self):
+        """Codex's review 29A: the walkway over the bed's edge held them first, the bed was still to; then 1.5 s of
+        frames with nobody in them, and back where they were: up, and no reminder at 10:00."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+        state, frame = self.zoned([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                  datetime(2026, 11, 24, 9, 59, 59))
+        for n in range(1, 400):
+            if n < 3 or 11 <= n < 26:
+                people = []                                       # not yet, then unseen 1.5 s
+            else:
+                people = [{"id": 1, "x_mm": 1100 if n < 9 else 950, "y_mm": 2000}]
+            frame(n, people)
+        self.assertFalse(state.routines.seen_up)
+        self.assertIn("morning", state.routines.open)
+
+    def test_someone_else_into_bed_leaves_the_night_path_on_for_the_one_up(self):
+        """Codex's review 29A: the resident out of bed at 22:10, the path lit; someone else into another bed 4 s later
+        put it out on them. Their own way back to bed puts it out."""
+        from datetime import datetime
+        other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
+        state, frame = self.zoned([self.BED, other], {}, datetime(2026, 11, 24, 22, 0, 0))
+        switched, on_then = [], None
+        for n in range(1, 6300):
+            people = []
+            if n < 6000:
+                people.append({"id": 1, "x_mm": 0, "y_mm": 2000})
+            elif n < 6100:
+                people.append({"id": 1, "x_mm": 0, "y_mm": 2000 + min(n - 6000, 13) * 100})   # up, to 3.3 m
+            else:
+                people.append({"id": 1, "x_mm": 0, "y_mm": 3300 - min(n - 6100, 13) * 100})   # and back to bed
+            if 6020 <= n:
+                people.append({"id": 2, "x_mm": 2700, "y_mm": 6000 - min(n - 6020, 25) * 100})   # into the other bed
+            for kind, detail in frame(n, people):
+                if kind == "service.light":
+                    switched.append((n, detail["on"]))
+            if n == 6090:
+                on_then = state.services.light["on"]
+        self.assertTrue(switched and switched[0][1], switched)
+        self.assertTrue(on_then, f"still lit for the one up, after the other was in bed: {switched}")
+        self.assertEqual([on for _, on in switched], [True, False], "out once they are back in bed")
+        self.assertGreater(switched[1][0], 6100)
+
     def test_one_frame_back_in_the_bed_after_getting_out_is_still_up(self):
         """Codex's review 28A: out of the only bed at 09:59:51.9, its note at 09:59:52.9, and at the next look, 09:59:53.0,
         one frame of them in the bed's area: up was let go, and at 10:00 they were said not to be up."""

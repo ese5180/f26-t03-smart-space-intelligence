@@ -906,7 +906,8 @@ class Days(unittest.TestCase):
         self.assertEqual(kinds(routines.tick(START_MS, 10 * 60, {"state": "occupied", "since_ms": START_MS})), ["routine.raised"])
         at = START_MS + (later - 10 * 60) * 60_000
         notes = routines.note("zone.entered", {"kind": "path", "name": "Walkway"}, at, later)
-        notes += routines.tick(at + 1000, later, {"state": "occupied", "since_ms": START_MS})   # up at the next look (B-095)
+        # up at the next look, seen there outside every bed (B-095; a frame with nobody in it says nothing, Codex's 29A)
+        notes += routines.tick(at + 1000, later, {"state": "occupied", "since_ms": START_MS, "outside_beds": True})
         self.assertEqual(kinds(notes), ["routine.cleared"])
         self.assertEqual(routines.open, {})
 

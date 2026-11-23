@@ -146,11 +146,6 @@ def _open_concerns(care, rest):
     return out
 
 
-def _overlap(a, b):
-    """Two areas with any ground in common (both drawn as x0..x1, y0..y1)."""
-    return bool(a and b) and a["x0"] <= b["x1"] and b["x0"] <= a["x1"] and a["y0"] <= b["y1"] and b["y0"] <= a["y1"]
-
-
 class GatewayState:
     def __init__(self, gateway_id, kind, address="", zones=(), settings=DEFAULTS, radar=DEFAULT_RADAR, outline=None):
         self.id = gateway_id
@@ -318,19 +313,24 @@ class GatewayState:
                 return True
         return False
 
+    def _outside_beds(self, now_ms):
+        """Someone in the frame now outside every bed area, by the margin a track must clear to leave one."""
+        if not self._frame_is_fresh(now_ms) or not self.frame or not self.frame.get("targets"):
+            return False
+        beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
+        return any(not any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M) for zone in beds)
+                   for target in self.frame["targets"])
+
     def _up_out_of_bed(self, now_ms):
         """Someone seen now outside every bed area, with every bed known empty: for the morning rule, up (B-095). Known
         empty, not only not occupied: the first frame after a link came back, its bed still unknown, read someone lying
         in it as up, and nothing took that back once the bed said occupied (Codex's review 19B). Outside by where they
         are, with the margin a track must clear to leave an area, not by the area that holds them: one not yet held by
         the bed they are in is in it all the same."""
-        if not self._frame_is_fresh(now_ms) or not self.frame or not self.frame.get("targets"):
-            return False
         beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
         if any(self.zones.state.get(zone["id"]) != EMPTY for zone in beds):
             return False
-        return any(not any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M) for zone in beds)
-                   for target in self.frame["targets"])
+        return self._outside_beds(now_ms)
 
     def _anchor(self, targets, now_ms):
         if not targets:
@@ -590,9 +590,14 @@ class GatewayState:
         someone_before = bool(self.bed_tracks)
         self.bed_tracks = set(held)
         for kind, detail in beds:
-            if kind == "zone.entered":   # someone in a bed someone was lost in: found again, or in their place
-                area = areas.get(detail.get("zone"))
-                self.bed_lost = {(zone_id, track) for zone_id, track in self.bed_lost if not _overlap(areas.get(zone_id), area)}
+            if kind == "zone.entered":   # someone where one was lost in a bed: found again, or in their place
+                # by where they are: by the areas touching, someone into the far end of a bed drawn 20 cm over the
+                # resident's was taken for the resident found (Codex's review 29A)
+                last = getattr(self.zones.present.get((detail.get("zone"), detail.get("track"))), "last", None) or {}
+                if last:
+                    x, y = last.get("x_mm", 0) / 1000, last.get("y_mm", 0) / 1000
+                    self.bed_lost = {(zone_id, track) for zone_id, track in self.bed_lost
+                                     if not (zone_id in areas and contains(areas[zone_id], x, y, ZONE_MARGIN_M))}
             elif detail.get("lost"):
                 self.bed_lost.add((detail.get("zone"), detail.get("track")))
         if not someone_before and self.bed_tracks:
@@ -1059,7 +1064,7 @@ class GatewayState:
         if not reporting:
             notes += self.care.tick(now_ms)
         occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms), "in_bed": self._in_bed(),
-                     "in_bed_area": self._in_bed_area(now_ms)}
+                     "in_bed_area": self._in_bed_area(now_ms), "outside_beds": self._outside_beds(now_ms)}
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting)
 

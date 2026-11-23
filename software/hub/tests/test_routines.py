@@ -378,7 +378,17 @@ class Morning(unittest.TestCase):
 
     def test_someone_seen_elsewhere_is_up(self):
         self.routines.note(*entered("path"), MIN_MS, MORNING)
-        self.assertEqual(run(self.routines, 5, start_min=2, minute=10 * 60), [])
+        outside = lambda t: {**SEEN(t), "outside_beds": True}   # and seen there, outside every bed
+        self.assertEqual(run(self.routines, 5, start_min=2, minute=10 * 60, occupancy=outside), [])
+
+    def test_into_another_area_and_then_nobody_seen_is_not_yet_up(self):
+        """Codex's review 29A: a walkway drawn over the bed's edge, then a frame with nobody in it: taken for up."""
+        self.routines.note(*entered("path"), MIN_MS, MORNING)
+        self.assertEqual(kinds(run(self.routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
+        self.assertIsNotNone(self.routines.elsewhere_ms, "still waiting for someone seen outside every bed")
+        outside = lambda t: {**SEEN(t), "outside_beds": True}
+        self.assertEqual(kinds(run(self.routines, 1, start_min=8, minute=10 * 60, occupancy=outside)), ["routine.cleared"],
+                         "seen up after all")
 
     def test_someone_seen_out_of_bed_with_nobody_in_it_is_up_whatever_the_areas_said(self):
         """B-095: their track lost in bed, they got up where no area is drawn: at 10:00, "has not been up yet"."""

@@ -348,9 +348,10 @@ class Days(unittest.TestCase):
     def test_someone_up_after_the_hour_ends_the_morning_concern(self):
         routines = self.routines(morning_on=True)
         routines.tick(NOON, 10 * 60, self.SEEN)
-        # up at the next look, nobody being in bed: a walkway's note alone can be someone lying in a bed under it (B-095)
+        # up at the next look, nobody being in bed: a walkway's note alone can be someone lying in a bed under it (B-095);
+        # seen there, outside every bed (a frame with nobody in it says nothing, Codex's review 29A)
         notes = routines.note("zone.entered", {"kind": "path"}, NOON + 300_000, 10 * 60 + 5)
-        notes += routines.tick(NOON + 301_000, 10 * 60 + 5, self.SEEN)
+        notes += routines.tick(NOON + 301_000, 10 * 60 + 5, {**self.SEEN, "outside_beds": True})
         self.assertEqual(kinds(notes), ["routine.cleared"])
 
     def test_yesterdays_morning_concern_is_closed_before_todays_is_raised(self):
