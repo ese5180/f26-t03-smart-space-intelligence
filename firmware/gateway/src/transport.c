@@ -91,6 +91,7 @@ static bool tcp_registered;
 static uint8_t tcp_input[2 * (LAN_HEADER + TCP_PAYLOAD_MAX)];
 static size_t tcp_used;
 static atomic_t network_ready, network_epoch;
+static atomic_t hub_seen;   /* a Hub has said HELLO since this boot (B-057) */
 static struct sockaddr_in peer;
 static int64_t peer_seen;
 static struct s2i_rx_stream streams[S2I_ROLES] = {{.source = 255}, {.source = 255}, {.source = 255}};
@@ -99,6 +100,11 @@ static atomic_t ble_oversized[S2I_ROLES];
 static uint8_t peer_identity[S2I_ROLES][IDENTITY_PEER];
 static struct k_spinlock identity_lock;
 static atomic_t identity_changed;
+
+bool s2i_transport_hub_seen(void)
+{
+	return atomic_get(&hub_seen);
+}
 
 void s2i_transport_network_state(int ready)
 {
@@ -295,6 +301,9 @@ BUILD_ASSERT(LAN_HEADER + MAX(MESSAGE_MAX, IDENTITY_LEN) <= TCP_BATCH, "every me
 #define TAIL_GIVE_UP_MS 2000
 static bool tail_waiting;
 static int64_t tail_since;
+/* Messages in the rest still going: counted as sent once it has all gone, as not sent if it is given up. They were
+ * counted as sent as soon as part of the batch went, and never as errors (review of 11/23, B-115). */
+static uint32_t tail_pending;
 
 static bool timed_out(int err)
 {
@@ -303,12 +312,14 @@ static bool timed_out(int err)
 
 static void end_session(void)
 {
+	tally(true, false, batch_messages + tail_pending);   /* what was in the batch never went */
 	zsock_close(client);
 	client = -1;
 	tcp_registered = false;
 	tcp_used = 0;
 	batch_len = 0;
 	batch_messages = 0;
+	tail_pending = 0;
 	tail_waiting = false;
 	tcp_closes++;
 }
@@ -324,14 +335,14 @@ static void flush_tcp(void)
 		sent += n;
 	}
 	if (client < 0 || sent == batch_len) {
-		tally(true, sent == batch_len, batch_messages);
+		tally(true, sent == batch_len, batch_messages + tail_pending);
 		batch_len = 0;
 		batch_messages = 0;
+		tail_pending = 0;
 		tail_waiting = false;
 		return;
 	}
 	if (!timed_out(err)) {
-		tally(true, false, batch_messages);
 		end_session();
 		return;
 	}
@@ -350,7 +361,7 @@ static void flush_tcp(void)
 	}
 	memmove(batch, batch + sent, batch_len - sent);
 	batch_len -= sent;
-	tally(true, true, batch_messages);   /* on their way */
+	tail_pending += batch_messages;   /* on their way, counted once they have gone */
 	batch_messages = 0;
 	if (k_uptime_get() - tail_since > TAIL_GIVE_UP_MS) {
 		end_session();
@@ -469,6 +480,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 	if (packet[5] == HELLO && len == LAN_HEADER) {
 		if (sender) { peer = *sender; peer_seen = k_uptime_get(); }
 		else { tcp_registered = true; }
+		atomic_set(&hub_seen, 1);
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
 		send_gateway_info();
@@ -519,10 +531,12 @@ static void udp_incoming(void)
 static void close_client(void)
 {
 	if (client >= 0) { zsock_close(client); }
+	if (batch_messages + tail_pending) { tally(true, false, batch_messages + tail_pending); }   /* never went (B-115) */
 	client = -1;
 	tcp_registered = false;
 	tcp_used = 0;
 	tail_waiting = false;
+	tail_pending = 0;
 	batch_len = 0;
 	batch_messages = 0;
 }
@@ -623,7 +637,11 @@ static void worker(void *a, void *b, void *c)
 			}
 		}
 		struct message message;
-		for (int i = 0; i < 16 && k_msgq_get(&frames, &message, K_NO_WAIT) == 0; ++i) {
+		/* While the rest of a batch is still going nothing new can join it: frames were taken off the queue 16 a
+		 * round and dropped, up to 2 s of radar (review of 11/23, B-060). They wait in the queue instead, behind the
+		 * rest, which is tried again first. */
+		if (tail_waiting) { flush_tcp(); }
+		for (int i = 0; i < 16 && !tail_waiting && k_msgq_get(&frames, &message, K_NO_WAIT) == 0; ++i) {
 			struct s2i_rx_stream *stream = message.origin ? &streams[message.origin - 1] : NULL;
 			if (message.kind == LINK_EVENT) {
 				s2i_rx_link(stream, message.data[1], sys_get_le16(message.data + 2));

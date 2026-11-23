@@ -72,6 +72,10 @@ struct peer {
 };
 static struct peer peers[S2I_ROLES];
 static atomic_t mode, scanning, adv_pending, event_overflow;
+static atomic_t overflow_recoveries;   /* times the receiver started again after a lost event (B-059) */
+static atomic_val_t resume_mode;       /* the mode to start again in, once every link has closed; control thread only */
+static int64_t resume_at;
+#define OVERFLOW_PAUSE_MS 2000
 static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
 /* The Hub's switch (from 0.3.21): off, the radar node's targets are not asked for, so it keeps its radar stopped, on
@@ -436,6 +440,20 @@ static void ready(struct peer *p)
 	s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
 	LOG_INF("role=%u ready MTU=%u points=%u", p->role, bt_gatt_get_mtu(p->conn), p->points_on);
 }
+/* A connection that has gone: everything kept for it let go, and the role free to connect again in 2 s. */
+static void release_peer(struct peer *p)
+{
+	if (p->role == 0) { atomic_clear(&radar_targets); }
+	if (p->role == S2I_ROLE_LIGHT) { light_writing = false; p->command_handle = 0; }
+	if (p->role == S2I_ROLE_AUDIO) { audio_link_clear(); p->command_handle = 0; }
+	s2i_transport_ble_link(p->role, 0, 0);
+	tell_peer(p, false);
+	bt_conn_unref(p->conn);
+	p->conn = NULL;
+	phase_set(p, IDLE);
+	p->retry_at = k_uptime_get() + 2000;
+	LOG_INF("role=%u disconnected; retry >=2s", p->role);
+}
 /* The radar's targets let go: the node stops its radar. Status, and the link, stay. */
 static int pause_radar(struct peer *p)
 {
@@ -606,16 +624,7 @@ static void handle_event(struct event *e)
 	if (!p) { return; } /* SMP peripheral connections belong to the other service. */
 	int err = 0;
 	if (e->type == EV_DISCONNECT || (e->type == EV_CONNECT && e->err)) {
-		if (p->role == 0) { atomic_clear(&radar_targets); }
-		if (p->role == S2I_ROLE_LIGHT) { light_writing = false; p->command_handle = 0; }
-		if (p->role == S2I_ROLE_AUDIO) { audio_link_clear(); p->command_handle = 0; }
-		s2i_transport_ble_link(p->role, 0, 0);
-		tell_peer(p, false);
-		bt_conn_unref(p->conn);
-		p->conn = NULL;
-		phase_set(p, IDLE);
-		p->retry_at = k_uptime_get() + 2000;
-		LOG_INF("role=%u disconnected; retry >=2s", p->role);
+		release_peer(p);
 		return;
 	}
 	if (p->phase == CLOSING) { return; }
@@ -696,9 +705,37 @@ static void control(void *a, void *b, void *c)
 			if (e.conn) { bt_conn_unref(e.conn); }
 		}
 		if (atomic_get(&event_overflow)) {
+			/* An event was lost, so no link's state can be trusted: all are closed and started again from nothing.
+			 * The receiver stayed off until the gateway restarted, every node lost (review of 11/23, B-059). */
+			atomic_val_t was = atomic_get(&mode);
 			atomic_clear(&mode);
 			for (int i = 0; i < S2I_ROLES; ++i) {
 				if (peers[i].conn && peers[i].phase != CLOSING) { close_peer(&peers[i], -ENOBUFS); }
+			}
+			atomic_clear(&event_overflow);
+			atomic_inc(&overflow_recoveries);
+			if (was) { resume_mode = was; }
+			resume_at = k_uptime_get() + OVERFLOW_PAUSE_MS;
+			LOG_ERR("BLE event lost; links closed, receiver starts again in %d ms", OVERFLOW_PAUSE_MS);
+		}
+		if (resume_mode && k_uptime_get() >= resume_at) {
+			bool closing = false;
+			for (int i = 0; i < S2I_ROLES; ++i) {
+				struct peer *p = &peers[i];
+				struct bt_conn_info info;
+				/* its disconnect may have been lost too: a link already gone is let go here, or it waits for ever */
+				if (p->conn && p->phase == CLOSING && bt_conn_get_info(p->conn, &info) == 0 &&
+				    info.state == BT_CONN_STATE_DISCONNECTED) {
+					release_peer(p);
+				}
+				closing = closing || p->phase == CLOSING;
+			}
+			if (closing) {
+				resume_at = k_uptime_get() + 1000;
+			} else {
+				atomic_set(&mode, resume_mode);
+				resume_mode = 0;
+				LOG_INF("BLE receiver started again after a lost event, mode=%ld", (long)atomic_get(&mode));
 			}
 		}
 		for (int i = 0; i < S2I_ROLES; ++i) {
@@ -737,10 +774,10 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	if (!strcmp(argv[1], "status")) {
-		shell_print(sh, "mode=%ld scan=%ld radar_phase=%ld light_phase=%ld audio_phase=%ld event_overflow=%ld radar_targets=%ld audio_drops=%ld",
+		shell_print(sh, "mode=%ld scan=%ld radar_phase=%ld light_phase=%ld audio_phase=%ld event_overflow=%ld overflow_restarts=%ld radar_targets=%ld radar_wanted=%ld audio_drops=%ld",
 			atomic_get(&mode), atomic_get(&scanning), atomic_get(&phase_view[0]),
-			atomic_get(&phase_view[1]), atomic_get(&phase_view[2]), atomic_get(&event_overflow), atomic_get(&radar_targets),
-			atomic_get(&audio_drops));
+			atomic_get(&phase_view[1]), atomic_get(&phase_view[2]), atomic_get(&event_overflow), atomic_get(&overflow_recoveries),
+			atomic_get(&radar_targets), atomic_get(&radar_wanted), atomic_get(&audio_drops));
 		return 0;
 	}
 	if (!strcmp(argv[1], "nearby")) { return nearby_command(sh); }
@@ -753,7 +790,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	else if (!strcmp(argv[1], "targets_on")) { e.type = EV_RESUME; atomic_set(&radar_wanted, 1); }
 	else if (!strcmp(argv[1], "reconnect")) { e.type = EV_RECONNECT; }
 	else { return -EINVAL; }
-	if (atomic_get(&event_overflow)) { return -EIO; }
+	if (atomic_get(&event_overflow) || resume_mode) { return -EBUSY; }   /* starting again after a lost event */
 	if (k_msgq_put(&events, &e, K_NO_WAIT)) { return -ENOBUFS; }
 	shell_print(sh, "Requested %s", argv[1]);
 	if (e.err == 1 || e.err == 3 || e.type == EV_RESUME) { shell_print(sh, "Live target subscription can start radar sensing"); }

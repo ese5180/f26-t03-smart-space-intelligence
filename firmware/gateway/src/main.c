@@ -14,10 +14,17 @@ LOG_MODULE_REGISTER(s2i_gateway, LOG_LEVEL_INF);
 #ifdef CONFIG_S2I_SERVICES
 #include "services.h"
 #endif
+#ifdef CONFIG_S2I_TRANSPORT
+#include "transport.h"
+#endif
 
 /* The timer runs on through a soft reset. MCUboot feeds it during the swap, so a trial has this
  * long from its own start. Firing before the image confirms is what sends a hung trial back. */
 #define WATCHDOG_MS 180000
+/* A trial keeps itself only once a Hub has reached it: it confirmed itself 10 s after starting, before Wi-Fi was up,
+ * so software that could not reach the Hub was kept for good (review of 11/23, B-057). The Hub waits RETURN_S (600 s)
+ * for an update to come back; a trial no Hub has reached by then restarts, and MCUboot puts the old software back. */
+#define TRIAL_HUB_WAIT_MS (9 * 60 * 1000)
 
 static const struct device *const watchdog = DEVICE_DT_GET(DT_ALIAS(watchdog0));
 static int watchdog_channel = -1;
@@ -85,15 +92,27 @@ int main(void)
 		LOG_WRN("Test image: hanging on purpose; the watchdog resets it and MCUboot goes back");
 		k_sleep(K_FOREVER);
 	}
-	if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && flash_ready && services_ready) {
+	bool trial = mcuboot_swap_type() == BOOT_SWAP_TYPE_REVERT;
+	bool reached = true;
+#ifdef CONFIG_S2I_TRANSPORT
+	if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && trial && flash_ready && services_ready) {
+		LOG_INF("Trial image: waiting up to %d s for the Hub before keeping it", TRIAL_HUB_WAIT_MS / 1000);
+		for (int64_t until = k_uptime_get() + TRIAL_HUB_WAIT_MS; !s2i_transport_hub_seen() && k_uptime_get() < until;) {
+			watchdog_feed();
+			k_sleep(K_SECONDS(1));
+		}
+		reached = s2i_transport_hub_seen();
+	}
+#endif
+	if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && flash_ready && services_ready && reached) {
 		err = boot_write_img_confirmed();
 		LOG_INF("Image confirmation result: %d", err);
-	} else if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && mcuboot_swap_type() == BOOT_SWAP_TYPE_REVERT) {
+	} else if (IS_ENABLED(CONFIG_S2I_CONFIRM_IMAGE) && trial) {
 		/* An unhealthy trial that is not hung would feed the watchdog and stay until someone pulled
 		 * the power. Restarting now is what makes MCUboot put the old image back. Only a trial
 		 * restarts: any other image would come back to itself, and one written over USB onto blank
 		 * flash never reads as confirmed, so asking that would restart it for ever. */
-		LOG_ERR("Trial image unhealthy flash=%d services=%d; restarting to go back", flash_ready, services_ready);
+		LOG_ERR("Trial image unhealthy flash=%d services=%d hub=%d; restarting to go back", flash_ready, services_ready, reached);
 		LOG_PANIC();
 		sys_reboot(SYS_REBOOT_COLD);
 	}
