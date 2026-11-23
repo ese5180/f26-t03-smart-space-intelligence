@@ -60,7 +60,7 @@ class Switching(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
         self.hub.update_settings({"system": {"on": False}})
         await wait_for(lambda: self.fake.lights[-1]["brightness"] == 0 and self.director.pending is None)
-        self.assertEqual(self.director.snapshot()["showing"], "off")
+        self.assertEqual(self.director.snapshot()["wanted"], "off")
         self.hub.update_settings({"system": {"on": True}})
         await wait_for(lambda: self.fake.lights[-1].get("effect") == "wave")
         self.assertEqual(self.hub.settings["lights"]["scene"]["brightness"], 45, "the scene is kept as it was set")

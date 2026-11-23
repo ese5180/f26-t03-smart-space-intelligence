@@ -222,6 +222,25 @@ class Choosing(unittest.TestCase):
         hub.use("Home-Base")
         self.assertFalse([c for c in shell.commands if "cred add" in c or "cred delete" in c])
 
+    def test_nothing_is_written_to_a_board_that_is_not_the_one_chosen(self):
+        """B-064: a Wi-Fi change went to whichever board was on the USB cable."""
+        class SaysWhich(PracticeShell):
+            def run(self, command, answer_s=None, until=None):
+                if command == "s2i diagnostics":
+                    return "Device=GW-B type=s2i-gateway version=0.3.21\r\nuart:~$ "
+                return super().run(command, answer_s, until)
+        shell = SaysWhich([HOME])
+        hub = GatewayWifi(lambda: shell)
+        for change in (lambda: hub.add("Phone", "hotspot-pass", "GW-A"), lambda: hub.use("Home-Base", "GW-A"),
+                       lambda: hub.forget("Home-Base", "GW-A")):
+            with self.assertRaisesRegex(WifiError, "not the one chosen"):
+                change()
+        self.assertFalse([c for c in shell.commands if "cred add" in c or "cred delete" in c or "disconnect" in c])
+        self.assertEqual([n["ssid"] for n in hub.add("Phone", "hotspot-pass", "GW-B")], ["Phone", "Home-Base"])
+        quiet, _ = wifi(HOME)   # a board that does not say which it is, with one expected
+        with self.assertRaisesRegex(WifiError, "does not say which gateway"):
+            quiet.add("Phone", "hotspot-pass", "GW-A")
+
     def test_adding_a_known_name_replaces_its_password(self):
         hub, shell = wifi(HOME, Network("Phone", "WPA2-PSK", "old-password"))
         hub.add("Phone", "new-password")

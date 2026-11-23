@@ -64,6 +64,8 @@ class LightDirector:
         self.shown = None            # (layer, command) last sent, the spot's place left out
         self.spot = None             # where the last spot sent was
         self.pending = None          # (seq, sent at) of the command waiting for its answer
+        self.pending_layer = None    # what that command shows
+        self.confirmed = None        # (layer, effect) the light node last said it shows, None when that is not known
         self.sent_ms = None
         self.retry_at = None
         self.retry_wait = RETRY_FIRST_MS
@@ -103,6 +105,7 @@ class LightDirector:
         self.online = online
         if came_back:
             self.shown, self.pending, self.retry_at, self.retry_wait = None, None, None, RETRY_FIRST_MS   # it may have restarted dark
+            self.confirmed = None
             self.plain = False   # and may be another light node, newer
             self.update(now)
 
@@ -128,6 +131,8 @@ class LightDirector:
             return
         self.pending = None
         self.result = protocol.LIGHT_RESULTS[result] if result < len(protocol.LIGHT_RESULTS) else "unknown"
+        # what the page says the strip shows is only what the light node took, as it took it (Codex's review 11, B-092)
+        self.confirmed = self.pending_layer if result == protocol.LIGHT_OK else None
         if result == protocol.LIGHT_BAD_LENGTH and not self.plain:
             # a light node from before effects: steady colours from now on, so the alarm shows red rather than
             # nothing, while the page said it was showing (review of 11/23, B-092)
@@ -151,7 +156,7 @@ class LightDirector:
 
     def tick(self, now):
         if self.pending and now - self.pending[1] >= ANSWER_WAIT_MS:
-            self.pending, self.shown = None, None
+            self.pending, self.shown, self.confirmed = None, None, None
         self.update(now)
 
     # What the strip should show
@@ -228,6 +233,7 @@ class LightDirector:
             self.retry_at = now + self.retry_wait
             return
         self.retry_at = None
+        self.pending_layer = (layer, "static" if self.plain else command["effect"])
         self.shown = (layer, self._steady(command))
         self.spot = command["param"] if command["effect"] == "spot" else self.spot
         self.pending, self.sent_ms = (seq, now), now
@@ -237,6 +243,12 @@ class LightDirector:
         return along_strip(self.shape(), 0, 0) is not None
 
     def snapshot(self):
+        """wanted: what the rules ask of the strip; showing and effect: what the light node last said it shows, None
+        while that is not known (sent and not answered, refused, or no answer); plain: it takes steady colours only.
+        The page said the wanted, a blinking red the node had refused or showed steady (Codex's review 11, B-092)."""
         layer, command = self.wanted()
-        return {"showing": layer, "command": {**command, "color": list(command["color"]), "color2": list(command["color2"])},
+        shown = self.confirmed if self.online else None
+        return {"wanted": layer, "showing": shown and shown[0], "effect": shown and shown[1], "waiting": self.pending is not None,
+                "plain": self.plain,
+                "command": {**command, "color": list(command["color"]), "color2": list(command["color2"])},
                 "online": self.online, "result": self.result, "follows": self.follows(), "asking": len(self.concerns)}

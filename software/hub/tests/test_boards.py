@@ -189,11 +189,12 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((kinds.count("board.waiting"), kinds.count("board.certified")), (2, 2))
 
     async def test_a_gateway_from_before_0_3_16_still_works_unnamed(self):
-        self.fake.serial = None
-        await asyncio.sleep(.3)
-        self.hub.gateway_nodes.clear()
-        self.hub.gateway_boards.clear()
-        self.state.version = "0.3.15"   # as its GATEWAY_INFO says: it never says which nodes it has
+        """Software before 0.3.16 says its version and never which nodes it has: used at once, on its own link's word."""
+        await wait_for(lambda: self.state.connected)
+        self.fake.serial, self.fake.version = None, (0, 3, 15)
+        self.fake.drop_client()   # a new link, with that software
+        await wait_for(lambda: "link.lost" in [e["kind"] for e in self.hub.timeline.list("gw-1")])
+        await wait_for(lambda: self.state.connected and self.state.version == "0.3.15")
         await wait_for(lambda: self.state.frame)
         self.assertTrue(self.hub.node_ok("gw-1", "radar"))
 
@@ -266,6 +267,47 @@ class Searching(unittest.IsolatedAsyncioTestCase):
         source.avoid.clear()
         await wait_for(lambda: self.hub.gateway_boards.get("gw-1") == "gateway:GW-B")
         self.assertEqual(self.hub.boards.slot_of("gw-1"), "gateway:GW-B", "with its own forgotten, the link takes it")
+
+    async def test_nothing_of_another_rooms_gateway_is_kept_as_this_links(self):
+        """B-028: its version and a restart went into this link's state and History before it was let go."""
+        source = self.hub.sources["gw-1"]
+        await wait_for(lambda: "127.0.0.1" in source.avoid)
+        state = self.hub.states["gw-1"]
+        self.assertIsNone(state.version, "0.3.18 is the other room's")
+        self.assertIsNone(state.boot_id)
+        kinds = [e["kind"] for e in self.hub.timeline.list("gw-1")]
+        self.assertNotIn("gateway.version", kinds)
+        self.assertNotIn("gateway.rebooted", kinds)
+        self.assertIsNone(state.frame, "nor its frames")
+
+
+class FixedAddress(unittest.IsolatedAsyncioTestCase):
+    """B-062: a link with its address set took whatever board answered there, after DHCP gave it to another."""
+
+    async def asyncSetUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        boards = Boards(Path(self.folder.name, "boards.json"))
+        own, _ = boards.gateway_report("GW-A", {}, 0)
+        boards.claim("gw-1", own["id"])
+        self.fake = FakeGateway(version=(0, 3, 18), hz=20, serial="GW-B", radar=R2)
+        await self.fake.start()
+        self.hub = Hub(Config(Path(self.folder.name), [f"127.0.0.1:{self.fake.port}"]))
+        await self.hub.start()
+
+    async def asyncTearDown(self):
+        await self.hub.stop()
+        await self.fake.stop()
+        self.folder.cleanup()
+
+    async def test_another_board_at_the_address_is_let_go_and_said(self):
+        await wait_for(lambda: any(e["kind"] == "gateway.skipped" for e in self.hub.timeline.list("gw-1")))
+        state = self.hub.states["gw-1"]
+        self.assertIsNone(self.hub.gateway_boards.get("gw-1"))
+        self.assertEqual(self.hub.boards.slot_of("gw-1"), "gateway:GW-A")
+        self.assertIsNone(state.version)
+        self.assertIsNone(state.frame)
+        await wait_for(lambda: "not this room's gateway" in (state.error or ""))
+        self.assertIn("127.0.0.1", state.error)
 
 
 class Page(unittest.TestCase):

@@ -122,6 +122,7 @@ def _good_strip(strip, walls):
     return (isinstance(wall, int) and not isinstance(wall, bool) and 0 <= wall < walls
             and isinstance(leds, int) and not isinstance(leds, bool) and leds >= 1
             and all(isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and n >= 0 for n in numbers)
+            and _finite(strip)
             and strip.get("length", 0) > 0)
 
 
@@ -149,7 +150,11 @@ class Rooms:
         self.layout = self._in_use()
         self.shape_path = self.directory / "shape.json"
         shape = _stored(self.shape_path) if self.shape_path.is_file() else None
-        self.shape = _strips_kept(shape) if _good_shape(shape) else None
+        # the strips first: one at NaN failed the whole room's check, and the walls and radar went with it (Codex's
+        # review 11, B-099)
+        if isinstance(shape, dict) and isinstance(shape.get("outline"), list) and "lights" in shape:
+            shape = _strips_kept(shape)
+        self.shape = shape if _good_shape(shape) else None
         # The radar's height as someone entered it, drawn room or not: standing, sitting and the floor are told from it
         self.height_path = self.directory / "radar.json"
         height = _stored(self.height_path) if self.height_path.is_file() else None

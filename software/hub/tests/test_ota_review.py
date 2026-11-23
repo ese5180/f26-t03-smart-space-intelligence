@@ -353,7 +353,7 @@ class Confirmed(unittest.TestCase):
     def hub(self, folder, ble=None):
         hub = hub_in(folder)
         state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
-        state.version, state.connected = "0.3.20", True
+        state.version, state.connected, state.info_ms = "0.3.20", True, 0   # said on this link
         hub.states[state.id] = state
         hub.gateway_ble[state.id] = ble
         hub.identified[state.id] = "board-1"   # 0.3.16 on, it has said which board it is
@@ -503,6 +503,20 @@ class KeepTrial(unittest.TestCase):
         self.assertEqual(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-2"), [])
         self.assertEqual(len(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-1")), 1)
 
+    def test_an_update_waits_for_this_link_to_say_its_software(self):
+        """Codex's review 11: with no word on this link yet, the last link's version let an update start."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            state.connection(True, 5_000)
+            state.version, state.info_ms = "0.3.21", 1_000   # said before this link
+            hub.states[state.id] = state
+            hub.gateway_ble[state.id] = "AA:BB:CC:DD:EE:FF"
+            hub.on_connection(state.id, True)
+            self.assertNotIn(state.id, hub.gateway_ble, "the last link's address goes with it")
+            with mock.patch.object(hub, "images", lambda gid: [{"name": "0.3.22", "version": "0.3.22", "problem": None}]):
+                self.assertIn("which software", hub.start_update(state.id, "0.3.22", False))
+
     def test_after_an_update_that_failed_for_another_board_that_board_is_still_not_kept(self):
         """Codex's review 10: once the update had ended, the wrong board was kept by the ordinary path."""
         sent = {"version": "0.3.21", "problem": None, "build_id": BUILD_A}
@@ -512,7 +526,7 @@ class KeepTrial(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
-            state.connected, state.version = True, "0.3.20"
+            state.connected, state.version, state.info_ms = True, "0.3.20", 0
             hub.states[state.id] = state
             with mock.patch.object(hub, "images", lambda gid: [{"name": "0.3.21", "version": "0.3.21", "problem": None}]):
                 why = hub.start_update(state.id, "0.3.21", False)

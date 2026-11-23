@@ -972,12 +972,26 @@ async function loadMorning() {
   $('morning-line').textContent = parts.join(' ');
 }
 
+// What the light strip shows, as its light node said: not what the rules ask of it, which it may have refused or shown
+// as a steady colour (Codex's review 11, B-092).
+function stripShows(lights, off, scene) {
+  const steady = lights.effect === 'static';
+  const words = {off, scene, path: 'Lighting the way', asking: steady ? 'Steady amber: asking' : 'Breathing amber: asking',
+    alarm: steady ? 'Steady red: calling for help' : 'Blinking red: calling for help'};
+  const asked = {asking: 'asking', alarm: 'the alarm'}[lights.wanted];
+  if (asked && lights.showing !== lights.wanted) {   // the alarm or the question not yet on it
+    return lights.result && lights.result !== 'ok' && !lights.waiting
+      ? `The light strip did not take ${asked} (${lights.result}). Trying again` : `Telling the light strip to show ${asked}`;
+  }
+  if (lights.showing) return words[lights.showing];
+  return lights.waiting ? 'Telling the light strip' : 'Not sure what the light strip shows';
+}
+
 function renderSoon(g) {
   const list = $('soon');
   const lit = g?.light.state === 'online';
   const practice = g?.services.carried_out;
-  const showing = {off: 'Light strip off', scene: 'Light strip on', path: 'Lighting the way', asking: 'Breathing amber: asking', alarm: 'Blinking red: calling for help'};
-  const light = g?.lights?.online ? showing[g.lights.showing] : practice ? (g.services.light.on ? `On at ${g.services.light.brightness}% (practice)` : 'Off (practice)') : lit ? 'Light strip connected' : 'Lights the way from bed to bathroom';
+  const light = g?.lights?.online ? stripShows(g.lights, 'Light strip off', 'Light strip on') : practice ? (g.services.light.on ? `On at ${g.services.light.brightness}% (practice)` : 'Off (practice)') : lit ? 'Light strip connected' : 'Lights the way from bed to bathroom';
   const curtain = practice ? `${curtainWords(g)} (practice)` : g?.hands ? 'Your wave is seen. The curtain is not connected yet' : 'Open with a wave of your hand';
   const signature = `${light}|${curtain}`;
   if (list.dataset.signature === signature) return;
@@ -1020,22 +1034,29 @@ function checkedBy() {
 // Both They are OK buttons wait for the Hub's answer, are not pressed twice meanwhile, and say if it did not take: the
 // page said nothing either way, and staff took it as done while the Hub went on telling them (review of 11/23, B-035).
 let acknowledging = false;
+const ACK_WAIT_MS = 8000;   // for the Hub's answer to They are OK
 
 async function acknowledge(gateway) {
   if (acknowledging || !gateway) return;
   acknowledging = true;
   const buttons = [$('care-ok'), $('care-bar-ok')];
   for (const button of buttons) button.disabled = true;
+  // an answer that never comes is given up on too, and said as not known: the Hub may have taken it (Codex's review 11)
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), ACK_WAIT_MS);
   try {
     const reply = await fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({gateway, by: checkedBy()})});
+      body: JSON.stringify({gateway, by: checkedBy()}), signal: giveUp.signal});
     if (!reply.ok) {
       const detail = (await reply.json().catch(() => null))?.detail;
       toast(`Not recorded: ${typeof detail === 'string' ? detail : 'S²I Hub did not take it'}. Press They are OK again.`);
     }
   } catch {
-    toast('Not recorded: S²I Hub is not answering. Press They are OK again, or go and look.');
+    toast(giveUp.signal.aborted
+      ? 'S²I Hub has not answered, so it is not known whether this was recorded. If the concern is still shown, press They are OK again.'
+      : 'Not recorded: S²I Hub is not answering. Press They are OK again, or go and look.');
   } finally {
+    clearTimeout(timer);
     acknowledging = false;
     for (const button of buttons) button.disabled = false;
   }
@@ -1447,10 +1468,9 @@ function deviceDetail(g) {
       const light = g?.light;
       const lights = g?.lights;
       const ack = light?.last_ack;
-      const showing = {off: 'Off', scene: 'A scene from the Lights page', path: 'Lighting the way', asking: 'Breathing amber: asking', alarm: 'Blinking red: calling for help'};
       return {title: g?.nodes?.light?.name ?? 'Light node', kind: 'Seeed XIAO nRF52840 with a WS2812B strip', note: 'Drives the light strip. It takes each command from the gateway over Bluetooth and answers that it was shown.',
         rows: [['Status', lights?.online ? 'Connected' : light?.state === 'online' ? 'Connected, not answering yet' : 'Not connected'],
-          ['Showing', showing[lights?.showing] ?? 'Not sure'], ['Last command', ack ? `${ack.result === 0 ? 'Shown' : `Refused (${ack.result})`}, ${moment(ack.t_ms)}` : 'None yet'],
+          ['Showing', lights?.online ? stripShows(lights, 'Off', 'A scene from the Lights page') : 'Not sure'], ['Last command', ack ? `${ack.result === 0 ? 'Shown' : `Refused (${ack.result})`}, ${moment(ack.t_ms)}` : 'None yet'],
           ['Bluetooth MTU', light?.diag?.mtu || 'Not sure'], ['Messages from it', known(light?.diag?.packets_rx)], ['Times connected', known(light?.diag?.link_epoch)]]};
     }
     case 'speaker': {

@@ -384,6 +384,30 @@ class Review9(unittest.TestCase):
             self.assertEqual([p.name for p in data.iterdir() if p.name.endswith(H.BEFORE_OPEN)], [], "no copy left behind")
             timeline.db.close()
 
+    def test_a_wal_that_opening_cut_short_is_kept_as_it_was_before(self):
+        """Codex's review 11: opening left a 0-byte -wal, and only that was kept."""
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            path, wal = self.real_wal(folder)
+            real = H.Timeline
+            calls = []
+
+            def opens_badly(where):
+                calls.append(1)
+                if len(calls) == 1:
+                    Path(str(where) + "-wal").write_bytes(b"")   # cut short by opening, still there
+                    error = sqlite3.DatabaseError("database disk image is malformed")
+                    error.sqlite_errorname = "SQLITE_CORRUPT"
+                    raise error
+                return real(where)
+            hub = hub_in(folder)
+            with mock.patch.object(H, "Timeline", opens_badly), mock.patch("sys.stderr"):
+                timeline = hub._open_timeline(path)
+            kept = Path(folder) / "data" / (hub.history_lost["kept"] + "-wal")
+            self.assertEqual(kept.read_bytes(), b"", "as opening left it")
+            self.assertEqual(Path(str(kept) + H.BEFORE_OPEN).read_bytes(), wal, "and as it was before")
+            timeline.db.close()
+
     def test_a_database_that_opens_leaves_no_copies(self):
         with tempfile.TemporaryDirectory() as folder:
             path, _ = self.real_wal(folder)
@@ -447,8 +471,22 @@ class KeptToTheLimit(unittest.TestCase):
                 (Path(folder) / f"{day}.json").write_text("{}", encoding="utf-8")
             insights.waiting["2026-01-02"] = {}
             (Path(folder) / "2026-01-02.json").write_text("{}", encoding="utf-8")
-            self.assertEqual(insights.prune("2026-11-10"), ["2026-01-01", "2026-11-01"])
-            self.assertEqual(insights.days(), ["2026-01-02", "2026-11-20"], "one waiting to be written is kept")
+            self.assertEqual(insights.prune("2026-11-10"), ["2026-01-01", "2026-01-02", "2026-11-01"])
+            self.assertEqual(insights.days(), ["2026-11-20"])
+            self.assertEqual(insights.waiting, {}, "one past the limit is not written back")
+
+    def test_the_last_day_seen_is_no_shield_against_the_limit(self):
+        """Codex's review 11: a Hub that saw nothing after 1 November kept that day for good."""
+        from s2i_hub.insights import Insights
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            from datetime import datetime
+            insights.event("routine.bathroom_visit", int(datetime(2026, 11, 1, 3).timestamp() * 1000))
+            insights.flush()
+            self.assertEqual(insights.days(), ["2026-11-01"])
+            self.assertEqual(insights.prune("2026-11-20"), ["2026-11-01"])
+            insights.flush()
+            self.assertEqual(insights.days(), [], "and not written back")
 
     def test_the_hub_prunes_them_with_history(self):
         with tempfile.TemporaryDirectory() as folder:

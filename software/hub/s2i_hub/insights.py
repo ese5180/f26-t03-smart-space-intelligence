@@ -151,11 +151,16 @@ class Insights:
         return sorted(path.stem for path in self.folder.glob("*.json"))
 
     def prune(self, before_day):
-        """Deletes the days before before_day (YYYY-MM-DD), and returns them: today's and one waiting to be written are
-        kept. Never raises."""
+        """Deletes the days before before_day (YYYY-MM-DD), and returns them. A day held in memory (the last one written
+        to, or one waiting to be written) that is past the limit goes too, so it is not written back: the last day with
+        anything in it was kept for good by a Hub that saw nothing since (Codex's review 11, B-145). Never raises."""
+        if self.today is not None and self.today["day"] < before_day:
+            self.today = None
+        for day in [day for day in self.waiting if day < before_day]:
+            del self.waiting[day]
         gone = []
         for day in self.days():
-            if day >= before_day or (self.today and self.today["day"] == day) or day in self.waiting:
+            if day >= before_day:
                 continue
             try:
                 self._path(day).unlink()

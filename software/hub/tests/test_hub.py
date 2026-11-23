@@ -84,7 +84,7 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.hub._notes(self.state, [("care.alert", {"track": 7, "floor": True, "still_s": 60})], 0)
         await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
         self.assertEqual((self.fake.lights[-1]["red"], self.fake.lights[-1]["green"]), (255, 0))
-        self.assertEqual(self.hub.snapshot()["gateways"][0]["lights"]["showing"], "alarm")
+        self.assertEqual(self.hub.snapshot()["gateways"][0]["lights"]["wanted"], "alarm")
 
     async def test_closing_down_turns_the_strip_off_even_over_the_alarm(self):
         await self.start_hub()
@@ -175,7 +175,7 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
     async def test_gateway_that_does_not_know_the_request_keeps_streaming(self):
         self.fake.answers_info = False
         await self.start_hub()
-        await wait_for(lambda: self.state.frame)
+        await wait_for(lambda: self.state.frame, timeout=15)   # no word of its software: the 10 s wait (B-154)
         await wait_for(lambda: self.state.info_silent)
         self.assertEqual(self.fake.rejected, 1)
         self.assertEqual(self.state.snapshot(0)["gateway"]["version_state"], "unreported")
@@ -448,6 +448,17 @@ class ApiTests(unittest.TestCase):
         b_calls = [only for title, only in calls if title == "alert B"]
         self.assertEqual(b_calls[0], None)
         self.assertTrue(all(only == ["webhook"] for only in b_calls[1:]) and len(b_calls) > 1, "B is resent on the failed way only")
+
+    def test_looking_at_the_room_covers_every_alert_open_then_and_none_after(self):
+        """Codex's review 11: A waiting to be resent, then B, then They are OK: only B was taken as looked at."""
+        state = next(iter(self.hub.states.values()))
+        a = self.hub._alert_state(state.id, "trying")
+        b = self.hub._alert_state(state.id, "trying")
+        self.hub.acknowledge_care(state.id)
+        c = self.hub._alert_state(state.id, "trying")
+        self.assertIn(a, self.hub.looked)
+        self.assertIn(b, self.hub.looked)
+        self.assertNotIn(c, self.hub.looked, "one after is new")
 
     def test_state_lists_the_simulated_gateway(self):
         body = self.client.get("/api/state").json()

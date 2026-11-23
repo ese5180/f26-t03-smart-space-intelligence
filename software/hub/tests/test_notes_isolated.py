@@ -136,7 +136,7 @@ class Rehearsal(unittest.TestCase):
                 hub.states[state.id] = state
                 drill = mock.Mock(running=True, kind=kind, started_ms=900_000)
                 drill._spot = (lambda: self.MAT) if kind == "fall" else (lambda: None)
-                hub.drill, hub.drill_gateway, hub.drill_spot = drill, state.id, self.MAT
+                hub.drill, hub.drill_gateway, hub.drill_spot, hub.drill_person = drill, state.id, self.MAT, 1
                 sent, events, counted, open_ = [], [], [], {}
 
                 async def send(settings, title, message, urgent=False):
@@ -215,9 +215,17 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(self.urgent(elsewhere), [True])
 
     def test_lying_still_on_the_mat_out_of_view_is_the_rehearsals(self):
-        """The tracker drops someone lying still: on the mat, with nobody in view, it is the person rehearsing."""
-        lost = [((), [self.down(4, 1.1, 0.9, 30)])]
+        """The tracker drops someone lying still: their own track, on the mat, with nobody in view, is them."""
+        lost = [((), [self.down(1, 1.1, 0.9, 30)])]
         self.assertEqual(self.urgent(lost), [False])
+
+    def test_a_new_track_or_someone_else_on_the_mat_is_real(self):
+        """Codex's review 11: the person rehearsing left, and another guest alone near the mat fell for real: it went
+        out as the rehearsal's. Nor is a new track where theirs was lost known to be them."""
+        other = [((), []), (((2, 1.2, 1.1),), [self.down(2, 1.2, 1.1, 20)])]
+        self.assertEqual(self.urgent(other, kind="posture"), [True])
+        new_track = [((), [self.down(4, 1.1, 0.9, 30)])]
+        self.assertEqual(self.urgent(new_track), [True])
 
     def test_a_track_cleared_and_down_again_elsewhere_is_judged_afresh(self):
         """Codex's review 9: once cleared, the same track's next alert kept the rehearsal's mark."""
@@ -241,7 +249,8 @@ class Rehearsal(unittest.TestCase):
                 hub = hub_in(folder)
                 state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
                 hub.states[state.id] = state
-                hub.drill, hub.drill_gateway, hub.drill_spot = mock.Mock(running=True, kind="full", started_ms=900_000, _spot=None), state.id, None
+                hub.drill, hub.drill_gateway, hub.drill_spot = mock.Mock(running=True, kind="fall", started_ms=900_000, _spot=lambda: (1.0, 1.0)), state.id, None
+                hub.drill_person = None   # nobody, or two, in view as it began: whatever the Fall drill finds later
                 state.frame = {"targets": [{"id": 1, "x_mm": 1000, "y_mm": 1000}], "t_ms": 1_000_000}
                 return hub._rehearsals_own(state, {"track": 1, "x": 1.0, "y": 1.0, "still_s": 10}, 1_000_000)
         self.assertFalse(asyncio.run(run()))

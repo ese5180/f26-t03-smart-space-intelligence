@@ -735,6 +735,12 @@ def create_app(hub):
             hub.note_wifi(gateway, kind, ssid)
         return {"plugged_in": True, "networks": networks, "computer": computer, "usb": usb_board(gateway)}
 
+    def expected_serial(gateway):
+        """The device serial of the gateway chosen, as its IDENTITY said it, or None when the Hub does not know it (practice,
+        or software before 0.3.16): what a Wi-Fi change checks the board on the USB cable against (B-064)."""
+        board = hub.gateway_boards.get(gateway)
+        return board.partition(":")[2] or None if board and hub.states[gateway].kind == "gateway" else None
+
     def usb_board(gateway):
         """Which board is plugged in by USB, by name, and whether it is the gateway chosen on the page."""
         usb = hub.wifi_for(gateway).usb or {}
@@ -803,7 +809,7 @@ def create_app(hub):
 
     @app.post("/api/wifi/{gateway}")
     async def wifi_add(gateway: str, choice: WifiChoice):
-        return await wifi_step(gateway, lambda wifi: wifi.add(choice.ssid, choice.password), "wifi.chosen", choice.ssid)
+        return await wifi_step(gateway, lambda wifi: wifi.add(choice.ssid, choice.password, expected_serial(gateway)), "wifi.chosen", choice.ssid)
 
     @app.post("/api/wifi/{gateway}/scan")
     async def wifi_scan(gateway: str):
@@ -816,11 +822,11 @@ def create_app(hub):
 
     @app.post("/api/wifi/{gateway}/use")
     async def wifi_use(gateway: str, choice: WifiChoice):
-        return await wifi_step(gateway, lambda wifi: wifi.use(choice.ssid), "wifi.chosen", choice.ssid)
+        return await wifi_step(gateway, lambda wifi: wifi.use(choice.ssid, expected_serial(gateway)), "wifi.chosen", choice.ssid)
 
     @app.post("/api/wifi/{gateway}/forget")
     async def wifi_forget(gateway: str, choice: WifiChoice):
-        return await wifi_step(gateway, lambda wifi: wifi.forget(choice.ssid), "wifi.forgotten", choice.ssid)
+        return await wifi_step(gateway, lambda wifi: wifi.forget(choice.ssid, expected_serial(gateway)), "wifi.forgotten", choice.ssid)
 
     # No /api/light: a command by hand went round the switch and the light rules, lit the strip with S²I switched off,
     # and nothing turned it off again; the page never used it (review of 11/23, B-143). The light rules alone drive it.

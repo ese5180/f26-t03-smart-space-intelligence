@@ -312,6 +312,20 @@ class GatewayWifi:
             finally:
                 shell.close()
 
+    def _check(self, shell, expect):
+        """Before anything is written: the board on the USB cable is the gateway chosen on the page, when the Hub knows
+        that one by its IDENTITY. It changed whichever was plugged in (review of 11/23, B-064)."""
+        if expect is None:
+            return
+        self.usb = identify(shell)
+        found = self.usb.get("serial")
+        if found is None:
+            raise WifiError("The board plugged in by USB does not say which gateway it is, so nothing was changed. "
+                            "Plug in the gateway chosen here")
+        if found != expect:
+            raise WifiError(f"The gateway plugged in by USB ({found}) is not the one chosen here ({expect}), so nothing "
+                            "was changed. Plug in the right one, or choose it on the page")
+
     def _read(self, shell):
         answer = shell.run("wifi cred list")
         if PROMPT not in answer:  # silence is not an empty list
@@ -424,11 +438,13 @@ class GatewayWifi:
 
         return self._with_shell(work)
 
-    def add(self, ssid, password):
-        """Add a network and make it the one the gateway joins. Saying it again replaces the password."""
+    def add(self, ssid, password, expect=None):
+        """Add a network and make it the one the gateway joins. Saying it again replaces the password. expect: the
+        device serial of the gateway chosen, when known (_check)."""
         check_new(ssid, password)
 
         def work(shell):
+            self._check(shell, expect)
             networks = self._read(shell)
             others = [n for n in networks if n.ssid != ssid]
             if len(others) >= MAX_NETWORKS:
@@ -444,8 +460,9 @@ class GatewayWifi:
 
         return self._with_shell(work)
 
-    def use(self, ssid):
+    def use(self, ssid, expect=None):
         def work(shell):
+            self._check(shell, expect)
             networks = self._read(shell)
             chosen = next((n for n in networks if n.ssid == ssid), None)
             if chosen is None:
@@ -457,8 +474,9 @@ class GatewayWifi:
 
         return self._with_shell(work)
 
-    def forget(self, ssid):
+    def forget(self, ssid, expect=None):
         def work(shell):
+            self._check(shell, expect)
             networks = self._read(shell)
             if ssid not in [n.ssid for n in networks]:
                 raise WifiError(f"The gateway does not hold {ssid}")

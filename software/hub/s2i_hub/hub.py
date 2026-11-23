@@ -25,7 +25,7 @@ from .settings import Settings, sensing_off, system_on
 from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
-from .state import GatewayState
+from .state import INFO_WAIT_MS, GatewayState
 from .store import Recorder, Timeline
 from .workshop import Workshop
 from .zones import contains
@@ -90,6 +90,7 @@ TASK_AGAIN_S = 5         # a loop of the Hub's own that failed is started again 
 RECORD_IDLE_S = 600      # a recording file nothing has been written to for this long is closed (B-149)
 IDENTITY_WAIT_MS = 10_000   # a new link's nodes wait this long for its IDENTITY before what they send is used (B-154)
 IDENTITY_FROM = (0, 3, 16)  # the first gateway software that says which nodes it has
+HOLD_PACKETS = 64           # a link's packets kept until it says which board it is (B-028)
 CLOSE_VOICE_S = 5        # for the assistant to stop
 CLOSE_RELEASE_S = 8      # for LM Studio to unload the model
 
@@ -168,7 +169,17 @@ def set_aside(path, copies=None):
             except OSError as back:
                 print(f"hub: {kept.name}{suffix} could not be put back: {back!r}", file=sys.stderr, flush=True)
         raise OSError(f"{path.name} could not be kept aside: {error}") from error
-    drop_copies(copies)   # those whose own file was there to keep
+    # a copy unlike what opening left (cut short, or written over) is kept too, beside it: what it held before opening
+    # was lost when only the file as opening left it was kept (Codex's review 11, B-044)
+    for suffix, copy in list(copies.items()):
+        moved_to = kept.with_name(kept.name + suffix)
+        try:
+            if moved_to.exists() and copy.exists() and copy.read_bytes() != moved_to.read_bytes():
+                os.replace(copy, moved_to.with_name(moved_to.name + BEFORE_OPEN))
+                copies.pop(suffix)
+        except OSError as unkept:
+            print(f"hub: {copy.name} could not be kept: {unkept!r}", file=sys.stderr, flush=True)
+    drop_copies(copies)   # those just as their own file was
     return kept
 
 
@@ -216,12 +227,15 @@ class Hub:
         self.kept_refused = {}    # gateway id -> the trial build last not kept, said once (B-057)
         self.identified = {}      # gateway id -> the board its IDENTITY named on the link now up, none until it does
         self.unidentified = {}    # gateway id -> its nodes used with no IDENTITY on this link, said once (B-154)
+        self.waived = {}          # gateway id -> this link taken with no IDENTITY: older software, or none in time (B-028)
+        self.held = {}            # gateway id -> its packets before its IDENTITY, used once it is taken (B-028)
         self.update_target = None # (gateway id, image) of the last update started over the air
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.history_lost = None  # History's database that could not be read, kept aside (B-044)
         self.close_task = None    # the one close_down, once asked for (B-041)
         self.looked = collections.deque(maxlen=256)   # the alerts someone has said they looked at, by id (B-102)
+        self.room_alerts = {}     # gateway id -> its alerts since someone last looked (B-102)
         self.stopping = False     # Hub.stop has begun: its tasks are cancelled for good (B-043)
         # gateway id -> {care.concern_key: whether the rehearsal raised it}, decided when the concern is first raised
         # and kept to its end, so a real concern during a rehearsal stays real (Codex's review 8, B-038)
@@ -249,6 +263,7 @@ class Hub:
         self.drill = None
         self.drill_gateway = None
         self.drill_spot = None    # where the person rehearsing was as the drill began (B-038)
+        self.drill_person = None  # and their track, carried on only by care.adopted (B-038)
         self.wifi = gateway_wifi.GatewayWifi()
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
@@ -266,6 +281,9 @@ class Hub:
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
         self.identified.pop(gateway_id, None)   # which board is at the other end is said again on every link (B-057)
+        self.waived.pop(gateway_id, None)
+        self.held.pop(gateway_id, None)
+        self.gateway_ble.pop(gateway_id, None)   # its address too: the last link's board's (Codex's review 11, B-057)
         self.gateway_nodes.pop(gateway_id, None)   # and which nodes it has: the last link's may be another board's (B-154)
         self.unidentified.pop(gateway_id, None)
         if not connected:
@@ -283,6 +301,11 @@ class Hub:
     def _packet(self, gateway_id, packet, t_ms):
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
+        judged = None
+        if state.kind == "gateway" and t_ms is None and not self._link_accepted(state):
+            judged = self._hold(state, packet, now)
+            if judged is None:
+                return   # held until the link says which board it is, or let go with a board refused
         if state.kind == "gateway" and packet.get("kind") in (protocol.TARGETS, protocol.POINTS) and not self.node_ok(gateway_id, "radar"):
             return   # a radar node nobody has certified: nothing it sends is used, or kept (boards.py)
         if state.kind == "gateway" and self._keeps(packet):
@@ -298,7 +321,8 @@ class Hub:
             self.insights.frame(self._countable(state), now, state.link_health.expected_fps)
         if new_frame and gateway_id == self.drill_gateway:
             self._drill_frame(state, now)
-        if state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial"):
+        if (state.kind == "gateway" and packet.get("kind") == protocol.IDENTITY and "invalid" not in packet and packet.get("serial")
+                and judged != "judged"):
             if not self._identity(state, packet, now, live=t_ms is None):
                 return
         if packet.get("kind") == protocol.AUDIO and "invalid" not in packet:
@@ -320,15 +344,56 @@ class Hub:
             self._publish({"type": "frame", "gateway": gateway_id, "source": state.source,
                            **state.frame, "bursts": state.wave_building})
 
+    def _link_accepted(self, state):
+        return state.id in self.identified or bool(self.waived.get(state.id))
+
+    def _hold(self, state, packet, now):
+        """A link's packets before it has said which board it is: nothing of them is used, its version and restarts
+        included, until it is known to be this room's gateway. Used before, another room's gateway found by the search
+        put its version and a restart into this link's state and History before it was let go (review of 11/23,
+        B-028). Returns "judged" for an IDENTITY now taken (what was held goes first), "go" when the link is taken
+        without one (software before 0.3.16, or none for IDENTITY_WAIT_MS), and None for a packet held or let go."""
+        kind = packet.get("kind")
+        if kind == protocol.IDENTITY and "invalid" not in packet and packet.get("serial"):
+            if self._identity(state, packet, now, live=True) is False:   # None is taken
+                self.held.pop(state.id, None)   # another room's board: what it sent goes with it
+                state.info_held = False
+                return None
+            self._let_held_go(state)
+            return "judged"
+        held = self.held.setdefault(state.id, collections.deque(maxlen=HOLD_PACKETS))
+        old = (kind == protocol.GATEWAY_INFO and "invalid" not in packet
+               and ota.version_key(ota.short_version(packet["version"])) < IDENTITY_FROM)
+        # early only on this link's word that it is too old to say: a GATEWAY_INFO from before 0.3.16. Silence is no
+        # word (a modern gateway's INFO may come late): it waits IDENTITY_WAIT_MS, and is noted (Codex's review 11)
+        if old or now - state.connected_ms >= IDENTITY_WAIT_MS:
+            self.waived[state.id] = True
+            if not old:
+                self._no_identity_noted(state)
+            self._let_held_go(state)
+            return "go"
+        held.append(packet)
+        if kind == protocol.GATEWAY_INFO:
+            state.info_held = True   # it has answered: not "version unreported" while it waits here
+        return None
+
+    def _let_held_go(self, state):
+        state.info_held = False
+        for packet in self.held.pop(state.id, ()):
+            self._packet(state.id, packet, None)
+
     def _identity(self, state, packet, now, live=True):
         """Which board this gateway is and which nodes it has: each is named, a new node joins a gateway that has none of
         its kind, and the gateway is told which nodes are its own (boards.py). False when a link that searches has found
         another room's gateway, or one this link does not know while it has its own: it is let go and searched past."""
         board, notes = self.boards.gateway_report(packet["serial"], packet["nodes"], now)
         source = self.sources.get(state.id)
-        if live and not self.boards.claim(state.id, board["id"]) and getattr(source, "searching", False):
+        # a link with its address set is let go too: after DHCP gave the address to another board, that board's data was
+        # kept as this room's, with no word (review of 11/23, B-062)
+        if live and not self.boards.claim(state.id, board["id"]) and source is not None and hasattr(source, "refuse"):
             own = self.boards.boards.get(self.boards.slot_of(state.id))
-            reason = (f"{board['name']} is not this room's gateway" + (f": {own['name']} is" if own else "") +
+            where = "" if getattr(source, "searching", False) else f" at {getattr(source, 'host', '')}"
+            reason = (f"{board['name']}{where} is not this room's gateway" + (f": {own['name']} is" if own else "") +
                       ". To use it here, forget the other under Devices, Boards")
             source.refuse(reason)
             if now - self.skipped.get((state.id, board["id"]), -SKIP_NOTE_MS) >= SKIP_NOTE_MS:
@@ -374,15 +439,16 @@ class Hub:
         this_link = state.info_ms is not None and state.info_ms >= state.connected_ms
         if this_link and state.version is not None and ota.version_key(ota.short_version(state.version)) < IDENTITY_FROM:
             return True
-        if state.info_silent:
-            return True
         if wall_ms() - state.connected_ms < IDENTITY_WAIT_MS:
             return False
-        # used, so the room is not left unwatched, but said: these nodes are not known to be certified
-        if not self.unidentified.get(gateway_id):
-            self.unidentified[gateway_id] = True
-            self._notes(state, [("gateway.identity_missing", {"after_s": IDENTITY_WAIT_MS // 1000})], wall_ms())
+        self._no_identity_noted(state)
         return True
+
+    def _no_identity_noted(self, state):
+        """Used, so the room is not left unwatched, but said once a link: these nodes are not known to be certified."""
+        if not self.unidentified.get(state.id):
+            self.unidentified[state.id] = True
+            self._notes(state, [("gateway.identity_missing", {"after_s": IDENTITY_WAIT_MS // 1000})], wall_ms())
 
     def board_names(self, gateway_id):
         """This gateway's board and the nodes it has, by name and whether each is certified, for the page."""
@@ -646,6 +712,8 @@ class Hub:
             was = concern_key({**detail, "track": detail.get("was")})
             if was in owners:
                 owners[key] = owners.pop(was)
+        if kind == "care.adopted" and detail.get("was") is not None and detail.get("was") == self.drill_person:
+            self.drill_person = detail.get("track")   # the person rehearsing, under the track the care watch gave them
         if detail.get("voice") == "help":
             owners[key] = False
         if key not in owners and kind in ("care.check", "care.alert"):
@@ -664,6 +732,10 @@ class Hub:
         if not self._rehearsing(state):
             return False
         if now - 1000 * (detail.get("still_s") or 0) < getattr(self.drill, "started_ms", now + 1):
+            return False
+        # the very person: the one alone in view as it began, by their track. Someone else near the mat after they
+        # left, or a new track where theirs was lost, is not known to be them (Codex's review 11)
+        if self.drill_person is None or detail.get("track") != self.drill_person:
             return False
         spot = self._rehearsal_spot()
         x, y = detail.get("x"), detail.get("y")
@@ -826,6 +898,7 @@ class Hub:
         """A new alert in this room, and what is known of its message to staff. Returns its id."""
         self.alert_count += 1
         self.alert_states[gateway_id] = {"id": self.alert_count, "state": value, "since_ms": wall_ms()}
+        self.room_alerts.setdefault(gateway_id, []).append(self.alert_count)
         self.staff_last.pop(gateway_id, None)   # nothing is known yet of this one's messages
         return self.alert_count
 
@@ -952,6 +1025,9 @@ class Hub:
             return "Something is running on the Software page. Wait for it to finish"
         if state.kind == "replay" or not state.connected:
             return "The gateway must be connected first"
+        if state.kind == "gateway" and (state.info_ms is None or state.info_ms < state.connected_ms):
+            # its version as this link says it: the last link's let an update start bound to nothing (Codex's review 11)
+            return "The gateway has not yet said which software it runs. Wait a few seconds and try again"
         if (state.kind == "gateway" and state.version and ota.version_key(ota.short_version(state.version)) >= IDENTITY_FROM
                 and self.identified.get(gateway_id) is None):
             # it says which board it is: an update begun before it had was bound to no board (Codex's review 10, B-057)
@@ -1286,9 +1362,9 @@ class Hub:
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
         notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
-        current = self.alert_states.get(gateway_id)
-        if current is not None:
-            self.looked.append(current["id"])   # its messages are not tried again, even once another alert has come (B-102)
+        # every alert of the room since it was last looked at, which this ends: only the latest was, and an earlier one
+        # was tried again (Codex's review 11, B-102). One after this is new.
+        self.looked.extend(self.room_alerts.pop(gateway_id, []))
         if by:
             notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
         self._notes(state, notes, now)
@@ -1338,6 +1414,7 @@ class Hub:
         # where the person rehearsing is as it starts: the only one in view, or nobody to go by (Codex's review 10, B-038)
         seen = ((state.frame or {}).get("targets")) or ()
         self.drill_spot = (seen[0].get("x_mm", 0) / 1000, seen[0].get("y_mm", 0) / 1000) if len(seen) == 1 else None
+        self.drill_person = seen[0].get("id") if len(seen) == 1 else None   # their track (Codex's review 11, B-038)
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
@@ -1483,6 +1560,7 @@ class Hub:
     def tidy_records(self):
         """Delete History and recordings past the guest's limit. Zero keeps them. The recording being written is never
         touched. Returns the recordings deleted."""
+        self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet has its file closed, whatever the limit (B-149)
         keep_days = self.settings["privacy"]["keep_days"]
         if not keep_days:
             return []
@@ -1492,7 +1570,6 @@ class Hub:
             self.timeline.prune(int(wall_ms() - keep_days * DAY_S * 1000))
         # the day's totals too, by their day (B-145)
         self._guarded("insights", self.insights.prune, datetime.fromtimestamp(wall_ms() / 1000 - keep_days * DAY_S).strftime("%Y-%m-%d"))
-        self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet leaves its file to the limit (B-149)
         oldest = time.time() - keep_days * DAY_S
         if not self.recorder.directory.is_dir():
             return []

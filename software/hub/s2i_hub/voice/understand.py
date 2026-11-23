@@ -446,22 +446,26 @@ MEN, WOMEN = {"dad", "grandpa", "husband", "son"}, {"mom", "grandma", "wife", "d
 ANYONE = {"partner", "child", "friend", "neighbour", "someone"}
 
 
-def who(part, at=None):
-    """Who the clause says did what is at `at` (where the fall, or the not getting up, is said): its subject, the first
-    person named before it, "my dad" and "我爸爸" being the dad. The first person named anywhere took "I fell trying to
-    help my dad" for the dad's fall (Codex's review 10, B-030). With nobody named before it, the first after ("摔倒的是我
-    爸爸"); None when nobody is named."""
+def mentions(part):
+    """Each person the clause names, (start, name), in order: "my" and "我" right before a relation are whose it is."""
     found = sorted((m.start(), m.end(), name) for name, words in WHO for m in words.finditer(part))
-    relations = [(start, name) for start, _, name in found if name not in ("self", "he", "she", "they")]
-    # "my" and "我" right before a relation are whose it is, not who
-    found = [(start, end, name) for start, end, name in found
-             if not (name == "self" and any(0 <= r - end <= 1 for r, _ in relations))]
-    if not found:
-        return None
+    relations = [start for start, _, name in found if name not in ("self", "he", "she", "they")]
+    return [(start, name) for start, end, name in found
+            if not (name == "self" and any(0 <= r - end <= 1 for r in relations))]
+
+
+def who(part, at=None, after=-1):
+    """Who the clause says did what is at `at` (where the fall, or the not getting up, is said): the nearest person
+    named before it, at it included ("I fell" names its own subject), and after `after`. The first named anywhere took
+    "I fell trying to help my dad" for the dad's fall, and the first before it took "My father was next to me when I
+    fell" for the father's (Codex's reviews 10 and 11, B-030). None when nobody is named there."""
+    named = mentions(part)
     if at is None:
-        return found[0][2]
-    before = [name for start, _, name in found if start < at]
-    return before[0] if before else found[0][2]
+        return named[0][1] if named else None
+    before = [name for start, name in named if after < start <= at]
+    if before:
+        return before[-1]
+    return None if after >= 0 else (named[0][1] if named else None)
 
 
 def said_at(pattern, part):
@@ -516,9 +520,11 @@ def fell_and_stuck(text):
             stuck_at = said_at(GONE, stuck) if stuck_at is None else stuck_at
             if stuck_at is None:
                 continue
-            who_stuck = who(stuck, stuck_at)
-            if m != n and who_stuck is not None and not same_person(fallen, who_stuck):
-                continue   # the next clause is another person's
+            # in the next clause, whoever it names; in the same one, whoever it names between the two: "I fell and my
+            # father can't get up" is two people (Codex's review 11)
+            who_stuck = who(stuck, stuck_at) if m != n else who(stuck, stuck_at, after=fell_at)
+            if who_stuck is not None and not same_person(fallen, who_stuck):
+                continue
             return True
     return False
 

@@ -248,6 +248,12 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
         self.assertEqual(U.who("我爸爸摔倒了", 3), "dad")
         self.assertEqual(U.who("i fell trying to help my dad", 2), "self")
 
+    def test_one_clause_with_two_people_is_two_people(self):
+        """Codex's review 11: the subject nearest the verb, and two people in one clause kept apart."""
+        self.assertEqual(U.call_level("My father was next to me when I fell. I can't get up."), "tell")
+        for said in ("I fell and my father can't get up.", "我摔倒了但我爸爸起不来"):
+            self.assertNotEqual(U.call_level(said), "tell", said)
+
     def test_someone_with_them_down_now_is_told_at_once(self):
         """Codex's review of 09ac4cd: both waited for a yes."""
         for said in ("My dad fell and can't get up.", "My grandpa just fell and isn't responding.", "我爸爸摔倒了，起不来",

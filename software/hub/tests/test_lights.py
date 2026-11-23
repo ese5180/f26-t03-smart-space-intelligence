@@ -54,6 +54,23 @@ class Director(unittest.TestCase):
         self.director.note("care.cleared", {"track": 1}, self.now)
         self.assertTrue(self.sent[-1].get("plain"), "and from then on")
 
+    def test_what_the_page_is_told_is_what_the_light_node_took(self):
+        """Codex's review 11: refused, or shown steady by an old light node, the page still said a blinking red."""
+        self.online()
+        self.answer()
+        self.director.note("care.alert", {"track": 1}, self.now)
+        snap = self.director.snapshot()
+        self.assertEqual((snap["wanted"], snap["showing"], snap["waiting"]), ("alarm", "off", True), "sent: off until it says")
+        self.answer(p.LIGHT_BAD_LENGTH)
+        self.answer(p.LIGHT_BAD_VALUE)
+        snap = self.director.snapshot()
+        self.assertEqual((snap["wanted"], snap["showing"], snap["result"]), ("alarm", None, "bad value"))
+        self.director.retry_at = None
+        self.director.update(self.now + 60_000)
+        self.answer()
+        snap = self.director.snapshot()
+        self.assertEqual((snap["showing"], snap["effect"], snap["plain"]), ("alarm", "static", True), "shown, and steady")
+
     def test_a_value_it_would_not_take_is_not_called_shown(self):
         self.online()
         self.answer()
@@ -176,7 +193,7 @@ class Director(unittest.TestCase):
         self.answer()
         self.director.note("care.alert", {"track": 4, "floor": True}, self.now)
         self.assertEqual(self.sent[-1], ALARM)
-        self.assertEqual(self.director.snapshot()["showing"], "alarm")
+        self.assertEqual(self.director.snapshot()["wanted"], "alarm")
         self.answer()
         self.director.note("care.cleared", {"track": 4, "reason": "moving"}, self.now)
         self.assertEqual(self.sent[-1]["effect"], "spectrum")
@@ -189,7 +206,7 @@ class Director(unittest.TestCase):
         self.director.note("care.alert", {"track": 4, "floor": True}, self.now)
         self.answer()
         self.director.note("care.adopted", {"track": 6, "floor": True, "was": 4}, self.now)
-        self.assertEqual(self.director.snapshot()["showing"], "alarm")
+        self.assertEqual(self.director.snapshot()["wanted"], "alarm")
         self.director.note("care.cleared", {"track": 6, "reason": "someone_there"}, self.now)
         self.assertEqual(self.sent[-1]["effect"], "spectrum")
 
@@ -200,17 +217,17 @@ class Director(unittest.TestCase):
         self.director.note("care.check", {"rule": "still", "track": 1, "zone": "bed"}, self.now)
         self.director.note("care.alert", {"rule": "still", "track": None, "zone": "bed"}, self.now)
         self.director.note("care.cleared", {"rule": "still", "track": 7, "zone": "bed"}, self.now)
-        self.assertNotEqual(self.director.snapshot()["showing"], "alarm")
+        self.assertNotEqual(self.director.snapshot()["wanted"], "alarm")
 
     def test_the_strip_follows_the_hubs_open_concerns(self):
         self.online()
         self.answer()
         self.director.note("care.alert", {"track": 4}, self.now)
-        self.assertEqual(self.director.snapshot()["showing"], "alarm")
+        self.assertEqual(self.director.snapshot()["wanted"], "alarm")
         self.director.sync({}, self.now)
-        self.assertNotEqual(self.director.snapshot()["showing"], "alarm")
+        self.assertNotEqual(self.director.snapshot()["wanted"], "alarm")
         self.director.sync({(None, 5, None): "alert"}, self.now)
-        self.assertEqual(self.director.snapshot()["showing"], "alarm", "an alert the strip missed is shown")
+        self.assertEqual(self.director.snapshot()["wanted"], "alarm", "an alert the strip missed is shown")
 
     def test_one_alarm_keeps_the_strip_red_while_another_concern_ends(self):
         self.online()

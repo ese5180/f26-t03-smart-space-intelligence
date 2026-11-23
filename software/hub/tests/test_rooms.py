@@ -61,6 +61,13 @@ class RoomFiles(unittest.TestCase):
         with mock.patch("sys.stderr"):
             again = Rooms(self.path)
         self.assertEqual(again.shape["lights"], [good])
+        # Codex's review 11: one strip at NaN or Infinity lost the whole room, walls and radar too
+        shape["lights"] = [good, {"wall": 0, "at": 0, "length": float("nan")}, {"wall": 0, "at": float("inf"), "length": 1}]
+        (self.path / "default" / "shape.json").write_text(json.dumps(shape), encoding="utf-8")
+        with mock.patch("sys.stderr"):
+            kept = Rooms(self.path).shape
+        self.assertIsNotNone(kept, "the room is kept")
+        self.assertEqual((kept["lights"], kept["outline"]), ([good], L_ROOM))
         shape["lights"] = {"wall": 0}   # not even a list
         (self.path / "default" / "shape.json").write_text(json.dumps(shape), encoding="utf-8")
         with mock.patch("sys.stderr"):

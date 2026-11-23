@@ -166,6 +166,7 @@ class GatewayState:
         self.board = None         # the board this link's IDENTITY named (the Hub sets it), None until it does (B-057)
         self.info_ms = None       # when the last GATEWAY_INFO came: what it says is this link's only if after connected_ms
         self.key_asks = 0         # INFO asked for again on this link for its BOOT_KEY (B-029)
+        self.info_held = False    # the Hub holds this link's GATEWAY_INFO until its IDENTITY (B-028)
         self.error = "Waiting for gateway"
         self.boot_id = None
         self.seq = None
@@ -918,7 +919,7 @@ class GatewayState:
 
     def tick(self, now_ms):
         notes = []
-        if (self.connected and (self.info_ms is None or self.info_ms < self.connected_ms) and not self.info_silent
+        if (self.connected and (self.info_ms is None or self.info_ms < self.connected_ms) and not self.info_silent and not self.info_held
                 and now_ms - self.connected_ms >= INFO_WAIT_MS):
             self.info_silent = True
             notes.append(("gateway.version_unreported", {}))

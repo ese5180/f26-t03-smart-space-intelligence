@@ -328,7 +328,9 @@ export class LightsPage {
   show(hub) {
     const gateway = this.source();
     const lights = gateway?.lights;
-    const [title, why] = SHOWING[lights?.showing] ?? ['', ''];
+    // what it shows as the light node said; what it is asked while that is not known, said so (Codex's review 11)
+    const [title, why] = SHOWING[lights?.showing ?? lights?.wanted] ?? ['', ''];
+    const unsure = lights && !lights.showing ? (lights.result && lights.result !== 'ok' ? ` (the light node did not take it: ${lights.result})` : ' (not shown yet)') : '';
     const sum = $('lights-sum');
     if (!lights) {
       sum.textContent = 'No gateway';
@@ -337,8 +339,8 @@ export class LightsPage {
       sum.textContent = 'The light node is not connected';
       sum.dataset.tone = 'warn';
     } else {
-      sum.textContent = `Light strip: ${title.toLowerCase()}`;
-      sum.dataset.tone = ['asking', 'alarm'].includes(lights.showing) ? 'warn' : '';
+      sum.textContent = `Light strip: ${title.toLowerCase()}${unsure}`;
+      sum.dataset.tone = ['asking', 'alarm'].includes(lights.showing ?? lights.wanted) || unsure ? 'warn' : '';
     }
     $('lights-why').textContent = why;
     $('lights-why').hidden = !why;
