@@ -74,9 +74,12 @@ def whole(snapshot):
             try:
                 import json
                 parts = set(json.loads((snapshot / index).read_text(encoding="utf-8"))["weight_map"].values())
-            except (OSError, ValueError, KeyError, AttributeError):
+            except (OSError, ValueError, KeyError, AttributeError, TypeError):
                 return False
-            return bool(parts) and all((snapshot / part).is_file() for part in parts)
+            # each part a file name: a null among them stopped the check before SenseVoice was looked at (Codex's 25C)
+            if not parts or not all(isinstance(part, str) and part.strip() and Path(part).name == part for part in parts):
+                return False
+            return all((snapshot / part).is_file() for part in parts)
     return (snapshot / "model.safetensors").is_file() or (snapshot / "pytorch_model.bin").is_file()
 
 

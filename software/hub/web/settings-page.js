@@ -258,19 +258,22 @@ export class SettingsPage {
   }
 
   change(field, path, type) {
+    // what it says now, when it changed: read when its turn came, a value still being typed was sent and not the one
+    // given (Codex's review 25C)
+    const value = take(field, type);
     this.waiting[path] = (this.waiting[path] ?? 0) + 1;
-    const turn = (this.queue[path] ?? Promise.resolve()).then(() => this.save(field, path, type))
+    const turn = (this.queue[path] ?? Promise.resolve()).then(() => this.save(field, path, type, value))
       .finally(() => { this.waiting[path] -= 1; });
     this.queue[path] = turn.catch(() => {});
     return turn;
   }
 
-  async save(field, path, type) {
-    if (!(await confirmSafety(path, take(field, type)))) {
-      this.putBack(field, path, type);   // kept on: the switch goes back
+  async save(field, path, type, value = take(field, type)) {
+    if (!(await confirmSafety(path, value))) {
+      if (take(field, type) === value) this.putBack(field, path, type);   // kept on: the switch goes back
       return;
     }
-    const sent = take(field, type);
+    const sent = value;
     const save = ++this.saves;
     this.lastSave[path] = save;
     try {

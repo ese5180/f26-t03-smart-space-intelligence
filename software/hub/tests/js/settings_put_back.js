@@ -102,5 +102,23 @@ async function settle() {
   calls[1].accept(snapshot(page, '23:30'));
   await good;
   out.refused_then_saved = {shown: from.value, error: page.errorNow['set-rest-from'] ?? ''};
+
+  // what a queued save sends is what the field said when it changed, not what is being typed when its turn comes
+  // (Codex's review 25C)
+  page = fresh();
+  from.value = '22:00';
+  const one = page.change(from, 'rest.night_from', 'text');
+  await settle();
+  from.value = '23:00';
+  const two = page.change(from, 'rest.night_from', 'text');   // given, and queued
+  await settle();
+  document.activeElement = from;
+  from.value = '20:00';                                         // typed in again, not given
+  calls[0].accept(snapshot(page, '22:00'));
+  await one;
+  await settle();
+  calls[1].accept(snapshot(page, '23:00'));
+  await two;
+  out.queued_value = {sent: calls.map((c) => c.sent.rest.night_from), shown: from.value};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

@@ -516,6 +516,36 @@ class ModelsThere(unittest.TestCase):
             (gpu / "model-00002-of-00002.safetensors").write_bytes(b"x")
             self.assertEqual(WK.recogniser(models, "full", True), "gpu", "every part")
 
+    def test_an_index_with_a_part_that_is_no_name_is_a_snapshot_not_whole(self):
+        """Codex's review 25C: a null among the parts raised in the check, and the voice never started."""
+        import json
+        import os
+        import sys as system
+        from s2i_hub.voice import worker_client
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            self.whole(models, WK.KWS_DIR, WK.KWS_FILES)
+            self.whole(models, WK.SENSEVOICE_DIR, WK.SENSEVOICE_FILES)
+            self.snapshot(models, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
+            gpu = self.snapshot(models, WK.ASR_MODEL, weights=False)
+            for parts in ({"a": None}, {"a": ""}, {"a": "../model.safetensors"}, [1, 2], {}):
+                (gpu / "model.safetensors.index.json").write_text(json.dumps({"weight_map": parts}), encoding="utf-8")
+                self.assertFalse(WK.whole(gpu), parts)
+                with mock.patch.object(worker_client, "has_cuda", return_value=True):
+                    self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [], parts)
+
+    def test_a_check_that_fails_says_so_and_the_hub_goes_on(self):
+        from s2i_hub.voice import service as S
+        service = S.VoiceService.__new__(S.VoiceService)
+        service.worker, service.problem = None, None
+        service.python, service.models = "python", "models"
+        service.hub = mock.Mock(settings={"voice": {"tts": "0.6B", "volume": 50, "gpu": False}})
+        service.link = mock.Mock()
+        with mock.patch.object(S, "missing", side_effect=TypeError("a part that is no name")):
+            asyncio.run(service.start())
+        self.assertIn("could not be checked", service.problem)
+        self.assertIsNone(service.worker)
+
     def test_the_gpu_model_failing_to_load_falls_back_to_sensevoice(self):
         sent = []
         worker = WK.Worker.__new__(WK.Worker)

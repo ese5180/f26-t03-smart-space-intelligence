@@ -3,7 +3,6 @@
 Closing the window leaves the Hub running and watching the room (the user, 11/21: the Hub had closed with its last
 window, which nobody asked for). Its On switch stops and starts the radar, the light strip and the voice assistant;
 Close S²I Hub, in Settings or on the desktop (stop.ps1), closes the Hub itself."""
-import http.client
 import json
 import os
 from pathlib import Path
@@ -12,8 +11,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 import webbrowser
 
 HERE = Path(__file__).resolve().parent
@@ -31,41 +28,63 @@ BROWSERS = (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
             Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"))
 
 
-def port_holder():
+def port_holder(budget=3.0):
     """Who holds the port: "hub" (it said so), "other" (another program: it answered, and not as the Hub does),
     "busy" (something holds it and has not said what it is), or None. Another program on it was taken for the Hub, and
     the window opened on it (review of 11/23, B-105); one that dropped the connection was taken for the Hub too, and an
     answer that was not HTTP stopped the launcher (Codex's review 19B). The Hub takes the port only once it has
-    started, so "hub" also says it is ready."""
+    started, so "hub" also says it is ready. budget: how long the look may take, its answer read to the end included:
+    a slow answer took a look past the time the launcher had (Codex's review 25C), so it is asked by hand, each wait
+    for more within what is left."""
+    end = time.monotonic() + budget
     try:
-        with socket.create_connection(("127.0.0.1", PORT), timeout=1):
-            pass
+        link = socket.create_connection(("127.0.0.1", PORT), timeout=max(.05, min(1.0, budget)))
     except OSError:
         return None
+    answer = b""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/windows", timeout=3) as answer:
-            said = json.loads(answer.read().decode("utf-8"))
-        return "hub" if isinstance(said, dict) and "open" in said else "other"
-    except urllib.error.HTTPError:
-        return "other"   # it answered, and not as the Hub does
-    except (ConnectionError, http.client.RemoteDisconnected):
-        return "busy"    # took the connection and let it go unanswered: a Hub starting or stopping, or not one
-    except (http.client.HTTPException, ValueError, UnicodeDecodeError):
-        return "other"   # an answer, but not HTTP, or not the Hub's
-    except urllib.error.URLError as error:
-        return None if isinstance(error.reason, ConnectionRefusedError) else "busy"
+        with link:
+            link.settimeout(max(.05, end - time.monotonic()))
+            link.sendall(b"GET /api/windows HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            while True:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return "busy"   # still answering when its time was up
+                link.settimeout(left)
+                chunk = link.recv(4096)
+                if not chunk:
+                    break
+                answer += chunk
     except OSError:
-        return "busy"    # took the connection and has not answered yet: a Hub too busy, or not one
-
+        return "busy"   # took the connection and has not answered in time: a Hub too busy, or not one
+    if not answer:
+        return "busy"   # took the connection and let it go unanswered: a Hub starting or stopping, or not one
+    head, _, body = answer.partition(b"\r\n\r\n")
+    status = head.split(b"\r\n", 1)[0].split()
+    if len(status) < 2 or not status[0].startswith(b"HTTP/"):
+        return "other"   # an answer, but not HTTP
+    if status[1] != b"200":
+        return "other"   # it answered, and not as the Hub does
+    try:
+        said = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return "other"
+    return "hub" if isinstance(said, dict) and "open" in said else "other"
 
 def held_until_known(seconds=START_TIMEOUT_S, waiting=("busy",)):
     """Waits for whatever holds the port to say what it is, for up to seconds: "hub", "other", None, or still "busy".
     waiting: the answers that are not yet an answer."""
     deadline = time.monotonic() + seconds
-    holder = port_holder()
-    while holder in waiting and time.monotonic() < deadline:
-        time.sleep(.5)
-        holder = port_holder()
+    holder = port_holder(max(.05, min(3.0, seconds)))
+    while holder in waiting:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        time.sleep(min(.5, left))
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        holder = port_holder(min(3.0, left))   # each look within what is left of the one time
     return holder
 
 

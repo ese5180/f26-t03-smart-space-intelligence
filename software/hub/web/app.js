@@ -1485,6 +1485,9 @@ async function loadEvents(earlier = false) {
   const of = `${asked}|${filter}`;
   if (earlier && (of !== eventsOf || !eventsPaged)) return;   // nothing earlier of this group to show yet
   const ask = ++eventsAsked;
+  // the latest asked for: from now new events go in, as its page will have the ones before them. Behind until it
+  // came, an alarm of the wait was let go (Codex's review 25C)
+  if (!earlier) eventsBehind = false;
   if (of !== eventsOf) {
     // another group, or room, from now: its list starts empty, events of it that come meanwhile go in, and there is
     // nothing earlier to show until its first page is here. Changed when the answer came, the alarms of the wait

@@ -269,7 +269,10 @@ class VoiceService:
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:
-            gaps = missing(self.python, self.models, self.mode, self.settings["tts"])
+            try:
+                gaps = missing(self.python, self.models, self.mode, self.settings["tts"])
+            except Exception as exc:   # noqa: BLE001 - a check that fails says so on the page, never stops the Hub
+                gaps = [f"the voice models could not be checked ({exc!r})"]
             if gaps:
                 self.problem = "Missing " + "; ".join(gaps)
                 return

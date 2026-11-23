@@ -82,6 +82,19 @@ vm.runInContext(`${parts.map(take).join('\n')}
   await first;
   out.push({waiting: {asked_earlier, kept_alarm: events.some((e) => e.id === ${NEWEST} + 1), behind: eventsBehind,
                       newest: events.at(-1).id, count: events.length}});
+  // in one group, behind, then Show latest: an alarm while it comes goes in (Codex's review 25C)
+  holding = false;
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  const behind_before = eventsBehind;
+  holding = true;
+  pending.length = 0;
+  const latest_again = loadEvents(false);
+  addEvent({id: ${NEWEST} + 2, kind: 'care.alert', t_ms: 1});
+  pending[0]();
+  await latest_again;
+  out.push({same_group: {behind_before, kept_alarm: events.some((e) => e.id === ${NEWEST} + 2), behind: eventsBehind}});
+  holding = false;
   $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)
   holding = false;

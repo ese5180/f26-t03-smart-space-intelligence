@@ -153,6 +153,40 @@ class FindingTheHub(unittest.TestCase):
         with mock.patch.object(app, "PORT", port):
             self.assertEqual(app.port_holder(), "busy")
 
+    def test_a_slow_answer_is_given_up_within_the_look_s_time(self):
+        """Codex's review 25C: an answer sent a piece at a time took a look of 0.2 s to 0.8 s."""
+        import time as clock
+
+        def slowly(connection):
+            connection.recv(1024)
+            connection.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n")
+            for piece in (b'{"op', b'en": ', b'0}'):
+                clock.sleep(.25)
+                try:
+                    connection.sendall(piece)
+                except OSError:
+                    return
+        port = self.serve(slowly)
+        with mock.patch.object(app, "PORT", port):
+            began = clock.monotonic()
+            self.assertEqual(app.port_holder(.2), "busy")
+            self.assertLess(clock.monotonic() - began, .45)
+            self.assertEqual(app.port_holder(3.0), "hub", "given the time, the same answer is the Hub's")
+
+    def test_the_looks_keep_within_the_one_time(self):
+        clock = [0.0]
+        budgets = []
+
+        def look(budget=3.0):
+            budgets.append(round(budget, 3))
+            clock[0] += budget   # each look as slow as it may be
+            return "busy"
+        with mock.patch.object(app, "port_holder", look), mock.patch.object(app.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(app.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
+            self.assertEqual(app.held_until_known(20, waiting=("busy", None)), "busy")
+        self.assertLessEqual(clock[0], 20 + 1e-6)
+        self.assertTrue(all(budget <= 3 for budget in budgets))
+
     def test_an_answer_that_is_not_http_is_another_program(self):
         """Codex's review 19B: a status line that was not HTTP raised in the launcher."""
         def garbage(connection):
