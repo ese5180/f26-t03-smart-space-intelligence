@@ -260,7 +260,8 @@ const beads = new DeviceString($('beads'), selectDevice);
 const branch = new DeviceString($('beads-branch'), selectDevice, BRANCH);
 const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? [], () => startDrill('strip'));
 roomPage.numberRead = () => ++shapeReads;   // the Room page's reads numbered with the app's
-roomPage.confirmed = (shape, radar, asked) => roomConfirmed(shape, radar, asked);
+roomPage.confirmed = (shape, radar, asked, previous) => roomConfirmed(shape, radar, asked, previous);
+roomPage.latest = () => confirmedRoom();
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
@@ -2244,6 +2245,7 @@ let savedShape = null;   // the room as last saved, for words about its walls
 let savedRadar = null;   // and its radar, as last read
 let shapeKnown = false;  // whether any read of the room has come
 let shapeShown = 0;      // the number of the read the room confirmed comes from
+let savedPrevious = null; // and whether a room drawn is set aside, when known
 
 // onlyKnown: on the Room page the stage shows the draft, so only what is saved is learnt, for the words about its walls
 // (sixth review, 11/21: after a save there, strip results were worded with the old wall lengths)
@@ -2260,7 +2262,7 @@ async function loadShape(onlyKnown = false) {
   // read again since, here or by the Room page: that read is the newer, and this answer, come after it, put the old
   // room back (Codex's review P2B, B-132)
   const {shape, radar} = answer;
-  if (!roomConfirmed(shape, radar, asked)) return;
+  if (!roomConfirmed(shape, radar, asked, answer.previous)) return;
   if (onlyKnown) return;
   if (shape) stage.setShape(shape);
   else if (stage.outline !== stage.sampleOutline) stage.setShape(null);
@@ -2269,13 +2271,20 @@ async function loadShape(onlyKnown = false) {
 }
 
 // The room as saved, read here or by the Room page: taken if no read asked for later has been (Codex's review P2F).
-function roomConfirmed(shape, radar, asked) {
+function roomConfirmed(shape, radar, asked, previous) {
   if (asked == null || asked <= shapeShown) return false;
   shapeShown = asked;
   savedShape = shape;
   if (radar !== undefined) savedRadar = radar;   // back to the sample room, the height entered stays
+  if (previous !== undefined) savedPrevious = Boolean(previous);
   shapeKnown = true;
   return true;
+}
+
+// The room last confirmed, for the Room page to take when a read of the app's own, asked after the page's, was
+// answered first (Codex's review P2I: Room opened first thing, its editor was left empty)
+function confirmedRoom() {
+  return shapeKnown ? {shape: savedShape, radar: savedRadar, previous: savedPrevious ?? undefined} : null;
 }
 
 // Leaving Room: the stage shows the room as last confirmed saved, if one has been; the draft stays in its editor.
@@ -2589,8 +2598,8 @@ setInterval(() => {
 
 buildRate();
 renderLater();
+loadShape();   // before the page opens: opened at Room, its read is the later, and the one taken (Codex's review P2I)
 setPage(location.hash.slice(1));
-loadShape();
 connect();
 
 window.hubForTests = {stage, roomPage, editor};

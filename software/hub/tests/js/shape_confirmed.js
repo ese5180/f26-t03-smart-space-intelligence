@@ -20,8 +20,8 @@ const ctx = {
   out: {},
 };
 vm.createContext(ctx);
-vm.runInContext(`${['shapeReads', 'savedShape', 'savedRadar', 'shapeKnown', 'shapeShown', 'loadShape', 'roomConfirmed',
-  'showConfirmedRoom'].map(take).join('\n')}
+vm.runInContext(`${['shapeReads', 'savedShape', 'savedRadar', 'shapeKnown', 'shapeShown', 'savedPrevious', 'loadShape',
+  'roomConfirmed', 'showConfirmedRoom', 'confirmedRoom'].map(take).join('\n')}
 const answer = (shape) => ({ok: true, json: async () => ({shape, radar: {height: 2}})});
 async function settle() {
   for (let i = 0; i < 10; i++) await null;
@@ -62,5 +62,10 @@ async function settle() {
   roomConfirmed(null, undefined, ++shapeReads);
   showConfirmedRoom();
   out.new_height = {higher, sample: [stage.shown, stage.radar.height]};
+  // what the Room page is given to take, when the app's own read was answered first (Codex's review P2I)
+  const read = loadShape();
+  held.shift()({ok: true, json: async () => ({shape: room('F'), radar: {height: 2.2}, previous: true})});
+  await read;
+  out.latest = confirmedRoom();
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

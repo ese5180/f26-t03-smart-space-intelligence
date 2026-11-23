@@ -135,5 +135,33 @@ async function settle() {
   answers.length = 0;
   out.read_before_save = {read_it: await before, editor: page.editor.shape.name, kept: page.custom.name,
                           dirty: page.editor.dirty, note: page.note};
+  // and failing after it: 'Saved.' stays, and it was read (Codex's review P2I)
+  const failing_late = page.open();
+  page.editor.shape = room('C');
+  page.editor.dirty = true;
+  const saving_c = page.save();
+  answers[1]({ok: true, json: async () => ({shape: room('C')})});
+  await saving_c;
+  answers[0]({ok: false, json: async () => ({detail: 'busy'})});
+  answers.length = 0;
+  out.failed_after_save = {read_it: await failing_late, editor: page.editor.shape.name, note: page.note};
+  // opened first thing, the app's own read, asked after, answered first: the page takes the room it confirmed, its
+  // editor not left empty (Codex's review P2I, B-132)
+  page = made(null);
+  page.custom = undefined;
+  confirmedUpTo = 0;
+  numbered = 0;
+  page.numberRead = () => ++numbered;
+  page.confirmed = (shape, radar, asked) => {
+    if (asked <= confirmedUpTo) return false;
+    confirmedUpTo = asked;
+    return true;
+  };
+  page.latest = () => ({shape: {name: 'B', radar: {height: 2.2}}, radar: {height: 2.2}, previous: true});
+  const first_thing = page.open();
+  page.confirmed({name: 'B'}, {height: 2.2}, ++numbered);   // the app's read, answered first
+  answers.shift()(ok(room('B')));
+  out.app_first = {read_it: await first_thing, editor: page.editor.shape?.name ?? null, kept: page.custom?.name ?? null,
+                   height: page.height, previous: page.previous};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

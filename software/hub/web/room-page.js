@@ -111,6 +111,9 @@ export class RoomPage {
   async open() {
     const asked = this.reads = (this.reads ?? 0) + 1;
     const numbered = this.numberRead?.();   // numbered with the app's own reads of the room, to tell the newest by
+    // saved here since it was asked, the room saved is the newer: this read, answered or failed, changes nothing
+    // (Codex's review P2I: an older read failing after a save put 'not read' over 'Saved.')
+    const saves = this.saves ?? 0;
     let answer;
     try {
       const response = await fetch(API);
@@ -120,6 +123,7 @@ export class RoomPage {
       answer = await response.json();
     } catch {
       if (asked !== this.reads) return null;
+      if ((this.saves ?? 0) !== saves) return this.holding();
       this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
       this.render();
       return false;   // opened again once the Hub answers (review C5-13, B-082)
@@ -128,17 +132,32 @@ export class RoomPage {
     // and this older answer, come after it, put the old room back (Codex's review P2B, B-132)
     if (asked !== this.reads) return null;
     const {shape, radar} = answer;
-    // the room as saved, told to the app, which shows it on leaving. Refused there, a save or a read numbered after
-    // this one was taken first: this older answer changes nothing here either, and the page shows what it holds
-    // (Codex's review P2H, B-132: a read asked before a save, come after it, put the room from before back in the
-    // editor, its draft taken for saved)
+    // a read asked before a save here, come after it, put the room from before back in the editor, its draft taken
+    // for saved (Codex's review P2H, B-132)
+    if ((this.saves ?? 0) !== saves) return this.holding();
+    // the room as saved, told to the app, which shows it on leaving. Refused there, the app's own read, asked after
+    // this one, was answered first: the page takes the room that read confirmed, not this older one, nor nothing
+    // (Codex's review P2I: Room opened first thing, its editor was left empty)
     if (this.confirmed?.(shape, radar, numbered) === false) {
-      this.editor.show();
-      this.render();
-      return true;
+      const latest = this.latest?.();
+      if (latest) this.take(latest.shape, latest.radar, latest.previous ?? answer.previous);
+      return this.holding();
     }
+    this.take(shape, radar, answer.previous);
+    return true;
+  }
+
+  // The page as it is, shown: what it holds is the newer
+  holding() {
+    this.editor.show();
+    this.render();
+    return true;
+  }
+
+  // A room as saved, taken: in the editor unless a draft is there, which stays over it
+  take(shape, radar, previous) {
     this.custom = shape;
-    this.previous = Boolean(answer.previous);
+    this.previous = Boolean(previous);
     this.height = radar?.height ?? null;
     if (!this.editor.shape || !this.editor.dirty) {
       this.editor.load(shape ?? this.sample());
@@ -153,7 +172,6 @@ export class RoomPage {
     this.editor.show();
     this.note = shape ? 'Saved.' : 'This is the sample room. Change anything to make it yours.';
     this.render();
-    return true;
   }
 
   // Leaving with unsaved changes shows the saved room, and the draft waits here.
@@ -171,8 +189,9 @@ export class RoomPage {
   // room's radar is the one in use from now, its height the one entered; the sample room keeps the height entered, the
   // one confirmed (Codex's review P2H: Home went on with the height from before).
   savedNow(shape) {
+    this.saves = (this.saves ?? 0) + 1;
     if (shape) this.height = this.draftHeight = shape.radar.height;
-    this.confirmed?.(shape, shape ? shape.radar : undefined, this.numberRead?.());
+    this.confirmed?.(shape, shape ? shape.radar : undefined, this.numberRead?.(), this.previous);
   }
 
   async save() {
@@ -212,8 +231,8 @@ export class RoomPage {
       return;
     }
     this.custom = null;
-    this.savedNow(null);
     this.previous = true;
+    this.savedNow(null);
     this.editor.load(this.sample());
     this.showSaved();
     this.note = 'Back to the sample room.';
@@ -228,8 +247,8 @@ export class RoomPage {
       return;
     }
     this.custom = (await response.json()).shape;
-    this.savedNow(this.custom);
     this.previous = false;
+    this.savedNow(this.custom);
     this.editor.load(this.custom);
     this.showSaved();
     this.note = 'Your room is back.';

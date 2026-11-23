@@ -2397,6 +2397,13 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["read_before_save"], {"read_it": True, "editor": "B", "kept": "B", "dirty": False,
                                                     "note": "Saved."},
                          "a read asked before a save, come after it, changes nothing (Codex's review P2H, B-132)")
+        self.assertEqual(said["failed_after_save"], {"read_it": True, "editor": "C", "note": "Saved."},
+                         "and failing after it, 'Saved.' stays (Codex's review P2I)")
+        self.assertEqual(said["app_first"], {"read_it": True, "editor": "B", "kept": "B", "height": 2.2, "previous": True},
+                         "Room opened first thing, the app's read answered first: its room taken (Codex's P2I, B-132)")
+        # and opened at Room, the app's first read is asked before the page's own
+        source = (WEB_JS / "app.js").read_text(encoding="utf-8")
+        self.assertLess(source.index("\nloadShape();"), source.index("\nsetPage(location.hash.slice(1));"))
 
     def test_the_room_confirmed_is_of_the_read_asked_last(self):
         """Codex's review P2F, B-132: Room entered again and left before its read came put the room of an earlier visit
@@ -2407,7 +2414,8 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(run_js("shape_confirmed.js", "app.js"),
                          {"none_read": "A", "left_again": {"stage": "B", "saved": "B"}, "crossed": "C",
                           "saved_then_left": {"at_once": "D", "saved": "D", "radar": 2},
-                          "new_height": {"higher": 2.35, "sample": ["sample", 2.35]}})
+                          "new_height": {"higher": 2.35, "sample": ["sample", 2.35]},
+                          "latest": {"shape": {"name": "F"}, "radar": {"height": 2.2}, "previous": True}})
 
     def test_the_areas_drafted_are_kept_and_asked_about_when_saved_over(self):
         """Review C5-11, B-080: the walls traced asked only about the Room page's draft, and an Areas draft saved after
