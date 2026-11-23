@@ -1391,6 +1391,24 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNotNone(state.routines.night["up_at"], "out of bed for real")
         self.assertFalse(state.routines.night["left_unseen"])
 
+    def test_a_visitor_seen_by_the_bed_with_the_resident_and_then_in_it_is_not_them_found(self):
+        """Codex's review 33A: the resident in bed at x=-0.20 m, a visitor by it at x=0.24 m, y=2.80 m, seen with them
+        until the resident went unseen at 6000; the visitor into the bed at 6009, 0.44 m from where the resident was,
+        and later up: taken for the resident found, and the night in bed ended at 22:10."""
+        from datetime import datetime
+        state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        for n in range(1, 6500):
+            people = [{"id": 1, "x_mm": -200, "y_mm": 2200}] if n < 6000 else []
+            if 100 <= n < 6006:
+                people.append({"id": 2, "x_mm": 240, "y_mm": max(2800, 5000 - (n - 100) * 100)})   # walks to the bed's side
+            elif 6006 <= n < 6300:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 2200})                               # and into it
+            elif 6300 <= n < 6330:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 2200 + min(n - 6300, 25) * 100})    # and up, out of sight
+            frame(n, people)
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
+        self.assertIsNone(state.routines.night["up_at"])
+
     def test_two_in_one_bed_a_metre_apart_are_two(self):
         """The resident lost in the bed at x=-0.5 m, the other one in it at x=0.5 m held all along and then up: the
         other is not the resident found again, and the resident's night in bed goes on."""
@@ -1536,6 +1554,40 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         entered = [n for n, kind, detail in notes if kind == "zone.entered" and detail.get("zone") == "other"]
         self.assertTrue(entered and entered[0] < 6150, entered)
         self.assertEqual(switched, [(6017, True)], "still lit, to its time")
+
+    def lit_through_a_new_link(self, diagnostics, again_at):
+        """The resident up at 22:10:01.7, the path lit; the radar's last old frame at 6029, none from 6030 to 6049, then
+        frames numbered on from 6050, the new run's track 1 walking into another bed. diagnostics as radar_again."""
+        from datetime import datetime
+        other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
+
+        def people_at(n):
+            if n < 6000:
+                return [{"id": 1, "x_mm": 0, "y_mm": 2000}]
+            if n < 6030:
+                return [{"id": 1, "x_mm": 0, "y_mm": 2000 + min(n - 6000, 13) * 100}]
+            if n < 6050:
+                return None
+            return [{"id": 1, "x_mm": 2700, "y_mm": 6000 - min(n - 6050, 25) * 100}]
+        state, notes = self.radar_again([self.BED, other], {}, datetime(2026, 11, 24, 22, 0, 0), people_at,
+                                        again_at=again_at, number_at=lambda n: n, diagnostics=diagnostics)
+        switched = [(n, detail["on"]) for n, kind, detail in notes if kind == "service.light"]
+        entered = [n for n, kind, detail in notes if kind == "zone.entered" and detail.get("zone") == "other"]
+        self.assertTrue(entered and entered[0] < 6110, entered)
+        return switched
+
+    def test_a_new_link_said_while_the_last_frame_is_fresh_is_a_new_run(self):
+        """Codex's review 33A: the new link said 1.1 s after the last old frame, still fresh, subscribed both times."""
+        self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6040: "subscribed"}, again_at=6040), [(6017, True)])
+
+    def test_a_new_link_said_after_its_first_frame_is_a_new_run(self):
+        """Codex's review 33A: the new link said 100 ms after the new run's first frame."""
+        self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6051: "subscribed"}, again_at=6051), [(6017, True)])
+
+    def test_the_link_gone_and_back_with_frames_fresh_is_a_new_run(self):
+        """The radar's link said gone 0.5 s after the last frame, and back: its next frame is of a new run."""
+        self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6034: "disconnected", 6048: "subscribed"},
+                                                     again_at=10_000), [(6017, True)])
 
     def test_a_frame_or_two_out_of_order_is_not_a_new_run(self):
         """Codex's review 32A: frame 20 and then 19, the link as it was: taken for the radar started again, and the one
