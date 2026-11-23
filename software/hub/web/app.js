@@ -285,6 +285,7 @@ let device = 'gateway';
 let pickedZone = null;
 let timeline = [];
 let events = [];        // History's list: from the Hub's store, a page at a time, as far back as it goes
+let eventsBehind = false;   // it shows earlier events, the newest left out to keep it to EVENTS_KEPT (Show latest)
 const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
@@ -356,6 +357,7 @@ async function selectSource(id) {
   stage.clear();
   timeline = [];
   events = [];
+  eventsBehind = false;
   rate = new Array(RATE_SECONDS).fill(null);
   render();
   renderEvents();
@@ -1078,14 +1080,37 @@ async function acknowledge(gateway) {
 // replay said "Staff have been told. Please go and look." of a moment long past (Codex's review 14, B-034)
 const SOURCE_LABEL = {replay: 'Recording', simulator: 'Practice'};
 
-// What a screen reader says of an alarm: its title, once each time it changes. The card and the bar were alerts
-// themselves, and their words, which count the seconds, were read out again every second (review of 11/23, B-083)
-let announced = '';
+// What a screen reader says of an alarm: one title at a time, once for each concern and each stage of it. The card and
+// the bar were alerts themselves, and their words, which count the seconds, were read out again every second (review
+// of 11/23, B-083); then both wrote theirs to the one place in turn, and an alarm begun with the same title as one just
+// ended went unsaid (Codex's review 19B). Said: the loudest on screen, the card's first among equals.
+let announcedKey = null;
 
-function readOut(text) {
-  if (text === announced) return;
-  announced = text;
-  $('care-announce').textContent = text;
+function announceCare(g) {
+  const shown = [];
+  if (page === 'home' && g?.care && !$('care').hidden) shown.push({g, rank: g.care.stage === 'alert' ? 2 : 1, card: true});
+  for (const c of liveConcerns()) {
+    if (!shown.some((s) => s.g.id === c.g.id)) shown.push(c);
+  }
+  const best = shown.sort((a, b) => b.rank - a.rank || (b.card ? 1 : 0) - (a.card ? 1 : 0))[0];
+  const region = $('care-announce');
+  if (!best) {
+    announcedKey = null;   // over: the next one is said, whatever its title
+    region.textContent = '';
+    return;
+  }
+  const {care} = best.g;
+  const key = `${best.g.id}|${care.track}|${care.since_ms}|${care.stage}`;
+  if (key === announcedKey) return;
+  announcedKey = key;
+  const rooms = (hub?.gateways ?? []).filter((x) => x.kind === 'gateway').length;
+  const title = careWords(care, best.g).title;
+  const text = !best.card && (shown.length > 1 || rooms > 1) ? `${title} (${best.name ?? gatewayName(best.g)})` : title;
+  // emptied first, so the same words for another concern are read as new
+  region.textContent = '';
+  setTimeout(() => {
+    if (announcedKey === key) region.textContent = text;
+  }, 50);
 }
 
 function careWords(care, g) {
@@ -1176,7 +1201,6 @@ function renderCareBar() {
   const rooms = (hub?.gateways ?? []).filter((x) => x.kind === 'gateway').length;
   const title = `${words.title}${concerns.length > 1 || rooms > 1 ? ` (${name})` : ''}`;
   $('care-bar-title').textContent = /[?!.]$/.test(title) ? title : `${title}.`;
-  readOut($('care-bar-title').textContent);
   const more = (g.open ?? 1) > 1 ? ` ${g.open} concerns are open here.` : '';
   $('care-bar-note').textContent = (others.length > 1 ? `${words.note}${more} Another room needs a look too.` : `${words.note}${more}`)
     + staleWords(g);
@@ -1235,7 +1259,6 @@ function renderCare(g) {
   const more = (g.open ?? 1) > 1;   // the card shows the worst; They are OK answers every one
   card.dataset.stage = care.stage;
   $('care-title').textContent = words.title;
-  readOut(words.title);
   $('care-note').textContent = (more ? `${words.note} ${g.open} concerns are open here, and They are OK answers them all.` : words.note)
     + staleWords(g);
   $('care-ok').textContent = more ? 'They are all OK' : 'They are OK';
@@ -1455,7 +1478,15 @@ async function loadEvents(earlier = false) {
   const rows = await response.json();
   const last = rows.at(-1)?.id ?? 0;   // what came over the socket while this was asked for stays (third review)
   events = earlier ? [...rows, ...events] : [...rows, ...events.filter((e) => e.id > last)];
+  if (!earlier) eventsBehind = false;
+  if (events.length > EVENTS_KEPT) {
+    // further back, the newest go: page after page of Show earlier grew the list and the table past EVENTS_KEPT
+    // (Codex's review 19B); Show latest brings them back
+    events = events.slice(0, EVENTS_KEPT);
+    eventsBehind = true;
+  }
   $('events-earlier').hidden = rows.length < EVENTS_PAGE;
+  $('events-latest').hidden = !eventsBehind;
   renderEvents();
 }
 
@@ -1483,6 +1514,7 @@ function renderEvents() {
 const EVENTS_KEPT = 1000;
 
 function addEvent(entry) {
+  if (eventsBehind) return;   // showing earlier ones: the newest are for Show latest, not this end of the list
   events.push(entry);
   if (events.length > EVENTS_KEPT) {
     events.splice(0, events.length - EVENTS_KEPT);
@@ -1690,6 +1722,7 @@ function render() {
   const g = current();
   safely(renderCare, g);
   safely(renderCareBar);
+  safely(announceCare, g);
   safely(renderSources);
   safely(showWake, hub?.voice);
   safely(() => volume.show(hub?.voice));
@@ -2168,6 +2201,7 @@ $('room-trace').addEventListener('click', () => startDrill('trace'));
 $('zone-places').addEventListener('click', () => startDrill('places'));
 $('event-filter').addEventListener('change', () => loadEvents());
 $('events-earlier').addEventListener('click', () => loadEvents(true));
+$('events-latest').addEventListener('click', () => loadEvents(false));
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());
 $('zone-discard').addEventListener('click', () => editor.discard());

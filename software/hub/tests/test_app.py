@@ -19,8 +19,8 @@ class Launching(unittest.TestCase):
 
     def test_the_hub_is_started_and_left_running_when_the_window_closes(self):
         """The user, 11/21: closing the window closed the Hub, which nobody asked for."""
-        with mock.patch.object(app, "port_holder", return_value=None), mock.patch.object(app, "start_hub") as start, \
-                mock.patch.object(app, "hub_is_up", return_value=True), mock.patch.object(app, "open_window"):
+        with mock.patch.object(app, "port_holder", side_effect=[None, "hub", "hub"]), \
+                mock.patch.object(app, "start_hub") as start, mock.patch.object(app, "open_window"):
             app.main()
         start.assert_called_once()
         self.assertFalse(hasattr(app, "close_hub"))
@@ -36,11 +36,28 @@ class Launching(unittest.TestCase):
 
     def test_a_hub_that_did_not_start_is_said(self):
         with mock.patch.object(app, "port_holder", return_value=None), mock.patch.object(app, "start_hub"), \
-                mock.patch.object(app, "hub_is_up", return_value=False), mock.patch.object(app, "open_window") as window, \
-                mock.patch.object(app, "say") as said:
+                mock.patch.object(app, "open_window") as window, mock.patch.object(app, "say") as said:
             app.main()
         window.assert_not_called()
         self.assertIn("did not start", said.call_args.args[0])
+
+    def test_a_port_held_and_not_known_starts_nothing_and_opens_no_window(self):
+        """Codex's review 19B: whatever held the port and dropped the connection was taken for the Hub."""
+        with mock.patch.object(app, "port_holder", return_value="busy"), mock.patch.object(app, "start_hub") as start, \
+                mock.patch.object(app, "open_window") as window, mock.patch.object(app, "say") as said, \
+                mock.patch.object(app.time, "sleep"), mock.patch.object(app, "START_TIMEOUT_S", 0):
+            app.main()
+        start.assert_not_called()
+        window.assert_not_called()
+        self.assertIn("has not said it is S²I Hub", said.call_args.args[0])
+
+    def test_a_busy_hub_that_then_says_so_gets_its_window(self):
+        with mock.patch.object(app, "port_holder", side_effect=["busy", "busy", "hub"]), \
+                mock.patch.object(app, "start_hub") as start, mock.patch.object(app, "open_window") as window, \
+                mock.patch.object(app.time, "sleep"):
+            app.main()
+        start.assert_not_called()
+        window.assert_called_once()
 
     def test_the_hub_does_not_end_with_the_launcher(self):
         with mock.patch.object(app.subprocess, "Popen") as popen, mock.patch.object(app, "hub_is_up", return_value=True), \
@@ -55,16 +72,52 @@ class Launching(unittest.TestCase):
 
 
 class FindingTheHub(unittest.TestCase):
-    def test_a_hub_is_there_when_something_holds_the_port_however_slow_it_answers(self):
+    def test_a_port_held_with_no_answer_is_busy_not_the_hub(self):
         import socket
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             with mock.patch.object(app, "PORT", listener.getsockname()[1]):
-                self.assertTrue(app.hub_is_up())   # nothing ever answers on it
+                self.assertEqual(app.port_holder(), "busy")   # nothing ever answers on it
+                self.assertFalse(app.hub_is_up())
             port = listener.getsockname()[1]
         with mock.patch.object(app, "PORT", port):
-            self.assertFalse(app.hub_is_up())
+            self.assertIsNone(app.port_holder())
+
+    def serve(self, reply):
+        """A listener on a free port that answers every connection with reply(connection), on its own thread."""
+        import socket
+        import threading
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        self.addCleanup(listener.close)
+
+        def run():
+            while True:
+                try:
+                    connection, _ = listener.accept()
+                except OSError:
+                    return
+                with connection:
+                    reply(connection)
+        threading.Thread(target=run, daemon=True).start()
+        return listener.getsockname()[1]
+
+    def test_a_connection_dropped_unanswered_is_not_the_hub(self):
+        """Codex's review 19B: a listener that closed the HTTP connection was taken for the Hub."""
+        port = self.serve(lambda connection: connection.recv(1024))   # reads the request, closes without a word
+        with mock.patch.object(app, "PORT", port):
+            self.assertEqual(app.port_holder(), "busy")
+
+    def test_an_answer_that_is_not_http_is_another_program(self):
+        """Codex's review 19B: a status line that was not HTTP raised in the launcher."""
+        def garbage(connection):
+            connection.recv(1024)
+            connection.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+        port = self.serve(garbage)
+        with mock.patch.object(app, "PORT", port):
+            self.assertEqual(app.port_holder(), "other")
 
     def test_a_program_that_answers_otherwise_is_not_the_hub(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

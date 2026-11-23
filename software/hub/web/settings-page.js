@@ -224,15 +224,21 @@ export class SettingsPage {
   }
 
   // Every field from what the Hub has, but the one being typed in: saving another rewrote it under the cursor (review of
-  // 11/23, B-081). all: that one too, to put back a value the Hub refused.
-  fill(all = false) {
+  // 11/23, B-081).
+  fill() {
     const typing = document.activeElement;
     for (const [id, path, type] of FIELDS) {
       const field = $(id);
-      if (!all && field === typing && type !== 'check') continue;
+      if (field === typing && type !== 'check') continue;
       show(field, type, read(this.values, path));
     }
     $('set-test').disabled = !(this.values.notify.ntfy_url || this.values.notify.webhook_url);
+  }
+
+  // A value the Hub refused, or a switch kept on, put back in its own field alone: filling every field put back what
+  // was being typed in another, when the refusal came after the cursor had moved on (Codex's review 19B).
+  putBack(field, path, type) {
+    show(field, type, read(this.values, path));
   }
 
   say(text, bad = false) {
@@ -243,7 +249,7 @@ export class SettingsPage {
 
   async change(field, path, type) {
     if (!(await confirmSafety(path, take(field, type)))) {
-      this.fill(true);   // kept on: the switch goes back
+      this.putBack(field, path, type);   // kept on: the switch goes back
       return;
     }
     try {
@@ -251,7 +257,7 @@ export class SettingsPage {
       const body = await response.json().catch(() => null);
       const ours = path.startsWith('homeassistant.');
       if (!response.ok) {
-        this.fill(true);
+        this.putBack(field, path, type);
         this.say(this.reason(body?.detail), true);
         if (ours) this.note(this.reason(body?.detail), true);
         else this.fieldError(field, this.reason(body?.detail));

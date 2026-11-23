@@ -390,18 +390,79 @@ class ModelsThere(unittest.TestCase):
         from s2i_hub.voice.worker_client import missing
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
             models = Path(folder)
-            (models / WK.KWS_DIR).mkdir()
-            (models / WK.SENSEVOICE_DIR).mkdir()
+            self.whole(models, WK.KWS_DIR, WK.KWS_FILES)
+            self.whole(models, WK.SENSEVOICE_DIR, WK.SENSEVOICE_FILES)
             gaps = missing(system.executable, models, "full", "0.6B")
             self.assertEqual(len(gaps), 1)
             self.assertIn("Qwen3-TTS-12Hz-0.6B", gaps[0])
             self.assertEqual(missing(system.executable, models, "light", "0.6B"), [], "light speaks with nothing loaded")
-            snapshot = models / "hf" / "models--Qwen--Qwen3-TTS-12Hz-0.6B-CustomVoice" / "snapshots" / "abc"
-            snapshot.mkdir(parents=True)
-            (snapshot / "config.json").write_text("{}", encoding="utf-8")
+            self.snapshot(models, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
             self.assertEqual(missing(system.executable, models, "full", "0.6B"), [])
-            (models / WK.SENSEVOICE_DIR).rmdir()
+            for name in WK.SENSEVOICE_FILES.values():
+                (models / WK.SENSEVOICE_DIR / name).unlink()
             self.assertEqual(len(missing(system.executable, models, "light", "0.6B")), 1, "nothing to write down speech")
+
+    @staticmethod
+    def whole(models, folder, files):
+        for name in files.values():
+            path = models / folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name == "tokenizer":
+                path.mkdir()
+            else:
+                path.write_bytes(b"x")
+
+    @staticmethod
+    def snapshot(models, repo):
+        snapshot = models / "hf" / ("models--" + repo.replace("/", "--")) / "snapshots" / "abc"
+        snapshot.mkdir(parents=True)
+        (snapshot / "config.json").write_text("{}", encoding="utf-8")
+
+    def test_empty_folders_are_not_models(self):
+        """Codex's review 19B: two empty folders passed, and the worker needs the files in them."""
+        import os
+        import sys as system
+        from s2i_hub.voice.worker_client import missing
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            (models / WK.KWS_DIR).mkdir()
+            (models / WK.SENSEVOICE_DIR).mkdir()
+            gaps = missing(system.executable, models, "light", "0.6B")
+            self.assertEqual(len(gaps), 2, gaps)
+            self.assertIn("tokens.txt", gaps[0])
+
+    def test_a_cpu_model_left_half_installed_is_said(self):
+        """The worker takes the CPU one whenever its folder is there: an install that stopped part way left it to fail."""
+        import os
+        import sys as system
+        from s2i_hub.voice.worker_client import missing
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            self.whole(models, WK.KWS_DIR, WK.KWS_FILES)
+            self.whole(models, WK.SENSEVOICE_DIR, WK.SENSEVOICE_FILES)
+            (models / WK.ASR_CPU_DIR).mkdir()
+            (models / WK.ASR_CPU_DIR / "encoder.int8.onnx").write_bytes(b"x")
+            gaps = missing(system.executable, models, "light", "0.6B")
+            self.assertEqual(len(gaps), 1)
+            self.assertIn("not whole", gaps[0])
+            self.whole(models, WK.ASR_CPU_DIR, {k: v for k, v in WK.ASR_CPU_FILES.items() if k != "encoder"})
+            self.assertEqual(missing(system.executable, models, "light", "0.6B"), [])
+
+    def test_the_gpu_model_alone_needs_cuda(self):
+        import os
+        import sys as system
+        from s2i_hub.voice import worker_client
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            self.whole(models, WK.KWS_DIR, WK.KWS_FILES)
+            self.snapshot(models, WK.ASR_MODEL)
+            self.snapshot(models, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
+            with mock.patch.object(worker_client, "has_cuda", return_value=True):
+                self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [])
+            with mock.patch.object(worker_client, "has_cuda", return_value=False):
+                gaps = worker_client.missing(system.executable, models, "full", "0.6B")
+            self.assertEqual(len(gaps), 1, "no CUDA: SenseVoice is what it loads, and it is not there")
+            self.assertIn(WK.SENSEVOICE_DIR, gaps[0])
 
 
 class DayCounts(unittest.TestCase):
@@ -417,6 +478,24 @@ class DayCounts(unittest.TestCase):
             day = insights.report(insights.today["day"])
             self.assertAlmostEqual(day["watched_s"], 59.95, delta=.2, msg="watched once, by either")
             self.assertAlmostEqual(day["frames"] / day["due_frames"], 1.0, delta=.01)
+
+    def test_a_day_written_before_due_frames_keeps_its_own(self):
+        """Codex's review 19B: a day file from before, 100 frames in 20 s at 10 a second (50%), and 10 more frames
+        after the update read 100%, all 110 set against the 9 come due since."""
+        import json
+        from datetime import datetime
+        from s2i_hub.insights import Insights
+        with tempfile.TemporaryDirectory() as folder:
+            start = 1_763_900_000_000
+            day = datetime.fromtimestamp(start / 1000).strftime("%Y-%m-%d")
+            (Path(folder) / f"{day}.json").write_text(json.dumps(
+                {"day": day, "frames": 100, "watched_s": 20.0, "expected_fps": 10.0}), encoding="utf-8")
+            insights = Insights(Path(folder))
+            for k in range(10):
+                insights.frame([], start + k * 100, 10, "gw-1")
+            report = insights.report(day)
+            self.assertEqual(report["frames"], 110)
+            self.assertAlmostEqual(report["due_frames"], 200 + 9, delta=.01)   # 20 s at 10 a second, then 9 gaps of 0.1 s
 
     def test_cells_count_the_time_as_it_comes(self):
         """B-093: rounded each frame, 0.08 s a frame counted 0.1 at 12.5 a second, and 0.05 counted nothing at 20."""

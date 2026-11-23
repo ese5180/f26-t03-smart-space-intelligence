@@ -57,7 +57,12 @@ class Insights:
             except ValueError:
                 return blank  # A file cut short by a power loss costs that day's totals, not the Hub.
             if isinstance(stored, dict):
-                return {**blank, **{key: value for key, value in stored.items() if key in blank and key != "day" and _fits(value, blank[key])}}
+                day_kept = {**blank, **{key: value for key, value in stored.items() if key in blank and key != "day" and _fits(value, blank[key])}}
+                if "due_frames" not in stored:
+                    # written before due_frames was: what was due then by the old reckoning, so the frames counted
+                    # then are not set against what comes due from now only (Codex's review 19B, B-109)
+                    day_kept["due_frames"] = day_kept["watched_s"] * day_kept["expected_fps"]
+                return day_kept
         return blank
 
     def _day(self, t_ms):

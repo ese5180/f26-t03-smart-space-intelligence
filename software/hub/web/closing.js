@@ -24,6 +24,7 @@ export class Closing {
     this.closed = false;
     this.timer = null;
     this.looking = null;
+    this.round = 0;   // counts the rounds of looking: an answer to an earlier one says nothing now
     $('close-open').addEventListener('click', () => this.ask());
     $('close-dialog').addEventListener('close', () => {
       if ($('close-dialog').returnValue === 'close') this.close();
@@ -61,16 +62,28 @@ export class Closing {
   gone() {
     if (!this.closed) this.finished([]);
     clearInterval(this.looking);
+    const round = ++this.round;
+    let asking = false;   // one look at a time: two in the air, the slower one came back after Back (Codex's review 19B)
     this.looking = setInterval(async () => {
+      if (asking) return;
+      asking = true;
       try {
-        if ((await fetch('/api/windows', {cache: 'no-store'})).ok) this.cameBack();
-      } catch { /* still closed */ }
+        const there = (await fetch('/api/windows', {cache: 'no-store'})).ok;
+        if (there && round === this.round) this.cameBack();
+      } catch { /* still closed */ } finally {
+        asking = false;
+      }
     }, LOOK_AGAIN_MS);
   }
 
-  cameBack() {
+  stopLooking() {
+    this.round++;
     clearInterval(this.looking);
     this.looking = null;
+  }
+
+  cameBack() {
+    this.stopLooking();
     this.closed = false;
     this.closing = false;
     this.show('S²I Hub is running again', [], 'It was started again after it closed. Go back to see the room.', true);
@@ -91,6 +104,7 @@ export class Closing {
   // Back to the page, connected again if the connection went: hidden over a closed connection, the page stood still with
   // no word of it (B-076)
   back() {
+    this.stopLooking();   // a look still in the air when Back was pressed opened this again
     $('closed-screen').hidden = true;
     this.reconnect();
   }

@@ -33,5 +33,80 @@ class CareWords(unittest.TestCase):
             self.assertIn("in the recording", words["note"])
 
 
+ANNOUNCE = Path(__file__).resolve().parent / "js" / "announce_care.js"
+
+
+@unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
+class AnnounceCare(unittest.TestCase):
+    """Codex's review 19B, B-083: the card and the bar wrote their titles to the one region in turn at every redraw,
+    and an alarm begun with the same title as one just ended was not said."""
+
+    def test_one_title_once_for_each_concern_and_stage(self):
+        command, env = runtime()
+        done = subprocess.run([*command, str(ANNOUNCE), str(WEB / "app.js")], env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        steps = {line["name"]: line["writes"] for line in map(json.loads, done.stdout.splitlines())}
+        self.assertEqual(steps["first"], ["", "Someone may need help"])
+        self.assertEqual(steps["again"], [], "drawn again: nothing said again")
+        self.assertEqual(steps["over"], [""])
+        self.assertEqual(steps["a new one, the same words"], ["", "Someone may need help"])
+        self.assertEqual(steps["its check, then its alarm"], ["", "Is everyone OK?"])
+        self.assertEqual(steps["its alarm"], ["", "Someone may need help"])
+        self.assertEqual(steps["two rooms"], ["", "Someone may need help (Room 12)"], "the louder, with its room")
+
+
+PUT_BACK = Path(__file__).resolve().parent / "js" / "settings_put_back.js"
+
+
+@unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
+class SettingsPutBack(unittest.TestCase):
+    def test_a_late_refusal_puts_back_its_own_field_only(self):
+        """Codex's review 19B, B-081: the room name refused after the cursor had moved on, and 22:4 being typed in the
+        night's start went back to 21:00."""
+        command, env = runtime()
+        done = subprocess.run([*command, str(PUT_BACK), str(WEB / "settings-page.js")], env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        self.assertEqual(json.loads(done.stdout), {"room": "Room 1", "from": "22:4"})
+
+
+CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
+
+
+@unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
+class ClosingBack(unittest.TestCase):
+    def test_a_look_answered_after_back_opens_nothing(self):
+        """Codex's review 19B, B-076: two looks in the air; the first said the Hub was back, Back was pressed, and the
+        slower one opened the closed screen again."""
+        command, env = runtime()
+        done = subprocess.run([*command, str(CLOSING), str(WEB / "closing.js")], env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        looks, first, after = json.loads(done.stdout)
+        self.assertEqual(looks, {"looks_in_the_air": 1}, "one look at a time")
+        self.assertEqual(first["after_first"], "shown")
+        self.assertEqual(after, {"after_back": "hidden"})
+
+
+EVENTS = Path(__file__).resolve().parent / "js" / "events_kept.js"
+
+
+@unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
+class EventsKept(unittest.TestCase):
+    def test_history_keeps_to_its_limit_whichever_way_it_grows(self):
+        """Codex's review 19B, B-077: Show earlier five times from the first page left 1200 in the list and the table."""
+        command, env = runtime()
+        done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        earlier, live, latest, many = json.loads(done.stdout)
+        self.assertEqual(earlier, {"after_earlier": 1000, "behind": True, "latest_shown": True, "oldest": 3801,
+                                   "newest": 4800}, "further back, the newest go; Show latest is offered")
+        self.assertEqual(live["after_live"], 1000, "showing earlier ones, a new one waits for Show latest")
+        self.assertEqual(latest, {"after_latest": 200, "behind": False, "newest": 5000})
+        self.assertEqual(many, {"after_many_live": 1000, "rows": 1000})
+
+
 if __name__ == "__main__":
     unittest.main()

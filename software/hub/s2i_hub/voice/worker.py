@@ -41,7 +41,11 @@ HEARD_KEPT = 8                # sentences of one stream waiting to be written do
 WRITING_STUCK_S = 45          # one sentence written down for longer than this: the worker stops answering pings
 WAKE_ALONE_S = .7             # this little speech after the keyword spotter fired: the wake word was said on its own
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
+KWS_FILES = {"tokens": "tokens.txt", "encoder": "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx",
+             "decoder": "decoder-epoch-13-avg-2-chunk-16-left-64.onnx",
+             "joiner": "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"}
 SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
+SENSEVOICE_FILES = {"model": "model.int8.onnx", "tokens": "tokens.txt"}
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
 
 
@@ -63,6 +67,8 @@ def local_model(models, repo):
 # the GPU one but for one character, in 485 ms (median, 4 threads) against 509 ms, and with no graphics memory at all
 # (1.46 GB saved) and nothing to share the GPU with while the speech model captures its graphs. Used when present.
 ASR_CPU_DIR = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"
+ASR_CPU_FILES = {"conv_frontend": "conv_frontend.onnx", "encoder": "encoder.int8.onnx", "decoder": "decoder.int8.onnx",
+                 "tokenizer": "tokenizer"}
 ASR_HOTWORDS = "小i,S2I"       # the wake words written down right: 14 of 16 samples, against 10 without
 TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while speaking
               "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}   # 4.4 GB, and can be told how to speak (style)
@@ -364,11 +370,8 @@ class Worker:
         def spotter(name, lines):
             keywords = self.models / name
             keywords.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            return sherpa_onnx.KeywordSpotter(
-                tokens=str(kws / "tokens.txt"), encoder=str(kws / "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx"),
-                decoder=str(kws / "decoder-epoch-13-avg-2-chunk-16-left-64.onnx"),
-                joiner=str(kws / "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx"), keywords_file=str(keywords),
-                num_threads=1)
+            return sherpa_onnx.KeywordSpotter(**{key: str(kws / name) for key, name in KWS_FILES.items()},
+                                              keywords_file=str(keywords), num_threads=1)
         self.kws = spotter("wake-keywords.txt", KEYWORDS)
         self.kws_stream = self.kws.create_stream()
         self.stop_kws = spotter("stop-keywords.txt", STOP_KEYWORDS)
@@ -384,8 +387,7 @@ class Worker:
         if (self.models / ASR_CPU_DIR).exists():
             d = self.models / ASR_CPU_DIR
             self.asr_cpu = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
-                conv_frontend=str(d / "conv_frontend.onnx"), encoder=str(d / "encoder.int8.onnx"),
-                decoder=str(d / "decoder.int8.onnx"), tokenizer=str(d / "tokenizer"), num_threads=4,
+                **{key: str(d / name) for key, name in ASR_CPU_FILES.items()}, num_threads=4,
                 max_new_tokens=96, hotwords=ASR_HOTWORDS)
             self.asr = None
             self.asr_name = "Qwen3-ASR-0.6B int8 (CPU)"
@@ -401,7 +403,7 @@ class Worker:
         else:
             d = self.models / SENSEVOICE_DIR
             self.sensevoice = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-                model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"), num_threads=4, use_itn=True,
+                **{key: str(d / name) for key, name in SENSEVOICE_FILES.items()}, num_threads=4, use_itn=True,
                 language="auto")
             self.asr = None
             self.asr_name = "SenseVoice-Small (CPU)"

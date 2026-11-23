@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import threading
 import time
@@ -123,23 +124,41 @@ def start_log(path):
     return log
 
 
+def has_cuda():
+    """Whether this computer has an NVIDIA driver to run CUDA, without importing torch here (seconds): its library on
+    Windows, nvidia-smi elsewhere."""
+    if os.name == "nt":
+        return (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvcuda.dll").is_file()
+    return shutil.which("nvidia-smi") is not None
+
+
 def missing(python, models, mode="full", tts="0.6B"):
-    """What is missing for the worker to start and do its work, or [] when nothing is: the wake word's model, one to
-    write down what is said (on the CPU, or the GPU's already here in full), and in full the voice it speaks with,
-    already here (with no internet it waited on Hugging Face and failed). Only two were looked for, and a worker
-    without its speech model started, and stopped (review of 11/23, B-073). Telling voices apart is a model it can
-    do without."""
+    """What is missing for the worker to start and do its work, or [] when nothing is, by the files the worker loads,
+    in the order it chooses: the wake word's model, one to write down what is said (the CPU one if its folder is there,
+    the GPU one in full with CUDA, else SenseVoice), and in full the voice it speaks with, already here (with no
+    internet it waited on Hugging Face and failed). Only two were looked for, and a worker without its speech model
+    started, and stopped (review of 11/23, B-073); then folders only, and empty ones passed (Codex's review 19B).
+    Telling voices apart is a model it can do without."""
     from . import worker as W   # its names only: it imports nothing heavy until it runs
     models = Path(models)
     gaps = []
+
+    def lacking(folder, files):
+        return [name for name in files.values() if not (models / folder / name).exists()]
     if not Path(python).exists():
         gaps.append(f"the voice environment ({python}); run install.ps1 -Voice")
-    if not (models / W.KWS_DIR).exists():
-        gaps.append(f"the model {W.KWS_DIR} in {models}; run install.ps1 -Voice")
-    hears = ((models / W.ASR_CPU_DIR).exists() or (models / W.SENSEVOICE_DIR).exists()
-             or (mode == "full" and W.local_model(models, W.ASR_MODEL) != W.ASR_MODEL))
-    if not hears:
-        gaps.append(f"a model to write down speech ({W.ASR_CPU_DIR} or {W.SENSEVOICE_DIR}) in {models}; run install.ps1 -Voice")
+    if lacking(W.KWS_DIR, W.KWS_FILES):
+        gaps.append(f"the model {W.KWS_DIR} in {models} ({', '.join(lacking(W.KWS_DIR, W.KWS_FILES))}); run install.ps1 -Voice")
+    if (models / W.ASR_CPU_DIR).exists():
+        # the worker takes this one whenever its folder is there, whole or not
+        if lacking(W.ASR_CPU_DIR, W.ASR_CPU_FILES):
+            gaps.append(f"the model {W.ASR_CPU_DIR} in {models} is not whole "
+                        f"({', '.join(lacking(W.ASR_CPU_DIR, W.ASR_CPU_FILES))}); run install.ps1 -Voice")
+    elif mode == "full" and W.local_model(models, W.ASR_MODEL) != W.ASR_MODEL and has_cuda():
+        pass   # the GPU one
+    elif lacking(W.SENSEVOICE_DIR, W.SENSEVOICE_FILES):
+        gaps.append(f"a model to write down speech on this computer ({W.ASR_CPU_DIR} or {W.SENSEVOICE_DIR}) in "
+                    f"{models}; run install.ps1 -Voice")
     voice = W.TTS_MODELS.get(tts, W.TTS_MODELS["0.6B"])
     if mode == "full" and W.local_model(models, voice) == voice:
         gaps.append(f"the speech model {voice} in {models / 'hf'}; run install.ps1 -Voice")

@@ -1,0 +1,51 @@
+// Runs app.js's own loadEvents and addEvent against a stand-in page and store, for tests/test_care_words.py (Codex's
+// review 19B, B-077): Show earlier five times from the first page, then events as they happen, then Show latest.
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+
+function take(name) {
+  const start = src.search(new RegExp(`^(async function ${name}\\b|function ${name}\\b|const ${name}\\b|let ${name}\\b)`, 'm'));
+  if (start < 0) throw new Error(`no ${name}`);
+  const rest = src.slice(start);
+  const first = rest.split('\n')[0];
+  if (/^(let|const) \w+ = [^{]*;/.test(first)) return first;
+  const end = rest.search(/^\}[;]?\s*$/m);
+  return rest.slice(0, end + rest.slice(end).indexOf('\n'));
+}
+
+const parts = ['events', 'eventsBehind', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
+  new RegExp(`^(async function|function|const|let) ${p}\\b`, 'm').test(src));
+const els = {};
+const el = (id) => (els[id] ??= {id, hidden: true, value: 'all', children: [], prepend(row) { this.children.unshift(row); },
+  get lastElementChild() { const body = this; return {remove: () => body.children.pop()}; }});
+const NEWEST = 5000;
+const ctx = {
+  console, JSON, URLSearchParams, Math, Array,
+  $: el, selected: 'gw-1', page: 'history', rendered: [], out: [],
+  renderEvents() { ctx.rendered.push(vm.runInContext('events.length', ctx)); },
+  eventRow: (entry) => entry,
+  fetch: async (url) => {
+    const query = new URLSearchParams(url.split('?')[1]);
+    const before = Number(query.get('before_id') ?? NEWEST + 1);
+    const limit = Number(query.get('limit'));
+    const rows = [];
+    for (let id = Math.max(1, before - limit); id < before; id++) rows.push({id, kind: 'zone.entered', t_ms: id});
+    return {ok: true, json: async () => rows};
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(`${parts.map(take).join('\n')}
+(async () => {
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  out.push({after_earlier: events.length, behind: eventsBehind, latest_shown: !$('events-latest').hidden,
+            oldest: events[0].id, newest: events.at(-1).id});
+  addEvent({id: ${NEWEST} + 1, kind: 'zone.entered', t_ms: 1});
+  out.push({after_live: events.length, rows: $('event-rows').children.length});
+  await loadEvents(false);
+  out.push({after_latest: events.length, behind: eventsBehind, newest: events.at(-1).id});
+  for (let n = 0; n < 1200; n++) addEvent({id: ${NEWEST} + 2 + n, kind: 'zone.entered', t_ms: 1});
+  out.push({after_many_live: events.length, rows: $('event-rows').children.length});
+})().then(() => console.log(JSON.stringify(out)));
+`, ctx);

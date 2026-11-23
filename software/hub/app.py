@@ -3,6 +3,7 @@
 Closing the window leaves the Hub running and watching the room (the user, 11/21: the Hub had closed with its last
 window, which nobody asked for). Its On switch stops and starts the radar, the light strip and the voice assistant;
 Close S²I Hub, in Settings or on the desktop (stop.ps1), closes the Hub itself."""
+import http.client
 import json
 import os
 from pathlib import Path
@@ -31,11 +32,11 @@ BROWSERS = (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 
 def port_holder():
-    """Who holds the port: "hub", "other" (another program), or None. A Hub too busy to answer within a second is still
-    there (the replays of 11/19), and a second Hub started beside it ran its gateways and the assistant before failing
-    to take the port (backend review, 11/21): a port that answers no HTTP in time is taken for a busy Hub. Another
-    program on it was taken for the Hub, and the window opened on it (review of 11/23, B-105). The Hub takes the port
-    only once it has started, so "hub" also says it is ready."""
+    """Who holds the port: "hub" (it said so), "other" (another program: it answered, and not as the Hub does),
+    "busy" (something holds it and has not said what it is), or None. Another program on it was taken for the Hub, and
+    the window opened on it (review of 11/23, B-105); one that dropped the connection was taken for the Hub too, and an
+    answer that was not HTTP stopped the launcher (Codex's review 19B). The Hub takes the port only once it has
+    started, so "hub" also says it is ready."""
     try:
         with socket.create_connection(("127.0.0.1", PORT), timeout=1):
             pass
@@ -45,10 +46,26 @@ def port_holder():
         with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/windows", timeout=3) as answer:
             said = json.loads(answer.read().decode("utf-8"))
         return "hub" if isinstance(said, dict) and "open" in said else "other"
-    except (urllib.error.HTTPError, ValueError, UnicodeDecodeError):
+    except urllib.error.HTTPError:
         return "other"   # it answered, and not as the Hub does
+    except (ConnectionError, http.client.RemoteDisconnected):
+        return "busy"    # took the connection and let it go unanswered: a Hub starting or stopping, or not one
+    except (http.client.HTTPException, ValueError, UnicodeDecodeError):
+        return "other"   # an answer, but not HTTP, or not the Hub's
+    except urllib.error.URLError as error:
+        return None if isinstance(error.reason, ConnectionRefusedError) else "busy"
     except OSError:
-        return "hub"     # took the connection and has not answered yet: busy
+        return "busy"    # took the connection and has not answered yet: a Hub too busy, or not one
+
+
+def held_until_known(seconds=START_TIMEOUT_S):
+    """Waits for whatever holds the port to say what it is, for up to seconds: "hub", "other", None, or still "busy"."""
+    deadline = time.monotonic() + seconds
+    holder = port_holder()
+    while holder == "busy" and time.monotonic() < deadline:
+        time.sleep(.5)
+        holder = port_holder()
+    return holder
 
 
 def hub_is_up():
@@ -93,15 +110,24 @@ def open_window():
 
 def main():
     holder = port_holder()
-    if holder == "other":
-        say(f"Another program is using port {PORT}, so S²I Hub cannot start. Close that program, then open S²I Hub again.")
-        return
-    if holder is None:
+    if holder == "busy":
+        # held, and not yet known: no second Hub beside it, and no window on what may not be one
+        holder = held_until_known()
+    elif holder is None:
         start_hub()
-        if not hub_is_up():
+        holder = held_until_known() if port_holder() == "busy" else port_holder()
+        if holder is None:
             say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
             return
-    open_window()
+    if holder == "hub":
+        open_window()
+    elif holder == "other":
+        say(f"Another program is using port {PORT}, so S²I Hub cannot start. Close that program, then open S²I Hub again.")
+    elif holder == "busy":
+        say(f"Something holds port {PORT} and has not said it is S²I Hub. If S²I Hub is busy, open it again in a "
+            f"moment; if not, close the program using the port. Its log is {LOG}.")
+    else:
+        say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
 
 
 if __name__ == "__main__":

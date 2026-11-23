@@ -565,10 +565,10 @@ class CareWatch:
                 continue
             entry = {"track": track, "stage": watch.stage, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost,
                      "still_s": round((t_ms - watch.still_ms) / 1000), "x": round(watch.x, 2), "y": round(watch.y, 2),
-                     "said_fine": watch.said_fine}
+                     "said_fine": watch.said_fine, "since_ms": watch.still_ms}   # which concern it is, for the page
             if worst is None or watch.stage == ALERT:
                 worst = entry
         if self.called_ms is not None and (worst is None or worst["stage"] != ALERT):
             worst = {"track": None, "stage": ALERT, "abrupt": False, "floor": False, "lost": False, "voice": "help",
-                     "still_s": round((t_ms - self.called_ms) / 1000), "x": None, "y": None}
+                     "still_s": round((t_ms - self.called_ms) / 1000), "x": None, "y": None, "since_ms": self.called_ms}
         return worst
