@@ -415,36 +415,28 @@ static bool stream_silent(k_timeout_t window)
 }
 
 /*
- * Only report the radar as stopped once the stream has gone quiet; a missed
- * "Done" alone does not prove the sensor stopped transmitting.
+ * Stopped only on the radar's own word: its CLI answering sensorStop (radar_sync: the prompt back, no error) at either
+ * rate, and then quiet at the stream's rate. Quiet alone also comes from a broken or idle receive line, and the radar
+ * may still be measuring with its reset wire off: that was called stopped (Codex's review 9, B-040). With no answer
+ * the state stays error or unknown, and the Hub says it cannot confirm the radar has stopped.
  */
 static int radar_stop(void)
 {
 	atomic_set(&count_errors, 0);
 
-	/* A reset stops the sensor at once and leaves it idle at 115200. */
+	/* A reset stops the sensor at once and leaves it idle at 115200, when the wire is fitted. */
 	radar_hw_reset();
-	if (stream_silent(K_MSEC(300))) {
-		rx_stop();
-		return 0;
-	}
-	LOG_WRN("radar still streaming after reset; is J9-10 wired to D2?");
-
 	for (int attempt = 0; attempt < STOP_ATTEMPTS; attempt++) {
-		/* Restart reception exactly as radar_sync() does before its stop. */
-		int err = set_baud(RADAR_STREAM_BAUD);
+		int err = radar_sync();
 
-		if (err == 0) {
-			err = cli_cmd("sensorStop 0", STOP_TIMEOUT);
-		}
-
-		k_sleep(K_MSEC(200));
-		if (stream_silent(K_MSEC(500))) {
+		if (err == 0 && stream_silent(K_MSEC(500))) {
 			rx_stop();
 			return 0;
 		}
-		LOG_WRN("radar still streaming after sensorStop (%d)", err);
+		LOG_WRN("radar stop not confirmed (%s)", err ? "no answer to sensorStop" : "still sending after it");
+		k_sleep(K_MSEC(200));
 	}
+	rx_stop();
 	return -EIO;
 }
 

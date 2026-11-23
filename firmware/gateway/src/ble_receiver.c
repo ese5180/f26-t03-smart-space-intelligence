@@ -101,6 +101,10 @@ static atomic_t radar_wanted = ATOMIC_INIT(1);
  * (save_radar_switch), not only when the switch changes (Codex's review of 1196308). */
 static atomic_t radar_kept = ATOMIC_INIT(-1);
 static atomic_t radar_keep;   /* a Hub's switch is to be kept */
+/* `s2i_ble stop` lasts until `s2i_ble live`, `live_radar` or `test`, restarts included: kept only in memory, the
+ * restart for a link that would not close started the receiver again at boot (Codex's review 9, B-059). */
+static atomic_t receiver_stopped;
+static atomic_t receiver_stopped_kept = ATOMIC_INIT(-1);   /* as last written to flash; -1 not known */
 
 #ifdef CONFIG_SETTINGS
 static int radar_setting(const char *name, size_t len, settings_read_cb read, void *arg)
@@ -115,7 +119,37 @@ static int radar_setting(const char *name, size_t len, settings_read_cb read, vo
 	return 0;
 }
 SETTINGS_STATIC_HANDLER_DEFINE(s2i_radar, "s2i_radar", NULL, radar_setting, NULL, NULL);
+
+static int receiver_setting(const char *name, size_t len, settings_read_cb read, void *arg)
+{
+	uint8_t stopped;
+
+	if (strcmp(name, "stopped") != 0) { return -ENOENT; }
+	if (len != 1 || read(arg, &stopped, 1) != 1) { return -EINVAL; }
+	atomic_set(&receiver_stopped, stopped ? 1 : 0);
+	atomic_set(&receiver_stopped_kept, stopped ? 1 : 0);
+	if (stopped) { LOG_INF("receiver stopped by s2i_ble stop before this start: stays stopped"); }
+	return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(s2i_ble, "s2i_ble", NULL, receiver_setting, NULL, NULL);
 #endif
+
+/* Tried again each round until it is in flash, like the radar switch. */
+static void save_receiver_stop(void)
+{
+#ifdef CONFIG_SETTINGS
+	atomic_val_t stopped = atomic_get(&receiver_stopped);
+	if (atomic_get(&receiver_stopped_kept) == stopped) { return; }
+	uint8_t value = stopped;
+	int err = settings_save_one("s2i_ble/stopped", &value, sizeof(value));
+	if (err) {
+		static int64_t said;
+		if (k_uptime_get() - said > 60000) { LOG_WRN("receiver stop not kept in flash: %d; trying again", err); said = k_uptime_get(); }
+		return;
+	}
+	atomic_set(&receiver_stopped_kept, stopped);
+#endif
+}
 
 static void save_radar_switch(void)
 {
@@ -783,6 +817,7 @@ static void control(void *a, void *b, void *c)
 			LOG_INF("BLE receiver stopped");
 		}
 		save_radar_switch();
+		save_receiver_stop();
 		/* The radar's link as the switch says, whatever events were lost or came in quick turn (B-040) */
 		struct peer *r = &peers[S2I_ROLE_RADAR];
 		bool want = atomic_get(&radar_wanted);
@@ -815,7 +850,8 @@ static void control(void *a, void *b, void *c)
 			int64_t stale_for = k_uptime_get() - p->stale_at;
 			if (!p->stale || stale_for / CLOSING_RETRY_MS == (stale_for - 100) / CLOSING_RETRY_MS) { continue; }
 			struct bt_conn_info info;
-			if (bt_conn_get_info(p->stale, &info) != 0 || info.state == BT_CONN_STATE_DISCONNECTED) {
+			/* closed only when it says so: a query that fails says nothing (Codex's review 9, B-059) */
+			if (bt_conn_get_info(p->stale, &info) == 0 && info.state == BT_CONN_STATE_DISCONNECTED) {
 				bt_conn_unref(p->stale);
 				p->stale = NULL;
 				LOG_INF("role=%u old link closed at last", p->role);
@@ -887,6 +923,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	else if (!strcmp(argv[1], "live_radar")) { e.err = 3; }
 	else if (!strcmp(argv[1], "test")) { e.err = 2; }
 	else if (!strcmp(argv[1], "stop")) {
+		atomic_set(&receiver_stopped, 1);   /* and after a restart too, until started again */
 		atomic_set(&stop_asked, 1);   /* taken whatever the receiver is doing, a recovery included */
 		shell_print(sh, "Requested stop");
 		return 0;
@@ -897,6 +934,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	else { return -EINVAL; }
 	if (atomic_get(&event_overflow) || resume_mode) { return -EBUSY; }   /* starting again after a lost event */
 	if (k_msgq_put(&events, &e, K_NO_WAIT)) { return -ENOBUFS; }
+	if (e.type == EV_START) { atomic_clear(&receiver_stopped); }   /* started again by hand: no longer kept stopped */
 	shell_print(sh, "Requested %s", argv[1]);
 	if (e.err == 1 || e.err == 3 || e.type == EV_RESUME) { shell_print(sh, "Live target subscription can start radar sensing"); }
 	return 0;
@@ -922,7 +960,11 @@ void s2i_ble_receiver_follow_radar(void)
 	static atomic_t requested;
 	struct event e = {.type = EV_START, .err = 1}; /* the radar and, when it is there, the light node */
 
-	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`. */
+	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`; nor can a restart (receiver_stopped). */
+	if (atomic_get(&receiver_stopped)) {
+		LOG_INF("receiver kept stopped (s2i_ble stop); `s2i_ble live` starts it");
+		return;
+	}
 	if (atomic_cas(&requested, 0, 1) && k_msgq_put(&events, &e, K_NO_WAIT)) {
 		LOG_WRN("radar start request dropped");
 	}

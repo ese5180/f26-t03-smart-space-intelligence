@@ -67,17 +67,16 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define GATEWAY_INFO_LEN 16
 #define GATEWAY_INFO_BUILD_ID 8
 #define GATEWAY_INFO_BUILD_ID_LEN 8
-/* From 0.3.21, in what were three spare bytes: the first three of the hash of the key the running software is signed
- * with, as its own TLVs say, flagged by INFO_KEY. MCUboot started that software, so its bootloader holds that key: what
- * the Hub needs to write a signed application alone over USB (Codex's review 8, B-029). Hubs before it skip them. */
-#define GATEWAY_INFO_KEY 5
-#define GATEWAY_INFO_KEY_LEN 3
-#define INFO_KEY BIT(1)
+/* From 0.3.21, after each GATEWAY_INFO: format 1 and the whole hash of the key the running software is signed with, as
+ * its own TLVs say. MCUboot started that software, so its bootloader holds that key: what the Hub needs to write a
+ * signed application alone over USB (Codex's reviews 8 and 9, B-029). Hubs before it count it unknown and go on. */
+#define BOOT_KEY 11
 #define IMAGE_MAGIC 0x96f3b83d
 #define TLV_INFO_MAGIC 0x6907
 #define TLV_PROTECTED_MAGIC 0x6908
 #define TLV_KEY_HASH 0x01
 #define KEY_HASH_LEN 32
+#define BOOT_KEY_LEN (1 + KEY_HASH_LEN)
 
 #define MESSAGE_MAX MAX(S2I_TARGETS_MAX_LEN, S2I_POINTS_MAX_LEN)
 #define QUEUE_CAP 24
@@ -449,7 +448,9 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 }
 
 /* The hash of the key the running image (slot 0) is signed with, from the TLVs after its code. -ENOENT when it carries
- * none, another error when slot 0 could not be read as an image. */
+ * none, another error when slot 0 could not be read as an image. Every read is checked, and every length is kept
+ * inside the slot and inside its TLV area: a failed read or a wrong magic went on to use what was never read (Codex's
+ * review 9, B-029). */
 static int running_key_hash(uint8_t hash[KEY_HASH_LEN])
 {
 	const struct flash_area *slot;
@@ -459,23 +460,41 @@ static int running_key_hash(uint8_t hash[KEY_HASH_LEN])
 	int err = flash_area_open(PARTITION_ID(slot0_partition), &slot);
 
 	if (err) { return err; }
+	size_t room = slot->fa_size;
+	off_t at = 0, end = 0;
+
 	err = flash_area_read(slot, 0, &image, sizeof(image));
-	if (!err && image.magic != IMAGE_MAGIC) { err = -EINVAL; }
-	off_t at = image.header + image.size;
-	if (!err) { err = flash_area_read(slot, at, &info, sizeof(info)); }
-	if (!err && info.magic == TLV_PROTECTED_MAGIC) {   /* its total counts its own four bytes */
-		at += info.total;
+	if (!err && (image.magic != IMAGE_MAGIC || image.header < sizeof(image) ||
+		     (size_t)image.header + image.size + sizeof(info) > room)) { err = -EINVAL; }
+	if (!err) {
+		at = image.header + image.size;
 		err = flash_area_read(slot, at, &info, sizeof(info));
 	}
-	if (!err && info.magic != TLV_INFO_MAGIC) { err = -EINVAL; }
-	off_t end = at + info.total;
-	for (at += sizeof(info); !err && at + (off_t)sizeof(tlv) <= end; at += sizeof(tlv) + tlv.len) {
+	if (!err && info.magic == TLV_PROTECTED_MAGIC) {   /* its total counts its own four bytes */
+		if (info.total < sizeof(info) || info.total != image.protect || (size_t)at + info.total + sizeof(info) > room) {
+			err = -EINVAL;
+		} else {
+			at += info.total;
+			err = flash_area_read(slot, at, &info, sizeof(info));
+		}
+	}
+	if (!err && (info.magic != TLV_INFO_MAGIC || info.total < sizeof(info) || (size_t)at + info.total > room)) {
+		err = -EINVAL;
+	}
+	if (!err) {
+		end = at + info.total;
+		at += sizeof(info);
+	}
+	while (!err && at + (off_t)sizeof(tlv) <= end) {
 		err = flash_area_read(slot, at, &tlv, sizeof(tlv));
-		if (!err && tlv.type == TLV_KEY_HASH && tlv.len == KEY_HASH_LEN) {
-			err = flash_area_read(slot, at + sizeof(tlv), hash, KEY_HASH_LEN);
+		if (err) { break; }
+		if (at + (off_t)sizeof(tlv) + tlv.len > end) { err = -EINVAL; break; }   /* runs past the TLV area */
+		if (tlv.type == TLV_KEY_HASH) {
+			err = tlv.len == KEY_HASH_LEN ? flash_area_read(slot, at + sizeof(tlv), hash, KEY_HASH_LEN) : -EINVAL;
 			flash_area_close(slot);
 			return err;
 		}
+		at += sizeof(tlv) + tlv.len;
 	}
 	flash_area_close(slot);
 	return err ? err : -ENOENT;
@@ -494,21 +513,27 @@ static bool running_build_id(uint8_t id[GATEWAY_INFO_BUILD_ID_LEN])
 /* Sent only on request: a receiver that never asks sees the original LAN stream. */
 static void send_gateway_info(void)
 {
-	static uint8_t key[KEY_HASH_LEN];
-	static int key_read = 1;   /* 1: not read yet; read once, it cannot change while this software runs */
 	uint8_t info[GATEWAY_INFO_LEN] = {1, APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL,
 					  boot_is_img_confirmed() ? BIT(0) : 0};
 
+	running_build_id(&info[GATEWAY_INFO_BUILD_ID]);
+	send_packet(GATEWAY_INFO, info, sizeof(info));
+}
+
+/* With each GATEWAY_INFO, when the running image says which key signed it; nothing when it does not, and the Hub takes
+ * no key for this board's bootloader. */
+static void send_boot_key(void)
+{
+	static uint8_t key[BOOT_KEY_LEN] = {1};
+	static int key_read = 1;   /* 1: not read yet; read once, it cannot change while this software runs */
+
 	if (key_read == 1) {
-		key_read = running_key_hash(key);
+		key_read = running_key_hash(&key[1]);
 		if (key_read) { LOG_WRN("running image's key hash not read: %d", key_read); }
 	}
 	if (key_read == 0) {
-		info[4] |= INFO_KEY;
-		memcpy(&info[GATEWAY_INFO_KEY], key, GATEWAY_INFO_KEY_LEN);
+		send_packet(BOOT_KEY, key, sizeof(key));
 	}
-	running_build_id(&info[GATEWAY_INFO_BUILD_ID]);
-	send_packet(GATEWAY_INFO, info, sizeof(info));
 }
 
 /* Sent when a node comes or goes, every IDENTITY_EVERY_MS, and on request: a Hub that has never heard of IDENTITY
@@ -575,6 +600,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		/* Which board first: the Hub keeps a trial image only once it knows which gateway says it (B-057) */
 		send_identity();
 		send_gateway_info();
+		send_boot_key();
 		send_radar_state();
 	} else if (packet[5] == LIGHT_COMMAND && registered(sender) &&
 		   (len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN || len == LAN_HEADER + S2I_LIGHT_EFFECT_LEN)) {
