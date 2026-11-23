@@ -594,6 +594,8 @@ class CareMachine(RuleBasedStateMachine):
         told = {(detail["was"], detail["track"]) for kind, detail in notes if kind == "care.adopted"}
         for old, new in self.renamed:
             assert old not in self.stages or (old, new) in told, "a concern carried to a new track with no note"
+            if (old, new) in told:
+                continue   # its note moves it, in turn with the others (a number moved aside first held the new key)
             if old in self.stages:
                 self.stages[new] = self.stages.pop(old)
             if old in self.quiet:
@@ -606,7 +608,10 @@ class CareMachine(RuleBasedStateMachine):
             track = detail["track"]
             if kind == "care.check":
                 assert track not in self.stages, "asked twice about one concern"
-                assert track not in self.quiet, "asked about someone acknowledged who has not moved"
+                waved_then_down = (track in self.quiet and self.quiet[track][3] == "wave" and track in self.care.watches
+                                   and self.care.watches[track].floor)   # B-021, also for a track that took the watch over
+                assert track not in self.quiet or waved_then_down, "asked about someone acknowledged who has not moved"
+                self.quiet.pop(track, None)
                 self.stages[track] = CHECK
                 self.told.discard(track)
             elif kind == "care.alert":
@@ -642,10 +647,13 @@ class CareMachine(RuleBasedStateMachine):
             motion = {"track": next(iter(where), 0), "mean_m_s": 2.0} if hand else None
             for track, spot in where.items():
                 held = self.quiet.get(track)
-                if held and (math.hypot(spot[0] - held[0], spot[1] - held[1]) > STILL_M or posture in UPRIGHT):
+                watch = self.care.watches.get(track)
+                waved_then_down = (held and held[3] == "wave" and posture == FLOOR and watch is not None and not watch.floor)
+                if held and (math.hypot(spot[0] - held[0], spot[1] - held[1]) > STILL_M or posture in UPRIGHT or waved_then_down):
+                    # a wave while up stops saying they are fine once they are on the floor (review of 11/23, B-021)
                     del self.quiet[track]
                 elif held:
-                    self.quiet[track] = (*held[:2], self.now)
+                    self.quiet[track] = (*held[:2], self.now, held[3])
             for track in [track for track, held in self.quiet.items() if track not in where and self.now - held[2] > KEPT_MS]:
                 del self.quiet[track]  # long enough gone not to be the same person
             self.take(self.care.frame(targets, motion, lambda track: resting, self.now, lambda x, y: x > 3, lambda track: posture))
@@ -655,7 +663,7 @@ class CareMachine(RuleBasedStateMachine):
 
     @rule()
     def someone_looks(self):
-        self.quiet = {track: (watch.x, watch.y, self.now) for track, watch in self.care.watches.items() if not watch.lost}
+        self.quiet = {track: (watch.x, watch.y, self.now, "ack") for track, watch in self.care.watches.items() if not watch.lost}
         self.take(self.care.acknowledge())
 
     @precondition(lambda self: self.in_view)
@@ -664,7 +672,8 @@ class CareMachine(RuleBasedStateMachine):
         track = data.draw(st.sampled_from(sorted(self.in_view)))   # a wave comes from a track in the frame
         watch = self.care.watches.get(track)
         if watch and not watch.lost and not watch.floor and watch.stage != ALERT:
-            self.quiet[track] = watch.x, watch.y, self.now
+            source = "ack" if watch.acked else "wave"   # acknowledged is kept until they move, waving or not
+            self.quiet[track] = watch.x, watch.y, self.now, source
         calling = watch is not None and watch.stage != OK and (watch.floor or watch.stage == ALERT) and track not in self.told
         notes = self.care.waved(track)
         assert not calling or kinds(notes) == ["care.waved"], "a wave for help went unheard"
@@ -674,8 +683,9 @@ class CareMachine(RuleBasedStateMachine):
     def frames_stop(self):
         # Kept through a gap: what staff were told of, and a question about someone on the floor (care.py, 11/21: a 3 s
         # gap ended one, and staff were never told)
+        # and since the review of 11/23 (B-003) any concern about someone down, asked about yet or not
         kept = {track for track, stage in self.stages.items()
-                if stage == ALERT or (stage == CHECK and self.care.watches[track].floor)}
+                if stage == ALERT or self.care._down(self.care.watches[track])}
         notes = self.care.no_data()
         assert kinds(notes) == ["care.unknown"] * (len(self.stages) - len(kept)), "a concern ended without a word"
         self.take(notes)
@@ -1261,7 +1271,9 @@ class Pipeline(RuleBasedStateMachine):
         if not self.fresh:
             # Only a concern staff were already told of outlasts a gap in frames (sixth review: a Wi-Fi blip ended the
             # siren with someone still on the floor); nothing new is raised without frames
-            assert snapshot["care"] is None or snapshot["care"]["stage"] == "alert", "a concern without fresh frames"
+            # a concern about someone down is kept, and comes to its alert, without frames (review of 11/23, B-003, B-004)
+            assert (snapshot["care"] is None or snapshot["care"]["stage"] == "alert" or snapshot["care"]["floor"]
+                    or snapshot["care"]["abrupt"]), "a concern without fresh frames"
             assert not self.state.routines.open.keys() - {"dnd", "morning", "silent", "service"}, "a routine open without fresh frames"
         if room == "vacant":
             assert self.run is not None and self.now - self.run >= VACANT_MS, f"vacant after {self.now - (self.run or self.now)} ms of looking"

@@ -120,5 +120,113 @@ class Watch(unittest.TestCase):
         self.assertLess(self.care.snapshot(start + 30_000)["still_s"], 40)
 
 
+class Run:
+    """CareWatch fed frame by frame, every 100 ms: each step is (until_s, {track: (x, y, posture)}). No frames for a step
+    with None, which calls no_data once and then ticks."""
+
+    def __init__(self, care=None):
+        self.care = care or CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        self.notes = []
+        self.t = 0
+
+    def until(self, seconds, tracks, dropped=False):
+        if tracks is None:
+            self.notes += [(self.t, *n) for n in self.care.no_data()]
+        while self.t < seconds * 1000:
+            if tracks is None:
+                self.notes += [(self.t, *n) for n in self.care.tick(self.t)]
+            else:
+                targets = [{"id": k, "x_mm": int(x * 1000), "y_mm": int(y * 1000)} for k, (x, y, _) in tracks.items()]
+                postures = {k: p for k, (_, _, p) in tracks.items()}
+                self.notes += [(self.t, *n) for n in self.care.frame(targets, None, lambda _: False, self.t,
+                                                                         posture=postures.get, dropped=lambda _: dropped)]
+            self.t += 100
+        return self
+
+    def kinds(self):
+        return [kind for _, kind, _ in self.notes]
+
+    def when(self, kind):
+        return next((t / 1000 for t, k, _ in self.notes if k == kind), None)
+
+
+class Beside(unittest.TestCase):
+    """Codex's review of b724da2: whoever is beside someone down is never them."""
+
+    def test_someone_standing_where_a_lost_track_was_does_not_take_the_concern_after_a_gap(self):
+        run = Run().until(12, {1: (1.0, 2.0, "floor")}).until(15, None).until(160, {2: (1.3, 2.0, "stand")})
+        self.assertEqual(run.kinds()[:2], ["care.check", "care.alert"])
+        self.assertNotIn("care.cleared", run.kinds())
+
+    def test_someone_standing_where_a_track_was_lost_does_not_take_the_concern(self):
+        run = Run().until(12, {1: (1.0, 2.0, "floor")}).until(160, {2: (1.3, 2.0, "stand")})
+        self.assertEqual(run.kinds()[:2], ["care.check", "care.alert"])
+
+    def test_someone_standing_beside_after_the_question_does_not_hold_the_alert_back(self):
+        for second in ({1: (1.0, 2.0, "floor"), 2: (1.6, 2.0, "stand")}, {3: (1.3, 2.0, "stand")}):
+            run = Run().until(118, {1: (1.0, 2.0, "floor")}).until(130, second)
+            self.assertEqual(run.kinds(), ["care.check", "care.alert"], second)
+            self.assertLessEqual(run.when("care.alert"), 121.5)
+
+    def test_the_same_person_shown_down_by_a_new_track_and_then_up_ends_it(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(131, {}).until(135, {2: (1.1, 2.0, "floor")})
+        run.until(142, {2: (1.1, 2.0, "stand")})
+        self.assertEqual(run.kinds()[-1], "care.cleared")
+
+
+class NumberMovesOn(unittest.TestCase):
+    def test_one_frame_up_does_not_let_the_number_take_the_alarm_away(self):
+        run = Run().until(132, {1: (1.0, 2.0, "floor")}).until(132.1, {1: (1.0, 2.0, "stand")})
+        run.until(132.2, {1: (1.75, 2.0, "stand")}).until(140, {1: (2.4, 2.0, "stand")})
+        self.assertNotIn("care.cleared", run.kinds())
+        self.assertEqual(run.care.snapshot(run.t)["stage"], ALERT)
+
+    def test_getting_up_and_staying_there_ends_it(self):
+        run = Run().until(132, {1: (1.0, 2.0, "floor")}).until(140, {1: (1.05, 2.0, "stand")})
+        self.assertEqual(run.kinds()[-1], "care.cleared")
+
+    def test_getting_up_smoothly_and_walking_off_ends_it(self):
+        run = Run().until(132, {1: (1.0, 2.0, "floor")}).until(134, {1: (1.05, 2.0, "stand")})
+        for i in range(40):
+            run.until(134 + (i + 1) / 10, {1: (1.05 + 0.08 * (i + 1), 2.0, "stand")})
+        self.assertIn("care.cleared", run.kinds())
+
+    def test_a_one_frame_spike_does_not_split_the_alarm_off(self):
+        run = Run().until(132, {1: (1.0, 2.0, "floor")}).until(132.1, {1: (1.55, 2.0, "floor")})
+        run.until(133, {1: (1.0, 2.0, "floor")}).until(140, {1: (1.0, 2.0, "stand")})
+        self.assertEqual(run.kinds()[-1], "care.cleared")
+        self.assertIsNone(run.care.snapshot(run.t))
+
+    def test_a_slow_drift_with_no_height_keeps_them_down(self):
+        """B-052: with no posture, a 0.5 m drift cleared the floor."""
+        run = Run().until(5, {1: (1.0, 2.0, "floor")})
+        for i in range(10):
+            run.until(5 + (i + 1) / 10, {1: (1.0 + 0.05 * (i + 1), 2.0, None)})
+        run.until(60, {1: (1.5, 2.0, None)})
+        self.assertIn("care.check", run.kinds())
+
+
+class LateTick(unittest.TestCase):
+    def test_an_alert_whose_question_never_came_says_so(self):
+        """B-004: the computer asleep through both times: the alert goes, saying nobody was asked."""
+        run = Run().until(10, {1: (1.0, 2.0, "floor")})
+        run.notes += [(130_000, *n) for n in run.care.no_data()]
+        notes = run.care.tick(130_000)
+        self.assertEqual([kind for kind, _ in notes], ["care.check", "care.alert"])
+        self.assertTrue(notes[1][1]["unasked"])
+
+
+class SofaEdge(unittest.TestCase):
+    def test_a_fall_seen_outside_keeps_the_floor_rules_once_it_drifts_onto_the_sofa(self):
+        """B-006: down outside with a drop seen at 1-3 s, drifted 0.1 m into the area: nothing by 126 s."""
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        notes = []
+        for i in range(10, 1270):
+            t, inside = i * 100, i >= 30
+            notes += care.frame([{"id": 1, "x_mm": 1000, "y_mm": 2100 if inside else 2000}], None, lambda _: False, t,
+                                posture=lambda _: "floor", dropped=lambda _: i < 30, on_sofa=lambda _: inside)
+        self.assertEqual([kind for kind, _ in notes][:2], ["care.check", "care.alert"])
+
+
 if __name__ == "__main__":
     unittest.main()

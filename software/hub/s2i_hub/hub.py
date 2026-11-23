@@ -368,6 +368,8 @@ class Hub:
             where = f"{where}. They said they were fine but have not got up"
         if detail.get("radar_silent"):
             where = f"{where}. The radar has stopped reporting since, so the Hub cannot see them now"
+        if detail.get("unasked"):
+            where = f"{where}. The Hub could not ask them first"
         message = f"Someone may need help in {room}. {where}."
         self._deliver(state, title, message, urgent=not practice, care=True)
 
