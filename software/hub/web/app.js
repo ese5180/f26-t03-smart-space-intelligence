@@ -2273,7 +2273,7 @@ function roomConfirmed(shape, radar, asked) {
   if (asked == null || asked <= shapeShown) return false;
   shapeShown = asked;
   savedShape = shape;
-  if (radar !== undefined) savedRadar = radar;   // a save says the room, not its radar
+  if (radar !== undefined) savedRadar = radar;   // back to the sample room, the height entered stays
   shapeKnown = true;
   return true;
 }

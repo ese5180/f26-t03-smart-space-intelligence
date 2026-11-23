@@ -94,5 +94,46 @@ async function settle() {
   answers.shift()({ok: true, json: async () => ({shape: room('mine')})});
   await saving;
   out.saved = told.slice();
+  // what is told with it: a drawn room's radar, its height the one entered from now; the sample room none, the height
+  // confirmed kept (Codex's review P2H, B-132)
+  const heights = [];
+  page.confirmed = (shape, radar, asked) => heights.push([shape?.name ?? null, radar?.height ?? null]);
+  page.stage.setRadar = () => {};
+  page.stage.radar = {};
+  page.editor.shape = {name: 'tall', radar: {height: 2.35}};
+  const tall = page.save();
+  answers.shift()({ok: true, json: async () => ({shape: {name: 'tall', radar: {height: 2.35}}})});
+  await tall;
+  const entered = page.height;
+  const sample = page.useSample();
+  await settle();
+  answers.shift()({ok: true, json: async () => ({shape: null})});
+  await sample;
+  const back = page.bringBack();
+  await settle();
+  answers.shift()({ok: true, json: async () => ({shape: {name: 'back', radar: {height: 2}}})});
+  await back;
+  out.heights = {told: heights, entered, now: page.height};
+  // a read asked before a save, come after it: refused by the app, it changes nothing here (Codex's review P2H)
+  page = made(room('A'));
+  page.editor.load = function (shape) { this.shape = shape; this.dirty = false; };
+  let confirmedUpTo = 0;
+  numbered = 0;
+  page.numberRead = () => ++numbered;
+  page.confirmed = (shape, radar, asked) => {
+    if (asked <= confirmedUpTo) return false;
+    confirmedUpTo = asked;
+    return true;
+  };
+  const before = page.open();
+  page.editor.shape = room('B');
+  page.editor.dirty = true;
+  const saving_b = page.save();
+  answers[1]({ok: true, json: async () => ({shape: room('B')})});
+  await saving_b;
+  answers[0](ok(room('A')));
+  answers.length = 0;
+  out.read_before_save = {read_it: await before, editor: page.editor.shape.name, kept: page.custom.name,
+                          dirty: page.editor.dirty, note: page.note};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

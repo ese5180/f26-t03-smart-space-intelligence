@@ -128,7 +128,15 @@ export class RoomPage {
     // and this older answer, come after it, put the old room back (Codex's review P2B, B-132)
     if (asked !== this.reads) return null;
     const {shape, radar} = answer;
-    this.confirmed?.(shape, radar, numbered);   // the room as saved, told to the app, which shows it on leaving
+    // the room as saved, told to the app, which shows it on leaving. Refused there, a save or a read numbered after
+    // this one was taken first: this older answer changes nothing here either, and the page shows what it holds
+    // (Codex's review P2H, B-132: a read asked before a save, come after it, put the room from before back in the
+    // editor, its draft taken for saved)
+    if (this.confirmed?.(shape, radar, numbered) === false) {
+      this.editor.show();
+      this.render();
+      return true;
+    }
     this.custom = shape;
     this.previous = Boolean(answer.previous);
     this.height = radar?.height ?? null;
@@ -159,9 +167,12 @@ export class RoomPage {
   }
 
   // The room as the Hub says it saved it, told to the app, numbered as it says so: a read asked before cannot undo it.
-  // Kept to this page, Home was shown the room from before when left at once (Codex's review P2G, B-132).
+  // Kept to this page, Home was shown the room from before when left at once (Codex's review P2G, B-132). A drawn
+  // room's radar is the one in use from now, its height the one entered; the sample room keeps the height entered, the
+  // one confirmed (Codex's review P2H: Home went on with the height from before).
   savedNow(shape) {
-    this.confirmed?.(shape, undefined, this.numberRead?.());
+    if (shape) this.height = this.draftHeight = shape.radar.height;
+    this.confirmed?.(shape, shape ? shape.radar : undefined, this.numberRead?.());
   }
 
   async save() {

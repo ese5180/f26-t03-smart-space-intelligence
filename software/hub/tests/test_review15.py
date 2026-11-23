@@ -2392,6 +2392,11 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["left_unread"], {"read_it": None, "told": [], "stage": "A"},
                          "left before its read came: nothing told (Codex's review P2E, B-132)")
         self.assertEqual(said["saved"], [["mine", 3]], "what the Hub says it saved is told, numbered (Codex's P2G)")
+        self.assertEqual(said["heights"], {"told": [["tall", 2.35], [None, None], ["back", 2]], "entered": 2.35, "now": 2},
+                         "a drawn room saved tells its radar; the sample room keeps the height (Codex's P2H, B-132)")
+        self.assertEqual(said["read_before_save"], {"read_it": True, "editor": "B", "kept": "B", "dirty": False,
+                                                    "note": "Saved."},
+                         "a read asked before a save, come after it, changes nothing (Codex's review P2H, B-132)")
 
     def test_the_room_confirmed_is_of_the_read_asked_last(self):
         """Codex's review P2F, B-132: Room entered again and left before its read came put the room of an earlier visit
@@ -2401,7 +2406,8 @@ class PageFilesFresh(unittest.TestCase):
             self.skipTest("no Node here (nor VS Code to borrow it from)")
         self.assertEqual(run_js("shape_confirmed.js", "app.js"),
                          {"none_read": "A", "left_again": {"stage": "B", "saved": "B"}, "crossed": "C",
-                          "saved_then_left": {"at_once": "D", "saved": "D", "radar": 2}})
+                          "saved_then_left": {"at_once": "D", "saved": "D", "radar": 2},
+                          "new_height": {"higher": 2.35, "sample": ["sample", 2.35]}})
 
     def test_the_areas_drafted_are_kept_and_asked_about_when_saved_over(self):
         """Review C5-11, B-080: the walls traced asked only about the Room page's draft, and an Areas draft saved after

@@ -15,7 +15,7 @@ function take(name) {
 const room = (name) => ({name});
 const ctx = {
   console, JSON, Promise, Error, room, ROOM_API: '/api/rooms/default',
-  stage: {shown: null, radar: {height: 2}, outline: null, sampleOutline: 's', setShape(shape) { this.shown = shape ? shape.name : 'sample'; }, setRadar() {}},
+  stage: {shown: null, radar: {height: 2}, outline: null, sampleOutline: 's', setShape(shape) { this.shown = shape ? shape.name : 'sample'; this.radar = {height: 2}; }, setRadar(radar) { this.radar = radar; }},
   held: [], fetch: () => new Promise((resolve) => ctx.held.push(resolve)),
   out: {},
 };
@@ -54,5 +54,13 @@ async function settle() {
   held.shift()(answer(room('C')));
   await before;
   out.saved_then_left = {at_once, saved: savedShape.name, radar: savedRadar.height};
+  // saved with the radar higher: left at once, Home has the new height; back to the sample room, the height stays
+  // (Codex's review P2H, B-132)
+  roomConfirmed(room('E'), {height: 2.35}, ++shapeReads);
+  showConfirmedRoom();
+  const higher = stage.radar.height;
+  roomConfirmed(null, undefined, ++shapeReads);
+  showConfirmedRoom();
+  out.new_height = {higher, sample: [stage.shown, stage.radar.height]};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);
