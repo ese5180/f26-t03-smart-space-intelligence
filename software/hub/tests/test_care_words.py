@@ -82,6 +82,10 @@ class SettingsPutBack(unittest.TestCase):
                          "a queued save sends what was given, and what is being typed stays (Codex's review 25C)")
         self.assertEqual(said["two_fields"], {"room": "East wing", "from": "23:00", "version": 2},
                          "the newest by the Hub's number, not by the order sent (Codex's review 26C)")
+        self.assertEqual(said["reopened"], {"room": "East wing", "field": "East wing", "version": 1},
+                         "an older read on opening is not put back over a newer save (Codex's review 27C)")
+        self.assertEqual(said["reopened_quiet"], {"room": "West wing", "field": "West wing", "version": 1},
+                         "nothing saved meanwhile: what the Hub has is taken")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -117,7 +121,10 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed, waiting, same_group, failed, group = json.loads(done.stdout)
+        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, group = json.loads(done.stdout)
+        self.assertEqual(other_room, {"other_room": {"behind_room": True, "asked_rooms": 2, "has_other": False,
+                                                     "newest": 1200, "count": 200}},
+                         "another room's list has none of the last room's alarms (Codex's review 27C)")
         self.assertEqual(failed, {"failed_latest": {"behind": True, "latest_shown": True, "unchanged": True}},
                          "a failed Show latest leaves the list as it was, nothing after a gap (Codex's review 26C)")
         self.assertEqual(same_group, {"same_group": {"behind_before": True, "kept_alarm": True, "behind": False}},

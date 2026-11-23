@@ -69,22 +69,28 @@ def whole(snapshot):
     was taken for the model, and the worker went to load it and failed (Codex's review 24C)."""
     if not (snapshot / "config.json").is_file():
         return False
-    # the weights in one file first, as the loader takes them: an index left beside them kept them from being used
-    # (Codex's review 26C)
-    if (snapshot / "model.safetensors").is_file() or (snapshot / "pytorch_model.bin").is_file():
-        return True
-    for index in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
+    # the weights the loader takes, in its order: safetensors in one file, in parts, then PyTorch in one file, in
+    # parts. An index left beside the one file kept it from being used (Codex's review 26C); and PyTorch's one file
+    # passed while the loader took the safetensors parts the index named, missing (Codex's review 27C)
+    for single, index in (("model.safetensors", "model.safetensors.index.json"), ("pytorch_model.bin", "pytorch_model.bin.index.json")):
+        if (snapshot / single).is_file():
+            return True
         if (snapshot / index).is_file():
-            try:
-                import json
-                parts = set(json.loads((snapshot / index).read_text(encoding="utf-8"))["weight_map"].values())
-            except (OSError, ValueError, KeyError, AttributeError, TypeError):
-                return False
-            # each part a file name: a null among them stopped the check before SenseVoice was looked at (Codex's 25C)
-            if not parts or not all(isinstance(part, str) and part.strip() and Path(part).name == part for part in parts):
-                return False
-            return all((snapshot / part).is_file() for part in parts)
+            return _parts_here(snapshot, index)
     return False
+
+
+def _parts_here(snapshot, index):
+    """Every part the index names, here."""
+    try:
+        import json
+        parts = set(json.loads((snapshot / index).read_text(encoding="utf-8"))["weight_map"].values())
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return False
+    # each part a file name: a null among them stopped the check before SenseVoice was looked at (Codex's review 25C)
+    if not parts or not all(isinstance(part, str) and part.strip() and Path(part).name == part for part in parts):
+        return False
+    return all((snapshot / part).is_file() for part in parts)
 
 
 def local_model(models, repo):

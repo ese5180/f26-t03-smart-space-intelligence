@@ -13,7 +13,10 @@ const ctx = {
   console, JSON, Math, Number, Array, Object, Promise,
   document: {getElementById: field, activeElement: null, createElement: () => field(`made-${Math.random()}`)},
   calls: [],   // each save: what it sent, and how to answer it
-  fetch: (url, options) => new Promise((resolve) => ctx.calls.push({
+  gets: [],    // each read, and how to answer it
+  fetch: (url, options) => new Promise((resolve) => options === undefined ? ctx.gets.push({url,
+    answer: (values, version = null) => resolve({ok: true, json: async () => values,
+      headers: {get: (name) => (name === 'X-Settings-Version' && version !== null ? String(version) : null)}})}) : ctx.calls.push({
     sent: JSON.parse(options.body),
     refuse: () => resolve({ok: false, json: async () => ({detail: [{msg: 'Value error, no'}]})}),
     accept: (values, version = null) => resolve({ok: true, json: async () => values,
@@ -137,5 +140,31 @@ async function settle() {
   calls[0].accept({...base, room_name: 'East wing', rest: {...base.rest, night_from: '23:00'}}, 2);   // kept after
   await named;
   out.two_fields = {room: page.values.room_name, from: page.values.rest.night_from, version: page.version};
+
+  // opened again: the settings read (v0), then a save answered (v1) while the radar's height is still to come, then
+  // the height: the older read is not put back over the save (Codex's review 27C)
+  page = fresh();
+  gets.length = 0;
+  const opening = page.open();
+  await settle();
+  const before = page.values;
+  gets.find((g) => g.url === API).answer({...before, room_name: 'Demo room'}, 0);
+  await settle();
+  room.value = 'East wing';
+  const renamed = page.change(room, 'room_name', 'text');
+  await settle();
+  calls[0].accept({...before, room_name: 'East wing'}, 1);
+  await renamed;
+  gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
+  await opening;
+  out.reopened = {room: page.values.room_name, field: room.value, version: page.version};
+  // and opened with nothing saved meanwhile: what the Hub has now is taken, at the same number too
+  gets.length = 0;
+  const reopening = page.open();
+  await settle();
+  gets.find((g) => g.url === API).answer({...before, room_name: 'West wing'}, 1);
+  gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
+  await reopening;
+  out.reopened_quiet = {room: page.values.room_name, field: room.value, version: page.version};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

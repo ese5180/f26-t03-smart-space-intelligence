@@ -232,6 +232,9 @@ class Hub:
         self.timeline = None
         self.running = None       # running.py: whether the last Hub stopped cleanly, and this one's heartbeat
         self.listening = lambda: True   # __main__ says once uvicorn has the port (server.started)
+        # each change of the settings numbered, for the page, from when this Hub started: from 0, a page still open from
+        # the last Hub run held a larger number and would not take this one's settings
+        self.settings_version = int(time.time() * 1000)
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY

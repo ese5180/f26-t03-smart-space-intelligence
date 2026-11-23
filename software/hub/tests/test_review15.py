@@ -544,6 +544,23 @@ class ModelsThere(unittest.TestCase):
             (snapshot / "model.safetensors").unlink()
             self.assertFalse(WK.whole(snapshot), "the index alone, and bad")
 
+    def test_pytorch_in_one_file_is_not_taken_when_the_loader_takes_safetensors_parts(self):
+        """Codex's review 27C: pytorch_model.bin whole and a safetensors index whose parts are missing: the loader takes
+        the index, and failed on the missing part, while the check had said the model was here."""
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = self.snapshot(Path(folder), WK.ASR_MODEL)
+            (snapshot / "model.safetensors").unlink()
+            (snapshot / "pytorch_model.bin").write_bytes(b"weights")
+            part = "model-00001-of-00001.safetensors"
+            (snapshot / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"a": part}}), encoding="utf-8")
+            self.assertFalse(WK.whole(snapshot), "the safetensors parts the loader takes are missing")
+            (snapshot / part).write_bytes(b"weights")
+            self.assertTrue(WK.whole(snapshot), "and with them")
+            (snapshot / part).unlink()
+            (snapshot / "model.safetensors.index.json").unlink()
+            self.assertTrue(WK.whole(snapshot), "PyTorch's one file, with no safetensors at all")
+
     def test_the_settings_say_which_change_they_show(self):
         from fastapi.testclient import TestClient
         from s2i_hub import api
@@ -558,6 +575,8 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(after.status_code, 200)
             self.assertEqual(int(after.headers["X-Settings-Version"]), first + 1)
             self.assertEqual(int(client.get("/api/settings").headers["X-Settings-Version"]), first + 1)
+            # numbered from when this Hub started: a page open from the last run, at its larger number, takes these
+            self.assertGreater(first, 10 ** 12)
         finally:
             hub.recorder.close()
 

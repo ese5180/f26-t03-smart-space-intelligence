@@ -14,7 +14,7 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
-const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'eventsPaged', 'eventsCaught', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
+const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'eventsPaged', 'eventsCaught', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent', 'selectSource'].filter((p) =>
   new RegExp(`^(async function|function|const|let) ${p}\\b`, 'm').test(src));
 const els = {};
 const el = (id) => (els[id] ??= {id, hidden: true, value: 'all', children: [], prepend(row) { this.children.unshift(row); },
@@ -39,9 +39,15 @@ const ctx = {
     return new Promise((resolve) => ctx.pending.push(() => resolve(reply)));   // answered when the test says
   },
   holding: false, pending: [], failing: false,
+  // what selectSource does besides History
+  stage: {clear() {}}, timeline: [], rate: [], RATE_SECONDS: 60, render() {}, loadRecordings() {}, loadHistory() {},
+  loadDevices() {}, loadAlerts() {}, loadTimeline: async () => {},
 };
 vm.createContext(ctx);
 vm.runInContext(`${parts.map(take).join('\n')}
+async function settle() {
+  for (let i = 0; i < 30; i++) await null;
+}
 (async () => {
   await loadEvents(false);
   for (let i = 0; i < 5; i++) await loadEvents(true);
@@ -110,6 +116,27 @@ vm.runInContext(`${parts.map(take).join('\n')}
   addEvent({id: ${NEWEST} + 4, kind: 'care.alert', t_ms: 1});
   out.push({failed_latest: {behind: eventsBehind, latest_shown: !$('events-latest').hidden,
                             unchanged: events[0].id === oldest_before && events.at(-1).id === newest_before}});
+  // behind in one room, Show latest asked, that room's alarm meanwhile, then another room, its page answered first:
+  // none of the last room's in its list (Codex's review 27C)
+  holding = false;
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  const behind_room = eventsBehind;
+  holding = true;
+  pending.length = 0;
+  const old_room = loadEvents(false);
+  addEvent({id: 10001, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
+  await selectSource('gw-2');
+  await settle();
+  const asked_rooms = pending.length;
+  pending[1]();
+  await settle();
+  pending[0]();
+  await old_room;
+  await settle();
+  out.push({other_room: {behind_room, asked_rooms, has_other: events.some((e) => e.id === 10001),
+                         newest: events.at(-1).id, count: events.length}});
+  selected = 'gw-1';
   holding = false;
   $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)

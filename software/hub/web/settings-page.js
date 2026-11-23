@@ -233,10 +233,18 @@ export class SettingsPage {
   }
 
   async open() {
+    const sent = this.saves;   // the saves sent before this read
     const [settings, radar] = await Promise.all([fetch(API), fetch(HEIGHT_API)]);
-    [this.values, this.radar] = await Promise.all([settings.json(), radar.json()]);
+    const [values, height] = await Promise.all([settings.json(), radar.json()]);
+    this.radar = height;
+    // the settings as read, unless a newer change is shown already: answered while the radar's height was still to
+    // come, a save shown meanwhile was put back by this older read, and the page's number with it (Codex's review 27C)
     const version = numbered(settings);
-    if (Number.isFinite(version)) this.version = version;
+    const newer = Number.isFinite(version) ? version >= this.version : this.shown <= sent;
+    if (newer || this.values === undefined) {
+      if (Number.isFinite(version)) this.version = Math.max(this.version, version);
+      this.values = values;
+    }
     this.fill();
     this.showRadar();
     this.say('');
