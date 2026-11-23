@@ -98,10 +98,10 @@ export class RoomPage {
     return this.height == null ? SAMPLE_ROOM : {...SAMPLE_ROOM, radar: {...SAMPLE_ROOM.radar, height: this.height}};
   }
 
-  // The saved room on the live view; the sample room with the height entered in Settings
+  // The saved room on the live view, the radar at the height entered in Settings, the sample room's too
   showSaved() {
     this.stage.setShape(this.custom);
-    if (!this.custom && this.height != null) this.stage.setRadar({...this.stage.radar, height: this.height});
+    if (this.height != null && this.stage.radar.height !== this.height) this.stage.setRadar({...this.stage.radar, height: this.height});
   }
 
   // Whether the room could be read: true, false (the room shown stays, drafts and all, it says so, and app.js opens
@@ -161,6 +161,9 @@ export class RoomPage {
     this.height = radar?.height ?? null;
     if (!this.editor.shape || !this.editor.dirty) {
       this.editor.load(shape ?? this.sample());
+      // and under the editor, the room taken: the app's read, refused for this one, sets nothing, and the room
+      // under it stayed the sample room (Codex's review P2J, B-132)
+      this.showSaved();
     } else {
       if (this.height != null && this.editor.shape.radar.height === this.draftHeight && this.height !== this.draftHeight) {
         // A draft kept from before takes the height entered in Settings since, unless its own height was changed here
@@ -206,6 +209,7 @@ export class RoomPage {
       this.custom = body.shape;
       this.savedNow(body.shape);
       this.editor.load(body.shape);
+      this.showSaved();   // under the editor too, not left to the next read (Codex's review P2J)
       this.note = 'Saved.';
       this.render();
     } catch {

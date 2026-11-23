@@ -20,7 +20,7 @@ const room = (name) => ({name, radar: {height: 2}});
 function made(shape) {
   const page = Object.create(RoomPage.prototype);
   page.editor = {shape, dirty: false, load(s) { this.shape = s; }, show() {}, setRadar() {}};
-  page.stage = {setShape() {}};
+  page.stage = {radar: {height: 2}, setShape() {}, setRadar() {}};
   page.render = () => {};
   page.sample = () => room('sample');
   page.custom = shape;
@@ -79,8 +79,11 @@ async function settle() {
   const newer = page.open();
   answers.shift()(ok(room('B')));
   await newer;
+  const here = onStage;   // taken here, it is under the editor (Codex's review P2J)
+  onStage = 'kept';
   page.close();
-  out.left_clean = {told: told.slice(), stage: onStage};
+  out.left_clean = {told: told.slice(), here, stage: onStage};
+  onStage = 'A';
   // left before its read came: nothing told, the stage as it was (Codex's review P2E)
   told.length = 0;
   const unread = page.open();
@@ -163,5 +166,47 @@ async function settle() {
   answers.shift()(ok(room('B')));
   out.app_first = {read_it: await first_thing, editor: page.editor.shape?.name ?? null, kept: page.custom?.name ?? null,
                    height: page.height, previous: page.previous};
+  // opened first thing, either answered first: the room under the editor is the room in it, at the height read
+  // (Codex's review P2J, B-132: the Room page's read first, the sample room stayed under the editor)
+  const scene = () => ({
+    radar: {height: 1.63}, shown: 'sample',
+    setShape(shape) { this.shown = shape ? shape.name : 'sample'; this.radar = shape?.radar ?? {height: 1.63}; },
+    setRadar(radar) { this.radar = radar; },
+  });
+  const high = (name) => ({name, radar: {height: 2.35}});
+  const orders = {};
+  for (const order of ['room_first', 'app_first']) {
+    page = made(null);
+    page.custom = undefined;
+    page.stage = scene();
+    let upTo = 0, n = 0;
+    page.numberRead = () => ++n;
+    page.confirmed = (shape, radar, asked) => {
+      if (asked <= upTo) return false;
+      upTo = asked;
+      return true;
+    };
+    page.latest = () => ({shape: high('B'), radar: {height: 2.35}, previous: false});
+    const opening = page.open();
+    if (order === 'app_first') page.confirmed(high('B'), {height: 2.35}, ++n);
+    answers.shift()({ok: true, json: async () => ({shape: high('B'), radar: {height: 2.35}})});
+    await opening;
+    orders[order] = {editor: page.editor.shape.name, under: page.stage.shown, height: page.stage.radar.height};
+  }
+  // and the sample room read: under the editor, the sample room at the height entered
+  page = made(null);
+  page.custom = undefined;
+  page.stage = scene();
+  const sample_read = page.open();
+  answers.shift()({ok: true, json: async () => ({shape: null, radar: {height: 2.1}})});
+  await sample_read;
+  orders.sample = {editor: page.editor.shape.name, under: page.stage.shown, height: page.stage.radar.height};
+  // saved here: under the editor at once, not left to the next read
+  page.editor.shape = high('C');
+  const saving_here = page.save();
+  answers.shift()({ok: true, json: async () => ({shape: high('C')})});
+  await saving_here;
+  orders.saved = {under: page.stage.shown, height: page.stage.radar.height};
+  out.under_editor = orders;
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

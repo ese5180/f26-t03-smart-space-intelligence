@@ -2387,7 +2387,7 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (Codex's P2C)")
         self.assertEqual(said["left"], {"read_it": None, "shown": 0, "staged": 0},
                          "left, its read come after shows nothing on Home (Codex's review P2C, B-132)")
-        self.assertEqual(said["left_clean"], {"told": [["B", 1]], "stage": "A"},
+        self.assertEqual(said["left_clean"], {"told": [["B", 1]], "here": "B", "stage": "kept"},
                          "the room read is told to the app, numbered; the stage is the app's (Codex's P2D to P2F)")
         self.assertEqual(said["left_unread"], {"read_it": None, "told": [], "stage": "A"},
                          "left before its read came: nothing told (Codex's review P2E, B-132)")
@@ -2401,6 +2401,12 @@ class PageFilesFresh(unittest.TestCase):
                          "and failing after it, 'Saved.' stays (Codex's review P2I)")
         self.assertEqual(said["app_first"], {"read_it": True, "editor": "B", "kept": "B", "height": 2.2, "previous": True},
                          "Room opened first thing, the app's read answered first: its room taken (Codex's P2I, B-132)")
+        self.assertEqual(said["under_editor"], {
+            "room_first": {"editor": "B", "under": "B", "height": 2.35},
+            "app_first": {"editor": "B", "under": "B", "height": 2.35},
+            "sample": {"editor": "sample", "under": "sample", "height": 2.1},
+            "saved": {"under": "C", "height": 2.35},
+        }, "under the editor, the room in it, at the height read (Codex's review P2J, B-132)")
         # and opened at Room, the app's first read is asked before the page's own
         source = (WEB_JS / "app.js").read_text(encoding="utf-8")
         self.assertLess(source.index("\nloadShape();"), source.index("\nsetPage(location.hash.slice(1));"))
