@@ -104,8 +104,10 @@ export class RoomPage {
     if (!this.custom && this.height != null) this.stage.setRadar({...this.stage.radar, height: this.height});
   }
 
-  // Whether the room could be read: not, and the room shown stays, drafts and all, and it says so; opened again once
-  // the Hub answers (app.js). Only the last read asked for is taken.
+  // Whether the room could be read: true, false (the room shown stays, drafts and all, it says so, and app.js opens
+  // the page again once the Hub answers), or null for a read made stale by a later one or by leaving the page, which
+  // says nothing either way (Codex's review P2C: a stale failure had the page taken for not read). Only the last read
+  // asked for is taken.
   async open() {
     const asked = this.reads = (this.reads ?? 0) + 1;
     let answer;
@@ -116,15 +118,14 @@ export class RoomPage {
       if (!response.ok) throw new Error('not read');
       answer = await response.json();
     } catch {
-      if (asked === this.reads) {
-        this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
-        this.render();
-      }
+      if (asked !== this.reads) return null;
+      this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
+      this.render();
       return false;   // opened again once the Hub answers (review C5-13, B-082)
     }
-    // read again since (the room saved twice, or the page opened again): that read is the newer, and this older
-    // answer, come after it, put the old room back (Codex's review P2B, B-132)
-    if (asked !== this.reads) return true;
+    // read again since (the room saved twice, or the page opened again), or the page left: that read is the newer,
+    // and this older answer, come after it, put the old room back (Codex's review P2B, B-132)
+    if (asked !== this.reads) return null;
     const {shape, radar} = answer;
     this.custom = shape;
     this.previous = Boolean(answer.previous);
@@ -147,6 +148,9 @@ export class RoomPage {
 
   // Leaving with unsaved changes shows the saved room, and the draft waits here.
   close() {
+    // what is still being read is for the page left: come after, it showed the draft and its editor on Home (Codex's
+    // review P2C, B-132)
+    this.reads = (this.reads ?? 0) + 1;
     this.editor.hide();
     if (this.editor.dirty) this.showSaved();
   }

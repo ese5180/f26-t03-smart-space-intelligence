@@ -46,5 +46,26 @@ async function settle() {
   one(ok(room('old')));
   await first;
   out.crossed = {shown: page.editor.shape.name, kept: page.custom.name};
+  // an older read failing after a later one was taken: stale, it says nothing (Codex's review P2C)
+  page = made(room('old'));
+  const failing = page.open();
+  const taken = page.open();
+  const [late, early] = answers.splice(0);
+  early(ok(room('new')));
+  out.stale_failure = {later: await taken};
+  late({ok: false, json: async () => ({detail: 'busy'})});
+  out.stale_failure.earlier = await failing;
+  // left with a draft while its read was on its way: the answer, come after, shows nothing on the page left
+  page = made(room('draft'));
+  page.editor.dirty = true;
+  let shown = 0, staged = 0;
+  page.editor.show = () => { shown += 1; };
+  page.editor.hide = () => {};
+  page.stage.setShape = () => { staged += 1; };
+  page.showSaved = () => {};
+  const leaving = page.open();
+  page.close();
+  answers.shift()(ok(room('saved')));
+  out.left = {read_it: await leaving, shown, staged};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

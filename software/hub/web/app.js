@@ -298,6 +298,7 @@ let selects = 0;            // each choice of a room numbered: only the last one
 let webBuild = document.querySelector?.('meta[name="s2i-build"]')?.content || null;
 let failedPage = null;      // the page shown, if its reads were not answered
 let retryOpenAt = 0;        // and when it may be opened again
+let openings = 0;           // each opening of a page numbered (remember)
 const RETRY_OPEN_MS = 5000;
 let shapeReads = 0;         // each read of the room numbered: only the last asked for is taken
 const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
@@ -1938,11 +1939,14 @@ async function openEditor() {
 
 // A page whose reads the Hub did not answer is opened again once it answers; one that opened is left as it is, its
 // drafts with it (review C5-13, B-082: opened while the Hub was away, a page stayed empty or "Checking..." for good).
+// Each opening numbered: only the last one's answer says whether the page shown was read, and one made stale (null)
+// says nothing: an older failure, come after the page was read, had it opened again (Codex's review P2C, B-082).
 function remember(opening) {
   const at = page;
+  const opened = ++openings;
   failedPage = null;
-  Promise.resolve(opening).then((ok) => { if (ok === false && page === at) failedPage = at; },
-    () => { if (page === at) failedPage = at; });
+  const failed = () => { if (opened === openings && page === at) failedPage = at; };
+  Promise.resolve(opening).then((ok) => { if (ok === false) failed(); }, failed);
 }
 
 function setPage(next) {
@@ -2228,7 +2232,8 @@ async function loadShape(onlyKnown = false) {
 // draft, which stays over the room now saved (Codex's review P2A, B-132: it went on showing the old room).
 function roomChanged() {
   loadShape(page === 'room');
-  if (page === 'room') roomPage.open();
+  // registered like an opening: not read, it is tried again (Codex's review P2C, B-082)
+  if (page === 'room') remember(roomPage.open());
 }
 
 function connect() {

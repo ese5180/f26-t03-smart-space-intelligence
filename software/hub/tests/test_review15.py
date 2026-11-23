@@ -2384,6 +2384,18 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["refused"], {"read_it": False, "shown": "saved", "kept": "saved",
                                            "note": "The room could not be read from S²I Hub. Try again in a moment."})
         self.assertEqual(said["crossed"], {"shown": "new", "kept": "new"})
+        self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (Codex's P2C)")
+        self.assertEqual(said["left"], {"read_it": None, "shown": 0, "staged": 0},
+                         "left, its read come after shows nothing on Home (Codex's review P2C, B-132)")
+
+    def test_only_the_last_opening_says_whether_the_page_was_read(self):
+        """Codex's review P2C, B-082: the room read again was not registered for trying again; an older failure, come
+        after the page was read, had it opened again."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        self.assertEqual(run_js("remember.js", "app.js"),
+                         {"older_failure": None, "last_failure": "room", "stale": None, "room_read_again": "room"})
 
     def test_a_file_changed_in_the_same_length_at_the_same_time_is_sent_anew(self):
         """Codex's review P2B, B-132: a script changed in the same length at the same time was answered 304 to a page
