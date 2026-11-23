@@ -301,6 +301,9 @@ let retryOpenAt = 0;        // and when it may be opened again
 let openings = 0;           // each opening of a page numbered (remember)
 const RETRY_OPEN_MS = 5000;
 let shapeReads = 0;         // each read of the room numbered: only the last asked for is taken
+let draftFrom = null;       // the version of the saved layout the Areas editor began from
+let latestLayout = null;    // and the newest saved layout heard of
+const CHANGED_ELSEWHERE = 'The areas were saved again somewhere else since you began. Saving yours replaces them.';
 const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
 const EVENTS_PAGE = 200;
@@ -821,15 +824,21 @@ const endDrill = () => fetch('/api/drills', {method: 'DELETE'});
 // A walked room, a found strip or marked places are saved on the Hub at once. A draft left unsaved on that page hid
 // them, and saving the draft then wrote over them (sixth review, 11/21): asked first, the draft goes.
 async function useResult(url, page) {
-  const drafting = page === 'room' ? roomPage.editor : editor;
-  if (drafting.dirty && !(await ask({title: 'Drop your unsaved changes?', ok: 'Use the result', keep: 'Keep my changes',
-    body: `This is saved straight away, and your unsaved changes on the ${page === 'room' ? 'Room' : 'Areas'} page would hide it.`}))) return;
+  // the walls traced turn the areas with them: both pages' drafts are asked about, and both read the result. Only the
+  // Room page's was, and an Areas draft saved after it put the areas back as they were (review C5-11, B-080).
+  const drafts = url.endsWith('/trace/use') ? [['Room', roomPage.editor], ['Areas', editor]]
+    : [page === 'room' ? ['Room', roomPage.editor] : ['Areas', editor]];
+  const dirty = drafts.filter(([, drafting]) => drafting.dirty).map(([name]) => name);
+  if (dirty.length && !(await ask({title: 'Drop your unsaved changes?', ok: 'Use the result', keep: 'Keep my changes',
+    body: `This is saved straight away, and your unsaved changes on the ${dirty.join(' and ')} page${dirty.length > 1 ? 's' : ''} would hide it.`}))) return;
   const response = await fetch(url, {method: 'POST'});
   if (!response.ok) {
     toast((await response.json().catch(() => null))?.detail ?? 'That could not be used.');
     return;
   }
-  drafting.saved = JSON.stringify(page === 'room' ? drafting.shape : drafting.zones);   // nothing unsaved: the page reads the result
+  for (const [, drafting] of drafts) {   // nothing unsaved: each page reads the result
+    drafting.saved = JSON.stringify(drafting === roomPage.editor ? drafting.shape : drafting.zones);
+  }
   await endDrill();
   location.hash = page;
 }
@@ -1877,7 +1886,8 @@ function renderZoneForm() {
   }
   $('zone-save').disabled = !editor.dirty;
   $('zone-discard').hidden = !editor.dirty;
-  $('zone-status').textContent = editor.dirty ? 'You have changes to save.' : zoneNote;
+  // a draft over a layout saved again elsewhere says so, rather than only that it has changes (review C5-11, B-080)
+  $('zone-status').textContent = editor.dirty ? (zoneNote === CHANGED_ELSEWHERE ? zoneNote : 'You have changes to save.') : zoneNote;
   const share = zone ? seenShare(zone, radarView(stage.outline, stage.radar)) : 1;
   $('zone-view').hidden = share >= PARTLY_SEEN;
   $('zone-view').textContent = `Only ${Math.round(share * 100)}% of this area is in the radar's view.`;
@@ -1930,11 +1940,19 @@ async function openEditor() {
     renderZoneForm();
     return false;
   }
+  latestLayout = layout.version;
   if (page !== 'areas') return true;
-  if (!editor.dirty) editor.load(layout.zones, pickedZone);
+  if (!editor.dirty) {
+    editor.load(layout.zones, pickedZone);
+    draftFrom = layout.version;
+  }
   editor.show(pickedZone);
   pickedZone = null;
-  await loadLayouts(layout.version ? 'All changes saved.' : 'This is the sample room.');
+  // a draft begun from a layout saved over since says so: saved, it puts back what was changed elsewhere (review
+  // C5-11, B-080)
+  await loadLayouts(editor.dirty && draftFrom !== layout.version ? CHANGED_ELSEWHERE
+    : layout.version ? 'All changes saved.' : 'This is the sample room.');
+  return true;
 }
 
 // A page whose reads the Hub did not answer is opened again once it answers; one that opened is left as it is, its
@@ -2290,6 +2308,11 @@ function connect() {
       voicePage.heard(message);
     } else if (message.type === 'shape') {
       roomChanged();
+    } else if (message.type === 'layout') {
+      // the areas saved again (elsewhere, or by the walls traced): not heard, the Areas editor and its older layouts
+      // stayed as they were, and a save there put the old ones back (review C5-11, B-080)
+      latestLayout = message.version ?? latestLayout;
+      if (page === 'areas') remember(openEditor());
     } else if (message.type === 'frame' && message.gateway === selected && !stateStale) {
       // frames without the state beside them: the figure would move as if all were well (B-014)
       stage.setFrame(message);
@@ -2390,7 +2413,11 @@ $('events-earlier').addEventListener('click', () => loadEvents(true));
 $('events-latest').addEventListener('click', () => loadEvents(false));
 $('zone-add').addEventListener('click', () => editor.add());
 $('zone-remove').addEventListener('click', () => editor.remove());
-$('zone-discard').addEventListener('click', () => editor.discard());
+$('zone-discard').addEventListener('click', () => {
+  editor.discard();
+  // the layout it began from was saved over: the one saved now is read, not the old one put back (review C5-11, B-080)
+  if (latestLayout != null && draftFrom != null && latestLayout !== draftFrom) remember(openEditor());
+});
 $('zone-versions').addEventListener('change', renderRestore);
 $('zone-tools').addEventListener('focusout', renderZoneForm);
 $('zone-name').addEventListener('input', (event) => editor.update({name: event.target.value}));
@@ -2407,6 +2434,7 @@ async function saveZones(request, note) {
     if (response.ok) {
       const layout = await response.json();
       editor.load(layout.zones, editor.selectedId);
+      draftFrom = latestLayout = layout.version;
       await loadLayouts(note(layout));
       return;
     }
@@ -2423,15 +2451,24 @@ function draftProblem() {
   return editor.zones.length > MAX_AREAS ? `A room can have up to ${MAX_AREAS} areas.` : null;
 }
 
-$('zone-tools').addEventListener('submit', (event) => {
-  event.preventDefault();
+// The areas drafted, saved: asked first if the layout was saved over since the draft began, elsewhere or by the walls
+// traced; saved without asking, the draft put back what was changed there (review C5-11, B-080).
+async function submitZones() {
   const problem = draftProblem();
   if (problem) {
     $('zone-status').textContent = problem;
     return;
   }
-  saveZones(fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
+  if (latestLayout != null && draftFrom != null && latestLayout !== draftFrom
+      && !(await ask({title: 'Replace the areas saved elsewhere?', ok: 'Save mine', keep: 'Keep theirs',
+        body: 'The areas were saved again somewhere else since you began these changes. Saving yours replaces them.'}))) return;
+  await saveZones(fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({zones: editor.zones})}), () => 'All changes saved.');
+}
+
+$('zone-tools').addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitZones();
 });
 $('zone-restore').addEventListener('click', () => {
   saveZones(fetch(`${ROOM_API}/restore`, {method: 'POST', headers: {'Content-Type': 'application/json'},

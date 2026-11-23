@@ -152,7 +152,9 @@ export class RoomPage {
     // review P2C, B-132)
     this.reads = (this.reads ?? 0) + 1;
     this.editor.hide();
-    if (this.editor.dirty) this.showSaved();
+    // the room last saved, draft or not: with none, the stage kept the room from before this page took the newer one
+    // (Codex's review P2D, B-132); a draft stays in the editor
+    this.showSaved();
   }
 
   async save() {

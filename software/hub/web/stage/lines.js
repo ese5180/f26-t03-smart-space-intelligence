@@ -70,6 +70,17 @@ function pieces(points, dashed) {
   return out;
 }
 
+// What a part of the scene holds on the graphics card, let go: its shapes, its paints and an instanced mesh's own
+// buffers. Pictures painted on (textures) are shared and stay. Only the shapes were let go, or nothing: the areas, the
+// radar's view at every move of the radar, the LED strips and the room left their paints behind (review C5-20, B-130).
+export function disposeTree(root) {
+  root.traverse((node) => {
+    node.geometry?.dispose();
+    for (const material of [node.material].flat()) material?.dispose();
+    if (node.isInstancedMesh) node.dispose();
+  });
+}
+
 export function ribbon(points, width, color, {dashed = false, opacity = 1, y = FLOOR_Y} = {}) {
   const positions = [];
   const indices = [];

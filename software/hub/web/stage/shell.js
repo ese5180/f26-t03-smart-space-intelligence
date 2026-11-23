@@ -1,5 +1,6 @@
 // A room of any shape, raised from its outline: floor, walls, doors, windows and furniture.
 import * as THREE from 'three';
+import {disposeTree} from './lines.js';
 import {counterClockwise, stripLine} from '../geometry.js';
 import {PIXELS} from '../light-effects.js';
 import {FURNITURE, WOOD_FLOOR} from './furniture.js';
@@ -208,7 +209,7 @@ export function buildShell(scene, shape, box) {
     },
     remove() {
       scene.remove(room);
-      room.traverse((node) => node.geometry?.dispose());
+      disposeTree(room);   // its paints and the LED strips' buffers too (B-130)
     },
   };
 }

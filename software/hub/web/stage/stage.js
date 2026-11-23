@@ -5,7 +5,7 @@ import {CSS2DObject, CSS2DRenderer} from 'three/addons/CSS2DRenderer.js';
 import {RoomEnvironment} from 'three/addons/RoomEnvironment.js';
 import {bounds, radarView} from '../geometry.js';
 import {areaTexture, buildRoom, glowTexture, ROOM} from './model.js';
-import {FLOOR_Y, outline, ribbon} from './lines.js';
+import {disposeTree, FLOOR_Y, outline, ribbon} from './lines.js';
 import {buildShell} from './shell.js';
 import {StripPlayer} from '../light-effects.js';
 import {DisplayTracks} from './smooth.js';
@@ -23,6 +23,7 @@ const FIT_ASPECT = {model: 1.2, plan: .95};  // in a narrower window the camera 
 export const SAMPLE_OUTLINE = [[ROOM.x0, ROOM.y0], [ROOM.x1, ROOM.y0], [ROOM.x1, ROOM.y1], [ROOM.x0, ROOM.y1]];
 export const SAMPLE_RADAR = {x: 0, y: 0, heading: 0, range: 6.2, fov: 140, height: 1.63};
 const WAVE_MS = 2600;
+const FIGURE_FORGET_MS = 10 * 60_000;   // a figure not seen this long is let go
 const DOWN_EASE_S = .35;
 const BED_TOP_M = .45;
 const HIP_Y = .55;          // a seated figure bends at the hip and the knee, its thigh level and its shin down to the floor
@@ -279,7 +280,7 @@ export class RoomStage {
 
   // What the radar can see, stopped by the walls. Pulses are full rings masked to that shape by the stencil.
   buildField() {
-    for (const child of this.field.children) child.geometry.dispose();
+    disposeTree(this.field);   // its paints too: made again at every move of the radar while it is dragged (B-130)
     this.field.clear();
     const view = radarView(this.outline, {...this.radar, range: this.seen});
     const geometry = new THREE.ShapeGeometry(new THREE.Shape(view.map(([x, y]) => new THREE.Vector2(x, y))));
@@ -514,6 +515,7 @@ export class RoomStage {
   buildZones(zones, key) {
     this.zoneKey = key;
     for (const view of this.zoneViews.values()) view.label.element.remove();
+    disposeTree(this.zones);   // what the areas drawn before held (B-130)
     this.zones.clear();
     this.zoneViews.clear();
     for (const zone of zones) {
@@ -621,7 +623,21 @@ export class RoomStage {
     }
     for (const light of this.lights.slice(shown.size)) light.intensity = 0;
     for (const [id, figure] of this.figures) {
-      if (shown.has(id)) continue;
+      if (shown.has(id)) {
+        figure.hiddenSince = null;
+        continue;
+      }
+      // a figure not seen for FIGURE_FORGET_MS goes, with what it holds: each track the radar ever made kept one,
+      // drawn over at every frame (review C5-20, B-130)
+      figure.hiddenSince ??= now;
+      if (now - figure.hiddenSince > FIGURE_FORGET_MS) {
+        for (const part of [figure.group, figure.pool, figure.dots, figure.ring]) {
+          this.scene.remove(part);
+          disposeTree(part);
+        }
+        this.figures.delete(id);
+        continue;
+      }
       figure.group.visible = false;
       figure.pool.visible = false;
       figure.ring.visible = false;

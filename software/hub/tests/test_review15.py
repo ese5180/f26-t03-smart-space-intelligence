@@ -2387,6 +2387,36 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (Codex's P2C)")
         self.assertEqual(said["left"], {"read_it": None, "shown": 0, "staged": 0},
                          "left, its read come after shows nothing on Home (Codex's review P2C, B-132)")
+        self.assertEqual(said["left_clean"], {"editor": "B", "stage": "B"},
+                         "left with no draft, the room taken there is the one on Home (Codex's review P2D, B-132)")
+
+    def test_the_areas_drafted_are_kept_and_asked_about_when_saved_over(self):
+        """Review C5-11, B-080: the walls traced asked only about the Room page's draft, and an Areas draft saved after
+        put the old areas back; saved again elsewhere, the Areas editor heard nothing of it."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        said = run_js("areas_layout.js", "app.js")
+        self.assertEqual(said["trace_declined"], {"asked": ["This is saved straight away, and your unsaved changes on the "
+                                                           "Areas page would hide it."], "posted": 0})
+        self.assertEqual(said["trace_used"], {"asked": 1, "posted": 1, "areas_dirty": False, "room_dirty": False})
+        self.assertEqual(said["draft_kept"], {"zones": ["a", "mine"], "note": True})
+        self.assertEqual(said["save_asked"], {"asked": 1, "saved": 0})
+        self.assertEqual(said["clean_taken"], {"zones": ["theirs"], "from": 4})
+
+    def test_what_the_scene_holds_is_let_go_but_shared_pictures(self):
+        """Review C5-20, B-130: the areas, the radar's view (at every move of the radar), the LED strips and the room let
+        go of their shapes alone, or of nothing."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        import json
+        import subprocess
+        command, env = runtime()
+        done = subprocess.run([*command, str(JS / "dispose_tree.mjs"), str(WEB_JS)], env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        self.assertEqual(json.loads(done.stdout), {"geometry": 3, "material": 4, "instanced": 1, "texture": 0})
 
     def test_only_the_last_opening_says_whether_the_page_was_read(self):
         """Codex's review P2C, B-082: the room read again was not registered for trying again; an older failure, come

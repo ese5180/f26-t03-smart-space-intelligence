@@ -67,5 +67,17 @@ async function settle() {
   page.close();
   answers.shift()(ok(room('saved')));
   out.left = {read_it: await leaving, shown, staged};
+  // with no draft, the newer room taken here, then left: the stage shows it (Codex's review P2D, B-132)
+  page = made(room('A'));
+  page.editor.hide = () => {};
+  let onStage = 'A';
+  page.stage.setShape = (shape) => { onStage = shape ? shape.name : 'sample'; };
+  page.stage.setRadar = () => {};
+  page.stage.radar = {};
+  const newer = page.open();
+  answers.shift()(ok(room('B')));
+  await newer;
+  page.close();
+  out.left_clean = {editor: page.editor.shape.name, stage: onStage};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);
