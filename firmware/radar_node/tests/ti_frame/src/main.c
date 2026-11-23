@@ -486,7 +486,7 @@ ZTEST(ti_frame, test_the_longest_frame_short_of_a_few_bytes_loses_only_itself)
 }
 
 /* Every frame that parses, with or without a track */
-static uint32_t parsed[8];
+static uint32_t parsed[32];
 static int n_parsed;
 
 static void on_parsed(const uint8_t *data, size_t len, void *user)
@@ -545,6 +545,92 @@ ZTEST(ti_frame, test_a_byte_lost_from_a_short_frames_header_loses_only_that_fram
 			zassert_true(n_parsed >= 2, "lost at %u, chunk %u: %d parsed", (unsigned)pos, (unsigned)chunk, n_parsed);
 			zassert_equal(parsed[n_parsed - 2], 11, "lost at %u, chunk %u", (unsigned)pos, (unsigned)chunk);
 			zassert_equal(parsed[n_parsed - 1], 12, "lost at %u, chunk %u", (unsigned)pos, (unsigned)chunk);
+		}
+	}
+}
+
+ZTEST(ti_frame, test_a_block_lost_the_length_of_the_next_frame_loses_only_that_frame)
+{
+	/* Codex's review 18B: 64 bytes lost from frame 10's body, frames 11 and 12 of 64 bytes: frame 12 began where 10
+	 * said it ended, and 11 was taken for 10's body */
+	for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
+		size_t len = put_frame(0, 10, TI_FRAME_HEADER_LEN + 8, 64);
+
+		len = put_extra_frame(len, 11, 0, 0, EMPTY);
+		len = put_extra_frame(len, 12, 0, 0, EMPTY);
+		len = put_extra_frame(len, 13, 0, 0, EMPTY);
+		feed_parsed(len, chunk);
+		zassert_true(n_parsed >= 3, "chunk %u: %d parsed", (unsigned)chunk, n_parsed);
+		zassert_equal(parsed[n_parsed - 3], 11, "chunk %u", (unsigned)chunk);
+		zassert_equal(parsed[n_parsed - 2], 12, "chunk %u", (unsigned)chunk);
+		zassert_equal(parsed[n_parsed - 1], 13, "chunk %u", (unsigned)chunk);
+		for (int k = 0; k < n_parsed - 3; k++) {
+			zassert_not_equal(parsed[k], 10, "frame 10, short, was read");
+		}
+	}
+}
+
+/* A frame of size bytes numbered number at at: its header, a TLV of a kind the parser passes over, random bytes */
+static uint32_t seed = 1;
+
+static uint32_t random_next(void)
+{
+	seed = seed * 1103515245u + 12345u;
+	return seed >> 8;
+}
+
+static size_t put_random_frame(size_t at, uint32_t number, size_t size)
+{
+	static const uint8_t magic[8] = {0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0x08, 0x07};
+	uint8_t *p = &stream[at];
+
+	memset(p, 0, size);
+	memcpy(p, magic, sizeof(magic));
+	memcpy(p + 8, &(uint32_t){0x06050004}, 4);
+	memcpy(p + 12, &(uint32_t){(uint32_t)size}, 4);
+	memcpy(p + 16, &(uint32_t){0x6432}, 4);
+	memcpy(p + 20, &number, 4);
+	memcpy(p + 32, &(uint32_t){1}, 4);
+	memcpy(p + 40, &(uint32_t){999}, 4);
+	memcpy(p + 44, &(uint32_t){(uint32_t)(size - 48)}, 4);
+	for (size_t k = 48; k < size; k++) {
+		p[k] = (uint8_t)random_next();
+	}
+	return at + size;
+}
+
+ZTEST(ti_frame, test_a_block_lost_anywhere_never_loses_a_frame_it_did_not_reach)
+{
+	/* Random streams: frames of 64 to 544 bytes, one block of up to 400 lost from one of them on, the stream going on
+	 * after as the radar's does. Every frame the block did not reach is read once (Codex's reviews 16 to 18B). */
+	seed = 1;
+	for (int trial = 0; trial < 500; trial++) {
+		size_t at = 0, starts[10], sizes[10];
+		int frames = 4 + random_next() % 6;
+		int victim = random_next() % (frames - 1);
+
+		for (int k = 0; k < frames; k++) {
+			sizes[k] = 64 + 32 * (random_next() % 16);
+			starts[k] = at;
+			at = put_random_frame(at, 10 + k, sizes[k]);
+		}
+		size_t from = starts[victim] + 8 + random_next() % (sizes[victim] - 8);
+		size_t lost = 1 + random_next() % MIN(at - from - 1, (size_t)400);
+
+		memmove(&stream[from], &stream[from + lost], at - from - lost);
+		at -= lost;
+		for (int k = 0; k < 12; k++) {
+			at = put_random_frame(at, 100 + k, 64);
+		}
+		feed_parsed(at, 1 + random_next() % 300);
+		for (int k = 0; k < frames; k++) {
+			bool reached = starts[k] < from + lost && from < starts[k] + sizes[k];
+			int times = 0;
+
+			for (int j = 0; j < n_parsed; j++) {
+				times += parsed[j] == (uint32_t)(10 + k);
+			}
+			zassert_true(reached || times == 1, "trial %d: frame %d read %d times", trial, 10 + k, times);
 		}
 	}
 }

@@ -66,6 +66,25 @@ static bool header_valid(const uint8_t *hdr)
 enum next_frame { NEXT_NONE, NEXT_HERE, NEXT_WAIT };
 
 /*
+ * Whether frames that can be run from the magic at from right up to end, one after another by the lengths their
+ * headers give. A run like that inside a frame is the frames after it: a block of bytes lost the length of the next
+ * frame put the one after that where the frame said it ended (Codex's review 18B). A frame's own bytes do not make one.
+ */
+static bool frames_run_to(const struct ti_framer *f, size_t from, size_t end)
+{
+	size_t at = from;
+
+	while (at < end) {
+		if (at + TI_FRAME_HEADER_LEN > f->len || memcmp(f->buf + at, magic, sizeof(magic)) != 0 ||
+		    !header_valid(f->buf + at)) {
+			return false;
+		}
+		at += get_u32(f->buf + at + 12);
+	}
+	return at == end;
+}
+
+/*
  * Whether the next frame begins inside the one at buf[0], before the end its header gives (at), with too few bytes
  * yet to say (NEXT_WAIT), or not. Bytes lost on the UART leave a frame short of its length, and taken whole it ran on
  * into the next frame: the targets came from the wrong bytes, and the next frame was lost with it (review of 11/23,
@@ -90,7 +109,14 @@ static enum next_frame next_frame(struct ti_framer *f, size_t size, size_t *at)
 			return NEXT_WAIT;
 		}
 		if (memcmp(f->buf + size, magic, sizeof(magic)) == 0) {
-			f->scanned = size;   /* whole: what looked like a magic was its own */
+			/* whole, what looked like a magic its own; unless frames run from one inside it to its end */
+			for (size_t k = i; k + sizeof(magic) <= size; k++) {
+				if (memcmp(f->buf + k, magic, sizeof(magic)) == 0 && frames_run_to(f, k, size)) {
+					*at = k;
+					return NEXT_HERE;
+				}
+			}
+			f->scanned = size;
 			return NEXT_NONE;
 		}
 		for (size_t k = i; k + sizeof(magic) <= end; k++) {
