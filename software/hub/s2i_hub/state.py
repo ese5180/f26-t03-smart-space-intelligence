@@ -149,7 +149,8 @@ def _open_concerns(care, rest):
 FOUND_M = 0.5   # someone held by a bed this near where one was lost in it is them found again, or in their place
 NEW_RUN_BACK = 3   # the radar's frame numbers back by this many or more: it started again
 TOGETHER_MS = 10_000   # two tracks seen together this lately are two people: one is not the other found again
-NEW_RUN_GAP_MS = 2000   # no frame for longer than this, and the next is taken for a new run of the radar
+PACE_FROM_MS = 1000   # frames this far apart by the gateway's clock are checked for keeping pace with it
+NEW_RUN_SAID_MS = 10_000   # a new link said this soon after the frames showed a new run is that run
 
 
 def _found_again(lost, here, areas):
@@ -177,7 +178,8 @@ class GatewayState:
         self.bed_tracks = set()   # the tracks in a bed, all the bed areas as one, as the rules have heard (_for_rules)
         self.bed_lost = set()     # (bed area, track, where, others then) lost in it while someone else was in a bed
         self.radar_frame = None   # the radar's last frame number, to know a new run of it by
-        self.radar_frame_ms = None   # and when it came
+        self.radar_frame_uptime = None   # and when the gateway took it, by its own clock
+        self.run_seen_ms = None   # when the frames last showed a new run of the radar
         self.radar_away = False   # the radar's link went: its next frame is of a new run
         self.together = {}        # (track, track), the lower first: when they were last seen in one frame
         self.tracing = False      # someone is walking the walls, which may not be where they were drawn
@@ -967,17 +969,27 @@ class GatewayState:
         # radar was subscribed again with no frames for a while, or by its frame numbers going back by more than a
         # frame or two, whichever comes first: by numbers back near the start alone, a run whose first frames never
         # came was missed, and a frame out of order near the start was taken for one (Codex's review 32A).
-        # And by a gap of more than NEW_RUN_GAP_MS with no frame: subscribing again takes seconds, and its word, come
-        # after the new run's first frames, came after a decision taken with the old numbers (Codex's review 34A).
-        last = self.radar_frame
-        gap = self.radar_frame_ms is not None and abs(now_ms - self.radar_frame_ms) > NEW_RUN_GAP_MS
-        if last is not None and (self.awaiting_frame or self.radar_away or gap
-                                 or (isinstance(number, int) and last - number >= NEW_RUN_BACK)):
+        # And by its frame numbers falling behind the time gone by: the radar numbers its frames from 1 when its board
+        # is set going again, one every frame_ms, and the gateway stamps each with its own clock as it takes it. A
+        # new run whose first frames never came, the next numbered on from the last, came before its new link was
+        # said, and a decision was taken with the old numbers (Codex's review 34A); taken by a gap with no frames
+        # alone, the same run, kept pace with after 2.2 s, was taken for a new one (Codex's review 35A).
+        last, taken = self.radar_frame, self.radar_frame_uptime
+        uptime = p.get("gateway_uptime_ms")
+        behind = False
+        if isinstance(number, int) and last is not None:
+            if last - number >= NEW_RUN_BACK:
+                behind = True
+            elif isinstance(uptime, int) and taken is not None and uptime - taken >= PACE_FROM_MS:
+                frame_ms = (self.radar.status or {}).get("frame_ms") or protocol.FRAME_MS
+                behind = number - last < (uptime - taken) / frame_ms / 2
+        if last is not None and (self.awaiting_frame or self.radar_away or behind):
             self._new_tracks()
+            self.run_seen_ms = now_ms
         self.radar_away = False
-        self.radar_frame_ms = now_ms
         if isinstance(number, int):
             self.radar_frame = number
+            self.radar_frame_uptime = uptime if isinstance(uptime, int) else None
         notes = self._lapsed(now_ms)
         self.source = p["source"]
         self.frame_motion = p.get("motion")
@@ -1096,8 +1108,12 @@ class GatewayState:
             if node.epoch is not None and p["link_epoch"] != node.epoch:
                 # a new link to the radar: subscribed again, its board reset with it, whether its frames came before
                 # this or not and whatever its link said: told by the age of the last frame alone, a run was missed
-                # when this came early, late, or with the link said subscribed both times (Codex's review 33A)
-                self._new_tracks()
+                # when this came early, late, or with the link said subscribed both times (Codex's review 33A). Said
+                # soon after its frames showed that run already, it is that run: forgotten again, what was seen in it
+                # since went, two seen together among it (Codex's review 35A).
+                if self.run_seen_ms is None or abs(now_ms - self.run_seen_ms) > NEW_RUN_SAID_MS:
+                    self._new_tracks()
+                self.run_seen_ms = None
             if node.link == "subscribed" and p["link"] != "subscribed":
                 self.radar_away = True   # gone: its next frame is of a new run
         if (role == "light" and p["link"] == node.link == "subscribed" and node.epoch is not None

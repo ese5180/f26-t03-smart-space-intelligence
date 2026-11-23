@@ -1589,7 +1589,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertTrue(entered and entered[0] < 6150, entered)
         self.assertEqual(switched, [(6017, True)], "still lit, to its time")
 
-    def lit_through_a_new_link(self, diagnostics, again_at):
+    def lit_through_a_new_link(self, diagnostics, again_at, number_at=lambda n: n if n < 6030 else 6030 + (n - 6050)):
         """The resident up at 22:10:01.7, the path lit; the radar's last old frame at 6029, none from 6030 to 6049, then
         frames numbered on from 6050, the new run's track 1 walking into another bed. diagnostics as radar_again."""
         from datetime import datetime
@@ -1604,7 +1604,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
                 return None
             return [{"id": 1, "x_mm": 2700, "y_mm": 6000 - min(n - 6050, 25) * 100}]
         state, notes = self.radar_again([self.BED, other], {}, datetime(2026, 11, 24, 22, 0, 0), people_at,
-                                        again_at=again_at, number_at=lambda n: n, diagnostics=diagnostics)
+                                        again_at=again_at, number_at=number_at, diagnostics=diagnostics)
         switched = [(n, detail["on"]) for n, kind, detail in notes if kind == "service.light"]
         entered = [n for n, kind, detail in notes if kind == "zone.entered" and detail.get("zone") == "other"]
         self.assertTrue(entered and entered[0] < 6110, entered)
@@ -1641,11 +1641,57 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
                 return None   # no frames: the radar subscribed again
             return [{"id": 1, "x_mm": 3800, "y_mm": 2000}]   # the new run's track 1, far off, at 10:00:00
         state, notes = self.radar_again([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
-                                        datetime(2026, 11, 24, 9, 59, 54), people_at, again_at=61, number_at=lambda n: n,
+                                        datetime(2026, 11, 24, 9, 59, 54), people_at, again_at=61,
+                                        number_at=lambda n: n if n < 39 else 39 + (n - 60),   # its first frames lost
                                         diagnostics={10: "subscribed", 61: "subscribed"})
         self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
         raised = [n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"]
         self.assertEqual(raised, [60])
+
+    def test_frames_missed_a_while_and_kept_pace_with_are_the_same_run(self):
+        """Codex's review 35A: by the bed's edge, held by the walkway at 09:59:57.8; 2.2 s with no frames, the link
+        subscribed all along; at 10:00 the same track 1, its frames numbered on as the time went by, further into the
+        walkway: taken for a new run, and up was forgotten, and asked at 10:00."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+
+        def people_at(n):
+            if n < 78:   # walks to the bed's edge, into the walkway
+                return [{"id": 1, "x_mm": 1100, "y_mm": 2000 + max(0, 60 - n) * 100}] if n >= 40 else None
+            if n < 100:
+                return None   # no frames for 2.2 s
+            return [{"id": 1, "x_mm": 2200, "y_mm": 2000}]   # further into the walkway, outside the bed
+        state, notes = self.radar_again([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                        datetime(2026, 11, 24, 9, 59, 50), people_at, again_at=10_000, number_at=lambda n: n,
+                                        diagnostics={10: "subscribed", 85: "subscribed", 95: "subscribed"})
+        self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
+        self.assertTrue(state.routines.seen_up)
+        self.assertEqual([n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"], [])
+
+    def test_a_new_link_said_after_its_frames_showed_the_run_keeps_what_was_seen_in_it(self):
+        """Codex's review 35A: the new run shown by its frames; the resident and a visitor by the bed seen together in
+        it; then its new link said, late, forgot that; the visitor missed in the resident's last frame, into the bed
+        where the resident was, and up: the night in bed ended."""
+        from datetime import datetime
+
+        def people_at(n):
+            if n < 1000:
+                return [{"id": 1, "x_mm": -200, "y_mm": 2200}]
+            if n < 1050:
+                return None   # the link gone for 5 s, and back
+            people = [{"id": 1, "x_mm": -200, "y_mm": 2200}] if n < 1091 else []
+            if 1060 <= n < 1097 and n != 1090:
+                people.append({"id": 2, "x_mm": 240, "y_mm": max(2800, 5000 - (n - 1060) * 100)})   # to the bed's side
+            elif 1097 <= n < 1300:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 2200})                                  # into the bed
+            elif 1300 <= n < 1330:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 2200 + min(n - 1300, 25) * 100})       # and up, away
+            return people
+        state, notes = self.radar_again([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0), people_at,
+                                        again_at=1090, number_at=lambda n: n if n < 1000 else 1000 + (n - 1050),
+                                        diagnostics={10: "subscribed", 1090: "subscribed"})
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
+        self.assertIsNone(state.routines.night["up_at"])
 
     def test_a_frame_or_two_out_of_order_is_not_a_new_run(self):
         """Codex's review 32A: frame 20 and then 19, the link as it was: taken for the radar started again, and the one
