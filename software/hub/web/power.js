@@ -1,7 +1,7 @@
 // S²I's own on/off switch, at the bottom of the rail (the user, 11/21: "在hub里加一个开关，启动雷达灯带和语音助手的").
 // Off, the radar is not read, the light strip goes dark and the voice assistant stops; the Hub keeps running so that
 // the same switch turns it all on again. Switching off asks first, as every switch that stops S²I watching does.
-import {ask} from './guard.js';
+import {ask, saveSettings} from './guard.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,9 +32,7 @@ export class Power {
     this.busy = true;
     $('power').disabled = true;
     try {
-      const reply = await fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({system: {on}})});
-      if (reply.ok) {
+      if (await saveSettings({system: {on}})) {
         this.busy = false;
         this.show({system: on});
         document.dispatchEvent(new Event('s2i-settings'));   // the pages showing these switches read them again

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import math
 from pathlib import Path
 import re
+import sys
 import time
 from typing import Literal
 from urllib.parse import urlsplit
@@ -473,6 +474,13 @@ def create_app(hub):
     async def lifespan(_):
         await hub.start()
         yield
+        # Closed without /api/quit (Ctrl+C, the console closed, a service stop): the lights, the model and staff are seen
+        # to as on a quit, as far as there is time (review of 11/23, B-041)
+        if not hub.closing:
+            try:
+                await asyncio.wait_for(hub.close_down(), 20)
+            except Exception as exc:
+                print(f"hub: closing down: {exc!r}", file=sys.stderr, flush=True)
         await hub.stop()
 
     app = FastAPI(title="S2I Hub", lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
@@ -654,7 +662,12 @@ def create_app(hub):
             full = checked_settings(merged(hub.settings.values, change))
         except ValidationError as error:
             raise HTTPException(422, [{"msg": item["msg"]} for item in error.errors()]) from error
-        return hub.update_settings(within(change, full))   # kept as read, not as sent (backend review, 11/21)
+        try:
+            return hub.update_settings(within(change, full))   # kept as read, not as sent (backend review, 11/21)
+        except OSError as error:
+            # nothing was changed (B-042): the page says why rather than a bare 500
+            raise HTTPException(503, f"The settings could not be saved on this computer ({error.strerror or error}). "
+                                     "Nothing was changed.") from error
 
     @app.put("/api/homeassistant/password", status_code=204)
     async def set_broker_password(request: BrokerPassword):

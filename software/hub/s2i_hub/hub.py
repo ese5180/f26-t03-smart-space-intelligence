@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import sys
 import time
 
@@ -83,6 +84,19 @@ class Config:
 
 QUIT_LIGHT_WAIT_S = 3   # for the light strips to say they are dark; the Hub closes anyway after it
 QUIT_MODEL_WAIT_S = 20   # for a language model being loaded to finish, so that it can be let go
+CLOSE_BUDGET_S = 25      # all of close_down: stop.ps1 waits 30 s for /api/quit before it stops the Hub outright
+TASK_AGAIN_S = 5         # a loop of the Hub's own that failed is started again this long after
+CLOSE_VOICE_S = 5        # for the assistant to stop
+CLOSE_RELEASE_S = 8      # for LM Studio to unload the model
+
+
+def damaged(error):
+    """Whether SQLite said the file itself is damaged or is not a database, rather than that it is busy or cannot be
+    opened (those are OperationalError, and the file is left alone)."""
+    name = getattr(error, "sqlite_errorname", None)
+    if name is None:
+        return type(error) is sqlite3.DatabaseError
+    return name.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB"))
 
 
 class Hub:
@@ -120,6 +134,7 @@ class Hub:
         self.kept_refused = {}    # gateway id -> the trial version last not kept, said once (B-057)
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
+        self.history_lost = None  # History's database that could not be read, kept aside (B-044)
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
 
@@ -832,7 +847,7 @@ class Hub:
             if state.id in self.directors:
                 self.directors[state.id].update(now)
         if kept["system"] != now_safety["system"]:
-            self.tasks.append(asyncio.create_task(self._switched(now_safety["system"])))
+            self._spawn(self._switched(now_safety["system"]), "switching S2I")
         if (kept["system"] and kept["sensing"]) != (now_safety["system"] and now_safety["sensing"]):
             if not self.radar_wanted():
                 self.radar_off_ms = wall_ms()   # what the radar does from now on says whether it stopped
@@ -893,11 +908,20 @@ class Hub:
         Says what it managed. A restart of the assistant under way finishes first and starts nothing: one that started
         after this loaded the model again (backend review, 11/21)."""
         self.closing = True
+        began = time.monotonic()
+        # Staff first, while the rest goes on: told last, after up to 80 s of lights and the model, the message was cut
+        # off when stop.ps1 gave up at 30 s (review of 11/23, B-041)
+        staff = asyncio.create_task(self._tell_staff_closing())
         if self.voice and self.voice.link:
             self.voice.stop()
-        async with self.voice_lock:
+        try:
+            async with asyncio.timeout(CLOSE_VOICE_S):
+                async with self.voice_lock:
+                    loading = getattr(self.voice, "model_task", None)
+                    await self._stop_voice()
+        except TimeoutError:
             loading = getattr(self.voice, "model_task", None)
-            await self._stop_voice()
+            print("hub: the voice assistant did not stop in time; closing anyway", file=sys.stderr, flush=True)
         now = wall_ms()
         for director in self.directors.values():
             director.close(now)
@@ -909,11 +933,19 @@ class Hub:
         if self.config.voice_models is not None:
             from .voice import lmstudio
             voice = self.settings["voice"]
-            if loading is not None and not loading.done():
+            left = CLOSE_BUDGET_S - (time.monotonic() - began)
+            if loading is not None and not loading.done() and left > CLOSE_RELEASE_S:
                 # still loading: unloaded before it finished, it would stay in the graphics card with no Hub (third review)
-                await asyncio.wait({loading}, timeout=QUIT_MODEL_WAIT_S)
-            released = bool(await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"]))
-        await self._tell_staff_closing()
+                await asyncio.wait({loading}, timeout=min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
+            try:
+                released = bool(await asyncio.wait_for(asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"]),
+                                                       CLOSE_RELEASE_S))
+            except TimeoutError:
+                released = False   # stop.ps1 unloads it itself when the Hub says it did not
+        try:
+            await asyncio.wait_for(staff, max(1.0, CLOSE_BUDGET_S - (time.monotonic() - began)))
+        except TimeoutError:
+            print("hub: the message to staff that S2I closed did not go in time", file=sys.stderr, flush=True)
         return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and d.closed()),
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not d.closed()),
                 "model_released": released}
@@ -941,6 +973,11 @@ class Hub:
             detail = {"started_ms": before.get("started_ms"), "last_seen_ms": before.get("beat_ms"), "pid": before.get("pid")}
             self.timeline.add("hub", "hub.unclean_stop", detail, now, persist=True)
             await self._tell_staff_unclean(detail, now)
+        if self.history_lost is not None:
+            self.timeline.add("hub", "hub.history_lost", self.history_lost, now, persist=True)
+            await self._tell_staff(f"S2I History reset in {self.settings['room_name']}",
+                                   f"S2I could not read its History and started a new one, so earlier events are not "
+                                   f"shown. The old file was kept as {self.history_lost['kept']}. S2I is watching as usual.")
 
     async def _tell_staff_unclean(self, detail, now):
         """The last Hub was ended without closing: staff hear for how long nobody was watching (B-010)."""
@@ -1003,14 +1040,14 @@ class Hub:
         restart = any(was[key] != now[key] for key in ("enabled", "port", "gpu", "tts", "style", "speaker"))
         if restart:
             self.voice_wanted += 1
-            self.tasks.append(asyncio.create_task(self._restart_voice(self.voice_wanted)))
+            self._spawn(self._restart_voice(self.voice_wanted), "restarting the voice assistant")
         elif self.voice and self.voice.link and was["volume"] != now["volume"]:
             self.voice.apply_volume()
         if self.voice and not restart and was.get("speed") != now.get("speed"):
             self.voice.speed(now["speed"])
         if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
             self.voice.model_task = asyncio.create_task(self.voice._language_model())
-            self.tasks.append(self.voice.model_task)
+            self._spawn(self.voice.model_task, "loading the language model")
 
     def acknowledge_care(self, gateway_id, by=""):
         """They are OK, from the Hub's screen; by is whoever says so, kept with it for whoever asks later (SEC-03)."""
@@ -1393,7 +1430,7 @@ class Hub:
                 confirm_after_s=SIM_CONFIRM_S))
 
     async def start(self):
-        self.timeline = Timeline(self.config.data_dir / "hub.db")  # SQLite stays on this thread.
+        self.timeline = self._open_timeline(self.config.data_dir / "hub.db")  # SQLite stays on this thread.
         self.running = Running(self.config.data_dir)   # reads what the last Hub left; writes nothing yet
         for number, gateway in enumerate(self.config.gateways, 1):
             host, _, port = gateway.partition(":")
@@ -1402,14 +1439,61 @@ class Hub:
             self.fake = FakeGateway()
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
-        self.tasks.append(asyncio.create_task(self._when_listening()))
+        self._spawn(self._when_listening(), "starting")
         self.tidy_records()
         self.loopwatch = LoopWatch()
-        self.tasks.append(asyncio.create_task(self.loopwatch.run()))
-        self.tasks.append(asyncio.create_task(self._ticker()))
-        self.tasks.append(asyncio.create_task(self.homeassistant.run()))
+        self._spawn(self.loopwatch.run(), "the stall watch", again=self.loopwatch.run)
+        self._spawn(self._ticker(), "the once-a-second work", again=self._ticker)
+        self._spawn(self.homeassistant.run(), "the Home Assistant link", again=self.homeassistant.run)
         if self.config.voice_models is not None and self.voice_on():
-            self.tasks.append(asyncio.create_task(self._restart_voice(self.voice_wanted)))
+            self._spawn(self._restart_voice(self.voice_wanted), "starting the voice assistant")
+
+    def _open_timeline(self, path):
+        """History's database. One that cannot be read is kept aside, renamed with the time, and a new one started, so
+        the Hub watches the room whatever happened to its History: a damaged hub.db kept the Hub from starting at all
+        (review of 11/23, B-044). Staff hear of it once the Hub is running (_when_listening)."""
+        try:
+            return Timeline(path)
+        except sqlite3.DatabaseError as error:
+            if not damaged(error):
+                raise   # held by another program, or no right to it: the file is fine and is left where it is
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            kept = path.with_name(f"{path.stem}-unreadable-{stamp}{path.suffix}")
+            for suffix in ("", "-wal", "-shm"):
+                part = path.with_name(path.name + suffix)
+                if part.exists():
+                    try:
+                        os.replace(part, kept.with_name(kept.name + suffix))
+                    except OSError as moved:
+                        print(f"hub: {part.name} could not be moved aside: {moved!r}", file=sys.stderr, flush=True)
+            print(f"hub: History could not be read ({error!r}); kept as {kept.name}, and a new one started",
+                  file=sys.stderr, flush=True)
+            self.history_lost = {"kept": kept.name, "error": str(error)}
+            return Timeline(path)
+
+    def _spawn(self, work, name, again=None):
+        """A task of the Hub's own, a coroutine or a task already made. Once it ends it leaves self.tasks; if it failed,
+        that is said in the log, and one that should run for as long as the Hub (again: what starts it anew) is started
+        again TASK_AGAIN_S later. A failure was never seen, the finished tasks were all kept, and a Home Assistant link
+        or the stall watch that stopped stayed stopped (review of 11/23, B-043)."""
+        task = work if isinstance(work, asyncio.Future) else asyncio.create_task(work, name=name)
+        self.tasks.append(task)
+
+        def ended(finished):
+            if finished in self.tasks:
+                self.tasks.remove(finished)
+            if finished.cancelled():
+                return
+            error = finished.exception()
+            if error is not None:
+                print(f"hub: {name} failed: {error!r}", file=sys.stderr, flush=True)
+            if again is not None and not self.closing:
+                if error is None:
+                    print(f"hub: {name} ended; starting it again", file=sys.stderr, flush=True)
+                asyncio.get_running_loop().call_later(TASK_AGAIN_S, lambda: self.closing or self._spawn(again(), name, again))
+
+        task.add_done_callback(ended)
+        return task
 
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""
@@ -1418,7 +1502,7 @@ class Hub:
             self.states[gateway_id].rest.profile = self.rest_profile   # practice and replays learn nothing that lasts
         self.sources[gateway_id] = GatewaySource(gateway_id, host, port, self)
         self.directors[gateway_id] = LightDirector(self.settings, lambda: self.rooms.shape, lambda command: self._send_light(gateway_id, command))
-        self.tasks.append(asyncio.create_task(self.sources[gateway_id].run()))
+        self._spawn(self.sources[gateway_id].run(), f"the link to {gateway_id}", again=self.sources[gateway_id].run)
 
     def _send_light(self, gateway_id, command):
         """Queue one command for the light node. Its seq, or None if too many are waiting, or the light node connected

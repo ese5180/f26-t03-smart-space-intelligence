@@ -149,8 +149,10 @@ class Settings:
                 continue
             try:
                 self.values = fitted(DEFAULTS, json.loads(source.read_text(encoding="utf-8")))
-            except ValueError:
-                print(f"settings: {source.name} could not be read", file=sys.stderr, flush=True)
+            except (ValueError, OSError) as error:
+                # a file that cannot be opened (another program holding it, no right to it) is as one cut short: the
+                # copy, or the defaults, rather than no Hub at all (review of 11/23, B-042)
+                print(f"settings: {source.name} could not be read: {error!r}", file=sys.stderr, flush=True)
                 continue
             break
         if check is not None:
@@ -163,16 +165,20 @@ class Settings:
         return self.values[key]
 
     def update(self, change):
-        self.values = merged(self.values, change)
+        """The new values are written first and only then used: used first, a write that failed left S²I switched off
+        in memory but not on disk, with nothing told and the old values back after a restart (review of 11/23, B-042).
+        Raises OSError with nothing changed."""
+        values = merged(self.values, change)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Whole or not at all, with the last good file kept: a cut-short file read as all defaults and lost the staff
         # message address (backend review, 11/21)
         temp = self.path.with_name(self.path.name + ".tmp")
         with temp.open("w", encoding="utf-8") as stream:
-            stream.write(json.dumps(self.values, indent=1))
+            stream.write(json.dumps(values, indent=1))
             stream.flush()
             os.fsync(stream.fileno())
         if self.path.is_file():
             shutil.copyfile(self.path, self.backup)
         os.replace(temp, self.path)
+        self.values = values
         return self.values

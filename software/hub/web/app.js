@@ -4,7 +4,7 @@ import {LightsPage} from './lights-page.js';
 import {VoicePage, wakeButton} from './voice-page.js';
 import {Volume} from './volume.js';
 import {Closing} from './closing.js';
-import {SafetyBanner, ask, postConfirmed, radarSummary} from './guard.js';
+import {SafetyBanner, ask, postConfirmed, radarSummary, saveSettings} from './guard.js';
 import {Power} from './power.js';
 import {BoardsCard} from './boards-card.js';
 import {radarView} from './geometry.js';
@@ -1194,7 +1194,7 @@ function toggleGuest(key) {
   if (key === 'do_not_disturb' && change.guest[key]) change.guest.make_up_room = false;
   if (key === 'make_up_room' && change.guest[key]) change.guest.do_not_disturb = false;
   if (key === 'in_service' && !change.guest[key]) change.guest.make_up_room = false;
-  return fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)});
+  return saveSettings(change);
 }
 
 function announce(entry) {
@@ -1978,6 +1978,7 @@ for (const button of $('views').children) {
 
 $('back-live').addEventListener('click', backToLive);
 // Settings changed from the banner: the page showing them reads them again (sixth review, 11/21: still showed "off")
+document.addEventListener('s2i-toast', (event) => toast(event.detail));
 document.addEventListener('s2i-settings', () => {
   if (page === 'settings') settingsPage.open();
   if (page === 'lights') lightsPage.open();

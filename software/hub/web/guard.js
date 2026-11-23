@@ -79,6 +79,22 @@ export async function postConfirmed(url, body) {
 }
 
 // The confirm dialog for any question: {title, body, ok, keep}. Resolves true to go ahead.
+// A change of settings, true once the Hub kept it. One it could not keep (the disk full, the file held: nothing is
+// changed, B-042) is said in the toast rather than the switch seeming to do nothing.
+export async function saveSettings(change) {
+  let reason = 'S²I Hub is not responding. Try again in a moment.';
+  try {
+    const reply = await fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)});
+    if (reply.ok) return true;
+    const detail = (await reply.json().catch(() => null))?.detail;
+    reason = typeof detail === 'string' ? detail : 'That could not be saved.';
+  } catch {
+    // not answering: the reason above
+  }
+  document.dispatchEvent(new CustomEvent('s2i-toast', {detail: reason}));
+  return false;
+}
+
 export function ask({title, body, ok, keep = 'Keep it on'}) {
   const dialog = $('confirm-dialog');
   $('confirm-title').textContent = title;
@@ -113,7 +129,7 @@ export class SafetyBanner {
     for (const key of this.off) {
       for (const [section, values] of Object.entries(OFF_WORDS[key][1])) change[section] = {...change[section], ...values};
     }
-    await fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)});
+    await saveSettings(change);
     document.dispatchEvent(new Event('s2i-settings'));   // the pages showing these switches read them again
   }
 }

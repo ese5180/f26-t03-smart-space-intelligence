@@ -34,6 +34,22 @@ class Timeline:
         # reader (a database viewer, a backup) not hold writes up at all (fifth review, 11/21)
         self.db = sqlite3.connect(path, timeout=1)
         try:
+            rows = self._open()
+        except BaseException:
+            self.db.close()   # left open, Windows would not let the damaged file be moved aside (B-044)
+            raise
+        for row in reversed(rows):
+            try:
+                detail = json.loads(row[4])
+            except (TypeError, ValueError):
+                detail = {"unreadable": True}   # one row cut short kept the whole Hub from starting (review of 11/23, B-044)
+            self.entries.append({"id": row[0], "t_ms": row[1], "gateway": row[2], "kind": row[3], "detail": detail})
+        self.next_id = rows[0][0] + 1 if rows else 1
+
+    def _open(self):
+        """The table, its indexes, the gateways it keeps events of, and its last KEEP rows. Raises sqlite3.DatabaseError
+        for a file that is not a database or is damaged."""
+        try:
             self.db.execute("PRAGMA journal_mode=WAL")
         except sqlite3.Error:
             pass
@@ -44,14 +60,10 @@ class Timeline:
         self.unsaved = deque(maxlen=KEEP)   # entries a write failed for, tried again with the next one
         self.prune_waiting = None           # a delete of old History the database refused, tried again after a write
         self.entries = deque(maxlen=KEEP)
-        rows = self.db.execute("SELECT id, t_ms, gateway, kind, detail FROM timeline ORDER BY id DESC LIMIT ?",
-                               (KEEP,)).fetchall()
-        for row in reversed(rows):
-            self.entries.append({"id": row[0], "t_ms": row[1], "gateway": row[2], "kind": row[3],
-                                 "detail": json.loads(row[4])})
-        self.next_id = rows[0][0] + 1 if rows else 1
         # the gateways whose events SQLite keeps: History reads theirs there, everyone else's from memory
         self.stored = {row[0] for row in self.db.execute("SELECT DISTINCT gateway FROM timeline")}
+        return self.db.execute("SELECT id, t_ms, gateway, kind, detail FROM timeline ORDER BY id DESC LIMIT ?",
+                               (KEEP,)).fetchall()
 
     def add(self, gateway, kind, detail, t_ms, persist):
         """The detail is made JSON here, anything JSON has no form for as text: one that could not be (a set) waited in
