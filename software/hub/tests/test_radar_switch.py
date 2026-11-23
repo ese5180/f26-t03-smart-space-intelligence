@@ -61,16 +61,47 @@ class Switch(unittest.TestCase):
                 await asyncio.sleep(0)
         asyncio.run(run())
 
-    def test_switching_off_tells_the_gateway_and_the_page_says_stopped_only_once_it_has(self):
+    def counts(self, frames, seconds=1, boot=7, step=1):
+        """The radar node's status once a second, with its count of frames read from the radar."""
+        for _ in range(seconds):
+            self.clock[0] += 1000
+            self.hub._radar_frames(self.state, {"node_boot_id": boot, "rx_frames": frames}, self.clock[0])
+            frames += step
+        return frames
+
+    def test_switching_off_tells_the_gateway_and_the_page_says_stopped_only_once_the_radar_has(self):
+        """Codex's review of 9067454: the gateway letting go of the targets was taken for the radar stopped."""
         self.switch(False)
         self.assertEqual(self.source.switches(), [0])
-        self.assertEqual(self.hub.radar_running("gw-1"), "unknown")
-        self.answer(False, True)                       # asked, still measuring
+        self.assertEqual(self.hub.radar_running("gw-1"), "unknown")   # no word from the radar node yet
+        self.answer(False, False)                                     # the gateway let go: not proof
+        frames = self.counts(100, seconds=3, step=10)                 # the radar still reads frames
         self.assertEqual(self.hub.radar_running("gw-1"), "stopping")
-        self.answer(False, False)
+        self.counts(frames, seconds=5, step=0)                        # its count stands still
         self.assertEqual(self.hub.radar_running("gw-1"), "stopped")
         self.switch(True)
         self.assertEqual(self.source.switches(), [0, 1])
+
+    def test_a_radar_still_counting_long_after_is_said_to_be_running(self):
+        self.switch(False)
+        self.counts(100, seconds=40, step=10)
+        self.assertEqual(self.hub.radar_running("gw-1"), "running")
+
+    def test_a_radar_node_gone_quiet_says_nothing_known(self):
+        self.switch(False)
+        frames = self.counts(100, seconds=5, step=0)
+        self.assertEqual(self.hub.radar_running("gw-1"), "stopped")
+        self.clock[0] += 10_000
+        self.assertEqual(self.hub.radar_running("gw-1"), "unknown")
+        self.counts(frames, seconds=5, step=0, boot=8)                # it restarted: only counts since then
+        self.assertEqual(self.hub.radar_running("gw-1"), "stopped")
+
+    def test_a_switch_the_link_refused_is_sent_again_at_the_next_chance(self):
+        self.source.send = lambda kind, payload: self.source.sent.append((kind, payload)) and False
+        self.switch(False)
+        self.clock[0] += 1000
+        self.hub._send_radar_power(self.state, self.clock[0])
+        self.assertEqual(self.source.switches(), [0, 0])
 
     def test_pausing_sensing_stops_the_radar_too(self):
         async def run():

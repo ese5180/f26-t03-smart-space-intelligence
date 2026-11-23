@@ -5,6 +5,7 @@
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
@@ -79,8 +80,23 @@ static int64_t resume_at;
 static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
 /* The Hub's switch (from 0.3.21): off, the radar node's targets are not asked for, so it keeps its radar stopped, on
- * every connection until switched on again. A restart starts on: the Hub sends it again on each session (B-040). */
+ * every connection until switched on again. Kept in flash: a restart switched off started the radar again until the
+ * Hub's word came (Codex's review of 9067454, B-040). The control thread puts the link right each round, so a switch
+ * whose event did not fit the queue, or two in quick turn, still lands. */
 static atomic_t radar_wanted = ATOMIC_INIT(1);
+#ifdef CONFIG_SETTINGS
+static int radar_setting(const char *name, size_t len, settings_read_cb read, void *arg)
+{
+	uint8_t on;
+
+	if (strcmp(name, "on") != 0) { return -ENOENT; }
+	if (len != 1 || read(arg, &on, 1) != 1) { return -EINVAL; }
+	atomic_set(&radar_wanted, on ? 1 : 0);
+	LOG_INF("radar switch from flash: %s", on ? "on" : "off");
+	return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(s2i_radar, "s2i_radar", NULL, radar_setting, NULL, NULL);
+#endif
 static atomic_t wanted[S2I_ROLES];
 static bool scan_active;
 /* How the gateway is scanning: off, fast for a missing radar, or slow and passive while only the light is missing, so
@@ -718,6 +734,13 @@ static void control(void *a, void *b, void *c)
 			resume_at = k_uptime_get() + OVERFLOW_PAUSE_MS;
 			LOG_ERR("BLE event lost; links closed, receiver starts again in %d ms", OVERFLOW_PAUSE_MS);
 		}
+		/* The radar's link as the switch says, whatever events were lost or came in quick turn (B-040) */
+		struct peer *r = &peers[S2I_ROLE_RADAR];
+		bool want = atomic_get(&radar_wanted);
+		if (r->conn && ((r->phase == READY && !want) || (r->phase == PAUSED && want))) {
+			int err = want ? subscribe(r, false) : pause_radar(r);
+			if (err) { close_peer(r, err); }
+		}
 		if (resume_mode && k_uptime_get() >= resume_at) {
 			bool closing = false;
 			for (int i = 0; i < S2I_ROLES; ++i) {
@@ -843,12 +866,23 @@ int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count
 	return k_msgq_put(&events, &e, K_NO_WAIT) ? -ENOBUFS : 0;
 }
 
-int s2i_ble_radar_power(bool on)
+int s2i_ble_radar_power(bool on, bool keep)
 {
-	atomic_set(&radar_wanted, on);
+	bool changed = atomic_set(&radar_wanted, on) != on;
+#ifdef CONFIG_SETTINGS
+	if (keep && changed) {
+		uint8_t value = on;
+		int err = settings_save_one("s2i_radar/on", &value, sizeof(value));
+		if (err) { LOG_WRN("radar switch not kept in flash: %d", err); }
+	}
+#else
+	ARG_UNUSED(keep);
+#endif
 	struct event e = {.type = on ? EV_RESUME : EV_PAUSE};
-	/* Not post(): a full queue must not close the links. The flag alone is applied at the next connection. */
-	return k_msgq_put(&events, &e, K_NO_WAIT) ? -ENOBUFS : 0;
+	/* Only to act at once: the control thread puts the link right each round anyway, so a full queue loses nothing.
+	 * Not post(), which would close the links. */
+	k_msgq_put(&events, &e, K_NO_WAIT);
+	return changed;
 }
 
 void s2i_ble_radar_state(bool *wanted, bool *measuring)

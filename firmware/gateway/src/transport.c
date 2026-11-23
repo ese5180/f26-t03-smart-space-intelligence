@@ -92,6 +92,12 @@ static uint8_t tcp_input[2 * (LAN_HEADER + TCP_PAYLOAD_MAX)];
 static size_t tcp_used;
 static atomic_t network_ready, network_epoch;
 static atomic_t hub_seen;   /* a Hub has said HELLO since this boot (B-057) */
+/* A Hub before this one never sends the radar switch, and the radar was always on for it: a session that has not
+ * sent it in RADAR_HUB_WAIT_MS gets the radar on, not kept in flash, so a gateway switched off by a newer Hub still
+ * measures for an older one (B-040). Worker thread only. */
+#define RADAR_HUB_WAIT_MS 10000
+static int64_t session_ms;
+static bool radar_heard;
 static struct sockaddr_in peer;
 static int64_t peer_seen;
 static struct s2i_rx_stream streams[S2I_ROLES] = {{.source = 255}, {.source = 255}, {.source = 255}};
@@ -479,7 +485,10 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 	}
 	if (packet[5] == HELLO && len == LAN_HEADER) {
 		if (sender) { peer = *sender; peer_seen = k_uptime_get(); }
-		else { tcp_registered = true; }
+		else {
+			if (!tcp_registered) { session_ms = k_uptime_get(); radar_heard = false; }   /* a new Hub session */
+			tcp_registered = true;
+		}
 		atomic_set(&hub_seen, 1);
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
@@ -503,7 +512,8 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		if (err == -EINVAL) { rejected++; }
 	} else if (packet[5] == RADAR_POWER && registered(sender) && len == LAN_HEADER + RADAR_POWER_LEN &&
 		   packet[LAN_HEADER] == 1 && packet[LAN_HEADER + 1] <= 1) {
-		s2i_ble_radar_power(packet[LAN_HEADER + 1]);   /* -ENOBUFS still sets the flag, applied at the next connection */
+		s2i_ble_radar_power(packet[LAN_HEADER + 1], true);
+		radar_heard = true;
 		send_radar_state();
 	} else if (packet[5] == AUDIO_COMMAND && registered(sender) && len > LAN_HEADER &&
 		   len <= LAN_HEADER + S2I_AUDIO_DOWN_FRAME_MAX) {
@@ -710,6 +720,10 @@ static void worker(void *a, void *b, void *c)
 				send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
 			}
 			next_health = k_uptime_get() + 1000;
+		}
+		if (session_ms && !radar_heard && tcp_registered && k_uptime_get() - session_ms > RADAR_HUB_WAIT_MS) {
+			session_ms = 0;
+			if (s2i_ble_radar_power(true, false)) { LOG_INF("This Hub does not switch the radar: radar on"); }
 		}
 		if (atomic_cas(&identity_changed, 1, 0) || k_uptime_get() >= next_identity) {
 			send_identity();

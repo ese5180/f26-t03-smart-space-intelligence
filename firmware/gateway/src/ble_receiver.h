@@ -3,9 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 /* The Hub's switch for the radar (from 0.3.21, B-040): off, the radar node's targets are let go and it stops its radar;
- * on, they are asked for again. Applied at once when connected, and at each connection. Returns 0 or -ENOBUFS (the
- * flag is still set). */
-int s2i_ble_radar_power(bool on);
+ * on, they are asked for again. The control thread applies it, at once and at each connection. keep: written to
+ * flash, so a restart starts as switched. Returns whether it changed. */
+int s2i_ble_radar_power(bool on, bool keep);
 /* What the Hub asked for, and whether the radar's targets are subscribed now (it is measuring). */
 void s2i_ble_radar_state(bool *wanted, bool *measuring);
 int s2i_ble_receiver_start(void);

@@ -1,5 +1,6 @@
 """The Hub: every source feeds one pipeline, and every consumer reads from it."""
 import asyncio
+import collections
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import math
@@ -37,6 +38,10 @@ RESEND_S = (10, 30, 60)      # an urgent message that did not go is tried again 
 TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has said they looked (SRS-05)
 RADAR_RESEND_MS = 30_000     # the radar switch is told again this often while the gateway has not said it matches
 RADAR_ACK_MS = 2000          # a RADAR_STATE this long after the switch was sent is not its answer, but news
+RADAR_SETTLE_MS = 1000       # the radar node's counts from this long after the switch on say what the radar does
+RADAR_QUIET_MS = 3000        # its frame count standing still this long says the radar has stopped
+RADAR_STOP_WAIT_MS = 30_000  # still counting this long after the switch, it is running whatever was asked
+RADAR_STATUS_STALE_MS = 5000 # the radar node reports once a second: nothing for this long and nothing is known
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
@@ -102,6 +107,8 @@ class Hub:
         self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
         self.radar_power = {}     # gateway id -> its last RADAR_STATE: {wanted, measuring, t_ms} (0.3.21 on)
         self.radar_sent = {}      # gateway id -> (on, when) the switch was last sent
+        self.radar_counts = {}    # gateway id -> the radar node's last (when, its boot, frames read): radar_running()
+        self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
 
@@ -175,6 +182,8 @@ class Hub:
             return
         if state.kind == "gateway" and packet.get("kind") == protocol.RADAR_STATE and "invalid" not in packet and t_ms is None:
             self._radar_state(state, packet, now)
+        if state.kind == "gateway" and packet.get("kind") == protocol.NODE_STATUS and "invalid" not in packet and t_ms is None:
+            self._radar_frames(state, packet, now)
         director = self.directors.get(gateway_id)
         if director and packet.get("kind") == protocol.LIGHT_ACK and "invalid" not in packet:
             director.acked(packet["command_seq"], packet["result"], now)
@@ -257,18 +266,31 @@ class Hub:
                 answered = known is not None and known["t_ms"] > last[1] + RADAR_ACK_MS
                 if not answered and now - last[1] < RADAR_RESEND_MS:
                     return
-        self.radar_sent[state.id] = (wanted, now)
-        source.send(protocol.RADAR_POWER, protocol.encode_radar_power(wanted))
+        if source.send(protocol.RADAR_POWER, protocol.encode_radar_power(wanted)):
+            # only a switch that went counts: one the link refused is tried again at the next chance (review of 9067454)
+            self.radar_sent[state.id] = (wanted, now)
+
+    def _radar_frames(self, state, packet, now):
+        """The radar node's own count of frames read from its radar, once a second: that it stopped is what says the radar
+        has, not the gateway's letting go of its targets (Codex's review of 9067454, B-040)."""
+        seen = self.radar_counts.setdefault(state.id, collections.deque(maxlen=12))
+        seen.append((now, packet.get("node_boot_id"), packet.get("rx_frames")))
 
     def radar_running(self, gateway_id):
-        """What the page may say of this gateway's radar: "measuring", "stopped" (the gateway said so), "stopping"
-        (asked, not yet confirmed) or "unknown" (a gateway that does not say: before 0.3.21)."""
-        known = self.radar_power.get(gateway_id)
-        if known is None or wall_ms() - known["t_ms"] > 3 * RADAR_RESEND_MS:
+        """What the page may say of this gateway's radar while S²I is off or sensing paused: "stopped" only once the
+        radar node's frame count has stood still for RADAR_QUIET_MS since then; "stopping" until RADAR_STOP_WAIT_MS has
+        passed, "running" after; "unknown" with no word from the radar node. On: "measuring"."""
+        if self.radar_wanted():
+            return "measuring"
+        now = wall_ms()
+        counts = [c for c in self.radar_counts.get(gateway_id, ()) if c[0] >= self.radar_off_ms + RADAR_SETTLE_MS]
+        if not counts or now - counts[-1][0] > RADAR_STATUS_STALE_MS:
             return "unknown"
-        if known["measuring"]:
-            return "measuring" if self.radar_wanted() else "stopping"
-        return "stopped"
+        last = counts[-1]
+        before = [c for c in counts if last[0] - c[0] >= RADAR_QUIET_MS and c[1] == last[1]]
+        if before and before[-1][2] == last[2]:
+            return "stopped"
+        return "stopping" if now - self.radar_off_ms < RADAR_STOP_WAIT_MS else "running"
 
     def _push_binds(self):
         """Every gateway hears its bindings now: a certificate given or taken changes what the others may take too."""
@@ -754,6 +776,8 @@ class Hub:
         if kept["system"] != now_safety["system"]:
             self.tasks.append(asyncio.create_task(self._switched(now_safety["system"])))
         if (kept["system"] and kept["sensing"]) != (now_safety["system"] and now_safety["sensing"]):
+            if not self.radar_wanted():
+                self.radar_off_ms = wall_ms()   # what the radar does from now on says whether it stopped
             for state in self.states.values():   # the radar itself stops or starts, not only its reading (B-040)
                 self._send_radar_power(state, wall_ms(), force=True)
         return values
@@ -934,7 +958,7 @@ class Hub:
         """They are OK, from the Hub's screen; by is whoever says so, kept with it for whoever asks later (SEC-03)."""
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
-        notes = state.care.acknowledge() + state.rest.acknowledge(now)
+        notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
         if by:
             notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
         self._notes(state, notes, now)

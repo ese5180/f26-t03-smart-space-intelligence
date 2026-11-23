@@ -20,16 +20,19 @@ export const SAFETY = {
 
 // What the rooms' radars are doing while switched off or paused, as their gateways say (B-040): it said "the radar
 // has stopped" while the radar went on measuring. Each gateway says "measuring", "stopping", "stopped" or "unknown".
+// "stopped" only once the radar node's own frame count has stood still (Codex's review of 9067454).
 const RADAR_CLAUSE = {
   stopped: 'the radar has stopped',
   stopping: 'the radar is being stopped',
-  unknown: 'the radar is no longer read but is still running (its gateway needs software 0.3.21 to stop it)',
+  running: 'the radar is no longer read but is still running: its gateway or radar node did not stop it',
+  unknown: 'the radar is no longer read; whether it has stopped is not known (its gateway needs software 0.3.21 to stop it)',
   none: 'the radar is not read',
 };
 
 export function radarSummary(states) {
   if (!states.length) return 'none';
   if (states.every((s) => s === 'stopped')) return 'stopped';
+  if (states.some((s) => s === 'running')) return 'running';
   return states.some((s) => s === 'unknown' || s === 'measuring') ? 'unknown' : 'stopping';
 }
 
