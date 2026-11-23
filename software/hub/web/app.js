@@ -297,6 +297,9 @@ let selects = 0;            // each choice of a room numbered: only the last one
 // a Hub updated since was taken for its own)
 let webBuild = document.querySelector?.('meta[name="s2i-build"]')?.content || null;
 let failedPage = null;      // the page shown, if its reads were not answered
+let retryOpenAt = 0;        // and when it may be opened again
+const RETRY_OPEN_MS = 5000;
+let shapeReads = 0;         // each read of the room numbered: only the last asked for is taken
 const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
 const EVENTS_PAGE = 200;
@@ -1894,7 +1897,10 @@ async function loadLayouts(note) {
     if (!response.ok) throw new Error('not read');
     versions = await response.json();
   } catch {
-    versions = [];   // the older layouts left out until the Hub answers (review C5-13, B-082)
+    // the older layouts shown stay until the Hub answers: cleared, the one there went (Codex's review P2B, B-082)
+    zoneNote = note;
+    renderZoneForm();
+    return;
   }
   const picker = $('zone-versions');
   picker.replaceChildren(...versions.slice().reverse().map((v) => {
@@ -2197,12 +2203,18 @@ let savedShape = null;   // the room as last saved, for words about its walls
 // onlyKnown: on the Room page the stage shows the draft, so only what is saved is learnt, for the words about its walls
 // (sixth review, 11/21: after a save there, strip results were worded with the old wall lengths)
 async function loadShape(onlyKnown = false) {
+  const asked = ++shapeReads;
   let answer;
   try {
-    answer = await (await fetch(`${ROOM_API}/shape`)).json();
+    const response = await fetch(`${ROOM_API}/shape`);
+    if (!response.ok) throw new Error('not read');
+    answer = await response.json();
   } catch {
     return;   // the room as drawn stays as it was until it can be read (sixth review, 11/21)
   }
+  // read again since: that read is the newer, and this answer, come after it, put the old room back (Codex's review
+  // P2B, B-132)
+  if (asked !== shapeReads) return;
   const {shape, radar} = answer;
   savedShape = shape;
   if (onlyKnown) return;
@@ -2250,10 +2262,6 @@ function connect() {
         if (selected) loadTimeline();   // what came while it was stuck or away
         if (selected && page === 'history') loadEvents();
         roomChanged();                  // and the room, drawn again elsewhere meanwhile (review C5-22, B-132)
-        if (failedPage && failedPage === page) {   // and the page that could not be read before (B-082)
-          failedPage = null;
-          setPage(page);
-        }
       }
       hub = message;
       // the Hub serves another build of this page now (it was updated): told, and the page is loaded again when it is
@@ -2263,6 +2271,14 @@ function connect() {
         toast('S²I Hub was updated. The page will load the new version when you next change pages.', 10_000);
       }
       webBuild ??= message.web;
+      // the page shown, if its reads were not answered, opened again while the Hub answers, at most every
+      // RETRY_OPEN_MS: tried only when the Hub came back, one failing after that was never tried again (Codex's
+      // review P2B, B-082)
+      if (failedPage && failedPage === page && performance.now() >= retryOpenAt) {
+        retryOpenAt = performance.now() + RETRY_OPEN_MS;
+        failedPage = null;
+        setPage(page);
+      }
       chooseDefault();
       render();
     } else if (message.type === 'voice') {

@@ -2371,3 +2371,43 @@ class PagesKeptRight(unittest.TestCase):
         said = run_js("csv_cells.js", "app.js")
         self.assertEqual(said["cells"], ['"\'=1+1"', '"\'+SUM(A1)"', '"\'-2"', '"\'@x"', '"Fall, 2 ""min"""', '"Room 1"'])
         self.assertEqual(said["day"], "2026-11-23")
+
+
+class PageFilesFresh(unittest.TestCase):
+    def test_the_room_page_keeps_its_room_and_takes_the_last_read(self):
+        """Codex's review P2B: a 503 with its error was taken for no room and the sample stood in; of two reads of the
+        room answered the other way round, the older put the old room back."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        said = run_js("room_open.js", "room-page.js")
+        self.assertEqual(said["refused"], {"read_it": False, "shown": "saved", "kept": "saved",
+                                           "note": "The room could not be read from S²I Hub. Try again in a moment."})
+        self.assertEqual(said["crossed"], {"shown": "new", "kept": "new"})
+
+    def test_a_file_changed_in_the_same_length_at_the_same_time_is_sent_anew(self):
+        """Codex's review P2B, B-132: a script changed in the same length at the same time was answered 304 to a page
+        that had the old one, by its ETag."""
+        import os
+        from unittest import mock
+        from fastapi.testclient import TestClient
+        from s2i_hub import api
+        from tests.test_notes_isolated import hub_in
+        with tempfile.TemporaryDirectory() as web, tempfile.TemporaryDirectory() as data:
+            (Path(web) / "index.html").write_text("<html><head><title>S</title></head></html>", encoding="utf-8")
+            script = Path(web) / "app.js"
+            script.write_text("let a = 1;", encoding="utf-8")
+            hub = hub_in(data)
+            try:
+                with mock.patch.object(api, "WEB", Path(web)):
+                    client = TestClient(api.create_app(hub))
+                    first = client.get("/app.js")
+                    self.assertEqual(first.headers["Cache-Control"], "no-store")
+                    when = script.stat().st_mtime_ns
+                    script.write_text("let b = 2;", encoding="utf-8")
+                    os.utime(script, ns=(when, when))
+                    again = client.get("/app.js", headers={"If-None-Match": first.headers.get("etag", "x"),
+                                                           "If-Modified-Since": first.headers.get("last-modified", "x")})
+                    self.assertEqual((again.status_code, again.text), (200, "let b = 2;"))
+            finally:
+                hub.recorder.close()

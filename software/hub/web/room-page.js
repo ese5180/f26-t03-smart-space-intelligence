@@ -104,15 +104,27 @@ export class RoomPage {
     if (!this.custom && this.height != null) this.stage.setRadar({...this.stage.radar, height: this.height});
   }
 
+  // Whether the room could be read: not, and the room shown stays, drafts and all, and it says so; opened again once
+  // the Hub answers (app.js). Only the last read asked for is taken.
   async open() {
+    const asked = this.reads = (this.reads ?? 0) + 1;
     let answer;
     try {
-      answer = await (await fetch(API)).json();
+      const response = await fetch(API);
+      // a refusal's error is no room: taken for none, the sample room stood in for the one saved (Codex's review
+      // P2B, B-082)
+      if (!response.ok) throw new Error('not read');
+      answer = await response.json();
     } catch {
-      this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
-      this.render();
+      if (asked === this.reads) {
+        this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
+        this.render();
+      }
       return false;   // opened again once the Hub answers (review C5-13, B-082)
     }
+    // read again since (the room saved twice, or the page opened again): that read is the newer, and this older
+    // answer, come after it, put the old room back (Codex's review P2B, B-132)
+    if (asked !== this.reads) return true;
     const {shape, radar} = answer;
     this.custom = shape;
     this.previous = Boolean(answer.previous);
@@ -130,6 +142,7 @@ export class RoomPage {
     this.editor.show();
     this.note = shape ? 'Saved.' : 'This is the sample room. Change anything to make it yours.';
     this.render();
+    return true;
   }
 
   // Leaving with unsaved changes shows the saved room, and the draft waits here.

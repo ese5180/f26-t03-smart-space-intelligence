@@ -40,6 +40,14 @@ def web_build(folder=WEB):
     return digest.hexdigest()[:16]
 
 
+class FreshFiles(StaticFiles):
+    """The page's files, each sent whole every time it is asked for. Told "not modified" by their size and time, a script
+    changed in the same length at the same time was kept from before by a page that had it (Codex's review P2B, B-132)."""
+
+    def is_not_modified(self, response_headers, request_headers):
+        return False
+
+
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 MAX_ZONES = 20
 MIN_ZONE_M = .2
@@ -517,7 +525,9 @@ def create_app(hub):
         if request.method != "GET" and foreign_origin(request.headers):
             return JSONResponse({"detail": "Foreign origin"}, status_code=403)
         response = await call_next(request)
-        response.headers["Cache-Control"] = "no-cache"  # An updated Hub must not meet a page kept from before.
+        # An updated Hub must not meet a page kept from before: nothing kept at all, for no file is told apart by its
+        # size and time alone (Codex's review P2B, B-132: "no-cache" let a page check its old script and keep it).
+        response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/api/state")
@@ -1080,5 +1090,5 @@ def create_app(hub):
         text = (WEB / "index.html").read_text(encoding="utf-8")
         return HTMLResponse(text.replace("<head>", f'<head>\n<meta name="s2i-build" content="{hub.web_build}">', 1))
 
-    app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
+    app.mount("/", FreshFiles(directory=WEB, html=True), name="web")
     return app

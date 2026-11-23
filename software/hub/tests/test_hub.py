@@ -516,8 +516,10 @@ class ApiTests(unittest.TestCase):
         self.assertIn("S²I Hub", self.client.get("/").text)
 
     def test_the_page_is_checked_for_changes_every_time_it_loads(self):
+        # nothing kept at all: "no-cache" let a page check its old script by size and time and keep it (Codex's review
+        # P2B, B-132)
         for path in ("/", "/app.js", "/stage/stage.js"):
-            self.assertEqual(self.client.get(path).headers["cache-control"], "no-cache")
+            self.assertEqual(self.client.get(path).headers["cache-control"], "no-store")
 
     def test_websocket_starts_with_a_snapshot(self):
         with self.client.websocket_connect("/ws/live") as socket:
