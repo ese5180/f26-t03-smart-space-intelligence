@@ -163,8 +163,35 @@ class WritingTests(unittest.TestCase):
         for _ in range(W.HEARD_KEPT + 1):
             self.w.hand_on([0.0] * 8000, None, True, False)
         self.assertEqual(self.w.heard.qsize(), W.HEARD_KEPT)
-        self.assertEqual(self.w.to_write, W.HEARD_KEPT)
+        self.assertEqual(self.w.to_write, {0: W.HEARD_KEPT})
         self.assertIn("one let go", self.conn.first("error")[1])
+
+    def test_the_last_streams_sentences_leave_room_for_the_next_and_do_not_hold_it_heard(self):
+        """Codex's review 19B: stream 3's eight waiting took every place, and stream 4's first sentence was let go,
+        with the room still told someone was speaking."""
+        self.w.stream = 3
+        self.w.tell_hearing(speaking=True)
+        for _ in range(W.HEARD_KEPT):
+            self.w.hand_on([0.0] * 8000, None, True, False)
+        self.assertEqual(self.conn.kinds(), [("hearing", True)])
+        self.w.stream = 4                          # a new stream, as the reset with its number does
+        self.w.tell_hearing(speaking=False)
+        self.assertEqual(self.conn.kinds(), [("hearing", True), ("hearing", False)], "the last room's are not heard here")
+        self.w.tell_hearing(speaking=True)
+        self.w.hand_on([0.0] * 8000, None, True, False)
+        self.assertNotIn("error", self.conn.kinds(), "room for the new stream's first sentence")
+        self.assertEqual(self.w.to_write, {3: W.HEARD_KEPT, 4: 1})
+        self.start_writing()
+        self.held.let_go.set()
+        end = time.monotonic() + 5
+        while sum(k == "sentence" for k in self.conn.kinds()) < W.HEARD_KEPT + 1 and time.monotonic() < end:
+            time.sleep(.01)
+        streams = [m[1]["stream"] for m in self.conn.sent if m[0] == "sentence"]
+        self.assertEqual(streams, [3] * W.HEARD_KEPT + [4], "the last stream's still written down, for its own room")
+        while self.conn.kinds()[-1] != ("hearing", False) and time.monotonic() < end:
+            time.sleep(.01)
+        self.assertEqual(self.conn.kinds()[-1], ("hearing", False))
+        self.assertEqual(self.w.to_write, {})
 
 
 @unittest.skipIf(np is None, "needs numpy, scipy and torch (the voice environment)")

@@ -573,11 +573,10 @@ def create_app(hub):
             return (timeline.read_apart(gateway, INCIDENT_KINDS, 20_000, since) if in_db[0] else [],
                     timeline.read_apart("hub", ["hub.started"], 1000, since) if in_db[1] else [])
         found, started = await asyncio.to_thread(read)
-        # none in SQLite for these days: practice and replays are kept only in memory, and so are writes that failed
-        if not found:
-            found = timeline.in_memory(gateway, INCIDENT_KINDS, 20_000, since)
-        if real and not started:
-            started = timeline.in_memory("hub", ["hub.started"], 1000, since)
+        # and what only memory has: practice and replays, and what is still waiting to be written (Codex's 19B)
+        found = timeline.together(found, timeline.in_memory(gateway, INCIDENT_KINDS, 20_000, since), 20_000)
+        if real:
+            started = timeline.together(started, timeline.in_memory("hub", ["hub.started"], 1000, since), 1000)
         entries = list(reversed(found))
         restarts = [e["t_ms"] for e in started] if real else []
         return await asyncio.to_thread(incidents, entries, restarts)

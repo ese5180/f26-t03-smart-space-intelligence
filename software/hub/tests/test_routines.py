@@ -271,6 +271,21 @@ class NightSummary(unittest.TestCase):
         summary = next(detail for kind, detail in run(self.routines, 1, start_min=640, minute=9 * 60 + 30) if kind == "routine.night_summary")
         self.assertEqual((summary["bed_at"], summary["up_at"], summary["in_bed_min"]), ("20:50", "06:50", 600))
 
+    def test_up_in_the_day_is_not_in_bed_when_the_night_begins(self):
+        """Codex's review 19B: in bed at 11:00, seen up at 12:00, and at 21:00 an empty room was in bed from 11:00."""
+        self.routines.note(*entered("bed"), 0, 11 * 60)
+        up = lambda t: {"state": "occupied", "since_ms": t, "up_out_of_bed": True}
+        run(self.routines, 1, start_min=60, minute=12 * 60, occupancy=up)
+        self.assertIsNone(self.routines.bed_since)
+        run(self.routines, 1, start_min=600, minute=21 * 60)
+        self.assertEqual((self.routines.in_bed_ms, self.routines.night["bed_at"]), (None, None))
+
+    def test_a_room_known_empty_when_the_night_begins_has_nobody_in_bed(self):
+        self.routines.note(*entered("bed"), 0, 20 * 60)
+        self.routines.note(*left("bed", lost=True), 10 * MIN_MS, 20 * 60 + 10)   # the track lost in bed
+        run(self.routines, 1, start_min=60, minute=21 * 60, occupancy=lambda t: empty(30 * MIN_MS))
+        self.assertEqual((self.routines.in_bed_ms, self.routines.night["bed_at"]), (None, None))
+
     def test_still_in_bed_at_the_summary_is_counted_to_then(self):
         run(self.routines, 1, minute=NIGHT)
         self.routines.note(*entered("bed"), 0, 23 * 60)

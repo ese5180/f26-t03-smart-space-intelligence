@@ -609,6 +609,56 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.told[-1], f"S2I is on, but not watching {self.room}")
 
 
+
+class UpOutOfBedByWhereTheyAre(unittest.TestCase):
+    """Codex's review 19B, B-095: the first frame after a link came back, its bed still unknown, read someone lying in
+    it as up, and nothing took that back once the bed said occupied."""
+    BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 1.5, "x1": 1, "y1": 2.5}
+
+    def state(self, zones):
+        from s2i_hub.settings import DEFAULTS
+        from s2i_hub.state import GatewayState
+        state = GatewayState("gw-1", "gateway", "x", zones, DEFAULTS)
+        state.connection(True, 0)
+        return state
+
+    def frame(self, state, n, x_mm, y_mm, t_ms):
+        from tests.test_state import targets
+        packet = {**targets(seq=n, frame=n), "gateway_uptime_ms": 1000 + t_ms}
+        packet["targets"] = [{"id": 1, "x_mm": x_mm, "y_mm": y_mm}]
+        state.packet(packet, t_ms)
+
+    def placed(self, state):
+        target = state.frame["targets"][0]
+        return target["x_mm"] / 1000, target["y_mm"] / 1000
+
+    def test_the_first_frame_in_a_bed_not_yet_known_is_not_up(self):
+        from s2i_hub.zones import contains
+        state = self.state([self.BED])
+        self.frame(state, 1, 100, 2000, 1000)
+        self.assertTrue(contains(self.BED, *self.placed(state)), "where the bed is drawn")
+        self.assertEqual(state.zones.state["bed"], "unknown")
+        self.assertFalse(state._up_out_of_bed(1000))
+        for n in range(2, 12):
+            self.frame(state, n, 100, 2000, 1000 + n * 100)
+        self.assertEqual(state.zones.state["bed"], "occupied")
+        self.assertFalse(state._up_out_of_bed(2100))
+
+    def test_outside_a_bed_known_empty_is_up(self):
+        state = self.state([self.BED])
+        t_ms = 1000
+        for n in range(1, 140):   # somewhere else in the room, long enough for the bed to be known empty
+            t_ms = 1000 + n * 100
+            self.frame(state, n, 2500, 4000, t_ms)
+        self.assertEqual(state.zones.state["bed"], "empty")
+        self.assertTrue(state._up_out_of_bed(t_ms))
+
+    def test_where_no_area_is_drawn_is_up(self):
+        state = self.state([])
+        self.frame(state, 1, 100, 2000, 1000)
+        self.assertTrue(state._up_out_of_bed(1000))
+
+
 class LateCallKeptToItsSetting(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -829,6 +879,25 @@ class IncidentsOffTheLoop(unittest.TestCase):
     def test_practice_is_read_from_memory(self):
         self.hub.timeline.add("practice", "care.alert", {"track": 1, "still_s": 120}, self.now - 60_000, persist=False)
         self.assertEqual(len(asyncio.run(self.listing(gateway="practice", days=7))), 1)
+
+    def test_an_end_still_waiting_to_be_written_ends_the_alarm(self):
+        """Codex's review 19B: the alarm on the disk, its end waiting to be written, and the list had it still open."""
+        timeline = self.hub.timeline
+        timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, self.now - 120_000, persist=True)
+        with mock.patch.object(timeline, "_write"):   # the end does not reach the database yet
+            timeline.add("gw-1", "care.cleared", {"track": 1, "reason": "up", "by": "seen"}, self.now - 60_000, persist=True)
+        self.assertEqual(len(timeline.unsaved), 1)
+        listed = asyncio.run(self.listing(gateway="gw-1", days=7))
+        self.assertEqual(len(listed), 1)
+        self.assertEqual((listed[0]["end_ms"], listed[0]["reason"]), (self.now - 60_000, "up"))
+
+    def test_each_event_once_from_the_disk_and_memory(self):
+        timeline = self.hub.timeline
+        timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, self.now - 120_000, persist=True)
+        timeline.add("gw-1", "care.cleared", {"track": 1, "reason": "up"}, self.now - 60_000, persist=True)
+        listed = asyncio.run(self.listing(gateway="gw-1", days=7))   # both on the disk and in memory
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["reason"], "up")
 
     def test_a_write_that_failed_still_counts(self):
         timeline = self.hub.timeline

@@ -234,12 +234,16 @@ class Routines:
                 # with beds and sofas on, rest.py asks the person first and tells staff after (user, 11/10)
                 if "night" not in self.open and t_ms - self.up_ms >= self._wait_ms("night_s") and not self.settings["rest"]["enabled"]:
                     notes += self._raise("night", t_ms, minutes=round((t_ms - self.up_ms) / 60_000 * self.shorten))
+        if occupancy.get("up_out_of_bed"):
+            # up, at any hour: a track lost in bed is not them still there. Kept until night, 11:00 in bed and up at
+            # 12:00 was in bed from 11:00 at 21:00 (Codex's review 19B)
+            self.bed_since = None
         if self._is_night(minute):
             self.night_open = self.night_open or occupancy["state"] != "unknown"  # a night nobody watched has nothing to sum up
-            if occupancy.get("up_out_of_bed"):
-                self.bed_since = None   # up: a track lost in bed is not them still there
             since = self.bed_since
-            if since is not None and self.in_bed_ms is None and self._on("night_on") and t_ms - since[0] < BED_SINCE_MS:
+            # in bed when the night begins, not only in bed once: a room known empty then has nobody in its bed
+            if (since is not None and self.in_bed_ms is None and self._on("night_on") and t_ms - since[0] < BED_SINCE_MS
+                    and occupancy["state"] != "vacant"):
                 # in bed before the night began (20:50, the night from 21:00): no going to bed came at night, and the
                 # whole night had nothing of it; it is counted from when they went to bed (review of 11/23, B-094)
                 self.in_bed_ms = since[0]

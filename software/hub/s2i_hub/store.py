@@ -137,9 +137,19 @@ class Timeline:
         return [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": stored_detail(r[4])} for r in rows]
 
     def in_memory(self, gateway, kinds, limit, since_ms=0):
-        """The entries kept in memory, newest first, for the loop: read_apart's other half."""
-        return [e for e in reversed(self.entries)
-                if e["gateway"] == gateway and e["kind"] in kinds and e["t_ms"] >= since_ms][:limit]
+        """The entries kept in memory, those still waiting to be written included, newest first, for the loop:
+        read_apart's other half."""
+        found = {e["id"]: e for e in (*self.entries, *(e for e, _ in self.unsaved))
+                 if e["gateway"] == gateway and e["kind"] in kinds and e["t_ms"] >= since_ms}
+        return sorted(found.values(), key=lambda e: e["id"], reverse=True)[:limit]
+
+    @staticmethod
+    def together(stored, kept, limit):
+        """What SQLite has and what memory has, each once by its id, newest first: a room with History on the disk had
+        its events still waiting to be written left out, an alarm's end among them (Codex's review 19B, B-107)."""
+        found = {e["id"]: e for e in stored}
+        found.update((e["id"], e) for e in kept if e["id"] not in found)
+        return sorted(found.values(), key=lambda e: e["id"], reverse=True)[:limit]
 
     def prune(self, before_ms):
         """Deletes the real rooms' events from before before_ms, and says how many went: History was kept for good while

@@ -36,7 +36,8 @@ MIN_VOICED_S = .2              # speech the VAD heard, from its start to its end
 ASR_TOKENS = 96                # the GPU recogniser stops here; a sentence that does was going round in a loop (B-032)
 MAX_SPEECH_S = 8.0
 MIN_SILENCE_MS = 450          # a pause this long ends a sentence
-HEARD_KEPT = 8                # sentences waiting to be written down; past this one is let go, and the Hub told
+HEARD_KEPT = 8                # sentences of one stream waiting to be written down; past this one is let go, and the
+                              # Hub told. Each stream has its own: the last room's left none for the next (Codex's 19B)
 WRITING_STUCK_S = 45          # one sentence written down for longer than this: the worker stops answering pings
 WAKE_ALONE_S = .7             # this little speech after the keyword spotter fired: the wake word was said on its own
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
@@ -330,10 +331,10 @@ class Worker:
         self.cache.mkdir(parents=True, exist_ok=True)
         # Sentences are written down in a thread of their own (see writing), and the Hub is told someone is being
         # heard from the start of a sentence until what was heard has been sent
-        self.heard = queue.Queue(HEARD_KEPT)
+        self.heard = queue.Queue()        # at most HEARD_KEPT a stream (see hand_on)
         self.hearing_lock = threading.Lock()
         self.in_speech = False            # the VAD is in a sentence
-        self.to_write = 0                 # sentences handed on and not yet written down
+        self.to_write = {}                # stream: its sentences handed on and not yet written down
         self.hearing_said = False         # what the Hub was last told
         self.writing_since = None         # when the sentence being written down was taken up (time.monotonic)
         self.broken = None                # what stopped the writing thread: the listening loop raises it
@@ -461,15 +462,24 @@ class Worker:
         self.sensevoice.decode_stream(s)
         return s.result.text.strip(), (getattr(s.result, "lang", "") or "").strip("<|>")
 
-    def tell_hearing(self, speaking=None, handed=0, written=0):
+    def tell_hearing(self, speaking=None, handed=None, written=None):
         """Whether someone is being heard, as the Hub is told it: from the start of a sentence until it has been
         written down and sent, as before the writing had a thread of its own, so that nothing is said into the gap
-        (B-121). Both threads change it."""
+        (B-121). handed and written are the stream of a sentence handed on or written down. Only this stream's
+        sentences count: the last room's still waiting held the next one as heard (Codex's review 19B). Both threads
+        change it."""
         with self.hearing_lock:
             if speaking is not None:
                 self.in_speech = speaking
-            self.to_write += handed - written
-            on = self.in_speech or self.to_write > 0
+            if handed is not None:
+                self.to_write[handed] = self.to_write.get(handed, 0) + 1
+            if written is not None:
+                left = self.to_write.get(written, 0) - 1
+                if left > 0:
+                    self.to_write[written] = left
+                else:
+                    self.to_write.pop(written, None)
+            on = self.in_speech or self.to_write.get(getattr(self, "stream", 0), 0) > 0
             if on != self.hearing_said:
                 self.hearing_said = on
                 self.send("hearing", on)
@@ -477,12 +487,15 @@ class Worker:
     def hand_on(self, speech, keyword, ended, alone):
         """A sentence heard, to be written down in the writing thread, with the stream it was heard in: the listening
         loop goes straight back to the wake word and "stop"."""
-        self.tell_hearing(speaking=False, handed=1)
-        try:
-            self.heard.put_nowait((speech, keyword, ended, alone, getattr(self, "stream", 0)))
-        except queue.Full:
-            self.tell_hearing(written=1)
+        stream = getattr(self, "stream", 0)
+        with self.hearing_lock:
+            full = self.to_write.get(stream, 0) >= HEARD_KEPT
+        if full:
+            self.tell_hearing(speaking=False)
             self.send("error", f"recognition: {HEARD_KEPT} sentences waiting, one let go")
+            return
+        self.tell_hearing(speaking=False, handed=stream)
+        self.heard.put((speech, keyword, ended, alone, stream))
 
     def writing(self):
         """Writes down each sentence heard. In the listening loop, as it was, the wake word and "stop" went unheard
@@ -500,7 +513,7 @@ class Worker:
             finally:
                 with self.hearing_lock:
                     self.writing_since = None
-                self.tell_hearing(written=1)
+                self.tell_hearing(written=job[4])
 
     def write_down(self, speech, keyword, ended, alone, stream):
         if alone:

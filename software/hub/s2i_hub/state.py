@@ -24,7 +24,7 @@ from .rooms import DEFAULT_RADAR, in_room
 from .routines import Routines
 from .services import RoomServices
 from .settings import DEFAULTS, sensing_off
-from .zones import UNKNOWN, ZoneEngine, contains
+from .zones import EMPTY, MARGIN_M as ZONE_MARGIN_M, UNKNOWN, ZoneEngine, contains
 
 TOP_NEAR_M = .45         # sitting closer than SEATED_FROM_M, a wave takes the highest point this near the track (_top_near):
                          # a hand held up or waving sitting was 0.11 to 0.40 m from the body on 11/5
@@ -288,13 +288,18 @@ class GatewayState:
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
     def _up_out_of_bed(self, now_ms):
-        """Someone seen now outside every bed area, with nobody in one: for the morning rule, up (B-095)."""
+        """Someone seen now outside every bed area, with every bed known empty: for the morning rule, up (B-095). Known
+        empty, not only not occupied: the first frame after a link came back, its bed still unknown, read someone lying
+        in it as up, and nothing took that back once the bed said occupied (Codex's review 19B). Outside by where they
+        are, with the margin a track must clear to leave an area, not by the area that holds them: one not yet held by
+        the bed they are in is in it all the same."""
         if not self._frame_is_fresh(now_ms) or not self.frame or not self.frame.get("targets"):
             return False
         beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
-        if any(self.zones.state.get(zone["id"]) == "occupied" for zone in beds):
+        if any(self.zones.state.get(zone["id"]) != EMPTY for zone in beds):
             return False
-        return any((self.zones.holding(target["id"]) or {}).get("kind") != "bed" for target in self.frame["targets"])
+        return any(not any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M) for zone in beds)
+                   for target in self.frame["targets"])
 
     def _anchor(self, targets, now_ms):
         if not targets:
