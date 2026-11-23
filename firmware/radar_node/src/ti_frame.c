@@ -36,43 +36,6 @@ static void discard(struct ti_framer *f, size_t n)
 	}
 }
 
-/*
- * Where another frame's magic begins after buf[0], before end, or 0. Bytes lost on the UART leave a frame short of
- * the length its header gives, and taken whole it ran on into the next frame: the targets came from the wrong bytes,
- * and the next frame was lost with it (review of 11/23, B-036). Each byte is looked at once.
- */
-static size_t magic_within(struct ti_framer *f, size_t end)
-{
-	size_t from = MAX(f->scanned, (size_t)1);
-
-	for (size_t i = from; i + sizeof(magic) <= end; i++) {
-		if (memcmp(f->buf + i, magic, sizeof(magic)) == 0) {
-			return i;
-		}
-	}
-	if (end >= sizeof(magic)) {
-		f->scanned = MAX(from, end - sizeof(magic) + 1);
-	}
-	return 0;
-}
-
-/*
- * Whether a magic may begin in a frame's last bytes, before its end, with too few bytes yet to say: fewer than 8
- * bytes lost put the next frame's magic across the end, where magic_within cannot see it whole. Such a frame waits
- * for them (one whose last bytes are its own, as padding, is taken as soon as they show it).
- */
-static bool magic_may_begin(const struct ti_framer *f, size_t size)
-{
-	for (size_t at = size > sizeof(magic) - 1 ? size - (sizeof(magic) - 1) : 1; at < size; at++) {
-		size_t have = f->len - at;
-
-		if (have < sizeof(magic) && memcmp(f->buf + at, magic, have) == 0) {
-			return true;
-		}
-	}
-	return false;
-}
-
 /* Drop bytes before the next magic; keep a possible partial magic at the end. */
 static void sync_to_magic(struct ti_framer *f)
 {
@@ -100,6 +63,62 @@ static bool header_valid(const uint8_t *hdr)
 	       tlvs <= TI_FRAME_MAX_TLVS;
 }
 
+/*
+ * Whether the header at next is the frame after the one at cur: a header that can be, from the same radar (version
+ * and platform), numbered on from it. A frame's own bytes can look like a magic, as a point whose four numbers are
+ * those eight bytes: taken for the next frame, a whole frame was lost (Codex's review 16, B-036).
+ */
+static bool follows(const uint8_t *cur, const uint8_t *next)
+{
+	uint32_t step = get_u32(next + 20) - get_u32(cur + 20);
+
+	return header_valid(next) && get_u32(next + 8) == get_u32(cur + 8) && get_u32(next + 16) == get_u32(cur + 16) &&
+	       step >= 1 && step <= TI_FRAME_FOLLOWS;
+}
+
+enum next_frame { NEXT_NONE, NEXT_HERE, NEXT_WAIT };
+
+/*
+ * Whether the next frame begins inside the one at buf[0], before the end its header gives (at), with too few bytes
+ * yet to say (NEXT_WAIT), or not. Bytes lost on the UART leave a frame short of its length, and taken whole it ran on
+ * into the next frame: the targets came from the wrong bytes, and the next frame was lost with it (review of 11/23,
+ * B-036). A magic there is the next frame only if its header says so (follows). Fewer than 8 bytes lost put the next
+ * magic across the end: a frame whose last bytes could begin one waits for them (its own padding is taken at once).
+ * Each byte is looked at once.
+ */
+static enum next_frame next_frame(struct ti_framer *f, size_t size, size_t *at)
+{
+	size_t end = MIN(f->len, size + sizeof(magic) - 1);   /* as far as a magic beginning before its end reaches */
+	size_t i = MAX(f->scanned, (size_t)1);
+
+	for (; i + sizeof(magic) <= end; i++) {
+		if (memcmp(f->buf + i, magic, sizeof(magic)) != 0) {
+			continue;
+		}
+		if (i + TI_FRAME_HEADER_LEN > f->len) {
+			f->scanned = i;   /* its header is still to come */
+			return NEXT_WAIT;
+		}
+		if (follows(f->buf, f->buf + i)) {
+			*at = i;
+			return NEXT_HERE;
+		}
+		/* the frame's own bytes, looking like a magic: passed over */
+	}
+	f->scanned = MAX(f->scanned, i);
+	if (f->len < size) {
+		return NEXT_NONE;
+	}
+	for (size_t from = size > sizeof(magic) - 1 ? size - (sizeof(magic) - 1) : 1; from < size; from++) {
+		size_t have = f->len - from;
+
+		if (have < sizeof(magic) && memcmp(f->buf + from, magic, have) == 0) {
+			return NEXT_WAIT;
+		}
+	}
+	return NEXT_NONE;
+}
+
 void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_frame_cb cb,
 		    void *user)
 {
@@ -107,6 +126,14 @@ void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_fra
 		size_t room = sizeof(f->buf) - f->len;
 		size_t take = MIN(room, len);
 
+		if (take == 0) {
+			/* full, and the frame at its start still undecided: never so with the room above, but a byte goes
+			 * rather than nothing ever moving again (Codex's review 16, B-036) */
+			f->invalid_headers++;
+			f->resync_bytes++;
+			discard(f, 1);
+			continue;
+		}
 		memcpy(f->buf + f->len, data, take);
 		f->len += take;
 		data += take;
@@ -126,17 +153,17 @@ void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_fra
 			}
 
 			uint32_t size = get_u32(f->buf + 12);
-			/* as far as a magic beginning before its end could reach */
-			size_t next = magic_within(f, MIN(f->len, (size_t)size + sizeof(magic) - 1));
+			size_t at = 0;
+			enum next_frame next = next_frame(f, size, &at);
 
-			if (next > 0 && next < size) {
+			if (next == NEXT_HERE) {
 				/* cut short: what there is of it goes, and the next frame is read from its start */
 				f->cut_frames++;
-				f->resync_bytes += next;
-				discard(f, next);
+				f->resync_bytes += at;
+				discard(f, at);
 				continue;
 			}
-			if (f->len < size || magic_may_begin(f, size)) {
+			if (f->len < size || next == NEXT_WAIT) {
 				break;
 			}
 			f->frames++;

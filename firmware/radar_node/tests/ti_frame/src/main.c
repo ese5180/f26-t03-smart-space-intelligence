@@ -2,7 +2,7 @@
 #include <zephyr/ztest.h>
 #include "ti_frame.h"
 
-#define FRAME_SIZE 2048
+#define FRAME_SIZE TI_FRAME_MAX_LEN
 #define UNIT_M     0.01f
 #define UNIT_M_S   0.01f
 
@@ -352,7 +352,7 @@ ZTEST(ti_frame, test_the_radars_stats_give_its_timing)
 
 /* The framer, fed a stream: frames, some with bytes lost on the UART (review of 11/23, B-036) */
 
-static uint8_t stream[4096];
+static uint8_t stream[3 * TI_FRAME_MAX_LEN];
 static uint32_t read_frames[8];
 static int n_read, n_bad;
 
@@ -369,17 +369,49 @@ static void on_read(const uint8_t *data, size_t len, void *user)
 }
 
 /* One frame numbered number with one track, put into the stream at at with lost bytes missing from pos on. */
-static size_t put_frame(size_t at, uint32_t number, size_t pos, size_t lost)
+enum extra { PLAIN, MAGIC_POINT, LONGEST };
+
+/* One frame numbered number with one track (and a point whose bytes are a magic, or a filler to the longest a
+ * frame can be), padded to 32 as the radar's are, put into the stream at at with lost bytes missing from pos on. */
+static size_t put_extra_frame(size_t at, uint32_t number, size_t pos, size_t lost, enum extra extra)
 {
+	static const uint8_t magic[8] = {0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0x08, 0x07};
 	const float track[1][2] = {{0.1f * number, 2.0f}};
 
 	start_frame();
 	add_tracks(track, 1);
+	if (extra == MAGIC_POINT) {
+		/* at 1 mm and 1 mm/s a unit: (258, 772, 1286) mm, 1.8 m/s, whose four numbers are the magic's bytes */
+		put_u32(used, TI_TLV_POINTS);
+		put_u32(used + 4, TI_POINTS_HEADER_LEN + TI_POINT_LEN);
+		used += 8;
+		put_f32(used, 0.001f);
+		put_f32(used + 4, 0.001f);
+		put_f32(used + 8, 0.25f);
+		put_f32(used + 12, 1.0f);
+		frame[used + 16] = 1;
+		used += TI_POINTS_HEADER_LEN;
+		memcpy(&frame[used], magic, sizeof(magic));
+		frame[used + 8] = 40;
+		used += TI_POINT_LEN;
+		tlvs++;
+	} else if (extra == LONGEST) {
+		put_u32(used, 999);   /* a kind it does not read, filling the frame to its longest */
+		put_u32(used + 4, TI_FRAME_MAX_LEN - used - 8);
+		used = TI_FRAME_MAX_LEN;
+		tlvs++;
+	}
+	used = (used + 31) / 32 * 32;
 	put_u32(20, number);
 	finish_frame();
 	memcpy(&stream[at], frame, pos);
 	memcpy(&stream[at + pos], &frame[pos + lost], used - pos - lost);
 	return at + used - lost;
+}
+
+static size_t put_frame(size_t at, uint32_t number, size_t pos, size_t lost)
+{
+	return put_extra_frame(at, number, pos, lost, PLAIN);
 }
 
 static void feed(size_t len, size_t chunk)
@@ -411,6 +443,42 @@ ZTEST(ti_frame, test_bytes_lost_in_a_frame_lose_only_that_frame)
 			}
 		}
 	}
+}
+
+ZTEST(ti_frame, test_a_whole_frame_whose_points_look_like_a_magic_is_read)
+{
+	/* Codex's review 16: the point's bytes were taken for the next frame, and frame 10 was lost */
+	for (size_t chunk = 1; chunk <= 256; chunk *= 4) {
+		size_t len = put_extra_frame(0, 10, 0, 0, MAGIC_POINT);
+
+		len = put_frame(len, 11, 0, 0);
+		feed(len, chunk);
+		zassert_equal(n_bad, 0);
+		zassert_equal(n_read, 2, "chunk %u: %d read", (unsigned)chunk, n_read);
+		zassert_equal(read_frames[0], 10);
+		zassert_equal(read_frames[1], 11);
+	}
+}
+
+ZTEST(ti_frame, test_the_longest_frame_short_of_a_few_bytes_loses_only_itself)
+{
+	/* Codex's review 16: full, the framer waited for bytes it had no room for, for ever */
+	for (size_t lost = 1; lost <= 8; lost++) {
+		size_t len = put_extra_frame(0, 1, TI_FRAME_MAX_LEN - lost, lost, LONGEST);
+
+		len = put_frame(len, 2, 0, 0);
+		len = put_frame(len, 3, 0, 0);
+		feed(len, 64);
+		zassert_equal(n_read, 2, "lost %u: %d read", (unsigned)lost, n_read);
+		zassert_equal(read_frames[0], 2);
+		zassert_equal(read_frames[1], 3);
+	}
+	size_t len = put_extra_frame(0, 1, 0, 0, LONGEST);   /* and whole, it is read */
+
+	len = put_frame(len, 2, 0, 0);
+	feed(len, 64);
+	zassert_equal(n_read, 2, "%d read", n_read);
+	zassert_equal(read_frames[0], 1);
 }
 
 ZTEST(ti_frame, test_a_frame_ending_like_a_magic_waits_for_the_next_and_both_are_read)
