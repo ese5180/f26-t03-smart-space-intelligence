@@ -19,9 +19,13 @@ const ctx = {
   page: 'areas', pickedZone: null, ROOM_API: '/api/rooms/default', NOT_ANSWERING: 'not answering', zoneNote: '',
   editor: draft(['a']), roomPage: {editor: {shape: {walls: 1}, saved: JSON.stringify({walls: 1}), get dirty() { return JSON.stringify(this.shape) !== this.saved; }}},
   asked: [], answer: false, ask: async (question) => { ctx.asked.push(question.body); return ctx.answer; },
-  posted: [], layout: null,
+  posted: [], layout: null, putStatus: 200, held: null,
   fetch: async (url, options) => {
-    if (options) ctx.posted.push(url);
+    if (options) {
+      ctx.posted.push(JSON.parse(options.body ?? '{}'));
+      return {ok: ctx.putStatus === 200, status: ctx.putStatus, json: async () => ctx.layout};
+    }
+    if (ctx.held) return new Promise((resolve) => ctx.held.push(resolve));
     return {ok: true, json: async () => ctx.layout};
   },
   notes: [], loadLayouts: async (note) => { ctx.notes.push(note); },
@@ -30,7 +34,8 @@ const ctx = {
   out: {},
 };
 vm.createContext(ctx);
-vm.runInContext(`${['draftFrom', 'latestLayout', 'CHANGED_ELSEWHERE', 'useResult', 'openEditor', 'submitZones'].map(take).join('\n')}
+vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHERE', 'useResult', 'openEditor', 'submitZones',
+  'layoutHeard'].map(take).join('\n')}
 (async () => {
   // the walls traced, an Areas draft and none on Room: asked about the Areas page's, and declined, nothing used
   editor.zones = ['a', 'b'];
@@ -57,5 +62,44 @@ vm.runInContext(`${['draftFrom', 'latestLayout', 'CHANGED_ELSEWHERE', 'useResult
   editor = draft(['a']);
   await openEditor();
   out.clean_taken = {zones: editor.zones, from: draftFrom};
+  // two reads, the later (v4) answered first and the clash said; the older (v3) after it: the clash stays
+  editor = draft(['a']);
+  layout = {version: 3, zones: ['a']};
+  await openEditor();
+  editor.zones = ['a', 'mine'];
+  held = [];
+  const older = openEditor();
+  const newer = openEditor();
+  const [first, second] = held.splice(0);
+  held = null;
+  second({ok: true, json: async () => ({version: 4, zones: ['theirs']})});
+  await newer;
+  first({ok: true, json: async () => ({version: 3, zones: ['a']})});
+  out.crossed_reads = {older: await older, latest: latestLayout, note: notes.at(-1) === CHANGED_ELSEWHERE};
+  // a newer version stated by the Hub (a state after being away): heard, and a save asks
+  latestLayout = 4;
+  draftFrom = 4;
+  layout = {version: 5, zones: ['newest']};   // what the Hub has now, read again on hearing of it
+  layoutHeard(5);
+  answer = false;
+  asked.length = 0;
+  posted.length = 0;
+  await submitZones();
+  out.stated = {latest: latestLayout, asked: asked.length, posted: posted.length};
+  // the page knew of nothing newer, the Hub did: refused (409), asked, and declined, nothing saved over it
+  latestLayout = 5;
+  draftFrom = 5;
+  putStatus = 409;
+  asked.length = 0;
+  posted.length = 0;
+  await submitZones();
+  out.refused = {sent_base: posted[0]?.base_version ?? null, asked: asked.length, posted: posted.length,
+                 note: zoneNote === CHANGED_ELSEWHERE};
+  // and agreed: sent again without the version, saved
+  answer = true;
+  asked.length = 0;
+  posted.length = 0;
+  await submitZones();
+  out.replaced = {asked: asked.length, posted: posted.length, second_base: posted[1]?.base_version ?? null};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

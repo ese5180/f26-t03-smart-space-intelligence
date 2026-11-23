@@ -539,6 +539,7 @@ function metreGrid() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
   const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color: 0x5b3a22, transparent: true, opacity: .32, toneMapped: false}));
+  lines.material.userData.built = true;   // made with each room: let go with it (Codex's review P2E, B-130)
   lines.visible = false;
   return lines;
 }
@@ -635,6 +636,8 @@ export function buildRoom(scene) {
           if (material?.map?.userData.built) {
             material.map.dispose();
             material.dispose();
+          } else if (material?.userData.built) {
+            material.dispose();   // its own paint, not one every room shares
           }
         }
       });

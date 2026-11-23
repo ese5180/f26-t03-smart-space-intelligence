@@ -303,6 +303,7 @@ const RETRY_OPEN_MS = 5000;
 let shapeReads = 0;         // each read of the room numbered: only the last asked for is taken
 let draftFrom = null;       // the version of the saved layout the Areas editor began from
 let latestLayout = null;    // and the newest saved layout heard of
+let layoutReads = 0;        // each read of the layout numbered: only the last asked for is taken
 const CHANGED_ELSEWHERE = 'The areas were saved again somewhere else since you began. Saving yours replaces them.';
 const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
@@ -1929,6 +1930,7 @@ async function loadLayouts(note) {
 
 // Unsaved changes wait here until the person comes back to them.
 async function openEditor() {
+  const asked = ++layoutReads;
   let layout;
   try {
     const response = await fetch(`${ROOM_API}/layout`);
@@ -1940,6 +1942,9 @@ async function openEditor() {
     renderZoneForm();
     return false;
   }
+  // read again since: that read is the newer, and this answer, come after it, took a known clash for none (Codex's
+  // review P2E, B-080)
+  if (asked !== layoutReads) return null;
   latestLayout = layout.version;
   if (page !== 'areas') return true;
   if (!editor.dirty) {
@@ -2294,6 +2299,7 @@ function connect() {
         toast('S²I Hub was updated. The page will load the new version when you next change pages.', 10_000);
       }
       webBuild ??= message.web;
+      layoutHeard(message.room?.version);
       // the page shown, if its reads were not answered, opened again while the Hub answers, at most every
       // RETRY_OPEN_MS: tried only when the Hub came back, one failing after that was never tried again (Codex's
       // review P2B, B-082)
@@ -2311,8 +2317,7 @@ function connect() {
     } else if (message.type === 'layout') {
       // the areas saved again (elsewhere, or by the walls traced): not heard, the Areas editor and its older layouts
       // stayed as they were, and a save there put the old ones back (review C5-11, B-080)
-      latestLayout = message.version ?? latestLayout;
-      if (page === 'areas') remember(openEditor());
+      layoutHeard(message.version);
     } else if (message.type === 'frame' && message.gateway === selected && !stateStale) {
       // frames without the state beside them: the figure would move as if all were well (B-014)
       stage.setFrame(message);
@@ -2459,11 +2464,37 @@ async function submitZones() {
     $('zone-status').textContent = problem;
     return;
   }
-  if (latestLayout != null && draftFrom != null && latestLayout !== draftFrom
-      && !(await ask({title: 'Replace the areas saved elsewhere?', ok: 'Save mine', keep: 'Keep theirs',
-        body: 'The areas were saved again somewhere else since you began these changes. Saving yours replaces them.'}))) return;
-  await saveZones(fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({zones: editor.zones})}), () => 'All changes saved.');
+  const replace = () => ask({title: 'Replace the areas saved elsewhere?', ok: 'Save mine', keep: 'Keep theirs',
+    body: 'The areas were saved again somewhere else since you began these changes. Saving yours replaces them.'});
+  let over = false;
+  if (latestLayout != null && draftFrom != null && latestLayout !== draftFrom) {
+    if (!(await replace())) return;
+    over = true;
+  }
+  const send = (base) => fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(base == null ? {zones: editor.zones} : {zones: editor.zones, base_version: base})});
+  // and the Hub checks last, by the version the draft began from: unheard of here (the page away when it was saved),
+  // a newer layout was saved over unasked (Codex's review P2E, B-080)
+  let answer = await send(over ? null : draftFrom).catch(() => null);
+  if (answer?.status === 409) {
+    if (!(await replace())) {
+      zoneNote = CHANGED_ELSEWHERE;
+      renderZoneForm();
+      return;
+    }
+    answer = await send(null).catch(() => null);
+  }
+  await saveZones(answer ? Promise.resolve(answer) : Promise.reject(new Error('not answered')), () => 'All changes saved.');
+}
+
+// The version of the saved layout the Hub states, in every state, or says it saved again: heard, a draft begun from an
+// older one says so, and with none the Areas page reads the newer (Codex's review P2E, B-080: away when it was saved,
+// the page went by its own and a draft was saved over it).
+function layoutHeard(version) {
+  if (!Number.isInteger(version) || version === latestLayout) return;
+  const known = latestLayout != null;
+  latestLayout = version;
+  if (known && page === 'areas') remember(openEditor());
 }
 
 $('zone-tools').addEventListener('submit', (event) => {

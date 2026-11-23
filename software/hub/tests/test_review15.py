@@ -2387,6 +2387,8 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (Codex's P2C)")
         self.assertEqual(said["left"], {"read_it": None, "shown": 0, "staged": 0},
                          "left, its read come after shows nothing on Home (Codex's review P2C, B-132)")
+        self.assertEqual(said["left_unread"], {"read_it": None, "stage": "A"},
+                         "left before the first read came, the stage keeps its room (Codex's review P2E, B-132)")
         self.assertEqual(said["left_clean"], {"editor": "B", "stage": "B"},
                          "left with no draft, the room taken there is the one on Home (Codex's review P2D, B-132)")
 
@@ -2403,6 +2405,33 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["draft_kept"], {"zones": ["a", "mine"], "note": True})
         self.assertEqual(said["save_asked"], {"asked": 1, "saved": 0})
         self.assertEqual(said["clean_taken"], {"zones": ["theirs"], "from": 4})
+        self.assertEqual(said["crossed_reads"], {"older": None, "latest": 4, "note": True},
+                         "an older read come after a newer one changes nothing (Codex's review P2E)")
+        self.assertEqual(said["stated"], {"latest": 5, "asked": 1, "posted": 0},
+                         "the version the Hub states is heard, and a save asks (Codex's review P2E)")
+        self.assertEqual(said["refused"], {"sent_base": 5, "asked": 1, "posted": 1, "note": True},
+                         "the Hub refuses a save over a newer layout; asked, declined (Codex's review P2E)")
+        self.assertEqual(said["replaced"], {"asked": 1, "posted": 2, "second_base": None})
+
+    def test_a_layout_saved_over_a_newer_one_is_refused(self):
+        """Codex's review P2E, B-080: with no version to go by, a draft from v3 was saved over v4 unasked."""
+        from fastapi.testclient import TestClient
+        from s2i_hub import api
+        from tests.test_notes_isolated import hub_in
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        hub = hub_in(folder.name)
+        try:
+            client = TestClient(api.create_app(hub))
+            zone = {"id": "z1", "name": "Bed", "kind": "bed", "x0": -1, "y0": 1, "x1": 1, "y1": 2}
+            now = client.get("/api/rooms/default/layout").json()["version"]
+            self.assertEqual(client.put("/api/rooms/default/layout", json={"zones": [zone], "base_version": now}).status_code, 200)
+            stale = client.put("/api/rooms/default/layout", json={"zones": [], "base_version": now})
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(len(client.get("/api/rooms/default/layout").json()["zones"]), 1, "nothing saved over it")
+            self.assertEqual(client.put("/api/rooms/default/layout", json={"zones": []}).status_code, 200, "left out: saved")
+        finally:
+            hub.recorder.close()
 
     def test_what_the_scene_holds_is_let_go_but_shared_pictures(self):
         """Review C5-20, B-130: the areas, the radar's view (at every move of the radar), the LED strips and the room let

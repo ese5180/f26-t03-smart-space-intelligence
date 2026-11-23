@@ -126,6 +126,7 @@ export class RoomPage {
     // read again since (the room saved twice, or the page opened again), or the page left: that read is the newer,
     // and this older answer, come after it, put the old room back (Codex's review P2B, B-132)
     if (asked !== this.reads) return null;
+    this.readOnce = true;
     const {shape, radar} = answer;
     this.custom = shape;
     this.previous = Boolean(answer.previous);
@@ -153,8 +154,9 @@ export class RoomPage {
     this.reads = (this.reads ?? 0) + 1;
     this.editor.hide();
     // the room last saved, draft or not: with none, the stage kept the room from before this page took the newer one
-    // (Codex's review P2D, B-132); a draft stays in the editor
-    this.showSaved();
+    // (Codex's review P2D, B-132); a draft stays in the editor. Only a room this page has read: left before its first
+    // read came, the stage was given none, the sample room (Codex's review P2E)
+    if (this.readOnce) this.showSaved();
   }
 
   async save() {

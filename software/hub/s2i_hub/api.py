@@ -103,6 +103,9 @@ class Zone(BaseModel):
 
 class Layout(BaseModel):
     zones: list[Zone] = Field(max_length=MAX_ZONES)
+    # the version the page's areas began from: another saved since, it is refused (409) unless left out (review
+    # C5-11, B-080: a draft saved after the layout was saved elsewhere put the older areas back, unasked)
+    base_version: int | None = None
 
     @model_validator(mode="after")
     def unique_ids(self):
@@ -638,6 +641,8 @@ def create_app(hub):
     @app.put("/api/rooms/{room}/layout")
     async def put_layout(room: str, layout: Layout):
         known_room(room)
+        if layout.base_version is not None and layout.base_version != hub.rooms.current()["version"]:
+            raise HTTPException(409, "The areas were saved again somewhere else since these changes began.")
         return hub.save_layout([zone.model_dump() for zone in layout.zones])
 
     @app.get("/api/rooms/{room}/shape")

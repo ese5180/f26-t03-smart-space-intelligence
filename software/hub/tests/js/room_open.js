@@ -79,5 +79,17 @@ async function settle() {
   await newer;
   page.close();
   out.left_clean = {editor: page.editor.shape.name, stage: onStage};
+  // left before its first read came: the stage keeps the room it had, not the sample room (Codex's review P2E)
+  page = made(null);
+  page.custom = null;
+  page.editor.hide = () => {};
+  onStage = 'A';
+  page.stage.setShape = (shape) => { onStage = shape ? shape.name : 'sample'; };
+  page.stage.setRadar = () => {};
+  page.stage.radar = {};
+  const first_read = page.open();
+  page.close();
+  answers.shift()(ok(room('B')));
+  out.left_unread = {read_it: await first_read, stage: onStage};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);
