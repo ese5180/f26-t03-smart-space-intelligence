@@ -641,8 +641,11 @@ def create_app(hub):
     @app.put("/api/rooms/{room}/layout")
     async def put_layout(room: str, layout: Layout):
         known_room(room)
-        if layout.base_version is not None and layout.base_version != hub.rooms.current()["version"]:
-            raise HTTPException(409, "The areas were saved again somewhere else since these changes began.")
+        now = hub.rooms.current()["version"]
+        if layout.base_version is not None and layout.base_version != now:
+            # with the version saved now, which a page asking again goes by (Codex's review P2F)
+            raise HTTPException(409, {"message": "The areas were saved again somewhere else since these changes began.",
+                                      "version": now})
         return hub.save_layout([zone.model_dump() for zone in layout.zones])
 
     @app.get("/api/rooms/{room}/shape")

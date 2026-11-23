@@ -259,6 +259,8 @@ const editor = new ZoneEditor(stage, $('zone-overlay'), renderZoneForm);
 const beads = new DeviceString($('beads'), selectDevice);
 const branch = new DeviceString($('beads-branch'), selectDevice, BRANCH);
 const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? [], () => startDrill('strip'));
+roomPage.numberRead = () => ++shapeReads;   // the Room page's reads numbered with the app's
+roomPage.confirmed = (shape, radar, asked) => roomConfirmed(shape, radar, asked);
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
@@ -305,6 +307,7 @@ let draftFrom = null;       // the version of the saved layout the Areas editor 
 let latestLayout = null;    // and the newest saved layout heard of
 let layoutReads = 0;        // each read of the layout numbered: only the last asked for is taken
 const CHANGED_ELSEWHERE = 'The areas were saved again somewhere else since you began. Saving yours replaces them.';
+const SAVE_ASKS = 3;        // a save refused for a newer layout is asked about this many times at most
 const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
 const EVENTS_PAGE = 200;
@@ -1997,7 +2000,10 @@ function setPage(next) {
   stage.setGrid(drawing);
   stage.setFieldStrength(page === 'room');
   if (leaving === 'areas' && page !== 'areas') editor.hide();
-  if (leaving === 'room' && page !== 'room') roomPage.close();
+  if (leaving === 'room' && page !== 'room') {
+    roomPage.close();
+    showConfirmedRoom();
+  }
   if (leaving === 'lights' && page !== 'lights') lightsPage.close();
   if (leaving === 'voice' && page !== 'voice') voicePage.close();
   if (drawing) stage.setView('plan');
@@ -2226,6 +2232,9 @@ function askFresh() {
 }
 
 let savedShape = null;   // the room as last saved, for words about its walls
+let savedRadar = null;   // and its radar, as last read
+let shapeKnown = false;  // whether any read of the room has come
+let shapeShown = 0;      // the number of the read the room confirmed comes from
 
 // onlyKnown: on the Room page the stage shows the draft, so only what is saved is learnt, for the words about its walls
 // (sixth review, 11/21: after a save there, strip results were worded with the old wall lengths)
@@ -2239,16 +2248,34 @@ async function loadShape(onlyKnown = false) {
   } catch {
     return;   // the room as drawn stays as it was until it can be read (sixth review, 11/21)
   }
-  // read again since: that read is the newer, and this answer, come after it, put the old room back (Codex's review
-  // P2B, B-132)
-  if (asked !== shapeReads) return;
+  // read again since, here or by the Room page: that read is the newer, and this answer, come after it, put the old
+  // room back (Codex's review P2B, B-132)
   const {shape, radar} = answer;
-  savedShape = shape;
+  if (!roomConfirmed(shape, radar, asked)) return;
   if (onlyKnown) return;
   if (shape) stage.setShape(shape);
   else if (stage.outline !== stage.sampleOutline) stage.setShape(null);
   // The height entered in Settings, drawn room or not: the points and hands are drawn up from it
   if (radar && stage.radar.height !== radar.height) stage.setRadar({...stage.radar, height: radar.height});
+}
+
+// The room as saved, read here or by the Room page: taken if no read asked for later has been (Codex's review P2F).
+function roomConfirmed(shape, radar, asked) {
+  if (asked == null || asked <= shapeShown) return false;
+  shapeShown = asked;
+  savedShape = shape;
+  savedRadar = radar;
+  shapeKnown = true;
+  return true;
+}
+
+// Leaving Room: the stage shows the room as last confirmed saved, if one has been; the draft stays in its editor.
+// By the Room page's own, the room of an earlier visit went over a newer one Home had read (Codex's review P2F,
+// B-132), and with none read yet the sample room stood in (Codex's review P2E).
+function showConfirmedRoom() {
+  if (!shapeKnown) return;
+  stage.setShape(savedShape);
+  if (savedRadar && stage.radar.height !== savedRadar.height) stage.setRadar({...stage.radar, height: savedRadar.height});
 }
 
 // The room saved again (elsewhere, or while away): read, and on the Room page its editor takes it unless it holds a
@@ -2466,25 +2493,35 @@ async function submitZones() {
   }
   const replace = () => ask({title: 'Replace the areas saved elsewhere?', ok: 'Save mine', keep: 'Keep theirs',
     body: 'The areas were saved again somewhere else since you began these changes. Saving yours replaces them.'});
-  let over = false;
+  const clash = () => {
+    zoneNote = CHANGED_ELSEWHERE;
+    renderZoneForm();
+  };
+  // Saved over a version only as asked: the one the Hub had when the question was put. Sent over none, a layout saved
+  // while the question was open was saved over too, asked about once (Codex's review P2F, B-080).
+  let base = draftFrom;
   if (latestLayout != null && draftFrom != null && latestLayout !== draftFrom) {
+    const asked = latestLayout;
     if (!(await replace())) return;
-    over = true;
+    base = asked;
   }
-  const send = (base) => fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(base == null ? {zones: editor.zones} : {zones: editor.zones, base_version: base})});
-  // and the Hub checks last, by the version the draft began from: unheard of here (the page away when it was saved),
-  // a newer layout was saved over unasked (Codex's review P2E, B-080)
-  let answer = await send(over ? null : draftFrom).catch(() => null);
-  if (answer?.status === 409) {
-    if (!(await replace())) {
-      zoneNote = CHANGED_ELSEWHERE;
-      renderZoneForm();
+  const send = (over) => fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(over == null ? {zones: editor.zones} : {zones: editor.zones, base_version: over})});
+  // and the Hub checks last, by that version: unheard of here (the page away when it was saved), a newer layout was
+  // saved over unasked (Codex's review P2E, B-080); refused, it says the version now, and that is asked about
+  for (let tries = 0; tries < SAVE_ASKS; tries++) {
+    const answer = await send(base).catch(() => null);
+    if (answer?.status !== 409) {
+      await saveZones(answer ? Promise.resolve(answer) : Promise.reject(new Error('not answered')), () => 'All changes saved.');
       return;
     }
-    answer = await send(null).catch(() => null);
+    const now = (await answer.json().catch(() => null))?.detail?.version;
+    if (!Number.isInteger(now)) return clash();
+    latestLayout = now;
+    if (!(await replace())) return clash();
+    base = now;
   }
-  await saveZones(answer ? Promise.resolve(answer) : Promise.reject(new Error('not answered')), () => 'All changes saved.');
+  clash();   // saved again elsewhere at every turn: left to be tried again
 }
 
 // The version of the saved layout the Hub states, in every state, or says it saved again: heard, a draft begun from an

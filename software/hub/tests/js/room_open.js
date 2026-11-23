@@ -67,29 +67,25 @@ async function settle() {
   page.close();
   answers.shift()(ok(room('saved')));
   out.left = {read_it: await leaving, shown, staged};
-  // with no draft, the newer room taken here, then left: the stage shows it (Codex's review P2D, B-132)
+  // the room read is told to the app, with the number the app gave the read; leaving leaves the stage to the app,
+  // which shows the room it last confirmed (Codex's reviews P2D to P2F, B-132)
   page = made(room('A'));
   page.editor.hide = () => {};
-  let onStage = 'A';
+  let onStage = 'A', numbered = 0;
+  const told = [];
   page.stage.setShape = (shape) => { onStage = shape ? shape.name : 'sample'; };
-  page.stage.setRadar = () => {};
-  page.stage.radar = {};
+  page.numberRead = () => ++numbered;
+  page.confirmed = (shape, radar, asked) => told.push([shape.name, asked]);
   const newer = page.open();
   answers.shift()(ok(room('B')));
   await newer;
   page.close();
-  out.left_clean = {editor: page.editor.shape.name, stage: onStage};
-  // left before its first read came: the stage keeps the room it had, not the sample room (Codex's review P2E)
-  page = made(null);
-  page.custom = null;
-  page.editor.hide = () => {};
-  onStage = 'A';
-  page.stage.setShape = (shape) => { onStage = shape ? shape.name : 'sample'; };
-  page.stage.setRadar = () => {};
-  page.stage.radar = {};
-  const first_read = page.open();
+  out.left_clean = {told: told.slice(), stage: onStage};
+  // left before its read came: nothing told, the stage as it was (Codex's review P2E)
+  told.length = 0;
+  const unread = page.open();
   page.close();
-  answers.shift()(ok(room('B')));
-  out.left_unread = {read_it: await first_read, stage: onStage};
+  answers.shift()(ok(room('C')));
+  out.left_unread = {read_it: await unread, told: told.slice(), stage: onStage};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

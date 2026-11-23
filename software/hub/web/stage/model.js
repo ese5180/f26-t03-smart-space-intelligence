@@ -320,6 +320,7 @@ export const areaTexture = shadeTexture((ctx) => {
 function shade(parent, texture, opacity, w, d, x, y, turn = 0, height = .009) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d),
     new THREE.MeshBasicMaterial({map: texture, transparent: true, opacity, depthWrite: false, toneMapped: false}));
+  mesh.material.userData.built = true;   // its own paint, over a shared picture: let go with the room (Codex's P2F)
   mesh.rotation.set(-Math.PI / 2, 0, turn);
   mesh.position.set(x, height, -y);
   parent.add(mesh);

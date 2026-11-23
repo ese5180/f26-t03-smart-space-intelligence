@@ -1,0 +1,49 @@
+// Takes app.js's loadShape(), roomConfirmed() and showConfirmedRoom() alone, for tests/test_review15.py (Codex's
+// review P2F, B-132): the room confirmed is the one of the read asked last, here or by the Room page.
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function take(name) {
+  const start = src.search(new RegExp(`^(async function ${name}\\b|function ${name}\\b|let ${name}\\b)`, 'm'));
+  if (start < 0) throw new Error(`no ${name}`);
+  const rest = src.slice(start);
+  const first = rest.split('\n')[0];
+  if (/^let \w+ = [^{]*;/.test(first)) return first;
+  const end = rest.search(/^\}\s*$/m);
+  return rest.slice(0, end + 1);
+}
+const room = (name) => ({name});
+const ctx = {
+  console, JSON, Promise, Error, room, ROOM_API: '/api/rooms/default',
+  stage: {shown: null, radar: {height: 2}, outline: null, sampleOutline: 's', setShape(shape) { this.shown = shape ? shape.name : 'sample'; }, setRadar() {}},
+  held: [], fetch: () => new Promise((resolve) => ctx.held.push(resolve)),
+  out: {},
+};
+vm.createContext(ctx);
+vm.runInContext(`${['shapeReads', 'savedShape', 'savedRadar', 'shapeKnown', 'shapeShown', 'loadShape', 'roomConfirmed',
+  'showConfirmedRoom'].map(take).join('\n')}
+const answer = (shape) => ({ok: true, json: async () => ({shape, radar: {height: 2}})});
+async function settle() {
+  for (let i = 0; i < 10; i++) await null;
+}
+(async () => {
+  // nothing read yet: leaving Room leaves the stage as it is
+  stage.shown = 'A';
+  showConfirmedRoom();
+  out.none_read = stage.shown;
+  // Room read A; then Home read B (a save elsewhere); Room entered again, its read on its way, and left
+  roomConfirmed(room('A'), {height: 2}, ++shapeReads);
+  const home = loadShape();
+  held.shift()(answer(room('B')));
+  await home;
+  const again = ++shapeReads;   // the Room page's new read, not come: made stale by leaving
+  showConfirmedRoom();
+  out.left_again = {stage: stage.shown, saved: savedShape.name};
+  // a read here asked before one by the Room page, answered after it: the older changes nothing
+  const older = loadShape();
+  roomConfirmed(room('C'), {height: 2}, ++shapeReads);
+  held.shift()(answer(room('B')));
+  await older;
+  out.crossed = savedShape.name;
+})().then(() => console.log(JSON.stringify(out)));
+`, ctx);

@@ -2387,10 +2387,19 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (Codex's P2C)")
         self.assertEqual(said["left"], {"read_it": None, "shown": 0, "staged": 0},
                          "left, its read come after shows nothing on Home (Codex's review P2C, B-132)")
-        self.assertEqual(said["left_unread"], {"read_it": None, "stage": "A"},
-                         "left before the first read came, the stage keeps its room (Codex's review P2E, B-132)")
-        self.assertEqual(said["left_clean"], {"editor": "B", "stage": "B"},
-                         "left with no draft, the room taken there is the one on Home (Codex's review P2D, B-132)")
+        self.assertEqual(said["left_clean"], {"told": [["B", 1]], "stage": "A"},
+                         "the room read is told to the app, numbered; the stage is the app's (Codex's P2D to P2F)")
+        self.assertEqual(said["left_unread"], {"read_it": None, "told": [], "stage": "A"},
+                         "left before its read came: nothing told (Codex's review P2E, B-132)")
+
+    def test_the_room_confirmed_is_of_the_read_asked_last(self):
+        """Codex's review P2F, B-132: Room entered again and left before its read came put the room of an earlier visit
+        over the newer one Home had read."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        self.assertEqual(run_js("shape_confirmed.js", "app.js"),
+                         {"none_read": "A", "left_again": {"stage": "B", "saved": "B"}, "crossed": "C"})
 
     def test_the_areas_drafted_are_kept_and_asked_about_when_saved_over(self):
         """Review C5-11, B-080: the walls traced asked only about the Room page's draft, and an Areas draft saved after
@@ -2411,7 +2420,9 @@ class PageFilesFresh(unittest.TestCase):
                          "the version the Hub states is heard, and a save asks (Codex's review P2E)")
         self.assertEqual(said["refused"], {"sent_base": 5, "asked": 1, "posted": 1, "note": True},
                          "the Hub refuses a save over a newer layout; asked, declined (Codex's review P2E)")
-        self.assertEqual(said["replaced"], {"asked": 1, "posted": 2, "second_base": None})
+        self.assertEqual(said["replaced"], {"asked": 1, "bases": [6]}, "saved over the version asked about, not over none")
+        self.assertEqual(said["while_asked"], {"asked": 2, "bases": [6, 7]},
+                         "saved again while asked: asked again (Codex's review P2F, B-080)")
 
     def test_a_layout_saved_over_a_newer_one_is_refused(self):
         """Codex's review P2E, B-080: with no version to go by, a draft from v3 was saved over v4 unasked."""
@@ -2428,6 +2439,7 @@ class PageFilesFresh(unittest.TestCase):
             self.assertEqual(client.put("/api/rooms/default/layout", json={"zones": [zone], "base_version": now}).status_code, 200)
             stale = client.put("/api/rooms/default/layout", json={"zones": [], "base_version": now})
             self.assertEqual(stale.status_code, 409)
+            self.assertEqual(stale.json()["detail"]["version"], now + 1, "with the version saved now (Codex's P2F)")
             self.assertEqual(len(client.get("/api/rooms/default/layout").json()["zones"]), 1, "nothing saved over it")
             self.assertEqual(client.put("/api/rooms/default/layout", json={"zones": []}).status_code, 200, "left out: saved")
         finally:

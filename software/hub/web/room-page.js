@@ -110,6 +110,7 @@ export class RoomPage {
   // asked for is taken.
   async open() {
     const asked = this.reads = (this.reads ?? 0) + 1;
+    const numbered = this.numberRead?.();   // numbered with the app's own reads of the room, to tell the newest by
     let answer;
     try {
       const response = await fetch(API);
@@ -126,8 +127,8 @@ export class RoomPage {
     // read again since (the room saved twice, or the page opened again), or the page left: that read is the newer,
     // and this older answer, come after it, put the old room back (Codex's review P2B, B-132)
     if (asked !== this.reads) return null;
-    this.readOnce = true;
     const {shape, radar} = answer;
+    this.confirmed?.(shape, radar, numbered);   // the room as saved, told to the app, which shows it on leaving
     this.custom = shape;
     this.previous = Boolean(answer.previous);
     this.height = radar?.height ?? null;
@@ -153,10 +154,8 @@ export class RoomPage {
     // review P2C, B-132)
     this.reads = (this.reads ?? 0) + 1;
     this.editor.hide();
-    // the room last saved, draft or not: with none, the stage kept the room from before this page took the newer one
-    // (Codex's review P2D, B-132); a draft stays in the editor. Only a room this page has read: left before its first
-    // read came, the stage was given none, the sample room (Codex's review P2E)
-    if (this.readOnce) this.showSaved();
+    // The stage is the app's to set again: the room saved as it last knew it, of either's reads (Codex's reviews P2D
+    // to P2F: by this page's own, the room from an earlier visit was put over a newer one Home had read)
   }
 
   async save() {

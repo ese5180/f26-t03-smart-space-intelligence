@@ -19,11 +19,13 @@ const ctx = {
   page: 'areas', pickedZone: null, ROOM_API: '/api/rooms/default', NOT_ANSWERING: 'not answering', zoneNote: '',
   editor: draft(['a']), roomPage: {editor: {shape: {walls: 1}, saved: JSON.stringify({walls: 1}), get dirty() { return JSON.stringify(this.shape) !== this.saved; }}},
   asked: [], answer: false, ask: async (question) => { ctx.asked.push(question.body); return ctx.answer; },
-  posted: [], layout: null, putStatus: 200, held: null,
+  posted: [], layout: null, statuses: [], serverVersion: null, held: null,
   fetch: async (url, options) => {
     if (options) {
       ctx.posted.push(JSON.parse(options.body ?? '{}'));
-      return {ok: ctx.putStatus === 200, status: ctx.putStatus, json: async () => ctx.layout};
+      const status = ctx.statuses.shift() ?? 200;
+      return {ok: status === 200, status, json: async () => (status === 409
+        ? {detail: {message: 'saved elsewhere', version: ctx.serverVersion}} : ctx.layout)};
     }
     if (ctx.held) return new Promise((resolve) => ctx.held.push(resolve));
     return {ok: true, json: async () => ctx.layout};
@@ -34,7 +36,7 @@ const ctx = {
   out: {},
 };
 vm.createContext(ctx);
-vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHERE', 'useResult', 'openEditor', 'submitZones',
+vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHERE', 'SAVE_ASKS', 'useResult', 'openEditor', 'submitZones',
   'layoutHeard'].map(take).join('\n')}
 (async () => {
   // the walls traced, an Areas draft and none on Room: asked about the Areas page's, and declined, nothing used
@@ -86,20 +88,31 @@ vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHE
   posted.length = 0;
   await submitZones();
   out.stated = {latest: latestLayout, asked: asked.length, posted: posted.length};
-  // the page knew of nothing newer, the Hub did: refused (409), asked, and declined, nothing saved over it
+  // the page knew of nothing newer, the Hub did (v6): refused (409) with its version, asked, declined, nothing saved
   latestLayout = 5;
   draftFrom = 5;
-  putStatus = 409;
+  statuses = [409];
+  serverVersion = 6;
   asked.length = 0;
   posted.length = 0;
   await submitZones();
   out.refused = {sent_base: posted[0]?.base_version ?? null, asked: asked.length, posted: posted.length,
                  note: zoneNote === CHANGED_ELSEWHERE};
-  // and agreed: sent again without the version, saved
+  // and agreed, the page knowing v6 from the refusal: asked once, sent over v6, the version asked about, not over none
   answer = true;
+  statuses = [200];
   asked.length = 0;
   posted.length = 0;
   await submitZones();
-  out.replaced = {asked: asked.length, posted: posted.length, second_base: posted[1]?.base_version ?? null};
+  out.replaced = {asked: asked.length, bases: posted.map((p) => p.base_version ?? null)};
+  // asked over v6, and v7 saved while the question was open: refused again, asked again, saved over v7 (Codex's P2F)
+  latestLayout = 6;
+  draftFrom = 5;
+  statuses = [409, 200];
+  serverVersion = 7;
+  asked.length = 0;
+  posted.length = 0;
+  await submitZones();
+  out.while_asked = {asked: asked.length, bases: posted.map((p) => p.base_version ?? null)};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);
