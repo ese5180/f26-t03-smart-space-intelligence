@@ -1072,6 +1072,62 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertFalse(state.routines.seen_up)
         self.assertIn("morning", state.routines.open)
 
+    def two_beds(self, routines, at):
+        from datetime import datetime
+        from s2i_hub.settings import DEFAULTS, merged
+        from s2i_hub.state import GatewayState
+        from tests.test_state import targets
+        outer = {**self.BED, "id": "outer", "x0": -1.5, "x1": 1.5, "y0": 1.0, "y1": 3.0}
+        state = GatewayState("gw-1", "gateway", "x", [self.BED, outer], merged(DEFAULTS, {"routines": routines}))
+        state.connection(True, 0)
+        t0 = int(at.timestamp() * 1000)
+
+        def frame(n, people):
+            packet = {**targets(seq=n, frame=n), "gateway_uptime_ms": 1000 + n * 100, "targets": people}
+            state.packet(packet, t0 + n * 100)
+            if n % 10 == 0:
+                state.tick(t0 + n * 100)
+        return state, frame
+
+    def test_out_of_one_of_two_beds_at_night_is_still_in_bed(self):
+        """Codex's review 26A: in both at 22:00, then in the larger alone: the night's time in bed ended, 0 min, up
+        at 22:00."""
+        from datetime import datetime
+        state, frame = self.two_beds({"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        for n in range(1, 21):
+            frame(n, [{"id": 1, "x_mm": 0, "y_mm": 2000}])
+        for n in range(21, 600):
+            frame(n, [{"id": 1, "x_mm": 1300, "y_mm": 2700}])
+        self.assertNotIn("bed", {key[0] for key in state.zones.present}, "out of the smaller")
+        self.assertIsNotNone(state.routines.in_bed_ms, "still in bed, in the larger")
+        self.assertIsNone(state.routines.night["up_at"])
+
+    def test_a_new_track_in_the_larger_bed_is_not_being_up(self):
+        """Codex's review 26A: out of the smaller, the track handed over in the larger to a new one, not yet held by
+        it when the morning looked: up, and no reminder."""
+        from datetime import datetime
+        state, frame = self.two_beds({"morning_on": True, "morning_by": "10:00"}, datetime(2026, 11, 24, 9, 59, 0))
+        for n in range(1, 401):          # in both, to 09:59:40
+            frame(n, [{"id": 1, "x_mm": 0, "y_mm": 2000}])
+        for n in range(401, 409):        # in the larger alone, out of the smaller
+            frame(n, [{"id": 1, "x_mm": 1300, "y_mm": 2700}])
+        for n in range(409, 419):        # unseen: the larger one's hold on it runs out at 09:59:41.9
+            frame(n, [])
+        for n in range(419, 1000):       # the same place, another track, not yet held by it at the 09:59:42 look
+            frame(n, [{"id": 2, "x_mm": 1300, "y_mm": 2700}])
+        self.assertFalse(state.routines.seen_up)
+        self.assertIn("morning", state.routines.open)
+
+    def test_out_of_both_of_two_beds_is_up(self):
+        from datetime import datetime
+        state, frame = self.two_beds({"morning_on": True, "morning_by": "10:00"}, datetime(2026, 11, 24, 9, 59, 0))
+        for n in range(1, 401):
+            frame(n, [{"id": 1, "x_mm": 0, "y_mm": 2000}])
+        for n in range(401, 1000):       # out of both, about the room
+            frame(n, [{"id": 1, "x_mm": 2500, "y_mm": 4000}])
+        self.assertTrue(state.routines.seen_up)
+        self.assertNotIn("morning", state.routines.open)
+
     def test_where_no_area_is_drawn_is_up(self):
         state = self.state([])
         self.frame(state, 1, 100, 2000, 1000)

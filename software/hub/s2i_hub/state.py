@@ -151,6 +151,7 @@ class GatewayState:
         self.id = gateway_id
         self.radar_pose = radar
         self.outline = outline    # the walls of a room someone has drawn
+        self.bed_tracks = set()   # the tracks in a bed, all the bed areas as one, as the rules have heard (_for_rules)
         self.tracing = False      # someone is walking the walls, which may not be where they were drawn
         self.anchor = None        # (x, y, t_ms) where someone has been staying
         self.rested_ms = None     # when a track ended in a bed or chair
@@ -516,11 +517,36 @@ class GatewayState:
         return {**p, "wave_motions": [summarise(t, own[t["id"]]) for t in ordered]}
 
     def _serve(self, notes, now_ms):
-        """Rules read the same notes the timeline gets, and their decisions join them."""
+        """Rules read the same notes the timeline gets, and their decisions join them: every bed area as one bed
+        (_for_rules)."""
         if not notes:
             return notes
         minute = self._minute(now_ms)
-        return notes + [note for kind, detail in notes for rule in (self.services, self.routines) for note in rule.note(kind, detail, now_ms, minute)]
+        held = self._bed_held()
+        self.bed_tracks &= held
+        ruled = [(kind, detail) for kind, detail in notes if self._for_rules(kind, detail, held)]
+        return notes + [note for kind, detail in ruled for rule in (self.services, self.routines) for note in rule.note(kind, detail, now_ms, minute)]
+
+    def _bed_held(self):
+        beds = {zone["id"] for zone in self.zones.zones if zone.get("kind") == "bed"}
+        return {track for (zone_id, track), presence in self.zones.present.items() if zone_id in beds and presence.confirmed}
+
+    def _for_rules(self, kind, detail, held):
+        """Whether the rules hear of this note: of the bed areas, only getting into the first of them and out of the
+        last. History has each; the rules took one of two beds drawn over each other for the bed, and out of it, still
+        in the other, ended the night in bed and was taken for up (Codex's review 26A)."""
+        if kind not in ("zone.entered", "zone.left") or detail.get("kind") != "bed":
+            return True
+        track = detail.get("track")
+        if kind == "zone.entered":
+            if track in self.bed_tracks:
+                return False   # in another bed already
+            self.bed_tracks.add(track)
+            return True
+        if track in held:
+            return False       # still in another
+        self.bed_tracks.discard(track)
+        return True
 
     @staticmethod
     def _minute(now_ms):
