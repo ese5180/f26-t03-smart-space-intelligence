@@ -69,6 +69,7 @@ class LightDirector:
         self.retry_wait = RETRY_FIRST_MS
         self.result = None           # what the light node said of the last command answered
         self.closing = False         # the Hub is closing: the strip goes dark and stays so
+        self.plain = False           # this light node takes only steady colours (it said "bad length" to an effect)
         self.minute = local_minute   # () -> minute of the local day, for the night dimming
 
     # What the room says
@@ -102,6 +103,7 @@ class LightDirector:
         self.online = online
         if came_back:
             self.shown, self.pending, self.retry_at, self.retry_wait = None, None, None, RETRY_FIRST_MS   # it may have restarted dark
+            self.plain = False   # and may be another light node, newer
             self.update(now)
 
     def frame(self, targets, now):
@@ -126,7 +128,14 @@ class LightDirector:
             return
         self.pending = None
         self.result = protocol.LIGHT_RESULTS[result] if result < len(protocol.LIGHT_RESULTS) else "unknown"
-        if result == protocol.LIGHT_BUSY:
+        if result == protocol.LIGHT_BAD_LENGTH and not self.plain:
+            # a light node from before effects: steady colours from now on, so the alarm shows red rather than
+            # nothing, while the page said it was showing (review of 11/23, B-092)
+            self.plain = True
+            self.shown = None
+            self.update(now)
+        elif result != protocol.LIGHT_OK:
+            # not shown: busy, or a value or length it would not take, tried again later and never called shown
             self.shown = None
             self.retry_at = now + self.retry_wait
             self.retry_wait = min(RETRY_MOST_MS, self.retry_wait * 2)
@@ -214,7 +223,7 @@ class LightDirector:
         self._send(layer, command, now)
 
     def _send(self, layer, command, now):
-        seq = self.send(command)
+        seq = self.send({**command, "plain": True} if self.plain else command)
         if seq is None:
             self.retry_at = now + self.retry_wait
             return

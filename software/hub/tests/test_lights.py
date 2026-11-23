@@ -38,6 +38,31 @@ class Director(unittest.TestCase):
         self.settings["lights"]["scene"].update(on=True, **change)
         self.director.update(self.now)
 
+    def test_a_light_node_from_before_effects_gets_steady_colours(self):
+        """B-092: an old light node answered "bad length" to an effect, the Hub took it as shown, and the alarm stayed dark."""
+        self.online()
+        self.answer()
+        self.director.note("care.alert", {"track": 1}, self.now)
+        alarm = self.sent[-1]
+        self.assertNotEqual(alarm["effect"], "static")
+        self.answer(p.LIGHT_BAD_LENGTH)
+        self.assertTrue(self.sent[-1].get("plain"), "sent again as a steady colour")
+        self.assertEqual(self.sent[-1]["color"], alarm["color"])
+        self.assertEqual(self.director.snapshot()["result"], "bad length")
+        self.answer()
+        self.assertEqual(self.director.snapshot()["result"], "ok")
+        self.director.note("care.cleared", {"track": 1}, self.now)
+        self.assertTrue(self.sent[-1].get("plain"), "and from then on")
+
+    def test_a_value_it_would_not_take_is_not_called_shown(self):
+        self.online()
+        self.answer()
+        self.scene()
+        count = len(self.sent)
+        self.answer(p.LIGHT_BAD_VALUE)
+        self.assertIsNone(self.director.shown)
+        self.assertEqual(len(self.sent), count, "tried again later, not at once")
+
     def test_where_someone_is_along_the_strip(self):
         self.assertEqual(along_strip(ROOM, 2, 1), 128)
         self.assertEqual((along_strip(ROOM, 1.5, 1), along_strip(ROOM, 1.5, 1, din_at_start=False)), (64, 191))

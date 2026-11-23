@@ -48,6 +48,24 @@ class RoomFiles(unittest.TestCase):
         (self.path / "default" / "shape.json").write_text(json.dumps(shape), encoding="utf-8")
         self.assertIsNone(Rooms(self.path).height, "an impossible height is not taken as entered")
 
+    def test_a_light_strip_written_wrong_is_left_out_and_the_rest_kept(self):
+        """B-099: a strip entry with a wall as text, a missing length or a wall the room has not stopped the page."""
+        rooms = Rooms(self.path)
+        good = {"wall": 1, "at": .5, "length": 2.0, "height": 2.2, "leds": 60}
+        rooms.save_shape({"outline": L_ROOM, "radar": {**DEFAULT_RADAR, "height": 1.7}, "lights": [good]})
+        shape = json.loads((self.path / "default" / "shape.json").read_text(encoding="utf-8"))
+        shape["lights"] = [good, {"wall": "1", "at": 0, "length": 1}, {"wall": 9, "at": 0, "length": 1}, {"wall": 0, "at": 0},
+                           "a strip", {"wall": 0, "at": 0, "length": 1, "leds": True}]
+        (self.path / "default" / "shape.json").write_text(json.dumps(shape), encoding="utf-8")
+        from unittest import mock
+        with mock.patch("sys.stderr"):
+            again = Rooms(self.path)
+        self.assertEqual(again.shape["lights"], [good])
+        shape["lights"] = {"wall": 0}   # not even a list
+        (self.path / "default" / "shape.json").write_text(json.dumps(shape), encoding="utf-8")
+        with mock.patch("sys.stderr"):
+            self.assertEqual(Rooms(self.path).shape["lights"], [])
+
     def test_room_files_are_written_whole(self):
         rooms = Rooms(self.path)
         rooms.set_height(1.6, "m")

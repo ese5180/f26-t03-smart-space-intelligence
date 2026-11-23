@@ -328,5 +328,58 @@ class Review9(unittest.TestCase):
             self.assertIsNone(hub.history_lost, "nothing claimed")
 
 
+class PlainLight(unittest.TestCase):
+    def test_a_steady_colour_goes_in_the_old_format(self):
+        """B-092: the light node from before effects takes only the 7-byte command."""
+        from types import SimpleNamespace
+        from s2i_hub import protocol
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            sent = []
+            hub.sources["gw-1"] = SimpleNamespace(send=lambda kind, payload: sent.append((kind, payload)) or True)
+            command = {"effect": "blink", "mask": 15, "brightness": 100, "color": (255, 0, 0), "color2": (0, 0, 0),
+                       "speed": 200, "param": 0}
+            with mock.patch.object(hub, "node_ok", lambda *args: True):
+                hub._send_light("gw-1", {**command, "plain": True})
+                hub._send_light("gw-1", command)
+            self.assertEqual([len(payload) for _, payload in sent], [protocol.LIGHT_COMMAND_PAYLOAD.size, protocol.LIGHT_EFFECT_PAYLOAD.size])
+
+
+class KeptToTheLimit(unittest.TestCase):
+    def test_the_days_totals_go_with_the_privacy_limit(self):
+        """B-145: the day files, with each day's bathroom visits, were kept for good."""
+        from s2i_hub.insights import Insights
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            for day in ("2026-01-01", "2026-11-01", "2026-11-20"):
+                (Path(folder) / f"{day}.json").write_text("{}", encoding="utf-8")
+            insights.waiting["2026-01-02"] = {}
+            (Path(folder) / "2026-01-02.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(insights.prune("2026-11-10"), ["2026-01-01", "2026-11-01"])
+            self.assertEqual(insights.days(), ["2026-01-02", "2026-11-20"], "one waiting to be written is kept")
+
+    def test_the_hub_prunes_them_with_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub.settings.values["privacy"]["keep_days"] = 30
+            with mock.patch.object(hub.insights, "prune") as pruned:
+                hub.tidy_records()
+            self.assertEqual(len(pruned.call_args.args[0]), 10)
+
+    def test_a_gateway_gone_quiet_has_its_file_closed_so_the_limit_reaches_it(self):
+        """B-149: the last file of a gateway that stopped stayed open, and tidying passed it over."""
+        from s2i_hub.store import Recorder
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = Recorder(Path(folder), free_floor=0)
+            recorder.write("gw-1", {"kind": 1})
+            recorder.write("gw-2", {"kind": 1})
+            recorder.last_write["gw-1"] -= 700
+            recorder.close_idle(600)
+            self.assertEqual(sorted(recorder.files), ["gw-2"])
+            recorder.write("gw-1", {"kind": 1})   # it sends again: a new file
+            self.assertEqual(sorted(recorder.files), ["gw-1", "gw-2"])
+            recorder.close()
+
+
 if __name__ == "__main__":
     unittest.main()

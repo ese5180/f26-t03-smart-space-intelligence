@@ -188,6 +188,7 @@ class Recorder:
         self.directory = directory
         self.files = {}
         self.days = {}
+        self.last_write = {}   # gateway -> when its file was last written (time.monotonic)
         self.free_floor = free_floor
         self.disk_usage = disk_usage
         self.problem = None
@@ -213,6 +214,7 @@ class Recorder:
                 self.days[gateway] = day
             stream.write(json.dumps(packet, separators=(",", ":")) + "\n")
             stream.flush()
+            self.last_write[gateway] = time.monotonic()
         except OSError as exc:
             if self.problem != str(exc):
                 log.warning("Recording paused: %s", exc)
@@ -229,6 +231,16 @@ class Recorder:
         self.problem = None
         self.written += 1
         return True
+
+    def close_idle(self, idle_s):
+        """Closes the files of gateways that have sent nothing for idle_s: a gateway that stopped kept its last file open
+        for good, and the privacy limit passed it over (review of 11/23, B-149). Its next packet opens a new one."""
+        now = time.monotonic()
+        for gateway in [g for g in self.files if now - self.last_write.get(g, now) >= idle_s]:
+            try:
+                self.files.pop(gateway).close()
+            except OSError:
+                pass
 
     def close(self):
         for stream in self.files.values():

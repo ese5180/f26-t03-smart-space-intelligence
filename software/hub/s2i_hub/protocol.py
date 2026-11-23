@@ -36,7 +36,7 @@ LIGHT_EFFECT_PAYLOAD = struct.Struct("<HBBB3B3BBB")
 LIGHT_EFFECTS = ("static", "breathe", "blink", "spectrum", "wave", "chase", "twinkle", "spot")
 LIGHT_SEGMENTS, LIGHT_MAX_BRIGHTNESS = 4, 100
 LIGHT_RESULTS = ("ok", "bad length", "bad value", "busy")
-LIGHT_OK, LIGHT_BUSY = 0, 3
+LIGHT_OK, LIGHT_BAD_LENGTH, LIGHT_BAD_VALUE, LIGHT_BUSY = 0, 1, 2, 3
 # From gateway 0.3.14 the Hub tells the gateway each time it asks after someone and each time it tells staff, for Memfault:
 # format, event, cause and flags. Only the kind of concern goes, never where, who or for how long.
 CARE_EVENT = 132

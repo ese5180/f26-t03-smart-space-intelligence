@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 
 ROOM_ID = "default"
 ZONE_KINDS = ("bed", "seat", "sofa", "bathroom", "door", "path", "curtain", "other")
@@ -112,6 +113,32 @@ def _good_shape(shape):
             and _finite(shape))
 
 
+def _good_strip(strip, walls):
+    """A light strip as the page saves one (api.LightStrip): on a wall the room has, with numbers that are numbers."""
+    if not isinstance(strip, dict):
+        return False
+    wall, leds = strip.get("wall"), strip.get("leds", 1)
+    numbers = [strip.get(key, 0) for key in ("at", "length", "height")]
+    return (isinstance(wall, int) and not isinstance(wall, bool) and 0 <= wall < walls
+            and isinstance(leds, int) and not isinstance(leds, bool) and leds >= 1
+            and all(isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and n >= 0 for n in numbers)
+            and strip.get("length", 0) > 0)
+
+
+def _strips_kept(shape):
+    """The room with only the light strips that can be used: one written wrong (by hand, or by an older Hub) stopped the
+    page's state, the light strip and the alarm light that follow it (review of 11/23, B-099)."""
+    strips = shape.get("lights")
+    if strips is None:
+        return shape
+    walls = len(shape["outline"])
+    kept = [strip for strip in strips if _good_strip(strip, walls)] if isinstance(strips, list) else []
+    if not isinstance(strips, list) or len(kept) != len(strips):
+        print(f"rooms: {(len(strips) if isinstance(strips, list) else 1) - len(kept)} light strip entry(ies) could not be "
+              f"used and were left out", file=sys.stderr, flush=True)
+    return {**shape, "lights": kept}
+
+
 class Rooms:
     """A file a power loss cut short is passed over, so the Hub still starts, on the last good layout."""
 
@@ -122,7 +149,7 @@ class Rooms:
         self.layout = self._in_use()
         self.shape_path = self.directory / "shape.json"
         shape = _stored(self.shape_path) if self.shape_path.is_file() else None
-        self.shape = shape if _good_shape(shape) else None
+        self.shape = _strips_kept(shape) if _good_shape(shape) else None
         # The radar's height as someone entered it, drawn room or not: standing, sitting and the floor are told from it
         self.height_path = self.directory / "radar.json"
         height = _stored(self.height_path) if self.height_path.is_file() else None

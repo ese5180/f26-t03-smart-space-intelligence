@@ -31,6 +31,7 @@ import json
 import os
 import math
 from pathlib import Path
+import sys
 
 from .services import in_hours, minutes as clock_minutes
 
@@ -74,12 +75,21 @@ class RestProfile:
                 self.samples = {"sleep": [], "still": [], "sofa": []}   # a damaged file must not stop the Hub
 
     def add(self, what, ms):
+        """Never raises: a file that cannot be written keeps what was learned in memory, said once, and is written with
+        the next sample. Raised, it stopped an acknowledgement half way (review of 11/23, B-113)."""
         self.samples[what] = [*self.samples[what], round(ms / 1000)][-KEEP:]
-        if self.path:
+        if not self.path:
+            return
+        try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temp = self.path.with_name(self.path.name + ".tmp")   # whole or not at all
             temp.write_text(json.dumps(self.samples), encoding="utf-8")
             os.replace(temp, self.path)
+            self.unsaved = False
+        except OSError as error:
+            if not getattr(self, "unsaved", False):
+                print(f"rest: what was learned could not be written: {error!r}", file=sys.stderr, flush=True)
+            self.unsaved = True
 
 
 class Stay:
@@ -425,9 +435,10 @@ class RestWatch:
 
     def _answered(self, stay, reason, t_ms):
         notes = []
-        if stay.rule == "still" and stay.stage == CHECK and reason in ("acknowledged", "waved", "said_fine"):
+        learn = stay.rule == "still" and stay.stage == CHECK and reason in ("acknowledged", "waved", "said_fine")
+        notes = self._clear(stay, reason)   # the concern first: learning comes after, and never stops it (B-113)
+        if learn:
             notes += self._learn("still", t_ms - stay.still_ms)   # they were fine, so this much stillness is theirs
-        notes = self._clear(stay, reason) + notes
         stay.still_ms = max(stay.still_ms, t_ms)
         if stay.reminded_ms is not None:
             stay.reminded_ms = t_ms

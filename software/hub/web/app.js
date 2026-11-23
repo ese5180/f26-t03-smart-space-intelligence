@@ -1016,8 +1016,28 @@ function checkedBy() {
   return name;
 }
 
-function acknowledge(gateway) {
-  return fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({gateway, by: checkedBy()})});
+// Both They are OK buttons wait for the Hub's answer, are not pressed twice meanwhile, and say if it did not take: the
+// page said nothing either way, and staff took it as done while the Hub went on telling them (review of 11/23, B-035).
+let acknowledging = false;
+
+async function acknowledge(gateway) {
+  if (acknowledging || !gateway) return;
+  acknowledging = true;
+  const buttons = [$('care-ok'), $('care-bar-ok')];
+  for (const button of buttons) button.disabled = true;
+  try {
+    const reply = await fetch('/api/care/ack', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({gateway, by: checkedBy()})});
+    if (!reply.ok) {
+      const detail = (await reply.json().catch(() => null))?.detail;
+      toast(`Not recorded: ${typeof detail === 'string' ? detail : 'S²I Hub did not take it'}. Press They are OK again.`);
+    }
+  } catch {
+    toast('Not recorded: S²I Hub is not answering. Press They are OK again, or go and look.');
+  } finally {
+    acknowledging = false;
+    for (const button of buttons) button.disabled = false;
+  }
 }
 
 function careWords(care, g) {

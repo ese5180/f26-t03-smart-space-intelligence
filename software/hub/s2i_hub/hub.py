@@ -87,6 +87,7 @@ QUIT_LIGHT_WAIT_S = 3   # for the light strips to say they are dark; the Hub clo
 QUIT_MODEL_WAIT_S = 20   # for a language model being loaded to finish, so that it can be let go
 CLOSE_BUDGET_S = 25      # all of close_down: stop.ps1 waits 30 s for /api/quit before it stops the Hub outright
 TASK_AGAIN_S = 5         # a loop of the Hub's own that failed is started again this long after
+RECORD_IDLE_S = 600      # a recording file nothing has been written to for this long is closed (B-149)
 IDENTITY_WAIT_MS = 10_000   # a new link's nodes wait this long for its IDENTITY before what they send is used (B-154)
 IDENTITY_FROM = (0, 3, 16)  # the first gateway software that says which nodes it has
 CLOSE_VOICE_S = 5        # for the assistant to stop
@@ -1401,6 +1402,9 @@ class Hub:
         # Hub had just written (Codex's review 8, B-054). Recordings by their files' own times, which are the computer's.
         if self.timeline is not None:
             self.timeline.prune(int(wall_ms() - keep_days * DAY_S * 1000))
+        # the day's totals too, by their day (B-145)
+        self._guarded("insights", self.insights.prune, datetime.fromtimestamp(wall_ms() / 1000 - keep_days * DAY_S).strftime("%Y-%m-%d"))
+        self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet leaves its file to the limit (B-149)
         oldest = time.time() - keep_days * DAY_S
         if not self.recorder.directory.is_dir():
             return []
@@ -1655,8 +1659,11 @@ class Hub:
         if not self.node_ok(gateway_id, "light"):
             return None
         self.light_seq = (self.light_seq + 1) & 0xFFFF
-        payload = protocol.encode_light_effect(self.light_seq, command["effect"], command["mask"], command["brightness"],
-                                               command["color"], command["color2"], command["speed"], command["param"])
+        if command.get("plain"):   # a light node from before effects takes the steady colour (B-092)
+            payload = protocol.encode_light_command(self.light_seq, command["mask"], command["brightness"], *command["color"])
+        else:
+            payload = protocol.encode_light_effect(self.light_seq, command["effect"], command["mask"], command["brightness"],
+                                                   command["color"], command["color2"], command["speed"], command["param"])
         return self.light_seq if self.sources[gateway_id].send(protocol.LIGHT_COMMAND, payload) else None
 
     def light(self, gateway_id, mask, brightness, colour):

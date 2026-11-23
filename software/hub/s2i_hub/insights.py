@@ -1,12 +1,12 @@
 """How the room was used, kept per day as totals only: seconds in each floor cell, each hour and each area, and how well
-the link held. No track or moment can be read back from these, which is why they may be kept when recordings are not."""
+the link held. No track or moment can be read back from these, but a day's bathroom visits and nights up can: they go
+with the guest's limit (keep_days) like History and the recordings, and were kept for good (review of 11/23, B-145)."""
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import sys
 
 from .files import write_whole
-from .zones import contains
 
 CELL_M = .25
 FRAME_S = .1
@@ -33,26 +33,6 @@ def _fits(value, blank):
     if isinstance(blank, dict):
         return isinstance(value, dict) and all(map(_count, value.values()))
     return _count(value)
-
-
-def rebuild(folder: Path, records: Path, read_packets, zones=()):
-    """Fill in days from raw recordings, for a Hub that started keeping totals later than it started recording.
-    Days that already have totals are left alone."""
-    insights = Insights(folder)
-    known = set(insights.days())
-    for path in sorted(records.glob("*.jsonl")):
-        for t_ms, packet in read_packets(path):
-            day = datetime.fromtimestamp(t_ms / 1000).strftime("%Y-%m-%d")
-            if day in known or packet.get("kind") != 1 or "targets" not in packet:
-                continue
-            insights.frame(packet["targets"], t_ms)
-            for target in packet["targets"]:
-                point = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
-                for zone in zones:
-                    if contains(zone, *point):
-                        insights.area(zone["name"], FRAME_S, t_ms)
-    insights.flush()
-    return insights
 
 
 class Insights:
@@ -169,6 +149,20 @@ class Insights:
 
     def days(self):
         return sorted(path.stem for path in self.folder.glob("*.json"))
+
+    def prune(self, before_day):
+        """Deletes the days before before_day (YYYY-MM-DD), and returns them: today's and one waiting to be written are
+        kept. Never raises."""
+        gone = []
+        for day in self.days():
+            if day >= before_day or (self.today and self.today["day"] == day) or day in self.waiting:
+                continue
+            try:
+                self._path(day).unlink()
+                gone.append(day)
+            except OSError:
+                pass   # another program holding it: next time
+        return gone
 
     def week(self, day=None):
         """The seven days up to this one, hour by hour, to see a person's own pattern. Nothing is compared or alerted on:

@@ -483,6 +483,20 @@ class Learning(unittest.TestCase):
             RestProfile(path).add("sofa", 100 * MIN_MS)
             self.assertEqual(RestProfile(path).samples["sofa"], [6000])
 
+    def test_a_file_that_cannot_be_written_keeps_what_was_learned_and_raises_nothing(self):
+        """B-113: an acknowledgement learned first and wrote the file, and a full disk stopped it before the concern
+        was cleared."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            profile = RestProfile(Path(folder) / "rest-learned.json")
+            with mock.patch("s2i_hub.rest.os.replace", side_effect=OSError(28, "No space left on device")), \
+                    mock.patch("sys.stderr"):
+                profile.add("still", 30 * MIN_MS)
+                profile.add("still", 31 * MIN_MS)
+            self.assertEqual(profile.samples["still"], [1800, 1860])
+            profile.add("still", 32 * MIN_MS)   # written with the next one
+            self.assertEqual(RestProfile(Path(folder) / "rest-learned.json").samples["still"], [1800, 1860, 1920])
+
     def test_a_damaged_file_starts_again(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "rest-learned.json"
