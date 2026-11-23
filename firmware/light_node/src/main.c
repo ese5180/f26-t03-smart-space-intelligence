@@ -79,7 +79,7 @@ int main(void)
 	int64_t started_ms = k_uptime_get();
 	int32_t spot_from = 0, spot_to = 0;
 	int64_t spot_since = 0;
-	uint32_t applied = 0, failed = 0, frames = 0;
+	uint32_t applied = 0, failed = 0, frames = 0, draw_failed = 0;
 	uint16_t last_seq = 0;
 	int64_t next_log = k_uptime_get() + LOG_PERIOD_MS;
 
@@ -93,6 +93,14 @@ int main(void)
 		if (ble_svc_next(&write, K_MSEC(draw ? LIGHT_FRAME_MS : IDLE_WAIT_MS)) == 0) {
 			enum s2i_light_result result = write.result;
 
+			if (result == S2I_LIGHT_OK && strip_err) {
+				/* tried again with each command: a strip that was not ready at the start stayed BUSY until the
+				 * node was restarted (review of 11/23, B-087) */
+				strip_err = light_strip_init(&strip, strip_dev, pixels, PIXELS, CONFIG_S2I_LIGHT_MAX_LEVEL);
+				if (strip_err) {
+					LOG_ERR("strip init failed again: %d", strip_err);
+				}
+			}
 			if (result == S2I_LIGHT_OK && strip_err) {
 				result = S2I_LIGHT_BUSY;
 			}
@@ -109,8 +117,23 @@ int main(void)
 					started_ms = now;
 				}
 				shown = write.cmd;
-				applied++;
-				draw = true;
+				/* OK only once it is on the strip: acknowledged first and then drawn, a draw that failed left
+				 * the Hub sure the alarm light was on (review of 11/23, B-087). Not drawn, it is BUSY, and the Hub
+				 * sends it again; what was asked is kept, for the frames after to show */
+				light_effect_render(&shown, (uint32_t)(now - started_ms),
+						    spot_now(spot_from, spot_to, spot_since, now), pixels, PIXELS,
+						    CONFIG_S2I_LIGHT_MAX_LEVEL);
+				int drawn = led_strip_update_rgb(strip_dev, pixels, PIXELS);
+
+				if (drawn == 0) {
+					frames++;
+					applied++;
+				} else {
+					LOG_ERR("strip update failed: %d", drawn);
+					result = S2I_LIGHT_BUSY;
+					failed++;
+				}
+				draw = false;   /* this frame is drawn */
 			} else {
 				failed++;
 			}
@@ -127,6 +150,8 @@ int main(void)
 					    CONFIG_S2I_LIGHT_MAX_LEVEL);
 			if (led_strip_update_rgb(strip_dev, pixels, PIXELS) == 0) {
 				frames++;
+			} else {
+				draw_failed++;
 			}
 		}
 		check_bootloader_touch();
@@ -136,9 +161,9 @@ int main(void)
 
 			ble_svc_stats(&s);
 			LOG_INF("link=%u acks_on=%u writes=%u applied=%u failed=%u refused=%u ack_fail=%u "
-				"last_seq=%u effect=%u frames=%u",
+				"last_seq=%u effect=%u frames=%u draw_failed=%u strip_err=%d",
 				s.connected, s.acks_on, s.writes, applied, failed, s.refused, s.ack_failures,
-				last_seq, shown.effect, frames);
+				last_seq, shown.effect, frames, draw_failed, strip_err);
 			next_log += LOG_PERIOD_MS;
 		}
 	}
