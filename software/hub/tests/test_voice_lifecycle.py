@@ -130,11 +130,11 @@ class FollowsTheRoomThatIsThere(unittest.TestCase):
         """B-103: a link blinking in the middle of a conversation, a question or an alarm does not move it."""
         self.hub.states = {"gw-1": self.room(True), "gw-2": self.room(True)}
         self.assertEqual(self.service.gateway(), "gw-1")
-        assistant = self.service.assistant
         for busy in ("awake", "alarm", "asking"):
             with self.subTest(busy=busy):
                 self.hub.states.update({"gw-1": self.room(True), "gw-2": self.room(False)})
                 self.assertEqual(self.service.gateway(), "gw-1")
+                assistant = self.service.assistant   # each room has its own (Codex's review 22A)
                 if busy == "awake":
                     assistant.awake_until = 10 ** 15
                 elif busy == "alarm":

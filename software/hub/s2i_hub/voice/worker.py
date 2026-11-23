@@ -18,6 +18,7 @@ Messages, as tuples over a multiprocessing connection (both ends CPython 3.12):
                ("prepared", info), ("error", text)
 """
 import argparse
+import collections
 import hashlib
 import os
 from pathlib import Path
@@ -36,6 +37,8 @@ MIN_VOICED_S = .2              # speech the VAD heard, from its start to its end
 ASR_TOKENS = 96                # the GPU recogniser stops here; a sentence that does was going round in a loop (B-032)
 MAX_SPEECH_S = 8.0
 MIN_SILENCE_MS = 450          # a pause this long ends a sentence
+HEARD_ALL = 16                # sentences of all streams waiting: past this the oldest of an earlier stream goes
+HEARD_STALE_S = 30            # and one that has waited this long is let go when its turn comes, the Hub told
 HEARD_KEPT = 8                # sentences of one stream waiting to be written down; past this one is let go, and the
                               # Hub told. Each stream has its own: the last room's left none for the next (Codex's 19B)
 WRITING_STUCK_S = 45          # one sentence written down for longer than this: the worker stops answering pings
@@ -337,8 +340,9 @@ class Worker:
         self.cache.mkdir(parents=True, exist_ok=True)
         # Sentences are written down in a thread of their own (see writing), and the Hub is told someone is being
         # heard from the start of a sentence until what was heard has been sent
-        self.heard = queue.Queue()        # at most HEARD_KEPT a stream (see hand_on)
-        self.hearing_lock = threading.Lock()
+        self.heard = collections.deque()   # (time.monotonic(), job): HEARD_KEPT a stream, HEARD_ALL in all (hand_on)
+        self.hearing_lock = threading.RLock()
+        self.heard_ready = threading.Condition(self.hearing_lock)
         self.in_speech = False            # the VAD is in a sentence
         self.to_write = {}                # stream: its sentences handed on and not yet written down
         self.hearing_said = False         # what the Hub was last told
@@ -491,22 +495,41 @@ class Worker:
         loop goes straight back to the wake word and "stop"."""
         stream = getattr(self, "stream", 0)
         with self.hearing_lock:
-            full = self.to_write.get(stream, 0) >= HEARD_KEPT
-        if full:
-            self.tell_hearing(speaking=False)
-            self.send("error", f"recognition: {HEARD_KEPT} sentences waiting, one let go")
-            return
-        self.tell_hearing(speaking=False, handed=stream)
-        self.heard.put((speech, keyword, ended, alone, stream))
+            if self.to_write.get(stream, 0) >= HEARD_KEPT:
+                self.tell_hearing(speaking=False)
+                self.send("error", f"recognition: {HEARD_KEPT} sentences waiting, one let go")
+                return
+            if len(self.heard) >= HEARD_ALL:
+                # earlier streams' left no end of them ahead of this one: the oldest of them goes (Codex's review 22A)
+                old = next((item for item in self.heard if item[1][4] != stream), None)
+                if old is None:
+                    self.tell_hearing(speaking=False)
+                    self.send("error", f"recognition: {HEARD_ALL} sentences waiting, one let go")
+                    return
+                self.heard.remove(old)
+                self.tell_hearing(written=old[1][4])
+                self.send("error", f"recognition: {HEARD_ALL} sentences waiting, one of stream {old[1][4]} let go")
+            self.tell_hearing(speaking=False, handed=stream)
+            self.heard.append((time.monotonic(), (speech, keyword, ended, alone, stream)))
+            self.heard_ready.notify()
 
     def writing(self):
         """Writes down each sentence heard. In the listening loop, as it was, the wake word and "stop" went unheard
         for as long as it took, up to seconds on the CPU (review of 11/23, B-121). In order: a wake word said on its
         own after a sentence comes after it."""
         while True:
-            job = self.heard.get()
-            with self.hearing_lock:
-                self.writing_since = time.monotonic()
+            with self.heard_ready:
+                while not self.heard:
+                    self.heard_ready.wait()
+                queued, job = self.heard.popleft()
+                stale = time.monotonic() - queued > HEARD_STALE_S
+                if not stale:
+                    self.writing_since = time.monotonic()
+            if stale:
+                # waited too long behind others: what it answered has moved on (Codex's review 22A)
+                self.tell_hearing(written=job[4])
+                self.send("error", f"recognition: a sentence of stream {job[4]} waited over {HEARD_STALE_S} s, let go")
+                continue
             try:
                 self.write_down(*job)
             except Exception as exc:

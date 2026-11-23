@@ -162,9 +162,31 @@ class WritingTests(unittest.TestCase):
     def test_too_many_waiting_lets_one_go_and_says_so(self):
         for _ in range(W.HEARD_KEPT + 1):
             self.w.hand_on([0.0] * 8000, None, True, False)
-        self.assertEqual(self.w.heard.qsize(), W.HEARD_KEPT)
+        self.assertEqual(len(self.w.heard), W.HEARD_KEPT)
         self.assertEqual(self.w.to_write, {0: W.HEARD_KEPT})
         self.assertIn("one let go", self.conn.first("error")[1])
+
+    def test_earlier_streams_waiting_are_kept_to_a_limit_and_the_new_one_gets_its_turn(self):
+        """Codex's review 22A: sixteen earlier streams of eight each left 128 sentences ahead of the new one's first."""
+        from unittest import mock
+        for stream in range(16):
+            self.w.stream = stream
+            for _ in range(W.HEARD_KEPT):
+                self.w.hand_on([0.0] * 8000, None, True, False)
+        self.assertEqual(len(self.w.heard), W.HEARD_ALL)
+        self.w.stream = 99
+        self.w.hand_on([0.0] * 8000, None, True, False)
+        self.assertEqual(len(self.w.heard), W.HEARD_ALL)
+        self.assertEqual(self.w.heard[-1][1][4], 99, "the new stream's is in")
+        self.assertEqual(sum(self.w.to_write.values()), W.HEARD_ALL)
+        self.assertIn("let go", self.conn.first("error")[1])
+        with mock.patch.object(W, "HEARD_STALE_S", -1):   # all of them waited too long
+            self.start_writing()
+            end = time.monotonic() + 5
+            while self.w.heard and time.monotonic() < end:
+                time.sleep(.01)
+        self.assertEqual(self.held.calls, 0, "none written down so late")
+        self.assertEqual(self.w.to_write, {})
 
     def test_the_last_streams_sentences_leave_room_for_the_next_and_do_not_hold_it_heard(self):
         """Codex's review 19B: stream 3's eight waiting took every place, and stream 4's first sentence was let go,

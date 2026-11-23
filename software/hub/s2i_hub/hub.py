@@ -245,13 +245,16 @@ class Hub:
         self.waived = {}          # gateway id -> this link taken with no IDENTITY: older software, or none in time (B-028)
         self.held = {}            # gateway id -> its packets before its IDENTITY, used once it is taken (B-028)
         self.held_handshake = {}  # gateway id -> its GATEWAY_INFO, BOOT_KEY and RADAR_STATE meanwhile, never pushed out
-        self.held_count = 0       # numbers what is held as it comes, for the order it goes back in (B-028)
+        self.arrivals = 0         # numbers every packet as it comes: what is held goes back in that order (B-028), and
+                                  # a frame held from before watching came back on is not one of this round's
         self.update_target = None # (gateway id, image) of the last update started over the air
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
-        # each real room's frames, counted, and as they were when S²I, watching for falls and sensing were last all
-        # switched back on: until a room's count has gone up since, it is not watched yet; and whether staff wait to
-        # hear that it is (Codex's review 20B, B-053). Counted, not timed: a frame and the switch can share a millisecond
-        self.frames_in = {}
+        # the number each real room's latest frame came with, and the packets' number when S²I, watching for falls and
+        # sensing were last all switched back on: until a room's frame has come since, it is not watched yet; and
+        # whether staff wait to hear that it is (Codex's review 20B, B-053). By when it came, not when it was taken up:
+        # a frame held for the gateway to say which board it is, let go after the switch, was told as watching again
+        # (Codex's review 22A). Numbered, not timed: a frame and the switch can share a millisecond
+        self.frame_came = {}
         self.watch_back_at = None
         self.watch_back_pending = False
         # counts the switches of S²I, watching for falls and sensing: what one of them is to tell staff of watching is
@@ -333,6 +336,11 @@ class Hub:
         (None for nothing), so it is not recorded by what is agreed when it goes (Codex's review 14, B-106)."""
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
+        if held is None:
+            self.arrivals += 1
+            came = self.arrivals
+        else:
+            came = held[2]
         judged = None
         if state.kind == "gateway" and t_ms is None and not self._link_accepted(state):
             judged = self._hold(state, packet, now)
@@ -341,7 +349,7 @@ class Hub:
         if state.kind == "gateway" and packet.get("kind") in (protocol.TARGETS, protocol.POINTS) and not self.node_ok(gateway_id, "radar"):
             return   # a radar node nobody has certified: nothing it sends is used, or kept (boards.py)
         if held is not None:
-            arrived, record = held
+            arrived, record, _ = held
             if record is not None and self._keeps(record):   # agreed when it came, and still: what both allow
                 self.recorder.write(gateway_id, {**self._recordable(state, record), "received_unix_ms": arrived})
         elif state.kind == "gateway" and self._keeps(packet):
@@ -355,7 +363,7 @@ class Hub:
         new_frame = state.frame is not frame and state.frame
         if new_frame and state.kind == "gateway":
             self.insights.frame(self._countable(state), now, state.link_health.expected_fps, state.id)
-            self.frames_in[state.id] = self.frames_in.get(state.id, 0) + 1
+            self.frame_came[state.id] = max(self.frame_came.get(state.id, 0), came)
             if self.watch_back_pending and self._room_observed(now):
                 self.watch_back_pending = False   # the first frame since watching came back on: staff hear it is
                 self._spawn(self._watching_again(self.watch_cycle), "watching again")
@@ -430,11 +438,10 @@ class Hub:
         """Keeps a packet until the link is taken: what says which software it is apart from the frames, so 64 frames do
         not push it out (Codex's review 12), each numbered as it came, so all go back in that order: handshake first,
         a frame from between was taken for an old one (Codex's review 13, B-028)."""
-        self.held_count += 1
         # with when it came and what of it may be written down by what is agreed now: a refusal later still holds
         # when it goes, and an agreement given while it waited is not taken back to it (Codex's review 14, B-106)
         record = self._recordable(state, packet) if self._keeps(packet) else None
-        kept = (self.held_count, packet, now, record)
+        kept = (self.arrivals, packet, now, record)
         if packet.get("kind") in HANDSHAKE:
             self.held_handshake.setdefault(state.id, []).append(kept)
         else:
@@ -444,9 +451,9 @@ class Hub:
 
     def _let_held_go(self, state):
         state.info_held = False
-        for _, packet, arrived, record in sorted([*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())],
-                                                 key=lambda kept: kept[0]):
-            self._packet(state.id, packet, None, held=(arrived, record))
+        for came, packet, arrived, record in sorted([*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())],
+                                                    key=lambda kept: kept[0]):
+            self._packet(state.id, packet, None, held=(arrived, record, came))
 
     def _identity(self, state, packet, now, live=True):
         """Which board this gateway is and which nodes it has: each is named, a new node joins a gateway that has none of
@@ -1247,7 +1254,7 @@ class Hub:
                 self.directors[state.id].update(now)
         watching_now = now_safety["system"] and now_safety["care"] and now_safety["sensing"]
         if watching_now and not (kept["system"] and kept["care"] and kept["sensing"]):
-            self.watch_back_at = dict(self.frames_in)   # frames from before this say nothing of the room now
+            self.watch_back_at = self.arrivals   # frames that came before this say nothing of the room now
         if not watching_now or (kept["system"], kept["care"], kept["sensing"]) != (
                 now_safety["system"], now_safety["care"], now_safety["sensing"]):
             self.watch_back_pending = False   # what this switch tells takes the place of what was waited for
@@ -1328,7 +1335,7 @@ class Hub:
         it was told as watching again on that frame (Codex's review 20B, B-053)."""
         since = self.watch_back_at
         return any(state.kind == "gateway" and state.reporting(now)
-                   and (since is None or self.frames_in.get(state.id, 0) > since.get(state.id, 0))
+                   and (since is None or self.frame_came.get(state.id, 0) > since)
                    for state in self.states.values())
 
     async def _watching_again(self, cycle):

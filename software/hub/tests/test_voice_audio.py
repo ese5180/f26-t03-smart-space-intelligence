@@ -258,7 +258,7 @@ class ListenTests(unittest.TestCase):
         writing.start()
         w.listen()
         end = time.monotonic() + 5
-        while (w.to_write or not w.heard.empty()) and time.monotonic() < end:
+        while (w.to_write or w.heard) and time.monotonic() < end:
             time.sleep(.01)
         return sent
 

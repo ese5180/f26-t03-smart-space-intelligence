@@ -904,7 +904,9 @@ class Days(unittest.TestCase):
         assume(later > 10 * 60)
         routines = Routines(merged(DEFAULTS, {"routines": {"morning_on": True, "morning_by": "10:00"}}))
         self.assertEqual(kinds(routines.tick(START_MS, 10 * 60, {"state": "occupied", "since_ms": START_MS})), ["routine.raised"])
-        notes = routines.note("zone.entered", {"kind": "path", "name": "Walkway"}, START_MS + 60_000, later)
+        at = START_MS + (later - 10 * 60) * 60_000
+        notes = routines.note("zone.entered", {"kind": "path", "name": "Walkway"}, at, later)
+        notes += routines.tick(at + 1000, later, {"state": "occupied", "since_ms": START_MS})   # up at the next look (B-095)
         self.assertEqual(kinds(notes), ["routine.cleared"])
         self.assertEqual(routines.open, {})
 

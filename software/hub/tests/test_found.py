@@ -254,6 +254,25 @@ class Heights(unittest.TestCase):
             postures.frame([person(z_mm=-1040)], 1.46, NOON - 60_000 + i * 100)
         self.assertEqual(postures.of(1), "floor")
 
+    def test_a_walk_first_seen_as_the_clock_is_put_back_is_on_the_new_clock(self):
+        """Codex's review 22A: People found the walk in the very frame the clock went back, on the new clock already;
+        put back again, it sat them down 6 s early."""
+        def first_sitting(put_back, walk_from):
+            postures, t, walked_at = Postures(), NOON, None
+            for i in range(400):
+                if i == 125 and put_back:
+                    t -= 6001
+                if i == walk_from:
+                    walked_at = t   # the caller says when it found the walk, on the clock of that frame
+                postures.frame([person(z_mm=150 if i < 150 else -400, y_mm=1500)], 1.46, t,
+                               walked=lambda track, at=walked_at: at)
+                if i >= 150 and postures.of(1) == "sit":
+                    return i
+                t += 100
+        for walk_from in (100, 125):   # found before the clock went back, and in that very frame
+            with self.subTest(walk_from=walk_from):
+                self.assertLessEqual(abs(first_sitting(True, walk_from) - first_sitting(False, walk_from)), 2)
+
     def test_the_clock_put_back_in_a_replay_holds_up_no_move(self):
         """Codex's review 21A: the walk People said it saw kept its time from before the clock went back, and the track
         read standing 6 s longer before it sat down. Through GatewayState, People's own walk included."""
@@ -329,7 +348,10 @@ class Days(unittest.TestCase):
     def test_someone_up_after_the_hour_ends_the_morning_concern(self):
         routines = self.routines(morning_on=True)
         routines.tick(NOON, 10 * 60, self.SEEN)
-        self.assertEqual(kinds(routines.note("zone.entered", {"kind": "path"}, NOON + 300_000, 10 * 60 + 5)), ["routine.cleared"])
+        # up at the next look, nobody being in bed: a walkway's note alone can be someone lying in a bed under it (B-095)
+        notes = routines.note("zone.entered", {"kind": "path"}, NOON + 300_000, 10 * 60 + 5)
+        notes += routines.tick(NOON + 301_000, 10 * 60 + 5, self.SEEN)
+        self.assertEqual(kinds(notes), ["routine.cleared"])
 
     def test_yesterdays_morning_concern_is_closed_before_todays_is_raised(self):
         routines = self.routines(morning_on=True)

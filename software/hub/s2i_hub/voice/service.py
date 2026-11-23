@@ -73,6 +73,37 @@ def chime():
 CHIME = chime()
 
 
+class Retired:
+    """What an assistant whose room the speaker no longer serves may still do: a call heard there, or an answer to
+    its question, goes to that room by the rules its stream had when it ended (Codex's review 22A); the model is still
+    asked; nothing is said, sounded or scheduled on the speaker, which serves another room now."""
+
+    def __init__(self, service, room, stream):
+        self.service, self.room, self.stream = service, room, stream
+
+    def spoken(self, answer):
+        hub = self.service.hub
+        if answer not in ("help", "fine") or self.room not in hub.states:
+            return []
+        if not self.service.stream_open.get(self.stream):
+            if answer == "help":
+                hub.voice_note(self.room, {"meaning": "unconfirmed_help", "earlier_stream": True}, "")
+            return []
+        return hub.spoken(self.room, answer)
+
+    async def llm(self, text, asking):
+        return await self.service.llm(text, asking)
+
+    async def think(self, text, lang):
+        return await self.service.think(text, lang)
+
+    def heard_back(self, text):
+        return self.service.heard_back(text)
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None   # say, stop, sound, later, lights...
+
+
 class VoiceService:
     def __init__(self, hub, models_dir, python=None, link=None, worker=None):
         self.hub = hub
@@ -147,12 +178,23 @@ class VoiceService:
             self.stream_rooms.setdefault(self.stream, current)   # the stream ending was the last room's
         self._voice_room = choice
         if current is not None and choice != current:
+            ended = self.stream
             self.new_stream()   # another room: what was heard is the last room's (Codex's review 16)
             if getattr(self, "assistant", None) is not None:
-                # and so was the conversation (Codex's review 19A), and the check-in or alarm: the new room's are taken
-                # up before anything is heard in it (Codex's review 20B)
-                self.assistant.another_room(self._room_concerns(choice), wall_ms())
+                self._another_assistant(current, ended, choice)
         return choice
+
+    def _another_assistant(self, room, stream, choice):
+        """The next room gets an assistant of its own, with that room's check-in or alarm taken up before anything is
+        heard there (Codex's review 20B). The last room's stops what it says and is left with what it still has in hand,
+        whose word reaches only its own room, by its stream's rules: one shared, an answer still waiting on the model
+        when the change could wait no longer took the next room's question as answered (Codex's review 22A)."""
+        old = self.assistant
+        old.another_room({}, wall_ms())   # stopped while it can still stop the speaker
+        old.act = Retired(self, room, stream)
+        self.assistant = Assistant(self.hub.settings, self)
+        self.assistant.lang = old.lang
+        self.assistant.sync(self._room_concerns(choice), wall_ms())
 
     def _in_hand(self):
         now = wall_ms()

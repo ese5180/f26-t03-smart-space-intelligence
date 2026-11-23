@@ -337,6 +337,7 @@ class Postures:
         # own times do not move with it: said again, that time was ahead of the new clock, and held the track standing
         # as just after a walk for as long as the clock went back (Codex's review 21A)
         self.hints = {}
+        self.said = {}   # track: what walked last said of it, before this frame, on the clock as it was then
 
     def _put_back(self, by_ms):
         """The clock went back by_ms: every time kept moves back with it, as if it had not. Kept as they were, readings
@@ -820,8 +821,9 @@ class Postures:
         So a walk People has seen counts here too, and after a walk the line says, whatever the posture was."""
         if self.t_ms and t_ms < self.t_ms - BACK_MS:
             by = self.t_ms - t_ms
-            for track in self.tracks:
-                said = walked(track)
+            # what it said in the last frame, not now: a walk it first finds in this frame is on the new clock already,
+            # and put back too it sat them down 6 s early (Codex's review 22A)
+            for track, said in self.said.items():
                 if said is not None:
                     hint = self.hints.get(track)
                     self.hints[track] = (said, hint[1] + by if hint and hint[0] == said else by)
@@ -858,6 +860,7 @@ class Postures:
             if math.hypot(x - entry.recent[0][2], y - entry.recent[0][3]) >= (SEATED_WALKED_M if seated else WALKED_M) and not just:
                 entry.walked_ms, entry.stood_ms = t_ms, None
             went = walked(track)
+            self.said[track] = went
             hint = self.hints.get(track)
             if hint is not None and went == hint[0]:
                 went -= hint[1]   # said before the clock went back: on this clock, as the rest
@@ -887,6 +890,7 @@ class Postures:
                 entry.standing_ms = t_ms
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
         self.hints = {track: hint for track, hint in self.hints.items() if track in self.tracks}
+        self.said = {track: said for track, said in self.said.items() if track in self.tracks}
         return notes
 
 

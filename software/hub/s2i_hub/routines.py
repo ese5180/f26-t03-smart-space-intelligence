@@ -47,6 +47,7 @@ class Routines:
         self.bed_ms = None       # when someone settled in the bed area
         self.in_bed_ms = None    # when someone got into bed at night, until seen getting out, for the night's summary
         self.bed_since = None    # when someone last got into bed, at any hour, until seen getting out (B-094)
+        self.elsewhere_ms = None  # when someone last came into an area other than a bed, for the morning's next look
         self.up_ms = None        # when someone was seen out of bed at night
         self.up_counted = False
         self.seen_up = False     # someone was up and about this morning
@@ -176,10 +177,14 @@ class Routines:
             elif self.visit:
                 self.visit["left_ms"] = t_ms
         notes = []
-        if (place != "bed" and arriving) or (place == "bed" and not arriving and not detail.get("lost")):
+        if place == "bed" and not arriving and not detail.get("lost"):
             if minute >= MORNING_FROM:
                 self.seen_up = True
                 notes += self._clear("morning")
+        elif place != "bed" and arriving:
+            # up only if nobody is in bed when the morning next looks: a walkway drawn over the bed took someone lying
+            # in it for up, and its note can come before the bed's (Codex's review 22A, B-095)
+            self.elsewhere_ms = t_ms
         if place == "bed":
             self._bed_times(t_ms, minute, arriving, detail.get("lost"))
             notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail.get("lost"))
@@ -234,9 +239,10 @@ class Routines:
                 # with beds and sofas on, rest.py asks the person first and tells staff after (user, 11/10)
                 if "night" not in self.open and t_ms - self.up_ms >= self._wait_ms("night_s") and not self.settings["rest"]["enabled"]:
                     notes += self._raise("night", t_ms, minutes=round((t_ms - self.up_ms) / 60_000 * self.shorten))
-        if occupancy.get("up_out_of_bed"):
-            # up, at any hour: a track lost in bed is not them still there. Kept until night, 11:00 in bed and up at
-            # 12:00 was in bed from 11:00 at 21:00 (Codex's review 19B)
+        if occupancy.get("up_out_of_bed") or occupancy["state"] == "vacant":
+            # up, or the room known empty, at any hour: a track lost in bed is not them still there. Kept until night,
+            # 11:00 in bed and up at 12:00 was in bed from 11:00 at 21:00 (Codex's review 19B); and the room known
+            # empty at 21:00 and not sure at 21:01 was in bed from 20:00 again (Codex's review 22A)
             self.bed_since = None
         if self._is_night(minute):
             self.night_open = self.night_open or occupancy["state"] != "unknown"  # a night nobody watched has nothing to sum up
@@ -266,8 +272,11 @@ class Routines:
         notes = []
         if minute < MORNING_FROM or slept:
             self.seen_up = self.morning_done = False
+            self.elsewhere_ms = None
             notes = self._clear("morning", "a new day")
-        if minute >= MORNING_FROM and occupancy.get("up_out_of_bed") and not self.seen_up:
+        elsewhere = self.elsewhere_ms is not None and self.bed_since is None
+        self.elsewhere_ms = None
+        if minute >= MORNING_FROM and (occupancy.get("up_out_of_bed") or elsewhere) and not self.seen_up:
             # someone seen out of bed, nobody in it: up, whether or not an area said so. Their track lost in bed, they
             # got up where no area is drawn and were said at 10:00 not to be up (review of 11/23, B-095)
             self.seen_up = True

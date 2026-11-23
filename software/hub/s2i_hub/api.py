@@ -566,6 +566,11 @@ def create_app(hub):
         # only for a real room: a replay keeps its recording's own times, which this computer's restarts would split
         real = hub.states[gateway].kind == "gateway"
         in_db = gateway in timeline.stored, real and "hub" in timeline.stored
+        # what only memory has, taken before SQLite is read: practice and replays, and what is still waiting to be
+        # written (Codex's review 19B). Taken after, an entry written meanwhile, and gone from memory, was in neither
+        # (Codex's review 22A); taken first, it is in this, or written before the read and in that
+        kept = timeline.in_memory(gateway, INCIDENT_KINDS, 20_000, since)
+        kept_started = timeline.in_memory("hub", ["hub.started"], 1000, since) if real else []
 
         def read():
             # in a thread, with a connection of its own: on the Hub's loop, reading and going over up to 20 000 of
@@ -573,10 +578,9 @@ def create_app(hub):
             return (timeline.read_apart(gateway, INCIDENT_KINDS, 20_000, since) if in_db[0] else [],
                     timeline.read_apart("hub", ["hub.started"], 1000, since) if in_db[1] else [])
         found, started = await asyncio.to_thread(read)
-        # and what only memory has: practice and replays, and what is still waiting to be written (Codex's 19B)
-        found = timeline.together(found, timeline.in_memory(gateway, INCIDENT_KINDS, 20_000, since), 20_000)
+        found = timeline.together(found, kept, 20_000)
         if real:
-            started = timeline.together(started, timeline.in_memory("hub", ["hub.started"], 1000, since), 1000)
+            started = timeline.together(started, kept_started, 1000)
         entries = list(reversed(found))
         restarts = [e["t_ms"] for e in started] if real else []
         return await asyncio.to_thread(incidents, entries, restarts)

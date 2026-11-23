@@ -286,6 +286,14 @@ class NightSummary(unittest.TestCase):
         run(self.routines, 1, start_min=60, minute=21 * 60, occupancy=lambda t: empty(30 * MIN_MS))
         self.assertEqual((self.routines.in_bed_ms, self.routines.night["bed_at"]), (None, None))
 
+    def test_a_room_known_empty_then_not_sure_has_nobody_in_bed(self):
+        """Codex's review 22A: empty at 21:00 was not counted, but at 21:01, not sure, 20:00 in bed came back."""
+        self.routines.note(*entered("bed"), 0, 20 * 60)
+        self.routines.note(*left("bed", lost=True), 10 * MIN_MS, 20 * 60 + 10)
+        run(self.routines, 1, start_min=60, minute=21 * 60, occupancy=lambda t: empty(30 * MIN_MS))
+        run(self.routines, 1, start_min=61, minute=21 * 60 + 1, occupancy=UNSURE)
+        self.assertEqual((self.routines.in_bed_ms, self.routines.night["bed_at"]), (None, None))
+
     def test_still_in_bed_at_the_summary_is_counted_to_then(self):
         run(self.routines, 1, minute=NIGHT)
         self.routines.note(*entered("bed"), 0, 23 * 60)
@@ -339,6 +347,15 @@ class Morning(unittest.TestCase):
         up = lambda t: {"state": "occupied", "since_ms": t, "up_out_of_bed": True}
         run(self.routines, 5, start_min=2, minute=7 * 60, occupancy=up)
         self.assertEqual(kinds(run(self.routines, 5, start_min=10, minute=10 * 60)), [])
+
+    def test_a_walkway_drawn_over_the_bed_is_not_being_up(self):
+        """Codex's review 22A, B-095: lying in bed under a walkway drawn over it, the walkway's note made them up."""
+        for first in ("bed", "path"):
+            with self.subTest(first=first):
+                routines = Routines(settings(morning_on=True, morning_by="10:00"))
+                for kind in (first, "path" if first == "bed" else "bed"):
+                    routines.note(*entered(kind, name=kind.title()), MIN_MS, MORNING)
+                self.assertEqual(kinds(run(routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
 
     def test_a_track_ending_in_bed_is_not_being_up(self):
         self.routines.note(*left("bed", lost=True), MIN_MS, MORNING)

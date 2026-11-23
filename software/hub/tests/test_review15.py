@@ -718,6 +718,72 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
 
 
 
+class HeldFramesAreFromBefore(unittest.IsolatedAsyncioTestCase):
+    """Codex's review 22A, B-053: a frame held while the gateway had not yet said which board it is, let go after sensing
+    came back on, was taken for this round's, and staff heard it was watching again with no frame since."""
+
+    async def asyncSetUp(self):
+        from types import SimpleNamespace
+        from s2i_hub.rooms import DEFAULT_RADAR
+        from s2i_hub.state import GatewayState
+        from s2i_hub.store import Timeline
+        from tests.test_notes_isolated import hub_in
+        self.folder = tempfile.TemporaryDirectory()
+        self.hub = hub_in(self.folder.name)
+        self.hub.timeline = Timeline(Path(self.folder.name) / "hub.db")
+        self.state = GatewayState("gw-1", "gateway", "x", [], self.hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+        self.hub.states["gw-1"] = self.state
+        self.hub.sources["gw-1"] = SimpleNamespace(send=lambda kind, payload=b"": True, refuse=lambda *a: None,
+                                                   searching=False, host="192.168.1.20")
+        self.hub._send_radar_power = lambda *args, **kwargs: None
+        self.told = []
+
+        async def tell(title, body):
+            self.told.append(title)
+        self.hub._tell_staff = tell
+        self.hub.on_connection("gw-1", True)
+        board, _ = self.hub.boards.gateway_report("GW-A", {}, 0)
+        self.hub.boards.claim("gw-1", board["id"])   # its own board: nothing taken before it says it is it
+        self.room = self.hub.settings["room_name"]
+
+    async def asyncTearDown(self):
+        for task in list(self.hub.tasks):
+            task.cancel()
+        self.hub.timeline.db.close()
+        self.hub.recorder.close()
+        self.folder.cleanup()
+
+    def frame(self, n):
+        from tests.test_review12 import packet
+        self.hub.on_packet("gw-1", {**packet(protocol_targets(), n), "source": "live_radar", "seq": n, "frame": n,
+                                    "gateway_uptime_ms": 1000 + 100 * n, "targets": [{"id": 1, "x_mm": 100, "y_mm": 2000}]})
+
+    async def settle(self):
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    async def test_a_frame_held_from_before_is_not_watching_again(self):
+        from tests.test_review12 import identity
+        self.frame(1)                                        # held: the board has not said which it is
+        self.assertIsNone(self.state.frame)
+        for paused in (True, False):
+            self.hub.update_settings({"privacy": {"paused": paused}})
+            await self.settle()
+        self.assertEqual(self.told, [f"S2I stopped watching {self.room} for falls", f"S2I is not watching {self.room} yet"])
+        self.hub.on_packet("gw-1", identity(2, "GW-A"))      # it says: what was held goes
+        await self.settle()
+        self.assertIsNotNone(self.state.frame, "the held frame was taken up")
+        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        self.frame(3)                                        # one that came since
+        await self.settle()
+        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+
+
+def protocol_targets():
+    from s2i_hub import protocol
+    return protocol.TARGETS
+
+
 class UpOutOfBedByWhereTheyAre(unittest.TestCase):
     """Codex's review 19B, B-095: the first frame after a link came back, its bed still unknown, read someone lying in
     it as up, and nothing took that back once the bed said occupied."""
@@ -830,6 +896,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.assertEqual(assistant.state(now), "asking")
         self.hub.settings["voice"]["gateway"] = "gw-2"
         self.assertEqual(self.service.gateway(), "gw-2")
+        assistant = self.service.assistant
         self.assertEqual((assistant.state(now), assistant.concerns), ("idle", {}), "before any sync")
         asyncio.run(self.service._hear(self.service.stream, "救命", "zh", now + 1000))
         self.assertEqual(self.told, [], "not the last room's answer")
@@ -849,6 +916,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.concerns["gw-2"] = {key: "check"}
         self.hub.settings["voice"]["gateway"] = "gw-2"
         self.assertEqual(self.service.gateway(), "gw-2")
+        assistant = self.service.assistant
         self.assertEqual(assistant.concerns, {key: "check"})
         self.assertEqual((assistant.asked_about, assistant.answered), (set(), False))
         self.assertEqual(assistant.state(now), "asking")
@@ -912,6 +980,64 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         assistant = self.service.assistant
         self.assertEqual((assistant.concerns, assistant.answered, assistant.state(wall_ms())),
                          ({key: "check"}, False, "asking"), "gw-2's question its own")
+
+    def test_an_answer_back_after_the_room_could_wait_no_longer_is_its_own_rooms_alone(self):
+        """Codex's review 22A: the model took longer than the change of room waits (20 s); its answer, back after the
+        change, told staff for gw-1 and took gw-2's question as answered."""
+        from s2i_hub.clock import wall_ms
+        from s2i_hub.voice import service as S
+        from s2i_hub.voice import understand as U
+        self.hub.settings["voice"]["ask_on_check"] = True
+        self.hub.settings["voice"]["understand_with_llm"] = True
+        key = ("still", 1, None)
+        self.concerns["gw-1"] = {key: "check"}
+        self.concerns["gw-2"] = {key: "check"}
+
+        async def go():
+            release = asyncio.Event()
+
+            async def llm(said, asking):
+                await release.wait()
+                return U.Meaning(U.HELP)
+            self.service.llm = llm
+            self.service.loop = asyncio.get_running_loop()
+            self.assertEqual(self.service.gateway(), "gw-1")
+            self.service._follow_the_hub(wall_ms())
+            with mock.patch.object(U, "by_rules", return_value=U.Meaning(U.UNCLEAR)):
+                self.service._handle(("sentence", {"text": "我有点不对", "lang": "zh", "stream": self.service.stream}))
+                for _ in range(10):
+                    await asyncio.sleep(0)
+                self.hub.settings["voice"]["gateway"] = "gw-2"
+                later = wall_ms() + S.HEARING_MOST_MS + 1
+                with mock.patch.object(S, "wall_ms", lambda: later):
+                    self.assertEqual(self.service.gateway(), "gw-2", "waited as long as it does")
+                fresh = self.service.assistant
+                self.assertEqual((fresh.concerns, fresh.answered), ({key: "check"}, False))
+                self.service.say.reset_mock()
+                release.set()
+                for _ in range(20):
+                    await asyncio.sleep(0)
+            return fresh
+        fresh = asyncio.run(go())
+        self.assertEqual(self.told, [("gw-1", "help")], "the call for the room it was said in")
+        self.assertIs(self.service.assistant, fresh)
+        self.assertEqual((fresh.concerns, fresh.answered, fresh.state(wall_ms())), ({key: "check"}, False, "asking"),
+                         "gw-2's question untouched")
+        self.service.say.assert_not_called()   # nothing of the last room's said over the new one's speaker
+
+    def test_the_last_rooms_assistant_says_nothing_after_the_change(self):
+        from s2i_hub.clock import wall_ms
+        self.assertEqual(self.service.gateway(), "gw-1")
+        old = self.service.assistant
+        self.hub.settings["voice"]["gateway"] = "gw-2"
+        self.assertEqual(self.service.gateway(), "gw-2")
+        self.service.say.reset_mock()
+        old.act.say("help", "zh")
+        old.act.later(1, lambda: None)
+        self.service.say.assert_not_called()
+        self.assertEqual(old.act.spoken("fine"), [], "idle when its stream ended: no answer for that room")
+        self.assertIsNot(self.service.assistant, old)
+        self.assertEqual(self.service.assistant.state(wall_ms()), "idle")
 
     def test_a_late_answer_tells_staff_only_by_its_streams_rules(self):
         from s2i_hub.voice import service as S
@@ -1069,6 +1195,38 @@ class IncidentsOffTheLoop(unittest.TestCase):
             timeline.add("gw-1", "care.cleared", {"track": 1, "reason": "up", "by": "seen"}, self.now - 60_000, persist=True)
         self.assertEqual(len(timeline.unsaved), 1)
         listed = asyncio.run(self.listing(gateway="gw-1", days=7))
+        self.assertEqual(len(listed), 1)
+        self.assertEqual((listed[0]["end_ms"], listed[0]["reason"]), (self.now - 60_000, "up"))
+
+    def test_an_end_written_while_the_disk_is_read_is_not_lost_between_the_two(self):
+        """Codex's review 22A: the end waiting to be written and gone from the recent entries; written after the disk
+        was read and before memory was, it was in neither, and the alarm read as open."""
+        import threading as T
+        timeline = self.hub.timeline
+        timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, self.now - 120_000, persist=True)
+        with mock.patch.object(timeline, "_write"):   # the end does not reach the database yet
+            timeline.add("gw-1", "care.cleared", {"track": 1, "reason": "up", "by": "seen"}, self.now - 60_000, persist=True)
+        for i in range(600):   # practice pushes it out of the recent entries; it still waits to be written
+            timeline.add("practice", "zone.entered", {"track": 1}, self.now - 30_000, persist=False)
+        self.assertEqual(len(timeline.unsaved), 1)
+        read, go_on = T.Event(), T.Event()
+        apart = timeline.read_apart
+
+        def slow(*args):
+            rows = apart(*args)
+            read.set()
+            go_on.wait(5)
+            return rows
+
+        async def run():
+            with mock.patch.object(timeline, "read_apart", slow):
+                listing = asyncio.create_task(self.listing(gateway="gw-1", days=7))
+                await asyncio.to_thread(read.wait, 5)
+                timeline._write()   # the next write goes in, the end with it
+                self.assertEqual(len(timeline.unsaved), 0)
+                go_on.set()
+                return await listing
+        listed = asyncio.run(run())
         self.assertEqual(len(listed), 1)
         self.assertEqual((listed[0]["end_ms"], listed[0]["reason"]), (self.now - 60_000, "up"))
 
