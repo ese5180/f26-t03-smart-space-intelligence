@@ -119,6 +119,11 @@ export class SettingsPage {
     // way or another: an older read over a save, a Hub started again, a run's number had twice (Codex's reviews 23C
     // to 31C).
     this.reads = 0;
+    this.applied = 0;    // the read shown last
+    // path: {value, sent} a save's answer for its own field, kept over the reads shown that may not have had it (asked
+    // before it was sent); a read asked after it was sent has it, or something newer. Written into the settings read, a
+    // late answer put back a value older than the one read since (Codex's review 32C).
+    this.confirmed = {};
     this.opens = 0;      // each open() numbered: only the last one's reads are shown
     this.lastSave = {};
     // and one save at a time for each field, the next sent once the last is answered, with what the field says
@@ -236,6 +241,21 @@ export class SettingsPage {
     }
   }
 
+  // What the page shows: the last read shown, and for each field a save's answer it may not have had.
+  shownValues() {
+    let values = this.values;
+    if (values === undefined) return undefined;
+    for (const [path, {value}] of Object.entries(this.confirmed)) values = withValue(values, path, value);
+    return values;
+  }
+
+  // A read shown: the saves' answers sent after it was asked stay over it, the rest go.
+  adopt(values, asked) {
+    this.values = values;
+    this.applied = asked;
+    for (const [path, kept] of Object.entries(this.confirmed)) if (kept.sent < asked) delete this.confirmed[path];
+  }
+
   // The settings as the Hub has them now, shown unless another read was asked for since.
   async refresh() {
     const asked = ++this.reads;
@@ -243,10 +263,10 @@ export class SettingsPage {
       const response = await fetch(API);
       const values = await response.json();
       if (asked !== this.reads || !response.ok) return;
-      this.values = values;
+      this.adopt(values, asked);
       this.fill();
-      this.onChange(values);
-    } catch { /* the field keeps what was saved; the next read brings the rest */ }
+      this.onChange(this.shownValues());
+    } catch { /* what was read last stays, with what was saved since; the next read brings the rest */ }
   }
 
   async open() {
@@ -260,7 +280,7 @@ export class SettingsPage {
     this.radar = height;
     // the settings as read, unless read again since: a save meanwhile reads them again, and that read has it (an older
     // read here put back what was saved, Codex's review 27C)
-    if (asked === this.reads || this.values === undefined) this.values = values;
+    if (asked === this.reads || this.values === undefined) this.adopt(values, asked);
     this.fill();
     this.showRadar();
     this.say('');
@@ -269,20 +289,23 @@ export class SettingsPage {
   // Every field from what the Hub has, but the one being typed in: saving another rewrote it under the cursor (review of
   // 11/23, B-081).
   fill() {
+    const values = this.shownValues();
+    if (values === undefined) return;
     const typing = document.activeElement;
     for (const [id, path, type] of FIELDS) {
       const field = $(id);
       if (field === typing && type !== 'check') continue;
       if (this.waiting?.[path] > 0) continue;   // what it holds is still to be saved: filled, the next save sent the old
-      show(field, type, read(this.values, path));
+      show(field, type, read(values, path));
     }
-    $('set-test').disabled = !(this.values.notify.ntfy_url || this.values.notify.webhook_url);
+    $('set-test').disabled = !(values.notify.ntfy_url || values.notify.webhook_url);
   }
 
   // A value the Hub refused, or a switch kept on, put back in its own field alone: filling every field put back what
   // was being typed in another, when the refusal came after the cursor had moved on (Codex's review 19B).
   putBack(field, path, type) {
-    show(field, type, read(this.values, path));
+    const values = this.shownValues();
+    if (values !== undefined) show(field, type, read(values, path));
   }
 
   say(text, bad = false) {
@@ -309,6 +332,7 @@ export class SettingsPage {
     }
     const sent = value;
     const save = ++this.saves;
+    const readsBefore = this.reads;   // the reads asked before this was sent, which may not have it
     this.lastSave[path] = save;
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, sent))});
@@ -327,10 +351,17 @@ export class SettingsPage {
       }
       // this field as the Hub kept it, and then the settings read again: the whole answer, taken for the newest by the
       // order the saves were sent, put back the Hub's later change of another field (Codex's review 26C); a read
-      // asked now has this save, and every one before it the Hub has answered
+      // asked now has this save, and every one before it the Hub has answered. Kept for this field only while no read
+      // asked after it was sent is shown; with one shown, that read is newer, and the field shows it (Codex's review
+      // 32C). Before the first read was in, it was written into nothing, and the save was said to have failed.
       if (latest && body && typeof body === 'object') {
-        this.values = withValue(this.values, path, read(body, path));
-        this.onChange(this.values);
+        if (readsBefore >= this.applied) {
+          this.confirmed[path] = {value: read(body, path), sent: readsBefore};
+          const values = this.shownValues();
+          if (values !== undefined) this.onChange(values);
+        } else if (take(field, type) === sent) {
+          this.putBack(field, path, type);
+        }
       }
       this.refresh();
       if (!latest) return;

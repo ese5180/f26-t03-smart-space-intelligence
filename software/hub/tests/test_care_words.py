@@ -97,6 +97,11 @@ class SettingsPutBack(unittest.TestCase):
                          "two runs under one number: the read asked last (Codex's review 30C)")
         self.assertEqual(said["interleaved"], {"before_read": "C saved value", "room": "C saved value", "field": "C saved value"},
                          "a read sent after a save, answered by the Hub before, is not shown over it (Codex's review 31C)")
+        self.assertEqual(said["first_load"], {"said": "Saved.", "field": "23:00", "shown": "23:00"},
+                         "saved before the first read was in: saved, and kept over that older read (Codex's review 32C)")
+        for reread in ("fails", "answers"):
+            self.assertEqual(said[f"late_{reread}"], {"shown": "Value from other tab", "field": "Value from other tab"},
+                             f"a save's late answer is not shown over a read asked after it was sent; the read after {reread}")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
