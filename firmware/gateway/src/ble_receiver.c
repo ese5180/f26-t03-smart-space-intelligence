@@ -61,6 +61,11 @@ struct peer {
 	uint8_t role;
 	int64_t deadline, retry_at;
 	int64_t closing_at;   /* when it was asked to disconnect: a link that never says it has is let go (B-059) */
+	/* A link let go while the controller still called it connected: its reference is kept and it is asked to
+	 * disconnect again until it has, no new one is made to the role meanwhile, and the gateway restarts if it never
+	 * goes (Codex's review 8, B-059). Control thread only. */
+	struct bt_conn *stale;
+	int64_t stale_at;
 	int left_behind;
 	bt_addr_le_t addr;
 	struct bt_gatt_exchange_params exchange;
@@ -80,6 +85,11 @@ static int64_t resume_at;
 #define OVERFLOW_PAUSE_MS 2000
 #define CLOSING_RETRY_MS 5000
 #define CLOSING_GIVE_UP_MS 30000
+#define STALE_RESTART_MS 120000   /* a link the controller will not close for this long after being let go: restart */
+/* `s2i_ble stop`, kept apart from the event queue: a stop asked for while the receiver was starting again after a lost
+ * event was refused as busy, and the old mode came back (Codex's review 8, B-059). The control thread reads it each
+ * round, before anything is started again. */
+static atomic_t stop_asked;
 static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
 /* The Hub's switch (from 0.3.21): off, the radar node's targets are not asked for, so it keeps its radar stopped, on
@@ -640,7 +650,7 @@ static void handle_event(struct event *e)
 	if (e->type == EV_ADV) {
 		atomic_clear(&adv_pending);
 		struct peer *p = &peers[e->role];
-		if (!atomic_get(&mode) || p->phase != IDLE || !scan_active || !allowed(e->role, &e->addr)) { return; }
+		if (!atomic_get(&mode) || p->phase != IDLE || p->stale || !scan_active || !allowed(e->role, &e->addr)) { return; }
 		bt_le_scan_stop();
 		scan_active = false;
 		scan_now = SCAN_OFF;
@@ -764,6 +774,14 @@ static void control(void *a, void *b, void *c)
 			resume_at = k_uptime_get() + OVERFLOW_PAUSE_MS;
 			LOG_ERR("BLE event lost; links closed, receiver starts again in %d ms", OVERFLOW_PAUSE_MS);
 		}
+		if (atomic_clear(&stop_asked)) {
+			atomic_clear(&mode);
+			resume_mode = 0;
+			for (int i = 0; i < S2I_ROLES; ++i) {
+				if (peers[i].conn && peers[i].phase != CLOSING) { close_peer(&peers[i], 0); }
+			}
+			LOG_INF("BLE receiver stopped");
+		}
 		save_radar_switch();
 		/* The radar's link as the switch says, whatever events were lost or came in quick turn (B-040) */
 		struct peer *r = &peers[S2I_ROLE_RADAR];
@@ -782,10 +800,30 @@ static void control(void *a, void *b, void *c)
 			struct bt_conn_info info;
 			bool gone = bt_conn_get_info(p->conn, &info) == 0 && info.state == BT_CONN_STATE_DISCONNECTED;
 			if (gone || closing_for >= CLOSING_GIVE_UP_MS) {
-				if (!gone) { LOG_ERR("role=%u never said it disconnected; let go", p->role); }
+				if (!gone) {
+					LOG_ERR("role=%u never said it disconnected; let go, still asked to", p->role);
+					p->stale = bt_conn_ref(p->conn);
+					p->stale_at = k_uptime_get();
+				}
 				release_peer(p);
 			} else if (closing_for / CLOSING_RETRY_MS != (closing_for - 100) / CLOSING_RETRY_MS) {
 				bt_conn_disconnect(p->conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+			}
+		}
+		for (int i = 0; i < S2I_ROLES; ++i) {
+			struct peer *p = &peers[i];
+			int64_t stale_for = k_uptime_get() - p->stale_at;
+			if (!p->stale || stale_for / CLOSING_RETRY_MS == (stale_for - 100) / CLOSING_RETRY_MS) { continue; }
+			struct bt_conn_info info;
+			if (bt_conn_get_info(p->stale, &info) != 0 || info.state == BT_CONN_STATE_DISCONNECTED) {
+				bt_conn_unref(p->stale);
+				p->stale = NULL;
+				LOG_INF("role=%u old link closed at last", p->role);
+			} else if (stale_for >= STALE_RESTART_MS) {
+				LOG_ERR("role=%u old link never closed; restarting", p->role);
+				sys_reboot(SYS_REBOOT_COLD);
+			} else {
+				bt_conn_disconnect(p->stale, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 			}
 		}
 		if (resume_mode && k_uptime_get() >= resume_at) {
@@ -848,7 +886,11 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	if (!strcmp(argv[1], "live")) { e.err = 1; }
 	else if (!strcmp(argv[1], "live_radar")) { e.err = 3; }
 	else if (!strcmp(argv[1], "test")) { e.err = 2; }
-	else if (!strcmp(argv[1], "stop")) { e.type = EV_STOP; }
+	else if (!strcmp(argv[1], "stop")) {
+		atomic_set(&stop_asked, 1);   /* taken whatever the receiver is doing, a recovery included */
+		shell_print(sh, "Requested stop");
+		return 0;
+	}
 	else if (!strcmp(argv[1], "targets_off")) { e.type = EV_PAUSE; atomic_clear(&radar_wanted); }
 	else if (!strcmp(argv[1], "targets_on")) { e.type = EV_RESUME; atomic_set(&radar_wanted, 1); }
 	else if (!strcmp(argv[1], "reconnect")) { e.type = EV_RECONNECT; }

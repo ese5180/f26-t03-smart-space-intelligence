@@ -8,6 +8,7 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/random/random.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
@@ -47,8 +48,8 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define RADAR_POWER 135     /* from 0.3.21: format 1, on 1/0: the Hub's switch for the radar (B-040) */
 #define RADAR_STATE 10      /* from 0.3.21: format 1, what the Hub asked (on 1/0), measuring now (1/0) */
 #define RADAR_POWER_LEN 2
-#define KEEP_IMAGE 136      /* from 0.3.21: format 1, major, minor, patch: the Hub has seen this version running and keeps it */
-#define KEEP_IMAGE_LEN 4
+#define KEEP_IMAGE 136      /* from 0.3.21: format 1, major, minor, patch, build id (8): the Hub has seen this build running */
+#define KEEP_IMAGE_LEN 12
 #define RADAR_STATE_LEN 3
 #define TCP_PAYLOAD_MAX S2I_AUDIO_DOWN_FRAME_MAX /* the longest the Hub sends: an audio frame */
 #define BIND_HEADER 4       /* format 1, role, mode, count; then count addresses of BIND_ADDR bytes */
@@ -66,6 +67,17 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define GATEWAY_INFO_LEN 16
 #define GATEWAY_INFO_BUILD_ID 8
 #define GATEWAY_INFO_BUILD_ID_LEN 8
+/* From 0.3.21, in what were three spare bytes: the first three of the hash of the key the running software is signed
+ * with, as its own TLVs say, flagged by INFO_KEY. MCUboot started that software, so its bootloader holds that key: what
+ * the Hub needs to write a signed application alone over USB (Codex's review 8, B-029). Hubs before it skip them. */
+#define GATEWAY_INFO_KEY 5
+#define GATEWAY_INFO_KEY_LEN 3
+#define INFO_KEY BIT(1)
+#define IMAGE_MAGIC 0x96f3b83d
+#define TLV_INFO_MAGIC 0x6907
+#define TLV_PROTECTED_MAGIC 0x6908
+#define TLV_KEY_HASH 0x01
+#define KEY_HASH_LEN 32
 
 #define MESSAGE_MAX MAX(S2I_TARGETS_MAX_LEN, S2I_POINTS_MAX_LEN)
 #define QUEUE_CAP 24
@@ -371,6 +383,9 @@ static void flush_tcp(void)
 		return;
 	}
 	if (!timed_out(err)) {
+		/* The messages that went whole before the error count as sent, as on a timeout: counted with the rest as
+		 * not sent, a reset after two of three messages said 0 sent and 3 dropped (Codex's review 8, B-115). */
+		batch_sent(sent);
 		end_session();
 		return;
 	}
@@ -433,16 +448,66 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	tally(false, result == LAN_HEADER + len, 1);
 }
 
+/* The hash of the key the running image (slot 0) is signed with, from the TLVs after its code. -ENOENT when it carries
+ * none, another error when slot 0 could not be read as an image. */
+static int running_key_hash(uint8_t hash[KEY_HASH_LEN])
+{
+	const struct flash_area *slot;
+	struct __packed { uint32_t magic, load; uint16_t header, protect; uint32_t size; } image;
+	struct __packed { uint16_t magic, total; } info;
+	struct __packed { uint16_t type, len; } tlv;
+	int err = flash_area_open(PARTITION_ID(slot0_partition), &slot);
+
+	if (err) { return err; }
+	err = flash_area_read(slot, 0, &image, sizeof(image));
+	if (!err && image.magic != IMAGE_MAGIC) { err = -EINVAL; }
+	off_t at = image.header + image.size;
+	if (!err) { err = flash_area_read(slot, at, &info, sizeof(info)); }
+	if (!err && info.magic == TLV_PROTECTED_MAGIC) {   /* its total counts its own four bytes */
+		at += info.total;
+		err = flash_area_read(slot, at, &info, sizeof(info));
+	}
+	if (!err && info.magic != TLV_INFO_MAGIC) { err = -EINVAL; }
+	off_t end = at + info.total;
+	for (at += sizeof(info); !err && at + (off_t)sizeof(tlv) <= end; at += sizeof(tlv) + tlv.len) {
+		err = flash_area_read(slot, at, &tlv, sizeof(tlv));
+		if (!err && tlv.type == TLV_KEY_HASH && tlv.len == KEY_HASH_LEN) {
+			err = flash_area_read(slot, at + sizeof(tlv), hash, KEY_HASH_LEN);
+			flash_area_close(slot);
+			return err;
+		}
+	}
+	flash_area_close(slot);
+	return err ? err : -ENOENT;
+}
+
+/* The running build's own id, the first GATEWAY_INFO_BUILD_ID_LEN bytes of its GNU build id; false when it has none. */
+static bool running_build_id(uint8_t id[GATEWAY_INFO_BUILD_ID_LEN])
+{
+	sMemfaultBuildInfo build;
+
+	if (!memfault_build_info_read(&build)) { return false; }
+	memcpy(id, build.build_id, GATEWAY_INFO_BUILD_ID_LEN);
+	return true;
+}
+
 /* Sent only on request: a receiver that never asks sees the original LAN stream. */
 static void send_gateway_info(void)
 {
+	static uint8_t key[KEY_HASH_LEN];
+	static int key_read = 1;   /* 1: not read yet; read once, it cannot change while this software runs */
 	uint8_t info[GATEWAY_INFO_LEN] = {1, APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL,
 					  boot_is_img_confirmed() ? BIT(0) : 0};
-	sMemfaultBuildInfo build;
 
-	if (memfault_build_info_read(&build)) {
-		memcpy(&info[GATEWAY_INFO_BUILD_ID], build.build_id, GATEWAY_INFO_BUILD_ID_LEN);
+	if (key_read == 1) {
+		key_read = running_key_hash(key);
+		if (key_read) { LOG_WRN("running image's key hash not read: %d", key_read); }
 	}
+	if (key_read == 0) {
+		info[4] |= INFO_KEY;
+		memcpy(&info[GATEWAY_INFO_KEY], key, GATEWAY_INFO_KEY_LEN);
+	}
+	running_build_id(&info[GATEWAY_INFO_BUILD_ID]);
 	send_packet(GATEWAY_INFO, info, sizeof(info));
 }
 
@@ -507,8 +572,9 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		}
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
-		send_gateway_info();
+		/* Which board first: the Hub keeps a trial image only once it knows which gateway says it (B-057) */
 		send_identity();
+		send_gateway_info();
 		send_radar_state();
 	} else if (packet[5] == LIGHT_COMMAND && registered(sender) &&
 		   (len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN || len == LAN_HEADER + S2I_LIGHT_EFFECT_LEN)) {
@@ -526,9 +592,12 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 				       packet[LAN_HEADER + 3]);
 		if (err == -EINVAL) { rejected++; }
 	} else if (packet[5] == KEEP_IMAGE && registered(sender) && len == LAN_HEADER + KEEP_IMAGE_LEN && packet[LAN_HEADER] == 1) {
-		/* only for the version running: one meant for another (an older answer, another build) keeps nothing */
+		/* only for the build running: one meant for another (an older answer, another build of the same version)
+		 * keeps nothing (Codex's review 8, B-057) */
+		uint8_t id[GATEWAY_INFO_BUILD_ID_LEN];
 		if (packet[LAN_HEADER + 1] == APP_VERSION_MAJOR && packet[LAN_HEADER + 2] == APP_VERSION_MINOR &&
-		    packet[LAN_HEADER + 3] == APP_PATCHLEVEL) {
+		    packet[LAN_HEADER + 3] == APP_PATCHLEVEL && running_build_id(id) &&
+		    !memcmp(&packet[LAN_HEADER + 4], id, sizeof(id))) {
 			atomic_set(&keep_asked, 1);
 		} else {
 			rejected++;

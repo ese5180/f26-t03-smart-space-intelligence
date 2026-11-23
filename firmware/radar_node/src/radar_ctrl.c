@@ -59,11 +59,12 @@ static radar_targets_cb targets_cb;
 static int64_t last_frame_ms;
 
 static struct k_spinlock stats_lock;
-static struct radar_stats stats;
+static struct radar_stats stats = {.state = RADAR_UNKNOWN};   /* so even with radar_ctrl_init failed (B-040) */
 static atomic_t uart_errors;   /* ring overflows + UART RX errors, as reported */
 static atomic_t ring_overflows;
 static atomic_t rx_stopped;
 static atomic_t rx_bytes;
+static atomic_t rx_events;      /* every byte batch or receive error, counted whatever the state: what silence is told by */
 static atomic_t points_peak;    /* most points in one frame since the status last took it */
 static atomic_t processing_peak; /* and the radar's longest processing between frames, in us */
 static atomic_t sending_peak;    /* and its longest sending of a frame, in us */
@@ -92,6 +93,7 @@ static void uart_cb(const struct device *dev, struct uart_event *evt, void *user
 		uint32_t put = ring_buf_put(&rx_ring, evt->data.rx.buf + evt->data.rx.offset, len);
 
 		atomic_add(&rx_bytes, len);
+		atomic_inc(&rx_events);
 		if (put < len && atomic_get(&count_errors)) {
 			/* Thread fell behind; the lost bytes surface as framer resyncs. */
 			atomic_inc(&uart_errors);
@@ -105,6 +107,7 @@ static void uart_cb(const struct device *dev, struct uart_event *evt, void *user
 		rx_next ^= 1;
 		break;
 	case UART_RX_STOPPED:
+		atomic_inc(&rx_events);   /* bytes at another rate come as errors: not silence */
 		if (atomic_get(&count_errors)) {
 			atomic_inc(&uart_errors);
 			atomic_inc(&rx_stopped);
@@ -388,15 +391,27 @@ static int radar_configure_and_start(void)
 	return 0;
 }
 
-/* True if no UART byte arrives during the window, i.e. the radar is quiet. */
+/*
+ * True only if the UART, receiving at the stream's rate the whole window, hears nothing: no bytes and no receive errors.
+ * A radar the reset reached is quiet at either rate; one it did not reach still streams at 500000. It listened with
+ * reception off (radar_hw_reset stops it), so the count could not move and a radar still sending was called stopped
+ * (Codex's review 8, B-040).
+ */
 static bool stream_silent(k_timeout_t window)
 {
+	if (set_baud(RADAR_STREAM_BAUD) != 0 || !rx_running) {
+		return false;
+	}
+	k_sleep(K_MSEC(20));
 	rx_drain();
 
-	atomic_val_t before = atomic_get(&rx_bytes);
+	atomic_val_t before = atomic_get(&rx_events);
 
 	k_sleep(window);
-	return atomic_get(&rx_bytes) == before;
+	bool quiet = rx_running && atomic_get(&rx_events) == before;
+
+	rx_drain();
+	return quiet;
 }
 
 /*
@@ -496,6 +511,8 @@ static void radar_thread(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 
 	enum radar_state state = RADAR_IDLE;
+	/* Whether the radar has been seen to stop since this thread began or last started it: idle is said only then */
+	bool stopped_seen = false;
 
 	while (true) {
 		bool want = atomic_get(&want_running) != 0;
@@ -504,12 +521,16 @@ static void radar_thread(void *a, void *b, void *c)
 		case RADAR_IDLE:
 		case RADAR_ERROR:
 			atomic_set(&count_errors, 0);
-			if (!want && state == RADAR_ERROR && radar_stop() != 0) {
-				/* A radar that stalled or failed to start may still be sending: idle is said only once it is quiet,
-				 * as from streaming, since the Hub takes idle for the radar stopped (review of 11/23, B-040) */
-				LOG_ERR("radar stop not confirmed after an error, retrying");
-				k_sem_take(&wake_sem, RETRY_DELAY);
-				break;
+			if (!want && (state == RADAR_ERROR || !stopped_seen)) {
+				/* A radar that stalled or failed to start may still be sending, and so may one this XIAO restarted
+				 * away from: idle is said only once it is quiet, as from streaming, since the Hub takes idle for the
+				 * radar stopped (review of 11/23 and Codex's review 8, B-040). Until then: error, or unknown. */
+				if (radar_stop() != 0) {
+					LOG_ERR("radar stop not confirmed, retrying");
+					k_sem_take(&wake_sem, RETRY_DELAY);
+					break;
+				}
+				stopped_seen = true;
 			}
 			if (!want) {
 				/* Nobody drains the ring while idle, so stop receiving. */
@@ -519,6 +540,7 @@ static void radar_thread(void *a, void *b, void *c)
 				k_sem_take(&wake_sem, K_FOREVER);
 				break;
 			}
+			stopped_seen = false;
 			set_state(RADAR_CONFIGURING);
 			if (radar_configure_and_start() == 0) {
 				state = RADAR_STREAMING;
@@ -533,6 +555,7 @@ static void radar_thread(void *a, void *b, void *c)
 			if (!want) {
 				if (radar_stop() == 0) {
 					LOG_INF("radar stopped");
+					stopped_seen = true;
 					k_sleep(STOP_SETTLE);
 					state = RADAR_IDLE;
 					set_state(state);
