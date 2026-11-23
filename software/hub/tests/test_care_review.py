@@ -120,6 +120,36 @@ class Watch(unittest.TestCase):
         self.assertLess(self.care.snapshot(start + 30_000)["still_s"], 40)
 
 
+class LostQuestion(unittest.TestCase):
+    def test_a_question_about_someone_off_the_floor_out_of_sight_ends_when_an_alert_would_come(self):
+        """B-051: still 15 min with no posture, asked, then the track lost: the question and the amber light stayed for
+        hours. It ends without a verdict at the alert's time, never raised for this."""
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        notes = []
+        t = 0
+        while t < 901_000:
+            notes += care.frame([target(1.0, 2.0)], None, lambda _: False, t, posture=lambda _: None)
+            t += 1000
+        self.assertIn("care.check", [kind for kind, _ in notes])
+        while t < 3 * 3600_000:
+            notes += care.frame([], None, lambda _: False, t)
+            t += 1000
+        kinds_now = [kind for kind, _ in notes]
+        self.assertNotIn("care.alert", kinds_now)
+        self.assertEqual(kinds_now.count("care.unknown"), 1)
+        self.assertIsNone(care.snapshot(t), "nothing left open")
+
+    def test_someone_on_the_floor_out_of_sight_is_still_told_about(self):
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        notes = []
+        for t in range(0, 30_000, 100):
+            notes += care.frame([target(1.0, 2.0)], None, lambda _: False, t, posture=lambda _: "floor")
+        for t in range(30_000, 4000_000, 1000):
+            notes += care.frame([], None, lambda _: False, t)
+        self.assertIn("care.alert", [kind for kind, _ in notes])
+        self.assertNotIn("care.unknown", [kind for kind, _ in notes])
+
+
 class Run:
     """CareWatch fed frame by frame, every 100 ms: each step is (until_s, {track: (x, y, posture)}). No frames for a step
     with None, which calls no_data once and then ticks."""

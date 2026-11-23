@@ -229,6 +229,21 @@ class EndingOnWindows(unittest.TestCase):
                 mock.patch.object(W.subprocess, "run", lambda args, **_: subprocess.CompletedProcess(args, 1)):
             self.assertFalse(W.end_tree(proc, 5000))
 
+    def test_what_was_seen_is_remembered_from_one_try_to_the_next(self):
+        """Codex's review 17: seen at the first try, the looks failing at the second, the launcher gone was taken for
+        an end."""
+        proc = Alive()
+        proc.ended.set()
+        looks = [[4321], None, None, None, [], []]   # each try looks twice: before taskkill and after
+        seen = set()
+        with mock.patch.object(W, "worker_processes", lambda port: looks.pop(0)), \
+                mock.patch.object(W.subprocess, "run", lambda args, **_: subprocess.CompletedProcess(args, 1)):
+            self.assertFalse(W.end_tree(proc, 5000, seen))
+            self.assertFalse(W.end_tree(proc, 5000, seen), "the second try's looks failing")
+            self.assertEqual(seen, {4321})
+            self.assertTrue(W.end_tree(proc, 5000, seen), "found to be gone")
+        self.assertEqual(seen, set())
+
     def test_where_they_cannot_be_looked_for_the_launchers_end_is_taken(self):
         proc = Alive()
         proc.ended.set()
@@ -245,7 +260,7 @@ class TriedAgain(unittest.TestCase):
         proc = Alive()
         tries, seen = [], []
 
-        def end(p, port=None):
+        def end(p, port=None, found=None):
             tries.append(port)
             seen.append((voice.held, voice.error))
             return len(tries) >= 6
@@ -261,7 +276,7 @@ class TriedAgain(unittest.TestCase):
         voice = W.WorkerClient("python", ".", "full", lambda message: None, popen=None)
         voice.running = True
 
-        def end(p, port=None):
+        def end(p, port=None, found=None):
             if voice.held:
                 voice.running = False
             return False
@@ -286,7 +301,7 @@ class TriedAgain(unittest.TestCase):
             return proc
         tries = []
 
-        def end(proc, port=None):
+        def end(proc, port=None, seen=None):
             tries.append((proc, len(procs)))
             if sum(p is proc for p, _ in tries) < 3:
                 return False   # taskkill failed twice

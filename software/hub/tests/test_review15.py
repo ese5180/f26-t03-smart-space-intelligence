@@ -121,6 +121,30 @@ class StreamsInTheService(unittest.TestCase):
         self.heard("救命", first)
         self.assertEqual(self.told, [("gw-1", "help")], "for the room it was heard in")
 
+    def test_a_room_named_in_voice_begins_a_new_stream_too(self):
+        """Codex's review 17: from auto's gw-1 to gw-2 named in Voice, the stream stayed, and gw-1's "救命" heard late
+        was told as gw-2's."""
+        self.assertEqual(self.service.gateway(), "gw-1")
+        for frame in frames(range(5)):
+            self.mic.feed(frame, ("gw-1", 1, None))
+        first = self.service.stream
+        self.hub.settings["voice"]["gateway"] = "gw-2"
+        self.assertEqual(self.service.gateway(), "gw-2")
+        self.assertGreater(self.service.stream, first)
+        self.heard("救命", first)
+        self.assertEqual(self.told, [("gw-1", "help")])
+
+    def test_a_call_to_be_asked_about_first_heard_late_is_written_down_not_raised(self):
+        """Codex's review 17: "快来看" heard late went straight to an alarm; heard in time it is asked about first."""
+        notes = []
+        self.hub.voice_note = lambda room, detail, text: notes.append((room, detail["meaning"], text))
+        self.assertEqual(self.service.gateway(), "gw-1")
+        first = self.service.new_stream()
+        self.service.new_stream()
+        self.heard("快来看", first)
+        self.assertEqual(self.told, [], "no alarm")
+        self.assertEqual(notes, [("gw-1", "unconfirmed_help", "快来看")])
+
     def test_the_last_rooms_other_words_are_not_answered(self):
         self.assertEqual(self.service.gateway(), "gw-1")
         first = self.service.new_stream()
@@ -193,6 +217,17 @@ class NodeBegunAgain(unittest.TestCase):
         with mock.patch.object(GL.time, "monotonic", return_value=GL.time.monotonic() + GL.STATUS_FRESH_S + 2):
             mic.feed(status(104))
         self.assertEqual((mic.streams, mic.mic_seq, len(mic.parts)), (streams, 19, waiting))
+
+    def test_another_nodes_first_status_is_not_taken_for_a_restart(self):
+        """Codex's review 17: gw-1's node at uptime 100, then gw-2's node's first status at 20 let go of gw-2's
+        frames: the uptime is each node's own."""
+        mic = link()
+        mic.feed(status(100), ("gw-1", 1, "A"))
+        for frame in frames([0, 1, 2, 3], flags={0: GL.MIC_RESUMED}):
+            mic.feed(frame, ("gw-2", 1, "B"))
+        streams = mic.streams
+        mic.feed(status(20), ("gw-2", 1, "B"))
+        self.assertEqual((mic.streams, mic.mic_seq, len(mic.parts)), (streams, 3, 4))
 
     def test_a_frame_come_late_is_still_dropped(self):
         mic = link()
@@ -267,6 +302,22 @@ class MarkerSaysItsPort(unittest.TestCase):
             marker = json.loads((Path(folder) / "running.json").read_text(encoding="utf-8"))
             self.assertEqual(marker["port"], 8791)
             self.assertEqual(Path(marker["data_dir"]), Path(folder).resolve())
+
+
+class StillCalling(unittest.TestCase):
+    def test_staff_are_told_again_at_most_once_a_minute(self):
+        """B-068: with staff told, each call heard after sent another message, a sentence of the television each."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = Hub(Config(Path(folder)))
+            state = mock.Mock(kind="gateway", id="gw-1")
+            sent = []
+            hub._send_spoken = lambda state, words: sent.append(words)
+            hub._kept = lambda *args: False
+            for now in (0, 5_000, 30_000, 59_000, 61_000, 90_000, 125_000):
+                hub._notes(state, [("care.called_again", {"track": None})], now)
+            self.assertEqual(len(sent), 3, "at 0, 61 s and 125 s")
+            hub._notes(mock.Mock(kind="gateway", id="gw-2"), [("care.called_again", {"track": None})], 126_000)
+            self.assertEqual(len(sent), 4, "another room's are its own")
 
 
 if __name__ == "__main__":

@@ -40,12 +40,14 @@ def worker_processes(port):
     return [int(line) for line in done.stdout.split() if line.strip().isdigit()]
 
 
-def end_tree(proc, port=None):
+def end_tree(proc, port=None, seen=None):
     """Ends the worker and what it started, and says whether all of it has ended: on Windows a venv's python.exe is a
     launcher with the real interpreter as its child, and killing the launcher alone left the worker running, holding the
     GPU and the speaker (11/19). A taskkill that fails or hangs is no end (Codex's review 14), and with the launcher gone
     its child is still looked for, by the port on its command line: "ended" was said of a launcher that had gone with
-    its child still there (Codex's review 15, B-067). Where they cannot be looked for, the launcher's end is taken."""
+    its child still there (Codex's review 15, B-067). Where they cannot be looked for, the launcher's end is taken,
+    unless they were seen before (seen, kept across tries): once seen, only a look that finds none is their end
+    (Codex's review 17)."""
     if os.name != "nt":
         if proc is None or proc.poll() is not None:
             return True
@@ -56,6 +58,8 @@ def end_tree(proc, port=None):
             return False
         return True
     left = worker_processes(port)
+    if seen is not None and left:
+        seen.update(left)
     pids = set(left or ())
     if proc is not None and proc.poll() is None:
         pids.add(proc.pid)
@@ -70,11 +74,14 @@ def end_tree(proc, port=None):
             proc.wait(QUIT_S)
         except subprocess.TimeoutExpired:
             return False
-    if left is None:
-        return True   # nothing more can be known than the launcher's end
+    if left is None and not seen:
+        return True   # nothing more can be known than the launcher's end, and nothing of it was ever seen
     # gone only when looked for and not found: a second look that failed is no end, with them seen a moment ago
     # (Codex's review 16)
-    return worker_processes(port) == []
+    gone = worker_processes(port) == []
+    if gone and seen is not None:
+        seen.clear()
+    return gone
 
 
 def cut(conn):
@@ -245,9 +252,9 @@ class WorkerClient:
         the graphics card beside the next (Codex's review 14, B-067). None starts until it has ended: after END_TRIES
         it is tried every HELD_RETRY_S, and the page says so all that time; started anyway, the next one's ready took
         the warning off (Codex's review 15). Returns whether it ended (False only once the Hub is stopping)."""
-        port = self.port
+        port, seen = self.port, set()   # what was seen of it, carried from one try to the next
         for attempt in range(END_TRIES):
-            if end_tree(proc, port):
+            if end_tree(proc, port, seen):
                 return True
             self.error = f"The voice worker could not be ended (try {attempt + 1} of {END_TRIES})"
             if not self.running:
@@ -258,7 +265,7 @@ class WorkerClient:
             self.error = ("An earlier voice worker could not be ended and is still running (Task Manager: python). "
                           f"No other is started until it has; tried again every {HELD_RETRY_S} s")
             time.sleep(HELD_RETRY_S)
-            if end_tree(proc, port):
+            if end_tree(proc, port, seen):
                 self.held = False
                 self.error = "An earlier voice worker could not be ended for a while; it has now, and another is started"
                 return True

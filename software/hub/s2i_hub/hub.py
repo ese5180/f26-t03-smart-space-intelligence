@@ -91,6 +91,7 @@ RECORD_IDLE_S = 600      # a recording file nothing has been written to for this
 IDENTITY_WAIT_MS = 10_000   # a new link's nodes wait this long for its IDENTITY before what they send is used (B-154)
 IDENTITY_FROM = (0, 3, 16)  # the first gateway software that says which nodes it has
 HOLD_PACKETS = 64           # a link's packets kept until it says which board it is (B-028)
+CALLED_AGAIN_EVERY_MS = 60_000   # staff told again that someone is still calling at most this often (B-068)
 HANDSHAKE = (protocol.GATEWAY_INFO, protocol.BOOT_KEY, protocol.RADAR_STATE)   # held apart from the frames
 CLOSE_VOICE_S = 5        # for the assistant to stop
 CLOSE_RELEASE_S = 8      # for LM Studio to unload the model
@@ -258,6 +259,7 @@ class Hub:
         self.concern_owner = {}
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
+        self.called_again_told = {}   # gateway id -> when staff were last told someone is still calling (B-068)
 
         self.rooms = Rooms(config.data_dir / "rooms")
         from .api import checked_settings   # the page's models, so the file is read as a saved change is
@@ -761,7 +763,7 @@ class Hub:
                 steps.append(("wave", self._send_wave, state))
             if kind == "care.said_fine" and detail.get("stage") == "alert":
                 steps.append(("spoken", self._send_spoken, state, "They have since said out loud that they are fine. Please still go and look."))
-            if kind == "care.called_again":
+            if kind == "care.called_again" and self._call_again_due(state.id, now):
                 steps.append(("spoken", self._send_spoken, state, "They are still calling for help."))
             if self.voice and kind.startswith("care."):
                 steps.append(("voice", self.voice.care, state.id, kind, detail, now))
@@ -777,6 +779,16 @@ class Hub:
                 steps.append(("drill", self.drill.care, kind, now))
             for part, work, *args in steps:
                 self._guarded(f"{kind} ({part})", work, *args)
+
+    def _call_again_due(self, gateway_id, now):
+        """Whether staff are told again that someone is still calling: at most once every CALLED_AGAIN_EVERY_MS for a
+        room. Every call heard is still noted and counted; told each time, a television talking on sent staff a message
+        a sentence (review of 11/23, B-068)."""
+        last = self.called_again_told.get(gateway_id)
+        if last is not None and 0 <= now - last < CALLED_AGAIN_EVERY_MS:
+            return False
+        self.called_again_told[gateway_id] = now
+        return True
 
     def _rehearsing(self, state):
         """A rehearsal of a fall (a Fall, Full or Posture drill) running in this room. What it raises is told to staff as

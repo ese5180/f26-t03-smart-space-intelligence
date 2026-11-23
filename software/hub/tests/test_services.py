@@ -368,11 +368,13 @@ class CareTests(unittest.TestCase):
         self.assertEqual(watch.snapshot(12200)["stage"], CHECK)
 
     def test_a_vanished_track_earns_a_question_but_no_alert_on_its_own(self):
+        """And the question ends without a verdict when an alert would have come (B-051)."""
         watch = CareWatch(check_s=10, alert_s=30)
         still(watch, 5, 0)
         self.assertEqual(kinds(watch.frame([], None, lambda t: False, 5100)), [])
         self.assertEqual(kinds(watch.frame([], None, lambda t: False, 10100)), ["care.check"])
-        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 40000)), [])
+        self.assertEqual(kinds(watch.frame([], None, lambda t: False, 40000)), ["care.unknown"])
+        self.assertIsNone(watch.snapshot(40100))
 
     def test_after_an_abrupt_stop_a_vanished_track_is_reported(self):
         watch = self.watch()

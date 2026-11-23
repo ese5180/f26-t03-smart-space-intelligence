@@ -129,6 +129,7 @@ class GatewayLink(NodeLink):
         if not data:
             return
         if stream != self.stream_key:
+            self.uptime_s = None   # another node's, or connection's: its uptime is not this one's (Codex's review 17)
             self._new_stream(stream)
         if data[0] == UP_MIC and len(data) == MIC_LEN:
             _, seq, flags, predictor, index = MIC_HEADER.unpack_from(data)

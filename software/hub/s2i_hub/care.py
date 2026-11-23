@@ -285,6 +285,12 @@ class CareWatch:
                 # but it says nobody was asked first (review of 11/23, B-004)
                 alert["unasked"] = True
             notes.append(("care.alert", alert))
+        elif watch.stage == CHECK and still_ms >= alert_ms and watch.lost:
+            # Asked about, then out of sight, off the floor and not stopped abruptly: by the time an alert would come it
+            # ends without a verdict, as a gap does. Never raised for this, nor kept: the question and the amber light
+            # stayed for hours (review of 11/23, B-051). Seen again, they are a new track and asked about as anyone is.
+            notes.append(("care.unknown", {**self._detail(track, watch), "still_s": round(still_ms / 1000), "reason": "unseen"}))
+            self.watches.pop(track, None)
         return notes
 
     def _upright(self, track, watch, t_ms, reason="upright", wait_ms=UP_MS):

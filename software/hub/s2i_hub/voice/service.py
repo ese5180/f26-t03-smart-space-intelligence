@@ -121,19 +121,22 @@ class VoiceService:
         with someone to ask after: the speaker is in one room, and a "fine" heard there ended another room's check-in
         (third review). Two rooms of their own need the gateway named in Voice."""
         wanted = self.settings["gateway"]
-        if wanted != "auto" and wanted in self.hub.states:
-            return wanted
-        # On auto, the room with the speaker node, and the same room for as long as a conversation, a question or an
-        # alarm lasts: following whichever gateway was connected first, a link blinking in the middle of one put its
-        # answers and its call in another room than its sound (review of 11/23, B-103)
         current = getattr(self, "_voice_room", None)
-        if current in self.hub.states and self._busy():
+        if wanted != "auto" and wanted in self.hub.states:
+            # named in Voice: that room, and the same change of stream as on auto when it is another (Codex's review 17)
+            choice = wanted
+        elif current in self.hub.states and self._busy():
+            # On auto, the room with the speaker node, and the same room for as long as a conversation, a question or
+            # an alarm lasts: following whichever gateway was connected first, a link blinking in the middle of one put
+            # its answers and its call in another room than its sound (review of 11/23, B-103)
             return current
-        real = [g for g, s in self.hub.states.items() if s.kind == "gateway"]
-        connected = [g for g in real if self.hub.states[g].connected]
-        speaker = [g for g in real if (getattr(self.hub, "gateway_nodes", {}).get(g) or {}).get("speaker")]
-        choice = (next((g for g in speaker if g in connected), None) or (speaker[0] if speaker else None)
-                  or (current if current in connected else None) or (connected or real or list(self.hub.states) or [None])[0])
+        else:
+            real = [g for g, s in self.hub.states.items() if s.kind == "gateway"]
+            connected = [g for g in real if self.hub.states[g].connected]
+            speaker = [g for g in real if (getattr(self.hub, "gateway_nodes", {}).get(g) or {}).get("speaker")]
+            choice = (next((g for g in speaker if g in connected), None) or (speaker[0] if speaker else None)
+                      or (current if current in connected else None)
+                      or (connected or real or list(self.hub.states) or [None])[0])
         self._voice_room = choice
         if current is not None and choice != current:
             self.new_stream()   # another room: what was heard is the last room's (Codex's review 16)
@@ -153,14 +156,21 @@ class VoiceService:
         return number
 
     def _heard_before(self, stream, info, now):
-        """What the worker heard in an earlier stream: of the room it was heard in, not the room now. A call there
-        is told for that room (it cannot be asked about now: the speaker has moved on), and nothing else of it is
-        answered: another room's "我没事" ended the check-in of the room now (third review, Codex's review 16)."""
+        """What the worker heard in an earlier stream: of the room it was heard in, not the room now, and answered
+        there no more (another room's "我没事" ended the check-in of the room now: third review, Codex's review 16). A
+        call that tells staff at once is told for that room. One that is asked about first ("快来看") cannot be asked
+        about there now, the speaker having moved on, and is not raised to an alarm for it (Codex's review 17): it is
+        written in that room's History, for whoever looks."""
         room = self.stream_rooms.get(stream)
         text = info.get("text") or ""
-        if room in self.hub.states and U.call_level(text) is not None:
+        level = U.call_level(text)
+        if room not in self.hub.states or level is None:
+            return
+        if level == "tell":
             self.hub.spoken(room, "help")
             self.hub.voice_note(room, {"meaning": "help", "earlier_stream": True}, text)
+        else:
+            self.hub.voice_note(room, {"meaning": "unconfirmed_help", "earlier_stream": True}, text)
 
     def _busy(self):
         """A conversation, a question about someone, or an alarm under way."""
