@@ -288,12 +288,18 @@ class GatewayState:
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms, self.beyond_ms or 0)
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
-    def _in_bed(self):
+    def _in_bed(self, now_ms=None):
         """A track held by a bed area, last seen in it, any of them (two can be drawn over each other). Not the area's
         own state, which stays occupied EMPTY_MS after the last one left: out of the only bed and then out of sight, up
         was let go in those seconds (Codex's review 24A). By where it was last seen, not whether it is seen this very
-        frame: a moment unseen in the larger of two beds took someone out of the smaller for up (Codex's review 25A)."""
+        frame: a moment unseen in the larger of two beds took someone out of the smaller for up (Codex's review 25A).
+        And, with now_ms, anyone in a bed area in the frame now, held by it yet or not: by the bed's edge, held by a
+        walkway drawn over it before the bed had them, they were taken for up (Codex's review 27A)."""
         beds = {zone["id"]: zone for zone in self.zones.zones if zone.get("kind") == "bed"}
+        if now_ms is not None and self._frame_is_fresh(now_ms) and self.frame:
+            for target in self.frame.get("targets") or ():
+                if any(contains(zone, target["x_mm"] / 1000, target["y_mm"] / 1000, ZONE_MARGIN_M) for zone in beds.values()):
+                    return True
         for (zone_id, _), presence in self.zones.present.items():
             zone = beds.get(zone_id)
             last = presence.last or {}
@@ -532,21 +538,20 @@ class GatewayState:
         return {track for (zone_id, track), presence in self.zones.present.items() if zone_id in beds and presence.confirmed}
 
     def _for_rules(self, kind, detail, held):
-        """Whether the rules hear of this note: of the bed areas, only getting into the first of them and out of the
-        last. History has each; the rules took one of two beds drawn over each other for the bed, and out of it, still
-        in the other, ended the night in bed and was taken for up (Codex's review 26A)."""
+        """Whether the rules hear of this note: of the bed areas, all of them as one bed for the room, only the first
+        one into a bed of an empty room and the last one out. History has each; the rules took one of two beds drawn
+        over each other for the bed, and out of it, still in the other, ended the night in bed and was taken for up
+        (Codex's review 26A); and their night is the room's, so someone else out of another bed ended it with the
+        resident still in theirs (Codex's review 27A)."""
         if kind not in ("zone.entered", "zone.left") or detail.get("kind") != "bed":
             return True
         track = detail.get("track")
         if kind == "zone.entered":
-            if track in self.bed_tracks:
-                return False   # in another bed already
+            first = not self.bed_tracks
             self.bed_tracks.add(track)
-            return True
-        if track in held:
-            return False       # still in another
+            return first       # into a bed of a room with someone in one already: nothing new for the room
         self.bed_tracks.discard(track)
-        return True
+        return not held and not self.bed_tracks   # the last one out of every bed
 
     @staticmethod
     def _minute(now_ms):
@@ -996,7 +1001,7 @@ class GatewayState:
         reporting = not self.framed or self.reporting(now_ms)
         if not reporting:
             notes += self.care.tick(now_ms)
-        occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms), "in_bed": self._in_bed()}
+        occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms), "in_bed": self._in_bed(now_ms)}
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting)
 

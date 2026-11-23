@@ -1155,6 +1155,51 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertTrue(state.routines.seen_up)
         self.assertNotIn("morning", state.routines.open)
 
+    def zoned(self, zones, routines, at):
+        from s2i_hub.settings import DEFAULTS, merged
+        from s2i_hub.state import GatewayState
+        from tests.test_state import targets
+        state = GatewayState("gw-1", "gateway", "x", zones, merged(DEFAULTS, {"routines": routines}))
+        state.connection(True, 0)
+        t0 = int(at.timestamp() * 1000)
+
+        def frame(n, people):
+            packet = {**targets(seq=n, frame=n), "gateway_uptime_ms": 1000 + n * 100, "targets": people}
+            state.packet(packet, t0 + n * 100)
+            if n % 10 == 0:
+                state.tick(t0 + n * 100)
+        return state, frame
+
+    def test_someone_else_out_of_another_bed_leaves_the_resident_in_theirs(self):
+        """Codex's review 27A: the resident in one bed all night, someone else into another at 22:05 and out at 22:10:
+        the room's night in bed ended then, 10 min."""
+        from datetime import datetime
+        other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
+        state, frame = self.zoned([self.BED, other], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        resident = {"id": 1, "x_mm": 0, "y_mm": 2000}
+        for n in range(1, 3000):        # to 22:05
+            frame(n, [resident])
+        for k, n in enumerate(range(3000, 6000)):   # someone walks into the other bed at 22:05, stays to 22:10
+            frame(n, [resident, {"id": 2, "x_mm": 2700, "y_mm": 6000 - min(k, 25) * 100}])
+        for k, n in enumerate(range(6000, 6400)):   # and walks out of it, about the room
+            frame(n, [resident, {"id": 2, "x_mm": 2700, "y_mm": 3500 + min(k, 25) * 100}])
+        self.assertNotIn(("other", 2), state.zones.present, "out of the other bed")
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still in bed")
+        self.assertIsNone(state.routines.night["up_at"])
+
+    def test_by_the_bed_held_by_a_walkway_first_is_not_being_up(self):
+        """Codex's review 27A: a walkway drawn over the bed's edge held someone at 09:59:59.6, the bed only at
+        10:00:00.2: at 10:00 they were up, though in the bed's area, and no reminder."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+        state, frame = self.zoned([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                  datetime(2026, 11, 24, 9, 59, 59))
+        for n in range(1, 400):
+            at_x = 1100 if n < 9 else 950   # 10 cm off the bed's edge, then in it, the walkway first to hold them
+            frame(n, [{"id": 1, "x_mm": at_x, "y_mm": 2000}] if n >= 3 else [])
+        self.assertFalse(state.routines.seen_up)
+        self.assertIn("morning", state.routines.open)
+
     def test_where_no_area_is_drawn_is_up(self):
         state = self.state([])
         self.frame(state, 1, 100, 2000, 1000)
