@@ -521,6 +521,7 @@ def create_app(hub):
         why = hub.writing()
         if why:
             raise HTTPException(409, f"{why}. Closing now could leave the gateway unable to start: wait for it to finish")
+        hub.closing = True   # at once, with nothing awaited since the check: no write may start while it closes (CX-031)
         done = await hub.close_down()
         hub.quit()
         return done
@@ -533,6 +534,7 @@ def create_app(hub):
         why = hub.writing()
         if why:
             raise HTTPException(409, f"{why}. Closing now could leave the gateway unable to start: wait for it to finish")
+        hub.closing = True   # as for /api/quit (CX-031)
         # stop.ps1 knows only the Hub on 8785, and stops every Hub process it finds: Close on a Hub tried on another
         # port would have closed the real one (third review, 11/21). That Hub closes itself.
         if hub.port == closing.STOP_SCRIPT_PORT and closing.run_stop_script():

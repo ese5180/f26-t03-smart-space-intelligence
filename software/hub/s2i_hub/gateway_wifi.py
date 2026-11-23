@@ -193,9 +193,11 @@ def identify(shell):
     return {"serial": found[1] if found else None, "jlink": jlink}
 
 
-def jlink_ports():
+def jlink_ports(serial=None):
+    """The J-Link serial ports, or only those of the J-Link with this serial number (leading zeros aside)."""
     from serial.tools import list_ports
-    return sorted(p.device for p in list_ports.comports() if p.vid == SEGGER_VID)
+    return sorted(p.device for p in list_ports.comports() if p.vid == SEGGER_VID
+                  and (serial is None or (p.serial_number or "").lstrip("0") == str(serial).lstrip("0")))
 
 
 def usb_shell(port=None):

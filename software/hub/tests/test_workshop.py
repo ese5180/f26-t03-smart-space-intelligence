@@ -13,6 +13,7 @@ from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
 from tests.test_ota import Gateway, Link, read_image_hash, signed
 
 VERSION = "VERSION_MAJOR = 0\nVERSION_MINOR = 2\nPATCHLEVEL = 7\nVERSION_TWEAK = 0\nEXTRAVERSION =\n"
+EXPECT = {"serial": "F4CE36001658", "jlink": "1050764645"}   # the gateway's board, and its J-Link, as the Hub knows them
 
 
 class Live(Gateway):
@@ -71,6 +72,8 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         return 0
 
     async def finish(self, bench, job, gateway=None, updater=None, link=Link, wifi=None, **options):
+        if job in ("install", "recover"):
+            options.setdefault("expect", EXPECT)   # who the gateway is: its board and its J-Link (B-029)
         reason = bench.begin(job, gateway or Live(), updater or ota.Updater(), link, wifi, **options)
         self.assertIsNone(reason)
         await bench.task
@@ -190,7 +193,7 @@ class Refusals(Bench):
         gateway.connected = False
         bench = self.workshop()
         self.image((0, 2, 7))
-        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=None)), mock.patch.object(gateway_wifi, "jlink_ports", lambda: []):
+        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=None)), mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: []):
             result = await self.finish(bench, "recover", gateway, image="0.2.7")
         self.assertFalse(result["good"])
         self.assertEqual(result["words"], workshop.NOT_WAITING)
@@ -487,7 +490,7 @@ class Installing(Bench):
     async def test_a_gateway_that_never_restarted_is_not_running_the_new_software(self):
         self.image((0, 2, 7))
         with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
-            result = await self.finish(self.workshop(run=self.board(["1"], restarts=False)), "install", self.gateway, image="0.2.7")
+            result = await self.finish(self.workshop(run=self.board(["1050764645"], restarts=False)), "install", self.gateway, image="0.2.7")
         self.assertFalse(result["good"])
         self.assertIn("not been seen", result["words"])
 
@@ -509,12 +512,12 @@ class Installing(Bench):
         (folder / "zephyr.signed.bin").write_bytes(signed((0, 2, 7), key=own))
         (folder / "boot.hex").write_text("x")
         bench = self.workshop(run=self.board(["1050764645"]))
-        refused = bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7")
+        refused = bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7", expect=EXPECT)
         self.assertIn("New board", refused)
         with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
             self.assertTrue((await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True))["good"])
             self.gateway.boot_id = 1
-            self.assertIsNone(bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7"))
+            self.assertIsNone(bench.begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7", expect=EXPECT))
             await bench.task
 
     async def test_a_new_board_needs_software_built_here(self):
@@ -532,6 +535,26 @@ class Installing(Bench):
         result = await self.finish(self.workshop(run=self.board(["1", "2"])), "install", image="0.2.7")
         self.assertIn("More than one", result["words"])
 
+    async def test_another_gateways_board_is_not_written(self):
+        """Review of 11/23 (B-029): Gateway 1 chosen, Gateway 2 on the cable, and Gateway 2 was written."""
+        self.image((0, 2, 7))
+        result = await self.finish(self.workshop(run=self.board(["1050785123"])), "install", self.gateway, image="0.2.7")
+        self.assertFalse(result["good"])
+        self.assertIn("not this gateway", result["words"])
+        self.assertFalse([c for c in self.commands if "program" in c])
+
+    def test_a_gateway_the_hub_cannot_name_is_not_written(self):
+        self.image((0, 2, 7))
+        refused = self.workshop().begin("install", self.gateway, ota.Updater(), Link, None, image="0.2.7", expect={})
+        self.assertIn("does not know which board", refused)
+
+    def test_practice_writes_no_real_board(self):
+        self.image((0, 2, 7))
+        practice = Live()
+        practice.kind = "simulator"
+        for job in ("install", "recover"):
+            self.assertEqual(self.workshop().begin(job, practice, ota.Updater(), Link, None, image="0.2.7", expect=EXPECT), workshop.NOT_LIVE)
+
 
 class RadarNode(Bench):
     def setUp(self):
@@ -547,8 +570,9 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "touch", self.touched.append).start()
 
     def plugged(self, ports, drives=None):
+        """drives: what is there before any touch; by default the board's drive appears once it is touched."""
         mock.patch.object(workshop, "xiao_ports", lambda: ports).start()
-        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if drives is None else drives).start()
+        mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else ([self.drive] if self.touched else [])).start()
 
     async def test_the_file_goes_onto_the_board(self):
         self.plugged(["COM8"])
@@ -557,13 +581,23 @@ class RadarNode(Bench):
         self.assertEqual(self.touched, ["COM8"])
         self.assertEqual((self.drive / "radar.uf2").read_bytes(), b"uf2 file")
 
-    async def test_a_board_already_in_its_bootloader_needs_no_touch(self):
-        ports = iter(([], [], ["COM8"]))
-        mock.patch.object(workshop, "xiao_ports", lambda: next(ports, ["COM8"])).start()
-        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive]).start()
+    async def test_a_board_already_in_its_bootloader_is_not_guessed_at(self):
+        """Review of 11/23 (B-071): the speaker node's XIAO looks the same in its bootloader; the radar's file went onto
+        whichever drive was there."""
+        self.plugged(["COM8"], [self.drive])
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
-        self.assertTrue(result["good"], result)
+        self.assertFalse(result["good"])
+        self.assertIn("cannot tell", result["words"])
         self.assertEqual(self.touched, [])
+        self.assertFalse((self.drive / "radar.uf2").exists())
+
+    def test_the_speaker_nodes_ports_are_not_the_radars(self):
+        from types import SimpleNamespace
+        ports = [SimpleNamespace(device="COM8", vid=0x2FE3, pid=0x0004, product="XIAO", description="USB Serial", interface=None),
+                 SimpleNamespace(device="COM30", vid=0x2FE3, pid=0x0004, product="S2I Audio Node", description="S2I Audio Log", interface=None)]
+        with mock.patch("serial.tools.list_ports.comports", return_value=ports):
+            mock.patch.stopall()
+            self.assertEqual(workshop.xiao_ports(), ["COM8"])
 
     async def test_no_board_means_no_writing(self):
         self.plugged([], [])
@@ -579,7 +613,7 @@ class RadarNode(Bench):
     async def test_a_board_that_does_not_come_back_is_reported(self):
         ports = iter((["COM8"],))
         mock.patch.object(workshop, "xiao_ports", lambda: next(ports, [])).start()
-        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive]).start()
+        mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertFalse(result["good"])
 
@@ -604,7 +638,7 @@ class Recovery(Bench):
         async def restarted():
             gateway.boot_id = 2
         link = mock.Mock(send=mock.AsyncMock(), restart=restarted, close=mock.AsyncMock())
-        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=link)), mock.patch.object(gateway_wifi, "jlink_ports", lambda: ["COM9"]), \
+        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=link)), mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: ["COM9"]), \
                 mock.patch.object(workshop, "POLL_S", .01), mock.patch.object(workshop, "RETURN_S", .05):
             result = await self.finish(self.workshop(), "recover", gateway, image="0.2.7")
         self.assertTrue(result["good"], result)
@@ -620,7 +654,7 @@ class Recovery(Bench):
         async def send(data, progress):
             sent.append(data)
         link = mock.Mock(send=send, restart=restarted, close=mock.AsyncMock())
-        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=link)), mock.patch.object(gateway_wifi, "jlink_ports", lambda: ["COM9"]), \
+        with mock.patch.object(ota.SerialLink, "find", mock.AsyncMock(return_value=link)), mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: ["COM9"]), \
                 mock.patch.object(workshop, "POLL_S", .01), mock.patch.object(workshop, "RETURN_S", .05):
             result = await self.finish(self.workshop(), "recover", gateway, image=folder.name)
         return result, sent

@@ -44,6 +44,8 @@ GOOD_FPS = 9
 AUTO = "auto"
 SKIP_NOTE_MS = 10 * 60_000   # a gateway found that is not this room's is noted in History this often at most
 HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gateway.went_back", "gateway.restart_done")
+# Once closing has begun nothing new may start writing to a gateway: closing then stopped it half way (Codex R2, CX-031)
+CLOSING = "S²I Hub is closing. Open it again to do this"
 
 
 def wall_ms():
@@ -584,6 +586,8 @@ class Hub:
     def start_update(self, gateway_id, name, allow_older):
         """Returns why it cannot start, or None once it has."""
         state = self.states[gateway_id]
+        if self.closing:
+            return CLOSING
         if self.updater.busy:
             return "An update is already running"
         if self.workshop.busy:
@@ -609,11 +613,17 @@ class Hub:
     def start_software(self, gateway_id, job, image, whole):
         """Returns why it cannot start, or None once it has."""
         state = self.states[gateway_id]
+        if self.closing:
+            return CLOSING
         link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else ota.BleLink
+        # Who this gateway is, for writing it over USB: the board its IDENTITY named, and that board's J-Link (B-029)
+        board = self.boards.boards.get(self.gateway_boards.get(gateway_id)) or {}
+        expect = {"serial": self.gateway_boards.get(gateway_id), "jlink": board.get("usb")}
+        self.workshop.known_jlinks = lambda: [b for b in self.boards.boards.values() if b.get("kind") == "gateway" and b.get("usb")]
         # Only a job that starts names the gateway its result goes to: a refused one for practice sent a real
         # gateway's result to practice's history (backend review, 11/21)
         previous, self.software_gateway = self.software_gateway, gateway_id
-        why = self.workshop.begin(job, state, self.updater, link, self.wifi_for(gateway_id), image, whole)
+        why = self.workshop.begin(job, state, self.updater, link, self.wifi_for(gateway_id), image, whole, expect)
         if why is not None:
             self.software_gateway = previous
         return why

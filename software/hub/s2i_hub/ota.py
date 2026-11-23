@@ -22,6 +22,12 @@ ENCRYPTED_GLOB = "*/zephyr.signed.encrypted.bin"   # what goes over the air from
 FLAG_ENCRYPTED = 0x0C    # AES-128 or AES-256
 ATTEMPTS = 4
 RETRY_S = 3
+SCAN_S = 6               # Bluetooth is searched this long for gateways before each connection
+# Versions never to be installed, by any way the Hub has (Bluetooth, USB, recovery): 0.3.19 moved the speaker link to
+# 2M PHY, which crowded the gateway's Wi-Fi and slowed the radar, and was taken back in 0.3.20 (11/22). A folder of
+# images with a file named WITHDRAWN in it is refused the same way (review of 11/23, B-027).
+WITHDRAWN = {"0.3.19": "0.3.19 was withdrawn: its 2M Bluetooth link crowded the gateway's Wi-Fi. Never install it"}
+WITHDRAWN_MARK = "WITHDRAWN"
 RETURN_S = 600           # measured 11/2 with 896 KB slots: swap 130 s, watchdog on a hung image 180 s, swap back and Wi-Fi 140 s
 POLL_S = 1
 NUDGE_S = 60             # a gateway still up this long after being told to restart never got the message
@@ -100,6 +106,10 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
         image["key_hash"] = tlvs.get(TLV_KEY_HASH, b"").hex()
         if image["key_hash"] not in keys:
             raise ValueError("This image was not signed with the team's key")
+        if image["version"] in WITHDRAWN:
+            raise ValueError(WITHDRAWN[image["version"]])
+        if (path.parent / WITHDRAWN_MARK).exists():
+            raise ValueError(f"{image['version']} was withdrawn (its folder says so). Never install it")
     except (ValueError, struct.error) as error:
         image["problem"] = str(error) if isinstance(error, ValueError) and not isinstance(error, struct.error) else "The file is damaged"
     return image
@@ -133,7 +143,8 @@ class BleLink:
         from smpclient.transport import SMPTransportDisconnected
         from smpclient.transport.ble import SMPBLETransport, SMPBLETransportException
         self.lost = (OSError, TimeoutError, asyncio.TimeoutError, BleakError, SMPBadSequence, SMPTransportDisconnected, SMPBLETransportException)
-        self.client = SMPClient(SMPBLETransport(winrt={"use_cached_services": False}), self.DEVICE, timeout_s=10)
+        self.client = None   # made in open(), for the one gateway found
+        self._make = lambda address: SMPClient(SMPBLETransport(winrt={"use_cached_services": False}), address, timeout_s=10)
 
     async def _ask(self, request):
         from smpclient.generics import error
@@ -146,6 +157,21 @@ class BleLink:
         return response
 
     async def open(self):
+        """Every gateway advertises the same name, and connecting by it reached whichever answered first: with two
+        switched on, an update, its trial and its restart could go to the other room's gateway (review of 11/23, B-013).
+        Until a gateway says its own Bluetooth address, the Hub goes ahead only when exactly one is advertising, and
+        connects to that one by its address, on every attempt and every restart."""
+        from bleak import BleakScanner
+        try:
+            found = [d for d in await BleakScanner.discover(timeout=SCAN_S) if (d.name or "") == self.DEVICE]
+        except self.lost as lost:
+            raise LinkLost(str(lost) or "Bluetooth is not available") from lost
+        if len(found) > 1:
+            raise Refused(f"{len(found)} S²I gateways are on Bluetooth, and the Hub cannot tell which one is this room's. "
+                          "Switch the others off for the update, or update this one over USB")
+        if not found:
+            raise LinkLost("No gateway found over Bluetooth")
+        self.client = self._make(found[0].address)
         try:
             await self.client.connect(connect_timeout_s=30)
         except self.lost as lost:
