@@ -353,16 +353,22 @@ static void advertise_work_handler(struct k_work *work)
  * again: a phone or a scanner that connected first held the node's one connection, and its gateway never had it
  * (review of 11/23, B-085). Its gateway subscribes as soon as it has found the node's handles.
  */
+static int64_t connected_ms;   /* when current_conn connected */
+
 static void unsubscribed_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	if (atomic_get(&up_on)) {
-		return;
-	}
 	k_spinlock_key_t key = k_spin_lock(&conn_lock);
-	struct bt_conn *conn = current_conn ? bt_conn_ref(current_conn) : NULL;
+	/* only a connection that has had its wait: one come since this was set off has its own, and was let go in the
+	 * middle of subscribing (Codex's review 17, B-085) */
+	bool due = current_conn != NULL && k_uptime_get() - connected_ms >= S2I_SUBSCRIBE_WAIT_MS;
+	struct bt_conn *conn = due ? bt_conn_ref(current_conn) : NULL;
 
 	k_spin_unlock(&conn_lock, key);
+	if (conn != NULL && (atomic_get(&up_on))) {
+		bt_conn_unref(conn);
+		return;
+	}
 	if (conn != NULL) {
 		LOG_WRN("a central subscribed to nothing in %d ms: let go", S2I_SUBSCRIBE_WAIT_MS);
 		bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
@@ -382,6 +388,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 
 	if (current_conn == NULL) {
 		current_conn = bt_conn_ref(conn);
+		connected_ms = k_uptime_get();
 	}
 	k_spin_unlock(&conn_lock, key);
 	k_work_reschedule(&unsubscribed_work, K_MSEC(S2I_SUBSCRIBE_WAIT_MS));

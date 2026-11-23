@@ -76,6 +76,31 @@ static bool follows(const uint8_t *cur, const uint8_t *next)
 	       step >= 1 && step <= TI_FRAME_FOLLOWS;
 }
 
+/*
+ * Whether a whole frame's TLVs fill it as its header says: each within it, and less than the 32 bytes it is padded to
+ * left over. A frame missing a byte of its header reads its fields shifted, and was taken for a valid empty frame,
+ * the next frame's first bytes with it (Codex's review 17, B-036).
+ */
+static bool layout_ok(const uint8_t *frame, size_t size)
+{
+	uint32_t tlvs = get_u32(frame + 32);
+	size_t cursor = TI_FRAME_HEADER_LEN;
+
+	for (uint32_t k = 0; k < tlvs; k++) {
+		if (cursor + 8 > size) {
+			return false;
+		}
+		uint32_t length = get_u32(frame + cursor + 4);
+
+		cursor += 8;
+		if (length > size - cursor) {
+			return false;
+		}
+		cursor += length;
+	}
+	return size - cursor < 32;
+}
+
 enum next_frame { NEXT_NONE, NEXT_HERE, NEXT_WAIT };
 
 /*
@@ -108,6 +133,22 @@ static enum next_frame next_frame(struct ti_framer *f, size_t size, size_t *at)
 	f->scanned = MAX(f->scanned, i);
 	if (f->len < size) {
 		return NEXT_NONE;
+	}
+	if (!layout_ok(f->buf, size)) {
+		/* Its own header is not to be believed, nor taken as what the next must follow: a header that can be is the
+		 * next frame, wherever it begins before this one's end */
+		for (i = 1; i + sizeof(magic) <= end; i++) {
+			if (memcmp(f->buf + i, magic, sizeof(magic)) != 0) {
+				continue;
+			}
+			if (i + TI_FRAME_HEADER_LEN > f->len) {
+				return NEXT_WAIT;
+			}
+			if (header_valid(f->buf + i)) {
+				*at = i;
+				return NEXT_HERE;
+			}
+		}
 	}
 	for (size_t from = size > sizeof(magic) - 1 ? size - (sizeof(magic) - 1) : 1; from < size; from++) {
 		size_t have = f->len - from;

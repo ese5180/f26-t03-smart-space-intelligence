@@ -369,7 +369,7 @@ static void on_read(const uint8_t *data, size_t len, void *user)
 }
 
 /* One frame numbered number with one track, put into the stream at at with lost bytes missing from pos on. */
-enum extra { PLAIN, MAGIC_POINT, LONGEST };
+enum extra { PLAIN, MAGIC_POINT, LONGEST, EMPTY };
 
 /* One frame numbered number with one track (and a point whose bytes are a magic, or a filler to the longest a
  * frame can be), padded to 32 as the radar's are, put into the stream at at with lost bytes missing from pos on. */
@@ -379,7 +379,11 @@ static size_t put_extra_frame(size_t at, uint32_t number, size_t pos, size_t los
 	const float track[1][2] = {{0.1f * number, 2.0f}};
 
 	start_frame();
-	add_tracks(track, 1);
+	put_u32(8, 0x06050004);   /* the SDK's version, and a platform: kept the same from frame to frame */
+	put_u32(16, 0x6432);
+	if (extra != EMPTY) {
+		add_tracks(track, 1);
+	}
 	if (extra == MAGIC_POINT) {
 		/* at 1 mm and 1 mm/s a unit: (258, 772, 1286) mm, 1.8 m/s, whose four numbers are the magic's bytes */
 		put_u32(used, TI_TLV_POINTS);
@@ -479,6 +483,63 @@ ZTEST(ti_frame, test_the_longest_frame_short_of_a_few_bytes_loses_only_itself)
 	feed(len, 64);
 	zassert_equal(n_read, 2, "%d read", n_read);
 	zassert_equal(read_frames[0], 1);
+}
+
+/* Every frame that parses, with or without a track */
+static uint32_t parsed[8];
+static int n_parsed;
+
+static void on_parsed(const uint8_t *data, size_t len, void *user)
+{
+	struct ti_targets t;
+
+	ARG_UNUSED(user);
+	if (ti_frame_parse_targets(data, len, &t) == 0 && n_parsed < (int)ARRAY_SIZE(parsed)) {
+		parsed[n_parsed++] = t.frame;
+	}
+}
+
+static void feed_parsed(size_t len, size_t chunk)
+{
+	static struct ti_framer framer;
+
+	ti_framer_init(&framer);
+	n_parsed = 0;
+	for (size_t at = 0; at < len; at += chunk) {
+		ti_framer_feed(&framer, &stream[at], MIN(chunk, len - at), on_parsed, NULL);
+	}
+}
+
+ZTEST(ti_frame, test_a_byte_lost_from_a_frames_header_loses_only_that_frame)
+{
+	/* Codex's review 17: one byte lost at the start of frame 10's platform field read it as an empty frame, and
+	 * frame 11 was lost with it; any field of its header, after the magic */
+	for (size_t pos = 8; pos < TI_FRAME_HEADER_LEN; pos++) {
+		for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
+			size_t len = put_frame(0, 10, pos, 1);
+
+			len = put_frame(len, 11, 0, 0);
+			len = put_frame(len, 12, 0, 0);
+			feed_parsed(len, chunk);
+			zassert_true(n_parsed >= 2, "lost at %u, chunk %u: %d parsed", (unsigned)pos, (unsigned)chunk, n_parsed);
+			zassert_equal(parsed[n_parsed - 2], 11, "lost at %u, chunk %u", (unsigned)pos, (unsigned)chunk);
+			zassert_equal(parsed[n_parsed - 1], 12, "lost at %u, chunk %u", (unsigned)pos, (unsigned)chunk);
+			for (int k = 0; k < n_parsed - 2; k++) {
+				zassert_not_equal(parsed[k], 0, "lost at %u: a frame read from shifted bytes", (unsigned)pos);
+			}
+		}
+	}
+}
+
+ZTEST(ti_frame, test_an_empty_frame_is_read_and_so_is_the_next)
+{
+	size_t len = put_extra_frame(0, 20, 0, 0, EMPTY);
+
+	len = put_frame(len, 21, 0, 0);
+	feed_parsed(len, 1);
+	zassert_equal(n_parsed, 2);
+	zassert_equal(parsed[0], 20);
+	zassert_equal(parsed[1], 21);
 }
 
 ZTEST(ti_frame, test_a_frame_ending_like_a_magic_waits_for_the_next_and_both_are_read)
