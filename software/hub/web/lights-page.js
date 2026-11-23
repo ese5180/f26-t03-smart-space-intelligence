@@ -61,6 +61,7 @@ function paint(canvas, pixels) {
   if (!width || !height) return;
   if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, {width, height});
   const ctx = canvas.getContext('2d');
+  if (!ctx) return;   // no 2D graphics here: nothing drawn, and the page still starts (Codex's review of fac9b7a)
   ctx.clearRect(0, 0, width, height);
   const pitch = width / pixels.length;
   const size = Math.min(pitch * .62, height * .5);
@@ -158,6 +159,7 @@ export class LightsPage {
   drawWheel() {
     const canvas = $('colour-wheel');
     const ctx = canvas.getContext('2d');
+    if (!ctx) return;   // drawn in the constructor: without 2D graphics it stopped the whole page starting
     const size = canvas.width;
     const image = ctx.createImageData(size, size);
     const middle = size / 2;

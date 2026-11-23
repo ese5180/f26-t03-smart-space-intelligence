@@ -46,6 +46,7 @@ SOMEONE_THERE_MS = 2 * UP_MS   # someone else up beside a lost track this long e
 RISE_MS = 1500           # read up, near where they were down, this long before the track is theirs on their feet
 REJOIN_MS = 3000         # a track back where it jumped from within this was a spike, and takes its concern back
 HOLD_MS = 300            # a jump away holds this long before the concern is left where they were (one-frame spikes do not)
+ACK_HOLD_MS = 5 * 60_000 # after "They are OK", someone still on the floor is asked about again from this long on (B-050)
 RISE_GAP_MS = 500        # getting up is read frame by frame: the radar sends about 10 a second, and a gap past this (four
                          # frames lost) starts it again
 
@@ -141,18 +142,32 @@ class CareWatch:
                 notes += [(kind, {**detail, "radar_silent": True}) for kind, detail in self._escalate(track, watch, t_ms)]
         return notes
 
-    def acknowledge(self, reason="acknowledged"):
-        """Someone has looked, or the person waved. Stay quiet about these tracks until they move."""
+    def acknowledge(self, reason="acknowledged", t_ms=None):
+        """Someone has looked. What was being asked about or told of is cleared, and only that: someone else on the floor
+        not yet asked about was silenced with it (review of 11/23, B-050). Someone still on the floor is asked about
+        again from ACK_HOLD_MS on, as if they had just gone down: "They are OK" pressed by mistake, or staff gone to
+        call an ambulance, kept the floor quiet for as long as they lay there. Others are quiet until they move.
+        Switched off (reason "off"), every track is quiet until it moves."""
         notes = []
         if self.called_ms is not None:
             notes.append(("care.cleared", {**self._voice_detail(), "reason": reason}))
             self.called_ms = None
         for track, watch in list(self.watches.items()):
+            if watch.stage == OK and reason != "off":
+                continue
             if watch.stage != OK:
                 notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
                 watch.stage = OK
-            watch.waved_off = watch.acked = True
+            watch.acked = True
+            if watch.floor and reason != "off":
+                watch.waved_off = False
+                watch.still_ms = (watch.seen_ms if t_ms is None else t_ms) + ACK_HOLD_MS
+                watch.wave_noted = False
+            else:
+                watch.waved_off = True
             if watch.lost:
+                # not in sight when someone looked: helped up and away, or still there and found again as a new track,
+                # which is asked about as anyone on the floor is
                 del self.watches[track]
         return notes
 

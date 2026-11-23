@@ -291,6 +291,42 @@ class NumberMovesOn(unittest.TestCase):
         self.assertIn("care.check", run.kinds())
 
 
+class AfterSomeoneLooked(unittest.TestCase):
+    """B-050: "They are OK" with them still on the floor kept the floor quiet for as long as they lay there, and
+    silenced someone else on the floor who had not been asked about yet."""
+
+    def test_still_on_the_floor_they_are_asked_about_again(self):
+        from s2i_hub.care import ACK_HOLD_MS
+        run = Run().until(130, {1: (1.0, 2.0, "floor")})
+        run.notes += [(run.t, *n) for n in run.care.acknowledge(t_ms=run.t)]
+        run.until(130 + ACK_HOLD_MS / 1000 - 1, {1: (1.0, 2.0, "floor")})
+        self.assertEqual(run.kinds().count("care.check"), 1, "quiet while someone is with them")
+        run.until(130 + ACK_HOLD_MS / 1000 + 200, {1: (1.0, 2.0, "floor")})
+        self.assertEqual(run.kinds().count("care.check"), 2)
+        self.assertEqual(run.kinds().count("care.alert"), 2)
+
+    def test_someone_else_on_the_floor_is_not_silenced(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor"), 2: (3.0, 2.0, "stand")})
+        run.until(140, {1: (1.0, 2.0, "floor"), 2: (3.0, 2.0, "floor")})     # 2 goes down at 130 s
+        run.care.acknowledge(t_ms=run.t)                                       # for 1, being told of
+        run.until(300, {1: (1.0, 2.0, "floor"), 2: (3.0, 2.0, "floor")})
+        asked = [detail["track"] for _, kind, detail in run.notes if kind == "care.check"]
+        self.assertIn(2, asked)
+
+    def test_helped_up_after_someone_looked_ends_it(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor")})
+        run.care.acknowledge(t_ms=run.t)
+        run.until(140, {1: (1.0, 2.0, "stand")})
+        run.until(700, {1: (1.0, 2.0, "stand")})
+        self.assertEqual(run.kinds().count("care.check"), 1)
+
+    def test_switched_off_keeps_everyone_quiet_until_they_move(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor")})
+        run.care.acknowledge("off", t_ms=run.t)
+        run.until(800, {1: (1.0, 2.0, "floor")})
+        self.assertEqual(run.kinds().count("care.check"), 1)
+
+
 class LateTick(unittest.TestCase):
     def test_an_alert_whose_question_never_came_says_so(self):
         """B-004: the computer asleep through both times: the alert goes, saying nobody was asked."""

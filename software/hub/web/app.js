@@ -33,6 +33,7 @@ const HUB_PATIENCE_MS = 8000;
 // The Hub sends its state every second: none for this long, with the connection still open, and what is shown is no
 // longer what is going on (review of 11/23, B-014: stuck or failing, the figure still moved and new alerts never came)
 const STATE_STALE_MS = 5000;
+const STATE_RECOVER_MS = 700;   // the Hub sends its state once a second; a backlog arrives far closer together
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'lights', 'voice', 'devices', 'software', 'history', 'settings'];
@@ -291,8 +292,12 @@ let said = {key: '', at: 0};
 let zoneNote = '';
 let hubLostMs = null;
 let liveSocket = null;
-let lastStateMs = null;   // when the Hub's state last came, by this page's clock
+let lastStateMs = null;   // when the Hub's state last came, by this page's own steady clock (performance.now)
+// No state to show as live: the Hub stalled on an open connection, or this connection has brought none yet. Frames and
+// points are not shown meanwhile, and the banner says so (B-014; Codex's review of fac9b7a)
 let stateStale = false;
+let connectionHadState = false;   // a new connection's first state is current: nothing can have queued behind it
+let recoverFrom = null;           // after a stall on this connection, when the first state came again
 let toastTimer = null;
 let heardCue = '';
 
@@ -1075,13 +1080,23 @@ function renderCareBar() {
   const title = `${words.title}${concerns.length > 1 ? ` (${name})` : ''}`;
   $('care-bar-title').textContent = /[?!.]$/.test(title) ? title : `${title}.`;
   const more = (g.open ?? 1) > 1 ? ` ${g.open} concerns are open here.` : '';
-  $('care-bar-note').textContent = others.length > 1 ? `${words.note}${more} Another room needs a look too.` : `${words.note}${more}`;
+  $('care-bar-note').textContent = (others.length > 1 ? `${words.note}${more} Another room needs a look too.` : `${words.note}${more}`)
+    + staleWords();
   $('care-bar-ok').textContent = (g.open ?? 1) > 1 ? 'They are all OK' : 'They are OK';
 }
 
+// One AudioContext for the page: a new one for every chime was never closed, and the browser allows only so many
+// (review of 11/23, B-033). A browser that keeps sound off until the page is clicked says nothing of it, so the page does.
+let chimeAudio = null;
+
 function chime() {
   try {
-    const audio = new AudioContext();
+    chimeAudio ??= new AudioContext();
+    const audio = chimeAudio;
+    if (audio.state === 'suspended') {
+      audio.resume().catch(() => {});
+      soundBlocked(audio.state === 'suspended');
+    }
     const tone = audio.createOscillator();
     const level = audio.createGain();
     tone.frequency.value = 660;
@@ -1091,9 +1106,19 @@ function chime() {
     tone.start();
     tone.stop(audio.currentTime + .6);
   } catch {
-    // Sound is a courtesy; the card on screen is what counts.
+    soundBlocked(true);   // the card on screen is what counts, and it says the sound is off
   }
 }
+
+function soundBlocked(blocked) {
+  const note = $('sound-blocked');
+  if (note) note.hidden = !blocked;
+}
+
+// Any click lets the browser play sound: the note goes once it can
+document.addEventListener('pointerdown', () => {
+  if (chimeAudio?.state === 'suspended') chimeAudio.resume().then(() => soundBlocked(false)).catch(() => {});
+}, {capture: true});
 
 function renderCare(g) {
   const care = g?.care ?? null;
@@ -1108,7 +1133,8 @@ function renderCare(g) {
   const more = (g.open ?? 1) > 1;   // the card shows the worst; They are OK answers every one
   card.dataset.stage = care.stage;
   $('care-title').textContent = words.title;
-  $('care-note').textContent = more ? `${words.note} ${g.open} concerns are open here, and They are OK answers them all.` : words.note;
+  $('care-note').textContent = (more ? `${words.note} ${g.open} concerns are open here, and They are OK answers them all.` : words.note)
+    + staleWords();
   $('care-ok').textContent = more ? 'They are all OK' : 'They are OK';
   chimeFor(g.id, care.stage);
 }
@@ -1787,8 +1813,16 @@ async function runChecks() {
 
 // What the Hub said last is no longer known, so no area may keep showing it (SRS-03). stalled: the connection is open
 // but the Hub has stopped sending its state (B-014).
+// A concern shown while it is not live is the last known, not what is going on now; it stays (it may still be real) and
+// says so (Codex's review of fac9b7a)
+function staleWords() {
+  return hubLostMs === null ? '' : ' This is the last the page heard: S²I Hub is not updating it.';
+}
+
 function hubGone(stalled = false) {
-  hubLostMs ??= Date.now();
+  hubLostMs ??= performance.now();
+  stateStale = true;
+  recoverFrom = null;
   for (const g of hub?.gateways ?? []) {
     g.connected = false;
     g.alerts = [];
@@ -1797,10 +1831,10 @@ function hubGone(stalled = false) {
   stage.clear();   // nor the figure keep moving as if it were live
   const banner = $('hub-lost');
   banner.hidden = false;
-  const waited = Date.now() - hubLostMs < HUB_PATIENCE_MS;
+  const waited = performance.now() - hubLostMs < HUB_PATIENCE_MS;
   banner.textContent = stalled
-    ? (waited ? 'S²I Hub has stopped updating. What is shown may be out of date.'
-      : 'S²I Hub has stopped updating, so new alerts cannot reach this page. Close S²I Hub and open it again.')
+    ? (waited ? 'S²I Hub has stopped sending the room’s state. What is shown may be out of date.'
+      : 'S²I Hub has stopped sending the room’s state, so this page cannot show what is going on. Close S²I Hub and open it again.')
     : (waited ? 'Reconnecting to S²I Hub.' : 'S²I Hub has stopped. Close this window and open S²I Hub again.');
   render();
 }
@@ -1808,10 +1842,26 @@ function hubGone(stalled = false) {
 // Once a second: an open connection that brings no state is a Hub stuck or failing, not a quiet room (B-014)
 setInterval(() => {
   if (closing.closing || liveSocket?.readyState !== WebSocket.OPEN || lastStateMs === null) return;
-  if (Date.now() - lastStateMs < STATE_STALE_MS) return;
-  stateStale = true;
+  if (performance.now() - lastStateMs < STATE_STALE_MS) return;
   hubGone(true);
 }, 1000);
+
+// Whether this state is live and may be shown. A new connection's first state is. After a stall on an open connection,
+// a state that had queued during it came first and was taken for live: two states a second apart, as the Hub sends
+// them, say it is sending again; a burst of old ones comes all at once (Codex's review of fac9b7a).
+function liveState() {
+  const now = performance.now();
+  if (!connectionHadState) {
+    connectionHadState = true;
+    return true;
+  }
+  if (!stateStale) return true;
+  if (recoverFrom === null) {
+    recoverFrom = now;
+    return false;
+  }
+  return now - recoverFrom >= STATE_RECOVER_MS;
+}
 
 let savedShape = null;   // the room as last saved, for words about its walls
 
@@ -1837,12 +1887,12 @@ function connect() {
   const socket = new WebSocket(`ws://${location.host}/ws/live`);
   liveSocket = socket;
   socket.addEventListener('open', () => {
-    hubLostMs = null;
-    lastStateMs = Date.now();   // its first state is due within a second
-    stateStale = false;
-    $('hub-lost').hidden = true;
-    if (selected) loadTimeline();
-    if (selected && page === 'history') loadEvents();
+    // connected is not yet live: the banner and the stillness stay until this connection's first state (Codex's
+    // review of fac9b7a: open hid the warning and let frames through before any state came)
+    lastStateMs = performance.now();   // its first state is due within a second
+    stateStale = true;
+    connectionHadState = false;
+    recoverFrom = null;
   });
   socket.addEventListener('close', () => {
     if (closing.closing) {
@@ -1855,12 +1905,15 @@ function connect() {
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'state') {
-      lastStateMs = Date.now();
+      lastStateMs = performance.now();
+      if (!liveState()) return;
       if (stateStale) {
         stateStale = false;
+        recoverFrom = null;
         hubLostMs = null;
         $('hub-lost').hidden = true;
-        if (selected) loadTimeline();   // what came while it was stuck
+        if (selected) loadTimeline();   // what came while it was stuck or away
+        if (selected && page === 'history') loadEvents();
       }
       hub = message;
       chooseDefault();
@@ -1879,7 +1932,7 @@ function connect() {
         framesToRun = 0;
         beads.run();
       }
-    } else if (message.type === 'points' && message.gateway === selected) {
+    } else if (message.type === 'points' && message.gateway === selected && !stateStale) {
       stage.setPoints(message);
     } else if (message.type === 'timeline' && message.entry.gateway === selected) {
       timeline.push(message.entry);

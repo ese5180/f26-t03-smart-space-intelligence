@@ -156,9 +156,10 @@ main[data-page="devices"], main[data-page="software"], main[data-page="history"]
 .views button[aria-pressed="true"] { background: var(--clay); color: var(--cream); font-weight: 700; }
 .stage-note { position: absolute; left: var(--space-5); right: var(--space-5); bottom: 14px; font-size: 15px; color: var(--walnut); pointer-events: none; }
 /* Without WebGL the room is not drawn (B-015): this says so where it would be, and its views are of nothing */
-.stage-flat { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 2 * var(--space-5)));
-  margin: 0; padding: var(--space-4) var(--space-5); border-radius: 20px; background: var(--cream); color: var(--walnut); font-size: 17px; line-height: 1.45; text-align: center; }
-.stage[data-flat="true"] .views { display: none; }
+.stage-flat { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(560px, calc(100% - 2 * var(--space-5)));
+  margin: 0; padding: var(--space-3) var(--space-4); border-radius: 16px; background: var(--cream); color: var(--walnut); font-size: 15px; line-height: 1.4; text-align: center; }
+.stage-flat[hidden] { display: none; }
+.stage[data-flat="true"] .views, .stage[data-flat="true"] .stage-note { display: none; }
 
 .update { position: absolute; z-index: 2; right: var(--space-5); bottom: var(--space-5); width: min(560px, calc(100% - 48px)); padding: var(--space-4) var(--space-5); border-radius: 20px; background: var(--cream); box-shadow: 0 6px 20px rgba(74, 47, 33, .28); }
 .stage:has(.update:not([hidden])) .stage-note { display: none; }

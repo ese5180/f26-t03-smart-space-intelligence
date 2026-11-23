@@ -207,8 +207,13 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
         for said in ("我去年摔倒了，他现在还是站不起来", "I fell last week. I can't get up before seven.",
                      "我上周摔倒了，现在早上起不来", "我摔倒过一次，我妈妈现在起不来", "他昨天晕倒了", "我差点晕倒",
                      "My dad fell last year and still can't get up the stairs", "他手机没反应了", "The TV isn't responding",
-                     "I almost fainted"):
+                     "I almost fainted", "他没有晕倒", "My father never fainted.", "我没有晕倒，我只是说她起不来",
+                     "She didn't pass out", "他从来没昏倒过"):
             self.assertNotEqual(U.call_level(said), "tell", said)
+
+    def test_not_breathing_is_the_emergency_not_a_denial(self):
+        for said in ("他没有呼吸了", "She's not breathing", "我妈妈晕倒了，没有反应"):
+            self.assertEqual(U.call_level(said), "tell", said)
 
     def test_someone_with_them_down_now_is_told_at_once(self):
         """Codex's review of 09ac4cd: both waited for a yes."""

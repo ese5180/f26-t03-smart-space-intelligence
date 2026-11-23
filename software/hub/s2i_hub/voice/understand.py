@@ -412,6 +412,13 @@ GONE = re.compile(r"昏倒|晕倒|昏过去|晕过去|不省人事|叫不醒|没
                   r"\bunconscious\b|passed out|fainted|not breathing|isn'?t breathing|stopped breathing|won'?t wake up|"
                   r"can'?t wake (him|her|them)|(isn'?t|is not|not) responding|unresponsive|won'?t respond|doesn'?t respond", re.I)
 THINGS = re.compile(r"手机|电脑|电视|遥控|机器|网络|屏幕|\b(phone|computer|tv|remote|app|screen|wi-?fi|laptop|printer)\b", re.I)
+# An event said not to have happened, taken out of its clause before anything is looked for in it: "他没有晕倒" and "My
+# father never fainted" were told at once (Codex's review of 11b729f). Not "没有呼吸" or "not breathing", which is the
+# emergency itself.
+NOT_HAPPENED = re.compile(r"(没有?|并没有?|从来没有?|从没|不曾|未)(摔倒|摔|跌倒|滑倒|晕倒|昏倒|晕过去|昏过去|倒在地上|倒地)(过)?|"
+                          r"\b(never|didn'?t|did not|hasn'?t|has not|haven'?t|have not|wasn'?t|was not|isn'?t|is not|not)\s+"
+                          r"(ever\s+|really\s+|actually\s+)?(fall|fell|fallen|faint|fainted|collapse|collapsed|pass out|passed out|"
+                          r"unconscious|on the (floor|ground))\b", re.I)
 ALMOST = re.compile(r"差点|差一点|几乎|险些|\balmost\b|\bnearly\b", re.I)
 
 
@@ -421,7 +428,7 @@ def fell_and_stuck(text):
     of 09ac4cd), or someone with them not answering or not breathing. Not a fall that is past or a habit ("我去年摔倒
     了，他现在还是站不起来", "I fell last week. I can't get up before seven.": Codex's review of ab2cf17), not "almost",
     not a phone that is not responding, and not taken back."""
-    parts = [NEGATED.sub(" ", clean(part)) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
+    parts = [NOT_HAPPENED.sub(" ", NEGATED.sub(" ", clean(part))) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
     if re.search(r"没有?摔|\bdidn'?t fall\b|\bnot fall", clean(text), re.I) or FINE_WORDS.search(clean(text)):
         return False
     for n, part in enumerate(parts):

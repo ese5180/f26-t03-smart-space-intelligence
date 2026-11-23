@@ -202,6 +202,13 @@ export class RoomStage {
     renderer.localClippingEnabled = true;
     host.prepend(renderer.domElement);
     this.renderer = renderer;
+    // The graphics process can restart while the page runs: the room stops drawing until it is back, and says so; the
+    // page, its alerts and sound go on (Codex's review of fac9b7a)
+    renderer.domElement.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();   // so the browser gives it back
+      this.showLost(true);
+    });
+    renderer.domElement.addEventListener('webglcontextrestored', () => this.showLost(false));
     const labels = new CSS2DRenderer();
     labels.domElement.className = 'labels';
     host.append(labels.domElement);
@@ -706,7 +713,31 @@ export class RoomStage {
     if (t === 1) this.flight = null;
   }
 
+  showLost(lost) {
+    this.lost = lost;
+    let note = this.host.querySelector('.stage-flat');
+    if (lost && !note) {
+      note = document.createElement('p');
+      note.className = 'stage-flat';
+      note.setAttribute('role', 'status');
+      note.textContent = 'The 3D room has stopped drawing: this computer\'s graphics restarted. Alerts, their sound and every page still work, and the room comes back by itself.';
+      this.host.append(note);
+    }
+    if (note) note.hidden = !lost;
+  }
+
+  // Each frame on its own: one that fails is said once, and the next is drawn as usual
   loop() {
+    try {
+      this.draw();
+    } catch (error) {
+      if (!this.drawFailed) console.error('S2I: drawing the room failed', error);
+      this.drawFailed = true;
+    }
+  }
+
+  draw() {
+    if (this.lost) return;
     const now = performance.now();
     const dt = Math.min(.1, (now - this.last) / 1000);
     this.last = now;

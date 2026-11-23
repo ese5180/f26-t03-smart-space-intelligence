@@ -284,7 +284,8 @@ function picture(parent, texture, w, h, x, y, base) {
 function shadeTexture(draw) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
-  draw(canvas.getContext('2d'));
+  const ctx = canvas.getContext('2d');
+  if (ctx) draw(ctx);   // made as this module loads: without 2D graphics it kept the whole page from starting
   return new THREE.CanvasTexture(canvas);
 }
 

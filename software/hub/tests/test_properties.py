@@ -21,7 +21,7 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
-from s2i_hub.care import ALERT, CHECK, OK, RETURN_MS as KEPT_MS, STILL_M, CareWatch
+from s2i_hub.care import ACK_HOLD_MS, ALERT, CHECK, OK, RETURN_MS as KEPT_MS, STILL_M, CareWatch
 from s2i_hub.gestures import BURSTS, COOLDOWN_MS, SETTLE_MS, WALK_M_S, WaveDetector
 from s2i_hub.hub import Config, Hub
 from s2i_hub.insights import Insights, blank_day
@@ -576,7 +576,7 @@ class CareMachine(RuleBasedStateMachine):
         self.care = CareWatch(check_s=10, alert_s=30, abrupt_check_s=2, abrupt_alert_s=5)
         self.now = START_MS
         self.stages = {}         # the concerns as the notes told them
-        self.quiet = {}          # acknowledged tracks and where they were
+        self.quiet = {}          # acknowledged tracks: where they were, when last seen, why, and until when (or None)
         self.told = set()        # tracks whose wave for help has been passed on, this concern
         self.steady = True       # the clock has not gone back
         self.in_view = set()
@@ -610,7 +610,9 @@ class CareMachine(RuleBasedStateMachine):
                 assert track not in self.stages, "asked twice about one concern"
                 waved_then_down = (track in self.quiet and self.quiet[track][3] == "wave" and track in self.care.watches
                                    and self.care.watches[track].floor)   # B-021, also for a track that took the watch over
-                assert track not in self.quiet or waved_then_down, "asked about someone acknowledged who has not moved"
+                # still on the floor after someone looked, they are asked about again ACK_HOLD_MS on (B-050)
+                held_over = track in self.quiet and self.quiet[track][4] is not None and self.now >= self.quiet[track][4]
+                assert track not in self.quiet or waved_then_down or held_over, "asked about someone acknowledged who has not moved"
                 self.quiet.pop(track, None)
                 self.stages[track] = CHECK
                 self.told.discard(track)
@@ -653,7 +655,7 @@ class CareMachine(RuleBasedStateMachine):
                     # a wave while up stops saying they are fine once they are on the floor (review of 11/23, B-021)
                     del self.quiet[track]
                 elif held:
-                    self.quiet[track] = (*held[:2], self.now, held[3])
+                    self.quiet[track] = (*held[:2], self.now, *held[3:])
             for track in [track for track, held in self.quiet.items() if track not in where and self.now - held[2] > KEPT_MS]:
                 del self.quiet[track]  # long enough gone not to be the same person
             self.take(self.care.frame(targets, motion, lambda track: resting, self.now, lambda x, y: x > 3, lambda track: posture))
@@ -663,8 +665,12 @@ class CareMachine(RuleBasedStateMachine):
 
     @rule()
     def someone_looks(self):
-        self.quiet = {track: (watch.x, watch.y, self.now, "ack") for track, watch in self.care.watches.items() if not watch.lost}
-        self.take(self.care.acknowledge())
+        # Only what was being asked about or told of: someone else on the floor not yet asked about is not silenced, and
+        # someone still on the floor is asked about again ACK_HOLD_MS on (B-050)
+        self.quiet = {**{track: held for track, held in self.quiet.items() if track in self.care.watches},
+                      **{track: (watch.x, watch.y, self.now, "ack", self.now + ACK_HOLD_MS if watch.floor else None)
+                         for track, watch in self.care.watches.items() if not watch.lost and watch.stage != OK}}
+        self.take(self.care.acknowledge(t_ms=self.now))
 
     @precondition(lambda self: self.in_view)
     @rule(data=st.data())
@@ -673,7 +679,7 @@ class CareMachine(RuleBasedStateMachine):
         watch = self.care.watches.get(track)
         if watch and not watch.lost and not watch.floor and watch.stage != ALERT:
             source = "ack" if watch.acked else "wave"   # acknowledged is kept until they move, waving or not
-            self.quiet[track] = watch.x, watch.y, self.now, source
+            self.quiet[track] = watch.x, watch.y, self.now, source, None
         calling = watch is not None and watch.stage != OK and (watch.floor or watch.stage == ALERT) and track not in self.told
         notes = self.care.waved(track)
         assert not calling or kinds(notes) == ["care.waved"], "a wave for help went unheard"

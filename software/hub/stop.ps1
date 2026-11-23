@@ -46,8 +46,18 @@ function Hub-Processes {
         }
         $owner = @()
     }
+    # Up from the Hub through its own processes only (its venv launcher, supervise, the launcher app): a cmd.exe in
+    # between counts only with a Hub process above it too. A shell that started two rooms' Hubs is neither's, and
+    # everything under it was taken (Codex's review of 11b729f).
+    $hubIds = New-Object System.Collections.Generic.HashSet[int]
+    foreach ($p in $all) { [void]$hubIds.Add([int]$p.ProcessId) }
     $id = if ($owner.Count) { [int]$owner[0] } else { -1 }
-    while ($byId.ContainsKey($id) -and $byId[$id].Name -match '^(python|pythonw|cmd)\.exe$' -and $mine.Add($id)) { $id = [int]$byId[$id].ParentProcessId }
+    while ($byId.ContainsKey($id)) {
+        $parent = [int]$byId[$id].ParentProcessId
+        $ours = $hubIds.Contains($id) -or ($byId[$id].Name -eq 'cmd.exe' -and $hubIds.Contains($parent))
+        if (-not $ours -or -not $mine.Add($id)) { break }
+        $id = $parent
+    }
     $grew = $true
     while ($grew) {   # and everything under them (the voice worker)
         $grew = $false
