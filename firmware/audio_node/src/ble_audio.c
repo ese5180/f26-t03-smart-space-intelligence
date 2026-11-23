@@ -96,13 +96,15 @@ static void command(const uint8_t *buf, uint16_t len)
 	}
 	switch (buf[0]) {
 	case S2I_AUDIO_DOWN_PCM: {
-		struct adpcm_state state = {.predictor = (int16_t)sys_get_le16(&buf[3]), .index = buf[5]};
-		size_t bytes = len > S2I_AUDIO_PCM_HDR_LEN ? len - S2I_AUDIO_PCM_HDR_LEN : 0;
-
-		if (len < S2I_AUDIO_PCM_HDR_LEN || len > S2I_AUDIO_DOWN_FRAME_MAX || state.index > ADPCM_INDEX_MAX) {
+		/* its length first, then its coder state: read before, a short write had the bytes after it read as
+		 * the predictor and index (review of 11/23, B-123) */
+		if (len < S2I_AUDIO_PCM_HDR_LEN || len > S2I_AUDIO_DOWN_FRAME_MAX || buf[5] > ADPCM_INDEX_MAX) {
 			audio_link_count_bad();
 			return;
 		}
+		struct adpcm_state state = {.predictor = (int16_t)sys_get_le16(&buf[3]), .index = buf[5]};
+		size_t bytes = len - S2I_AUDIO_PCM_HDR_LEN;
+
 		adpcm_decode(&state, &buf[S2I_AUDIO_PCM_HDR_LEN], bytes, pcm);
 		speaker_stream(pcm, 2 * bytes);
 		break;
