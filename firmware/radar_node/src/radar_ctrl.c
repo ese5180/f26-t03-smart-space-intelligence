@@ -471,7 +471,11 @@ static void on_frame(const uint8_t *frame, size_t len, void *user)
 		raise_peak(&sending_peak, (atomic_val_t)MIN(targets.sending_us, INT32_MAX));
 	}
 
-	last_frame_ms = k_uptime_get();
+	if (err == 0) {
+		/* only a frame read: frames that would not parse kept the stream "alive", and a radar sending only
+		 * those was never configured again (review of 11/23, B-133) */
+		last_frame_ms = k_uptime_get();
+	}
 	if (err == 0 && targets_cb != NULL) {
 		targets_cb(&targets);
 	}

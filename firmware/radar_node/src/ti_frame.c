@@ -31,6 +31,46 @@ static void discard(struct ti_framer *f, size_t n)
 {
 	memmove(f->buf, f->buf + n, f->len - n);
 	f->len -= n;
+	if (n > 0) {
+		f->scanned = 0;   /* what was looked at moved */
+	}
+}
+
+/*
+ * Where another frame's magic begins after buf[0], before end, or 0. Bytes lost on the UART leave a frame short of
+ * the length its header gives, and taken whole it ran on into the next frame: the targets came from the wrong bytes,
+ * and the next frame was lost with it (review of 11/23, B-036). Each byte is looked at once.
+ */
+static size_t magic_within(struct ti_framer *f, size_t end)
+{
+	size_t from = MAX(f->scanned, (size_t)1);
+
+	for (size_t i = from; i + sizeof(magic) <= end; i++) {
+		if (memcmp(f->buf + i, magic, sizeof(magic)) == 0) {
+			return i;
+		}
+	}
+	if (end >= sizeof(magic)) {
+		f->scanned = MAX(from, end - sizeof(magic) + 1);
+	}
+	return 0;
+}
+
+/*
+ * Whether a magic may begin in a frame's last bytes, before its end, with too few bytes yet to say: fewer than 8
+ * bytes lost put the next frame's magic across the end, where magic_within cannot see it whole. Such a frame waits
+ * for them (one whose last bytes are its own, as padding, is taken as soon as they show it).
+ */
+static bool magic_may_begin(const struct ti_framer *f, size_t size)
+{
+	for (size_t at = size > sizeof(magic) - 1 ? size - (sizeof(magic) - 1) : 1; at < size; at++) {
+		size_t have = f->len - at;
+
+		if (have < sizeof(magic) && memcmp(f->buf + at, magic, have) == 0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* Drop bytes before the next magic; keep a possible partial magic at the end. */
@@ -86,8 +126,17 @@ void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_fra
 			}
 
 			uint32_t size = get_u32(f->buf + 12);
+			/* as far as a magic beginning before its end could reach */
+			size_t next = magic_within(f, MIN(f->len, (size_t)size + sizeof(magic) - 1));
 
-			if (f->len < size) {
+			if (next > 0 && next < size) {
+				/* cut short: what there is of it goes, and the next frame is read from its start */
+				f->cut_frames++;
+				f->resync_bytes += next;
+				discard(f, next);
+				continue;
+			}
+			if (f->len < size || magic_may_begin(f, size)) {
 				break;
 			}
 			f->frames++;

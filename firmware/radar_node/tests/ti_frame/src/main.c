@@ -350,4 +350,80 @@ ZTEST(ti_frame, test_the_radars_stats_give_its_timing)
 	zassert_equal(out.processing_us, 0);
 }
 
+/* The framer, fed a stream: frames, some with bytes lost on the UART (review of 11/23, B-036) */
+
+static uint8_t stream[4096];
+static uint32_t read_frames[8];
+static int n_read, n_bad;
+
+static void on_read(const uint8_t *data, size_t len, void *user)
+{
+	struct ti_targets t;
+
+	ARG_UNUSED(user);
+	if (ti_frame_parse_targets(data, len, &t) != 0 || t.n != 1) {
+		n_bad++;
+		return;
+	}
+	read_frames[n_read++] = t.frame;
+}
+
+/* One frame numbered number with one track, put into the stream at at with lost bytes missing from pos on. */
+static size_t put_frame(size_t at, uint32_t number, size_t pos, size_t lost)
+{
+	const float track[1][2] = {{0.1f * number, 2.0f}};
+
+	start_frame();
+	add_tracks(track, 1);
+	put_u32(20, number);
+	finish_frame();
+	memcpy(&stream[at], frame, pos);
+	memcpy(&stream[at + pos], &frame[pos + lost], used - pos - lost);
+	return at + used - lost;
+}
+
+static void feed(size_t len, size_t chunk)
+{
+	static struct ti_framer framer;
+
+	ti_framer_init(&framer);
+	n_read = n_bad = 0;
+	for (size_t at = 0; at < len; at += chunk) {
+		ti_framer_feed(&framer, &stream[at], MIN(chunk, len - at), on_read, NULL);
+	}
+}
+
+ZTEST(ti_frame, test_bytes_lost_in_a_frame_lose_only_that_frame)
+{
+	/* Before, the short frame ran on into the next, was read from the wrong bytes, and the next was lost */
+	for (size_t chunk = 1; chunk <= 256; chunk *= 4) {
+		for (size_t lost = 1; lost <= 40; lost++) {
+			for (size_t pos = TI_FRAME_HEADER_LEN; pos + lost <= TI_FRAME_HEADER_LEN + 8 + TI_TRACK_LEN; pos += 23) {
+				size_t len = put_frame(0, 1, pos, lost);
+
+				len = put_frame(len, 2, 0, 0);
+				len = put_frame(len, 3, 0, 0);
+				feed(len, chunk);
+				zassert_equal(n_bad, 0, "lost %u at %u", (unsigned)lost, (unsigned)pos);
+				zassert_equal(n_read, 2, "lost %u at %u: %d read", (unsigned)lost, (unsigned)pos, n_read);
+				zassert_equal(read_frames[0], 2);
+				zassert_equal(read_frames[1], 3);
+			}
+		}
+	}
+}
+
+ZTEST(ti_frame, test_a_frame_ending_like_a_magic_waits_for_the_next_and_both_are_read)
+{
+	size_t len = put_frame(0, 1, 0, 0);
+
+	stream[len - 2] = 0x02;   /* its last bytes, its own: the start of a magic */
+	stream[len - 1] = 0x01;
+	len = put_frame(len, 2, 0, 0);
+	feed(len, 1);
+	zassert_equal(n_read, 2);
+	zassert_equal(read_frames[0], 1);
+	zassert_equal(read_frames[1], 2);
+}
+
 ZTEST_SUITE(ti_frame, NULL, NULL, NULL, NULL, NULL);

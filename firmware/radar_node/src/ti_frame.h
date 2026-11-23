@@ -43,6 +43,8 @@ struct ti_framer {
 	uint32_t frames;
 	uint32_t resync_bytes;
 	uint32_t invalid_headers;
+	uint32_t cut_frames; /* frames cut short by bytes lost on the UART: the next one's magic came first */
+	size_t scanned;      /* how far into buf no magic but the first was found, so each byte is looked at once */
 };
 
 /* Called for every complete frame; data is only valid during the call. */
