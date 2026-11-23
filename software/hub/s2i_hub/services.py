@@ -21,9 +21,10 @@ class RoomServices:
         self.settings = settings
         self.light = {"on": False, "brightness": 0, "since_ms": None, "reason": None}
         self.light_off_ms = None
-        # the tracks whose getting up lit the night path: one back in bed puts it out early, once all are; anyone else
-        # into a bed put it out on someone still on their way (Codex's review 29A), and the time it is held does
-        self.light_for = set()
+        # track: the bed it got out of, lighting the night path. Back in that bed it puts the light out early, once
+        # all are; anyone else into a bed put it out on someone still on their way (Codex's review 29A), and so did
+        # someone else under the same number, into another bed (Codex's review 34A); the time it is held does
+        self.light_for = {}
         self.unknown_until = None   # lit for someone no longer known by a number (the radar started again): to then
         self.curtain = {"position": 0.0, "from": 0.0, "target": None, "moved_ms": None}
 
@@ -38,10 +39,10 @@ class RoomServices:
         time for them, whoever else lights it and goes back to bed meanwhile (Codex's review 31A)."""
         if self.light["on"] and self.light_for and self.light_off_ms is not None:
             self.unknown_until = max(self.unknown_until or 0, self.light_off_ms)
-        self.light_for = set()
+        self.light_for = {}
 
     def _light_out(self, t_ms):
-        self.light_for = set()
+        self.light_for = {}
         self.unknown_until = None
         self.light = {"on": False, "brightness": 0, "since_ms": t_ms, "reason": None}
         self.light_off_ms = None
@@ -79,16 +80,16 @@ class RoomServices:
         is_bed = detail.get("kind") == "bed"
         if is_bed and kind == "zone.entered":
             track = detail.get("track")
-            if not self.light["on"] or track not in self.light_for:
-                return []
-            self.light_for.discard(track)
+            if not self.light["on"] or self.light_for.get(track, object()) != detail.get("zone"):
+                return []   # not one who lit it, or not back in the bed they left
+            del self.light_for[track]
             if self.light_for or (self.unknown_until is not None and t_ms < self.unknown_until):
                 return []   # someone else is still on their way
             return self._light_out(t_ms)
         if is_bed and kind == "zone.left":
             # A track that ends in the bed is someone asleep and not moving, not someone getting up.
             if not detail.get("lost") and in_hours(minute_of_day, minutes(path["from"]), minutes(path["to"])):
-                self.light_for.add(detail.get("track"))
+                self.light_for[detail.get("track")] = detail.get("zone")
                 return self._light_on(t_ms, "left the bed")
         elif self.light["on"]:
             self.light_off_ms = t_ms + path["hold_s"] * 1000  # still on the way

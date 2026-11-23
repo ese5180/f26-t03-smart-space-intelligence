@@ -1628,9 +1628,15 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         by then. 2 s with no frame before the new run's first is a new run already."""
         self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6080: "subscribed"}, again_at=6080), [(6017, True)])
 
+    @unittest.expectedFailure
     def test_a_new_run_first_seen_at_the_mornings_look_is_not_the_one_by_the_bed_up(self):
         """Codex's review 34A: track 1 by the bed, held by the walkway over its edge; 2.2 s with no frame, then the new
-        run's track 1 far off at the very look at 10:00, the new link said after it: taken for them up."""
+        run's track 1 far off at the very look at 10:00, the new link said after it: taken for them up.
+
+        Known to fail, and kept to say so: a new run whose first frames never came, numbered on from the last, and whose
+        new link is said after its first frame, cannot be told from the frames the Hub has. Neither a gap nor the pace of
+        the numbers tells it (the gateway stamps a frame when it sends it: Codex's reviews 35A and 36A). It wants the run
+        said in the frames themselves, from gateway 0.3.21."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
 
@@ -1692,6 +1698,46 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
                                         diagnostics={10: "subscribed", 1090: "subscribed"})
         self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
         self.assertIsNone(state.routines.night["up_at"])
+
+    def test_frames_sent_late_one_after_the_other_are_the_same_run(self):
+        """Codex's review 36A: frames 48 and 49, the second sent 1.2 s later (the gateway stamps a frame as it sends it,
+        and its sending waited): taken for a new run by their pace, and the one by the bed, up, was asked at 10:00."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+
+        def people_at(n):
+            if n < 88:
+                return [{"id": 1, "x_mm": 1100, "y_mm": 2000 + max(0, 70 - n) * 100}] if n >= 50 else None
+            if n < 100:
+                return None   # sent 1.2 s late
+            return [{"id": 1, "x_mm": 2200, "y_mm": 2000}]   # the same one, further into the walkway
+        state, notes = self.radar_again([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                        datetime(2026, 11, 24, 9, 59, 50), people_at, again_at=10_000,
+                                        number_at=lambda n: n if n < 88 else n - 12, diagnostics={45: "subscribed"})
+        self.assertTrue(state.routines.seen_up)
+        self.assertEqual([n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"], [])
+
+    def test_a_second_new_link_soon_after_a_run_the_frames_showed_is_a_new_run_too(self):
+        """Codex's review 36A: the radar's board set going again in one link (its frames back to 1) at 09:59:42; by the
+        bed's edge in that run; 1.5 s later a new link, said before any of its frames came; at 10:00 its track 1 far
+        off: the new link was taken for the run the frames had shown, and the one by the bed for up."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+
+        def people_at(n):
+            if n < 20:
+                return []
+            if n < 35:   # the new run (frames from 1): to the bed's edge, into the walkway
+                return [{"id": 1, "x_mm": 1100, "y_mm": 2000 + max(0, 33 - n) * 100}]
+            if n < 180:
+                return None   # the second link: none of its first frames come
+            return [{"id": 1, "x_mm": 3800, "y_mm": 2000}]   # its track 1, far off, at 10:00
+        state, notes = self.radar_again([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                        datetime(2026, 11, 24, 9, 59, 42), people_at, again_at=50,
+                                        number_at=lambda n: 210 + n if n < 20 else n - 19 if n < 35 else 111 + (n - 180),
+                                        diagnostics={10: "subscribed", 50: "subscribed"})
+        self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
+        self.assertEqual([n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"], [180])
 
     def test_a_frame_or_two_out_of_order_is_not_a_new_run(self):
         """Codex's review 32A: frame 20 and then 19, the link as it was: taken for the radar started again, and the one
