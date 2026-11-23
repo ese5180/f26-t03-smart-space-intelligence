@@ -575,8 +575,14 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(after.status_code, 200)
             self.assertEqual(int(after.headers["X-Settings-Version"]), first + 1)
             self.assertEqual(int(client.get("/api/settings").headers["X-Settings-Version"]), first + 1)
-            # numbered from when this Hub started: a page open from the last run, at its larger number, takes these
-            self.assertGreater(first, 10 ** 12)
+            # and which run of the Hub: the numbers start again in each (Codex's review 28C)
+            run = client.get("/api/settings").headers["X-Hub-Run"]
+            self.assertEqual(after.headers["X-Hub-Run"], run)
+            again = hub_in(folder.name)
+            try:
+                self.assertNotEqual(TestClient(api.create_app(again)).get("/api/settings").headers["X-Hub-Run"], run)
+            finally:
+                again.recorder.close()
         finally:
             hub.recorder.close()
 

@@ -59,8 +59,12 @@ async function settle() {
   out.push({after_latest: events.length, behind: eventsBehind, newest: events.at(-1).id});
   for (let n = 0; n < 1200; n++) addEvent({id: ${NEWEST} + 2 + n, kind: 'zone.entered', t_ms: 1});
   out.push({after_many_live: events.length, rows: $('event-rows').children.length});
-  // Show earlier and then Show latest, the latest answered first (Codex's review 22C)
+  // Show latest with more than EVENTS_KEPT after its page: the newest kept, the oldest for Show earlier
+  // (Codex's review 28C). The stand-in store ends at ${NEWEST}; what came over the socket is not in it.
   await loadEvents(false);
+  const over_latest = {count: events.length, newest: events.at(-1).id, behind: eventsBehind,
+                       earlier_shown: !$('events-earlier').hidden};
+  // Show earlier and then Show latest, the latest answered first (Codex's review 22C)
   for (let i = 0; i < 5; i++) await loadEvents(true);
   holding = true;
   const earlier = loadEvents(true);
@@ -69,7 +73,7 @@ async function settle() {
   await latest;
   pending[0]();
   await earlier;
-  out.push({crossed: events.length, behind: eventsBehind, oldest: events[0].id, newest: events.at(-1).id});
+  out.push({crossed: events.length, behind: eventsBehind, oldest: events[0].id, newest: events.at(-1).id, over_latest});
   // another group asked for: an alarm while its first page is coming goes in, and Show earlier then asks nothing
   // (Codex's review 24C)
   holding = false;
@@ -137,6 +141,35 @@ async function settle() {
   out.push({other_room: {behind_room, asked_rooms, has_other: events.some((e) => e.id === 10001),
                          newest: events.at(-1).id, count: events.length}});
   selected = 'gw-1';
+  // behind, Show latest twice in the same room and group, an alarm not yet in the store between, the second answered
+  // first: the alarm stays (Codex's review 28C)
+  holding = false;
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  const behind_twice = eventsBehind;
+  holding = true;
+  pending.length = 0;
+  const once = loadEvents(false);
+  addEvent({id: 1301, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
+  const twice = loadEvents(false);
+  pending[1]();
+  await twice;
+  pending[0]();
+  await once;
+  out.push({twice: {behind_twice, kept_alarm: events.some((e) => e.id === 1301), newest: events.at(-1).id,
+                    behind: eventsBehind}});
+  // behind, an alarm not yet in the store while nothing is asked for, and a Show latest that fails first: the one
+  // after has it
+  holding = false;
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  const behind_quiet = eventsBehind;
+  addEvent({id: 1302, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
+  failing = true;
+  await loadEvents(false);
+  failing = false;
+  const after_failing = events.some((e) => e.id === 1302);
+  await loadEvents(false);
+  out.push({quiet: {behind_quiet, after_failing, kept_alarm: events.some((e) => e.id === 1302), newest: events.at(-1).id}});
   holding = false;
   $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)

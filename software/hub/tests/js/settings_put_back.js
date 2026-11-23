@@ -9,18 +9,19 @@ const src = fs.readFileSync(process.argv[2], 'utf8')
 const fields = {};
 const field = (id) => (fields[id] ??= {id, value: '', checked: false, addEventListener() {}, closest: () => null,
   after() {}, nextElementSibling: null, dataset: {}, textContent: '', disabled: false, placeholder: '', hidden: false});
+// the headers of an answer: the Hub's number of the change and its run, when given
+const said = (version, run) => ({get: (name) => (name === 'X-Settings-Version' && version !== null ? String(version)
+  : name === 'X-Hub-Run' && run !== null ? run : null)});
 const ctx = {
   console, JSON, Math, Number, Array, Object, Promise,
   document: {getElementById: field, activeElement: null, createElement: () => field(`made-${Math.random()}`)},
   calls: [],   // each save: what it sent, and how to answer it
   gets: [],    // each read, and how to answer it
   fetch: (url, options) => new Promise((resolve) => options === undefined ? ctx.gets.push({url,
-    answer: (values, version = null) => resolve({ok: true, json: async () => values,
-      headers: {get: (name) => (name === 'X-Settings-Version' && version !== null ? String(version) : null)}})}) : ctx.calls.push({
+    answer: (values, version = null, run = null) => resolve({ok: true, json: async () => values, headers: said(version, run)})}) : ctx.calls.push({
     sent: JSON.parse(options.body),
     refuse: () => resolve({ok: false, json: async () => ({detail: [{msg: 'Value error, no'}]})}),
-    accept: (values, version = null) => resolve({ok: true, json: async () => values,
-      headers: {get: (name) => (name === 'X-Settings-Version' && version !== null ? String(version) : null)}}),
+    accept: (values, version = null, run = null) => resolve({ok: true, json: async () => values, headers: said(version, run)}),
   })),
   out: {},
 };
@@ -166,5 +167,41 @@ async function settle() {
   gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
   await reopening;
   out.reopened_quiet = {room: page.values.room_name, field: room.value, version: page.version};
+
+  // the Hub started again, its clock put back: its numbers below the last run's, its answers newer all the same, and a
+  // late answer of the last run older whatever its number (Codex's review 28C)
+  page = fresh();
+  gets.length = 0;
+  const first_run = page.open();
+  await settle();
+  gets.find((g) => g.url === API).answer({...before, room_name: 'Old live value'}, 1800000000001, 'run-a');
+  gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
+  await first_run;
+  from.value = '23:00';
+  const late = page.change(from, 'rest.night_from', 'text');   // sent to the last run, answered late
+  room.value = 'New saved value';
+  const restarted = page.change(room, 'room_name', 'text');
+  await settle();
+  calls[1].accept({...before, room_name: 'New saved value'}, 1799999940001, 'run-b');
+  await restarted;
+  calls[0].accept({...before, room_name: 'Old live value', rest: {...before.rest, night_from: '23:00'}}, 1800000000002, 'run-a');
+  await late;
+  out.restarted = {room: page.values.room_name, version: page.version, run: page.run};
+
+  // with no numbers: a save shown while the settings were being read keeps them off (Codex's review 28C)
+  page = fresh();
+  gets.length = 0;
+  room.value = 'East wing';
+  const unnumbered = page.change(room, 'room_name', 'text');
+  await settle();
+  const reading = page.open();
+  await settle();
+  calls[0].accept({...before, room_name: 'East wing'});
+  await unnumbered;
+  gets.find((g) => g.url === API).answer({...before, room_name: 'Demo room'});
+  await settle();
+  gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
+  await reading;
+  out.unnumbered = {room: page.values.room_name, field: room.value};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

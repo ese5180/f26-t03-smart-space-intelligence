@@ -86,6 +86,10 @@ class SettingsPutBack(unittest.TestCase):
                          "an older read on opening is not put back over a newer save (Codex's review 27C)")
         self.assertEqual(said["reopened_quiet"], {"room": "West wing", "field": "West wing", "version": 1},
                          "nothing saved meanwhile: what the Hub has is taken")
+        self.assertEqual(said["restarted"], {"room": "New saved value", "version": 1799999940001, "run": "run-b"},
+                         "a Hub started again is newer whatever its numbers; the last run's late answer is not (28C)")
+        self.assertEqual(said["unnumbered"], {"room": "East wing", "field": "East wing"},
+                         "no numbers: a save shown while reading keeps the read off (Codex's review 28C)")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -121,7 +125,12 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, group = json.loads(done.stdout)
+        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, group = json.loads(done.stdout)
+        self.assertEqual(twice, {"twice": {"behind_twice": True, "kept_alarm": True, "newest": 1301, "behind": False}},
+                         "Show latest again keeps what came for the first (Codex's review 28C)")
+        self.assertEqual(quiet, {"quiet": {"behind_quiet": True, "after_failing": False, "kept_alarm": True,
+                                           "newest": 1302}},
+                         "what came while behind waits for a Show latest that works")
         self.assertEqual(other_room, {"other_room": {"behind_room": True, "asked_rooms": 2, "has_other": False,
                                                      "newest": 1200, "count": 200}},
                          "another room's list has none of the last room's alarms (Codex's review 27C)")
@@ -134,12 +143,18 @@ class EventsKept(unittest.TestCase):
                          "the group's from the ask: its alarm kept, no earlier page asked for (Codex's review 24C)")
         self.assertEqual(group, {"group": 201, "kinds": ["care.alert"], "behind": False, "newest": 5000 + 9999},
                          "another group starts its own list, and a new alarm goes in (Codex's review 23C)")
-        self.assertEqual(crossed, {"crossed": 200, "behind": False, "oldest": 4801, "newest": 5000},
+        self.assertEqual(crossed["over_latest"], {"count": 1000, "newest": 6201, "behind": False, "earlier_shown": True},
+                         "the latest page and what came after it, past EVENTS_KEPT: the newest kept (Codex's review 28C)")
+        # the latest page, 4801 to 5000, and the list's own beyond the stand-in store's newest (5001 to 5201: what came
+        # over the socket stays); nothing of the earlier page answered after it
+        self.assertEqual({k: v for k, v in crossed.items() if k != "over_latest"},
+                         {"crossed": 401, "behind": False, "oldest": 4801, "newest": 5201},
                          "an earlier page answered after Show latest is not mixed in (Codex's review 22C)")
         self.assertEqual(earlier, {"after_earlier": 1000, "behind": True, "latest_shown": True, "oldest": 3801,
                                    "newest": 4800}, "further back, the newest go; Show latest is offered")
         self.assertEqual(live["after_live"], 1000, "showing earlier ones, a new one waits for Show latest")
-        self.assertEqual(latest, {"after_latest": 200, "behind": False, "newest": 5000})
+        self.assertEqual(latest, {"after_latest": 201, "behind": False, "newest": 5001},
+                         "the one that came while behind is kept for Show latest, in the store or not (Codex's 28C)")
         self.assertEqual(many, {"after_many_live": 1000, "rows": 1000})
 
 

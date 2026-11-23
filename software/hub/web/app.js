@@ -291,7 +291,7 @@ let eventsBehind = false;   // it shows earlier events, the newest left out to k
 let eventsAsked = 0;        // counts the asks for a page of History: only the last one's answer is used
 let eventsOf = null;        // the room and the group the list holds: another, and it starts again
 let eventsPaged = false;    // its first page is here: until then there is no earlier one to ask for
-let eventsCaught = null;    // while the latest page is asked for, behind: {ask, of, list} of the events that come meanwhile
+let eventsCaught = null;    // behind: {of, list} of the events that come meanwhile, of that room and group, for Show latest
 const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
@@ -1501,9 +1501,10 @@ async function loadEvents(earlier = false) {
     $('events-earlier').hidden = $('events-latest').hidden = true;
     renderEvents();
   }
-  // kept for this ask alone, of this room and group: kept for whichever answer came next, another room's alarm was
-  // joined to this one's list (Codex's review 27C)
-  eventsCaught = !earlier && eventsBehind ? {ask, of, list: []} : null;
+  // what came while behind is kept for this room and group, whichever ask of them brings the latest page: kept for
+  // whichever answer came next, another room's alarm was joined to this one's list (Codex's review 27C); kept for one
+  // ask alone, Show latest again let go an alarm not yet in the store (Codex's review 28C)
+  if (eventsCaught?.of !== of) eventsCaught = null;
   const query = new URLSearchParams({gateway: asked, limit: EVENTS_PAGE, skip: 'zone.state'});
   if (filter !== 'all') query.set('group', filter);
   if (earlier && events.length) query.set('before_id', events[0].id);
@@ -1513,22 +1514,25 @@ async function loadEvents(earlier = false) {
     if (response.ok && ask === eventsAsked && asked === selected && filter === $('event-filter').value) rows = await response.json();
   } catch { /* as if it had not been asked */ }
   if (ask !== eventsAsked) return;   // a later ask has the list
-  const caught = eventsCaught?.ask === ask && eventsCaught.of === of ? eventsCaught.list : [];
-  eventsCaught = null;
-  if (rows === null || of !== eventsOf) return;   // failed: the list as it was, still behind
+  if (rows === null || of !== eventsOf) return;   // failed: the list as it was, still behind, what came kept
   eventsPaged = true;
+  const caught = !earlier && eventsCaught?.of === of ? eventsCaught.list : [];
+  if (!earlier) eventsCaught = null;
   const last = rows.at(-1)?.id ?? 0;   // what came over the socket while this was asked for stays (third review)
   const after = earlier ? [] : [...events, ...caught].filter((e) => e.id > last);
   const seen = new Set();
   events = earlier ? [...rows, ...events] : [...rows, ...after].filter((e) => !seen.has(e.id) && seen.add(e.id));
   if (!earlier) eventsBehind = false;
-  if (events.length > EVENTS_KEPT) {
+  const over = events.length > EVENTS_KEPT;
+  if (over && earlier) {
     // further back, the newest go: page after page of Show earlier grew the list and the table past EVENTS_KEPT
     // (Codex's review 19B); Show latest brings them back
     events = events.slice(0, EVENTS_KEPT);
     eventsBehind = true;
+  } else if (over) {
+    events = events.slice(-EVENTS_KEPT);   // the latest with what came meanwhile: the oldest go, for Show earlier
   }
-  $('events-earlier').hidden = rows.length < EVENTS_PAGE;
+  $('events-earlier').hidden = rows.length < EVENTS_PAGE && !(over && !earlier);
   $('events-latest').hidden = !eventsBehind;
   renderEvents();
 }
@@ -1558,7 +1562,10 @@ const EVENTS_KEPT = 1000;
 
 function addEvent(entry) {
   if (eventsBehind) {   // showing earlier ones: the newest are for Show latest, not this end of the list
-    if (eventsCaught?.of === `${entry.gateway ?? selected}|${$('event-filter').value}`) eventsCaught.list.push(entry);   // unless it is being asked for: then they join it
+    // and kept for it: one not yet in the store, a write of it failing for now, is not on the page Show latest reads
+    if (eventsCaught?.of !== eventsOf) eventsCaught = {of: eventsOf, list: []};
+    eventsCaught.list.push(entry);
+    if (eventsCaught.list.length > EVENTS_KEPT) eventsCaught.list.shift();
     return;
   }
   events.push(entry);
