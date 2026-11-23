@@ -271,7 +271,11 @@ const safetyBanner = new SafetyBanner();
 // Closing, or switching off, would end a check-in or an alarm in a real room: the dialog says so first
 const someoneMayNeedHelp = () => Boolean(hub?.gateways.some((g) => g.kind === 'gateway' && g.care && g.care.stage !== 'remind'))
   || ['asking', 'alarm'].includes(hub?.voice?.state);
-const closing = new Closing(someoneMayNeedHelp);
+const closing = new Closing(someoneMayNeedHelp, () => {
+  if (liveSocket?.readyState === WebSocket.OPEN || liveSocket?.readyState === WebSocket.CONNECTING) return;
+  hubGone();
+  connect();
+});
 const power = new Power(someoneMayNeedHelp);
 const boardsCard = new BoardsCard((t) => moment(t));
 let hub = null;
@@ -432,13 +436,18 @@ async function play(recording) {
   await selectSource(REPLAY_TAB);
 }
 
+// What a real room's gateway is called, the same on its tab and in the alarm bar: the bar said "Gateway 1" of the tab
+// called by its board's name (review of 11/23, B-079). Two gateways were both called "Gateway", one of them never
+// found (11/20): numbered. One that says which board it is goes by that board's name (11/21: every board one to one).
+function gatewayName(g) {
+  const gateways = (hub?.gateways ?? []).filter((x) => x.kind === 'gateway');
+  return g.board?.name ?? `Gateway${gateways.length > 1 ? ` ${gateways.indexOf(g) + 1}` : ''}`;
+}
+
 function renderSources() {
   const tabs = [];
-  // Two gateways were both called "Gateway", one of them never found (11/20): numbered, and the missing one greyed
-  const gateways = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway');
   for (const g of hub?.gateways ?? []) {
-    // A gateway that says which board it is goes by that board's name (11/21: every board one to one)
-    if (g.kind === 'gateway') tabs.push([g.id, g.board?.name ?? `Gateway${gateways.length > 1 ? ` ${gateways.indexOf(g) + 1}` : ''}`, !g.connected]);
+    if (g.kind === 'gateway') tabs.push([g.id, gatewayName(g), !g.connected]);   // the missing one greyed
     if (g.kind === 'simulator') tabs.push([g.id, 'Practice', false]);
   }
   const nav = $('sources');
@@ -520,7 +529,10 @@ function allGood(g) {
 function sentence(g) {
   const healthy = allGood(g);
   if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
-  if (myDrill()) return drillWords(myDrill());
+  // A drill's result, once it is over, does not stand over a concern: the headline went on saying "Every area was
+  // seen" while the card said someone may need help (review of 11/23, B-078)
+  const concern = g?.care && ['check', 'alert'].includes(g.care.stage);
+  if (myDrill() && (myDrill().running || !concern)) return drillWords(myDrill());
   if (g?.kind === 'gateway' && g.nodes?.radar && !g.nodes.radar.certified) {
     return {line: 'The radar node is not certified', note: `${g.nodes.radar.name} is connected, and nothing it sends is used. If it is yours, certify it in Devices, Boards.`, tone: 'warn'};
   }
@@ -1129,7 +1141,7 @@ function liveConcerns() {
   const gateways = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway');
   const rank = {check: 1, alert: 2};
   return gateways.filter((g) => g.care && rank[g.care.stage])
-    .map((g) => ({g, name: `Gateway${gateways.length > 1 ? ` ${gateways.indexOf(g) + 1}` : ''}`, rank: rank[g.care.stage]}))
+    .map((g) => ({g, name: gatewayName(g), rank: rank[g.care.stage]}))
     .sort((a, b) => b.rank - a.rank);
 }
 
@@ -1158,7 +1170,9 @@ function renderCareBar() {
   const words = careWords(g.care, g);
   bar.dataset.stage = g.care.stage;
   bar.dataset.gateway = g.id;
-  const title = `${words.title}${concerns.length > 1 ? ` (${name})` : ''}`;
+  // the room named whenever there is more than one: with one alarm of two rooms, it did not say which (B-079)
+  const rooms = (hub?.gateways ?? []).filter((x) => x.kind === 'gateway').length;
+  const title = `${words.title}${concerns.length > 1 || rooms > 1 ? ` (${name})` : ''}`;
   $('care-bar-title').textContent = /[?!.]$/.test(title) ? title : `${title}.`;
   readOut($('care-bar-title').textContent);
   const more = (g.open ?? 1) > 1 ? ` ${g.open} concerns are open here.` : '';
@@ -1448,16 +1462,35 @@ function shownInEvents(entry) {
   return entry.kind !== 'zone.state' && (filter === 'all' || eventGroup(entry.kind) === filter);
 }
 
+function eventRow(entry) {
+  const row = document.createElement('tr');
+  row.dataset.kind = eventGroup(entry.kind);
+  row.append(Object.assign(document.createElement('td'), {textContent: today(entry.t_ms) ? time(entry.t_ms) : `${day(entry.t_ms)}, ${time(entry.t_ms)}`}),
+    Object.assign(document.createElement('td'), {textContent: describe(entry)}));
+  return row;
+}
+
 function renderEvents() {
   const rows = events.filter(shownInEvents).slice().reverse();
   $('events-empty').hidden = rows.length > 0;
-  $('event-rows').replaceChildren(...rows.map((entry) => {
-    const row = document.createElement('tr');
-    row.dataset.kind = eventGroup(entry.kind);
-    row.append(Object.assign(document.createElement('td'), {textContent: today(entry.t_ms) ? time(entry.t_ms) : `${day(entry.t_ms)}, ${time(entry.t_ms)}`}),
-      Object.assign(document.createElement('td'), {textContent: describe(entry)}));
-    return row;
-  }));
+  $('event-rows').replaceChildren(...rows.map(eventRow));
+}
+
+// One more event as it happens: its row at the top, and no more than EVENTS_KEPT kept. The list grew all night and the
+// whole table was made again for each one (review of 11/23, B-077); Show earlier brings back what went.
+const EVENTS_KEPT = 1000;
+
+function addEvent(entry) {
+  events.push(entry);
+  if (events.length > EVENTS_KEPT) {
+    events.splice(0, events.length - EVENTS_KEPT);
+    $('events-earlier').hidden = false;
+  }
+  if (page !== 'history') return;
+  const body = $('event-rows');
+  body.prepend(eventRow(entry));
+  while (body.children.length > EVENTS_KEPT) body.lastElementChild.remove();
+  $('events-empty').hidden = true;
 }
 
 function facts(rows) {
@@ -2051,10 +2084,7 @@ function connect() {
       if (timeline.length > TIMELINE_LIMIT) timeline.shift();
       renderRecent();
       announce(message.entry);
-      if (shownInEvents(message.entry) && !events.some((e) => e.id === message.entry.id)) {
-        events.push(message.entry);
-        if (page === 'history') renderEvents();
-      }
+      if (shownInEvents(message.entry) && !events.some((e) => e.id === message.entry.id)) addEvent(message.entry);
       if (HISTORY_EVENTS.has(message.entry.kind)) loadHistory();
       if (page === 'devices' && ['drill.fall', 'drill.full'].includes(message.entry.kind)) loadFalls();
     }

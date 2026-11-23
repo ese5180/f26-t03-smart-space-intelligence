@@ -5,6 +5,7 @@
 const $ = (id) => document.getElementById(id);
 const GIVE_UP_MS = 45_000;   // stop.ps1 waits 20 s for the Hub and then stops it outright: it is over well before this
 const AGAIN = 'To open S²I again, use S2I Hub on the desktop.';
+const LOOK_AGAIN_MS = 3000;   // once closed, how often the page looks whether the Hub is there again
 
 function lines(done) {
   const said = [];
@@ -16,11 +17,13 @@ function lines(done) {
 }
 
 export class Closing {
-  constructor(needsHelp) {
+  constructor(needsHelp, reconnect = () => {}) {
     this.needsHelp = needsHelp;   // () => whether someone may need help now, which closing would end
+    this.reconnect = reconnect;   // () => the page connects to the Hub again, if it is not connected
     this.closing = false;
     this.closed = false;
     this.timer = null;
+    this.looking = null;
     $('close-open').addEventListener('click', () => this.ask());
     $('close-dialog').addEventListener('close', () => {
       if ($('close-dialog').returnValue === 'close') this.close();
@@ -53,9 +56,24 @@ export class Closing {
     if (done.by === 'hub') this.finished(lines(done));
   }
 
-  // The Hub's socket closed while closing: it has stopped
+  // The Hub's socket closed while closing: it has stopped. Or it was started again (supervise, the desktop): the page
+  // keeps looking, and says so if it is, rather than stand still showing it closed (review of 11/23, B-076)
   gone() {
     if (!this.closed) this.finished([]);
+    clearInterval(this.looking);
+    this.looking = setInterval(async () => {
+      try {
+        if ((await fetch('/api/windows', {cache: 'no-store'})).ok) this.cameBack();
+      } catch { /* still closed */ }
+    }, LOOK_AGAIN_MS);
+  }
+
+  cameBack() {
+    clearInterval(this.looking);
+    this.looking = null;
+    this.closed = false;
+    this.closing = false;
+    this.show('S²I Hub is running again', [], 'It was started again after it closed. Go back to see the room.', true);
   }
 
   finished(said) {
@@ -70,8 +88,11 @@ export class Closing {
     this.show('S²I Hub is still running', [], `${why ?? 'It did not close.'} Try again, or use Close S2I Hub on the desktop.`, true);
   }
 
+  // Back to the page, connected again if the connection went: hidden over a closed connection, the page stood still with
+  // no word of it (B-076)
   back() {
     $('closed-screen').hidden = true;
+    this.reconnect();
   }
 
   show(title, said, note, canGoBack = false) {
