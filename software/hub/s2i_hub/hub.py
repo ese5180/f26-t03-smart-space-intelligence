@@ -450,7 +450,8 @@ class Hub:
                 kind = "notify.failed" if error else "notify.sent"
                 self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
             if results and care:
-                self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error]}
+                self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error],
+                                             "all_failed": all(error for _, error in results)}
             if not urgent or wait_s is None or not any(error for _, error in results):
                 return
             await asyncio.sleep(wait_s)

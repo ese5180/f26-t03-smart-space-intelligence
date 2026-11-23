@@ -23,13 +23,14 @@ import time
 from . import brain, llm, lmstudio, replies, room_facts
 from .assistant import Assistant
 from .gateway_link import GatewayLink
-from .link import MIC_PLAYING, NodeLink, RATE, find_port
+from .link import MIC_PLAYING, RATE, find_port
 from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
 ALERT_VOLUME = 60            # the question, "staff are told", "help" and the siren are never quieter than this
-ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told", "confirm_help")
+ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told", "confirm_help", "help_unset", "told_unset")
+UNREACHED_FOR_MS = 10 * 60_000   # a message to staff that failed on every way this recently: it says nobody was reached
 PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clause can take this long
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
@@ -116,12 +117,9 @@ class VoiceService:
     async def start(self):
         self.loop = asyncio.get_running_loop()
         if self.link is None:
-            # Through the room's gateway (11/21: the computer is not connected to the speaker node); a port named in
-            # Settings only for the bench
-            if self.settings["port"] in ("auto", "gateway"):
-                self.link = GatewayLink(self.hub, self.gateway, on_mic=self._mic, on_far=self._far)
-            else:
-                self.link = NodeLink(self.settings["port"], on_mic=self._mic, on_far=self._far)
+            # Through the room's gateway, always (11/21: the computer is not connected to the speaker node). A port saved
+            # in Settings before 11/23 is not used: it went round the gateway and the node's certification (B-100).
+            self.link = GatewayLink(self.hub, self.gateway, on_mic=self._mic, on_far=self._far)
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:
@@ -295,13 +293,31 @@ class VoiceService:
 
     # What the assistant asks of the room (act)
 
+    UNREACHED = {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"}
+
+    def _honest(self, key):
+        """"Staff are coming" only when they can be: with no way of telling them set up, or every way failing the last
+        time, it says the alarm is raised but nobody reached, and to call out (review of 11/23, B-153: it promised staff
+        were on their way with nothing set up to tell them)."""
+        if key not in self.UNREACHED:
+            return key
+        try:
+            ways = self.hub.staff()["ways"]
+            last = self.hub.staff_last.get(self.gateway() or "")
+            failed = (isinstance(last, dict) and last.get("all_failed") is True
+                      and time.time() * 1000 - last["t_ms"] < UNREACHED_FOR_MS)
+            unreached = (isinstance(ways, list) and not ways) or failed
+        except Exception:
+            return key   # never a reason to say nothing
+        return self.UNREACHED[key] if unreached else key
+
     def say(self, key, lang, chime=False, then=None, text=None, parts=None):
         """Says a fixed reply (key), its own words (text), or several of either one after another (parts, as (key,
         own words or None)). Fixed replies are ready-made, so a reply in parts starts with them while the new sentence
         is still being made, rather than waiting for all of it to be made as one (11/19)."""
         self._level(key in ALERT_KEYS or any(part in ALERT_KEYS for part, _ in parts or []) or self.assistant.alarm)
         spoken = []
-        for part_key, own in parts or [(key, text)]:
+        for part_key, own in [(self._honest(k), o) for k, o in (parts or [(key, text)])]:
             words, voice = (own, replies.HEARD.get(lang, "en")) if own else replies.reply(part_key, lang)
             if not spoken or spoken[-1][0] != words:
                 spoken.append((words, voice, not own))

@@ -72,7 +72,6 @@ export class VoicePage {
     const text = (id, key, blank) => $(id).addEventListener('change', () => this.change({[key]: $(id).value.trim() || blank}));
     text('voice-llm-url', 'llm_url', 'http://127.0.0.1:1234/v1');
     text('voice-llm-model', 'llm_model', 'qwen3.5-4b');
-    text('voice-port', 'port', 'auto');
     text('voice-gateway', 'gateway', 'auto');
     $('voice-asks').addEventListener('change', () => this.change({max_asks: Number($('voice-asks').value)}));
     $('voice-word-add').addEventListener('click', () => this.addWord());
@@ -133,7 +132,6 @@ export class VoicePage {
     $('voice-asks').value = v.max_asks;
     $('voice-llm-url').value = v.llm_url;
     $('voice-llm-model').value = v.llm_model;
-    $('voice-port').value = v.port;
     $('voice-gateway').value = v.gateway;
     this.showRanges();
     this.showWords();

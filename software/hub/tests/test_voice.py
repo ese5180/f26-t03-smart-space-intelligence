@@ -662,11 +662,14 @@ class AssistantTests(unittest.TestCase):
         hear(a, "救命", 0)
         self.assertEqual(act.done, [])
 
-    def test_pain_said_with_nobody_asking_is_not_a_call(self):
-        """"好痛" to someone else in the room is not for the assistant; a call has to be a call."""
+    def test_pain_said_with_nobody_asking_is_asked_about_not_told(self):
+        """"好痛" may be said to someone else in the room, so staff are not told; but it is asked about, at most every
+        2 minutes: "我摔倒了" and "叫救护车" said to nobody were heard as nothing (review of 11/23, B-030)."""
         a, act = self.assistant()
         hear(a, "我腿好痛", 0)
-        self.assertEqual(act.done, [])
+        self.assertEqual(act.done, [("say", "confirm_help", "zh")])
+        hear(a, "我腿好痛", 60_000)
+        self.assertNotIn(("spoken", "help"), act.done)
 
     def test_unclear_is_asked_again_then_left_to_the_hubs_timers(self):
         a, act = self.assistant(Act(llm=U.Meaning(U.UNCLEAR, source="llm")), max_asks=2)

@@ -402,7 +402,9 @@ class VoiceSettings(BaseModel):
     tts: Literal["0.6B", "1.7B"] = "0.6B"
     style: str = Field(default="", max_length=200)
     speaker: Literal["serena", "vivian", "uncle_fu", "dylan", "eric"] = "serena"   # the voice's Mandarin speakers
-    port: str = Field(pattern=r"^(auto|COM\d{1,3}|/dev/[\w./-]{1,60})$")
+    # Through the gateway only: the computer never connects to the speaker node (11/21); a COM port here was a way round
+    # the gateway and the node's certification in the product (review of 11/23, B-100). The bench uses voice/link.py.
+    port: Literal["auto", "gateway"]
     gateway: str = Field(min_length=1, max_length=40)
     wake_words: list[str] = Field(min_length=1, max_length=8)
     awake_s: int = Field(ge=3, le=60)

@@ -4,6 +4,8 @@ Mandarin, which has no Cantonese voice yet; a language with no table at all is a
 
 REPLIES = {
     "zh": {
+        "help_unset": "好，我已经发出求助警报，但现在联系不上工作人员。请你大声呼救，或者打电话找人帮忙。",
+        "told_unset": "我已经发出求助警报，但还没联系上工作人员。请你大声呼救，或者打电话找人帮忙。",
         "ask": "你还好吗？要不要我叫人来帮你呀？没事的话，跟我说一声“我没事”就好。",
         "ask_again": "我刚才没听清楚。你还好吗？要叫人来帮你吗？没事的话，说一声“我没事”就好。",
         "fine": "那就好，没事就好。有事随时叫我哦。",
@@ -22,6 +24,8 @@ REPLIES = {
         "test": "你好呀，我是小i。",
     },
     "en": {
+        "help_unset": "Okay, I've raised the alarm, but I can't reach the staff right now. Please call out for help, or phone someone.",
+        "told_unset": "I've raised the alarm, but I haven't reached the staff. Please call out for help, or phone someone.",
         "ask": "Are you okay? Do you want me to get someone to help? If you're fine, just tell me \"I'm fine\".",
         "ask_again": "Sorry, I didn't quite catch that. Are you okay? Should I get someone? If you're fine, just say \"I'm fine\".",
         "fine": "Oh good, glad you're okay. Just call me if you need anything.",
@@ -40,6 +44,8 @@ REPLIES = {
         "test": "Hi there, I'm S2I.",
     },
     "ja": {
+        "help_unset": "わかりました。警報を出しましたが、今スタッフに連絡できません。大きな声で助けを呼ぶか、電話で誰かを呼んでください。",
+        "told_unset": "警報を出しましたが、まだスタッフに連絡できていません。大きな声で助けを呼ぶか、電話で誰かを呼んでください。",
         "ask": "大丈夫ですか？助けが必要ですか？大丈夫なら、「大丈夫」と言ってください。",
         "ask_again": "よく聞こえませんでした。助けが必要ですか？大丈夫なら、「大丈夫」と言ってください。",
         "fine": "よかった。何かあったら、いつでも呼んでくださいね。",
@@ -58,6 +64,8 @@ REPLIES = {
         "test": "こんにちは、S2Iです。",
     },
     "ko": {
+        "help_unset": "알겠습니다. 경보를 울렸지만 지금 직원에게 연락이 되지 않아요. 큰 소리로 도움을 요청하거나 전화로 사람을 불러 주세요.",
+        "told_unset": "경보를 울렸지만 아직 직원에게 연락이 되지 않았어요. 큰 소리로 도움을 요청하거나 전화로 사람을 불러 주세요.",
         "ask": "괜찮으세요? 도움이 필요하세요? 괜찮으시면 \"괜찮아요\"라고 말해 주세요.",
         "ask_again": "잘 못 들었어요. 도움이 필요하세요? 괜찮으시면 \"괜찮아요\"라고 말해 주세요.",
         "fine": "다행이에요. 필요하면 언제든 불러 주세요.",
@@ -76,6 +84,8 @@ REPLIES = {
         "test": "안녕하세요, S2I입니다.",
     },
     "es": {
+        "help_unset": "De acuerdo, he activado la alarma, pero ahora no puedo avisar al personal. Pida ayuda en voz alta o llame a alguien por teléfono.",
+        "told_unset": "He activado la alarma, pero no he podido avisar al personal. Pida ayuda en voz alta o llame a alguien por teléfono.",
         "ask": "¿Está bien? ¿Necesita ayuda? Si está bien, diga «estoy bien».",
         "ask_again": "No le he entendido. ¿Necesita ayuda? Si está bien, diga «estoy bien».",
         "fine": "Qué bien, me alegro. Llámeme si necesita algo.",
@@ -94,6 +104,8 @@ REPLIES = {
         "test": "Hola, soy S2I.",
     },
     "fr": {
+        "help_unset": "D'accord, j'ai déclenché l'alarme, mais je ne peux pas joindre le personnel pour l'instant. Appelez à l'aide ou téléphonez à quelqu'un.",
+        "told_unset": "J'ai déclenché l'alarme, mais je n'ai pas pu joindre le personnel. Appelez à l'aide ou téléphonez à quelqu'un.",
         "ask": "Ça va ? Avez-vous besoin d'aide ? Si tout va bien, dites « ça va ».",
         "ask_again": "Je n'ai pas bien entendu. Avez-vous besoin d'aide ? Si tout va bien, dites « ça va ».",
         "fine": "Tant mieux, je suis content. Appelez-moi si besoin.",
@@ -112,6 +124,8 @@ REPLIES = {
         "test": "Bonjour, je suis S2I.",
     },
     "de": {
+        "help_unset": "In Ordnung, ich habe Alarm ausgelöst, kann das Personal aber gerade nicht erreichen. Rufen Sie laut um Hilfe oder rufen Sie jemanden an.",
+        "told_unset": "Ich habe Alarm ausgelöst, aber das Personal noch nicht erreicht. Rufen Sie laut um Hilfe oder rufen Sie jemanden an.",
         "ask": "Geht es Ihnen gut? Brauchen Sie Hilfe? Wenn alles in Ordnung ist, sagen Sie „mir geht's gut“.",
         "ask_again": "Ich habe Sie nicht verstanden. Brauchen Sie Hilfe? Wenn alles in Ordnung ist, sagen Sie „mir geht's gut“.",
         "fine": "Schön, das freut mich. Rufen Sie mich, wenn Sie etwas brauchen.",

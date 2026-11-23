@@ -45,6 +45,8 @@ SIREN_MS = 30_000         # how long that siren sounds: 6 rounds of 3.2 s and 5 
 TOLD_MOST_MS = 12_000     # "staff are told" not over this long after it was begun: the siren sounds anyway
 ASK_MOST_MS = 25_000      # a question not over this long after it was begun was never heard: it is asked again
 CALLS_AFTER_FINE_MS = 20_000   # after "I'm fine", a call or "I feel unwell" needs no name this long
+UNPROMPTED_AGAIN_MS = 30_000   # asked "shall I call the staff?" about a call said to nobody: another this soon tells them
+UNPROMPTED_EVERY_MS = 120_000  # and that is asked at most this often
 REMIND_MS = 30_000        # "staff are told" said again, on its name or a call during a quiet alarm, at most this often
 THINK_FILLER_S = 1.5      # the model has not answered this long: "let me think", so the room knows it was heard
 FILLER_WAIT_S = 4.0       # an answer waits at most this long for "let me think" to finish
@@ -89,6 +91,7 @@ class Assistant:
         self._clock = 0              # the latest time given, for callbacks that come with none
         self.keyword_ms = None       # when the keyword spotter last heard a wake word that no sentence has used yet
         self.confirming_ms = None    # when it asked whether to call the staff, the model having heard a call for help
+        self.unprompted_ms = None    # when it last asked that about a call said to nobody in particular
         self.confirm_pending = None  # that question is to be said; the wait for its answer starts once it has been
         self.stretch_ms = None       # when the stretch of speech being heard (or last heard) began
         self.quiet_ms = 0            # when that speech stopped; None while someone is speaking
@@ -564,10 +567,20 @@ class Assistant:
         if not awake:
             meaning = U.by_rules(said)
             self._note(meaning, text, lang, woke)
-            # A call said on its own, at any time, even beside other words ("我摔倒了！救命！": sixth review)
-            alone = any(U.call_alone(part) for part in re.split(r"[，,。！？!?；;.]+", said) if part.strip())
-            if meaning.kind == U.HELP and meaning.source != "unwell" and self.voice["help_anytime"] and alone:
+            # Said to nobody in particular: a clear call, with nothing but distress beside it ("我摔倒了！救命！": sixth
+            # review; "我摔倒了，起不来"), tells staff at once. Anything else that may be one ("快来，吃饭了", "救命，太好笑了",
+            # "有人吗", "I fell"), is asked about first, at most every 2 minutes, and called again soon after, it is told
+            # (review of 11/23, B-011, B-030: two alarms in one night with nobody needing help, and "叫救护车" heard as nothing)
+            call = U.unprompted_call(said) if self.voice["help_anytime"] else None
+            if call == "ask" and self.unprompted_ms is not None and now - self.unprompted_ms < UNPROMPTED_AGAIN_MS:
+                call = "tell"
+            if call == "tell":
+                self.unprompted_ms = None
                 self._call_for_help(reply_lang)
+            elif call == "ask" and (self.unprompted_ms is None or now - self.unprompted_ms >= UNPROMPTED_EVERY_MS):
+                self.unprompted_ms = now
+                self.confirm_pending = True
+                self._say_pieces([("confirm_help", None)], reply_lang)
             return meaning
         if not woke and self._someone_else(voice):
             maybe_help = await self._may_be_help(said, now)
@@ -634,7 +647,7 @@ class Assistant:
                     break
                 continue
             meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke, goodbyes)
-            if last and meaning.kind == U.HELP and meaning.source in ("brain", "unwell") and any(
+            if last and meaning.kind == U.HELP and meaning.source in ("brain", "unwell", "generic") and any(
                     U.by_rules(later).kind == U.HELP and U.by_rules(later).source == "rules" for later in parts[n + 1:]):
                 # "我胸口好闷！救命！": the call after it is not waited on behind "shall I call the staff?" (sixth review)
                 self.confirming_ms = self.confirm_pending = None
@@ -656,7 +669,7 @@ class Assistant:
         first = first or U.Meaning(U.NONE)
         self._note(first, text, lang, woke)
         if self.interrupts != epoch:
-            if first.kind == U.HELP and first.source in ("brain", "unwell"):
+            if first.kind == U.HELP and first.source in ("brain", "unwell", "generic"):
                 if self.asking or self.alarm:
                     # Only the model (or "I feel unwell") heard a call, and the question began meanwhile: staff are
                     # told rather than the call lost (fourth review)
@@ -753,7 +766,11 @@ class Assistant:
                         "chat": "chat", "others": U.OTHERS}.get(thought["intent"], U.UNCLEAR)
                 meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain",
                                     volume=thought.get("volume"))
-        if meaning.kind == U.HELP and meaning.source in ("brain", "unwell"):
+        if meaning.kind == U.HELP and meaning.source == "rules" and U.only_generic_help(clause):
+            # A call only by words said for any favour ("帮我查一下天气", "Can you help me set a timer?"): asked about
+            # first, as the model's are; they told staff at once (review of 11/23, B-012)
+            meaning = U.Meaning(U.HELP, source="generic")
+        if meaning.kind == U.HELP and meaning.source in ("brain", "unwell", "generic"):
             # Only the model heard a call for help in it: ask before telling staff (11/19, "what can you do for me?")
             self.confirm_pending = True
             return meaning, ("confirm_help", None), True
