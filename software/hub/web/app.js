@@ -14,6 +14,7 @@ import {SoftwarePage} from './software-page.js';
 import {WifiPanel} from './wifi-panel.js';
 import {playTour} from './tour.js';
 import {RoomStage} from './stage/stage.js';
+import {FlatStage} from './stage/flat.js';
 import {ZoneEditor} from './zones.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +30,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const UPDATE_SHOWN_MS = 10 * 60 * 1000;
 const UPDATE_WAIT_MS = 3 * 60 * 1000;
 const HUB_PATIENCE_MS = 8000;
+// The Hub sends its state every second: none for this long, with the connection still open, and what is shown is no
+// longer what is going on (review of 11/23, B-014: stuck or failing, the figure still moved and new alerts never came)
+const STATE_STALE_MS = 5000;
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'lights', 'voice', 'devices', 'software', 'history', 'settings'];
@@ -214,7 +218,39 @@ const eventGroup = (kind) => {
   return ['zone.', 'room.', 'gesture.', 'service.', 'posture.'].some((start) => kind.startsWith(start)) ? 'zone' : 'device';
 };
 
-const stage = new RoomStage($('stage'), $('zone-overlay'));
+// The 3D room needs WebGL, which a crashed graphics process, a remote desktop or an old driver may not give: made
+// first thing with nothing around it, its failing kept the page from connecting, showing alerts or sounding them
+// (review of 11/23, B-015). Without it the room is not drawn and everything else goes on; any one call into the room
+// that fails later is said once in the console, and the rest of that update still runs.
+function makeStage() {
+  let made;
+  try {
+    made = new RoomStage($('stage'), $('zone-overlay'));
+  } catch (error) {
+    console.error('S2I: the 3D room could not start', error);
+    made = new FlatStage($('stage'), $('zone-overlay'), String(error?.message ?? error));
+  }
+  const failed = new Set();
+  return new Proxy(made, {
+    get(target, key) {
+      const value = target[key];
+      if (typeof value !== 'function' || key === 'constructor') return value;
+      return (...args) => {
+        try {
+          return value.apply(target, args);
+        } catch (error) {
+          if (!failed.has(key)) {
+            failed.add(key);
+            console.error(`S2I: drawing the room (${String(key)}) failed`, error);
+          }
+          return undefined;
+        }
+      };
+    },
+  });
+}
+
+const stage = makeStage();
 const editor = new ZoneEditor(stage, $('zone-overlay'), renderZoneForm);
 const beads = new DeviceString($('beads'), selectDevice);
 const branch = new DeviceString($('beads-branch'), selectDevice, BRANCH);
@@ -254,6 +290,9 @@ let closedUpdate = null;
 let said = {key: '', at: 0};
 let zoneNote = '';
 let hubLostMs = null;
+let liveSocket = null;
+let lastStateMs = null;   // when the Hub's state last came, by this page's clock
+let stateStale = false;
 let toastTimer = null;
 let heardCue = '';
 
@@ -1745,19 +1784,33 @@ async function runChecks() {
   }));
 }
 
-// What the Hub said last is no longer known, so no area may keep showing it (SRS-03).
-function hubGone() {
+// What the Hub said last is no longer known, so no area may keep showing it (SRS-03). stalled: the connection is open
+// but the Hub has stopped sending its state (B-014).
+function hubGone(stalled = false) {
   hubLostMs ??= Date.now();
   for (const g of hub?.gateways ?? []) {
     g.connected = false;
     g.alerts = [];
     for (const zone of g.zones) zone.state = 'unknown';
   }
+  stage.clear();   // nor the figure keep moving as if it were live
   const banner = $('hub-lost');
   banner.hidden = false;
-  banner.textContent = Date.now() - hubLostMs < HUB_PATIENCE_MS ? 'Reconnecting to S²I Hub.' : 'S²I Hub has stopped. Close this window and open S²I Hub again.';
+  const waited = Date.now() - hubLostMs < HUB_PATIENCE_MS;
+  banner.textContent = stalled
+    ? (waited ? 'S²I Hub has stopped updating. What is shown may be out of date.'
+      : 'S²I Hub has stopped updating, so new alerts cannot reach this page. Close S²I Hub and open it again.')
+    : (waited ? 'Reconnecting to S²I Hub.' : 'S²I Hub has stopped. Close this window and open S²I Hub again.');
   render();
 }
+
+// Once a second: an open connection that brings no state is a Hub stuck or failing, not a quiet room (B-014)
+setInterval(() => {
+  if (closing.closing || liveSocket?.readyState !== WebSocket.OPEN || lastStateMs === null) return;
+  if (Date.now() - lastStateMs < STATE_STALE_MS) return;
+  stateStale = true;
+  hubGone(true);
+}, 1000);
 
 let savedShape = null;   // the room as last saved, for words about its walls
 
@@ -1781,8 +1834,11 @@ async function loadShape(onlyKnown = false) {
 
 function connect() {
   const socket = new WebSocket(`ws://${location.host}/ws/live`);
+  liveSocket = socket;
   socket.addEventListener('open', () => {
     hubLostMs = null;
+    lastStateMs = Date.now();   // its first state is due within a second
+    stateStale = false;
     $('hub-lost').hidden = true;
     if (selected) loadTimeline();
     if (selected && page === 'history') loadEvents();
@@ -1798,6 +1854,13 @@ function connect() {
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'state') {
+      lastStateMs = Date.now();
+      if (stateStale) {
+        stateStale = false;
+        hubLostMs = null;
+        $('hub-lost').hidden = true;
+        if (selected) loadTimeline();   // what came while it was stuck
+      }
       hub = message;
       chooseDefault();
       render();
@@ -1805,7 +1868,8 @@ function connect() {
       voicePage.heard(message);
     } else if (message.type === 'shape') {
       loadShape(page === 'room');
-    } else if (message.type === 'frame' && message.gateway === selected) {
+    } else if (message.type === 'frame' && message.gateway === selected && !stateStale) {
+      // frames without the state beside them: the figure would move as if all were well (B-014)
       stage.setFrame(message);
       renderListening(message.bursts ?? 0);
       framesThisSecond += 1;

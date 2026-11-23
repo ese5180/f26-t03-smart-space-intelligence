@@ -15,13 +15,13 @@ const CLOTHES = [0xc65d35, 0x5f8a58, 0xe0a22c, 0x6fa5b0];
 const WOOD = 0xefd4a4;
 const HAIR = 0x7d4c30;
 
-const FRAME_EXPIRY_MS = 2000;  // matches the Hub: an old position is never drawn
+export const FRAME_EXPIRY_MS = 2000;  // matches the Hub: an old position is never drawn
 const FLIGHT_MS = 1100;
 const ARRIVAL_MS = 1900;
 const REFIT_MS = 250;
 const FIT_ASPECT = {model: 1.2, plan: .95};  // in a narrower window the camera moves back to keep the whole room in view
-const SAMPLE_OUTLINE = [[ROOM.x0, ROOM.y0], [ROOM.x1, ROOM.y0], [ROOM.x1, ROOM.y1], [ROOM.x0, ROOM.y1]];
-const SAMPLE_RADAR = {x: 0, y: 0, heading: 0, range: 6.2, fov: 140, height: 1.63};
+export const SAMPLE_OUTLINE = [[ROOM.x0, ROOM.y0], [ROOM.x1, ROOM.y0], [ROOM.x1, ROOM.y1], [ROOM.x0, ROOM.y1]];
+export const SAMPLE_RADAR = {x: 0, y: 0, heading: 0, range: 6.2, fov: 140, height: 1.63};
 const WAVE_MS = 2600;
 const DOWN_EASE_S = .35;
 const BED_TOP_M = .45;
