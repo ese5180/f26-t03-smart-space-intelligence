@@ -1,5 +1,6 @@
 """TCP client for one gateway: the Hub is the gateway's single LAN receiver."""
 import asyncio
+from collections import deque
 import logging
 import socket
 import time
@@ -14,6 +15,8 @@ HELLO_PERIOD_S = 10
 INFO_PERIOD_S = 2
 REQUEST_WAIT_S = .5
 OUTBOX = 16              # commands waiting for the link; one that waits longer than a session is dropped with it
+AUDIO_OUTBOX = 64        # the speaker node's frames waiting, apart: they filled the commands' places, and a light, a
+                         # binding or an alarm's event was refused while it spoke (review of 11/23, B-065)
 SEARCH_PAUSE_S = 3
 FORGET_AFTER = 3         # failed connections before a found address is searched for again
 KNOWN = 8                # addresses a gateway answered at, tried first: a hotspot or router tends to hand one out again
@@ -33,6 +36,8 @@ class GatewaySource:
         self.sink = sink
         self.known = []          # newest first
         self.outbox = asyncio.Queue(OUTBOX)
+        self.audio = deque()     # the speaker node's frames, in order, sent after the commands
+        self.more = asyncio.Event()   # something is waiting to be sent
         self.avoid = {}          # host -> until when it is not tried: another room's gateway
         self.refused = None      # why the gateway on the link now is let go, said by the Hub
 
@@ -41,22 +46,36 @@ class GatewaySource:
         self.refused = reason
 
     def send(self, kind, payload=b""):
-        """Queue a message for the gateway, sent at once if a session is up. False if too many are waiting."""
-        try:
-            self.outbox.put_nowait(protocol.envelope(kind, payload))
-        except asyncio.QueueFull:
-            return False
+        """Queue a message for the gateway, sent at once if a session is up. False if too many are waiting. The speaker
+        node's frames wait apart from the commands, which go first."""
+        message = protocol.envelope(kind, payload)
+        if kind == protocol.AUDIO_COMMAND:
+            if len(self.audio) >= AUDIO_OUTBOX:
+                return False
+            self.audio.append(message)
+        else:
+            try:
+                self.outbox.put_nowait(message)
+            except asyncio.QueueFull:
+                return False
+        self.more.set()
         return True
 
-    def _let_go_if_moved(self):
+    def _let_go_if_moved(self, networks=None):
         """A found address on none of this computer's networks cannot answer: after a change of network, three tries at it
         cost about 12 s before the search began."""
-        if self.searching and self.host is not None and not discover.reachable(self.host):
+        if self.searching and self.host is not None and not discover.reachable(self.host, networks):
             self.host = None
+
+    @staticmethod
+    async def _networks():
+        """This computer's networks, looked up off the event loop: its host name is looked up too, which can take
+        seconds, and every link, the page and the care rules waited on it (review of 11/23, B-063)."""
+        return await asyncio.to_thread(discover.local_networks)
 
     async def _search(self):
         while self.host is None:
-            networks = discover.local_networks()
+            networks = await self._networks()
             where = ", ".join(map(str, networks)) or "no local network"
             self.sink.on_connection(self.gateway_id, False, f"Searching for a gateway on {where}")
             now = time.monotonic()
@@ -85,7 +104,8 @@ class GatewaySource:
     async def _connect_forever(self):
         failures = 0
         while True:
-            self._let_go_if_moved()
+            if self.searching and self.host is not None:
+                self._let_go_if_moved(await self._networks())
             await self._search()
             try:
                 reader, writer = await asyncio.wait_for(
@@ -121,6 +141,7 @@ class GatewaySource:
     async def _session(self, reader, writer):
         while not self.outbox.empty():   # a light command from before the link went down would only arrive late
             self.outbox.get_nowait()
+        self.audio.clear()
         requests = asyncio.create_task(self._requests(writer))
         decoder = protocol.StreamDecoder()
         announced = False
@@ -158,11 +179,15 @@ class GatewaySource:
                     asked = True
                     next_info = now + INFO_PERIOD_S
                 await writer.drain()
-                try:
-                    writer.write(await asyncio.wait_for(self.outbox.get(), REQUEST_WAIT_S))
-                    while not self.outbox.empty():
-                        writer.write(self.outbox.get_nowait())
-                except asyncio.TimeoutError:
-                    pass
+                if self.outbox.empty() and not self.audio:
+                    self.more.clear()
+                    try:
+                        await asyncio.wait_for(self.more.wait(), REQUEST_WAIT_S)
+                    except asyncio.TimeoutError:
+                        pass
+                while not self.outbox.empty():   # the commands first: a light, a binding, an alarm's event
+                    writer.write(self.outbox.get_nowait())
+                while self.audio:
+                    writer.write(self.audio.popleft())
         except OSError:
             pass  # The read loop reports the lost session.

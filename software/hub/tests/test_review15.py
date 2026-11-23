@@ -336,5 +336,27 @@ class EachRoomLearnsItsOwn(unittest.TestCase):
             self.assertEqual(two.samples["sofa"], [])
 
 
+class LookedUpOffTheLoop(unittest.TestCase):
+    def test_the_computers_networks_are_looked_up_in_a_thread(self):
+        """B-063: the host name was looked up on the event loop, and everything waited on it."""
+        from s2i_hub import discover
+        from s2i_hub.sources.gateway import GatewaySource
+        where = []
+        with mock.patch.object(discover, "local_networks", lambda: where.append(threading.current_thread()) or []):
+            asyncio.run(GatewaySource._networks())
+        self.assertIsNot(where[0], threading.main_thread())
+
+
+class CommandsFirst(unittest.TestCase):
+    def test_the_speakers_frames_do_not_take_the_commands_places(self):
+        """B-065: 16 places for everything; the speaker's frames filled them and a light command was refused."""
+        from s2i_hub import protocol
+        from s2i_hub.sources.gateway import AUDIO_OUTBOX, OUTBOX, GatewaySource
+        source = GatewaySource("gw-1", "192.168.1.70", 7402, None)
+        sent = [source.send(protocol.AUDIO_COMMAND, bytes(80)) for _ in range(AUDIO_OUTBOX + 5)]
+        self.assertEqual(sent.count(True), AUDIO_OUTBOX)
+        self.assertTrue(all(source.send(protocol.LIGHT_COMMAND, bytes(7)) for _ in range(OUTBOX)), "all the commands still go")
+
+
 if __name__ == "__main__":
     unittest.main()
