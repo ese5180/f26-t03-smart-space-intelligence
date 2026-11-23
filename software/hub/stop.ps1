@@ -6,6 +6,7 @@ param([switch]$Quiet)   # no message box at the end, for scripts
 $url = "http://127.0.0.1:8785"
 $port = 8785
 $log = Join-Path $env:USERPROFILE ".s2i\hub\stop.log"
+$runningFile = Join-Path $env:USERPROFILE ".s2i\hub\running.json"   # the Hub's own word of its process id
 $said = New-Object System.Collections.Generic.List[string]
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 
@@ -29,6 +30,17 @@ function Port-Of([string]$line) {
     return 8785
 }
 
+function Recorded-Hub([object[]]$all) {
+    # The process id the Hub wrote when it took its port (running.py), when that process is still a Hub: the very
+    # instance, by its id, rather than any Python whose command line looks like one (review of 11/23, B-104)
+    try {
+        $said = Get-Content -Raw -Path $runningFile -ErrorAction Stop | ConvertFrom-Json
+        $id = [int]$said.pid
+    } catch { return -1 }
+    if (@($all | Where-Object { [int]$_.ProcessId -eq $id }).Count) { return $id }
+    return -1
+}
+
 function Hub-Processes {
     # The Hub this closes: the one holding $port, the supervise and launcher processes above it, and what runs under
     # them. A Hub on another port, or with another data folder, is left alone (Codex's review of 3db1049). When no Hub
@@ -41,10 +53,15 @@ function Hub-Processes {
     $mine = New-Object System.Collections.Generic.HashSet[int]
     $owner = @(Listening | ForEach-Object { $_.OwningProcess } | Select-Object -First 1)
     if (-not $owner.Count) {
-        foreach ($p in $all) {
-            if ($p.CommandLine -notmatch 'voice[\\/]worker\.py' -and (Port-Of $p.CommandLine) -eq $port) { [void]$mine.Add([int]$p.ProcessId) }
+        $recorded = Recorded-Hub $all
+        if ($recorded -ge 0) {
+            $owner = @($recorded)   # no port held, but the Hub that wrote running.json is still there: that one
+        } else {
+            foreach ($p in $all) {
+                if ($p.CommandLine -notmatch 'voice[\\/]worker\.py' -and (Port-Of $p.CommandLine) -eq $port) { [void]$mine.Add([int]$p.ProcessId) }
+            }
+            $owner = @()
         }
-        $owner = @()
     }
     # Up from the Hub through its own processes only (its venv launcher, supervise, the launcher app): a cmd.exe in
     # between counts only with a Hub process above it too. A shell that started two rooms' Hubs is neither's, and
@@ -70,11 +87,17 @@ function Listening {
     @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
 }
 
+function Hub-Listening {
+    # the port held by a Hub process: another program on it is not asked to quit, nor taken for the Hub (B-104)
+    $hubIds = @(All-Hub-Processes | ForEach-Object { [int]$_.ProcessId })
+    @(Listening | Where-Object { $hubIds -contains [int]$_.OwningProcess })
+}
+
 function Stop-Tree([int]$id) {
     & taskkill.exe /T /F /PID $id 2>$null | Out-Null
 }
 
-$running = (Hub-Processes).Count + (Listening).Count
+$running = @(Hub-Processes).Count + @(Hub-Listening).Count
 $target = @(Hub-Processes)   # who this closes, taken while the Hub still holds its port
 $answered = $false
 if ($running) {
@@ -103,17 +126,20 @@ if ($running) {
     }
     function Still-Running { @($target | Where-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }) }
 
-    for ($i = 0; $i -lt 40 -and ((Still-Running).Count -or (Listening).Count); $i++) { Start-Sleep -Milliseconds 500 }
+    for ($i = 0; $i -lt 40 -and (@(Still-Running).Count -or @(Hub-Listening).Count); $i++) { Start-Sleep -Milliseconds 500 }
 
     $left = @(Still-Running | Sort-Object { if ($_.CommandLine -match 's2i_hub\.supervise') { 0 } else { 1 } })
     foreach ($process in $left) { Stop-Tree $process.ProcessId }
+    # what still holds the port, only if it is a Hub: any Python on the port was stopped (B-104)
+    $hubIds = @(All-Hub-Processes | ForEach-Object { [int]$_.ProcessId })
     foreach ($socket in Listening) {
-        $owner = Get-Process -Id $socket.OwningProcess -ErrorAction SilentlyContinue
-        if ($owner -and $owner.ProcessName -match '^pythonw?$') { Stop-Tree $owner.Id }
+        if ($hubIds -contains [int]$socket.OwningProcess) { Stop-Tree $socket.OwningProcess }
+        else { Note "Port $port is held by process $($socket.OwningProcess), which is not S2I Hub; it was left alone." }
     }
     if ($left.Count) { Note "Stopped $($left.Count) Hub process(es) that did not close by themselves." }
 } else {
     Note "No Hub was running."
+    foreach ($socket in Listening) { Note "Port $port is held by process $($socket.OwningProcess), which is not S2I Hub; it was left alone." }
 }
 
 # The Hub's windows: its own browser profile, opened by the launcher. Ordinary browser windows are left alone.
@@ -146,7 +172,7 @@ if ($running -and -not $answered) {
     } catch {}
 }
 
-$still = (Hub-Processes).Count + (Listening).Count
+$still = @(Hub-Processes).Count + @(Hub-Listening).Count
 if ($still) {
     Note "Something of the Hub is still running ($still); see $log."
 } elseif ($running) {
