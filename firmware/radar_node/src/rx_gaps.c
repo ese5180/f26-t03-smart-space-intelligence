@@ -82,7 +82,13 @@ void rx_gaps_disabled(struct rx_gaps *g, uint32_t at)
 {
 	k_spinlock_key_t key = k_spin_lock(&g->lock);
 
-	end_stop(g, at);
+	if (g->stopping) {
+		end_stop(g, at);
+	} else {
+		/* a reception ended with no error: its last buffer full and no next one, or asked to. What the radar sends
+		 * until the next begins is lost, so what comes then does not run on from this (Codex's review 22B) */
+		add(g, at, at);
+	}
 	k_spin_unlock(&g->lock, key);
 }
 

@@ -48,7 +48,8 @@ void rx_gaps_lost(struct rx_gaps *g, uint32_t from, uint32_t to);
 /* UART_RX_STOPPED, with at bytes put into the ring then. */
 void rx_gaps_stopped(struct rx_gaps *g, uint32_t at, int64_t now_ms);
 
-/* UART_RX_DISABLED, with at bytes put into the ring: what the stopped reception handed over ends here. */
+/* UART_RX_DISABLED, with at bytes put into the ring: a reception ended, so what comes after does not run on from
+ * it; a stopped one's tail, handed over since the stop, ends here and is let go. */
 void rx_gaps_disabled(struct rx_gaps *g, uint32_t at);
 
 /* How many of the want bytes from out on may be taken now, in being ring_in as read just before: none put in after

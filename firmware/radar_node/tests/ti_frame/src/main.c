@@ -921,6 +921,41 @@ ZTEST(ti_frame, test_a_stop_reported_between_the_look_and_the_take_lets_nothing_
 	zassert_true(was_parsed(10) && was_parsed(13));
 }
 
+ZTEST(ti_frame, test_a_reception_ended_with_no_stop_is_a_boundary)
+{
+	/* Codex's review 22B: its last buffer full and no next one, the driver ends the reception with UART_RX_DISABLED
+	 * alone; what came after it was read on from it, and frame 11, half from each reception, went to the framer */
+	for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
+		gaps_start();
+		size_t len = put_frame(0, 10, 0, 0);
+		uint32_t ended = len + 80;          /* in frame 11 */
+
+		len = put_frame(len, 11, 0, 0);
+		len = put_frame(len, 12, 0, 0);
+		pump_to(ended, chunk, 0);
+		rx_gaps_disabled(&gaps, ended);      /* no stop before it */
+		pump_to(len, chunk, 1);              /* received again: here the rest of 11 stands for what came then */
+		zassert_true(was_parsed(10), "chunk %u", (unsigned)chunk);
+		zassert_false(was_parsed(11), "chunk %u: half from each reception", (unsigned)chunk);
+		zassert_true(was_parsed(12), "chunk %u: read again from the next whole frame", (unsigned)chunk);
+	}
+}
+
+ZTEST(ti_frame, test_a_stop_and_its_end_are_one_gap)
+{
+	gaps_start();
+	size_t len = put_frame(0, 10, 0, 0);
+	uint32_t stopped = len + 50;
+
+	len = put_frame(len, 11, 0, 0);
+	pump_to(stopped, 64, 0);
+	rx_gaps_stopped(&gaps, stopped, 0);
+	rx_gaps_disabled(&gaps, len);
+	zassert_equal(gaps.put - gaps.got, 1, "the stop's stretch, not that and a boundary");
+	rx_gaps_disabled(&gaps, len);           /* asked to again: the same place */
+	zassert_equal(gaps.put - gaps.got, 1);
+}
+
 ZTEST(ti_frame, test_what_was_in_before_a_stop_still_goes)
 {
 	gaps_start();
