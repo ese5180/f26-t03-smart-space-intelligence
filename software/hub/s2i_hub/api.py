@@ -562,11 +562,25 @@ def create_app(hub):
         if gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
         since = wall_ms() - days * 86_400_000   # the clock History is stamped with (B-054)
-        entries = [e for e in reversed(hub.timeline.history(gateway, INCIDENT_KINDS, limit=20_000)) if e["t_ms"] >= since]
+        timeline = hub.timeline
         # only for a real room: a replay keeps its recording's own times, which this computer's restarts would split
-        restarts = ([e["t_ms"] for e in hub.timeline.history("hub", ["hub.started"], limit=1000) if e["t_ms"] >= since]
-                    if hub.states[gateway].kind == "gateway" else [])
-        return incidents(entries, restarts)
+        real = hub.states[gateway].kind == "gateway"
+        in_db = gateway in timeline.stored, real and "hub" in timeline.stored
+
+        def read():
+            # in a thread, with a connection of its own: on the Hub's loop, reading and going over up to 20 000 of
+            # a room's events held the frames up (review of 11/23, B-107)
+            return (timeline.read_apart(gateway, INCIDENT_KINDS, 20_000, since) if in_db[0] else [],
+                    timeline.read_apart("hub", ["hub.started"], 1000, since) if in_db[1] else [])
+        found, started = await asyncio.to_thread(read)
+        # none in SQLite for these days: practice and replays are kept only in memory, and so are writes that failed
+        if not found:
+            found = timeline.in_memory(gateway, INCIDENT_KINDS, 20_000, since)
+        if real and not started:
+            started = timeline.in_memory("hub", ["hub.started"], 1000, since)
+        entries = list(reversed(found))
+        restarts = [e["t_ms"] for e in started] if real else []
+        return await asyncio.to_thread(incidents, entries, restarts)
 
     @app.get("/api/timeline")
     async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500),

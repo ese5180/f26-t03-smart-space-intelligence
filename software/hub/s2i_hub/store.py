@@ -40,6 +40,7 @@ def stored_detail(text):
 class Timeline:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
         # A second at most for a lock held by anything else, not the 5 s default on the Hub's only thread; WAL lets a
         # reader (a database viewer, a backup) not hold writes up at all (fifth review, 11/21)
         self.db = sqlite3.connect(path, timeout=1)
@@ -119,6 +120,26 @@ class Timeline:
                                (gateway, *kinds, limit)).fetchall()
         stored = [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": stored_detail(r[4])} for r in rows]
         return stored or [e for e in reversed(self.entries) if e["gateway"] == gateway and e["kind"] in kinds][:limit]
+
+    def read_apart(self, gateway, kinds, limit, since_ms=0):
+        """history's rows from SQLite, from since_ms on, through a connection of its own, for another thread: reading a
+        room's events of the last days on the Hub's loop, up to 20 000 of them, held the frames up meanwhile (review of
+        11/23, B-107). WAL lets it read while the loop writes. Newest first; no fallback to the entries in memory, which
+        are the loop's."""
+        marks = ",".join("?" * len(kinds))
+        db = sqlite3.connect(self.path, timeout=1)
+        try:
+            rows = db.execute(f"SELECT id, t_ms, gateway, kind, detail FROM timeline WHERE gateway = ? "
+                              f"AND kind IN ({marks}) AND t_ms >= ? ORDER BY id DESC LIMIT ?",
+                              (gateway, *kinds, since_ms, limit)).fetchall()
+        finally:
+            db.close()
+        return [{"id": r[0], "t_ms": r[1], "gateway": r[2], "kind": r[3], "detail": stored_detail(r[4])} for r in rows]
+
+    def in_memory(self, gateway, kinds, limit, since_ms=0):
+        """The entries kept in memory, newest first, for the loop: read_apart's other half."""
+        return [e for e in reversed(self.entries)
+                if e["gateway"] == gateway and e["kind"] in kinds and e["t_ms"] >= since_ms][:limit]
 
     def prune(self, before_ms):
         """Deletes the real rooms' events from before before_ms, and says how many went: History was kept for good while

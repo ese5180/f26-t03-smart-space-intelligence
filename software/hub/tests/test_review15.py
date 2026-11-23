@@ -614,5 +614,73 @@ class LessOnTheLoop(unittest.TestCase):
                 timeline.db.close()
 
 
+class IncidentsOffTheLoop(unittest.TestCase):
+    """B-107: the incident list read and went over up to 20 000 of a room's events on the Hub's loop."""
+
+    def setUp(self):
+        from s2i_hub import api, clock
+        from s2i_hub.rooms import DEFAULT_RADAR
+        from s2i_hub.state import GatewayState
+        from s2i_hub.store import Timeline
+        from tests.test_notes_isolated import hub_in
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.hub = hub_in(self.folder.name)
+        self.hub.timeline = Timeline(Path(self.folder.name) / "hub.db")
+        self.addCleanup(self.hub.timeline.db.close)
+        for name, kind in (("gw-1", "gateway"), ("practice", "simulator")):
+            self.hub.states[name] = GatewayState(name, kind, "x", [], self.hub.settings.values,
+                                                 {**DEFAULT_RADAR, "height": 1.63})
+        self.now = clock.wall_ms()
+        app = api.create_app(self.hub)
+        self.listing = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/incidents")
+
+    def test_a_room_kept_in_sqlite_is_read_in_another_thread(self):
+        from s2i_hub.incidents import KINDS
+        timeline = self.hub.timeline
+        timeline.add("hub", "hub.started", {}, self.now - 3_600_000, persist=True)
+        timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, self.now - 60_000, persist=True)
+        loop_thread, read_in = threading.current_thread(), []
+        apart = timeline.read_apart
+
+        def watched(*args):
+            read_in.append(threading.current_thread())
+            return apart(*args)
+        with mock.patch.object(timeline, "read_apart", watched), \
+                mock.patch.object(timeline, "history", side_effect=AssertionError("read on the loop")):
+            listed = asyncio.run(self.listing(gateway="gw-1", days=7))
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(len(read_in), 2, "the room's events and the Hub's starts")
+        self.assertTrue(all(thread is not loop_thread for thread in read_in))
+        self.assertEqual([e["kind"] for e in timeline.read_apart("gw-1", KINDS, 10)], ["care.alert"])
+
+    def test_only_the_days_asked_for_are_read(self):
+        timeline = self.hub.timeline
+        for i in range(50):
+            timeline.add("gw-1", "care.check", {"track": i}, self.now - 30 * 86_400_000 - i, persist=True)
+        timeline.add("gw-1", "care.alert", {"track": 99, "still_s": 120}, self.now - 60_000, persist=True)
+        from s2i_hub.incidents import KINDS
+        self.assertEqual(len(timeline.read_apart("gw-1", KINDS, 20_000, self.now - 7 * 86_400_000)), 1)
+        with mock.patch.object(timeline, "history", side_effect=AssertionError("read on the loop")):
+            self.assertEqual(len(asyncio.run(self.listing(gateway="gw-1", days=7))), 1)
+
+    def test_nothing_in_the_days_reads_nothing_old_on_the_loop(self):
+        timeline = self.hub.timeline
+        timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, self.now - 30 * 86_400_000, persist=True)
+        with mock.patch.object(timeline, "history", side_effect=AssertionError("read on the loop")):
+            self.assertEqual(asyncio.run(self.listing(gateway="gw-1", days=7)), [])
+
+    def test_practice_is_read_from_memory(self):
+        self.hub.timeline.add("practice", "care.alert", {"track": 1, "still_s": 120}, self.now - 60_000, persist=False)
+        self.assertEqual(len(asyncio.run(self.listing(gateway="practice", days=7))), 1)
+
+    def test_a_write_that_failed_still_counts(self):
+        timeline = self.hub.timeline
+        timeline.add("gw-1", "care.check", {"track": 0}, self.now - 30 * 86_400_000, persist=True)
+        with mock.patch.object(timeline, "_write"):   # this one never reaches the database
+            timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, self.now - 60_000, persist=True)
+        self.assertEqual(len(asyncio.run(self.listing(gateway="gw-1", days=7))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
