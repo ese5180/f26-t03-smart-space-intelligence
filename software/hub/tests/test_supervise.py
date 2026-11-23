@@ -42,6 +42,42 @@ class Supervise(unittest.TestCase):
         self.assertEqual(data_dir(["--data-dir=D:/y"]), Path("D:/y"))
 
 
+class RealStart(unittest.TestCase):
+    def test_a_hub_that_cannot_take_its_port_ends_with_did_not_start_and_keeps_the_last_marker(self):
+        """Codex's review of aea101d: a failed start ended with 0, so supervise never tried again, and it used up the
+        last Hub's marker as if it had started."""
+        import json
+        import socket
+        import subprocess
+        from s2i_hub.__main__ import DID_NOT_START
+        with tempfile.TemporaryDirectory() as folder, socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            marker = Path(folder) / "running.json"
+            marker.write_text(json.dumps({"pid": 1, "started_ms": 1, "beat_ms": 2}), encoding="utf-8")
+            done = subprocess.run([sys.executable, "-X", "utf8", "-m", "s2i_hub", "--simulate", "--no-voice", "--data-dir", folder,
+                                   "--port", str(port), "--images", folder, "--private", folder],
+                                  cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60)
+            # uvicorn ends a port it cannot bind with 1; a startup that fails in the lifespan returns, and gets 4
+            self.assertIn(done.returncode, (1, DID_NOT_START), done.stdout + done.stderr)
+            self.assertIn("did not start", done.stdout)
+            self.assertEqual(json.loads(marker.read_text(encoding="utf-8"))["beat_ms"], 2)
+
+    def test_supervise_keeps_trying_a_hub_that_did_not_start(self):
+        from s2i_hub.__main__ import DID_NOT_START
+        waits = []
+        with tempfile.TemporaryDirectory() as folder:
+            last = supervise(exits_with(DID_NOT_START), Path(folder), sleep=waits.append, runs=2)
+        self.assertEqual((last, len(waits)), (DID_NOT_START, 1))
+
+    def test_supervise_keeps_trying_when_it_cannot_start_the_hub_at_all(self):
+        waits = []
+        with tempfile.TemporaryDirectory() as folder:
+            last = supervise([str(Path(folder) / "no-such-program.exe")], Path(folder), sleep=waits.append, runs=2)
+        self.assertEqual((last, len(waits)), (None, 1))
+
+
 class LastStop(unittest.TestCase):
     def test_a_hub_that_did_not_close_leaves_its_last_heartbeat(self):
         with tempfile.TemporaryDirectory() as folder:

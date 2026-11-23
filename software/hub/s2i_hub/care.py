@@ -121,6 +121,7 @@ class CareWatch:
         for track, watch in list(self.watches.items()):
             if watch.stage == ALERT or self._down(watch):
                 watch.lost = True
+                self._unseen(watch)
                 continue
             if watch.stage != OK:
                 notes.append(("care.unknown", self._detail(track, watch)))
@@ -346,23 +347,36 @@ class CareWatch:
             watch.confirmed = True
             watch.risen_ms = watch.far_ms = None
             watch.rose = False
-            watch.x, watch.y = x, y   # crawling
+            watch.x, watch.y = x, y   # crawling: only a track read low moves where they are down
             return [], False
-        if watch.adopted and not watch.confirmed and up:
-            # A new track up where someone was down, never seen down itself: someone beside them, or them up while
-            # nobody watched. Either way the concern stays where they were.
+        if not watch.confirmed and up:
+            # A track up where someone was down that has not shown them down since it took the concern, or since it was
+            # lost: a new track, or the same number after a gap, may be someone else as well as them up while nobody
+            # watched (Codex's review of 3e7d73b). Either way the concern stays where they were.
             return self._keep_apart(track, watch, x, y, t_ms), True
-        watch.far_ms = (watch.far_ms or t_ms) if up and spot > SAME_PLACE_M else None
+        watch.far_ms = (watch.far_ms or t_ms) if spot > SAME_PLACE_M else None
         if any(since is not None and t_ms - since >= HOLD_MS for since in (watch.jump_ms, watch.far_ms)):
             return self._keep_apart(track, watch, x, y, t_ms, spike=True), True
         if watch.jump_ms is not None or watch.far_ms is not None:
+            watch.risen_ms = None
             return [], True   # away, for now: it may come back, or hold and leave the concern behind
         if up:
+            # Getting up is read without a break, near where they were down: a frame of no posture, a gap or a lost
+            # track starts it again (Codex's review of 3e7d73b: one frame up, then 1.7 s of nothing, ended an alert)
             watch.risen_ms = watch.risen_ms or t_ms
             watch.rose = t_ms - watch.risen_ms >= RISE_MS
-        if spot > STILL_M and not watch.rose:
-            watch.x, watch.y = x, y
+        else:
+            watch.risen_ms = None
         return [], False
+
+    @staticmethod
+    def _unseen(watch):
+        """Not in this frame: whatever it showed of getting up is over, and the same number coming back must show them
+        down again before it may show them up (Codex's review of 3e7d73b)."""
+        if watch.floor:
+            watch.risen_ms = watch.jump_ms = watch.far_ms = watch.up_ms = None
+            watch.rose = False
+            watch.confirmed = False
 
     def _rejoin(self, track, x, y, t_ms):
         """A track that left a concern behind with a jump, back where it was: it was a spike, and the concern is its own
@@ -376,6 +390,8 @@ class CareWatch:
         self.took.pop(track, None)
         kept.lost = False
         kept.trail = now.trail
+        kept.risen_ms = kept.up_ms = None   # back, it shows getting up again from the start
+        kept.rose = False
         self.watches[track] = kept
         return [("care.adopted", {**self._detail(track, kept), "was": key})] if kept.stage != OK else []
 
@@ -475,6 +491,7 @@ class CareWatch:
         for track in [t for t, watch in self.watches.items() if t not in seen]:
             watch = self.watches[track]
             self.recent.pop(track, None)
+            self._unseen(watch)
             if watch.waved_off:  # quiet until they move, and the tracker dropping someone still is not moving
                 watch.lost = True
                 if t_ms - watch.seen_ms > RETURN_MS:

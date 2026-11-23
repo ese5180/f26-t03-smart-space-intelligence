@@ -42,6 +42,7 @@ class Timeline:
         self.db.execute("CREATE INDEX IF NOT EXISTS timeline_gateway_kind ON timeline (gateway, kind, id)")
         self.db.execute("CREATE INDEX IF NOT EXISTS timeline_time ON timeline (t_ms)")
         self.unsaved = deque(maxlen=KEEP)   # entries a write failed for, tried again with the next one
+        self.prune_waiting = None           # a delete of old History the database refused, tried again after a write
         self.entries = deque(maxlen=KEEP)
         rows = self.db.execute("SELECT id, t_ms, gateway, kind, detail FROM timeline ORDER BY id DESC LIMIT ?",
                                (KEEP,)).fetchall()
@@ -78,6 +79,8 @@ class Timeline:
                                 [(e["id"], e["t_ms"], e["gateway"], e["kind"], text) for e, text in self.unsaved])
             self.db.commit()
             self.unsaved.clear()
+            if self.prune_waiting is not None:
+                self.prune(self.prune_waiting)
         except Exception as exc:
             try:
                 self.db.rollback()
@@ -98,7 +101,12 @@ class Timeline:
     def prune(self, before_ms):
         """Deletes the real rooms' events from before before_ms, and says how many went: History was kept for good while
         the recordings had a limit (the user, 11/21: "记录期限改成90天"). Practice and replays keep theirs, which carry a
-        recording's own times. Never raises, like _write."""
+        recording's own times. Never raises, like _write. Those still waiting to be written go too, whether or not the
+        database could be changed now (one past the limit came back with the next write, B-150); a delete the database
+        refused is tried again after the next write that goes in (Codex's review of aea101d)."""
+        self.unsaved = deque(((e, text) for e, text in self.unsaved if e["t_ms"] >= before_ms), maxlen=KEEP)
+        self.entries = deque((e for e in self.entries if e["gateway"] not in self.stored or e["t_ms"] >= before_ms),
+                             maxlen=KEEP)
         try:
             gone = self.db.execute("DELETE FROM timeline WHERE t_ms < ?", (before_ms,)).rowcount
             self.db.commit()
@@ -108,11 +116,9 @@ class Timeline:
             except sqlite3.Error:
                 pass
             log.warning("Old History could not be deleted (%s)", exc)
+            self.prune_waiting = max(self.prune_waiting or 0, before_ms)
             return 0
-        self.entries = deque((e for e in self.entries if e["gateway"] not in self.stored or e["t_ms"] >= before_ms),
-                             maxlen=KEEP)
-        # and those still waiting to be written: one past the limit came back with the next write (B-150)
-        self.unsaved = deque(((e, text) for e, text in self.unsaved if e["t_ms"] >= before_ms), maxlen=KEEP)
+        self.prune_waiting = None
         return gone
 
     def clear(self, gateway):

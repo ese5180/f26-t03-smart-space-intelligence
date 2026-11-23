@@ -53,10 +53,14 @@ if ($running) {
         }
         Note "The Hub did not answer ($($_.Exception.Message)); stopping it outright."
     }
+    if (-not $answered) {
+        # s2i_hub.supervise would start a Hub stopped outright again: it goes first, with the Hub under it (review of 11/23)
+        foreach ($keeper in @(Hub-Processes | Where-Object { $_.CommandLine -match 's2i_hub\.supervise' })) { Stop-Tree $keeper.ProcessId }
+    }
 
     for ($i = 0; $i -lt 40 -and ((Hub-Processes).Count -or (Listening).Count); $i++) { Start-Sleep -Milliseconds 500 }
 
-    $left = Hub-Processes
+    $left = @(Hub-Processes | Sort-Object { if ($_.CommandLine -match 's2i_hub\.supervise') { 0 } else { 1 } })
     foreach ($process in $left) { Stop-Tree $process.ProcessId }
     foreach ($socket in Listening) {
         $owner = Get-Process -Id $socket.OwningProcess -ErrorAction SilentlyContinue

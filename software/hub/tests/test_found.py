@@ -188,7 +188,10 @@ class Care(unittest.TestCase):
         self.assertTrue(self.care.watches[1].lost)
         notes = self.care.frame([person(z_mm=-1500)], None, lambda track: False, NOON + 30_000, posture=lambda track: "stand")
         notes += self.care.frame([person(z_mm=-1500)], None, lambda track: False, NOON + 40_000, posture=lambda track: "stand")
-        self.assertIn("care.cleared", kinds(notes), "seen up once frames came back")
+        # Up when frames came back is not them getting up: the number may be someone else's now (Codex's review of
+        # 3e7d73b). The alert stays until someone looks.
+        self.assertNotIn("care.cleared", kinds(notes), "seen up once frames came back")
+        self.assertIn(("care.cleared", "acknowledged"), [(k, d["reason"]) for k, d in self.care.acknowledge()])
 
     def test_a_question_ends_with_the_frames_unless_they_are_on_the_floor(self):
         """Fourth review, 11/21: a question about someone on the floor ended by a 3 s gap was never asked again, and

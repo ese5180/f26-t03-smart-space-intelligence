@@ -31,8 +31,8 @@ class Running:
         self.beat(now_ms, force=True)
 
     def beat(self, now_ms, force=False):
-        if not force and now_ms - self.beat_ms < BEAT_S * 1000:
-            return
+        if self.started_ms is None or (not force and now_ms - self.beat_ms < BEAT_S * 1000):
+            return   # not before start(): the last Hub's marker is kept until this one is the one running
         self.beat_ms = now_ms
         try:
             write_whole(self.path, json.dumps({"pid": os.getpid(), "started_ms": self.started_ms, "beat_ms": now_ms}))

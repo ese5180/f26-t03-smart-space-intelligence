@@ -14,6 +14,7 @@ from .single import AlreadyRunning, hold
 
 PRIVATE = Path.home() / ".s2i" / "private"
 ALREADY_RUNNING = 3   # the exit code that tells supervise.py not to start this Hub again
+DID_NOT_START = 4     # it never had its port (startup failed, or the port is taken): supervise.py tries again
 
 
 def say(text):
@@ -78,10 +79,15 @@ def main():
     server = uvicorn.Server(uvicorn.Config(create_app(hub), host="127.0.0.1", port=args.port, log_level="warning",
                                            timeout_graceful_shutdown=5))
     hub.on_quit = lambda: setattr(server, "should_exit", True)   # POST /api/quit
+    hub.listening = lambda: server.started
     try:
         server.run()
     finally:
-        say("stopped")
+        say("stopped" if server.started else "did not start")
+    if not server.started:
+        # uvicorn returns from a failed startup as from a clean stop, and supervise took it for being closed and
+        # never tried again (Codex's review of aea101d, B-010)
+        raise SystemExit(DID_NOT_START)
 
 
 if __name__ == "__main__":

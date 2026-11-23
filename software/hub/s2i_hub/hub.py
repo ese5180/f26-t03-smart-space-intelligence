@@ -91,6 +91,7 @@ class Hub:
         self.update_task = None
         self.timeline = None
         self.running = None       # running.py: whether the last Hub stopped cleanly, and this one's heartbeat
+        self.listening = lambda: True   # __main__ says once uvicorn has the port (server.started)
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
@@ -731,6 +732,21 @@ class Hub:
         await self._tell_staff(f"S2I stopped watching {room}", f"S2I was closed on its computer, so it is no longer watching "
                                                                 f"{room} for falls. Open S2I Hub to start again.")
 
+    async def _when_listening(self):
+        """Once this Hub has its port, and only then, it is the one running: its heartbeat starts, hub.started is kept,
+        and the last Hub's not closing is told. A start that failed to take the port used up the last Hub's marker and
+        told staff it had started again (Codex's review of aea101d, B-018)."""
+        while not self.listening():
+            await asyncio.sleep(.1)
+        now = wall_ms()
+        before = self.running.before
+        self.running.start(now)
+        self.timeline.add("hub", "hub.started", {"pid": os.getpid()}, now, persist=True)
+        if before is not None:
+            detail = {"started_ms": before.get("started_ms"), "last_seen_ms": before.get("beat_ms"), "pid": before.get("pid")}
+            self.timeline.add("hub", "hub.unclean_stop", detail, now, persist=True)
+            await self._tell_staff_unclean(detail, now)
+
     async def _tell_staff_unclean(self, detail, now):
         """The last Hub was ended without closing: staff hear for how long nobody was watching (B-010)."""
         last = detail.get("last_seen_ms")
@@ -1170,11 +1186,7 @@ class Hub:
 
     async def start(self):
         self.timeline = Timeline(self.config.data_dir / "hub.db")  # SQLite stays on this thread.
-        self.running = Running(self.config.data_dir)
-        now = wall_ms()
-        self.running.start(now)
-        self.timeline.add("hub", "hub.started", {"pid": os.getpid()}, now, persist=True)
-        before = self.running.before
+        self.running = Running(self.config.data_dir)   # reads what the last Hub left; writes nothing yet
         for number, gateway in enumerate(self.config.gateways, 1):
             host, _, port = gateway.partition(":")
             self._add_gateway(f"gw-{number}", "gateway", None if host == AUTO else host, int(port or PORT))
@@ -1182,10 +1194,7 @@ class Hub:
             self.fake = FakeGateway()
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
-        if before is not None:
-            detail = {"started_ms": before.get("started_ms"), "last_seen_ms": before.get("beat_ms"), "pid": before.get("pid")}
-            self.timeline.add("hub", "hub.unclean_stop", detail, now, persist=True)
-            self.tasks.append(asyncio.create_task(self._tell_staff_unclean(detail, now)))
+        self.tasks.append(asyncio.create_task(self._when_listening()))
         self.tidy_records()
         self.loopwatch = LoopWatch()
         self.tasks.append(asyncio.create_task(self.loopwatch.run()))
@@ -1245,7 +1254,9 @@ class Hub:
             await self.fake.stop()
         self.recorder.close()
         self.insights.flush()
-        self.timeline.add("hub", "hub.stopping", {"pid": os.getpid()}, wall_ms(), persist=True)
+        started = self.running is not None and self.running.started_ms is not None
+        if started:   # a Hub that never took its port was never the one running, and leaves the last one's marker
+            self.timeline.add("hub", "hub.stopping", {"pid": os.getpid()}, wall_ms(), persist=True)
         self.timeline.close()
-        if self.running is not None:
+        if started:
             self.running.stopped()

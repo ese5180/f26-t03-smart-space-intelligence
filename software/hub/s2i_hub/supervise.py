@@ -49,20 +49,27 @@ def supervise(command, folder, sleep=time.sleep, clock=time.monotonic, runs=None
     fails = 0
     started = 0
     while True:
-        with log_file(folder) as log:
-            say(log, "starting the Hub")
-            began = clock()
-            hub = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=PACKAGE_ROOT,
-                                   creationflags=NO_WINDOW if sys.platform == "win32" else 0)
-            code = hub.wait()
-            lived = clock() - began
-            started += 1
-            if code in (0, ALREADY_RUNNING):
-                say(log, f"the Hub ended with {code}; not starting it again")
-                return code
-            fails = 0 if lived >= SETTLED_S else fails + 1
+        began = clock()
+        try:
+            with log_file(folder) as log:
+                say(log, "starting the Hub")
+                hub = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=PACKAGE_ROOT,
+                                       creationflags=NO_WINDOW if sys.platform == "win32" else 0)
+                code = hub.wait()
+                lived = clock() - began
+                if code in (0, ALREADY_RUNNING):
+                    say(log, f"the Hub ended with {code}; not starting it again")
+                    return code
+                fails = 0 if lived >= SETTLED_S else fails + 1
+                wait = WAITS_S[min(fails, len(WAITS_S) - 1)]
+                say(log, f"the Hub ended with {code} after {lived:.0f} s without being closed; starting it again in {wait} s")
+        except OSError as exc:
+            # its log could not be opened, or the Hub not started at all: still tried again, never given up on
+            # (Codex's review of aea101d)
+            code, fails = None, fails + 1
             wait = WAITS_S[min(fails, len(WAITS_S) - 1)]
-            say(log, f"the Hub ended with {code} after {lived:.0f} s without being closed; starting it again in {wait} s")
+            print(f"supervise: could not start the Hub: {exc!r}; trying again in {wait} s", file=sys.stderr, flush=True)
+        started += 1
         if runs is not None and started >= runs:
             return code
         sleep(wait)

@@ -197,6 +197,33 @@ class NumberMovesOn(unittest.TestCase):
         self.assertEqual(run.kinds()[-1], "care.cleared")
         self.assertIsNone(run.care.snapshot(run.t))
 
+    def test_getting_up_is_read_without_a_break(self):
+        """Codex's review of 3e7d73b: one frame up, then 1.7 s with no posture, then up again, ended an alert after 1.2 s."""
+        run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(130.1, {1: (1.0, 2.0, "stand")})
+        run.until(131.8, {1: (1.0, 2.0, None)}).until(133.0, {1: (1.0, 2.0, "stand")})
+        self.assertNotIn("care.cleared", run.kinds())
+        run.until(136, {1: (1.0, 2.0, "stand")})
+        self.assertEqual(run.kinds()[-1], "care.cleared")
+
+    def test_the_same_number_back_after_a_gap_must_show_them_down_first(self):
+        for gap in (None, {}):   # frames stop, or this track alone is lost
+            run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(130.1, {1: (1.0, 2.0, "stand")})
+            run.until(134, gap).until(140, {1: (1.35, 2.0, "stand")})
+            self.assertNotIn("care.cleared", run.kinds(), gap)
+            self.assertEqual(run.care.snapshot(run.t)["stage"], ALERT)
+
+    def test_the_same_number_back_and_down_first_may_then_get_up(self):
+        run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(134, {}).until(135, {1: (1.1, 2.0, "floor")})
+        run.until(140, {1: (1.1, 2.0, "stand")})
+        self.assertEqual(run.kinds()[-1], "care.cleared")
+
+    def test_walking_off_while_getting_up_is_not_getting_up(self):
+        """Codex: up from the spot, then 0.8 m/s sideways: 1.2 m away at 1.5 s, yet read as up and ended as "moving"."""
+        run = Run().until(130, {1: (1.0, 2.0, "floor")})
+        for i in range(30):
+            run.until(130 + (i + 1) / 10, {1: (1.0 + 0.08 * (i + 1), 2.0, "stand")})
+        self.assertNotIn("care.cleared", run.kinds())
+
     def test_a_slow_drift_with_no_height_keeps_them_down(self):
         """B-052: with no posture, a 0.5 m drift cleared the floor."""
         run = Run().until(5, {1: (1.0, 2.0, "floor")})

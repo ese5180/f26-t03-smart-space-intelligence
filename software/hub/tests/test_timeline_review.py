@@ -50,6 +50,48 @@ class Alerts(unittest.TestCase):
         rows = incidents([entry(1, "care.alert", 100, still_s=120), entry(2, "care.check", 900, still_s=40)], restarts=[500_000])
         self.assertEqual([(r["reason"], r["end_ms"]) for r in rows], [(None, None), ("hub_restarted", 500_000)])
 
+    def test_a_restart_after_the_last_entry_ends_it_too(self):
+        rows = incidents([entry(1, "care.check", 1, still_s=40), entry(2, "care.alert", 2, still_s=120)], restarts=[3000])
+        self.assertEqual([(r["reason"], r["end_ms"]) for r in rows], [("hub_restarted", 3000)])
+
+
+class DaysKept(unittest.TestCase):
+    def test_a_day_that_could_not_be_written_at_midnight_is_written_later(self):
+        """Codex's review of aea101d: the day before was dropped for the new one when it could not be written."""
+        from unittest import mock
+        from datetime import datetime
+        from s2i_hub.insights import Insights
+        day1 = int(datetime(2026, 11, 22, 23, 59).timestamp() * 1000)
+        day2 = int(datetime(2026, 11, 23, 0, 1).timestamp() * 1000)
+        with tempfile.TemporaryDirectory() as folder:
+            insights = Insights(Path(folder))
+            insights.event("care.alert", day1)
+            insights.event("care.alert", day1)
+            with mock.patch("s2i_hub.insights.write_whole", side_effect=OSError(28, "full")):
+                insights.event("care.alert", day2)
+            insights.flush()
+            import json
+            kept = json.loads((Path(folder) / "2026-11-22.json").read_text(encoding="utf-8"))
+            self.assertEqual(kept["day"], "2026-11-22")
+            self.assertIsNone(insights.problem)
+
+
+class PruneWhileLocked(unittest.TestCase):
+    def test_old_history_the_database_refused_to_delete_goes_after_the_next_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "hub.db"
+            timeline = Timeline(path)
+            timeline.add("gw-1", "old", {}, 500, persist=True)
+            other = sqlite3.connect(path)
+            other.execute("BEGIN EXCLUSIVE")
+            timeline.add("gw-1", "old", {}, 1000, persist=True)   # waits
+            timeline.prune(2000)                                 # refused: locked
+            other.rollback()
+            other.close()
+            timeline.add("gw-1", "new", {}, 3000, persist=True)
+            self.assertEqual([r[0] for r in timeline.db.execute("SELECT t_ms FROM timeline ORDER BY t_ms")], [3000])
+            timeline.db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

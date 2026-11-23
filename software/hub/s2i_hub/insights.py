@@ -61,6 +61,7 @@ class Insights:
         self.today = None
         self.dirty_s = 0
         self.problem = None   # why the day could not be written last time
+        self.waiting = {}     # earlier days that could not be written when the day changed
         self.last_ms = None
 
     def _path(self, day):
@@ -82,6 +83,10 @@ class Insights:
         day = datetime.fromtimestamp(t_ms / 1000).strftime("%Y-%m-%d")
         if self.today is None or self.today["day"] != day:
             self.flush()
+            if self.problem is not None and self.today is not None:
+                # the day before could not be written: it waits to be, rather than being dropped for the new one
+                # (Codex's review of aea101d)
+                self.waiting[self.today["day"]] = self.today
             self.today = self._load(day)
         return self.today
 
@@ -148,6 +153,9 @@ class Insights:
             return
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
+            for day, data in list(self.waiting.items()):
+                write_whole(self._path(day), json.dumps(data))
+                del self.waiting[day]
             write_whole(self._path(self.today["day"]), json.dumps(self.today))
         except OSError as exc:
             if self.problem is None:
