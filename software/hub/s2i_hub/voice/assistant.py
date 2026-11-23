@@ -764,7 +764,7 @@ class Assistant:
         "有人吗？", and after "不需要" too: Codex's review of 6f366f7)."""
         if U.CONFIRM_YES.match(U.clean(said)) or U.distress_only(said):
             return U.Meaning(U.HELP)
-        if U.by_rules(said, asking=True).kind == U.FINE or U.NEGATED.search(U.clean(said)):
+        if U.by_rules(said, asking=True).kind == U.FINE or U.denies(U.clean(said)):
             return U.Meaning(U.FINE)
         return U.Meaning(U.NONE)
 

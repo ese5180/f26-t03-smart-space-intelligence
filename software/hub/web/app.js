@@ -1062,21 +1062,40 @@ async function acknowledge(gateway) {
   }
 }
 
+// What a recording or practice shows is said as theirs: on a narrow window the bar carries the selected one too, and a
+// replay said "Staff have been told. Please go and look." of a moment long past (Codex's review 14, B-034)
+const SOURCE_LABEL = {replay: 'Recording', simulator: 'Practice'};
+
 function careWords(care, g) {
+  const label = SOURCE_LABEL[g?.kind];
+  const words = roomCareWords(care, g);
+  return label ? {...words, title: `${label}: ${words.title.charAt(0).toLowerCase()}${words.title.slice(1)}`} : words;
+}
+
+// What to do about it: a recording tells nobody and asks nobody to go
+function goAndLook(g) {
+  return g?.kind === 'replay' ? 'This happened in the recording; nothing goes to staff from a replay.' : `${toldWords(g)} Please go and look.`;
+}
+
+function ifFine(g, what) {
+  return g?.kind === 'replay' ? 'This happened in the recording.' : `If you are fine, ${what}.`;
+}
+
+function roomCareWords(care, g) {
   if (care.rule === 'sofa') return {title: 'Time to move about', note: `On the sofa for ${span(care.still_s)}. Get up and walk around for a few minutes.`};
   if (REST_WORDS[care.rule]) {
     const what = REST_WORDS[care.rule](care);
-    return care.stage === 'alert' ? {title: 'Someone may need help', note: `${what}. ${toldWords(g)} Please go and look.`}
-      : {title: 'Is everyone OK?', note: `${what}. If you are fine, ${care.rule === 'night' ? 'go back to bed or wave' : 'move about or wave'}.`};
+    return care.stage === 'alert' ? {title: 'Someone may need help', note: `${what}. ${goAndLook(g)}`}
+      : {title: 'Is everyone OK?', note: `${what}. ${ifFine(g, care.rule === 'night' ? 'go back to bed or wave' : 'move about or wave')}`};
   }
   if (care.voice === 'help' && care.track == null) {
-    return {title: 'Someone asked for help', note: `Someone asked for help out loud ${span(care.still_s)} ago. ${toldWords(g)} Please go and look.`};
+    return {title: 'Someone asked for help', note: `Someone asked for help out loud ${span(care.still_s)} ago. ${goAndLook(g)}`};
   }
   const minutes = care.still_s >= 90 ? `${Math.round(care.still_s / 60)} min` : `${care.still_s} s`;
   const where = care.floor ? 'Someone looks to be on the floor and has not moved' : care.lost ? 'The radar lost sight of someone who stopped moving' : care.abrupt ? 'Someone stopped suddenly and has not moved' : 'Someone has not moved';
   const fine = care.said_fine ? ' They said they were fine but have not got up.' : '';
-  return care.stage === 'alert' ? {title: 'Someone may need help', note: `${where} for ${minutes}.${fine} ${toldWords(g)} Please go and look.`}
-    : {title: 'Is everyone OK?', note: `${where} for ${minutes}.${fine} If you are fine, wave or move around.`};
+  return care.stage === 'alert' ? {title: 'Someone may need help', note: `${where} for ${minutes}.${fine} ${goAndLook(g)}`}
+    : {title: 'Is everyone OK?', note: `${where} for ${minutes}.${fine} ${ifFine(g, 'wave or move around')}`};
 }
 
 // One chime for each new concern and each new stage; while staff are being called it comes again every half minute
@@ -1114,7 +1133,7 @@ function renderCareBar() {
   if (NARROW.matches && page === 'home') {
     // the room on the card, practice too, whose card may be below the fold (B-034); not chimed here, as before
     const g = hub?.gateways?.find((x) => x.id === selected && x.kind !== 'gateway' && ['check', 'alert'].includes(x.care?.stage));
-    if (g) others.push({g, name: 'Practice', rank: g.care.stage === 'alert' ? 2 : 1});
+    if (g) others.push({g, name: SOURCE_LABEL[g.kind] ?? 'Practice', rank: g.care.stage === 'alert' ? 2 : 1});
   }
   const bar = $('care-bar');
   bar.hidden = !others.length;
@@ -1188,7 +1207,7 @@ function renderCare(g) {
   $('care-note').textContent = (more ? `${words.note} ${g.open} concerns are open here, and They are OK answers them all.` : words.note)
     + staleWords();
   $('care-ok').textContent = more ? 'They are all OK' : 'They are OK';
-  chimeFor(g.id, care.stage);
+  if (g.kind !== 'replay') chimeFor(g.id, care.stage);   // a recording's alarm is long past: it does not ring (B-034)
 }
 
 // While a wave is building up, three dots show how far it has got.

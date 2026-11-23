@@ -117,6 +117,35 @@ class FollowsTheRoomThatIsThere(unittest.TestCase):
         self.hub.settings["voice"]["gateway"] = "gw-2"
         self.assertEqual(self.service.gateway(), "gw-2")
 
+    def test_on_auto_the_room_with_the_speaker_node(self):
+        """B-103: two gateways, the speaker node on the second: its room, not whichever was connected first."""
+        self.hub.states = {"gw-1": self.room(True), "gw-2": self.room(True)}
+        self.hub.gateway_nodes = {"gw-1": {"speaker": None, "light": None},
+                                  "gw-2": {"speaker": {"address": "C0:00:00:00:00:02", "type": 1}, "light": None}}
+        self.assertEqual(self.service.gateway(), "gw-2")
+        self.hub.states["gw-2"] = self.room(False)
+        self.assertEqual(self.service.gateway(), "gw-2", "the speaker's room, even while its link is down")
+
+    def test_a_conversation_keeps_its_room_while_the_links_change(self):
+        """B-103: a link blinking in the middle of a conversation, a question or an alarm does not move it."""
+        self.hub.states = {"gw-1": self.room(True), "gw-2": self.room(True)}
+        self.assertEqual(self.service.gateway(), "gw-1")
+        assistant = self.service.assistant
+        for busy in ("awake", "alarm", "asking"):
+            with self.subTest(busy=busy):
+                self.hub.states.update({"gw-1": self.room(True), "gw-2": self.room(False)})
+                self.assertEqual(self.service.gateway(), "gw-1")
+                if busy == "awake":
+                    assistant.awake_until = 10 ** 15
+                elif busy == "alarm":
+                    assistant.alarm = True
+                else:
+                    assistant.concerns = {"gw-1:3": "check"}
+                self.hub.states.update({"gw-1": self.room(False), "gw-2": self.room(True)})
+                self.assertEqual(self.service.gateway(), "gw-1", "kept while " + busy)
+                assistant.awake_until, assistant.alarm, assistant.concerns = None, False, {}
+                self.assertEqual(self.service.gateway(), "gw-2", "and given up once it is over")
+
 
     def test_home_assistant_also_reports_the_connected_one(self):
         rooms = {"gw-1": self.room(False), "gw-2": self.room(True)}

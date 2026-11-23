@@ -104,7 +104,8 @@ class VoiceService:
         return "full" if self.settings["gpu"] else "light"
 
     def gateway(self):
-        """The room the assistant serves. On auto: the first real gateway that is connected, else the first. The Hub's
+        """The room the assistant serves. On auto: the room whose gateway has the speaker node, kept while a
+        conversation, a question or an alarm is under way; without one, the first real gateway that is connected. The Hub's
         own command line names the gateway twice (searched for, and by its address), and the assistant followed the first
         even while only the second was connected, so it never asked after anyone (backend review, 11/21). Not the room
         with someone to ask after: the speaker is in one room, and a "fine" heard there ended another room's check-in
@@ -112,9 +113,26 @@ class VoiceService:
         wanted = self.settings["gateway"]
         if wanted != "auto" and wanted in self.hub.states:
             return wanted
+        # On auto, the room with the speaker node, and the same room for as long as a conversation, a question or an
+        # alarm lasts: following whichever gateway was connected first, a link blinking in the middle of one put its
+        # answers and its call in another room than its sound (review of 11/23, B-103)
+        current = getattr(self, "_voice_room", None)
+        if current in self.hub.states and self._busy():
+            return current
         real = [g for g, s in self.hub.states.items() if s.kind == "gateway"]
         connected = [g for g in real if self.hub.states[g].connected]
-        return (connected or real or list(self.hub.states) or [None])[0]
+        speaker = [g for g in real if (getattr(self.hub, "gateway_nodes", {}).get(g) or {}).get("speaker")]
+        choice = (next((g for g in speaker if g in connected), None) or (speaker[0] if speaker else None)
+                  or (current if current in connected else None) or (connected or real or list(self.hub.states) or [None])[0])
+        self._voice_room = choice
+        return choice
+
+    def _busy(self):
+        """A conversation, a question about someone, or an alarm under way."""
+        assistant = getattr(self, "assistant", None)
+        if assistant is None:
+            return False
+        return assistant.alarm or assistant.state(wall_ms()) != "idle"
 
     async def start(self):
         self.loop = asyncio.get_running_loop()

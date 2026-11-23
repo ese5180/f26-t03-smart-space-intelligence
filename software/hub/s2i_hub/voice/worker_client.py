@@ -19,22 +19,43 @@ READY_S = 600        # from connecting to ready: models load on a cold start; on
 PING_S = 10       # once ready, the worker is asked this often whether its loop still runs
 STUCK_S = 90      # and is ended, and started again, when it has not answered for this long (B-067)
 QUIT_S = 5        # for the worker to end by itself before it is ended
+END_TRIES = 3     # times ending it is tried, RESTART_S apart, before another is started all the same
 LOG = Path.home() / ".s2i" / "hub" / "voice-worker.log"
 
 
 def end_tree(proc):
-    """Ends the worker and what it started. On Windows a venv's python.exe is a launcher with the real interpreter as
-    its child, and killing the launcher alone left the worker running, holding the GPU and the speaker (11/19)."""
+    """Ends the worker and what it started, and says whether it has: on Windows a venv's python.exe is a launcher with
+    the real interpreter as its child, and killing the launcher alone left the worker running, holding the GPU and the
+    speaker (11/19). So a taskkill that fails or hangs is no end, and the launcher is not killed on its own: with it gone
+    nothing would end its child (Codex's review 14, B-067)."""
     if proc is None or proc.poll() is not None:
-        return
+        return True
     if os.name == "nt":
         try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except subprocess.TimeoutExpired:
-            proc.kill()   # taskkill itself hung: at least the launcher goes
+            done = subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            ended = done.returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            ended = False
+        if not ended and proc.poll() is None:
+            return False
     else:
         proc.kill()
+    try:
+        proc.wait(QUIT_S)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def cut(conn):
+    """Ends a connection from another thread, so the reader blocked in recv() is let go, as if the worker had gone.
+    Closed: on Windows a shutdown of the socket left recv() waiting until the worker closed its end, which a stuck worker
+    never does (Codex's review 14, B-067; tried 11/23)."""
+    try:
+        conn.close()
+    except OSError:
+        pass
 
 
 def last_line(path):
@@ -178,15 +199,31 @@ class WorkerClient:
                 # (Codex's review 13)
                 if self.connected_at is not None and time.monotonic() - self.connected_at > READY_S:
                     self.error = f"The voice worker did not finish loading in {READY_S} s, so it was started again"
-                    end_tree(self.proc)
+                    cut(conn)   # the reader then ends it, and makes sure of it before starting another
                     return
                 continue
             if self.ponged_at is None:
                 continue
             if time.monotonic() - self.ponged_at > STUCK_S:
                 self.error = f"The voice worker stopped answering for {STUCK_S} s, so it was started again"
-                end_tree(self.proc)
+                cut(conn)
                 return
+
+    def _end(self, proc):
+        """Ends the last worker before another is started, trying again while it will not end: one left running held
+        the graphics card beside the next (Codex's review 14, B-067). After END_TRIES, the launcher goes all the same,
+        and the page says one may be left."""
+        for attempt in range(END_TRIES):
+            if end_tree(proc):
+                return True
+            self.error = f"The voice worker could not be ended (try {attempt + 1} of {END_TRIES})"
+            if not self.running:
+                break
+            time.sleep(RESTART_S)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        self.error = "An earlier voice worker could not be ended and may still be running (Task Manager: python)"
+        return False
 
     def _run(self):
         while self.running:
@@ -207,7 +244,7 @@ class WorkerClient:
                 conn = listener.accept()
             except Exception as exc:
                 self.error = f"The voice worker did not start: {last_line(LOG) or exc}"
-                end_tree(self.proc)
+                self._end(self.proc)
                 listener.close()
                 time.sleep(RESTART_S)
                 continue
@@ -243,7 +280,7 @@ class WorkerClient:
                 self.waiting.notify_all()
             writer.join(2)
             self.info = None
-            end_tree(self.proc)
+            self._end(self.proc)
             if self.running:
                 self.error = self.error or f"The voice worker stopped: {last_line(LOG) or 'it stopped'}"
                 time.sleep(RESTART_S)

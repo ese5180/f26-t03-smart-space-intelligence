@@ -5,7 +5,7 @@
 Python 3.10 or newer; no external packages required.
 
 ```sh
-python receiver.py --gateway GATEWAY_IP --output /path/outside-repo/records
+python receiver.py --old-gateway --gateway GATEWAY_IP --output /path/outside-repo/records
 ```
 
 Open **http://127.0.0.1:8780/**. The computer and gateway must be on a network that permits communication between clients.
@@ -21,7 +21,7 @@ Records are JSONL files containing reception time, gateway boot ID and sequence,
 First enable `s2i_test_input on` in the gateway's local shell. Then run:
 
 ```sh
-python receiver.py --gateway GATEWAY_IP --output /path/outside-repo/records \
+python receiver.py --old-gateway --gateway GATEWAY_IP --output /path/outside-repo/records \
   --replay /path/converted-recording.jsonl --hz 10
 ```
 

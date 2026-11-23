@@ -315,7 +315,9 @@ class Hub:
         source, it ended the link, lost the rest of that read and the concerns being asked about (fourth review, 11/21)."""
         self._guarded(f"{gateway_id} packet", self._packet, gateway_id, packet, t_ms)
 
-    def _packet(self, gateway_id, packet, t_ms):
+    def _packet(self, gateway_id, packet, t_ms, held=None):
+        """held: for a packet let go after its link was taken, when it came and what of it could be written down then
+        (None for nothing), so it is not recorded by what is agreed when it goes (Codex's review 14, B-106)."""
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
         judged = None
@@ -325,7 +327,11 @@ class Hub:
                 return   # held until the link says which board it is, or let go with a board refused
         if state.kind == "gateway" and packet.get("kind") in (protocol.TARGETS, protocol.POINTS) and not self.node_ok(gateway_id, "radar"):
             return   # a radar node nobody has certified: nothing it sends is used, or kept (boards.py)
-        if state.kind == "gateway" and self._keeps(packet):
+        if held is not None:
+            arrived, record = held
+            if record is not None and self._keeps(record):   # agreed when it came, and still: what both allow
+                self.recorder.write(gateway_id, {**self._recordable(state, record), "received_unix_ms": arrived})
+        elif state.kind == "gateway" and self._keeps(packet):
             self.recorder.write(gateway_id, {**self._recordable(state, packet), "received_unix_ms": now})
         cloud, frame = state.cloud, state.frame
         self._notes(state, state.packet(packet, now), now)
@@ -377,7 +383,7 @@ class Hub:
                 self.held_handshake.pop(state.id, None)
                 state.info_held = False
                 return None
-            asked = any(p.get("kind") == protocol.GATEWAY_INFO and "invalid" not in p for _, p in self.held_handshake.get(state.id, ()))
+            asked = any(p.get("kind") == protocol.GATEWAY_INFO and "invalid" not in p for _, p, *_ in self.held_handshake.get(state.id, ()))
             self._let_held_go(state)
             source = self.sources.get(state.id)
             if not asked and source is not None and (state.info_ms is None or state.info_ms < state.connected_ms):
@@ -392,7 +398,7 @@ class Hub:
         # a room with a board of its own takes nothing until it says it is that board: taken after the wait, another
         # board's late IDENTITY came after its version and frames were this room's (Codex's review 12, B-028, B-062)
         if not old and self.boards.slot_of(state.id) is not None:
-            self._keep_held(state, packet)
+            self._keep_held(state, packet, now)
             return None
         if old or now - state.connected_ms >= IDENTITY_WAIT_MS:
             self.waived[state.id] = True
@@ -400,15 +406,18 @@ class Hub:
                 self._no_identity_noted(state)
             self._let_held_go(state)
             return "go"
-        self._keep_held(state, packet)
+        self._keep_held(state, packet, now)
         return None
 
-    def _keep_held(self, state, packet):
+    def _keep_held(self, state, packet, now):
         """Keeps a packet until the link is taken: what says which software it is apart from the frames, so 64 frames do
         not push it out (Codex's review 12), each numbered as it came, so all go back in that order: handshake first,
         a frame from between was taken for an old one (Codex's review 13, B-028)."""
         self.held_count += 1
-        kept = (self.held_count, packet)
+        # with when it came and what of it may be written down by what is agreed now: a refusal later still holds
+        # when it goes, and an agreement given while it waited is not taken back to it (Codex's review 14, B-106)
+        record = self._recordable(state, packet) if self._keeps(packet) else None
+        kept = (self.held_count, packet, now, record)
         if packet.get("kind") in HANDSHAKE:
             self.held_handshake.setdefault(state.id, []).append(kept)
         else:
@@ -418,8 +427,9 @@ class Hub:
 
     def _let_held_go(self, state):
         state.info_held = False
-        for _, packet in sorted([*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())], key=lambda kept: kept[0]):
-            self._packet(state.id, packet, None)
+        for _, packet, arrived, record in sorted([*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())],
+                                                 key=lambda kept: kept[0]):
+            self._packet(state.id, packet, None, held=(arrived, record))
 
     def _identity(self, state, packet, now, live=True):
         """Which board this gateway is and which nodes it has: each is named, a new node joins a gateway that has none of

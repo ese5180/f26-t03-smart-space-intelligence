@@ -24,6 +24,9 @@ MIC_HEADER = struct.Struct("<BHBhB")
 MIC_SAMPLES = 320                # 20 ms
 MIC_LEN = MIC_HEADER.size + MIC_SAMPLES // 2
 BLOCK_FRAMES = 5                 # 100 ms, as the node sent over USB
+# The node numbers every frame, sent or not (ble_audio.c), so the number comes round again only after this long: a frame
+# that says it follows a quiet spell yet is behind the last one, sooner than that, is one from before (B-074)
+WRAP_S = 0x8000 * MIC_SAMPLES / RATE
 PCM_SAMPLES = 320                # each speech frame down
 STATUS_FRESH_S = 3
 QUEUE_BLOCKS = 50                # 5 s of microphone for a busy assistant, then the oldest goes
@@ -41,6 +44,7 @@ class GatewayLink(NodeLink):
         self.port = None
         self.mic = queue.Queue(QUEUE_BLOCKS)
         self.parts, self.flags, self.mic_seq, self.blocks = [], 0, None, 0
+        self.mic_at = None        # when the last frame taken came (time.monotonic)
         self.coder = (0, 0)       # the speech coder's predictor and index, carried across a stream's frames
         self.lead_s = LEAD_S
         self.sent_frames = 0
@@ -101,11 +105,17 @@ class GatewayLink(NodeLink):
             _, seq, flags, predictor, index = MIC_HEADER.unpack_from(data)
             if index > adpcm.INDEX_MAX:
                 return
+            step = (seq - self.mic_seq) & 0xFFFF if self.mic_seq is not None else 1
+            behind = step == 0 or step >= 0x8000
+            if behind and not flags & MIC_RESUMED:
+                return   # the same frame again, or one from before: no gap, and nothing new (Codex's review 13)
+            if behind and time.monotonic() - self.mic_at < WRAP_S:
+                # one that follows a quiet spell, come again or late: taken, it let go of what was waiting and put the
+                # number back, so the next frame made a second sentence's end and a gap (Codex's review 14, B-074).
+                # A real one after a spell of more than WRAP_S may be any number, and is taken
+                return
             if flags & MIC_RESUMED:
                 self._deliver()   # what came before the quiet spell goes on its own, not joined to what comes after
-            step = (seq - self.mic_seq) & 0xFFFF if self.mic_seq is not None else 1
-            if not flags & MIC_RESUMED and (step == 0 or step >= 0x8000):
-                return   # the same frame again, or one from before: no gap, and nothing new (Codex's review 13)
             pcm, _, _ = adpcm.decode(data[MIC_HEADER.size:], predictor, index)
             if not flags & MIC_RESUMED and step != 1:
                 flags |= MIC_GAP
@@ -119,7 +129,7 @@ class GatewayLink(NodeLink):
                     lost = math.ceil(GAP_FILL_S / frame_s)
                 self.parts.extend([bytes(len(pcm))] * lost)
             self.heard_frames += 1
-            self.mic_seq = seq
+            self.mic_seq, self.mic_at = seq, time.monotonic()
             self.parts.append(pcm)
             self.flags |= flags & (MIC_GAP | MIC_PLAYING)   # what the assistant knows of
             if len(self.parts) >= BLOCK_FRAMES:

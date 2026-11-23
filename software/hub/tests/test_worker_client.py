@@ -78,7 +78,7 @@ class Sending(unittest.TestCase):
         """B-031: a worker loading its models read nothing, the pipe filled, and the Hub's loop waited on it."""
         worker = Worker(read_after_s=3)
         voice = client(worker)
-        with mock.patch.object(W, "end_tree", lambda proc: proc.ended.set()):
+        with mock.patch.object(W, "end_tree", lambda proc: proc.ended.set() or True):
             voice.start()
             self.assertTrue(wait_for(lambda: voice.conn is not None))
             frame = bytes(640)
@@ -101,6 +101,7 @@ class Sending(unittest.TestCase):
         def end(proc):
             ended.append(proc)
             proc.ended.set()
+            return True
         with mock.patch.object(W, "end_tree", end), mock.patch.object(W, "PING_S", .1), mock.patch.object(W, "STUCK_S", .5), \
                 mock.patch.object(W, "RESTART_S", 60):
             voice.start()
@@ -114,7 +115,7 @@ class Sending(unittest.TestCase):
         worker = Worker()
         voice = client(worker)
         ended = []
-        with mock.patch.object(W, "end_tree", lambda proc: ended.append(proc) or proc.ended.set()), \
+        with mock.patch.object(W, "end_tree", lambda proc: ended.append(proc) or proc.ended.set() or True), \
                 mock.patch.object(W, "PING_S", .1), mock.patch.object(W, "STUCK_S", .5):
             voice.start()
             self.assertTrue(wait_for(lambda: voice.ready))

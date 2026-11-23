@@ -56,7 +56,28 @@ NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|�
                      r"(别|不要|(?<!不)小心|差点|差一点|险些)(别)?(滑倒|晕倒|摔倒|摔|跌倒)|"
                      r"(don'?t|do not|doesn'?t) need (any )?help|no help (needed|thanks|required|necessary)|need no help|not hurt|"
                      r"no pain|(doesn'?t|does not) hurt|"
-                     r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe", re.I)
+                     r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe|"
+                     # a call refused ("Please don't call anyone", "I don't need you to call anyone", "别叫人了"): they
+                     # were help words, and told staff just after "I'm fine" (Codex's review 14, B-069)
+                     r"(别|甭|不必|没必要|用不着|不用再)(去)?(叫|喊|找)(人|护士|医生|大夫|工作人员|家人|救护车|护工)?|"
+                     r"((don'?t|do not|doesn'?t|does not) need (you |anyone |anybody |someone )?to |no need (for you )?to |"
+                     r"there'?s no need to |(please )?(don'?t|do not|never) |needn'?t |you don'?t (have|need) to )"
+                     r"(call|get|ring|phone|fetch|bother|send for|tell|alert)( for)? "
+                     r"(anyone|anybody|someone|somebody|help|an ambulance|(the|a|my|any) \w+)", re.I)
+# What says the denial after it was not said: "I didn't say don't call anyone", "It's not that I don't need help",
+# "不是不疼" keep their words (Codex's review 14, B-069)
+UNDENIED = re.compile(r"(not that|didn'?t (say|mean)|never said|isn'?t that|i'?m not saying|不是说|并不是|不是|没说|谁说)\s*"
+                      r"(i|you|we|that)?\s*$", re.I)
+
+
+def denials_out(said):
+    """A clean sentence with what it says is not needed or did not happen taken out, except a denial itself denied."""
+    return NEGATED.sub(lambda m: m.group(0) if UNDENIED.search(said[:m.start()]) else " ", said)
+
+
+def denies(said):
+    """Whether a clean sentence says something is not needed or did not happen, and that is not itself denied."""
+    return any(not UNDENIED.search(said[:m.start()]) for m in NEGATED.finditer(said))
 HELP_WORDS = re.compile(r"(他|她|人|老人|奶奶|爷爷|姥姥|姥爷|外婆|外公|婆婆|公公|妈|爸|老伴|老公|老婆|老头|老太|孙子|孙女|病人)\S{0,6}"
                         r"(没(有)?反应|叫不醒|醒不过来|不省人事)|叫不醒(我)?(妈|爸|老伴|老公|老婆|奶奶|爷爷|婆婆|公公)|(叫|喊)了?\S{0,8}(都|也)(没(有)?反应|叫不醒|不醒)|"
                         r"怎么(叫|喊)都(叫|喊)?不醒|醒不过来了|不省人事|"
@@ -174,14 +195,14 @@ def only_fine(said):
     # "No, no, I'm fine", "Yeah, I'm fine", "Sure, I'm fine": a yes or no that begins the answer goes with "fine"; one after
     # it ("No, I'm fine... no") or "yes please" does not, nor the "no" of "No worries", "no help needed", "No necesito ayuda"
     left = LEADING_YES_NO.sub(" ", said)
-    left = FINE_WORDS.sub(" ", NEGATED.sub(" ", left))
+    left = FINE_WORDS.sub(" ", denials_out(left))
     return not FINE_EXTRA.sub(" ", DENIED_FALL.sub(" ", left)).strip()
 
 
 def fine_beside_more(said):
     """"Fine" said beside something else, which may be what matters: the model's "fine" is not taken for it."""
     said = clean(said)
-    return bool(FINE_WORDS.search(said) or NEGATED.search(said)) and not only_fine(said)
+    return bool(FINE_WORDS.search(said) or denies(said)) and not only_fine(said)
 
 
 # Fainting (seventh to eleventh reviews). As an answer it is a call whoever is said to have fainted, unless denied right
@@ -450,7 +471,7 @@ def unsaid(part):
     """A clause with what it says did not happen taken out ("他没有晕倒", "My dad is not unresponsive", "他不是没呼吸"),
     which is what telling staff and asking first both look in: only the telling did, and the asking read the denial as
     distress (Codex's review 8, B-030)."""
-    return NOT_HAPPENED.sub(" ", NEGATED.sub(" ", clean(part)))
+    return NOT_HAPPENED.sub(" ", denials_out(clean(part)))
 
 
 # Who a clause is about, as far as its words say: a relation by name, a pronoun, or the speaker; None when it says no
@@ -634,7 +655,7 @@ def by_rules(text, asking=False):
     said = clean(text)
     if not said:
         return Meaning(NONE)
-    rest = NEGATED.sub(" ", said)
+    rest = denials_out(said)
     negated = rest != said
     if not asking and ABILITY_WORDS.search(said) and not _distress(ABILITY_WORDS.sub(" ", said)):
         return Meaning(ABILITIES)
