@@ -18,12 +18,27 @@ export const SAFETY = {
     body: 'Nobody will be asked out loud if they are all right, no call for help will be heard, and the speaker will not sound the alarm.'},
 };
 
+// What the rooms' radars are doing while switched off or paused, as their gateways say (B-040): it said "the radar
+// has stopped" while the radar went on measuring. Each gateway says "measuring", "stopping", "stopped" or "unknown".
+const RADAR_CLAUSE = {
+  stopped: 'the radar has stopped',
+  stopping: 'the radar is being stopped',
+  unknown: 'the radar is no longer read but is still running (its gateway needs software 0.3.21 to stop it)',
+  none: 'the radar is not read',
+};
+
+export function radarSummary(states) {
+  if (!states.length) return 'none';
+  if (states.every((s) => s === 'stopped')) return 'stopped';
+  return states.some((s) => s === 'unknown' || s === 'measuring') ? 'unknown' : 'stopping';
+}
+
 // What is off, from the Hub's state, in words for the banner, and the change that turns it all back on
 const OFF_WORDS = {
-  system: ['S²I is switched off: the radar, the light strip and the voice assistant have stopped, and nobody is being looked after', {system: {on: true}}],
+  system: [(radar) => `S²I is switched off: ${RADAR_CLAUSE[radar]}, the light strip and the voice assistant have stopped, and nobody is being looked after`, {system: {on: true}}],
   care: ['Fall alerts are off', {care: {enabled: true}}],
   rest: ['The bed and sofa rules are off', {rest: {enabled: true}}],
-  sensing: ['Sensing is paused', {privacy: {paused: false}}],
+  sensing: [(radar) => `Sensing is paused: ${RADAR_CLAUSE[radar]}`, {privacy: {paused: false}}],
   alarm_light: ['The alarm light is off', {lights: {alarm: true}}],
   siren: ['The alarm sound is off', {voice: {alarm_sound: true}}],
   voice: ['The voice assistant is off', {voice: {enabled: true}}],
@@ -54,12 +69,14 @@ export class SafetyBanner {
     $('safety-on').addEventListener('click', () => this.turnOn());
   }
 
-  show(safety) {
+  // radar: radarSummary() of the real gateways
+  show(safety, radar = 'none') {
     // Switched off, that says it all, and switching on brings back each part as it was set
     this.off = !safety ? [] : safety.system === false ? ['system'] : Object.keys(OFF_WORDS).filter((key) => safety[key] === false);
     $('safety-off').hidden = !this.off.length;
     if (!this.off.length) return;
-    $('safety-words').textContent = `${this.off.map((key) => OFF_WORDS[key][0]).join('. ')}.`;
+    const words = (key) => (typeof OFF_WORDS[key][0] === 'function' ? OFF_WORDS[key][0](radar) : OFF_WORDS[key][0]);
+    $('safety-words').textContent = `${this.off.map(words).join('. ')}.`;
     $('safety-on').textContent = this.off.length > 1 ? 'Turn them back on' : this.off[0] === 'sensing' ? 'Carry on sensing'
       : this.off[0] === 'system' ? 'Switch S²I on' : 'Turn back on';
   }

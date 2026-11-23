@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <string.h>
 #include <zephyr/app_version.h>
+#include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/dfu/mcuboot.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -33,7 +34,8 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define LIGHT_ACK 5
 #define GATEWAY_INFO 6
 #define POINTS 7
-#define IDENTITY 8          /* from 0.3.16: this board and the nodes it has, so the Hub knows each board by itself */
+#define LAN_IDENTITY 8      /* from 0.3.16: this board and the nodes it has, so the Hub knows each board by itself; not
+                             * IDENTITY, which is Zephyr's own macro (sys/util_macro.h) */
 #define AUDIO 9             /* from 0.3.17: a frame from the speaker's audio node, as it came (s2i_ble.h) */
 #define LINK_EVENT 240
 #define TEST_INPUT 129
@@ -42,12 +44,17 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define CARE_EVENT 132
 #define BIND 133            /* from 0.3.16: which node of a role this gateway may take (s2i_ble_bind) */
 #define AUDIO_COMMAND 134   /* from 0.3.17: a frame for the audio node, written to it as it came */
+#define RADAR_POWER 135     /* from 0.3.21: format 1, on 1/0: the Hub's switch for the radar (B-040) */
+#define RADAR_STATE 10      /* from 0.3.21: format 1, what the Hub asked (on 1/0), measuring now (1/0) */
+#define RADAR_POWER_LEN 2
+#define RADAR_STATE_LEN 3
 #define TCP_PAYLOAD_MAX S2I_AUDIO_DOWN_FRAME_MAX /* the longest the Hub sends: an audio frame */
 #define BIND_HEADER 4       /* format 1, role, mode, count; then count addresses of BIND_ADDR bytes */
 #define BIND_ADDR 7
 #define IDENTITY_SERIAL 20  /* the Memfault device serial, which `s2i diagnostics` shows over USB, padded with zeros */
 #define IDENTITY_PEER 8     /* connected 1/0, address type, address last byte first */
-#define IDENTITY_LEN (1 + IDENTITY_SERIAL + S2I_ROLES * IDENTITY_PEER)
+#define IDENTITY_OWN 7      /* from 0.3.21: this gateway's own address, type then last byte first; zeros until known */
+#define IDENTITY_LEN (1 + IDENTITY_SERIAL + S2I_ROLES * IDENTITY_PEER + IDENTITY_OWN)
 #define IDENTITY_EVERY_MS 10000
 #define CARE_EVENT_LEN 4    /* format 1, event, cause, flags */
 #define CARE_CHECK 1        /* the Hub asked the person if they are all right */
@@ -251,7 +258,8 @@ static bool note_care(const uint8_t *event)
 		MEMFAULT_TRACE_EVENT_WITH_STATUS(room_care_alert, cause + ((flags & CARE_SUDDEN) ? 8 : 0));
 		s2i_services_upload_soon();
 	}
-	LOG_INF("Care %s cause=%u sudden=%u", kind == CARE_CHECK ? "check" : "alert", cause, flags & CARE_SUDDEN);
+	LOG_INF("Care %s cause=%u sudden=%u", kind == CARE_CHECK ? "check" : "alert", cause,
+		(unsigned int)(flags & CARE_SUDDEN));
 	return true;
 }
 
@@ -275,6 +283,7 @@ static void tally(bool via_tcp, bool sent, uint32_t messages)
 static uint8_t batch[TCP_BATCH];
 static size_t batch_len;
 static uint32_t batch_messages;
+BUILD_ASSERT(LAN_HEADER + MAX(MESSAGE_MAX, IDENTITY_LEN) <= TCP_BATCH, "every message fits an empty batch");
 
 /*
  * The rest of a batch the send timed out in goes first next round (11/22). Ending the session there instead cut the
@@ -361,6 +370,13 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	if (via_tcp && batch_len + LAN_HEADER + len > sizeof(batch)) {
 		flush_tcp();
 		via_tcp = client >= 0 && tcp_registered;
+		/* A flush that timed out part way keeps the rest at the front of the batch: this message was written after
+		 * it, up to 259 bytes past the end, on a weak link (review of 11/23, B-001). It waits for nobody: the
+		 * rest goes first, and a message that does not fit is counted as not sent. */
+		if (via_tcp && (tail_waiting || batch_len + LAN_HEADER + len > sizeof(batch))) {
+			tally(true, false, 1);
+			return;
+		}
 	}
 	uint8_t single[LAN_HEADER + MESSAGE_MAX];
 	uint8_t *packet = via_tcp ? &batch[batch_len] : single;
@@ -410,7 +426,31 @@ static void send_identity(void)
 	k_spinlock_key_t key = k_spin_lock(&identity_lock);
 	memcpy(&identity[1 + IDENTITY_SERIAL], peer_identity, sizeof(peer_identity));
 	k_spin_unlock(&identity_lock, key);
-	send_packet(IDENTITY, identity, sizeof(identity));
+	/* The address it advertises for updates (no privacy, so its identity address): every gateway advertises the same
+	 * name, and the Hub updated whichever answered first (review of 11/23, B-013) */
+	bt_addr_le_t own[CONFIG_BT_ID_MAX];
+	size_t count = ARRAY_SIZE(own);
+
+	bt_id_get(own, &count);
+	if (count > 0) {
+		uint8_t *at = &identity[1 + IDENTITY_SERIAL + S2I_ROLES * IDENTITY_PEER];
+
+		at[0] = own[BT_ID_DEFAULT].type;
+		memcpy(&at[1], own[BT_ID_DEFAULT].a.val, IDENTITY_OWN - 1);
+	}
+	send_packet(LAN_IDENTITY, identity, sizeof(identity));
+}
+
+/* What the Hub's radar switch asked, and whether the radar is measuring: sent on each switch and with every IDENTITY,
+ * so the page says the radar has stopped only once it has (B-040). A Hub that has never heard of it counts it as
+ * unknown and carries on. */
+static void send_radar_state(void)
+{
+	bool wanted, measuring;
+
+	s2i_ble_radar_state(&wanted, &measuring);
+	uint8_t state[RADAR_STATE_LEN] = {1, wanted, measuring};
+	send_packet(RADAR_STATE, state, sizeof(state));
 }
 
 static bool registered(const struct sockaddr_in *sender)
@@ -433,6 +473,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {
 		send_gateway_info();
 		send_identity();
+		send_radar_state();
 	} else if (packet[5] == LIGHT_COMMAND && registered(sender) &&
 		   (len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN || len == LAN_HEADER + S2I_LIGHT_EFFECT_LEN)) {
 		/* A steady colour or an effect, passed to the light node as it is; the node checks the values and its ACK
@@ -448,6 +489,10 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		int err = s2i_ble_bind(packet[LAN_HEADER + 1], packet[LAN_HEADER + 2], &packet[LAN_HEADER + BIND_HEADER],
 				       packet[LAN_HEADER + 3]);
 		if (err == -EINVAL) { rejected++; }
+	} else if (packet[5] == RADAR_POWER && registered(sender) && len == LAN_HEADER + RADAR_POWER_LEN &&
+		   packet[LAN_HEADER] == 1 && packet[LAN_HEADER + 1] <= 1) {
+		s2i_ble_radar_power(packet[LAN_HEADER + 1]);   /* -ENOBUFS still sets the flag, applied at the next connection */
+		send_radar_state();
 	} else if (packet[5] == AUDIO_COMMAND && registered(sender) && len > LAN_HEADER &&
 		   len <= LAN_HEADER + S2I_AUDIO_DOWN_FRAME_MAX) {
 		/* A full queue drops the frame: the speaker node counts the gap as an underrun */
@@ -650,6 +695,7 @@ static void worker(void *a, void *b, void *c)
 		}
 		if (atomic_cas(&identity_changed, 1, 0) || k_uptime_get() >= next_identity) {
 			send_identity();
+			send_radar_state();
 			next_identity = k_uptime_get() + IDENTITY_EVERY_MS;
 		}
 		flush_tcp();

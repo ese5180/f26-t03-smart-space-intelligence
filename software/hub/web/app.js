@@ -4,7 +4,7 @@ import {LightsPage} from './lights-page.js';
 import {VoicePage, wakeButton} from './voice-page.js';
 import {Volume} from './volume.js';
 import {Closing} from './closing.js';
-import {SafetyBanner, ask} from './guard.js';
+import {SafetyBanner, ask, radarSummary} from './guard.js';
 import {Power} from './power.js';
 import {BoardsCard} from './boards-card.js';
 import {radarView} from './geometry.js';
@@ -1546,7 +1546,8 @@ function render() {
   safely(renderSources);
   safely(showWake, hub?.voice);
   safely(() => volume.show(hub?.voice));
-  safely(() => safetyBanner.show(hub?.safety));
+  safely(() => safetyBanner.show(hub?.safety,
+    radarSummary((hub?.gateways ?? []).filter((g) => g.kind === 'gateway').map((g) => g.radar_running ?? 'unknown'))));
   safely(() => power.show(hub?.safety));
   safely(renderNotices, g);
   safely(renderZones, g);

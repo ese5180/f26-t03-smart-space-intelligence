@@ -1,0 +1,121 @@
+"""S²I's switch stops the radar itself, as its gateway says (B-040), and nothing lights the strip round the switch and the
+light rules (B-143)."""
+import asyncio
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub import hub as H
+from s2i_hub import protocol as p
+from s2i_hub.rooms import DEFAULT_RADAR
+from s2i_hub.state import GatewayState
+from tests.test_notes_isolated import hub_in
+
+
+class Source:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, kind, payload):
+        self.sent.append((kind, payload))
+        return True
+
+    def switches(self):
+        return [payload[1] for kind, payload in self.sent if kind == p.RADAR_POWER]
+
+
+class Protocol(unittest.TestCase):
+    def test_the_switch_and_what_comes_back(self):
+        self.assertEqual(p.encode_radar_power(False), bytes([1, 0]))
+        packet = p.decode(p.envelope(p.RADAR_STATE, bytes([1, 0, 1])))
+        self.assertEqual((packet["wanted"], packet["measuring"]), (False, True))
+        with self.assertRaises(ValueError):
+            p.decode(p.envelope(p.RADAR_STATE, bytes([1, 2, 0])))
+
+
+class Switch(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.clock = [1_000_000]
+        patch = mock.patch.object(H, "wall_ms", lambda: self.clock[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.hub = hub_in(self.folder.name)
+        self.hub._record = lambda *args: None   # no timeline before start
+        self.state = GatewayState("gw-1", "gateway", "x", [], self.hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+        self.hub.states[self.state.id] = self.state
+        self.source = self.hub.sources[self.state.id] = Source()
+
+    def answer(self, wanted, measuring, after_ms=500):
+        self.clock[0] += after_ms
+        self.hub._radar_state(self.state, {"kind": p.RADAR_STATE, "wanted": wanted, "measuring": measuring}, self.clock[0])
+
+    def switch(self, on):
+        async def run():
+            with mock.patch.object(self.hub, "_tell_staff", mock.AsyncMock()):
+                self.hub.update_settings({"system": {"on": on}})
+                await asyncio.sleep(0)
+        asyncio.run(run())
+
+    def test_switching_off_tells_the_gateway_and_the_page_says_stopped_only_once_it_has(self):
+        self.switch(False)
+        self.assertEqual(self.source.switches(), [0])
+        self.assertEqual(self.hub.radar_running("gw-1"), "unknown")
+        self.answer(False, True)                       # asked, still measuring
+        self.assertEqual(self.hub.radar_running("gw-1"), "stopping")
+        self.answer(False, False)
+        self.assertEqual(self.hub.radar_running("gw-1"), "stopped")
+        self.switch(True)
+        self.assertEqual(self.source.switches(), [0, 1])
+
+    def test_pausing_sensing_stops_the_radar_too(self):
+        async def run():
+            self.hub.update_settings({"privacy": {"paused": True}})
+        asyncio.run(run())
+        self.assertEqual(self.source.switches(), [0])
+
+    def test_a_gateway_that_restarted_on_is_told_again_at_once(self):
+        self.switch(False)
+        self.answer(False, False)
+        self.answer(True, True, after_ms=60_000)       # it restarted, and starts on
+        self.assertEqual(self.source.switches(), [0, 0])
+
+    def test_a_gateway_that_never_answers_is_told_again_now_and_then_not_every_time(self):
+        self.switch(False)
+        for _ in range(5):
+            self.clock[0] += 5_000
+            self.hub._send_radar_power(self.state, self.clock[0])
+        self.assertEqual(self.source.switches(), [0])
+        self.clock[0] += H.RADAR_RESEND_MS
+        self.hub._send_radar_power(self.state, self.clock[0])
+        self.assertEqual(self.source.switches(), [0, 0])
+        self.assertEqual(self.hub.radar_running("gw-1"), "unknown")   # the page does not say it stopped
+
+    def test_a_new_session_is_told_the_switch(self):
+        self.switch(False)
+        self.hub.on_connection("gw-1", False)
+        self.hub._send_radar_power(self.state, self.clock[0])
+        self.assertEqual(self.source.switches(), [0, 0])
+
+    def test_on_and_agreed_sends_nothing(self):
+        self.answer(True, True)
+        self.assertEqual(self.source.switches(), [])
+        self.assertEqual(self.hub.radar_running("gw-1"), "measuring")
+
+
+class NoLightByHand(unittest.TestCase):
+    def test_there_is_no_way_round_the_light_rules(self):
+        from fastapi.testclient import TestClient
+        from s2i_hub.api import create_app
+        with tempfile.TemporaryDirectory() as folder:
+            client = TestClient(create_app(hub_in(folder)))
+            answer = client.post("/api/light", json={"gateway": "gw-1", "brightness": 100})
+            self.assertIn(answer.status_code, (404, 405))
+
+
+if __name__ == "__main__":
+    unittest.main()

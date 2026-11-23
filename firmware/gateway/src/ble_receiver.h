@@ -1,6 +1,13 @@
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+/* The Hub's switch for the radar (from 0.3.21, B-040): off, the radar node's targets are let go and it stops its radar;
+ * on, they are asked for again. Applied at once when connected, and at each connection. Returns 0 or -ENOBUFS (the
+ * flag is still set). */
+int s2i_ble_radar_power(bool on);
+/* What the Hub asked for, and whether the radar's targets are subscribed now (it is measuring). */
+void s2i_ble_radar_state(bool *wanted, bool *measuring);
 int s2i_ble_receiver_start(void);
 void s2i_ble_receiver_follow_radar(void);
 /* A light command from the Hub, for the light node. Copies it; the control thread writes it. Returns 0 or -ENOBUFS. */

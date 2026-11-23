@@ -74,6 +74,9 @@ static struct peer peers[S2I_ROLES];
 static atomic_t mode, scanning, adv_pending, event_overflow;
 static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
+/* The Hub's switch (from 0.3.21): off, the radar node's targets are not asked for, so it keeps its radar stopped, on
+ * every connection until switched on again. A restart starts on: the Hub sends it again on each session (B-040). */
+static atomic_t radar_wanted = ATOMIC_INIT(1);
 static atomic_t wanted[S2I_ROLES];
 static bool scan_active;
 /* How the gateway is scanning: off, fast for a missing radar, or slow and passive while only the light is missing, so
@@ -433,6 +436,13 @@ static void ready(struct peer *p)
 	s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
 	LOG_INF("role=%u ready MTU=%u points=%u", p->role, bt_gatt_get_mtu(p->conn), p->points_on);
 }
+/* The radar's targets let go: the node stops its radar. Status, and the link, stay. */
+static int pause_radar(struct peer *p)
+{
+	atomic_set(&p->data_sub.expected_off, 1);
+	phase_set(p, PAUSING);
+	return bt_gatt_unsubscribe(p->conn, &p->data_sub.params);
+}
 static void discover_peer(struct peer *p)
 {
 	uint16_t mtu = bt_gatt_get_mtu(p->conn);
@@ -533,12 +543,11 @@ static void handle_event(struct event *e)
 	}
 	if (e->type == EV_PAUSE || e->type == EV_RESUME || e->type == EV_RECONNECT) {
 		struct peer *p = &peers[0];
-		if (!p->conn) { LOG_WRN("radar control: no connection"); return; }
+		/* Not connected: radar_wanted is applied when it is (EV_SUB_STATUS) */
+		if (!p->conn) { LOG_INF("radar control: no connection yet"); return; }
 		int err = 0;
 		if (e->type == EV_PAUSE && p->phase == READY) {
-			atomic_set(&p->data_sub.expected_off, 1);
-			phase_set(p, PAUSING);
-			err = bt_gatt_unsubscribe(p->conn, &p->data_sub.params);
+			err = pause_radar(p);
 		} else if (e->type == EV_RESUME && p->phase == PAUSED) {
 			err = subscribe(p, false);
 		} else if (e->type == EV_RECONNECT) {
@@ -644,20 +653,34 @@ static void handle_event(struct event *e)
 		err = subscribe(p, true);
 		break;
 	}
-	case EV_SUB_STATUS: err = subscribe(p, false); break;
+	case EV_SUB_STATUS:
+		if (p->role == S2I_ROLE_RADAR && !atomic_get(&radar_wanted)) {
+			/* Switched off at the Hub (B-040): connected and reporting its status, its targets not asked for, so
+			 * the node keeps the radar stopped (radar_node ble_svc.c) */
+			phase_set(p, PAUSED);
+			tell_peer(p, true);
+			s2i_transport_ble_link(p->role, 2, bt_gatt_get_mtu(p->conn));
+			LOG_INF("radar connected and kept stopped: switched off at the Hub");
+			break;
+		}
+		err = subscribe(p, false);
+		break;
 	case EV_SUB_DATA:
 		/* After a pause only the targets come back; the points were never let go. */
 		if (p->role == 0 && p->points_handle && !p->points_on) { err = subscribe_to(p, SUB_KIND_POINTS); break; }
 		ready(p);
+		if (p->role == S2I_ROLE_RADAR && !atomic_get(&radar_wanted)) { err = pause_radar(p); }   /* switched off meanwhile */
 		break;
 	case EV_SUB_POINTS:
 		p->points_on = true;
 		ready(p);
+		if (p->role == S2I_ROLE_RADAR && !atomic_get(&radar_wanted)) { err = pause_radar(p); }
 		break;
 	case EV_DATA_OFF:
 		atomic_clear(&radar_targets);
 		phase_set(p, PAUSED);
 		LOG_INF("radar targets unsubscribed; status remains subscribed");
+		if (atomic_get(&radar_wanted)) { err = subscribe(p, false); }   /* switched on while it was stopping */
 		break;
 	default: break;
 	}
@@ -726,8 +749,8 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	else if (!strcmp(argv[1], "live_radar")) { e.err = 3; }
 	else if (!strcmp(argv[1], "test")) { e.err = 2; }
 	else if (!strcmp(argv[1], "stop")) { e.type = EV_STOP; }
-	else if (!strcmp(argv[1], "targets_off")) { e.type = EV_PAUSE; }
-	else if (!strcmp(argv[1], "targets_on")) { e.type = EV_RESUME; }
+	else if (!strcmp(argv[1], "targets_off")) { e.type = EV_PAUSE; atomic_clear(&radar_wanted); }
+	else if (!strcmp(argv[1], "targets_on")) { e.type = EV_RESUME; atomic_set(&radar_wanted, 1); }
 	else if (!strcmp(argv[1], "reconnect")) { e.type = EV_RECONNECT; }
 	else { return -EINVAL; }
 	if (atomic_get(&event_overflow)) { return -EIO; }
@@ -781,6 +804,20 @@ int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count
 	struct event e = {.type = EV_BIND, .role = role};
 	/* Not post(), as for a light command: a full queue must not close the links */
 	return k_msgq_put(&events, &e, K_NO_WAIT) ? -ENOBUFS : 0;
+}
+
+int s2i_ble_radar_power(bool on)
+{
+	atomic_set(&radar_wanted, on);
+	struct event e = {.type = on ? EV_RESUME : EV_PAUSE};
+	/* Not post(): a full queue must not close the links. The flag alone is applied at the next connection. */
+	return k_msgq_put(&events, &e, K_NO_WAIT) ? -ENOBUFS : 0;
+}
+
+void s2i_ble_radar_state(bool *wanted, bool *measuring)
+{
+	*wanted = atomic_get(&radar_wanted);
+	*measuring = atomic_get(&radar_targets);
 }
 
 int s2i_ble_light_command(const uint8_t *data, size_t len)

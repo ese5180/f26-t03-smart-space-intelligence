@@ -58,6 +58,9 @@ BIND = 133
 # From gateway 0.3.17 the speaker node is the gateway's third node (11/21: its sound goes through the gateway, and the
 # computer is not connected to it). Its frames pass through as they are (voice/gateway_link.py; s2i_ble.h).
 AUDIO, AUDIO_COMMAND = 9, 134
+# From gateway 0.3.21 the Hub's switch stops the radar itself, not only its reading (B-040): RADAR_POWER is format 1
+# and on 1/0; RADAR_STATE comes back on each switch and with every IDENTITY, format 1, what was asked, measuring now.
+RADAR_STATE, RADAR_POWER = 10, 135
 AUDIO_FRAME_MAX = 166
 BIND_HEADER = struct.Struct("<BBBB")    # format 1, role, mode, count; then count addresses of 7 bytes
 BIND_ANY, BIND_ONLY, BIND_EXCEPT, BIND_MAX = 0, 1, 2, 4
@@ -138,6 +141,12 @@ def encode_light_effect(seq, effect, mask, brightness, colour, colour2=(0, 0, 0)
             not all(0 <= value <= 255 for value in (*colour, *colour2, speed, param)) or len(colour) != 3 or len(colour2) != 3:
         raise ValueError("Invalid light effect")
     return LIGHT_EFFECT_PAYLOAD.pack(seq & 0xFFFF, LIGHT_EFFECTS.index(effect), mask, brightness, *colour, *colour2, speed, param)
+
+
+def encode_radar_power(on):
+    """The Hub's switch for the radar (gateway 0.3.21 on): off, the gateway lets go of the radar's targets and the radar
+    node stops its radar (B-040)."""
+    return bytes([1, 1 if on else 0])
 
 
 def encode_care_event(event, cause, sudden=False):
@@ -396,9 +405,10 @@ def decode(data):
             raise ValueError("Invalid identity size")
         fmt, serial, *found = layouts[len(payload)].unpack(payload)
         own = found.pop() if len(payload) == IDENTITY_PAYLOAD_OWN.size else None
-        if own is not None and (own[0] not in (0, 1) or not any(own[1:])):
+        if own is not None and own[0] not in (0, 1):
             raise ValueError("Invalid identity fields")
-        result["ble"] = address_text(own[1:]) if own is not None else None
+        # zeros: Bluetooth not started yet, so not known yet
+        result["ble"] = address_text(own[1:]) if own is not None and any(own[1:]) else None
         found += [bytes(8)] * (len(ROLES) - len(found))
         serial = serial.rstrip(b"\0")
         if fmt != 1 or not all(raw[0] in (0, 1) and raw[1] in (0, 1) for raw in found) or not all(32 < c < 127 for c in serial):
@@ -409,6 +419,10 @@ def decode(data):
     elif kind == HELLO:
         if payload:
             raise ValueError("HELLO must have no payload")
+    elif kind == RADAR_STATE:
+        if len(payload) != 3 or payload[0] != 1 or payload[1] > 1 or payload[2] > 1:
+            raise ValueError("Invalid radar state")
+        result.update(wanted=bool(payload[1]), measuring=bool(payload[2]))
     else:
         result["unknown"] = True  # A newer gateway must not break this session.
     return result

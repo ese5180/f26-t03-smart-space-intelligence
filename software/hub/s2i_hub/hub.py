@@ -35,6 +35,8 @@ TICK_S = 1
 FAULT_LOG_S = 60
 RESEND_S = (10, 30, 60)      # an urgent message that did not go is tried again after these
 TELL_AGAIN_MS = 5 * 60_000   # staff are told again this often while nobody has said they looked (SRS-05)
+RADAR_RESEND_MS = 30_000     # the radar switch is told again this often while the gateway has not said it matches
+RADAR_ACK_MS = 2000          # a RADAR_STATE this long after the switch was sent is not its answer, but news
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
@@ -98,6 +100,8 @@ class Hub:
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
         self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
+        self.radar_power = {}     # gateway id -> its last RADAR_STATE: {wanted, measuring, t_ms} (0.3.21 on)
+        self.radar_sent = {}      # gateway id -> (on, when) the switch was last sent
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
 
@@ -136,6 +140,8 @@ class Hub:
         now = wall_ms() if t_ms is None else t_ms
         if not connected:
             self.boards.forget_sent(gateway_id)   # a gateway that restarts has no binding: the next session sends it
+            self.radar_sent.pop(gateway_id, None)   # nor the radar switch, which it starts on (B-040)
+            self.radar_power.pop(gateway_id, None)
         self._notes(state, state.connection(connected, now, detail), now)
 
     def on_packet(self, gateway_id, packet, t_ms=None):
@@ -167,6 +173,8 @@ class Hub:
         if packet.get("kind") == protocol.AUDIO and "invalid" not in packet:
             self._audio(state, packet["data"])
             return
+        if state.kind == "gateway" and packet.get("kind") == protocol.RADAR_STATE and "invalid" not in packet and t_ms is None:
+            self._radar_state(state, packet, now)
         director = self.directors.get(gateway_id)
         if director and packet.get("kind") == protocol.LIGHT_ACK and "invalid" not in packet:
             director.acked(packet["command_seq"], packet["result"], now)
@@ -192,14 +200,18 @@ class Hub:
                 notes.append(("gateway.skipped", {"name": board["name"], "own": own and own["name"]}))
             self._notes(state, notes, now)
             return False
+        if packet.get("ble") or self.gateway_boards.get(state.id) != board["id"]:
+            # its own Bluetooth address, from 0.3.21; one sent before its Bluetooth started says none yet
+            self.gateway_ble[state.id] = packet.get("ble")
         self.gateway_boards[state.id] = board["id"]
         self.gateway_nodes[state.id] = packet["nodes"]
-        self.gateway_ble[state.id] = packet.get("ble")   # its own Bluetooth address, from 0.3.21
         self._notes(state, notes, now)
         source = self.sources.get(state.id)
         if source is not None:
             for payload in self.boards.binds_due(state.id, board["id"], now):
                 source.send(protocol.BIND, payload)
+        if live:
+            self._send_radar_power(state, now)
 
     def node_ok(self, gateway_id, kind):
         """Whether what this gateway's node of this kind sends may be used, and it may be sent anything: it is certified
@@ -216,6 +228,47 @@ class Hub:
                 "nodes": {kind: found and {"id": f"{kind}:{found['address']}", "name": self.boards.name_of(kind, found["address"]),
                                            "certified": self.boards.certified(board and board["id"], kind, found["address"])}
                           for kind, found in nodes.items()}}
+
+    def _radar_state(self, state, packet, now):
+        """The gateway says what its radar switch is and whether the radar is measuring (0.3.21 on, B-040)."""
+        self.radar_power[state.id] = {"wanted": packet["wanted"], "measuring": packet["measuring"], "t_ms": now}
+        self._send_radar_power(state, now)
+
+    def radar_wanted(self):
+        """Whether the radar should be measuring: S²I switched on and sensing not paused (B-040)."""
+        return not sensing_off(self.settings)
+
+    def _send_radar_power(self, state, now, force=False):
+        """The gateway hears the switch: once per session (its IDENTITY), whenever its RADAR_STATE says otherwise, and on
+        each switch. A gateway before 0.3.21 never answers; it is told again at most every RADAR_RESEND_MS, and the page
+        says its radar is still running (B-040)."""
+        source = self.sources.get(state.id)
+        if source is None or state.kind != "gateway":
+            return
+        wanted = self.radar_wanted()
+        known = self.radar_power.get(state.id)
+        last = self.radar_sent.get(state.id)
+        if not force:
+            if known is not None and known["wanted"] == wanted:
+                return
+            if last is not None and last[0] == wanted:
+                # asked already: a gateway that has answered since and still says otherwise has restarted, and is told
+                # at once; one yet to answer, or that never does, is told again after RADAR_RESEND_MS
+                answered = known is not None and known["t_ms"] > last[1] + RADAR_ACK_MS
+                if not answered and now - last[1] < RADAR_RESEND_MS:
+                    return
+        self.radar_sent[state.id] = (wanted, now)
+        source.send(protocol.RADAR_POWER, protocol.encode_radar_power(wanted))
+
+    def radar_running(self, gateway_id):
+        """What the page may say of this gateway's radar: "measuring", "stopped" (the gateway said so), "stopping"
+        (asked, not yet confirmed) or "unknown" (a gateway that does not say: before 0.3.21)."""
+        known = self.radar_power.get(gateway_id)
+        if known is None or wall_ms() - known["t_ms"] > 3 * RADAR_RESEND_MS:
+            return "unknown"
+        if known["measuring"]:
+            return "measuring" if self.radar_wanted() else "stopping"
+        return "stopped"
 
     def _push_binds(self):
         """Every gateway hears its bindings now: a certificate given or taken changes what the others may take too."""
@@ -525,6 +578,7 @@ class Hub:
         now = wall_ms()
         return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
                                            "told": self.told.get(s.id), "staff_last": self.staff_last.get(s.id),
+                                           "radar_running": self.radar_running(s.id) if s.kind == "gateway" else None,
                                            # the card shows the worst; They are OK answers them all (UI review, 11/21)
                                            "open": len(s.open_concerns()), **self.board_names(s.id)}
                                           for s in self.states.values()],
@@ -699,6 +753,9 @@ class Hub:
                 self.directors[state.id].update(now)
         if kept["system"] != now_safety["system"]:
             self.tasks.append(asyncio.create_task(self._switched(now_safety["system"])))
+        if (kept["system"] and kept["sensing"]) != (now_safety["system"] and now_safety["sensing"]):
+            for state in self.states.values():   # the radar itself stops or starts, not only its reading (B-040)
+                self._send_radar_power(state, wall_ms(), force=True)
         return values
 
     async def _switched(self, on):
