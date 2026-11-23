@@ -113,6 +113,32 @@ def within(change, full):
             for key, value in change.items() if key in full}
 
 
+# After a sudden drop or stop (and twice these on the floor with none seen): the floor rules are never to be eased far.
+# Settable to 24 h, a slip of the keyboard left someone on the floor unreported for a day (review of 11/23, B-053)
+MAX_FAST_CHECK_S = 120
+MAX_FAST_ALERT_S = 300
+
+
+def care_fitted(care):
+    """A care section an earlier Hub let be, fitted to this one's limits on its own: each wait after a sudden stop
+    brought within its limit, and a pair whose question came no earlier than its alert put back to the defaults as a
+    pair. Nothing else is touched: left to the general repair, the whole section went back to its defaults, and care a
+    user had switched off came back on (Codex's review 18A, B-053)."""
+    if not isinstance(care, dict):
+        return care
+    care = dict(care)
+    for key, low, high in (("abrupt_check_s", 5, MAX_FAST_CHECK_S), ("abrupt_alert_s", 5, MAX_FAST_ALERT_S)):
+        value = care.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            care[key] = int(min(max(value, low), high))
+    for check, alert in (("check_s", "alert_s"), ("abrupt_check_s", "abrupt_alert_s")):
+        first, then = care.get(check), care.get(alert)
+        if (isinstance(first, (int, float)) and isinstance(then, (int, float)) and not isinstance(first, bool)
+                and not isinstance(then, bool) and first >= then):
+            care[check], care[alert] = DEFAULTS["care"][check], DEFAULTS["care"][alert]
+    return care
+
+
 def repaired(values, check, defaults=DEFAULTS):
     """values as check reads them, with each value it refuses put back to its default: a file of the right kinds can
     still hold a colour of fractions, a brightness of 500 or no wake words, which broke the light strip and the care
@@ -161,6 +187,7 @@ class Settings:
                 continue
             break
         if check is not None:
+            self.values["care"] = care_fitted(self.values.get("care"))
             read = repaired(self.values, check)
             if read != self.values:
                 print("settings: values the Hub could not use went back to their defaults", file=sys.stderr, flush=True)

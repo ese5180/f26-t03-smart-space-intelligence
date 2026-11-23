@@ -17,8 +17,12 @@ class CareWords(unittest.TestCase):
         done = subprocess.run([*command, str(CHECK), str(WEB / "app.js")], env=env, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        live, practice, replay, replay_check, replay_voice, lost = [json.loads(line) for line in done.stdout.splitlines()]
+        live, practice, replay, replay_check, replay_voice, lost, lost_replay, lost_note = [
+            json.loads(line) for line in done.stdout.splitlines()]
         self.assertTrue(lost["title"].startswith("Last heard:"), "with S²I Hub not updating the page (B-075)")
+        self.assertTrue(lost_replay["title"].startswith("Recording:"), "a recording says what it is (Codex's review 18A)")
+        self.assertNotIn("go and look", lost_replay["stale"])
+        self.assertIn("go and look", lost_note["stale"])
         self.assertEqual(live["title"], "Someone may need help")
         self.assertIn("Staff have been told", live["note"])
         self.assertTrue(practice["title"].startswith("Practice:"))

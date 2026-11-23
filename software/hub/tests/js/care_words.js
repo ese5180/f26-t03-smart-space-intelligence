@@ -12,7 +12,7 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
-const parts = ['span', 'REST_WORDS', 'SOURCE_LABEL', 'careWords', 'goAndLook', 'ifFine', 'roomCareWords', 'toldWords'];
+const parts = ['span', 'REST_WORDS', 'SOURCE_LABEL', 'careWords', 'goAndLook', 'ifFine', 'roomCareWords', 'toldWords', 'staleWords'];
 const code = parts.map((p) => (p === 'SOURCE_LABEL' ? src.match(/^const SOURCE_LABEL = .*$/m)[0] : take(p))).join('\n');
 const ctx = {hub: {staff: {ways: ['email'], practice: false}}, Date, Math, result: null, hubLostMs: null, lost: null};
 vm.createContext(ctx);
@@ -25,6 +25,9 @@ vm.runInContext(`${code}\nresult = [
 ];
 hubLostMs = 1000;
 lost = careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'gateway', told: {since_ms: Date.now(), times: 1}});
+const lostReplay = careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'replay'});
+const lostReplayNote = staleWords({kind: 'replay'});
+const lostNote = staleWords({kind: 'gateway'});
 hubLostMs = null;
-result.push(lost);`, ctx);
+result.push(lost, {...lostReplay, stale: lostReplayNote}, {stale: lostNote});`, ctx);
 for (const words of ctx.result) console.log(JSON.stringify(words));

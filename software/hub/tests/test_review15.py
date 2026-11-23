@@ -444,5 +444,72 @@ class MeasuredStripFirst(unittest.TestCase):
         self.assertEqual([(s["wall"], s["at"]) for s in lights], [(2, .3), (0, .5)], "the node's strip was B")
 
 
+class OldSettingsKept(unittest.TestCase):
+    def test_an_earlier_hubs_care_is_fitted_and_its_switch_kept(self):
+        """Codex's review 18A: care off, 110 and 400 s, 15 s: opened, it was on, 20, 60 and 0."""
+        import json
+        from s2i_hub.api import checked_settings
+        from s2i_hub.settings import Settings
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            path.write_text(json.dumps({"care": {"enabled": False, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 110,
+                                                 "abrupt_alert_s": 400, "fall_within_s": 15}}), encoding="utf-8")
+            care = Settings(path, check=checked_settings)["care"]
+            self.assertEqual((care["enabled"], care["abrupt_check_s"], care["abrupt_alert_s"], care["fall_within_s"]),
+                             (False, 110, 300, 15))
+            path.write_text(json.dumps({"care": {"enabled": False, "check_s": 900, "alert_s": 1800, "abrupt_check_s": 200,
+                                                 "abrupt_alert_s": 100, "fall_within_s": 15}}), encoding="utf-8")
+            care = Settings(path, check=checked_settings)["care"]
+            self.assertEqual((care["enabled"], care["abrupt_check_s"], care["abrupt_alert_s"], care["fall_within_s"]),
+                             (False, 20, 60, 15), "the pair the wrong way round put back as a pair, nothing else")
+
+
+class StaffToldAsItIs(unittest.IsolatedAsyncioTestCase):
+    async def test_what_staff_hear_says_whether_the_room_is_watched(self):
+        """Codex's review 18A: care switched on with sensing paused was told as watching again."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = Hub(Config(Path(folder)))
+            told = []
+
+            async def tell(title, body):
+                told.append(title)
+            hub._tell_staff = tell
+            room = hub.settings["room_name"]
+            for change in ({"privacy": {"paused": True}}, {"care": {"enabled": False}}, {"care": {"enabled": True}},
+                           {"privacy": {"paused": False}}):
+                hub.update_settings(change)
+                for _ in range(5):
+                    await asyncio.sleep(0)
+            self.assertEqual(told, [f"S2I stopped watching {room} for falls", f"S2I is still not watching {room}",
+                                    f"S2I is watching {room} for falls again"])
+            for task in list(hub.tasks):
+                task.cancel()
+
+
+class LateCallKeptToItsSetting(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.hub = Hub(Config(Path(self.folder.name)))
+        self.hub.states = {g: mock.Mock(kind="gateway", connected=True, connected_ms=1) for g in ("gw-1", "gw-2")}
+        self.told, self.notes = [], []
+        self.hub.spoken = lambda gateway, answer: self.told.append((gateway, answer)) or []
+        self.hub.voice_note = lambda room, detail, text: self.notes.append((room, detail["meaning"]))
+        self.service = VoiceService(self.hub, Path(self.folder.name) / "models", link=None, worker=mock.Mock())
+
+    def test_with_help_at_any_time_off_a_late_call_is_told_only_if_it_was_listening(self):
+        """Codex's review 18A: with "Help!" at any time off, the same call heard late went straight to staff."""
+        self.hub.settings["voice"]["help_anytime"] = False
+        self.assertEqual(self.service.gateway(), "gw-1")
+        old = self.service.stream
+        self.service.new_stream()
+        self.service._heard_before(old, {"text": "救命"}, 0)
+        self.assertEqual((self.told, self.notes), ([], [("gw-1", "unconfirmed_help")]))
+        self.service.assistant.awake_until = 10 ** 15   # in a conversation when the stream ended
+        listened = self.service.new_stream() - 1
+        self.service._heard_before(listened, {"text": "救命"}, 0)
+        self.assertEqual(self.told, [("gw-1", "help")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1089,8 +1089,9 @@ function readOut(text) {
 }
 
 function careWords(care, g) {
-  // With S²I Hub not updating the page, what it shows is how it was: said so first, as a recording's is (B-075)
-  const label = hubLostMs !== null ? 'Last heard' : SOURCE_LABEL[g?.kind];
+  // With S²I Hub not updating the page, what a live room shows is how it was: said so first, as a recording's is
+  // (B-075). A recording or practice keeps saying what it is (Codex's review 18A).
+  const label = SOURCE_LABEL[g?.kind] ?? (hubLostMs !== null ? 'Last heard' : null);
   const words = roomCareWords(care, g);
   return label ? {...words, title: `${label}: ${words.title.charAt(0).toLowerCase()}${words.title.slice(1)}`} : words;
 }
@@ -1164,7 +1165,8 @@ function renderCareBar() {
   const bar = $('care-bar');
   bar.hidden = !others.length;
   const worst = concerns[0];
-  document.title = !worst ? 'S²I Hub' : worst.g.care.stage === 'alert' ? 'Someone may need help · S²I Hub' : 'Is everyone OK? · S²I Hub';
+  const last = hubLostMs !== null ? 'Last heard: ' : '';   // the tab too says it is out of date (Codex's review 18A)
+  document.title = !worst ? 'S²I Hub' : worst.g.care.stage === 'alert' ? `${last}Someone may need help · S²I Hub` : `${last}Is everyone OK? · S²I Hub`;
   if (!others.length) return;
   const {g, name} = others[0];
   const words = careWords(g.care, g);
@@ -1177,7 +1179,7 @@ function renderCareBar() {
   readOut($('care-bar-title').textContent);
   const more = (g.open ?? 1) > 1 ? ` ${g.open} concerns are open here.` : '';
   $('care-bar-note').textContent = (others.length > 1 ? `${words.note}${more} Another room needs a look too.` : `${words.note}${more}`)
-    + staleWords();
+    + staleWords(g);
   $('care-bar-ok').textContent = (g.open ?? 1) > 1 ? 'They are all OK' : 'They are OK';
 }
 
@@ -1235,7 +1237,7 @@ function renderCare(g) {
   $('care-title').textContent = words.title;
   readOut(words.title);
   $('care-note').textContent = (more ? `${words.note} ${g.open} concerns are open here, and They are OK answers them all.` : words.note)
-    + staleWords();
+    + staleWords(g);
   $('care-ok').textContent = more ? 'They are all OK' : 'They are OK';
   if (g.kind !== 'replay') chimeFor(g.id, care.stage);   // a recording's alarm is long past: it does not ring (B-034)
 }
@@ -1934,9 +1936,11 @@ async function runChecks() {
 // but the Hub has stopped sending its state (B-014).
 // A concern shown while it is not live is the last known, not what is going on now; it stays (it may still be real) and
 // says so (Codex's review of fac9b7a)
-function staleWords() {
-  return hubLostMs === null ? '' : ' This is the last the page heard before S²I Hub stopped updating it; '
-    + 'if someone may need help, please still go and look.';
+function staleWords(g) {
+  if (hubLostMs === null) return '';
+  // going to look is for a live room only: a recording's or practice's alarm is no one's (Codex's review 18A)
+  return g?.kind === 'gateway' ? ' This is the last the page heard before S²I Hub stopped updating it; '
+    + 'if someone may need help, please still go and look.' : ' S²I Hub has stopped updating this page.';
 }
 
 function hubGone(stalled = false) {

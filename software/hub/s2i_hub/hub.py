@@ -1234,10 +1234,13 @@ class Hub:
                 self.directors[state.id].update(now)
         if kept["system"] != now_safety["system"]:
             self._spawn(self._switched(now_safety["system"]), "switching S2I")
-        elif now_safety["system"] and kept["care"] != now_safety["care"]:
-            # watching for falls switched on its own, S2I staying on: staff hear of it as of S2I switched, rather than
-            # only History (review of 11/23, B-053)
-            self._spawn(self._care_switched(now_safety["care"]), "switching care")
+        elif (now_safety["system"] and (kept["care"], kept["sensing"]) != (now_safety["care"], now_safety["sensing"])
+              and self._loop_running()):
+            # watching for falls switched on its own, or sensing paused, S2I staying on: staff hear of it as of S2I
+            # switched, rather than only History (review of 11/23, B-053), and as it is: care switched on with sensing
+            # paused was told as watching again (Codex's review 18A)
+            self._spawn(self._care_switched(now_safety["care"], now_safety["sensing"], kept["care"] and kept["sensing"]),
+                        "switching care")
         if (kept["system"] and kept["sensing"]) != (now_safety["system"] and now_safety["sensing"]):
             if not self.radar_wanted():
                 self.radar_off_ms = wall_ms()   # what the radar does from now on says whether it stopped
@@ -1266,15 +1269,36 @@ class Hub:
                                    f"S2I was switched off on its computer, so it is no longer watching {room} for falls. "
                                    f"Switch it on in S2I Hub to start again.")
 
-    async def _care_switched(self, on):
+    @staticmethod
+    def _loop_running():
+        """Whether the Hub's loop is there to tell staff on: settings changed before it starts, from a script, tell no one."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        return True
+
+    async def _care_switched(self, care, sensing, was_watching):
+        """What staff hear when watching for falls or sensing is switched, S2I staying on: whether the room is watched
+        now, and if not, why."""
         room = self.settings["room_name"]
-        if on:
+        if care and sensing:
             await self._tell_staff(f"S2I is watching {room} for falls again",
-                                   f"Watching for falls was switched on in S2I Hub, so it is watching {room} again.")
-        else:
+                                   f"Watching for falls and sensing are both on in S2I Hub, so it is watching {room} again.")
+        elif not was_watching and care:
+            await self._tell_staff(f"S2I is still not watching {room}",
+                                   f"Watching for falls was switched on in S2I Hub, but sensing is paused, so it is still "
+                                   f"not watching {room}. Turn sensing back on in Settings to start.")
+        elif not was_watching:
+            return   # it was not watching, and is not: what changed says nothing new
+        elif not care:
             await self._tell_staff(f"S2I stopped watching {room} for falls",
                                    f"Watching for falls was switched off in S2I Hub's settings, so nobody is told if "
                                    f"someone in {room} falls. Switch it on in Settings to start again.")
+        else:
+            await self._tell_staff(f"S2I stopped watching {room} for falls",
+                                   f"Sensing was paused in S2I Hub, so it is not watching {room} for falls. Turn sensing "
+                                   f"back on in Settings to start again.")
 
     def spoken(self, gateway_id, answer):
         """An answer the speaker node heard, "fine" or "help", for the care rules (care.py and rest.py say what each can

@@ -25,7 +25,7 @@ import time
 
 from . import brain, llm, lmstudio, replies, room_facts
 from . import understand as U
-from .assistant import Assistant
+from .assistant import CONFIRM_MS, Assistant
 from .gateway_link import GatewayLink
 from .link import MIC_PLAYING, RATE, find_port
 from .worker_client import WorkerClient, missing
@@ -86,6 +86,7 @@ class VoiceService:
         # taken for the room's now (Codex's reviews 15 and 16, B-103)
         self.stream = 0
         self.stream_rooms = {}
+        self.stream_open = {}    # each stream past: whether a clear call in it would have told staff then (B-103)
         self.stream_lock = threading.Lock()
         self.problem = None
         self.llm_problem = None
@@ -137,6 +138,8 @@ class VoiceService:
             choice = (next((g for g in speaker if g in connected), None) or (speaker[0] if speaker else None)
                       or (current if current in connected else None)
                       or (connected or real or list(self.hub.states) or [None])[0])
+        if current is not None and choice != current:
+            self.stream_rooms.setdefault(self.stream, current)   # the stream ending was the last room's
         self._voice_room = choice
         if current is not None and choice != current:
             self.new_stream()   # another room: what was heard is the last room's (Codex's review 16)
@@ -145,12 +148,16 @@ class VoiceService:
     def new_stream(self):
         """A new microphone stream: another room, or the same one connected or begun again. The worker lets go of
         what it was hearing, and what it says it heard before this is the last stream's. Returns its number."""
+        listening = self._listening()
         with self.stream_lock:
+            self.stream_open[self.stream] = listening   # the stream ending, as it was
+            self.stream_rooms.setdefault(self.stream, getattr(self, "_voice_room", None))   # the first one's too
             self.stream += 1
             number = self.stream
             self.stream_rooms[number] = getattr(self, "_voice_room", None)
             for old in [n for n in self.stream_rooms if n < number - 16]:
                 del self.stream_rooms[old]
+                self.stream_open.pop(old, None)
         if self.worker:
             self.worker.send(("reset", number))
         return number
@@ -166,11 +173,23 @@ class VoiceService:
         level = U.call_level(text)
         if room not in self.hub.states or level is None:
             return
-        if level == "tell":
+        if level == "tell" and (self.settings["help_anytime"] or self.stream_open.get(stream)):
+            # as it would have been told then: with "Help!" at any time switched off, only in a conversation or an
+            # answer being waited for (Codex's review 18A)
             self.hub.spoken(room, "help")
             self.hub.voice_note(room, {"meaning": "help", "earlier_stream": True}, text)
         else:
             self.hub.voice_note(room, {"meaning": "unconfirmed_help", "earlier_stream": True}, text)
+
+    def _listening(self):
+        """Whether a clear call heard now would tell staff without "Help!" at any time: in a conversation, or the
+        answer to "shall I call the staff?" or to a question about someone being waited for."""
+        assistant = getattr(self, "assistant", None)
+        if assistant is None:
+            return False
+        now = wall_ms()
+        confirming = assistant.confirming_ms is not None and now - assistant.confirming_ms < CONFIRM_MS
+        return bool(confirming or assistant.state(now) != "idle")
 
     def _busy(self):
         """A conversation, a question about someone, or an alarm under way."""
