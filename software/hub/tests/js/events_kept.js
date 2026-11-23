@@ -14,7 +14,7 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
-const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'eventsPaged', 'eventsCaught', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent', 'selectSource'].filter((p) =>
+const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'eventsPaged', 'eventsCaught', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent', 'selectSource', 'keepForLatest'].filter((p) =>
   new RegExp(`^(async function|function|const|let) ${p}\\b`, 'm').test(src));
 const els = {};
 const el = (id) => (els[id] ??= {id, hidden: true, value: 'all', children: [], prepend(row) { this.children.unshift(row); },
@@ -170,6 +170,20 @@ async function settle() {
   const after_failing = events.some((e) => e.id === 1302);
   await loadEvents(false);
   out.push({quiet: {behind_quiet, after_failing, kept_alarm: events.some((e) => e.id === 1302), newest: events.at(-1).id}});
+  // the latest page and one alarm not yet in the store, 201; Show earlier four times, one over EVENTS_KEPT: that alarm
+  // is the one pushed off, and Show latest brings it back (Codex's review 29C)
+  $('event-filter').value = 'all';
+  await loadEvents(false);
+  $('event-filter').value = 'alert';
+  await loadEvents(false);
+  addEvent({id: 1311, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
+  const before_earlier = events.length;
+  for (let i = 0; i < 4; i++) await loadEvents(true);
+  const pushed_off = {count: events.length, behind: eventsBehind, has_it: events.some((e) => e.id === 1311)};
+  addEvent({id: 1312, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
+  await loadEvents(false);
+  out.push({trimmed: {before_earlier, pushed_off, kept: [1311, 1312].filter((id) => events.some((e) => e.id === id)),
+                      newest: events.at(-1).id, behind: eventsBehind}});
   holding = false;
   $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)

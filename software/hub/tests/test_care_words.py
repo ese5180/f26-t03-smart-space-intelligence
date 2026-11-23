@@ -86,10 +86,13 @@ class SettingsPutBack(unittest.TestCase):
                          "an older read on opening is not put back over a newer save (Codex's review 27C)")
         self.assertEqual(said["reopened_quiet"], {"room": "West wing", "field": "West wing", "version": 1},
                          "nothing saved meanwhile: what the Hub has is taken")
-        self.assertEqual(said["restarted"], {"room": "New saved value", "version": 1799999940001, "run": "run-b"},
+        self.assertEqual(said["restarted"], {"room": "New saved value", "version": 1799999940001, "run": 2},
                          "a Hub started again is newer whatever its numbers; the last run's late answer is not (28C)")
         self.assertEqual(said["unnumbered"], {"room": "East wing", "field": "East wing"},
                          "no numbers: a save shown while reading keeps the read off (Codex's review 28C)")
+        self.assertEqual(said["overlapped"], {"after_late": "Live room from B", "room": "Confirmed on B", "height": 2,
+                                              "version": 1, "run": 2},
+                         "the last open() is shown, and the running Hub's save after it (Codex's review 29C)")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -125,7 +128,10 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, group = json.loads(done.stdout)
+        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, trimmed, group = json.loads(done.stdout)
+        self.assertEqual(trimmed, {"trimmed": {"before_earlier": 201, "pushed_off": {"count": 1000, "behind": True, "has_it": False},
+                                               "kept": [1311, 1312], "newest": 1312, "behind": False}},
+                         "an alarm pushed off the newest end by Show earlier comes back with Show latest (Codex's 29C)")
         self.assertEqual(twice, {"twice": {"behind_twice": True, "kept_alarm": True, "newest": 1301, "behind": False}},
                          "Show latest again keeps what came for the first (Codex's review 28C)")
         self.assertEqual(quiet, {"quiet": {"behind_quiet": True, "after_failing": False, "kept_alarm": True,
@@ -145,10 +151,11 @@ class EventsKept(unittest.TestCase):
                          "another group starts its own list, and a new alarm goes in (Codex's review 23C)")
         self.assertEqual(crossed["over_latest"], {"count": 1000, "newest": 6201, "behind": False, "earlier_shown": True},
                          "the latest page and what came after it, past EVENTS_KEPT: the newest kept (Codex's review 28C)")
-        # the latest page, 4801 to 5000, and the list's own beyond the stand-in store's newest (5001 to 5201: what came
-        # over the socket stays); nothing of the earlier page answered after it
+        # the latest page, 4801 to 5000, and the 1200 that came over the socket beyond the stand-in store's newest (5002 to
+        # 6201), pushed off by Show earlier and kept for Show latest: the newest 1000, up to 6201, the last one seen
+        # (Codex's review 29C); nothing of the earlier page answered after it, all of which is 4800 or less
         self.assertEqual({k: v for k, v in crossed.items() if k != "over_latest"},
-                         {"crossed": 401, "behind": False, "oldest": 4801, "newest": 5201},
+                         {"crossed": 1000, "behind": False, "oldest": 5202, "newest": 6201},
                          "an earlier page answered after Show latest is not mixed in (Codex's review 22C)")
         self.assertEqual(earlier, {"after_earlier": 1000, "behind": True, "latest_shown": True, "oldest": 3801,
                                    "newest": 4800}, "further back, the newest go; Show latest is offered")

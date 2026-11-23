@@ -1526,7 +1526,9 @@ async function loadEvents(earlier = false) {
   const over = events.length > EVENTS_KEPT;
   if (over && earlier) {
     // further back, the newest go: page after page of Show earlier grew the list and the table past EVENTS_KEPT
-    // (Codex's review 19B); Show latest brings them back
+    // (Codex's review 19B); Show latest brings them back, and those not yet in the store with it: let go, an alarm
+    // seen at the top of the list was gone after Show latest (Codex's review 29C)
+    keepForLatest(of, events.slice(EVENTS_KEPT));
     events = events.slice(0, EVENTS_KEPT);
     eventsBehind = true;
   } else if (over) {
@@ -1560,12 +1562,18 @@ function renderEvents() {
 // whole table was made again for each one (review of 11/23, B-077); Show earlier brings back what went.
 const EVENTS_KEPT = 1000;
 
+// Events kept apart for Show latest, of one room and group: by id, once each, the newest EVENTS_KEPT.
+function keepForLatest(of, entries) {
+  if (eventsCaught?.of !== of) eventsCaught = {of, list: []};
+  const seen = new Set();
+  eventsCaught.list = [...eventsCaught.list, ...entries].sort((a, b) => a.id - b.id)
+    .filter((e) => !seen.has(e.id) && seen.add(e.id)).slice(-EVENTS_KEPT);
+}
+
 function addEvent(entry) {
   if (eventsBehind) {   // showing earlier ones: the newest are for Show latest, not this end of the list
     // and kept for it: one not yet in the store, a write of it failing for now, is not on the page Show latest reads
-    if (eventsCaught?.of !== eventsOf) eventsCaught = {of: eventsOf, list: []};
-    eventsCaught.list.push(entry);
-    if (eventsCaught.list.length > EVENTS_KEPT) eventsCaught.list.shift();
+    keepForLatest(eventsOf, [entry]);
     return;
   }
   events.push(entry);

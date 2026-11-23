@@ -174,7 +174,7 @@ async function settle() {
   gets.length = 0;
   const first_run = page.open();
   await settle();
-  gets.find((g) => g.url === API).answer({...before, room_name: 'Old live value'}, 1800000000001, 'run-a');
+  gets.find((g) => g.url === API).answer({...before, room_name: 'Old live value'}, 1800000000001, '1');
   gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
   await first_run;
   from.value = '23:00';
@@ -182,9 +182,9 @@ async function settle() {
   room.value = 'New saved value';
   const restarted = page.change(room, 'room_name', 'text');
   await settle();
-  calls[1].accept({...before, room_name: 'New saved value'}, 1799999940001, 'run-b');
+  calls[1].accept({...before, room_name: 'New saved value'}, 1799999940001, '2');
   await restarted;
-  calls[0].accept({...before, room_name: 'Old live value', rest: {...before.rest, night_from: '23:00'}}, 1800000000002, 'run-a');
+  calls[0].accept({...before, room_name: 'Old live value', rest: {...before.rest, night_from: '23:00'}}, 1800000000002, '1');
   await late;
   out.restarted = {room: page.values.room_name, version: page.version, run: page.run};
 
@@ -203,5 +203,29 @@ async function settle() {
   gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
   await reading;
   out.unnumbered = {room: page.values.room_name, field: room.value};
+
+  // opened, the Hub started again before the radar's height came, opened again and shown; then the first one's
+  // height, late; then a save on the running Hub (Codex's review 29C)
+  page = fresh();
+  gets.length = 0;
+  const opened_first = page.open();
+  await settle();
+  gets[0].answer({...before, room_name: 'Room from A'}, 4, '1');
+  await settle();
+  const opened_again = page.open();
+  await settle();
+  gets[2].answer({...before, room_name: 'Live room from B'}, 0, '2');
+  gets[3].answer({height: 2, unit: 'm', entered: true});
+  await opened_again;
+  gets[1].answer({height: 3, unit: 'm', entered: true});
+  await opened_first;
+  const shown_after_late = page.values.room_name;
+  room.value = 'Confirmed on B';
+  const confirmed = page.change(room, 'room_name', 'text');
+  await settle();
+  calls[0].accept({...before, room_name: 'Confirmed on B'}, 1, '2');
+  await confirmed;
+  out.overlapped = {after_late: shown_after_late, room: page.values.room_name, height: page.radar.height,
+                    version: page.version, run: page.run};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

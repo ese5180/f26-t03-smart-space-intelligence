@@ -580,7 +580,8 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(after.headers["X-Hub-Run"], run)
             again = hub_in(folder.name)
             try:
-                self.assertNotEqual(TestClient(api.create_app(again)).get("/api/settings").headers["X-Hub-Run"], run)
+                # numbered in order on this computer: the later run is the larger (Codex's review 29C)
+                self.assertGreater(int(TestClient(api.create_app(again)).get("/api/settings").headers["X-Hub-Run"]), int(run))
             finally:
                 again.recorder.close()
         finally:

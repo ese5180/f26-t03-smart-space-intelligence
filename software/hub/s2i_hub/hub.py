@@ -207,6 +207,24 @@ def damaged(error):
     return name.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB"))
 
 
+def next_run(data_dir):
+    """This run of the Hub, numbered one after the last on this computer (kept in the data folder): a page can tell a
+    later run from an earlier one whatever the clock says, and a late answer of the run before is older. A random
+    name told only that they differed, and a late answer of the last run was taken for the newer (Codex's review 29C)."""
+    path = Path(data_dir) / "hub_run.txt"
+    try:
+        last = int(path.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        last = 0
+    run = last + 1
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(run), encoding="utf-8")
+    except OSError:
+        pass   # numbered all the same; the next run may take the same number, and then its settings' count decides
+    return run
+
+
 class Hub:
     def __init__(self, config):
         self.config = config
@@ -236,7 +254,7 @@ class Hub:
         # numbered from the clock, a Hub started again after the clock was put back numbered below the last run, and a
         # page still open took its settings for older (Codex's review 28C)
         self.settings_version = 0
-        self.run_id = os.urandom(8).hex()
+        self.run_id = next_run(config.data_dir)
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
