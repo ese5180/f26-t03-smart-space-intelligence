@@ -14,7 +14,7 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
-const parts = ['events', 'eventsBehind', 'eventsAsked', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
+const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
   new RegExp(`^(async function|function|const|let) ${p}\\b`, 'm').test(src));
 const els = {};
 const el = (id) => (els[id] ??= {id, hidden: true, value: 'all', children: [], prepend(row) { this.children.unshift(row); },
@@ -27,10 +27,13 @@ const ctx = {
   eventRow: (entry) => entry,
   fetch: async (url) => {
     const query = new URLSearchParams(url.split('?')[1]);
-    const before = Number(query.get('before_id') ?? NEWEST + 1);
+    const alerts = query.get('group') === 'alert';   // that group: ids 1..1200, the rest are areas
+    const before = Number(query.get('before_id') ?? (alerts ? 1201 : NEWEST + 1));
     const limit = Number(query.get('limit'));
     const rows = [];
-    for (let id = Math.max(1, before - limit); id < before; id++) rows.push({id, kind: 'zone.entered', t_ms: id});
+    for (let id = Math.max(1, before - limit); id < before; id++) {
+      rows.push({id, kind: alerts ? 'care.alert' : 'zone.entered', t_ms: id});
+    }
     const reply = {ok: true, json: async () => rows};
     if (!ctx.holding) return reply;
     return new Promise((resolve) => ctx.pending.push(() => resolve(reply)));   // answered when the test says
@@ -61,5 +64,14 @@ vm.runInContext(`${parts.map(take).join('\n')}
   pending[0]();
   await earlier;
   out.push({crossed: events.length, behind: eventsBehind, oldest: events[0].id, newest: events.at(-1).id});
+  // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)
+  holding = false;
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  $('event-filter').value = 'alert';
+  await loadEvents(false);
+  const kinds = new Set(events.map((e) => e.kind));
+  addEvent({id: ${NEWEST} + 9999, kind: 'care.alert', t_ms: 1});
+  out.push({group: events.length, kinds: [...kinds], behind: eventsBehind, newest: events.at(-1).id});
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

@@ -1,5 +1,5 @@
-// Runs settings-page.js's SettingsPage against stand-in fields, for tests/test_care_words.py (Codex's review 19B, B-081):
-// a refusal that comes back after the cursor has moved on puts back its own field only.
+// Runs settings-page.js's SettingsPage against stand-in fields and a stand-in Hub that answers each save when told,
+// for tests/test_care_words.py (Codex's reviews 19B, 22C and 23C, B-081).
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8')
@@ -12,12 +12,17 @@ const field = (id) => (fields[id] ??= {id, value: '', checked: false, addEventLi
 const ctx = {
   console, JSON, Math, Number, Array, Object, Promise,
   document: {getElementById: field, activeElement: null, createElement: () => field(`made-${Math.random()}`)},
-  fetch: () => new Promise((resolve) => { ctx.refuse = () => resolve({ok: false, json: async () => ({detail: [{msg: 'Value error, no'}]})}); }),
-  out: null, refuse: null,
+  calls: [],   // each save: what it sent, and how to answer it
+  fetch: (url, options) => new Promise((resolve) => ctx.calls.push({
+    sent: JSON.parse(options.body),
+    refuse: () => resolve({ok: false, json: async () => ({detail: [{msg: 'Value error, no'}]})}),
+    accept: (values) => resolve({ok: true, json: async () => values}),
+  })),
+  out: {},
 };
 vm.createContext(ctx);
 vm.runInContext(`${src}
-(async () => {
+function fresh() {
   const page = new SettingsPage(() => {});
   const values = {notify: {}};   // every field the page fills, as the Hub sends them
   for (const [, path, type] of FIELDS) {
@@ -29,23 +34,69 @@ vm.runInContext(`${src}
   values.room_name = 'Room 1';
   values.rest.night_from = '21:00';
   page.values = values;
+  page.errors = [];
+  const shown = page.fieldError.bind(page);
+  page.fieldError = (f, text) => { if (text) page.errors.push(f.id); shown(f, text); };
+  calls.length = 0;
+  document.activeElement = null;
+  return page;
+}
+const snapshot = (page, from) => ({...page.values, rest: {...page.values.rest, night_from: from}});
+async function settle() {
+  for (let i = 0; i < 10; i++) await null;
+}
+(async () => {
   const room = document.getElementById('set-room-name');
   const from = document.getElementById('set-rest-from');
-  room.value = 'Room 1!!';                       // changed, and sent
+
+  // another field typed in when a refusal comes back late
+  let page = fresh();
+  room.value = 'Room 1!!';
   const saving = page.change(room, 'room_name', 'text');
-  await null;
-  document.activeElement = from;                  // the cursor moves on, and another is typed in
+  await settle();
+  document.activeElement = from;
   from.value = '22:4';
-  refuse();                                       // the refusal comes back late
+  calls[0].refuse();
   await saving;
-  out = {room: room.value, from: from.value};
-  // the same field typed in again while its first value is being refused (Codex's review 22C)
+  out.other_field = {room: room.value, from: from.value};
+
+  // the same field typed in again while its first value is being refused
+  page = fresh();
   from.value = '23:00';
   const again = page.change(from, 'rest.night_from', 'text');
-  await null;
+  await settle();
   from.value = '22:4';
-  refuse();
+  calls[0].refuse();
   await again;
   out.same_field = from.value;
+
+  // two saves of one field, the later answered first (Codex's review 23C)
+  page = fresh();
+  from.value = '22:00';
+  const first = page.change(from, 'rest.night_from', 'text');
+  await settle();
+  from.value = '23:00';
+  const second = page.change(from, 'rest.night_from', 'text');
+  await settle();
+  const older = snapshot(page, '22:00'), newer = snapshot(page, '23:00');
+  calls[1].accept(newer);
+  await second;
+  calls[0].accept(older);
+  await first;
+  out.crossed = {shown: from.value, kept: page.values.rest.night_from};
+
+  // a refusal of an earlier value come after the later value was saved
+  page = fresh();
+  from.value = '22:99';
+  const bad = page.change(from, 'rest.night_from', 'text');
+  await settle();
+  from.value = '23:30';
+  const good = page.change(from, 'rest.night_from', 'text');
+  await settle();
+  calls[1].accept(snapshot(page, '23:30'));
+  await good;
+  calls[0].refuse();
+  await bad;
+  out.late_refusal = {shown: from.value, errors: page.errors.length};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

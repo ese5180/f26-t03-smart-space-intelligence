@@ -58,11 +58,12 @@ def port_holder():
         return "busy"    # took the connection and has not answered yet: a Hub too busy, or not one
 
 
-def held_until_known(seconds=START_TIMEOUT_S):
-    """Waits for whatever holds the port to say what it is, for up to seconds: "hub", "other", None, or still "busy"."""
+def held_until_known(seconds=START_TIMEOUT_S, waiting=("busy",)):
+    """Waits for whatever holds the port to say what it is, for up to seconds: "hub", "other", None, or still "busy".
+    waiting: the answers that are not yet an answer."""
     deadline = time.monotonic() + seconds
     holder = port_holder()
-    while holder == "busy" and time.monotonic() < deadline:
+    while holder in waiting and time.monotonic() < deadline:
         time.sleep(.5)
         holder = port_holder()
     return holder
@@ -115,9 +116,9 @@ def main():
         holder = held_until_known()
     elif holder is None:
         start_hub()
-        holder = port_holder()   # once: looked at twice, "hub" then "busy" warned with no wait (Codex's review 22C)
-        if holder == "busy":
-            holder = held_until_known()
+        # until it says what it is, within the time: one look, between two of the Hub's own, found the port free for a
+        # moment and said it had not started (Codex's review 23C); looked at twice, "hub" then "busy" warned (22C)
+        holder = held_until_known(waiting=("busy", None))
         if holder is None:
             say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
             return

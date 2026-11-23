@@ -469,7 +469,9 @@ class ModelsThere(unittest.TestCase):
             (models / WK.ASR_CPU_DIR).mkdir()
             self.assertEqual(WK.recogniser(models, "full", True), "cpu", "the CPU one whenever its folder is here")
 
-    def test_the_gpu_model_alone_needs_cuda(self):
+    def test_the_gpu_model_by_the_driver_still_needs_sensevoice_for_a_torch_without_cuda(self):
+        """Codex's review 23C: the check finds CUDA by the driver, the worker by its own torch: told the GPU model would
+        do, a worker whose torch saw no CUDA took SenseVoice, which was not there."""
         import os
         import sys as system
         from s2i_hub.voice import worker_client
@@ -479,11 +481,27 @@ class ModelsThere(unittest.TestCase):
             self.snapshot(models, WK.ASR_MODEL)
             self.snapshot(models, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
             with mock.patch.object(worker_client, "has_cuda", return_value=True):
-                self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [])
-            with mock.patch.object(worker_client, "has_cuda", return_value=False):
                 gaps = worker_client.missing(system.executable, models, "full", "0.6B")
-            self.assertEqual(len(gaps), 1, "no CUDA: SenseVoice is what it loads, and it is not there")
-            self.assertIn(WK.SENSEVOICE_DIR, gaps[0])
+                self.assertEqual(len(gaps), 1)
+                self.assertIn(WK.SENSEVOICE_DIR, gaps[0])
+                self.whole(models, WK.SENSEVOICE_DIR, WK.SENSEVOICE_FILES)
+                self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [])
+            self.assertEqual(WK.recogniser(models, "full", False), "sensevoice", "what a torch without CUDA takes")
+
+    def test_the_gpu_model_alone_needs_cuda(self):
+        import os
+        import sys as system
+        from s2i_hub.voice import worker_client
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            self.whole(models, WK.KWS_DIR, WK.KWS_FILES)
+            self.snapshot(models, WK.ASR_MODEL)
+            self.snapshot(models, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
+            for cuda in (True, False):   # with CUDA by the driver too: the worker's torch may not see it (23C)
+                with mock.patch.object(worker_client, "has_cuda", return_value=cuda):
+                    gaps = worker_client.missing(system.executable, models, "full", "0.6B")
+                self.assertEqual(len(gaps), 1, "SenseVoice is what it loads without CUDA, and it is not there")
+                self.assertIn(WK.SENSEVOICE_DIR, gaps[0])
 
 
 class DayCounts(unittest.TestCase):

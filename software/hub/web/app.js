@@ -287,6 +287,7 @@ let timeline = [];
 let events = [];        // History's list: from the Hub's store, a page at a time, as far back as it goes
 let eventsBehind = false;   // it shows earlier events, the newest left out to keep it to EVENTS_KEPT (Show latest)
 let eventsAsked = 0;        // counts the asks for a page of History: only the last one's answer is used
+let eventsOf = null;        // the room and the group the list holds: another, and it starts again
 const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
@@ -359,6 +360,7 @@ async function selectSource(id) {
   timeline = [];
   events = [];
   eventsBehind = false;
+  eventsOf = null;
   rate = new Array(RATE_SECONDS).fill(null);
   render();
   renderEvents();
@@ -1484,6 +1486,15 @@ async function loadEvents(earlier = false) {
   if (!response.ok || ask !== eventsAsked || asked !== selected || filter !== $('event-filter').value) return;
   const rows = await response.json();
   if (ask !== eventsAsked) return;
+  const of = `${asked}|${filter}`;
+  if (of !== eventsOf) {
+    // another group, or room: nothing of the last one's list is kept, nor its place in History. Kept, a group
+    // changed after Show earlier held the other's events and kept new alarms out (Codex's review 23C)
+    events = [];
+    eventsBehind = false;
+    eventsOf = of;
+    if (earlier) earlier = false;
+  }
   const last = rows.at(-1)?.id ?? 0;   // what came over the socket while this was asked for stays (third review)
   events = earlier ? [...rows, ...events] : [...rows, ...events.filter((e) => e.id > last)];
   if (!earlier) eventsBehind = false;

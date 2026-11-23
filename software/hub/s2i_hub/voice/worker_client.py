@@ -155,7 +155,9 @@ def missing(python, models, mode="full", tts="0.6B"):
         if lacking(W.ASR_CPU_DIR, W.ASR_CPU_FILES):
             gaps.append(f"the model {W.ASR_CPU_DIR} in {models} is not whole "
                         f"({', '.join(lacking(W.ASR_CPU_DIR, W.ASR_CPU_FILES))}); run install.ps1 -Voice")
-    elif chosen == "sensevoice" and lacking(W.SENSEVOICE_DIR, W.SENSEVOICE_FILES):
+    elif lacking(W.SENSEVOICE_DIR, W.SENSEVOICE_FILES):
+        # SenseVoice, or the GPU one by the driver here: the worker asks its own torch, and with no CUDA there it
+        # takes SenseVoice, which must then be here too (Codex's review 23C)
         gaps.append(f"a model to write down speech on this computer ({W.ASR_CPU_DIR} or {W.SENSEVOICE_DIR}) in "
                     f"{models}; run install.ps1 -Voice")
     voice = W.TTS_MODELS.get(tts, W.TTS_MODELS["0.6B"])

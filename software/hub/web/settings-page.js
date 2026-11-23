@@ -105,6 +105,11 @@ function take(field, type) {
 export class SettingsPage {
   constructor(onChange) {
     this.onChange = onChange;
+    // each save numbered: only the newest answer's settings are shown, and a field hears only of its own last save
+    // (Codex's review 23C: an older answer, come late, put back 22:00 over the 23:00 saved after it)
+    this.saves = 0;
+    this.shown = 0;
+    this.lastSave = {};
     for (const [id, path, type] of FIELDS) $(id).addEventListener('change', (event) => this.change(event.target, path, type));
     $('set-test').addEventListener('click', () => this.test());
     $('set-ha-password').addEventListener('change', (event) => { if (event.target.value) this.password(event.target.value); });
@@ -253,11 +258,15 @@ export class SettingsPage {
       return;
     }
     const sent = take(field, type);
+    const save = ++this.saves;
+    this.lastSave[path] = save;
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, sent))});
       const body = await response.json().catch(() => null);
       const ours = path.startsWith('homeassistant.');
+      const latest = this.lastSave[path] === save;   // this field's last save: else a later one speaks for it
       if (!response.ok) {
+        if (!latest) return;   // refused, but saved since: no error under what was saved (Codex's review 23C)
         // put back only what was sent: typed in again while it was being refused, the new words stay (Codex's
         // review 22C), and they are sent when that field changes
         if (take(field, type) === sent) this.putBack(field, path, type);
@@ -266,14 +275,18 @@ export class SettingsPage {
         else this.fieldError(field, this.reason(body?.detail));
         return;
       }
-      this.values = body;
-      this.fill();
+      if (save > this.shown) {   // the settings as the newest answer has them, not an older one come late
+        this.shown = save;
+        this.values = body;
+        this.fill();
+        this.onChange(body);
+      }
+      if (!latest) return;
       this.fieldError(field, '');
       this.say('Saved.');
       if (ours) this.note('');
-      this.onChange(body);
     } catch {
-      this.say('S²I Hub is not responding. Try again in a moment.', true);
+      if (this.lastSave[path] === save) this.say('S²I Hub is not responding. Try again in a moment.', true);
     }
   }
 

@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 const GIVE_UP_MS = 45_000;   // stop.ps1 waits 20 s for the Hub and then stops it outright: it is over well before this
 const AGAIN = 'To open S²I again, use S2I Hub on the desktop.';
 const LOOK_AGAIN_MS = 3000;   // once closed, how often the page looks whether the Hub is there again
+const LOOK_FOR_MS = 2500;     // and how long one look may take, its answer read to the end included
 
 function lines(done) {
   const said = [];
@@ -67,13 +68,17 @@ export class Closing {
     this.looking = setInterval(async () => {
       if (asking) return;
       asking = true;
+      // given up after LOOK_FOR_MS: an answer whose body never ended held every look after it (Codex's review 23C)
+      const stop = new AbortController();
+      const late = setTimeout(() => stop.abort(), LOOK_FOR_MS);
       try {
         // the Hub, by its own answer: any page that answers 200 on the port was taken for it (Codex's review 22C)
-        const answer = await fetch('/api/windows', {cache: 'no-store'});
+        const answer = await fetch('/api/windows', {cache: 'no-store', signal: stop.signal});
         const said = answer.ok ? await answer.json().catch(() => null) : null;
         const there = said !== null && typeof said === 'object' && 'open' in said;
         if (there && round === this.round) this.cameBack();
       } catch { /* still closed */ } finally {
+        clearTimeout(late);
         asking = false;
       }
     }, LOOK_AGAIN_MS);

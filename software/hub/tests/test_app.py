@@ -65,6 +65,22 @@ class Launching(unittest.TestCase):
             app.main()
         window.assert_called_once()
 
+    def test_started_here_a_moment_with_the_port_free_is_waited_through(self):
+        """Codex's review 23C: after start_hub saw the Hub, a look with the port free for a moment said it had not
+        started."""
+        with mock.patch.object(app, "port_holder", side_effect=[None, None, None, "hub"]), \
+                mock.patch.object(app, "start_hub"), mock.patch.object(app, "open_window") as window, \
+                mock.patch.object(app, "say") as said, mock.patch.object(app.time, "sleep"):
+            app.main()
+        window.assert_called_once()
+        said.assert_not_called()
+        with mock.patch.object(app, "port_holder", return_value=None), mock.patch.object(app, "start_hub"), \
+                mock.patch.object(app, "open_window") as window, mock.patch.object(app, "say") as said, \
+                mock.patch.object(app.time, "sleep"), mock.patch.object(app, "START_TIMEOUT_S", 0):
+            app.main()
+        window.assert_not_called()
+        self.assertIn("did not start", said.call_args.args[0])
+
     def test_a_busy_hub_that_then_says_so_gets_its_window(self):
         with mock.patch.object(app, "port_holder", side_effect=["busy", "busy", "hub"]), \
                 mock.patch.object(app, "start_hub") as start, mock.patch.object(app, "open_window") as window, \

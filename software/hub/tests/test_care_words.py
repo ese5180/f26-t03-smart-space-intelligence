@@ -71,8 +71,13 @@ class SettingsPutBack(unittest.TestCase):
         done = subprocess.run([*command, str(PUT_BACK), str(WEB / "settings-page.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        self.assertEqual(json.loads(done.stdout), {"room": "Room 1", "from": "22:4", "same_field": "22:4"},
-                         "typed in again while refused, the same field keeps the new words (Codex's review 22C)")
+        said = json.loads(done.stdout)
+        self.assertEqual(said["other_field"], {"room": "Room 1", "from": "22:4"})
+        self.assertEqual(said["same_field"], "22:4", "typed in again while refused, it keeps the new words (Codex's 22C)")
+        self.assertEqual(said["crossed"], {"shown": "23:00", "kept": "23:00"},
+                         "an older answer come late does not put back what the newer replaced (Codex's review 23C)")
+        self.assertEqual(said["late_refusal"], {"shown": "23:30", "errors": 0},
+                         "a refusal of an earlier value says nothing under the later one saved")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -87,7 +92,9 @@ class ClosingBack(unittest.TestCase):
         done = subprocess.run([*command, str(CLOSING), str(WEB / "closing.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        looks, first, after, other = json.loads(done.stdout)
+        looks, first, after, other, hanging = json.loads(done.stdout)
+        self.assertEqual(hanging, {"hanging": {"asked_while_hanging": 1, "title": "S²I Hub is running again"}},
+                         "a look whose answer never ends is given up, and the next one goes (Codex's review 23C)")
         self.assertEqual(looks, {"looks_in_the_air": 1}, "one look at a time")
         self.assertEqual((first["after_first"], first["title"]), ("shown", "S²I Hub is running again"))
         self.assertEqual(after, {"after_back": "hidden"})
@@ -106,7 +113,9 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed = json.loads(done.stdout)
+        earlier, live, latest, many, crossed, group = json.loads(done.stdout)
+        self.assertEqual(group, {"group": 201, "kinds": ["care.alert"], "behind": False, "newest": 5000 + 9999},
+                         "another group starts its own list, and a new alarm goes in (Codex's review 23C)")
         self.assertEqual(crossed, {"crossed": 200, "behind": False, "oldest": 4801, "newest": 5000},
                          "an earlier page answered after Show latest is not mixed in (Codex's review 22C)")
         self.assertEqual(earlier, {"after_earlier": 1000, "behind": True, "latest_shown": True, "oldest": 3801,
