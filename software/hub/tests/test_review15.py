@@ -1426,6 +1426,23 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
         self.assertIsNone(state.routines.night["up_at"])
 
+    def test_a_visitor_missed_in_the_residents_last_frame_is_still_someone_else(self):
+        """Codex's review 34A: as above, but the visitor missed in frame 5999 alone, the resident's last: the two seen
+        together until then were forgotten, and the visitor into the bed was taken for the resident found."""
+        from datetime import datetime
+        state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        for n in range(1, 6500):
+            people = [{"id": 1, "x_mm": -200, "y_mm": 2200}] if n < 6000 else []
+            if 100 <= n < 6006 and n != 5999:
+                people.append({"id": 2, "x_mm": 240, "y_mm": max(2800, 5000 - (n - 100) * 100)})
+            elif 6006 <= n < 6300:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 2200})
+            elif 6300 <= n < 6330:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 2200 + min(n - 6300, 25) * 100})
+            frame(n, people)
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
+        self.assertIsNone(state.routines.night["up_at"])
+
     def test_two_in_one_bed_a_metre_apart_are_two(self):
         """The resident lost in the bed at x=-0.5 m, the other one in it at x=0.5 m held all along and then up: the
         other is not the resident found again, and the resident's night in bed goes on."""
@@ -1605,6 +1622,30 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         """The radar's link said gone 0.5 s after the last frame, and back: its next frame is of a new run."""
         self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6034: "disconnected", 6048: "subscribed"},
                                                      again_at=10_000), [(6017, True)])
+
+    def test_a_new_link_said_after_someone_got_into_bed_is_a_new_run_all_the_same(self):
+        """Codex's review 34A: the new link said after the new run's track 1 was held by another bed: the path was out
+        by then. 2 s with no frame before the new run's first is a new run already."""
+        self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6080: "subscribed"}, again_at=6080), [(6017, True)])
+
+    def test_a_new_run_first_seen_at_the_mornings_look_is_not_the_one_by_the_bed_up(self):
+        """Codex's review 34A: track 1 by the bed, held by the walkway over its edge; 2.2 s with no frame, then the new
+        run's track 1 far off at the very look at 10:00, the new link said after it: taken for them up."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+
+        def people_at(n):
+            if n < 39:   # walks to the bed's edge, into the walkway
+                return [{"id": 1, "x_mm": 1100, "y_mm": 2000 + max(0, 40 - n) * 100}] if n >= 20 else []
+            if n < 60:
+                return None   # no frames: the radar subscribed again
+            return [{"id": 1, "x_mm": 3800, "y_mm": 2000}]   # the new run's track 1, far off, at 10:00:00
+        state, notes = self.radar_again([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                        datetime(2026, 11, 24, 9, 59, 54), people_at, again_at=61, number_at=lambda n: n,
+                                        diagnostics={10: "subscribed", 61: "subscribed"})
+        self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
+        raised = [n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"]
+        self.assertEqual(raised, [60])
 
     def test_a_frame_or_two_out_of_order_is_not_a_new_run(self):
         """Codex's review 32A: frame 20 and then 19, the link as it was: taken for the radar started again, and the one

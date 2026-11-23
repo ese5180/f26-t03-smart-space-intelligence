@@ -148,7 +148,8 @@ def _open_concerns(care, rest):
 
 FOUND_M = 0.5   # someone held by a bed this near where one was lost in it is them found again, or in their place
 NEW_RUN_BACK = 3   # the radar's frame numbers back by this many or more: it started again
-SEEN_WITH_KEPT = 64   # tracks whose companions in their last frame are kept
+TOGETHER_MS = 10_000   # two tracks seen together this lately are two people: one is not the other found again
+NEW_RUN_GAP_MS = 2000   # no frame for longer than this, and the next is taken for a new run of the radar
 
 
 def _found_again(lost, here, areas):
@@ -176,8 +177,9 @@ class GatewayState:
         self.bed_tracks = set()   # the tracks in a bed, all the bed areas as one, as the rules have heard (_for_rules)
         self.bed_lost = set()     # (bed area, track, where, others then) lost in it while someone else was in a bed
         self.radar_frame = None   # the radar's last frame number, to know a new run of it by
+        self.radar_frame_ms = None   # and when it came
         self.radar_away = False   # the radar's link went: its next frame is of a new run
-        self.seen_with = {}       # track: the other tracks in the last frame it was seen in
+        self.together = {}        # (track, track), the lower first: when they were last seen in one frame
         self.tracing = False      # someone is walking the walls, which may not be where they were drawn
         self.anchor = None        # (x, y, t_ms) where someone has been staying
         self.rested_ms = None     # when a track ended in a bed or chair
@@ -627,11 +629,13 @@ class GatewayState:
                 # away, held all along, was taken for the first found (Codex's review 31A). Before they went, not
                 # before their leaving was said a second later: one in their place in that second was taken for
                 # someone beside them (Codex's review 32A).
-                # And anyone seen with them the last time they were seen, in a bed then or not: a visitor by the
-                # bed, seen with the resident, into the bed after they went, was taken for them found (Codex's 33A).
+                # And anyone seen with them in the TOGETHER_MS before they went, in a bed then or not: a visitor by
+                # the bed, seen with the resident, into the bed after they went, was taken for them found (Codex's
+                # review 33A); and by the last frame they were seen in alone, a visitor missed in that one frame was
+                # (Codex's review 34A).
                 others = frozenset(other for (zone_id, other), presence in self.zones.present.items()
                                    if other != track and presence.confirmed and areas.get(zone_id, {}).get("kind") == "bed"
-                                   and (gone_ms is None or presence.first_ms < gone_ms)) | self.seen_with.get(track, frozenset())
+                                   and (gone_ms is None or presence.first_ms < gone_ms)) | self._seen_with(track, gone_ms)
                 self.bed_lost.add((detail.get("zone"), track, at, others))
         # found again: someone held by a bed now, where one was last seen lost in it, once the whole frame is in. By
         # where they are, not by the areas touching: someone into the far end of a bed drawn 20 cm over the resident's
@@ -779,13 +783,18 @@ class GatewayState:
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
 
+    def _seen_with(self, track, gone_ms):
+        """The tracks seen in one frame with track in the TOGETHER_MS before gone_ms (when it went unseen)."""
+        since = (gone_ms if gone_ms is not None else max(self.together.values(), default=0)) - TOGETHER_MS
+        return frozenset(b if a == track else a for (a, b), t_ms in self.together.items() if track in (a, b) and t_ms >= since)
+
     def _new_tracks(self):
         """The radar's track numbers start again (the gateway or the radar node started again, and the radar's board
         with it): a number heard before is someone else now. The night path held one for whoever lit it, and someone
         else into bed under the same number put it out (Codex's review 30A)."""
         self.services.forget_tracks()
         self.routines.forget_tracks()
-        self.seen_with = {}
+        self.together = {}
 
     def _frame_is_fresh(self, now_ms):
         return self.frame is not None and abs(now_ms - self.frame["t_ms"]) <= FRAME_EXPIRY_MS  # abs: the clock can be put back
@@ -923,12 +932,12 @@ class GatewayState:
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside),
                       "came": p.get("came")}   # the number its tracks packet came to the Hub with, if it said
-        ids = {target["id"] for target in targets}
-        for track in ids:
-            self.seen_with.pop(track, None)
-            self.seen_with[track] = frozenset(ids - {track})
-        while len(self.seen_with) > SEEN_WITH_KEPT:
-            del self.seen_with[next(iter(self.seen_with))]
+        ids = sorted({target["id"] for target in targets})
+        for i, one in enumerate(ids):
+            for other in ids[i + 1:]:
+                self.together[(one, other)] = now_ms
+        if len(self.together) > 64:   # those not seen together lately go
+            self.together = {pair: t_ms for pair, t_ms in self.together.items() if now_ms - t_ms <= TOGETHER_MS}
         self.watching_since_ms = self.watching_since_ms or now_ms
         self.framed = True
         if len(inside) < len(p["targets"]):
@@ -958,11 +967,15 @@ class GatewayState:
         # radar was subscribed again with no frames for a while, or by its frame numbers going back by more than a
         # frame or two, whichever comes first: by numbers back near the start alone, a run whose first frames never
         # came was missed, and a frame out of order near the start was taken for one (Codex's review 32A).
+        # And by a gap of more than NEW_RUN_GAP_MS with no frame: subscribing again takes seconds, and its word, come
+        # after the new run's first frames, came after a decision taken with the old numbers (Codex's review 34A).
         last = self.radar_frame
-        if last is not None and (self.awaiting_frame or self.radar_away
+        gap = self.radar_frame_ms is not None and abs(now_ms - self.radar_frame_ms) > NEW_RUN_GAP_MS
+        if last is not None and (self.awaiting_frame or self.radar_away or gap
                                  or (isinstance(number, int) and last - number >= NEW_RUN_BACK)):
             self._new_tracks()
         self.radar_away = False
+        self.radar_frame_ms = now_ms
         if isinstance(number, int):
             self.radar_frame = number
         notes = self._lapsed(now_ms)
