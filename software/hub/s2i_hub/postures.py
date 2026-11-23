@@ -167,6 +167,7 @@ RISEN_M = 1.25           # ...until it is above this
 MIN_WINDOW_MS = 1000     # less than this is a reading or two, and one frame can jump a whole elevation step
 FORGET_MS = 30_000       # a track back within this is the same person, and keeps what was known about them
 SAME_PLACE_M = 1.0       # so is a new track this close to where one ended
+BACK_MS = 1000           # the clock this much behind the last frame has been put back: what was known moves with it
 WINDOW_MS = 3000        # height is the median of this long, because single frames jump by a whole elevation step
 WALKED_M = .8            # going this far within the window is walking
 AFTER_WALK_MS = 15_000
@@ -332,6 +333,21 @@ class Postures:
     def __init__(self):
         self.tracks = {}
         self.t_ms = 0
+
+    def _put_back(self, by_ms):
+        """The clock went back by_ms: every time kept moves back with it, as if it had not. Kept as they were, readings
+        from just before were up to WINDOW_MS ahead of the new ones and stayed in the window with them: someone sitting
+        who then went down to the floor read sitting until their sitting readings were old by the new clock (review of
+        11/23, B-156; replays across a restart, the live Hub's clock being monotonic)."""
+        for entry in self.tracks.values():
+            for name, value in vars(entry).items():
+                if name.endswith("_ms") and isinstance(value, (int, float)) and not isinstance(value, bool):
+                    setattr(entry, name, value - by_ms)
+                elif name == "last" and value is not None:
+                    entry.last = (value[0] - by_ms, *value[1:])
+                elif isinstance(value, (deque, list)):
+                    kept = [(row[0] - by_ms, *row[1:]) for row in value]
+                    setattr(entry, name, deque(kept) if isinstance(value, deque) else kept)
 
     def of(self, track):
         """The posture of a track, or None while it is not known."""
@@ -798,6 +814,8 @@ class Postures:
         On 11/4 someone got up from a desk and walked 1.3 m to a mat in a track begun at the desk, which took on the
         sitting posture there and walked too little in its first 3 s for a sitter's 1.2 m: read sitting 20 s, standing.
         So a walk People has seen counts here too, and after a walk the line says, whatever the posture was."""
+        if self.t_ms and t_ms < self.t_ms - BACK_MS:
+            self._put_back(self.t_ms - t_ms)
         self.t_ms = t_ms
         told = by_track(motion)
         notes = []

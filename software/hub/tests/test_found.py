@@ -254,6 +254,15 @@ class Heights(unittest.TestCase):
             postures.frame([person(z_mm=-1040)], 1.46, NOON - 60_000 + i * 100)
         self.assertEqual(postures.of(1), "floor")
 
+    def test_the_clock_put_back_a_few_seconds_does_not_hold_up_someone_reaching_the_floor(self):
+        """B-156: put back 6 s, the sitting readings stayed in the window with the new ones, and read them sitting."""
+        postures = Postures()
+        for i in range(40):
+            postures.frame([person(z_mm=-170)], 1.46, NOON + i * 100)
+        for i in range(60):
+            postures.frame([person(z_mm=-1040)], 1.46, NOON + 4000 - 6001 + i * 100)
+        self.assertEqual(postures.of(1), "floor")
+
 
 class HubCases(unittest.TestCase):
     def setUp(self):
