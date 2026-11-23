@@ -30,7 +30,9 @@ class Launching(unittest.TestCase):
                 mock.patch.object(app, "LOG", Path(self.id()).with_suffix(".log")) as log:
             app.start_hub()
             log.unlink(missing_ok=True)
+            log.with_name("supervise.log").unlink(missing_ok=True)   # start_hub writes beside the Hub's log
         flags = popen.call_args.kwargs["creationflags"]
+        self.assertIn("s2i_hub.supervise", popen.call_args.args[0])   # under supervise, which starts it again (B-010)
         self.assertTrue(flags & 0x00000200)   # CREATE_NEW_PROCESS_GROUP
         self.assertFalse(flags & 0x00000008)   # DETACHED_PROCESS would give each console child a window
 

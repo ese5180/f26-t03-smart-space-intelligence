@@ -260,7 +260,8 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.write("d.jsonl", [{"frame": 1, "targets": []}])
         self.hub.start_replay("d.jsonl", 20)
         await self.hub.replay_task
-        self.assertEqual(self.hub.timeline.db.execute("SELECT COUNT(*) FROM timeline").fetchone()[0], 0)
+        # only the Hub's own start (hub.started, review of 11/23) is kept
+        self.assertEqual(self.hub.timeline.db.execute("SELECT COUNT(*) FROM timeline WHERE gateway != 'hub'").fetchone()[0], 0)
 
 
 class ApiTests(unittest.TestCase):
@@ -305,8 +306,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(sent), 2)
 
     def test_alerts_lists_each_concern_with_how_fast_it_was_answered(self):
-        import time
-        sim, now = self.hub.states["sim"], int(time.time() * 1000)
+        sim = self.hub.states["sim"]
+        # after this Hub started: a concern open at a start is ended by it (review of 11/23, B-020)
+        now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 60_000
         self.hub._deliver = lambda *args, **kwargs: None
         self.hub._notes(sim, [("care.check", {"track": 2, "floor": True, "still_s": 20})], now - 60_000)
         self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 60})], now - 20_000)

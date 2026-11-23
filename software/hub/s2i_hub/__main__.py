@@ -1,6 +1,9 @@
 """Run the S2I Hub: python -m s2i_hub --gateway GATEWAY_IP"""
 import argparse
+from datetime import datetime
+import faulthandler
 from pathlib import Path
+import sys
 
 import uvicorn
 
@@ -10,6 +13,28 @@ from .single import AlreadyRunning, hold
 
 
 PRIVATE = Path.home() / ".s2i" / "private"
+ALREADY_RUNNING = 3   # the exit code that tells supervise.py not to start this Hub again
+
+
+def say(text):
+    print(f"{datetime.now().isoformat(timespec='seconds')} S2I Hub: {text}", flush=True)
+
+
+def watch_windows_closing():
+    """Windows ends a console program at once when its console is closed, or at log off or shut down, and nothing of
+    the Hub's own would say so (review of 11/23, B-018). This only writes down that it came."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    names = {0: "Ctrl+C", 1: "Ctrl+Break", 2: "the console closing", 5: "log off", 6: "shut down"}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+    def handler(event):
+        say(f"Windows is ending this program ({names.get(event, event)})")
+        return False   # and lets Windows go on as it would have
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True)
+    return handler   # kept, or the callback is collected
 
 
 def main():
@@ -38,15 +63,25 @@ def main():
     try:
         held = hold(args.data_dir)   # noqa: F841 - kept for as long as the Hub runs
     except AlreadyRunning as exc:
-        raise SystemExit(str(exc)) from None
-    print(f"S2I Hub: http://127.0.0.1:{args.port}/  data: {args.data_dir}", flush=True)
+        say(str(exc))
+        raise SystemExit(ALREADY_RUNNING) from None
+    args.data_dir.mkdir(parents=True, exist_ok=True)
+    faults = (args.data_dir / "faults.log").open("a", encoding="utf-8")   # a crash in native code leaves its stacks here
+    faults.write(f"--- {datetime.now().isoformat(timespec='seconds')} S2I Hub started\n")
+    faults.flush()
+    faulthandler.enable(faults, all_threads=True)
+    closing = watch_windows_closing()   # noqa: F841 - kept for as long as the Hub runs
+    say(f"http://127.0.0.1:{args.port}/  data: {args.data_dir}")
     hub = Hub(config)
     hub.port = args.port
     # Open pages hold sockets: the server closes them rather than wait on them for ever once told to stop
     server = uvicorn.Server(uvicorn.Config(create_app(hub), host="127.0.0.1", port=args.port, log_level="warning",
                                            timeout_graceful_shutdown=5))
     hub.on_quit = lambda: setattr(server, "should_exit", True)   # POST /api/quit
-    server.run()
+    try:
+        server.run()
+    finally:
+        say("stopped")
 
 
 if __name__ == "__main__":

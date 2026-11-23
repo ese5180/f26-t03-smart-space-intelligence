@@ -3,6 +3,7 @@ the link held. No track or moment can be read back from these, which is why they
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
+import sys
 
 from .files import write_whole
 from .zones import contains
@@ -59,6 +60,7 @@ class Insights:
         self.folder = folder
         self.today = None
         self.dirty_s = 0
+        self.problem = None   # why the day could not be written last time
         self.last_ms = None
 
     def _path(self, day):
@@ -139,10 +141,20 @@ class Insights:
             today["waves"] += 1
 
     def flush(self):
+        """A file that cannot be written (a full disk, or another program holding it as it is replaced) is said once and
+        tried again at the next flush, never raised: at midnight that kept the Hub from telling staff of an alert
+        (review of 11/23, B-009)."""
         if self.today is None:
             return
-        self.folder.mkdir(parents=True, exist_ok=True)
-        write_whole(self._path(self.today["day"]), json.dumps(self.today))
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            write_whole(self._path(self.today["day"]), json.dumps(self.today))
+        except OSError as exc:
+            if self.problem is None:
+                print(f"insights: the day could not be written: {exc!r}", file=sys.stderr, flush=True)
+            self.problem = str(exc)
+            return
+        self.problem = None
         self.dirty_s = 0
 
     def days(self):

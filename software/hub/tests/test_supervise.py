@@ -1,0 +1,60 @@
+"""The Hub is started again when it ends without being closed, and its last stop is told if it was not clean
+(review of 11/23, B-010, B-018)."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2i_hub.__main__ import ALREADY_RUNNING
+from s2i_hub.running import Running
+from s2i_hub.supervise import data_dir, supervise
+
+
+def exits_with(code):
+    return [sys.executable, "-c", f"import sys; sys.exit({code})"]
+
+
+class Supervise(unittest.TestCase):
+    def run_it(self, code, runs=3):
+        waits = []
+        with tempfile.TemporaryDirectory() as folder:
+            last = supervise(exits_with(code), Path(folder), sleep=waits.append, runs=runs)
+            log = (Path(folder) / "hub.log").read_text(encoding="utf-8")
+        return last, waits, log
+
+    def test_a_hub_ended_from_outside_is_started_again_and_waits_longer_when_it_keeps_failing(self):
+        last, waits, log = self.run_it(1)
+        self.assertEqual(last, 1)
+        self.assertEqual(waits, [15, 30])   # three starts, two waits; each ended at once, so the wait grows
+        self.assertEqual(log.count("starting the Hub"), 3)
+
+    def test_closing_it_on_purpose_is_not_undone(self):
+        last, waits, _ = self.run_it(0)
+        self.assertEqual((last, waits), (0, []))
+
+    def test_another_hub_already_running_is_left_alone(self):
+        last, waits, _ = self.run_it(ALREADY_RUNNING)
+        self.assertEqual((last, waits), (ALREADY_RUNNING, []))
+
+    def test_it_finds_the_hubs_data_folder_in_its_arguments(self):
+        self.assertEqual(data_dir(["--gateway", "auto", "--data-dir", "D:/x"]), Path("D:/x"))
+        self.assertEqual(data_dir(["--data-dir=D:/y"]), Path("D:/y"))
+
+
+class LastStop(unittest.TestCase):
+    def test_a_hub_that_did_not_close_leaves_its_last_heartbeat(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = Running(Path(folder))
+            self.assertIsNone(first.before)
+            first.start(1_000)
+            first.beat(40_000)
+            second = Running(Path(folder))            # the first was ended without stopped()
+            self.assertEqual(second.before["beat_ms"], 40_000)
+            second.start(50_000)
+            second.stopped()
+            self.assertIsNone(Running(Path(folder)).before)
+
+
+if __name__ == "__main__":
+    unittest.main()

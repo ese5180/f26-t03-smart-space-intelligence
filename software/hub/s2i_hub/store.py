@@ -53,12 +53,20 @@ class Timeline:
         self.stored = {row[0] for row in self.db.execute("SELECT DISTINCT gateway FROM timeline")}
 
     def add(self, gateway, kind, detail, t_ms, persist):
+        """The detail is made JSON here, anything JSON has no form for as text: one that could not be (a set) waited in
+        the unsaved entries and made every later write fail, so the alerts after it never reached staff (review of
+        11/23, B-019)."""
+        try:
+            text = json.dumps(detail)
+        except (TypeError, ValueError):
+            text = json.dumps(detail, default=str)
+            detail = json.loads(text)
         entry = {"id": self.next_id, "t_ms": t_ms, "gateway": gateway, "kind": kind, "detail": detail}
         self.next_id += 1
         self.entries.append(entry)
         if persist:
             self.stored.add(gateway)
-            self.unsaved.append(entry)
+            self.unsaved.append((entry, text))
             self._write()
         return entry
 
@@ -67,10 +75,10 @@ class Timeline:
         down with it, and the message to staff with it (fifth review, 11/21). What did not go in waits for the next."""
         try:
             self.db.executemany("INSERT OR IGNORE INTO timeline VALUES (?, ?, ?, ?, ?)",
-                                [(e["id"], e["t_ms"], e["gateway"], e["kind"], json.dumps(e["detail"])) for e in self.unsaved])
+                                [(e["id"], e["t_ms"], e["gateway"], e["kind"], text) for e, text in self.unsaved])
             self.db.commit()
             self.unsaved.clear()
-        except sqlite3.Error as exc:
+        except Exception as exc:
             try:
                 self.db.rollback()
             except sqlite3.Error:
@@ -103,6 +111,8 @@ class Timeline:
             return 0
         self.entries = deque((e for e in self.entries if e["gateway"] not in self.stored or e["t_ms"] >= before_ms),
                              maxlen=KEEP)
+        # and those still waiting to be written: one past the limit came back with the next write (B-150)
+        self.unsaved = deque(((e, text) for e, text in self.unsaved if e["t_ms"] >= before_ms), maxlen=KEEP)
         return gone
 
     def clear(self, gateway):

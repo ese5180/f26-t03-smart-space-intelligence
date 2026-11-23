@@ -5,18 +5,35 @@ the UI review of 11/21: the events were there, one line each, but nobody could s
 A concern is one rule at a time: the care watch (the floor or not moving), a call for help out loud, or one of the bed
 and sofa rules. The radar can hand a person to a new track while a concern is open, so tracks do not tell concerns apart."""
 
-KINDS = ("care.check", "care.alert", "care.cleared", "care.said_fine", "care.waved", "care.called_again", "alert.told_again")
+KINDS = ("care.check", "care.alert", "care.cleared", "care.unknown", "care.said_fine", "care.waved", "care.called_again",
+         "alert.told_again")
 
 
 def _key(detail):
     return detail.get("rule") or ("voice" if detail.get("track") is None else "care")
 
 
-def incidents(entries):
-    """entries: timeline entries of KINDS, oldest first. Returns the concerns, newest first; one still open has no end."""
+def incidents(entries, restarts=()):
+    """entries: timeline entries of KINDS, oldest first; restarts: when the Hub started (hub.started), which ends what was
+    open then, as nothing carries a concern across a restart. Returns the concerns, newest first; one still open has no
+    end. A question ended by a gap in frames (care.unknown) ends its row: it stayed "Still open", and the next concern of
+    the same kind was told in it, with the old one's times (review of 11/23, B-020)."""
     open_, done = {}, []
+    restarts = sorted(restarts)
     for entry in entries:
         kind, detail, t_ms = entry["kind"], entry["detail"], entry["t_ms"]
+        while restarts and restarts[0] <= t_ms:
+            when = restarts.pop(0)
+            for concern in open_.values():
+                concern.update(end_ms=when, reason="hub_restarted", by=None)
+                done.append(concern)
+            open_.clear()
+        if kind == "care.unknown":
+            concern = open_.pop(_key(detail), None)
+            if concern is not None:
+                concern.update(end_ms=t_ms, reason="unknown", by=None)
+                done.append(concern)
+            continue
         if kind == "alert.told_again":
             for concern in open_.values():
                 if concern["alarm_ms"] is not None:

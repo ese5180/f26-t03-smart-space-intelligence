@@ -3,6 +3,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import math
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -15,6 +16,7 @@ from .insights import Insights
 from .lights import LightDirector
 from .rest import RestProfile
 from .rooms import Rooms, in_room
+from .running import Running
 from .loopwatch import LoopWatch
 from .settings import Settings, sensing_off, system_on
 from .sources.fake_gateway import FakeGateway
@@ -88,6 +90,7 @@ class Hub:
         self.fake = None
         self.update_task = None
         self.timeline = None
+        self.running = None       # running.py: whether the last Hub stopped cleanly, and this one's heartbeat
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
@@ -316,36 +319,45 @@ class Hub:
         return {**detail, "zone": None, "name": None, "kind": None} if private else detail
 
     def _notes(self, state, notes, now):
+        """What each note sets going. Telling staff comes first, and every step is on its own: the light, the timeline or
+        the day's insights failing (a full disk at midnight) skipped the rest of the batch, and staff were never told of an
+        alert, nor told again (review of 11/23, B-009)."""
         director = self.directors.get(state.id)
         for kind, detail in notes:
-            if director:
-                director.note(kind, detail, now)
-            if self._kept(state, kind, detail):
-                entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")
-                self._publish({"type": "timeline", "entry": entry})
-            if state.kind == "gateway":
-                self.insights.event(kind, now, detail)
             if kind == "care.alert" and state.kind != "replay":
                 told = self.told.setdefault(state.id, {"since_ms": now, "last_ms": now, "times": 0})
                 told["last_ms"], told["times"] = now, told["times"] + 1
+            steps = []
             if kind == "care.alert":
-                self._send_alert(state, detail)
+                steps.append(("staff", self._send_alert, state, detail))
             if kind in ("care.check", "care.alert"):
-                self._send_care_event(state, kind, detail)
+                steps.append(("care event", self._send_care_event, state, kind, detail))
             if kind in ("routine.raised", "routine.housekeeping"):
-                self._send_routine(state, kind, detail)
+                steps.append(("routine", self._send_routine, state, kind, detail))
             if kind == "care.waved":
-                self._send_wave(state)
-            if self.voice and kind.startswith("care."):
-                self.voice.care(state.id, kind, detail, now)
+                steps.append(("wave", self._send_wave, state))
             if kind == "care.said_fine" and detail.get("stage") == "alert":
-                self._send_spoken(state, "They have since said out loud that they are fine. Please still go and look.")
+                steps.append(("spoken", self._send_spoken, state, "They have since said out loud that they are fine. Please still go and look."))
             if kind == "care.called_again":
-                self._send_spoken(state, "They are still calling for help.")
+                steps.append(("spoken", self._send_spoken, state, "They are still calling for help."))
+            if self.voice and kind.startswith("care."):
+                steps.append(("voice", self.voice.care, state.id, kind, detail, now))
+            if director:
+                steps.append(("light", director.note, kind, detail, now))
+            if self._kept(state, kind, detail):
+                steps.append(("timeline", self._record, state, kind, detail, now))
+            if state.kind == "gateway":
+                steps.append(("insights", self.insights.event, kind, now, detail))
             if kind == "gesture.wave" and self.drill and self.drill.running and state.id == self.drill_gateway:
-                self.drill.wave(now)
+                steps.append(("drill", self.drill.wave, now))
             if kind.startswith("care.") and self.drill and self.drill.kind in ("fall", "full") and state.id == self.drill_gateway:
-                self.drill.care(kind, now)
+                steps.append(("drill", self.drill.care, kind, now))
+            for part, work, *args in steps:
+                self._guarded(f"{kind} ({part})", work, *args)
+
+    def _record(self, state, kind, detail, now):
+        entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")
+        self._publish({"type": "timeline", "entry": entry})
 
     def _send_alert(self, state, detail):
         """Replays never call anyone. Practice says so in the message, so nobody runs to an empty room."""
@@ -718,6 +730,17 @@ class Hub:
         await self._tell_staff(f"S2I stopped watching {room}", f"S2I was closed on its computer, so it is no longer watching "
                                                                 f"{room} for falls. Open S2I Hub to start again.")
 
+    async def _tell_staff_unclean(self, detail, now):
+        """The last Hub was ended without closing: staff hear for how long nobody was watching (B-010)."""
+        last = detail.get("last_seen_ms")
+        if not isinstance(last, (int, float)) or not system_on(self.settings):
+            return
+        room = self.settings["room_name"]
+        since = datetime.fromtimestamp(last / 1000).strftime("%H:%M")
+        minutes = max(1, round((now - last) / 60_000))
+        await self._tell_staff(f"S2I restarted in {room}", f"S2I stopped unexpectedly at about {since} and has started "
+                                                           f"again. It was not watching {room} for about {minutes} min.")
+
     async def _tell_staff(self, title, body):
         """A message to staff that is not about anyone: only for a real room, only where a way of telling them is set
         up, and never in the way of whatever sent it."""
@@ -1029,6 +1052,7 @@ class Hub:
             await asyncio.sleep(TICK_S)
             now = wall_ms()
             ticks += 1
+            self._guarded("running", self.running.beat, now)
             self._guarded("drill", self.review_drill, now)
             for state in list(self.states.values()):
                 self._tick_room(state, now)
@@ -1085,7 +1109,7 @@ class Hub:
             said = self.faults.get(part)
             if said is None or time.monotonic() - said > FAULT_LOG_S:   # once a minute, not once a second
                 self.faults[part] = time.monotonic()
-                print(f"hub: the once-a-second work for {part} failed: {exc!r}", file=sys.stderr, flush=True)
+                print(f"hub: the work for {part} failed: {exc!r}", file=sys.stderr, flush=True)
 
     def _tally(self, state, now):
         for zone in state.zones.snapshot():
@@ -1145,6 +1169,11 @@ class Hub:
 
     async def start(self):
         self.timeline = Timeline(self.config.data_dir / "hub.db")  # SQLite stays on this thread.
+        self.running = Running(self.config.data_dir)
+        now = wall_ms()
+        self.running.start(now)
+        self.timeline.add("hub", "hub.started", {"pid": os.getpid()}, now, persist=True)
+        before = self.running.before
         for number, gateway in enumerate(self.config.gateways, 1):
             host, _, port = gateway.partition(":")
             self._add_gateway(f"gw-{number}", "gateway", None if host == AUTO else host, int(port or PORT))
@@ -1152,6 +1181,10 @@ class Hub:
             self.fake = FakeGateway()
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
+        if before is not None:
+            detail = {"started_ms": before.get("started_ms"), "last_seen_ms": before.get("beat_ms"), "pid": before.get("pid")}
+            self.timeline.add("hub", "hub.unclean_stop", detail, now, persist=True)
+            self.tasks.append(asyncio.create_task(self._tell_staff_unclean(detail, now)))
         self.tidy_records()
         self.loopwatch = LoopWatch()
         self.tasks.append(asyncio.create_task(self.loopwatch.run()))
@@ -1211,4 +1244,7 @@ class Hub:
             await self.fake.stop()
         self.recorder.close()
         self.insights.flush()
+        self.timeline.add("hub", "hub.stopping", {"pid": os.getpid()}, wall_ms(), persist=True)
         self.timeline.close()
+        if self.running is not None:
+            self.running.stopped()

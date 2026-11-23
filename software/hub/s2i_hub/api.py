@@ -555,7 +555,8 @@ def create_app(hub):
             raise HTTPException(404, "No such gateway")
         since = time.time() * 1000 - days * 86_400_000
         entries = [e for e in reversed(hub.timeline.history(gateway, INCIDENT_KINDS, limit=20_000)) if e["t_ms"] >= since]
-        return incidents(entries)
+        restarts = [e["t_ms"] for e in hub.timeline.history("hub", ["hub.started"], limit=1000) if e["t_ms"] >= since]
+        return incidents(entries, restarts)
 
     @app.get("/api/timeline")
     async def timeline(gateway: str | None = None, after_id: int = 0, limit: int = Query(200, ge=1, le=500),

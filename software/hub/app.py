@@ -39,12 +39,14 @@ def hub_is_up():
 
 
 def start_hub():
+    """The Hub runs under s2i_hub.supervise, which starts it again if it ends without being closed (review of 11/23,
+    B-010); the Hub's own output goes to hub.log, and supervise.log has only what stopped supervise itself starting."""
     python = Path(sys.executable)
     console = python.with_name("python.exe")  # pythonw has no stdout for the Hub's first line
     LOG.parent.mkdir(parents=True, exist_ok=True)
-    with LOG.open("ab") as log:  # there is no console, so this is the only trace of a failure
-        hub = subprocess.Popen([console if console.exists() else python, "-X", "utf8", HERE / "run.py", *(sys.argv[1:] or DEFAULT_ARGS)],
-                               creationflags=NO_WINDOW | OWN_GROUP, stdin=subprocess.DEVNULL, stdout=log,
+    with LOG.with_name("supervise.log").open("ab") as log:  # there is no console, so this is the only trace of a failure
+        hub = subprocess.Popen([console if console.exists() else python, "-X", "utf8", "-m", "s2i_hub.supervise", *(sys.argv[1:] or DEFAULT_ARGS)],
+                               cwd=HERE, creationflags=NO_WINDOW | OWN_GROUP, stdin=subprocess.DEVNULL, stdout=log,
                                stderr=subprocess.STDOUT, close_fds=True)
     deadline = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < deadline and not hub_is_up():
