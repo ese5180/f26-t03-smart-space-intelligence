@@ -51,9 +51,9 @@ class Streams(unittest.TestCase):
             mic.feed(frame, ("gw-2", 1, "B"))
         out = blocks(mic)
         self.assertEqual(len(out), 1)
-        seq, flags, pcm = out[0]
+        seq, flags, pcm, stream = out[0]
         self.assertEqual(len(pcm), 2 * GL.MIC_SAMPLES, "gw-2's one frame only")
-        self.assertTrue(flags & GL.MIC_NEW)
+        self.assertEqual(stream, mic.stream_no)
 
     def test_the_next_rooms_numbering_is_its_own(self):
         """Codex's review 15: gw-2 from 0, after gw-1's 1003, was taken for an old frame."""
@@ -64,20 +64,100 @@ class Streams(unittest.TestCase):
             mic.feed(frame, ("gw-2", 1, "B"))
         self.assertEqual((mic.heard_frames, mic.mic_seq), (7, 2))
 
-    def test_the_same_room_connected_again_is_a_new_stream(self):
-        mic = link()
+    def test_a_new_stream_is_said_at_once_and_every_block_carries_its_number(self):
+        """Codex's review 16: said with its first block, the stream changed only once five frames had come, and
+        that block could be pushed out of a full queue."""
+        began = []
+        mic = GL.GatewayLink(mock.Mock(sources={}), lambda: "gw-1", on_status=lambda status: None,
+                             on_stream=lambda: began.append(len(began) + 1) or len(began))
         for frame in frames([5, 6]):
             mic.feed(frame, ("gw-1", 1, "A"))
+        self.assertEqual(began, [1])
         for frame in frames([7]):
+            mic.feed(frame, ("gw-1", 2, "A"))   # connected again
+        self.assertEqual(began, [1, 2], "before any block of it")
+        for frame in frames(range(8, 8 + 5 * (GL.QUEUE_BLOCKS + 1))):
             mic.feed(frame, ("gw-1", 2, "A"))
-        self.assertTrue(blocks(mic)[0][1] & GL.MIC_NEW)
+        self.assertEqual({stream for *_, stream in blocks(mic)}, {2}, "the first pushed out, the rest still say so")
 
-    def test_one_stream_is_one(self):
-        mic = link()
-        for frame in frames(range(10)):
-            mic.feed(frame, ("gw-1", 1, "A"))
-        out = blocks(mic)
-        self.assertEqual([bool(flags & GL.MIC_NEW) for _, flags, _ in out], [True, False])
+
+class StreamsInTheService(unittest.TestCase):
+    """The real VoiceService and GatewayLink, the Hub's answers to the care rules recorded."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.hub = Hub(Config(Path(self.folder.name)))
+        self.hub.states = {g: mock.Mock(kind="gateway", connected=True, connected_ms=1) for g in ("gw-1", "gw-2")}
+        self.told = []
+        self.hub.spoken = lambda gateway, answer: self.told.append((gateway, answer)) or []
+        self.hub.voice_note = lambda *args: None
+        self.worker = mock.Mock()
+        self.service = VoiceService(self.hub, Path(self.folder.name) / "models", link=None, worker=self.worker)
+        self.mic = GL.GatewayLink(self.hub, self.service.gateway, on_mic=self.service._mic,
+                                  on_status=lambda status: None, on_stream=self.service.new_stream)
+        self.service.link = self.mic
+
+    def heard(self, text, stream):
+        async def run():
+            self.service.loop = asyncio.get_running_loop()
+            self.service._handle(("sentence", {"text": text, "lang": "zh", "stream": stream}))
+            for _ in range(5):
+                await asyncio.sleep(0)
+        asyncio.run(run())
+
+    def test_the_last_rooms_call_heard_late_is_told_for_that_room(self):
+        """Codex's review 16: gw-1's "救命", heard after gw-2's first frame and before its first block, was told as
+        gw-2's."""
+        self.assertEqual(self.service.gateway(), "gw-1")
+        for frame in frames(range(5)):
+            self.mic.feed(frame, ("gw-1", 1, None))
+        first = self.service.stream
+        self.hub.states["gw-1"].connected = False   # gw-1 gone: gw-2 is the room now
+        self.assertEqual(self.service.gateway(), "gw-2")
+        for frame in frames([0], flags={0: GL.MIC_RESUMED}):
+            self.mic.feed(frame, ("gw-2", 1, None))
+        self.assertGreater(self.service.stream, first)
+        self.heard("救命", first)
+        self.assertEqual(self.told, [("gw-1", "help")], "for the room it was heard in")
+
+    def test_the_last_rooms_other_words_are_not_answered(self):
+        self.assertEqual(self.service.gateway(), "gw-1")
+        first = self.service.new_stream()
+        self.service.new_stream()
+        heard = []
+
+        async def hear(*args, **kwargs):
+            heard.append(args[0])
+        self.service.assistant.heard = hear
+        self.heard("我没事", first)
+        self.assertEqual((heard, self.told), ([], []))
+
+    def test_a_block_of_the_last_stream_on_its_way_is_dropped(self):
+        old = self.service.new_stream()
+        self.service.new_stream()
+        self.worker.send.reset_mock()
+        self.service._mic(0, 0, bytes(640), old)
+        self.assertEqual(self.worker.send.call_args_list, [])
+        self.service._mic(1, 0, bytes(640), self.service.stream)
+        self.assertEqual(self.worker.send.call_args_list[0][0][0][0], "audio")
+
+    def test_a_call_being_thought_about_when_the_stream_changed_goes_to_its_room(self):
+        stream = self.service.new_stream()
+        self.service._voice_room = "gw-2"
+
+        async def run():
+            self.service.loop = asyncio.get_running_loop()
+
+            async def hear(*args, **kwargs):
+                self.service.new_stream()            # the room moved on while the model thought
+                self.service.spoken("help")
+                self.service.spoken("fine")
+            self.service.assistant.heard = hear
+            await self.service._hear(stream, "救命", "zh", 0)
+        self.service.stream_rooms[stream] = "gw-1"
+        asyncio.run(run())
+        self.assertEqual(self.told, [("gw-1", "help")], "the call to its room, the fine to none")
 
 
 class NodeBegunAgain(unittest.TestCase):
@@ -103,6 +183,17 @@ class NodeBegunAgain(unittest.TestCase):
             mic.feed(frame)
         self.assertEqual(mic.mic_seq, 1)
 
+    def test_its_status_coming_late_while_its_sound_comes_is_no_new_stream(self):
+        """Codex's review 16: a status 4.28 s after the last, with the sound coming all the while, let go of it."""
+        mic = link()
+        mic.feed(status(100))
+        for frame in frames(range(10, 20)):
+            mic.feed(frame)
+        streams, waiting = mic.streams, len(mic.parts)
+        with mock.patch.object(GL.time, "monotonic", return_value=GL.time.monotonic() + GL.STATUS_FRESH_S + 2):
+            mic.feed(status(104))
+        self.assertEqual((mic.streams, mic.mic_seq, len(mic.parts)), (streams, 19, waiting))
+
     def test_a_frame_come_late_is_still_dropped(self):
         mic = link()
         for frame in frames([0, 1, 2], flags={1: GL.MIC_RESUMED}):
@@ -121,7 +212,7 @@ class WorkerHearsOneStream(unittest.TestCase):
         self.service = VoiceService(self.hub, Path(self.folder.name) / "models", link=mock.Mock(), worker=self.worker)
 
     def test_a_new_stream_resets_the_worker_and_what_it_heard_before_is_let_go(self):
-        self.service._mic(0, GL.MIC_NEW, b"\0" * 640)
+        self.service.new_stream()
         self.assertIn(mock.call(("reset", 1)), self.worker.send.call_args_list)
         heard = []
 

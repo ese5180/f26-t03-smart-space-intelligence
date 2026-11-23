@@ -889,10 +889,10 @@ class HubServices(unittest.TestCase):
         self.assertEqual(changed["room_name"], "Room 412")
         self.assertEqual(self.hub.settings["care"]["check_s"], 30)
 
-    def test_heard_down_is_off_until_turned_on_through_the_api(self):
-        self.assertFalse(self.client.get("/api/settings").json()["tracking"]["heard_down"])
-        self.assertEqual(self.client.put("/api/settings", json={"tracking": {"heard_down": True}}).status_code, 200)
-        self.assertTrue(self.hub.settings["tracking"]["heard_down"])
+    def test_heard_down_is_on_and_can_be_turned_off_through_the_api(self):
+        self.assertTrue(self.client.get("/api/settings").json()["tracking"]["heard_down"], "on from the start (B-008)")
+        self.assertEqual(self.client.put("/api/settings", json={"tracking": {"heard_down": False}}).status_code, 200)
+        self.assertFalse(self.hub.settings["tracking"]["heard_down"])
         self.assertFalse(self.hub.settings["tracking"]["learned"])
         self.assertEqual(self.client.put("/api/settings", json={"tracking": {"heard_down": "yes please"}}).status_code, 422)
 

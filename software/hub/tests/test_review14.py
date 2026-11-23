@@ -220,6 +220,15 @@ class EndingOnWindows(unittest.TestCase):
             self.assertIn("4321", killed[0])
             self.assertTrue(W.end_tree(proc, 5000), "gone once it is not found")
 
+    def test_a_second_look_that_fails_is_no_end(self):
+        """Codex's review 16: the child seen, taskkill failing, and the look after it failing, was taken for an end."""
+        proc = Alive()
+        proc.ended.set()
+        looks = [[4321], None]
+        with mock.patch.object(W, "worker_processes", lambda port: looks.pop(0)), \
+                mock.patch.object(W.subprocess, "run", lambda args, **_: subprocess.CompletedProcess(args, 1)):
+            self.assertFalse(W.end_tree(proc, 5000))
+
     def test_where_they_cannot_be_looked_for_the_launchers_end_is_taken(self):
         proc = Alive()
         proc.ended.set()

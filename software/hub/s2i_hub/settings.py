@@ -51,8 +51,13 @@ DEFAULTS = {
     # for a second, our own tracker's confirmed one is shown (state.py); off until the evidence says. found_down: someone
     # down on the floor whose track went off with another person's body is found again in a new track there (people.py);
     # off until the evidence says
-    "tracking": {"learned": False, "heard_down": False, "own_tracker": False, "own_summaries": False,
-                 "own_fill": False, "found_down": False},
+    # heard_down and found_down on from the start (review of 11/23, B-008): off, a new install missed the two kinds of
+    # someone on the floor they were made for (11/11 beside someone, 11/21 their track taken by someone walking past);
+    # replayed, heard_down read 11/11 on the floor 80% and 84% of the time instead of 0% and 40%, showing one more
+    # person for about 30 s twice, and found_down changed no check, alert or floor reading in 69 other recordings
+    # (11-模型与跟踪, 汇报/总结_2026-11-19.md and 工作日志 11/21)
+    "tracking": {"learned": False, "heard_down": True, "own_tracker": False, "own_summaries": False,
+                 "own_fill": False, "found_down": True},
     # the voice assistant on the speaker node (s2i_hub/voice): woken by name or the page; answers when the Hub asks after
     # someone; turns the light strip; tells staff when asked for help. keep_text: write what was said into the timeline,
     # not only what it meant. language "auto" answers in the language heard. gpu off is Save graphics memory: recognition

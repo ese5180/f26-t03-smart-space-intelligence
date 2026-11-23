@@ -60,7 +60,7 @@ class ThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.hub = Hub(Config(Path(self.folder.name), [f"127.0.0.1:{self.fake.port}"]))
         await self.hub.start()
         self.heard = []
-        self.link = GatewayLink(self.hub, lambda: "gw-1", on_mic=lambda seq, flags, pcm: self.heard.append((seq, flags, pcm)))
+        self.link = GatewayLink(self.hub, lambda: "gw-1", on_mic=lambda seq, flags, pcm, stream=None: self.heard.append((seq, flags, pcm)))
         self.hub.voice = type("Voice", (), {"link": self.link, "gateway": lambda self: "gw-1"})()
         self.link.start()
         await wait_for(lambda: self.hub.gateway_nodes.get("gw-1"))

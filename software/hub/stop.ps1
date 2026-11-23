@@ -168,9 +168,11 @@ if ($running) {
     foreach ($socket in Listening) { Note "Port $port is held by process $($socket.OwningProcess), which is not S2I Hub; it was left alone." }
 }
 
-# The Hub's windows: its own browser profile, opened by the launcher. Ordinary browser windows are left alone.
+# The Hub's windows: its own browser profile, opened by the launcher, for this port's page. Ordinary browser windows
+# are left alone, and so is another port's Hub's window (Codex's review 16, B-104)
+$page = [regex]::Escape("--app=http://127.0.0.1:$port/")
 $windows = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" | Where-Object {
-    $_.CommandLine -match 'S2I Hub[\\/]window' -and $_.CommandLine -notmatch '--type='
+    $_.CommandLine -match 'S2I Hub[\\/]window' -and $_.CommandLine -match $page -and $_.CommandLine -notmatch '--type='
 })
 foreach ($window in $windows) { & taskkill.exe /PID $window.ProcessId 2>$null | Out-Null }
 if ($windows.Count) {

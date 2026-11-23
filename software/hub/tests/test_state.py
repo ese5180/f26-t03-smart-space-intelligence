@@ -670,12 +670,14 @@ class HeardDownSetting(unittest.TestCase):
         state.packet(targets(), 100)
         return state.people.heard_down, state.postures.heard_down
 
-    def test_it_is_off_by_default(self):
-        self.assertFalse(DEFAULTS["tracking"]["heard_down"])
-        self.assertEqual(self.flags(DEFAULTS), (False, False))
+    def test_it_is_on_by_default(self):
+        """B-008: off, a new install missed someone lying down beside someone else (11/11)."""
+        self.assertTrue(DEFAULTS["tracking"]["heard_down"])
+        self.assertTrue(DEFAULTS["tracking"]["found_down"])
+        self.assertEqual(self.flags(DEFAULTS), (True, True))
 
-    def test_turned_on_it_reaches_people_and_postures(self):
-        self.assertEqual(self.flags(merged(DEFAULTS, {"tracking": {"heard_down": True}})), (True, True))
+    def test_turned_off_it_leaves_people_and_postures(self):
+        self.assertEqual(self.flags(merged(DEFAULTS, {"tracking": {"heard_down": False}})), (False, False))
 
 
 class DemoTimerTests(unittest.TestCase):

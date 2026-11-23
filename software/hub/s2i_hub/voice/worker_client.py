@@ -72,7 +72,9 @@ def end_tree(proc, port=None):
             return False
     if left is None:
         return True   # nothing more can be known than the launcher's end
-    return not worker_processes(port)
+    # gone only when looked for and not found: a second look that failed is no end, with them seen a moment ago
+    # (Codex's review 16)
+    return worker_processes(port) == []
 
 
 def cut(conn):

@@ -13,19 +13,20 @@ What was said stays in memory for the page; the timeline keeps what it meant, an
 """
 import array
 import asyncio
+import contextvars
 from collections import deque
 from difflib import SequenceMatcher
 import itertools
 import math
 import queue
 from pathlib import Path
+import threading
 import time
 
 from . import brain, llm, lmstudio, replies, room_facts
 from . import understand as U
 from .assistant import Assistant
 from .gateway_link import GatewayLink
-from .gateway_link import MIC_NEW
 from .link import MIC_PLAYING, RATE, find_port
 from .worker_client import WorkerClient, missing
 
@@ -51,6 +52,9 @@ def wake_words_in(saying, stop=False):
 
 
 from ..clock import wall_ms  # noqa: E402  the Hub's own steady clock, so the two never disagree (B-054)
+
+# The microphone stream what the assistant is acting on was heard in, for as long as it acts on it (VoiceService._hear)
+HEARD_IN = contextvars.ContextVar("heard_in", default=None)
 
 
 def chime():
@@ -78,9 +82,11 @@ class VoiceService:
         self.link = link
         self.worker = worker
         self.assistant = Assistant(hub.settings, self)
-        # the microphone stream the worker is hearing, so what it heard of an earlier one, another room's, is let go
-        # (Codex's review 15, B-103)
+        # the microphone stream the worker is hearing, and each one's room, so what it heard of an earlier one is not
+        # taken for the room's now (Codex's reviews 15 and 16, B-103)
         self.stream = 0
+        self.stream_rooms = {}
+        self.stream_lock = threading.Lock()
         self.problem = None
         self.llm_problem = None
         self.muted = False
@@ -129,7 +135,32 @@ class VoiceService:
         choice = (next((g for g in speaker if g in connected), None) or (speaker[0] if speaker else None)
                   or (current if current in connected else None) or (connected or real or list(self.hub.states) or [None])[0])
         self._voice_room = choice
+        if current is not None and choice != current:
+            self.new_stream()   # another room: what was heard is the last room's (Codex's review 16)
         return choice
+
+    def new_stream(self):
+        """A new microphone stream: another room, or the same one connected or begun again. The worker lets go of
+        what it was hearing, and what it says it heard before this is the last stream's. Returns its number."""
+        with self.stream_lock:
+            self.stream += 1
+            number = self.stream
+            self.stream_rooms[number] = getattr(self, "_voice_room", None)
+            for old in [n for n in self.stream_rooms if n < number - 16]:
+                del self.stream_rooms[old]
+        if self.worker:
+            self.worker.send(("reset", number))
+        return number
+
+    def _heard_before(self, stream, info, now):
+        """What the worker heard in an earlier stream: of the room it was heard in, not the room now. A call there
+        is told for that room (it cannot be asked about now: the speaker has moved on), and nothing else of it is
+        answered: another room's "我没事" ended the check-in of the room now (third review, Codex's review 16)."""
+        room = self.stream_rooms.get(stream)
+        text = info.get("text") or ""
+        if room in self.hub.states and U.call_level(text) is not None:
+            self.hub.spoken(room, "help")
+            self.hub.voice_note(room, {"meaning": "help", "earlier_stream": True}, text)
 
     def _busy(self):
         """A conversation, a question about someone, or an alarm under way."""
@@ -143,7 +174,7 @@ class VoiceService:
         if self.link is None:
             # Through the room's gateway, always (11/21: the computer is not connected to the speaker node). A port saved
             # in Settings before 11/23 is not used: it went round the gateway and the node's certification (B-100).
-            self.link = GatewayLink(self.hub, self.gateway, on_mic=self._mic, on_far=self._far)
+            self.link = GatewayLink(self.hub, self.gateway, on_mic=self._mic, on_far=self._far, on_stream=self.new_stream)
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:
@@ -178,12 +209,11 @@ class VoiceService:
 
     # The link's thread
 
-    def _mic(self, seq, flags, pcm):
+    def _mic(self, seq, flags, pcm, stream=None):
         if not self.worker:
             return
-        if flags & MIC_NEW:
-            self.stream += 1
-            self.worker.send(("reset", self.stream))   # what it was hearing is the last stream's
+        if stream is not None and stream != self.stream:
+            return   # a block of a stream before this one, still on its way (Codex's review 16, B-103)
         if flags & MIC_PLAYING or not self.settings["enabled"]:
             if not self.muted:
                 self.worker.send(("reset",))   # what the node said itself: start again after it
@@ -207,8 +237,13 @@ class VoiceService:
 
     def _handle(self, message):
         kind, now = message[0], wall_ms()
-        if kind in ("wake", "sentence") and isinstance(message[1], dict) and message[1].get("stream", self.stream) != self.stream:
-            return   # heard in a stream before this one: another room's, or one begun again (B-103)
+        if kind in ("wake", "sentence") and isinstance(message[1], dict):
+            self.gateway()   # the room now, which begins a new stream if it has changed
+            heard_in = message[1].get("stream", self.stream)
+            if heard_in != self.stream:
+                if kind == "sentence":
+                    self._heard_before(heard_in, message[1], now)
+                return   # heard in a stream before this one: another room's, or one begun again (B-103)
         if kind == "ready":
             self.assistant.hearing(False, now)   # whatever the last worker was hearing when it stopped is over
             self.worker.send(("speed", self.settings["speed"]))
@@ -227,8 +262,8 @@ class VoiceService:
             # what it wrote going round in a loop, by the words: stopping at its limit alone says nothing of noise, and
             # a clear call cut short there is still a call (Codex's review 13, B-032)
             looped = U.looped(info["text"])
-            self.loop.create_task(self.assistant.heard(info["text"], info["lang"], now, keyword=info.get("keyword"),
-                                                       voice=info.get("voice"), looped=looped))
+            self.loop.create_task(self._hear(info.get("stream", self.stream), info["text"], info["lang"], now,
+                                             keyword=info.get("keyword"), voice=info.get("voice"), looped=looped))
         elif kind == "speech":
             future = self.pending.pop(message[1], None)
             if future and not future.done():
@@ -495,8 +530,19 @@ class VoiceService:
         level = max(10, min(100, self.settings["volume"] + (20 if way == "up" else -20)))
         self.hub.update_settings({"voice": {"volume": level}})
 
+    async def _hear(self, stream, *args, **kwargs):
+        """The assistant hears it as heard in this stream: what it does with it goes to that stream's room."""
+        HEARD_IN.set(stream)
+        return await self.assistant.heard(*args, **kwargs)
+
     def spoken(self, answer):
         gateway = self.gateway()
+        heard_in = HEARD_IN.get()
+        if heard_in is not None and heard_in != self.stream:
+            # heard before the stream changed (the model took its time): a call goes to the room it was heard in, and
+            # nothing else to any room (Codex's review 16, B-103)
+            room = self.stream_rooms.get(heard_in)
+            return self.hub.spoken(room, "help") if answer == "help" and room in self.hub.states else []
         return self.hub.spoken(gateway, answer) if gateway else []
 
     def lights(self, change):

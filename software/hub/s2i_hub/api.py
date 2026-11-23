@@ -380,11 +380,11 @@ class PersonSettings(BaseModel):
 
 class TrackingSettings(BaseModel):
     learned: bool
-    heard_down: bool = False
+    heard_down: bool = True    # as settings.py, B-008
     own_tracker: bool = False
     own_summaries: bool = False
     own_fill: bool = False
-    found_down: bool = False
+    found_down: bool = True    # as settings.py, B-008
 
 
 class VoiceSettings(BaseModel):

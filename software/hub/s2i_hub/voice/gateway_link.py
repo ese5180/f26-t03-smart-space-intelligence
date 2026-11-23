@@ -30,7 +30,6 @@ WRAP_S = 0x8000 * MIC_SAMPLES / RATE
 # ...and one come late is at most this far behind (what the gateway and Bluetooth hold); further behind, the node has
 # begun its numbering again, as it does when it restarts (Codex's review 15, B-074)
 LATE_FRAMES = 64
-MIC_NEW = 0x100                  # on a block: the first of a new stream (another room, connection or node), not the node's
 PCM_SAMPLES = 320                # each speech frame down
 STATUS_FRESH_S = 3
 QUEUE_BLOCKS = 50                # 5 s of microphone for a busy assistant, then the oldest goes
@@ -40,8 +39,12 @@ LEAD_S = .3                      # speech kept this far ahead, for a moment of s
 class GatewayLink(NodeLink):
     """hub has .sources and .gateway_nodes; room() is the gateway the assistant serves, and its node is the one used."""
 
-    def __init__(self, hub, room, on_mic=None, on_status=None, on_far=None):
+    def __init__(self, hub, room, on_mic=None, on_status=None, on_far=None, on_stream=None):
+        """on_stream(): called the moment a new microphone stream begins, on the Hub's thread; returns the stream's
+        number, which every block of it carries to on_mic."""
         super().__init__("gateway", on_mic=on_mic, on_status=on_status, on_far=on_far, finder=lambda wanted: None)
+        self.on_stream = on_stream
+        self.stream_no = None     # the number of the stream being heard, as on_stream gave it
         self.hub = hub
         self.room = room
         self.loop = None
@@ -51,7 +54,6 @@ class GatewayLink(NodeLink):
         self.mic_at = None        # when the last frame taken came (time.monotonic)
         self.stream_key = None    # whose microphone it is: room, that link's connection, the speaker node (B-103)
         self.streams = 0          # streams begun, the first included
-        self.fresh = False        # the next block is the first of a stream
         self.uptime_s = None      # the node's, from its status: when it goes back, it has restarted (B-074)
         self.coder = (0, 0)       # the speech coder's predictor and index, carried across a stream's frames
         self.lead_s = LEAD_S
@@ -87,11 +89,13 @@ class GatewayLink(NodeLink):
     def _new_stream(self, key):
         """Another microphone, or the same one begun again: nothing of the last goes with it. Kept, a room's frames
         waiting went out joined to the next room's, and its numbering made the next one's first frames old (Codex's
-        review 15, B-103, B-074). The block after says so (MIC_NEW), so the worker lets go of what it was hearing."""
+        review 15, B-103, B-074). Said at once (on_stream), not with its first block: until then what was heard of
+        the last room was taken for the next one's, and that first block could be pushed out of a full queue
+        (Codex's review 16). Every block carries its stream's number."""
         self.stream_key = key
         self.streams += 1
         self.parts, self.flags, self.mic_seq, self.mic_at = [], 0, None, None
-        self.fresh = True
+        self.stream_no = self.on_stream() if self.on_stream else self.streams
         while True:
             try:
                 self.mic.get_nowait()
@@ -101,8 +105,7 @@ class GatewayLink(NodeLink):
     def _deliver(self):
         if not self.parts:
             return
-        block = (self.blocks & 0xFFFF, self.flags | (MIC_NEW if self.fresh else 0), b"".join(self.parts))
-        self.fresh = False
+        block = (self.blocks & 0xFFFF, self.flags, b"".join(self.parts), self.stream_no)
         self.blocks += 1
         self.parts, self.flags = [], 0
         if self.mic.full():
@@ -172,8 +175,10 @@ class GatewayLink(NodeLink):
                 return
             came = not self.connected
             uptime = status.get("uptime_s")
-            if came or (uptime is not None and self.uptime_s is not None and uptime < self.uptime_s):
-                self._new_stream(self.stream_key)   # newly heard from, or restarted: its numbering begins again
+            if uptime is not None and self.uptime_s is not None and uptime < self.uptime_s:
+                # restarted: its numbering begins again. Not its status coming late, with its sound coming all the
+                # while: that let go of what was being heard (Codex's review 16, B-074)
+                self._new_stream(self.stream_key)
             self.uptime_s = uptime
             self.status, self.status_at = status, time.monotonic()
             self.port, self.error = "through the gateway", None
