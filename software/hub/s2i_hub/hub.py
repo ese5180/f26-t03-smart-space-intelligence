@@ -219,9 +219,11 @@ def next_run(data_dir):
     run = last + 1
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(str(run), encoding="utf-8")
+        kept = path.with_name(path.name + ".new")
+        kept.write_text(str(run), encoding="utf-8")
+        os.replace(kept, path)   # whole or not at all
     except OSError:
-        pass   # numbered all the same; the next run may take the same number, and then its settings' count decides
+        pass   # numbered all the same; the next run may take the same number, and its name tells them apart
     return run
 
 
@@ -255,6 +257,8 @@ class Hub:
         # page still open took its settings for older (Codex's review 28C)
         self.settings_version = 0
         self.run_id = next_run(config.data_dir)
+        # and a name of this run alone: the number could be had twice, when it could not be kept (Codex's review 30C)
+        self.run_token = os.urandom(4).hex()
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY

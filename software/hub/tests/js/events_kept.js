@@ -41,7 +41,7 @@ const ctx = {
   holding: false, pending: [], failing: false,
   // what selectSource does besides History
   stage: {clear() {}}, timeline: [], rate: [], RATE_SECONDS: 60, render() {}, loadRecordings() {}, loadHistory() {},
-  loadDevices() {}, loadAlerts() {}, loadTimeline: async () => {},
+  loadDevices() {}, loadAlerts() {}, loadTimeline: () => ctx.timelineHeld ?? Promise.resolve(), timelineHeld: null,
 };
 vm.createContext(ctx);
 vm.runInContext(`${parts.map(take).join('\n')}
@@ -184,6 +184,28 @@ async function settle() {
   await loadEvents(false);
   out.push({trimmed: {before_earlier, pushed_off, kept: [1311, 1312].filter((id) => events.some((e) => e.id === id)),
                       newest: events.at(-1).id, behind: eventsBehind}});
+  // to another room: its alarm while the timeline is read, before its first page is asked for, and another while that
+  // page is coming; both stay, and nothing of the last room's (Codex's review 30C)
+  let release;
+  timelineHeld = new Promise((resolve) => { release = resolve; });
+  addEvent({id: 1320, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});   // the last room's, before it goes
+  const moving = selectSource('gw-2');
+  await settle();
+  addEvent({id: 1341, kind: 'care.alert', t_ms: 1, gateway: 'gw-2'});
+  holding = true;
+  pending.length = 0;
+  release();
+  await moving;
+  await settle();
+  const asked_page = pending.length;
+  addEvent({id: 1342, kind: 'care.alert', t_ms: 1, gateway: 'gw-2'});
+  pending[0]();
+  await settle();
+  holding = false;
+  timelineHeld = null;
+  out.push({arrived: {asked_page, kept: [1320, 1341, 1342].filter((id) => events.some((e) => e.id === id)),
+                      newest: events.at(-1).id, count: events.length}});
+  selected = 'gw-1';
   holding = false;
   $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)

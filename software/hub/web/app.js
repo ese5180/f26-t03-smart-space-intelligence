@@ -364,9 +364,12 @@ async function selectSource(id) {
   timeline = [];
   events = [];
   eventsBehind = false;
-  eventsOf = null;
+  // this room's and group's from now, before anything is asked for: until its first page was asked for, the list was
+  // nobody's, and its alarm that came meanwhile went when the page was asked for (Codex's review 30C)
+  eventsOf = `${id}|${$('event-filter').value}`;
   eventsPaged = false;
   eventsCaught = null;   // the last room's: kept, its alarm was the first row of this one's (Codex's review 27C)
+  $('events-earlier').hidden = $('events-latest').hidden = true;   // nothing earlier or later of this one yet
   rate = new Array(RATE_SECONDS).fill(null);
   render();
   renderEvents();

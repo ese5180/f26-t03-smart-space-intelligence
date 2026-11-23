@@ -680,7 +680,8 @@ def create_app(hub):
     # be kept by the Hub in the other order, and the page took the older for the newer (Codex's review 26C)
     def versioned(response):
         response.headers["X-Settings-Version"] = str(getattr(hub, "settings_version", 0))
-        response.headers["X-Hub-Run"] = str(getattr(hub, "run_id", ""))
+        run, token = getattr(hub, "run_id", ""), getattr(hub, "run_token", "")
+        response.headers["X-Hub-Run"] = f"{run}-{token}" if token else str(run)   # its number, then its own name
 
     @app.get("/api/settings")
     async def get_settings(response: Response):

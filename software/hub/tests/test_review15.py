@@ -561,6 +561,19 @@ class ModelsThere(unittest.TestCase):
             (snapshot / "model.safetensors.index.json").unlink()
             self.assertTrue(WK.whole(snapshot), "PyTorch's one file, with no safetensors at all")
 
+    def test_a_run_number_that_could_not_be_kept_is_had_again(self):
+        """Codex's review 30C: the run's number kept whole or not at all; one that could not be kept is had again by
+        the next run, which the run's own name tells apart."""
+        from unittest import mock
+        from s2i_hub import hub as H
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(H.next_run(folder), 1)
+            with mock.patch.object(H.os, "replace", side_effect=PermissionError("locked")):
+                self.assertEqual(H.next_run(folder), 2)
+            self.assertEqual((Path(folder) / "hub_run.txt").read_text(encoding="utf-8"), "1", "the last kept, whole")
+            self.assertEqual(H.next_run(folder), 2)
+            self.assertEqual(H.next_run(folder), 3)
+
     def test_the_settings_say_which_change_they_show(self):
         from fastapi.testclient import TestClient
         from s2i_hub import api
@@ -581,7 +594,9 @@ class ModelsThere(unittest.TestCase):
             again = hub_in(folder.name)
             try:
                 # numbered in order on this computer: the later run is the larger (Codex's review 29C)
-                self.assertGreater(int(TestClient(api.create_app(again)).get("/api/settings").headers["X-Hub-Run"]), int(run))
+                later = TestClient(api.create_app(again)).get("/api/settings").headers["X-Hub-Run"]
+                self.assertGreater(int(later.split("-")[0]), int(run.split("-")[0]))
+                self.assertNotEqual(later.split("-", 1)[1], run.split("-", 1)[1], "and each its own name")
             finally:
                 again.recorder.close()
         finally:

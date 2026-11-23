@@ -93,6 +93,9 @@ class SettingsPutBack(unittest.TestCase):
         self.assertEqual(said["overlapped"], {"after_late": "Live room from B", "room": "Confirmed on B", "height": 2,
                                               "version": 1, "run": 2},
                          "the last open() is shown, and the running Hub's save after it (Codex's review 29C)")
+        self.assertEqual(said["same_number"], {"room": "C saved value", "field": "C saved value", "version": 1, "run": 2,
+                                               "token": "c"},
+                         "two runs under one number: the one answering what was asked later (Codex's review 30C)")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -128,7 +131,9 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, trimmed, group = json.loads(done.stdout)
+        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, trimmed, arrived, group = json.loads(done.stdout)
+        self.assertEqual(arrived, {"arrived": {"asked_page": 1, "kept": [1341, 1342], "newest": 1342, "count": 202}},
+                         "the new room's alarms before and while its first page comes stay (Codex's review 30C)")
         self.assertEqual(trimmed, {"trimmed": {"before_earlier": 201, "pushed_off": {"count": 1000, "behind": True, "has_it": False},
                                                "kept": [1311, 1312], "newest": 1312, "behind": False}},
                          "an alarm pushed off the newest end by Show earlier comes back with Show latest (Codex's 29C)")

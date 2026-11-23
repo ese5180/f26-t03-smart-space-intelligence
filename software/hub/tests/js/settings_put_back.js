@@ -227,5 +227,32 @@ async function settle() {
   await confirmed;
   out.overlapped = {after_late: shown_after_late, room: page.values.room_name, height: page.radar.height,
                     version: page.version, run: page.run};
+
+  // the run's number could not be kept: run B and then run C both numbered 2, each with its own name. B's settings
+  // shown at v4; a save to B still to be answered; C started, a save on it (v1), then B's late answer, then opened
+  // again (Codex's review 30C)
+  page = fresh();
+  gets.length = 0;
+  const b_open = page.open();
+  await settle();
+  gets[0].answer({...before, room_name: 'B value 4'}, 4, '2-b');
+  gets[1].answer({height: 2, unit: 'm', entered: true});
+  await b_open;
+  from.value = '23:00';
+  const late_b = page.change(from, 'rest.night_from', 'text');   // asked of B
+  room.value = 'C saved value';
+  const c_save = page.change(room, 'room_name', 'text');         // asked of C, B gone
+  await settle();
+  calls[1].accept({...before, room_name: 'C saved value'}, 1, '2-c');
+  await c_save;
+  calls[0].accept({...before, room_name: 'B value 4', rest: {...before.rest, night_from: '23:00'}}, 5, '2-b');
+  await late_b;
+  gets.length = 0;
+  const c_open = page.open();
+  await settle();
+  gets[0].answer({...before, room_name: 'C saved value'}, 1, '2-c');
+  gets[1].answer({height: 2, unit: 'm', entered: true});
+  await c_open;
+  out.same_number = {room: page.values.room_name, field: room.value, version: page.version, run: page.run, token: page.token};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);
