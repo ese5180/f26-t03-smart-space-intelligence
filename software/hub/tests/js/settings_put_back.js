@@ -43,6 +43,7 @@ function fresh() {
   const shown = page.fieldError.bind(page);
   page.fieldError = (f, text) => { page.errorNow[f.id] = text; shown(f, text); };
   calls.length = 0;
+  gets.length = 0;
   document.activeElement = null;
   return page;
 }
@@ -140,7 +141,12 @@ async function settle() {
   await timed;
   calls[0].accept({...base, room_name: 'East wing', rest: {...base.rest, night_from: '23:00'}}, 2);   // kept after
   await named;
-  out.two_fields = {room: page.values.room_name, from: page.values.rest.night_from, version: page.version};
+  const each = {room: page.values.room_name, from: page.values.rest.night_from};   // each field as saved
+  gets[1].answer({...base, room_name: 'East wing', rest: {...base.rest, night_from: '23:00'}});   // read after both
+  await settle();
+  gets[0].answer({...base, rest: {...base.rest, night_from: '23:00'}});   // read after the first, come late
+  await settle();
+  out.two_fields = {each, room: page.values.room_name, from: page.values.rest.night_from};
 
   // opened again: the settings read (v0), then a save answered (v1) while the radar's height is still to come, then
   // the height: the older read is not put back over the save (Codex's review 27C)
@@ -158,7 +164,7 @@ async function settle() {
   await renamed;
   gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
   await opening;
-  out.reopened = {room: page.values.room_name, field: room.value, version: page.version};
+  out.reopened = {room: page.values.room_name, field: room.value};
   // and opened with nothing saved meanwhile: what the Hub has now is taken, at the same number too
   gets.length = 0;
   const reopening = page.open();
@@ -166,7 +172,7 @@ async function settle() {
   gets.find((g) => g.url === API).answer({...before, room_name: 'West wing'}, 1);
   gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
   await reopening;
-  out.reopened_quiet = {room: page.values.room_name, field: room.value, version: page.version};
+  out.reopened_quiet = {room: page.values.room_name, field: room.value};
 
   // the Hub started again, its clock put back: its numbers below the last run's, its answers newer all the same, and a
   // late answer of the last run older whatever its number (Codex's review 28C)
@@ -186,7 +192,12 @@ async function settle() {
   await restarted;
   calls[0].accept({...before, room_name: 'Old live value', rest: {...before.rest, night_from: '23:00'}}, 1800000000002, '1');
   await late;
-  out.restarted = {room: page.values.room_name, version: page.version, run: page.run};
+  const after_late = page.values.room_name;
+  gets.at(-1).answer({...before, room_name: 'New saved value'});   // the read after the last save: the Hub running now
+  await settle();
+  gets.at(-2).answer({...before, room_name: 'Old live value'});
+  await settle();
+  out.restarted = {after_late, room: page.values.room_name, from: page.values.rest.night_from};
 
   // with no numbers: a save shown while the settings were being read keeps them off (Codex's review 28C)
   page = fresh();
@@ -225,8 +236,7 @@ async function settle() {
   await settle();
   calls[0].accept({...before, room_name: 'Confirmed on B'}, 1, '2');
   await confirmed;
-  out.overlapped = {after_late: shown_after_late, room: page.values.room_name, height: page.radar.height,
-                    version: page.version, run: page.run};
+  out.overlapped = {after_late: shown_after_late, room: page.values.room_name, height: page.radar.height};
 
   // the run's number could not be kept: run B and then run C both numbered 2, each with its own name. B's settings
   // shown at v4; a save to B still to be answered; C started, a save on it (v1), then B's late answer, then opened
@@ -253,6 +263,25 @@ async function settle() {
   gets[0].answer({...before, room_name: 'C saved value'}, 1, '2-c');
   gets[1].answer({height: 2, unit: 'm', entered: true});
   await c_open;
-  out.same_number = {room: page.values.room_name, field: room.value, version: page.version, run: page.run, token: page.token};
+  out.same_number = {room: page.values.room_name, field: room.value};
+
+  // a save sent first and kept by the Hub running now; a read sent after it, answered by the one before (as one
+  // under the same number did), the radar's height still to come; the save's answer, then the height (Codex's 31C)
+  page = fresh();
+  room.value = 'C saved value';
+  const c_first = page.change(room, 'room_name', 'text');
+  await settle();
+  const b_read = page.open();
+  await settle();
+  gets[0].answer({...before, room_name: 'B value 4'}, 4, '2-b');
+  await settle();
+  calls[0].accept({...before, room_name: 'C saved value'}, 1, '2-c');
+  await c_first;
+  gets[1].answer({height: 2, unit: 'm', entered: true});
+  await b_read;
+  const before_read = page.values.room_name;
+  gets[2].answer({...before, room_name: 'C saved value'}, 1, '2-c');
+  await settle();
+  out.interleaved = {before_read, room: page.values.room_name, field: room.value};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

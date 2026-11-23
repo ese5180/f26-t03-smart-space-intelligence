@@ -102,31 +102,23 @@ function take(field, type) {
   return type === 'number' ? Number(field.value) : field.value.trim();
 }
 
-// which change of the settings an answer shows, as the Hub numbers them; NaN when it does not say
-function numbered(response) {
-  const said = response.headers?.get?.('X-Settings-Version');
-  return said === null || said === undefined || said === '' ? NaN : Number(said);
-}
-
-// which run of the Hub answered: its number, in order on this computer (0 when it does not say), and its own name.
-// The settings' numbers start again in each.
-function runOf(response) {
-  const [number, ...name] = String(response.headers?.get?.('X-Hub-Run') ?? '').split('-');
-  return {run: Number(number) || 0, token: name.join('-')};
+// values with the one at path set, the rest as they were
+function withValue(values, path, value) {
+  const [key, ...rest] = path.split('.');
+  return {...values, [key]: rest.length ? withValue(values[key] ?? {}, rest.join('.'), value) : value};
 }
 
 export class SettingsPage {
   constructor(onChange) {
     this.onChange = onChange;
-    // each save numbered: only the newest answer's settings are shown, and a field hears only of its own last save
-    // (Codex's review 23C: an older answer, come late, put back 22:00 over the 23:00 saved after it)
+    // each save numbered: a field hears only of its own last save (Codex's review 23C)
     this.saves = 0;
-    this.shown = 0;
-    this.version = -1;   // which change of the settings the page shows, as the Hub numbers them
-    this.run = -1;       // in which run of the Hub
-    this.token = null;   // and that run's own name
-    this.asks = 0;       // each read and save numbered as asked
-    this.runAsked = 0;   // the last asked of those this run has answered
+    // Each read of the settings numbered: the last one asked for is what is shown, and the settings are read again
+    // after every save. A read asked after a save has it, and is answered by the Hub running then. Ordering the
+    // answers themselves (by the Hub's count of changes, then by its runs) took an older answer for the newer one
+    // way or another: an older read over a save, a Hub started again, a run's number had twice (Codex's reviews 23C
+    // to 31C).
+    this.reads = 0;
     this.opens = 0;      // each open() numbered: only the last one's reads are shown
     this.lastSave = {};
     // and one save at a time for each field, the next sent once the last is answered, with what the field says
@@ -244,50 +236,31 @@ export class SettingsPage {
     }
   }
 
-  // Whether an answer's settings are newer than the ones shown: by the Hub's run, then its number of the change; null
-  // when it does not say. A later run is newer whatever its numbers (the Hub started again), an earlier one older: a
-  // late answer of the run before, taken for a new run, kept every save of the running Hub off the page (Codex's
-  // review 29C).
-  // Two runs under one number (it could not be kept): the one answering what was asked later is the Hub running,
-  // and a save on it was kept off the page under the last run's larger count (Codex's review 30C).
-  newer(response, orSame, asked) {
-    const version = numbered(response);
-    if (!Number.isFinite(version)) return null;
-    const {run, token} = runOf(response);
-    if (run !== this.run) return run > this.run;
-    if (token !== this.token) return asked > this.runAsked;
-    return orSame ? version >= this.version : version > this.version;
-  }
-
-  numberFrom(response, asked) {
-    const version = numbered(response);
-    if (!Number.isFinite(version)) return;
-    const {run, token} = runOf(response);
-    const same = run === this.run && token === this.token;
-    this.version = same ? Math.max(this.version, version) : version;
-    this.runAsked = same ? Math.max(this.runAsked, asked) : asked;
-    this.run = run;
-    this.token = token;
+  // The settings as the Hub has them now, shown unless another read was asked for since.
+  async refresh() {
+    const asked = ++this.reads;
+    try {
+      const response = await fetch(API);
+      const values = await response.json();
+      if (asked !== this.reads || !response.ok) return;
+      this.values = values;
+      this.fill();
+      this.onChange(values);
+    } catch { /* the field keeps what was saved; the next read brings the rest */ }
   }
 
   async open() {
-    const shownBefore = this.shown;   // the last save shown when this read went
     const opened = ++this.opens;
-    const asked = ++this.asks;
+    const asked = ++this.reads;
     const [settings, radar] = await Promise.all([fetch(API), fetch(HEIGHT_API)]);
     const [values, height] = await Promise.all([settings.json(), radar.json()]);
     // opened again meanwhile (the page shown again, or the settings changed elsewhere): that one's reads are newer,
     // the radar's height with them (Codex's review 29C)
     if (opened !== this.opens) return;
     this.radar = height;
-    // the settings as read, unless a newer change is shown already: answered while the radar's height was still to
-    // come, a save shown meanwhile was put back by this older read, and the page's number with it (Codex's review
-    // 27C). With no number, unless a save was shown while it was read (Codex's review 28C)
-    const newer = this.newer(settings, true, asked) ?? this.shown === shownBefore;
-    if (newer || this.values === undefined) {
-      this.numberFrom(settings, asked);
-      this.values = values;
-    }
+    // the settings as read, unless read again since: a save meanwhile reads them again, and that read has it (an older
+    // read here put back what was saved, Codex's review 27C)
+    if (asked === this.reads || this.values === undefined) this.values = values;
     this.fill();
     this.showRadar();
     this.say('');
@@ -336,7 +309,6 @@ export class SettingsPage {
     }
     const sent = value;
     const save = ++this.saves;
-    const asked = ++this.asks;
     this.lastSave[path] = save;
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, sent))});
@@ -353,16 +325,14 @@ export class SettingsPage {
         else this.fieldError(field, this.reason(body?.detail));
         return;
       }
-      // the settings as the newest change has them, by the Hub's own number: by the order the page sent them, the
-      // Hub's later change of another field, answered first, was taken for the older (Codex's review 26C)
-      const newer = this.newer(response, false, asked) ?? save > this.shown;
-      if (newer) {
-        this.numberFrom(response, asked);
-        this.shown = Math.max(this.shown, save);
-        this.values = body;
-        this.fill();
-        this.onChange(body);
+      // this field as the Hub kept it, and then the settings read again: the whole answer, taken for the newest by the
+      // order the saves were sent, put back the Hub's later change of another field (Codex's review 26C); a read
+      // asked now has this save, and every one before it the Hub has answered
+      if (latest && body && typeof body === 'object') {
+        this.values = withValue(this.values, path, read(body, path));
+        this.onChange(this.values);
       }
+      this.refresh();
       if (!latest) return;
       this.fieldError(field, '');
       this.say('Saved.');

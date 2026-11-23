@@ -292,6 +292,7 @@ let eventsAsked = 0;        // counts the asks for a page of History: only the l
 let eventsOf = null;        // the room and the group the list holds: another, and it starts again
 let eventsPaged = false;    // its first page is here: until then there is no earlier one to ask for
 let eventsCaught = null;    // behind: {of, list} of the events that come meanwhile, of that room and group, for Show latest
+let selects = 0;            // each choice of a room numbered: only the last one's History is asked for
 const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
@@ -359,17 +360,26 @@ async function loadFalls() {
 }
 
 async function selectSource(id) {
+  const choice = ++selects;
+  const of = `${id}|${$('event-filter').value}`;
   selected = id;
   stage.clear();
   timeline = [];
-  events = [];
-  eventsBehind = false;
-  // this room's and group's from now, before anything is asked for: until its first page was asked for, the list was
-  // nobody's, and its alarm that came meanwhile went when the page was asked for (Codex's review 30C)
-  eventsOf = `${id}|${$('event-filter').value}`;
-  eventsPaged = false;
-  eventsCaught = null;   // the last room's: kept, its alarm was the first row of this one's (Codex's review 27C)
-  $('events-earlier').hidden = $('events-latest').hidden = true;   // nothing earlier or later of this one yet
+  if (of !== eventsOf) {
+    events = [];
+    eventsBehind = false;
+    // this room's and group's from now, before anything is asked for: until its first page was asked for, the list
+    // was nobody's, and its alarm that came meanwhile went when the page was asked for (Codex's review 30C). The room
+    // shown chosen again keeps its list, and what was kept for Show latest with it: cleared, an alarm not yet in the
+    // store was gone (Codex's review 31C).
+    eventsOf = of;
+    eventsPaged = false;
+    eventsCaught = null;   // the last room's: kept, its alarm was the first row of this one's (Codex's review 27C)
+    $('events-earlier').hidden = $('events-latest').hidden = true;   // nothing earlier or later of this one yet
+  }
+  // what was asked of History before is for an earlier choice: back to the same room, an earlier page asked before
+  // went into the new list (Codex's review 31C)
+  eventsAsked += 1;
   rate = new Array(RATE_SECONDS).fill(null);
   render();
   renderEvents();
@@ -377,6 +387,7 @@ async function selectSource(id) {
   loadHistory();
   if (page === 'devices') loadDevices();
   await loadTimeline();
+  if (choice !== selects) return;   // chosen again meanwhile: that choice asks
   if (page === 'history') loadEvents();
   if (page === 'history' && !$('panel-alerts').hidden) loadAlerts();
 }

@@ -14,7 +14,7 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
-const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'eventsPaged', 'eventsCaught', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent', 'selectSource', 'keepForLatest'].filter((p) =>
+const parts = ['events', 'eventsBehind', 'eventsAsked', 'eventsOf', 'eventsPaged', 'eventsCaught', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent', 'selectSource', 'keepForLatest', 'selects'].filter((p) =>
   new RegExp(`^(async function|function|const|let) ${p}\\b`, 'm').test(src));
 const els = {};
 const el = (id) => (els[id] ??= {id, hidden: true, value: 'all', children: [], prepend(row) { this.children.unshift(row); },
@@ -205,7 +205,39 @@ async function settle() {
   timelineHeld = null;
   out.push({arrived: {asked_page, kept: [1320, 1341, 1342].filter((id) => events.some((e) => e.id === id)),
                       newest: events.at(-1).id, count: events.length}});
-  selected = 'gw-1';
+  await selectSource('gw-1');
+  await settle();
+  // behind in gw-1, an alarm not yet in the store kept for Show latest; gw-1 chosen again: its list is kept, and the
+  // latest page with the alarm comes (Codex's review 31C)
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  const behind_again = eventsBehind;
+  addEvent({id: 1351, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
+  await selectSource('gw-1');
+  await settle();
+  out.push({chosen_again: {behind_again, kept: events.some((e) => e.id === 1351), newest: events.at(-1).id, behind: eventsBehind}});
+  // Show earlier in gw-1, its answer held; to gw-2 and back to gw-1, both still reading the timeline; then that old
+  // answer: not taken into the new list (Codex's review 31C)
+  holding = true;
+  pending.length = 0;
+  const old_earlier = loadEvents(true);
+  timelineHeld = new Promise((resolve) => { release = resolve; });
+  const to_two = selectSource('gw-2');
+  const back = selectSource('gw-1');
+  await settle();
+  addEvent({id: 1352, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
+  pending[0]();
+  await old_earlier;
+  const after_old = {count: events.length, paged: eventsPaged, oldest: events[0]?.id ?? null};
+  release();
+  await to_two;
+  await back;
+  await settle();
+  const asked_after = pending.length;
+  pending.at(-1)();
+  await settle();
+  holding = false;
+  timelineHeld = null;
+  out.push({back_again: {after_old, asked_after, newest: events.at(-1).id, oldest: events[0].id, count: events.length}});
   holding = false;
   $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)

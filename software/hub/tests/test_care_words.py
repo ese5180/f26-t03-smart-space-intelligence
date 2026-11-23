@@ -80,22 +80,23 @@ class SettingsPutBack(unittest.TestCase):
                          "no error left under the later value saved")
         self.assertEqual(said["queued_value"], {"sent": ["22:00", "23:00"], "shown": "20:00"},
                          "a queued save sends what was given, and what is being typed stays (Codex's review 25C)")
-        self.assertEqual(said["two_fields"], {"room": "East wing", "from": "23:00", "version": 2},
-                         "the newest by the Hub's number, not by the order sent (Codex's review 26C)")
-        self.assertEqual(said["reopened"], {"room": "East wing", "field": "East wing", "version": 1},
+        self.assertEqual(said["two_fields"], {"each": {"room": "East wing", "from": "23:00"}, "room": "East wing",
+                                              "from": "23:00"},
+                         "each field as saved, then the last read asked, not an earlier one come late (Codex's review 26C)")
+        self.assertEqual(said["reopened"], {"room": "East wing", "field": "East wing"},
                          "an older read on opening is not put back over a newer save (Codex's review 27C)")
-        self.assertEqual(said["reopened_quiet"], {"room": "West wing", "field": "West wing", "version": 1},
+        self.assertEqual(said["reopened_quiet"], {"room": "West wing", "field": "West wing"},
                          "nothing saved meanwhile: what the Hub has is taken")
-        self.assertEqual(said["restarted"], {"room": "New saved value", "version": 1799999940001, "run": 2},
-                         "a Hub started again is newer whatever its numbers; the last run's late answer is not (28C)")
+        self.assertEqual(said["restarted"], {"after_late": "New saved value", "room": "New saved value", "from": "21:00"},
+                         "the Hub started again: the read after the last save shows what it has (Codex's review 28C)")
         self.assertEqual(said["unnumbered"], {"room": "East wing", "field": "East wing"},
                          "no numbers: a save shown while reading keeps the read off (Codex's review 28C)")
-        self.assertEqual(said["overlapped"], {"after_late": "Live room from B", "room": "Confirmed on B", "height": 2,
-                                              "version": 1, "run": 2},
+        self.assertEqual(said["overlapped"], {"after_late": "Live room from B", "room": "Confirmed on B", "height": 2},
                          "the last open() is shown, and the running Hub's save after it (Codex's review 29C)")
-        self.assertEqual(said["same_number"], {"room": "C saved value", "field": "C saved value", "version": 1, "run": 2,
-                                               "token": "c"},
-                         "two runs under one number: the one answering what was asked later (Codex's review 30C)")
+        self.assertEqual(said["same_number"], {"room": "C saved value", "field": "C saved value"},
+                         "two runs under one number: the read asked last (Codex's review 30C)")
+        self.assertEqual(said["interleaved"], {"before_read": "C saved value", "room": "C saved value", "field": "C saved value"},
+                         "a read sent after a save, answered by the Hub before, is not shown over it (Codex's review 31C)")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -131,7 +132,13 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, trimmed, arrived, group = json.loads(done.stdout)
+        (earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, trimmed, arrived,
+         chosen_again, back_again, group) = json.loads(done.stdout)
+        self.assertEqual(chosen_again, {"chosen_again": {"behind_again": True, "kept": True, "newest": 1351, "behind": False}},
+                         "the room shown chosen again keeps what came for Show latest (Codex's review 31C)")
+        self.assertEqual(back_again, {"back_again": {"after_old": {"count": 1, "paged": False, "oldest": 1352},
+                                                     "asked_after": 2, "newest": 1352, "oldest": 1001, "count": 201}},
+                         "an earlier page asked before the room was chosen again is not taken (Codex's review 31C)")
         self.assertEqual(arrived, {"arrived": {"asked_page": 1, "kept": [1341, 1342], "newest": 1342, "count": 202}},
                          "the new room's alarms before and while its first page comes stay (Codex's review 30C)")
         self.assertEqual(trimmed, {"trimmed": {"before_earlier": 201, "pushed_off": {"count": 1000, "behind": True, "has_it": False},

@@ -207,26 +207,6 @@ def damaged(error):
     return name.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB"))
 
 
-def next_run(data_dir):
-    """This run of the Hub, numbered one after the last on this computer (kept in the data folder): a page can tell a
-    later run from an earlier one whatever the clock says, and a late answer of the run before is older. A random
-    name told only that they differed, and a late answer of the last run was taken for the newer (Codex's review 29C)."""
-    path = Path(data_dir) / "hub_run.txt"
-    try:
-        last = int(path.read_text(encoding="utf-8").strip() or 0)
-    except (OSError, ValueError):
-        last = 0
-    run = last + 1
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        kept = path.with_name(path.name + ".new")
-        kept.write_text(str(run), encoding="utf-8")
-        os.replace(kept, path)   # whole or not at all
-    except OSError:
-        pass   # numbered all the same; the next run may take the same number, and its name tells them apart
-    return run
-
-
 class Hub:
     def __init__(self, config):
         self.config = config
@@ -252,13 +232,6 @@ class Hub:
         self.timeline = None
         self.running = None       # running.py: whether the last Hub stopped cleanly, and this one's heartbeat
         self.listening = lambda: True   # __main__ says once uvicorn has the port (server.started)
-        # each change of the settings numbered, for the page, within this run of the Hub, which has a name of its own:
-        # numbered from the clock, a Hub started again after the clock was put back numbered below the last run, and a
-        # page still open took its settings for older (Codex's review 28C)
-        self.settings_version = 0
-        self.run_id = next_run(config.data_dir)
-        # and a name of this run alone: the number could be had twice, when it could not be kept (Codex's review 30C)
-        self.run_token = os.urandom(4).hex()
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
@@ -1266,7 +1239,6 @@ class Hub:
         return self.settings["voice"]["enabled"] and system_on(self.settings)
 
     def update_settings(self, change):
-        self.settings_version = getattr(self, "settings_version", 0) + 1   # each change numbered, for the page
         was = {**self.settings["voice"], "enabled": self.voice_on()}
         kept = self.safety()
         values = self.settings.update(change)

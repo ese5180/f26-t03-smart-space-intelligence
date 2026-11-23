@@ -561,20 +561,9 @@ class ModelsThere(unittest.TestCase):
             (snapshot / "model.safetensors.index.json").unlink()
             self.assertTrue(WK.whole(snapshot), "PyTorch's one file, with no safetensors at all")
 
-    def test_a_run_number_that_could_not_be_kept_is_had_again(self):
-        """Codex's review 30C: the run's number kept whole or not at all; one that could not be kept is had again by
-        the next run, which the run's own name tells apart."""
-        from unittest import mock
-        from s2i_hub import hub as H
-        with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(H.next_run(folder), 1)
-            with mock.patch.object(H.os, "replace", side_effect=PermissionError("locked")):
-                self.assertEqual(H.next_run(folder), 2)
-            self.assertEqual((Path(folder) / "hub_run.txt").read_text(encoding="utf-8"), "1", "the last kept, whole")
-            self.assertEqual(H.next_run(folder), 2)
-            self.assertEqual(H.next_run(folder), 3)
-
-    def test_the_settings_say_which_change_they_show(self):
+    def test_a_read_of_the_settings_after_a_save_has_it(self):
+        """The settings page reads the settings again after every save (Codex's reviews 26C to 31C): through the real
+        interface, a read asked after a save's answer has what was saved."""
         from fastapi.testclient import TestClient
         from s2i_hub import api
         from tests.test_notes_isolated import hub_in
@@ -583,22 +572,8 @@ class ModelsThere(unittest.TestCase):
         hub = hub_in(folder.name)
         try:
             client = TestClient(api.create_app(hub))
-            first = int(client.get("/api/settings").headers["X-Settings-Version"])
-            after = client.put("/api/settings", json={"room_name": "East wing"})
-            self.assertEqual(after.status_code, 200)
-            self.assertEqual(int(after.headers["X-Settings-Version"]), first + 1)
-            self.assertEqual(int(client.get("/api/settings").headers["X-Settings-Version"]), first + 1)
-            # and which run of the Hub: the numbers start again in each (Codex's review 28C)
-            run = client.get("/api/settings").headers["X-Hub-Run"]
-            self.assertEqual(after.headers["X-Hub-Run"], run)
-            again = hub_in(folder.name)
-            try:
-                # numbered in order on this computer: the later run is the larger (Codex's review 29C)
-                later = TestClient(api.create_app(again)).get("/api/settings").headers["X-Hub-Run"]
-                self.assertGreater(int(later.split("-")[0]), int(run.split("-")[0]))
-                self.assertNotEqual(later.split("-", 1)[1], run.split("-", 1)[1], "and each its own name")
-            finally:
-                again.recorder.close()
+            self.assertEqual(client.put("/api/settings", json={"room_name": "East wing"}).status_code, 200)
+            self.assertEqual(client.get("/api/settings").json()["room_name"], "East wing")
         finally:
             hub.recorder.close()
 
