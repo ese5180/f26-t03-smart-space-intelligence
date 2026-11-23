@@ -19,6 +19,7 @@
 #include "ble_svc.h"
 #include "light_effects.h"
 #include "light_strip.h"
+#include "s2i_watchdog.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
@@ -74,6 +75,7 @@ int main(void)
 	}
 	LOG_INF("%d LEDs in %d segments, channel cap %d", PIXELS, S2I_LIGHT_SEGMENTS,
 		CONFIG_S2I_LIGHT_MAX_LEVEL);
+	LOG_INF("watchdog %d ms: %d", S2I_WATCHDOG_MS, s2i_watchdog_start());
 
 	struct s2i_light_effect_command shown = {0}; /* off */
 	int64_t started_ms = k_uptime_get();
@@ -155,6 +157,7 @@ int main(void)
 			}
 		}
 		check_bootloader_touch();
+		s2i_watchdog_feed();   /* this loop turns at least every IDLE_WAIT_MS */
 
 		if (k_uptime_get() >= next_log) {
 			struct light_link_stats s;

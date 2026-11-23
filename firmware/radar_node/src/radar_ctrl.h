@@ -49,6 +49,10 @@ void radar_ctrl_stop(void);
 
 void radar_ctrl_get_stats(struct radar_stats *stats);
 
+/* Whether the radar thread is going: waiting for someone to want the radar, or moving on within RADAR_HUNG_MS. The
+ * watchdog is fed only then (B-016). */
+bool radar_ctrl_alive(void);
+
 /* The most points in one frame since the last call, which starts the count again. */
 uint16_t radar_ctrl_take_points_peak(void);
 

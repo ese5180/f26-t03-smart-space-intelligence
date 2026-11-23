@@ -58,6 +58,22 @@ static struct ti_framer framer;
 static radar_targets_cb targets_cb;
 static int64_t last_frame_ms;
 
+/* The radar thread's heartbeat (B-016): each turn of its loop and each CLI command; waiting for someone to want the
+ * radar it beats not, and is alive */
+#define RADAR_HUNG_MS 30000
+static atomic_t beat_ms;
+static atomic_t waiting_for_wish;
+
+static void beat(void)
+{
+	atomic_set(&beat_ms, (atomic_val_t)k_uptime_get_32());
+}
+
+bool radar_ctrl_alive(void)
+{
+	return atomic_get(&waiting_for_wish) || (uint32_t)(k_uptime_get_32() - (uint32_t)atomic_get(&beat_ms)) < RADAR_HUNG_MS;
+}
+
 static struct k_spinlock stats_lock;
 static struct radar_stats stats = {.state = RADAR_UNKNOWN};   /* so even with radar_ctrl_init failed (B-040) */
 static atomic_t uart_errors;   /* ring overflows + UART RX errors, as reported */
@@ -246,6 +262,7 @@ static int cli_wait(k_timeout_t timeout)
 
 static int cli_cmd(const char *line, k_timeout_t timeout)
 {
+	beat();
 	int err = uart_write_line("");
 
 	if (err) {
@@ -511,6 +528,7 @@ static void radar_thread(void *a, void *b, void *c)
 	bool stopped_seen = false;
 
 	while (true) {
+		beat();
 		bool want = atomic_get(&want_running) != 0;
 
 		switch (state) {
@@ -533,7 +551,10 @@ static void radar_thread(void *a, void *b, void *c)
 				rx_stop();
 				state = RADAR_IDLE;
 				set_state(state);
+				atomic_set(&waiting_for_wish, 1);
 				k_sem_take(&wake_sem, K_FOREVER);
+				beat();
+				atomic_set(&waiting_for_wish, 0);
 				break;
 			}
 			stopped_seen = false;

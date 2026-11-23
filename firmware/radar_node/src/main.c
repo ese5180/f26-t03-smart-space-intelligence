@@ -15,6 +15,7 @@
 
 #include "ble_svc.h"
 #include "radar_ctrl.h"
+#include "s2i_watchdog.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
@@ -47,11 +48,21 @@ int main(void)
 		LOG_ERR("Bluetooth init failed: %d", err);
 	}
 
+	err = s2i_watchdog_start();
+	LOG_INF("watchdog %d ms: %d", S2I_WATCHDOG_MS, err);
+
 	int64_t next_log = k_uptime_get() + LOG_PERIOD_MS;
+	bool hung_said = false;
 
 	while (true) {
 		k_sleep(K_MSEC(200));
 		check_bootloader_touch();
+		if (radar_ctrl_alive()) {
+			s2i_watchdog_feed();
+		} else if (!hung_said) {
+			LOG_ERR("radar thread stuck: the watchdog restarts the node");
+			hung_said = true;
+		}
 
 		if (k_uptime_get() >= next_log) {
 			struct radar_stats s;
