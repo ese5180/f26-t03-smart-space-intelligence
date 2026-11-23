@@ -413,10 +413,13 @@ class ModelsThere(unittest.TestCase):
                 path.write_bytes(b"x")
 
     @staticmethod
-    def snapshot(models, repo):
+    def snapshot(models, repo, weights=True):
         snapshot = models / "hf" / ("models--" + repo.replace("/", "--")) / "snapshots" / "abc"
         snapshot.mkdir(parents=True)
         (snapshot / "config.json").write_text("{}", encoding="utf-8")
+        if weights:
+            (snapshot / "model.safetensors").write_bytes(b"x")
+        return snapshot
 
     def test_empty_folders_are_not_models(self):
         """Codex's review 19B: two empty folders passed, and the worker needs the files in them."""
@@ -487,6 +490,42 @@ class ModelsThere(unittest.TestCase):
                 self.whole(models, WK.SENSEVOICE_DIR, WK.SENSEVOICE_FILES)
                 self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [])
             self.assertEqual(WK.recogniser(models, "full", False), "sensevoice", "what a torch without CUDA takes")
+
+    def test_a_model_with_its_config_alone_is_not_here(self):
+        """Codex's review 24C: a GPU snapshot of config.json alone was taken for the model; the worker loaded it, failed,
+        and never took the SenseVoice that was here."""
+        import json
+        import os
+        import sys as system
+        from s2i_hub.voice import worker_client
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            self.whole(models, WK.KWS_DIR, WK.KWS_FILES)
+            self.whole(models, WK.SENSEVOICE_DIR, WK.SENSEVOICE_FILES)
+            self.snapshot(models, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
+            gpu = self.snapshot(models, WK.ASR_MODEL, weights=False)
+            self.assertEqual(WK.local_model(models, WK.ASR_MODEL), WK.ASR_MODEL, "not here")
+            self.assertEqual(WK.recogniser(models, "full", True), "sensevoice")
+            with mock.patch.object(worker_client, "has_cuda", return_value=True):
+                self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [])
+            (gpu / "model.safetensors.index.json").write_text(json.dumps(
+                {"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}),
+                encoding="utf-8")
+            (gpu / "model-00001-of-00002.safetensors").write_bytes(b"x")
+            self.assertEqual(WK.recogniser(models, "full", True), "sensevoice", "one part of two")
+            (gpu / "model-00002-of-00002.safetensors").write_bytes(b"x")
+            self.assertEqual(WK.recogniser(models, "full", True), "gpu", "every part")
+
+    def test_the_gpu_model_failing_to_load_falls_back_to_sensevoice(self):
+        sent = []
+        worker = WK.Worker.__new__(WK.Worker)
+        worker.models, worker.mode = Path(tempfile.gettempdir()), "full"
+        worker.torch, worker.np = mock.Mock(), mock.Mock()
+        worker.send = lambda *message: sent.append(message)
+        with mock.patch.dict("sys.modules", {"transformers": mock.Mock(
+                AutoProcessor=mock.Mock(from_pretrained=mock.Mock(side_effect=OSError("no weights"))))}):
+            self.assertFalse(worker.load_gpu_asr())
+        self.assertIn("SenseVoice in its place", sent[-1][1])
 
     def test_the_gpu_model_alone_needs_cuda(self):
         import os

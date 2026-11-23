@@ -64,6 +64,22 @@ def recogniser(models, mode, cuda):
     return "sensevoice"
 
 
+def whole(snapshot):
+    """A model's files all here: its config and its weights, every part of them if they come in parts. A config alone
+    was taken for the model, and the worker went to load it and failed (Codex's review 24C)."""
+    if not (snapshot / "config.json").is_file():
+        return False
+    for index in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
+        if (snapshot / index).is_file():
+            try:
+                import json
+                parts = set(json.loads((snapshot / index).read_text(encoding="utf-8"))["weight_map"].values())
+            except (OSError, ValueError, KeyError, AttributeError):
+                return False
+            return bool(parts) and all((snapshot / part).is_file() for part in parts)
+    return (snapshot / "model.safetensors").is_file() or (snapshot / "pytorch_model.bin").is_file()
+
+
 def local_model(models, repo):
     """The folder of repo's files already on this computer, or repo itself when there is none (then it is fetched).
     Given the name, every start asked Hugging Face first (the log said "unauthenticated requests to the HF Hub"), and
@@ -74,7 +90,7 @@ def local_model(models, repo):
     home = Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface")
     for root in (Path(models) / "hf", Path(os.environ.get("HF_HUB_CACHE") or home / "hub")):
         snapshots = root / name / "snapshots"
-        found = [path for path in snapshots.iterdir() if (path / "config.json").is_file()] if snapshots.is_dir() else []
+        found = [path for path in snapshots.iterdir() if whole(path)] if snapshots.is_dir() else []
         if found:
             return str(max(found, key=lambda path: path.stat().st_mtime))
     return repo
@@ -409,14 +425,8 @@ class Worker:
             self.asr = None
             self.asr_name = "Qwen3-ASR-0.6B int8 (CPU)"
             self.recognise(np.zeros(RATE, np.float32))
-        elif chosen == "gpu":
-            from transformers import AutoModelForMultimodalLM, AutoProcessor
-            asr_model = local_model(self.models, ASR_MODEL)
-            self.processor = AutoProcessor.from_pretrained(asr_model, cache_dir=self.models / "hf")
-            self.asr = AutoModelForMultimodalLM.from_pretrained(asr_model, cache_dir=self.models / "hf",
-                                                                dtype=torch.bfloat16, device_map="cuda")
-            self.asr_name = "Qwen3-ASR-0.6B (GPU)"
-            self.recognise(np.zeros(RATE, np.float32))   # the first run sets up the GPU kernels
+        elif chosen == "gpu" and self.load_gpu_asr():
+            pass
         else:
             d = self.models / SENSEVOICE_DIR
             self.sensevoice = sherpa_onnx.OfflineRecognizer.from_sense_voice(
@@ -434,6 +444,26 @@ class Worker:
         self.send("ready", {"mode": self.mode, "asr": self.asr_name, "echo_cancel": self.aec is not None,
                             "speaker": self.speaker is not None, "load_s": round(time.perf_counter() - started, 1),
                             "gpu_gb": self.gpu_gb()})
+
+    def load_gpu_asr(self):
+        """The GPU recogniser, or False with what went wrong said, for SenseVoice to be loaded in its place: what the
+        check found here could still fail to load, and the worker never came up (Codex's review 24C)."""
+        torch, np = self.torch, self.np
+        try:
+            from transformers import AutoModelForMultimodalLM, AutoProcessor
+            asr_model = local_model(self.models, ASR_MODEL)
+            self.processor = AutoProcessor.from_pretrained(asr_model, cache_dir=self.models / "hf")
+            self.asr = AutoModelForMultimodalLM.from_pretrained(asr_model, cache_dir=self.models / "hf",
+                                                                dtype=torch.bfloat16, device_map="cuda")
+            self.asr_name = "Qwen3-ASR-0.6B (GPU)"
+            self.recognise(np.zeros(RATE, np.float32))   # the first run sets up the GPU kernels
+            return True
+        except Exception as exc:   # noqa: BLE001 - any failure to load: the fallback is what is checked for
+            if "CUDA" in repr(exc) and "out of memory" not in repr(exc):
+                raise   # the GPU is left unusable: the Hub starts a fresh worker
+            self.send("error", f"GPU recogniser: {exc!r}; SenseVoice in its place")
+            self.asr = self.processor = None
+            return False
 
     def gpu_gb(self):
         torch = self.torch

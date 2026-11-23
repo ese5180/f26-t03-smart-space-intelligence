@@ -89,6 +89,19 @@ class Launching(unittest.TestCase):
         start.assert_not_called()
         window.assert_called_once()
 
+    def test_starting_and_waiting_share_the_one_time(self):
+        """Codex's review 24C: start_hub waited 20 s and main 20 s more; "within 20 s" was said at 40."""
+        clock = [0.0]
+        with mock.patch.object(app.subprocess, "Popen"), mock.patch.object(app, "LOG", Path(self.id()).with_suffix(".log")) as log, \
+                mock.patch.object(app, "port_holder", return_value=None), mock.patch.object(app, "open_window"), \
+                mock.patch.object(app, "say") as said, mock.patch.object(app.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(app.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
+            app.main()
+            log.unlink(missing_ok=True)
+            log.with_name("supervise.log").unlink(missing_ok=True)
+        self.assertIn("did not start", said.call_args.args[0])
+        self.assertLessEqual(clock[0], app.START_TIMEOUT_S + 1)
+
     def test_the_hub_does_not_end_with_the_launcher(self):
         with mock.patch.object(app.subprocess, "Popen") as popen, mock.patch.object(app, "hub_is_up", return_value=True), \
                 mock.patch.object(app, "LOG", Path(self.id()).with_suffix(".log")) as log:

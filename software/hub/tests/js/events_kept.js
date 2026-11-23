@@ -64,6 +64,25 @@ vm.runInContext(`${parts.map(take).join('\n')}
   pending[0]();
   await earlier;
   out.push({crossed: events.length, behind: eventsBehind, oldest: events[0].id, newest: events.at(-1).id});
+  // another group asked for: an alarm while its first page is coming goes in, and Show earlier then asks nothing
+  // (Codex's review 24C)
+  holding = false;
+  $('event-filter').value = 'all';
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  holding = true;
+  pending.length = 0;
+  $('event-filter').value = 'alert';
+  const first = loadEvents(false);
+  addEvent({id: ${NEWEST} + 1, kind: 'care.alert', t_ms: 1});   // over the socket, meanwhile
+  const asked = pending.length;
+  await loadEvents(true);                                       // Show earlier, meanwhile
+  const asked_earlier = pending.length - asked;
+  pending[0]();
+  await first;
+  out.push({waiting: {asked_earlier, kept_alarm: events.some((e) => e.id === ${NEWEST} + 1), behind: eventsBehind,
+                      newest: events.at(-1).id, count: events.length}});
+  $('event-filter').value = 'all';
   // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)
   holding = false;
   await loadEvents(false);

@@ -110,6 +110,10 @@ export class SettingsPage {
     this.saves = 0;
     this.shown = 0;
     this.lastSave = {};
+    // and one save at a time for each field, the next sent once the last is answered, with what the field says
+    // then: two in the air could reach the Hub in the other order, and the older was what it kept (Codex's review 24C)
+    this.queue = {};
+    this.waiting = {};   // path: saves of it queued or in the air, whose field holds what is still to be saved
     for (const [id, path, type] of FIELDS) $(id).addEventListener('change', (event) => this.change(event.target, path, type));
     $('set-test').addEventListener('click', () => this.test());
     $('set-ha-password').addEventListener('change', (event) => { if (event.target.value) this.password(event.target.value); });
@@ -235,6 +239,7 @@ export class SettingsPage {
     for (const [id, path, type] of FIELDS) {
       const field = $(id);
       if (field === typing && type !== 'check') continue;
+      if (this.waiting?.[path] > 0) continue;   // what it holds is still to be saved: filled, the next save sent the old
       show(field, type, read(this.values, path));
     }
     $('set-test').disabled = !(this.values.notify.ntfy_url || this.values.notify.webhook_url);
@@ -252,7 +257,15 @@ export class SettingsPage {
     status.dataset.tone = bad ? 'bad' : '';
   }
 
-  async change(field, path, type) {
+  change(field, path, type) {
+    this.waiting[path] = (this.waiting[path] ?? 0) + 1;
+    const turn = (this.queue[path] ?? Promise.resolve()).then(() => this.save(field, path, type))
+      .finally(() => { this.waiting[path] -= 1; });
+    this.queue[path] = turn.catch(() => {});
+    return turn;
+  }
+
+  async save(field, path, type) {
     if (!(await confirmSafety(path, take(field, type)))) {
       this.putBack(field, path, type);   // kept on: the switch goes back
       return;

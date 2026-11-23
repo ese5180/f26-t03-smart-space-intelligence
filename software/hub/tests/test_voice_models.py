@@ -11,7 +11,7 @@ from s2i_hub.voice.worker import local_model
 
 
 class LocalModels(unittest.TestCase):
-    def snapshot(self, root, repo, name, files=("config.json",)):
+    def snapshot(self, root, repo, name, files=("config.json", "model.safetensors")):
         folder = Path(root) / ("models--" + repo.replace("/", "--")) / "snapshots" / name
         folder.mkdir(parents=True)
         for file in files:
@@ -26,6 +26,7 @@ class LocalModels(unittest.TestCase):
                 theirs = self.snapshot(cache, repo, "aaa")
                 self.assertEqual(local_model(models, repo), str(theirs))
                 self.snapshot(Path(models) / "hf", repo, "half", files=())   # an unfinished download is passed over
+                self.snapshot(Path(models) / "hf", repo, "config", files=("config.json",))   # its config alone too
                 self.assertEqual(local_model(models, repo), str(theirs))
                 ours = self.snapshot(Path(models) / "hf", repo, "bbb")
                 self.assertEqual(local_model(models, repo), str(ours))

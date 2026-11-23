@@ -92,9 +92,8 @@ def start_hub():
         hub = subprocess.Popen([console if console.exists() else python, "-X", "utf8", "-m", "s2i_hub.supervise", *(sys.argv[1:] or DEFAULT_ARGS)],
                                cwd=HERE, creationflags=NO_WINDOW | OWN_GROUP, stdin=subprocess.DEVNULL, stdout=log,
                                stderr=subprocess.STDOUT, close_fds=True)
-    deadline = time.monotonic() + START_TIMEOUT_S
-    while time.monotonic() < deadline and not hub_is_up():
-        time.sleep(.2)
+    # waited for by main, within the one START_TIMEOUT_S: waited for here as well, it was 40 s before "within 20 s"
+    # (Codex's review 24C)
     return hub
 
 

@@ -34,9 +34,9 @@ function fresh() {
   values.room_name = 'Room 1';
   values.rest.night_from = '21:00';
   page.values = values;
-  page.errors = [];
+  page.errorNow = {};
   const shown = page.fieldError.bind(page);
-  page.fieldError = (f, text) => { if (text) page.errors.push(f.id); shown(f, text); };
+  page.fieldError = (f, text) => { page.errorNow[f.id] = text; shown(f, text); };
   calls.length = 0;
   document.activeElement = null;
   return page;
@@ -70,7 +70,8 @@ async function settle() {
   await again;
   out.same_field = from.value;
 
-  // two saves of one field, the later answered first (Codex's review 23C)
+  // two saves of one field: the second goes once the first is answered, so the Hub has them in that order
+  // (Codex's reviews 23C and 24C)
   page = fresh();
   from.value = '22:00';
   const first = page.change(from, 'rest.night_from', 'text');
@@ -78,14 +79,16 @@ async function settle() {
   from.value = '23:00';
   const second = page.change(from, 'rest.night_from', 'text');
   await settle();
-  const older = snapshot(page, '22:00'), newer = snapshot(page, '23:00');
-  calls[1].accept(newer);
-  await second;
-  calls[0].accept(older);
+  const before_first_answered = calls.length;
+  calls[0].accept(snapshot(page, '22:00'));
   await first;
-  out.crossed = {shown: from.value, kept: page.values.rest.night_from};
+  await settle();
+  calls[1].accept(snapshot(page, '23:00'));
+  await second;
+  out.in_turn = {in_the_air: before_first_answered, sent: calls.map((c) => c.sent.rest.night_from),
+                 shown: from.value, kept: page.values.rest.night_from};
 
-  // a refusal of an earlier value come after the later value was saved
+  // an earlier value refused, the later one saved after it
   page = fresh();
   from.value = '22:99';
   const bad = page.change(from, 'rest.night_from', 'text');
@@ -93,10 +96,11 @@ async function settle() {
   from.value = '23:30';
   const good = page.change(from, 'rest.night_from', 'text');
   await settle();
-  calls[1].accept(snapshot(page, '23:30'));
-  await good;
   calls[0].refuse();
   await bad;
-  out.late_refusal = {shown: from.value, errors: page.errors.length};
+  await settle();
+  calls[1].accept(snapshot(page, '23:30'));
+  await good;
+  out.refused_then_saved = {shown: from.value, error: page.errorNow['set-rest-from'] ?? ''};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

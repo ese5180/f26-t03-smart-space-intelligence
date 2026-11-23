@@ -74,10 +74,10 @@ class SettingsPutBack(unittest.TestCase):
         said = json.loads(done.stdout)
         self.assertEqual(said["other_field"], {"room": "Room 1", "from": "22:4"})
         self.assertEqual(said["same_field"], "22:4", "typed in again while refused, it keeps the new words (Codex's 22C)")
-        self.assertEqual(said["crossed"], {"shown": "23:00", "kept": "23:00"},
-                         "an older answer come late does not put back what the newer replaced (Codex's review 23C)")
-        self.assertEqual(said["late_refusal"], {"shown": "23:30", "errors": 0},
-                         "a refusal of an earlier value says nothing under the later one saved")
+        self.assertEqual(said["in_turn"], {"in_the_air": 1, "sent": ["22:00", "23:00"], "shown": "23:00", "kept": "23:00"},
+                         "one save of a field at a time, the Hub given them in order (Codex's reviews 23C, 24C)")
+        self.assertEqual(said["refused_then_saved"], {"shown": "23:30", "error": ""},
+                         "no error left under the later value saved")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -113,7 +113,10 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many, crossed, group = json.loads(done.stdout)
+        earlier, live, latest, many, crossed, waiting, group = json.loads(done.stdout)
+        self.assertEqual(waiting, {"waiting": {"asked_earlier": 0, "kept_alarm": True, "behind": False,
+                                               "newest": 5001, "count": 201}},
+                         "the group's from the ask: its alarm kept, no earlier page asked for (Codex's review 24C)")
         self.assertEqual(group, {"group": 201, "kinds": ["care.alert"], "behind": False, "newest": 5000 + 9999},
                          "another group starts its own list, and a new alarm goes in (Codex's review 23C)")
         self.assertEqual(crossed, {"crossed": 200, "behind": False, "oldest": 4801, "newest": 5000},
