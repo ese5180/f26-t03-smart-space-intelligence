@@ -271,6 +271,30 @@ static void advertise_work_handler(struct k_work *work)
 	}
 }
 
+/*
+ * A central that connects and subscribes to nothing within S2I_SUBSCRIBE_WAIT_MS is let go, and the node advertises
+ * again: a phone or a scanner that connected first held the node's one connection, and its gateway never had it
+ * (review of 11/23, B-085). Its gateway subscribes as soon as it has found the node's handles.
+ */
+static void unsubscribed_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (targets_on || status_on || points_on) {
+		return;
+	}
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	struct bt_conn *conn = current_conn ? bt_conn_ref(current_conn) : NULL;
+
+	k_spin_unlock(&conn_lock, key);
+	if (conn != NULL) {
+		LOG_WRN("a central subscribed to nothing in %d ms: let go", S2I_SUBSCRIBE_WAIT_MS);
+		bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		bt_conn_unref(conn);
+	}
+}
+
+static K_WORK_DELAYABLE_DEFINE(unsubscribed_work, unsubscribed_handler);
+
 static void connected(struct bt_conn *conn, uint8_t err)
 {
 	if (err) {
@@ -282,6 +306,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		current_conn = bt_conn_ref(conn);
 	}
 	k_spin_unlock(&conn_lock, key);
+	k_work_reschedule(&unsubscribed_work, K_MSEC(S2I_SUBSCRIBE_WAIT_MS));
 	LOG_INF("gateway connected");
 }
 
@@ -295,6 +320,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	}
 	k_spin_unlock(&conn_lock, key);
 
+	k_work_cancel_delayable(&unsubscribed_work);
 	targets_on = false;
 	status_on = false;
 	points_on = false;

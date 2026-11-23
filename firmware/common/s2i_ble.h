@@ -76,6 +76,7 @@
 #define S2I_AUDIO_DOWN_VOLUME     4
 #define S2I_AUDIO_DOWN_MIC        5
 #define S2I_AUDIO_DOWN_HDR_LEN    3
+#define S2I_SUBSCRIBE_WAIT_MS 10000 /* a central subscribed to nothing by then is let go (B-085) */
 #define S2I_AUDIO_PCM_HDR_LEN     6
 #define S2I_AUDIO_DOWN_MAX_SAMPLES S2I_AUDIO_MIC_SAMPLES /* the Hub sends speech 20 ms a frame */
 #define S2I_AUDIO_DOWN_FRAME_MAX   (S2I_AUDIO_PCM_HDR_LEN + S2I_AUDIO_DOWN_MAX_SAMPLES / 2) /* 166 */
