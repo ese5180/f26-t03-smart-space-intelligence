@@ -320,5 +320,21 @@ class StillCalling(unittest.TestCase):
             self.assertEqual(len(sent), 4, "another room's are its own")
 
 
+class EachRoomLearnsItsOwn(unittest.TestCase):
+    def test_two_rooms_learn_into_files_of_their_own(self):
+        """B-056: one profile for all, two rooms' people were learned as one."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = Hub(Config(Path(folder)))
+            with mock.patch.object(hub, "_spawn", lambda work, *args, **kwargs: work.close()):
+                hub._add_gateway("gw-1", "gateway", None, 7000)
+                hub._add_gateway("gw-2", "gateway", None, 7000)
+            one, two = hub.states["gw-1"].rest.profile, hub.states["gw-2"].rest.profile
+            self.assertIsNot(one, two)
+            self.assertEqual(one.path.name, "rest-learned.json", "the first room keeps the file there was")
+            self.assertEqual(two.path.name, "rest-learned-gw-2.json")
+            one.add("sofa", 3_600_000)
+            self.assertEqual(two.samples["sofa"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

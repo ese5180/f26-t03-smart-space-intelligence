@@ -264,7 +264,9 @@ class Hub:
         self.rooms = Rooms(config.data_dir / "rooms")
         from .api import checked_settings   # the page's models, so the file is read as a saved change is
         self.settings = Settings(config.data_dir / "settings.json", check=checked_settings)
-        self.rest_profile = RestProfile(config.data_dir / "rest-learned.json")   # whoever lives here: their usual nights and stillness
+        # whoever lives in each room: their usual nights and stillness, each room's its own. One for all, two rooms'
+        # people were learned as one (review of 11/23, B-056). The first room keeps the file there was before.
+        self.rest_profiles = {}
         self.updater = ota.Updater()
         self.workshop = Workshop(config.images, config.test_images, config.private or config.data_dir / "private", config.data_dir, SOURCE,
                                  on_done=self._software_done)
@@ -1937,8 +1939,10 @@ class Hub:
     def _add_gateway(self, gateway_id, kind, host, port):
         address = f"{host}:{port}" if host else ""
         self.states[gateway_id] = GatewayState(gateway_id, kind, address, self.rooms.current()["zones"], self.settings, self.rooms.radar(), self.rooms.walls())
-        if kind == "gateway":
-            self.states[gateway_id].rest.profile = self.rest_profile   # practice and replays learn nothing that lasts
+        if kind == "gateway":   # practice and replays learn nothing that lasts
+            name = "rest-learned.json" if not self.rest_profiles else f"rest-learned-{gateway_id}.json"
+            profile = self.rest_profiles[gateway_id] = RestProfile(self.config.data_dir / name)
+            self.states[gateway_id].rest.profile = profile
         self.sources[gateway_id] = GatewaySource(gateway_id, host, port, self)
         self.directors[gateway_id] = LightDirector(self.settings, lambda: self.rooms.shape, lambda command: self._send_light(gateway_id, command))
         self._spawn(self.sources[gateway_id].run(), f"the link to {gateway_id}", again=self.sources[gateway_id].run)

@@ -4,6 +4,10 @@ Occupied means a track is in the zone, not a confirmed person. Empty is only eve
 fresh frames with nothing in the zone. Without fresh frames a zone is Unknown (SRS-03)."""
 import math
 
+# Which of overlapping areas holds someone (holding): the rest areas, whose rules keep the floor rules off
+# someone low on them, before the rest (B-049)
+HOLDING_FIRST = {"sofa": 0, "bed": 1, "seat": 2}
+
 MARGIN_M = .15           # a track must clear the edge by this much to count as leaving
 ENTER_MS = 300
 LEAVE_MS = 1000
@@ -121,8 +125,12 @@ class ZoneEngine:
         return notes
 
     def holding(self, track):
-        """The zone this track has been confirmed in, or None."""
-        return next((z for z in self.zones if (z["id"], track) in self.present and self.present[z["id"], track].confirmed), None)
+        """The zone this track has been confirmed in, or None. Areas may overlap: the one whose rules come first by its
+        kind, a sofa before a bed before a seat before anything else, then the first drawn. Taken in the order drawn, a
+        path drawn first over a sofa read someone lying on the sofa on the floor, and a sofa drawn first over a path left
+        the path to the sofa rules: the same room told apart by which was drawn first (review of 11/23, B-049)."""
+        held = [z for z in self.zones if (z["id"], track) in self.present and self.present[z["id"], track].confirmed]
+        return min(held, key=lambda z: HOLDING_FIRST.get(z.get("kind"), len(HOLDING_FIRST)), default=None)
 
     @property
     def watching(self):

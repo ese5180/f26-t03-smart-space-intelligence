@@ -42,6 +42,22 @@ class Geometry(unittest.TestCase):
         self.assertEqual(heading({"vx_mm_s": -900, "vy_mm_s": 0}), "left")
 
 
+class Overlapping(unittest.TestCase):
+    def test_the_area_held_is_by_its_kind_not_by_which_was_drawn_first(self):
+        """B-049: a path drawn first over a sofa read someone lying on the sofa as on the floor."""
+        path = {"id": "path", "name": "Path", "kind": "path", "x0": -2, "y0": 1, "x1": 2, "y1": 5}
+        sofa = {"id": "sofa", "name": "Sofa", "kind": "sofa", "x0": -1, "y0": 2, "x1": 1, "y1": 4}
+        for zones in ([path, sofa], [sofa, path], [path, BED, sofa]):
+            engine = ZoneEngine([dict(z) for z in zones])
+            run(engine, [at(0, 3)], 0, 2)
+            self.assertEqual(engine.holding(1)["kind"], "sofa", [z["id"] for z in zones])
+        engine = ZoneEngine([dict(path), dict(BED)])
+        run(engine, [at(0, 3)], 0, 2)
+        self.assertEqual(engine.holding(1)["kind"], "bed")
+        run(engine, [at(1.5, 1.5)], 3000, 2)
+        self.assertEqual(engine.holding(1)["kind"], "path", "only the path there")
+
+
 class Occupancy(unittest.TestCase):
     def setUp(self):
         self.engine = ZoneEngine([BED])
