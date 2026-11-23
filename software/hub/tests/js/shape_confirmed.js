@@ -45,5 +45,14 @@ async function settle() {
   held.shift()(answer(room('B')));
   await older;
   out.crossed = savedShape.name;
+  // saved on the Room page (the Hub says D), a read asked before the save was answered coming after it: D stays, and
+  // Home shows D on leaving at once (Codex's review P2G)
+  const before = loadShape();
+  roomConfirmed(room('D'), undefined, ++shapeReads);
+  showConfirmedRoom();
+  const at_once = stage.shown;
+  held.shift()(answer(room('C')));
+  await before;
+  out.saved_then_left = {at_once, saved: savedShape.name, radar: savedRadar.height};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

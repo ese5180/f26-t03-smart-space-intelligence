@@ -87,5 +87,12 @@ async function settle() {
   page.close();
   answers.shift()(ok(room('C')));
   out.left_unread = {read_it: await unread, told: told.slice(), stage: onStage};
+  // saved here: what the Hub says it saved is told to the app, numbered as it says so (Codex's review P2G)
+  told.length = 0;
+  page.editor.shape = room('mine');
+  const saving = page.save();
+  answers.shift()({ok: true, json: async () => ({shape: room('mine')})});
+  await saving;
+  out.saved = told.slice();
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

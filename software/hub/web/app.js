@@ -308,6 +308,9 @@ let latestLayout = null;    // and the newest saved layout heard of
 let layoutReads = 0;        // each read of the layout numbered: only the last asked for is taken
 const CHANGED_ELSEWHERE = 'The areas were saved again somewhere else since you began. Saving yours replaces them.';
 const SAVE_ASKS = 3;        // a save refused for a newer layout is asked about this many times at most
+const BEGUN_UNREAD = -1;    // draftFrom for a draft begun before any saved areas were read
+const BEGUN_BEFORE_READ = 'These changes were begun before the saved areas were read. Saving them replaces the saved areas.';
+const STILL_READING = 'The saved areas are still being read. Try again in a moment.';
 const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
 const EVENTS_PAGE = 200;
@@ -1891,7 +1894,8 @@ function renderZoneForm() {
   $('zone-save').disabled = !editor.dirty;
   $('zone-discard').hidden = !editor.dirty;
   // a draft over a layout saved again elsewhere says so, rather than only that it has changes (review C5-11, B-080)
-  $('zone-status').textContent = editor.dirty ? (zoneNote === CHANGED_ELSEWHERE ? zoneNote : 'You have changes to save.') : zoneNote;
+  $('zone-status').textContent = editor.dirty && ![CHANGED_ELSEWHERE, BEGUN_BEFORE_READ, STILL_READING].includes(zoneNote)
+    ? 'You have changes to save.' : zoneNote;
   const share = zone ? seenShare(zone, radarView(stage.outline, stage.radar)) : 1;
   $('zone-view').hidden = share >= PARTLY_SEEN;
   $('zone-view').textContent = `Only ${Math.round(share * 100)}% of this area is in the radar's view.`;
@@ -1953,12 +1957,17 @@ async function openEditor() {
   if (!editor.dirty) {
     editor.load(layout.zones, pickedZone);
     draftFrom = layout.version;
+  } else if (draftFrom == null) {
+    // a draft begun before any saved areas were read is from none of them: saving it asks first (Codex's review
+    // P2G, B-080: taken for one from this version, it was saved over it)
+    draftFrom = BEGUN_UNREAD;
   }
   editor.show(pickedZone);
   pickedZone = null;
   // a draft begun from a layout saved over since says so: saved, it puts back what was changed elsewhere (review
   // C5-11, B-080)
-  await loadLayouts(editor.dirty && draftFrom !== layout.version ? CHANGED_ELSEWHERE
+  await loadLayouts(editor.dirty && draftFrom === BEGUN_UNREAD ? BEGUN_BEFORE_READ
+    : editor.dirty && draftFrom !== layout.version ? CHANGED_ELSEWHERE
     : layout.version ? 'All changes saved.' : 'This is the sample room.');
   return true;
 }
@@ -2264,7 +2273,7 @@ function roomConfirmed(shape, radar, asked) {
   if (asked == null || asked <= shapeShown) return false;
   shapeShown = asked;
   savedShape = shape;
-  savedRadar = radar;
+  if (radar !== undefined) savedRadar = radar;   // a save says the room, not its radar
   shapeKnown = true;
   return true;
 }
@@ -2491,12 +2500,24 @@ async function submitZones() {
     $('zone-status').textContent = problem;
     return;
   }
-  const replace = () => ask({title: 'Replace the areas saved elsewhere?', ok: 'Save mine', keep: 'Keep theirs',
-    body: 'The areas were saved again somewhere else since you began these changes. Saving yours replaces them.'});
+  let asks = 0;   // the first question counted with the rest, SAVE_ASKS in all (Codex's review P2G: four were put)
+  const replace = () => {
+    asks += 1;
+    return ask({title: 'Replace the areas saved elsewhere?', ok: 'Save mine', keep: 'Keep theirs',
+      body: 'The areas were saved again somewhere else since you began these changes. Saving yours replaces them.'});
+  };
   const clash = () => {
     zoneNote = CHANGED_ELSEWHERE;
     renderZoneForm();
   };
+  // nothing saved to go by yet (its first read not come, or failed): not saved, sent with no version, a draft of one
+  // area put over the saved ones unasked (Codex's review P2G, B-080)
+  if (draftFrom == null) {
+    zoneNote = STILL_READING;
+    renderZoneForm();
+    remember(openEditor());
+    return;
+  }
   // Saved over a version only as asked: the one the Hub had when the question was put. Sent over none, a layout saved
   // while the question was open was saved over too, asked about once (Codex's review P2F, B-080).
   let base = draftFrom;
@@ -2509,7 +2530,7 @@ async function submitZones() {
     body: JSON.stringify(over == null ? {zones: editor.zones} : {zones: editor.zones, base_version: over})});
   // and the Hub checks last, by that version: unheard of here (the page away when it was saved), a newer layout was
   // saved over unasked (Codex's review P2E, B-080); refused, it says the version now, and that is asked about
-  for (let tries = 0; tries < SAVE_ASKS; tries++) {
+  for (;;) {
     const answer = await send(base).catch(() => null);
     if (answer?.status !== 409) {
       await saveZones(answer ? Promise.resolve(answer) : Promise.reject(new Error('not answered')), () => 'All changes saved.');
@@ -2518,10 +2539,10 @@ async function submitZones() {
     const now = (await answer.json().catch(() => null))?.detail?.version;
     if (!Number.isInteger(now)) return clash();
     latestLayout = now;
-    if (!(await replace())) return clash();
+    // saved again elsewhere at every turn: left to be tried again, not asked once more for nothing
+    if (asks >= SAVE_ASKS || !(await replace())) return clash();
     base = now;
   }
-  clash();   // saved again elsewhere at every turn: left to be tried again
 }
 
 // The version of the saved layout the Hub states, in every state, or says it saved again: heard, a draft begun from an

@@ -2391,6 +2391,7 @@ class PageFilesFresh(unittest.TestCase):
                          "the room read is told to the app, numbered; the stage is the app's (Codex's P2D to P2F)")
         self.assertEqual(said["left_unread"], {"read_it": None, "told": [], "stage": "A"},
                          "left before its read came: nothing told (Codex's review P2E, B-132)")
+        self.assertEqual(said["saved"], [["mine", 3]], "what the Hub says it saved is told, numbered (Codex's P2G)")
 
     def test_the_room_confirmed_is_of_the_read_asked_last(self):
         """Codex's review P2F, B-132: Room entered again and left before its read came put the room of an earlier visit
@@ -2399,7 +2400,8 @@ class PageFilesFresh(unittest.TestCase):
         if runtime() is None:
             self.skipTest("no Node here (nor VS Code to borrow it from)")
         self.assertEqual(run_js("shape_confirmed.js", "app.js"),
-                         {"none_read": "A", "left_again": {"stage": "B", "saved": "B"}, "crossed": "C"})
+                         {"none_read": "A", "left_again": {"stage": "B", "saved": "B"}, "crossed": "C",
+                          "saved_then_left": {"at_once": "D", "saved": "D", "radar": 2}})
 
     def test_the_areas_drafted_are_kept_and_asked_about_when_saved_over(self):
         """Review C5-11, B-080: the walls traced asked only about the Room page's draft, and an Areas draft saved after
@@ -2423,6 +2425,10 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["replaced"], {"asked": 1, "bases": [6]}, "saved over the version asked about, not over none")
         self.assertEqual(said["while_asked"], {"asked": 2, "bases": [6, 7]},
                          "saved again while asked: asked again (Codex's review P2F, B-080)")
+        self.assertEqual(said["capped"], {"asked": 3, "posted": 3, "note": True}, "three questions in all (Codex's P2G)")
+        self.assertEqual(said["unread_save"], {"posted": 0, "note": True}, "nothing read yet: not saved (Codex's P2G)")
+        self.assertEqual(said["begun_unread"], {"from": True, "zones": ["one"], "note": True, "asked": 1, "posted": 0},
+                         "a draft begun before the first read asks before it is saved (Codex's review P2G, B-080)")
 
     def test_a_layout_saved_over_a_newer_one_is_refused(self):
         """Codex's review P2E, B-080: with no version to go by, a draft from v3 was saved over v4 unasked."""

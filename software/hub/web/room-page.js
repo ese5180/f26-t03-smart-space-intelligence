@@ -158,6 +158,12 @@ export class RoomPage {
     // to P2F: by this page's own, the room from an earlier visit was put over a newer one Home had read)
   }
 
+  // The room as the Hub says it saved it, told to the app, numbered as it says so: a read asked before cannot undo it.
+  // Kept to this page, Home was shown the room from before when left at once (Codex's review P2G, B-132).
+  savedNow(shape) {
+    this.confirmed?.(shape, undefined, this.numberRead?.());
+  }
+
   async save() {
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(this.editor.shape)});
@@ -168,6 +174,7 @@ export class RoomPage {
         return;
       }
       this.custom = body.shape;
+      this.savedNow(body.shape);
       this.editor.load(body.shape);
       this.note = 'Saved.';
       this.render();
@@ -194,6 +201,7 @@ export class RoomPage {
       return;
     }
     this.custom = null;
+    this.savedNow(null);
     this.previous = true;
     this.editor.load(this.sample());
     this.showSaved();
@@ -209,6 +217,7 @@ export class RoomPage {
       return;
     }
     this.custom = (await response.json()).shape;
+    this.savedNow(this.custom);
     this.previous = false;
     this.editor.load(this.custom);
     this.showSaved();

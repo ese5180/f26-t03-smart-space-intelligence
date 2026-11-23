@@ -36,7 +36,8 @@ const ctx = {
   out: {},
 };
 vm.createContext(ctx);
-vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHERE', 'SAVE_ASKS', 'useResult', 'openEditor', 'submitZones',
+vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHERE', 'SAVE_ASKS', 'BEGUN_UNREAD',
+  'BEGUN_BEFORE_READ', 'STILL_READING', 'useResult', 'openEditor', 'submitZones',
   'layoutHeard'].map(take).join('\n')}
 (async () => {
   // the walls traced, an Areas draft and none on Room: asked about the Areas page's, and declined, nothing used
@@ -114,5 +115,34 @@ vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHE
   posted.length = 0;
   await submitZones();
   out.while_asked = {asked: asked.length, bases: posted.map((p) => p.base_version ?? null)};
+  // saved again elsewhere at every turn: three questions in all, the first counted, and no fourth (Codex's P2G)
+  latestLayout = 8;
+  draftFrom = 5;
+  statuses = [409, 409, 409];
+  serverVersion = 9;
+  answer = true;
+  asked.length = 0;
+  posted.length = 0;
+  await submitZones();
+  out.capped = {asked: asked.length, posted: posted.length, note: zoneNote === CHANGED_ELSEWHERE};
+  // nothing read yet: not saved, said so, read again (Codex's review P2G)
+  draftFrom = null;
+  statuses = [];
+  asked.length = 0;
+  posted.length = 0;
+  await submitZones();
+  out.unread_save = {posted: posted.length, note: zoneNote === STILL_READING};
+  // a draft begun before the first read: taken as from none, so saving asks, over the version read
+  editor = draft([]);
+  editor.zones = ['one'];
+  draftFrom = null;
+  layout = {version: 3, zones: ['a', 'b']};
+  await openEditor();
+  const begun = {from: draftFrom === BEGUN_UNREAD, zones: editor.zones, note: notes.at(-1) === BEGUN_BEFORE_READ};
+  answer = false;
+  asked.length = 0;
+  posted.length = 0;
+  await submitZones();
+  out.begun_unread = {...begun, asked: asked.length, posted: posted.length};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);
