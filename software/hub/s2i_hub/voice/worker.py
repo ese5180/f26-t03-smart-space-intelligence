@@ -908,8 +908,34 @@ class Worker:
                     self.send("speech", job[0], None, {"error": repr(exc)})
 
 
+class Stamped:
+    """A stream whose every line begins with the time it was written: the worker's log had none (review of 11/23,
+    B-048)."""
+
+    def __init__(self, stream):
+        self.stream, self.fresh = stream, True
+
+    def write(self, text):
+        out = []
+        for part in text.splitlines(keepends=True):
+            if self.fresh:
+                out.append(time.strftime("%Y-%m-%d %H:%M:%S "))
+            out.append(part)
+            self.fresh = part.endswith("\n")
+        self.stream.write("".join(out))
+        self.stream.flush()
+        return len(text)
+
+    def flush(self):
+        self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
 def main():
     from multiprocessing.connection import Client
+    sys.stdout, sys.stderr = Stamped(sys.stdout), Stamped(sys.stderr)
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--models", required=True)

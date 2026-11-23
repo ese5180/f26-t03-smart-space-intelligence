@@ -358,5 +358,50 @@ class CommandsFirst(unittest.TestCase):
         self.assertTrue(all(source.send(protocol.LIGHT_COMMAND, bytes(7)) for _ in range(OUTBOX)), "all the commands still go")
 
 
+class WorkerLog(unittest.TestCase):
+    def test_the_log_is_kept_to_a_size_each_line_with_its_time(self):
+        """B-048: no time on anything, a block at a time, and it grew for ever."""
+        import io
+        from s2i_hub.voice import worker_client as WC
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "voice-worker.log"
+            log.write_bytes(b"x" * (WC.LOG_MAX_BYTES + 1))
+            with WC.start_log(log) as out:
+                out.write(b"2026-11-23 10:40:01 it stopped here\n")
+            self.assertTrue((Path(folder) / "voice-worker.log.1").exists())
+            self.assertLess(log.stat().st_size, 200)
+            self.assertEqual(WC.last_line(log), "it stopped here")
+        stream = io.StringIO()
+        stamped = WK.Stamped(stream)
+        stamped.write("one\ntw")
+        stamped.write("o\n")
+        lines = stream.getvalue().splitlines()
+        self.assertRegex(lines[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d one$")
+        self.assertRegex(lines[1], r" two$")
+        self.assertEqual(len(lines), 2)
+
+
+class ModelsThere(unittest.TestCase):
+    def test_every_model_it_will_load_is_looked_for(self):
+        """B-073: only two were looked for; a worker without its speech model started, and stopped."""
+        import os
+        import sys as system
+        from s2i_hub.voice.worker_client import missing
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            (models / WK.KWS_DIR).mkdir()
+            (models / WK.SENSEVOICE_DIR).mkdir()
+            gaps = missing(system.executable, models, "full", "0.6B")
+            self.assertEqual(len(gaps), 1)
+            self.assertIn("Qwen3-TTS-12Hz-0.6B", gaps[0])
+            self.assertEqual(missing(system.executable, models, "light", "0.6B"), [], "light speaks with nothing loaded")
+            snapshot = models / "hf" / "models--Qwen--Qwen3-TTS-12Hz-0.6B-CustomVoice" / "snapshots" / "abc"
+            snapshot.mkdir(parents=True)
+            (snapshot / "config.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(missing(system.executable, models, "full", "0.6B"), [])
+            (models / WK.SENSEVOICE_DIR).rmdir()
+            self.assertEqual(len(missing(system.executable, models, "light", "0.6B")), 1, "nothing to write down speech")
+
+
 if __name__ == "__main__":
     unittest.main()

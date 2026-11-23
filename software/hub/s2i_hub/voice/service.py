@@ -188,7 +188,7 @@ class VoiceService:
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:
-            gaps = missing(self.python, self.models)
+            gaps = missing(self.python, self.models, self.mode, self.settings["tts"])
             if gaps:
                 self.problem = "Missing " + "; ".join(gaps)
                 return

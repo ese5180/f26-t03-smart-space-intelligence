@@ -3,6 +3,7 @@ sound, and hands back what it hears and the speech it makes. Standard library on
 import collections
 from multiprocessing.connection import Listener
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -22,6 +23,7 @@ QUIT_S = 5        # for the worker to end by itself before it is ended
 END_TRIES = 3     # times ending it is tried, RESTART_S apart; then every HELD_RETRY_S, and none starts meanwhile
 HELD_RETRY_S = 30
 LOG = Path.home() / ".s2i" / "hub" / "voice-worker.log"
+LOG_MAX_BYTES = 5_000_000   # past this, the log is kept as .log.1 and a new one begun (B-048)
 
 
 def worker_processes(port):
@@ -95,21 +97,52 @@ def cut(conn):
 
 
 def last_line(path):
+    """The log's last line, without its time: read from its end only, the whole of it was read each time."""
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        with open(path, "rb") as log:
+            log.seek(max(0, log.seek(0, os.SEEK_END) - 65_536))
+            lines = log.read().decode("utf-8", errors="replace").strip().splitlines()
     except OSError:
         return ""
-    return lines[-1][:300] if lines else ""
+    return re.sub(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", "", lines[-1])[:300] if lines else ""
 
 
-def missing(python, models):
-    """What is missing for the worker to start, or [] when nothing is."""
+def start_log(path):
+    """The log for a new worker: the last one kept as .log.1 once it is past LOG_MAX_BYTES, and a line saying when this
+    one began. It grew for ever, with no time on anything in it (review of 11/23, B-048)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.stat().st_size > LOG_MAX_BYTES:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except OSError:
+        pass   # none yet, or held: written on
+    log = open(path, "ab")
+    log.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} voice worker starting\n".encode())
+    log.flush()
+    return log
+
+
+def missing(python, models, mode="full", tts="0.6B"):
+    """What is missing for the worker to start and do its work, or [] when nothing is: the wake word's model, one to
+    write down what is said (on the CPU, or the GPU's already here in full), and in full the voice it speaks with,
+    already here (with no internet it waited on Hugging Face and failed). Only two were looked for, and a worker
+    without its speech model started, and stopped (review of 11/23, B-073). Telling voices apart is a model it can
+    do without."""
+    from . import worker as W   # its names only: it imports nothing heavy until it runs
+    models = Path(models)
     gaps = []
     if not Path(python).exists():
         gaps.append(f"the voice environment ({python}); run install.ps1 -Voice")
-    for need in ("sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20", "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"):
-        if not (Path(models) / need).exists():
-            gaps.append(f"the model {need} in {models}; run install.ps1 -Voice")
+    if not (models / W.KWS_DIR).exists():
+        gaps.append(f"the model {W.KWS_DIR} in {models}; run install.ps1 -Voice")
+    hears = ((models / W.ASR_CPU_DIR).exists() or (models / W.SENSEVOICE_DIR).exists()
+             or (mode == "full" and W.local_model(models, W.ASR_MODEL) != W.ASR_MODEL))
+    if not hears:
+        gaps.append(f"a model to write down speech ({W.ASR_CPU_DIR} or {W.SENSEVOICE_DIR}) in {models}; run install.ps1 -Voice")
+    voice = W.TTS_MODELS.get(tts, W.TTS_MODELS["0.6B"])
+    if mode == "full" and W.local_model(models, voice) == voice:
+        gaps.append(f"the speech model {voice} in {models / 'hf'}; run install.ps1 -Voice")
     return gaps
 
 
@@ -275,13 +308,14 @@ class WorkerClient:
         while self.running:
             key = secrets.token_bytes(16)
             listener = Listener(("127.0.0.1", 0), authkey=key)
-            env = {**os.environ, "S2I_VOICE_KEY": key.hex(), "PYTHONIOENCODING": "utf-8", "HF_HUB_DISABLE_TELEMETRY": "1"}
+            # unbuffered: what it says, and the error it stopped on, reach the file at once, not a block at a time
+            env = {**os.environ, "S2I_VOICE_KEY": key.hex(), "PYTHONIOENCODING": "utf-8", "HF_HUB_DISABLE_TELEMETRY": "1",
+                   "PYTHONUNBUFFERED": "1"}
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
-                LOG.parent.mkdir(parents=True, exist_ok=True)
                 # Its messages go to a file: a pipe nobody reads fills up and stops the worker
                 self.port = listener.address[1]
-                with open(LOG, "ab") as log:
+                with start_log(LOG) as log:
                     self.proc = self.popen([self.python, "-X", "utf8", str(WORKER), "--port", str(listener.address[1]),
                                             "--models", self.models, "--mode", self.mode, "--tts", self.tts,
                                             "--style", self.style, "--speaker", self.speaker], env=env, creationflags=flags,

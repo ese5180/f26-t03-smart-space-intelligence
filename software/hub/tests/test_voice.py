@@ -1,6 +1,7 @@
 """The voice assistant: the node's link, wake words, what sentences mean, the conversation, and its place in the Hub.
 The models are not needed: the recogniser and the voice are stood in for."""
 import asyncio
+import os
 import json
 from pathlib import Path
 import queue
@@ -2428,8 +2429,9 @@ class ServiceTests(unittest.TestCase):
 
     def test_the_worker_needs_its_environment_and_models(self):
         from s2i_hub.voice.worker_client import missing
-        gaps = missing(Path(self.dir.name) / "no-python.exe", Path(self.dir.name))
-        self.assertEqual(len(gaps), 3)
+        with mock.patch.dict(os.environ, {"HF_HOME": self.dir.name, "HF_HUB_CACHE": self.dir.name}):
+            gaps = missing(Path(self.dir.name) / "no-python.exe", Path(self.dir.name))
+        self.assertEqual(len(gaps), 4, gaps)   # the environment, the wake word, writing down, the voice (B-073)
         self.assertIn("install.ps1 -Voice", gaps[0])
 
     def test_a_spoken_light_command_changes_the_lights_scene(self):
