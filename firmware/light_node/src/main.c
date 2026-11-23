@@ -63,6 +63,8 @@ static int32_t spot_now(int32_t from_q8, int32_t to_q8, int64_t since_ms, int64_
 
 int main(void)
 {
+	/* first, so a start that hangs is restarted too (Codex's review 18, B-016) */
+	int watchdog = s2i_watchdog_start();
 	int strip_err = light_strip_init(&strip, strip_dev, pixels, PIXELS, CONFIG_S2I_LIGHT_MAX_LEVEL);
 
 	if (strip_err) {
@@ -75,7 +77,7 @@ int main(void)
 	}
 	LOG_INF("%d LEDs in %d segments, channel cap %d", PIXELS, S2I_LIGHT_SEGMENTS,
 		CONFIG_S2I_LIGHT_MAX_LEVEL);
-	LOG_INF("watchdog %d ms: %d", S2I_WATCHDOG_MS, s2i_watchdog_start());
+	LOG_INF("watchdog %d ms: %d", S2I_WATCHDOG_MS, watchdog);
 
 	struct s2i_light_effect_command shown = {0}; /* off */
 	int64_t started_ms = k_uptime_get();

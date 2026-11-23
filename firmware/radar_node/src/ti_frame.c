@@ -63,53 +63,18 @@ static bool header_valid(const uint8_t *hdr)
 	       tlvs <= TI_FRAME_MAX_TLVS;
 }
 
-/*
- * Whether the header at next is the frame after the one at cur: a header that can be, from the same radar (version
- * and platform), numbered on from it. A frame's own bytes can look like a magic, as a point whose four numbers are
- * those eight bytes: taken for the next frame, a whole frame was lost (Codex's review 16, B-036).
- */
-static bool follows(const uint8_t *cur, const uint8_t *next)
-{
-	uint32_t step = get_u32(next + 20) - get_u32(cur + 20);
-
-	return header_valid(next) && get_u32(next + 8) == get_u32(cur + 8) && get_u32(next + 16) == get_u32(cur + 16) &&
-	       step >= 1 && step <= TI_FRAME_FOLLOWS;
-}
-
-/*
- * Whether a whole frame's TLVs fill it as its header says: each within it, and less than the 32 bytes it is padded to
- * left over. A frame missing a byte of its header reads its fields shifted, and was taken for a valid empty frame,
- * the next frame's first bytes with it (Codex's review 17, B-036).
- */
-static bool layout_ok(const uint8_t *frame, size_t size)
-{
-	uint32_t tlvs = get_u32(frame + 32);
-	size_t cursor = TI_FRAME_HEADER_LEN;
-
-	for (uint32_t k = 0; k < tlvs; k++) {
-		if (cursor + 8 > size) {
-			return false;
-		}
-		uint32_t length = get_u32(frame + cursor + 4);
-
-		cursor += 8;
-		if (length > size - cursor) {
-			return false;
-		}
-		cursor += length;
-	}
-	return size - cursor < 32;
-}
-
 enum next_frame { NEXT_NONE, NEXT_HERE, NEXT_WAIT };
 
 /*
  * Whether the next frame begins inside the one at buf[0], before the end its header gives (at), with too few bytes
  * yet to say (NEXT_WAIT), or not. Bytes lost on the UART leave a frame short of its length, and taken whole it ran on
  * into the next frame: the targets came from the wrong bytes, and the next frame was lost with it (review of 11/23,
- * B-036). A magic there is the next frame only if its header says so (follows). Fewer than 8 bytes lost put the next
- * magic across the end: a frame whose last bytes could begin one waits for them (its own padding is taken at once).
- * Each byte is looked at once.
+ * B-036). A magic inside a frame is its own bytes when another frame's magic follows where it says it ends: the next
+ * frame begins there. Otherwise the frame is short, and the first header that can be, from that magic on, is the next
+ * frame. Judged by the frame's own header, a frame that lost a byte of it, or a point whose numbers are a magic's
+ * bytes, lost the frame after or itself (Codex's reviews 16 to 18). Fewer than 8 bytes lost put the next magic across
+ * the end: a frame whose last bytes could begin one waits for them (its own padding is taken at once). Each byte is
+ * looked at once.
  */
 static enum next_frame next_frame(struct ti_framer *f, size_t size, size_t *at)
 {
@@ -120,35 +85,33 @@ static enum next_frame next_frame(struct ti_framer *f, size_t size, size_t *at)
 		if (memcmp(f->buf + i, magic, sizeof(magic)) != 0) {
 			continue;
 		}
-		if (i + TI_FRAME_HEADER_LEN > f->len) {
-			f->scanned = i;   /* its header is still to come */
+		if (f->len < size + sizeof(magic)) {
+			f->scanned = i;   /* what follows its end is still to come */
 			return NEXT_WAIT;
 		}
-		if (follows(f->buf, f->buf + i)) {
-			*at = i;
-			return NEXT_HERE;
+		if (memcmp(f->buf + size, magic, sizeof(magic)) == 0) {
+			f->scanned = size;   /* whole: what looked like a magic was its own */
+			return NEXT_NONE;
 		}
-		/* the frame's own bytes, looking like a magic: passed over */
+		for (size_t k = i; k + sizeof(magic) <= end; k++) {
+			if (memcmp(f->buf + k, magic, sizeof(magic)) != 0) {
+				continue;
+			}
+			if (k + TI_FRAME_HEADER_LEN > f->len) {
+				f->scanned = i;   /* its header is still to come */
+				return NEXT_WAIT;
+			}
+			if (header_valid(f->buf + k)) {
+				*at = k;
+				return NEXT_HERE;
+			}
+		}
+		f->scanned = size;   /* short, with nothing to take up: it goes as it is, for the parser to judge */
+		return NEXT_NONE;
 	}
 	f->scanned = MAX(f->scanned, i);
 	if (f->len < size) {
 		return NEXT_NONE;
-	}
-	if (!layout_ok(f->buf, size)) {
-		/* Its own header is not to be believed, nor taken as what the next must follow: a header that can be is the
-		 * next frame, wherever it begins before this one's end */
-		for (i = 1; i + sizeof(magic) <= end; i++) {
-			if (memcmp(f->buf + i, magic, sizeof(magic)) != 0) {
-				continue;
-			}
-			if (i + TI_FRAME_HEADER_LEN > f->len) {
-				return NEXT_WAIT;
-			}
-			if (header_valid(f->buf + i)) {
-				*at = i;
-				return NEXT_HERE;
-			}
-		}
 	}
 	for (size_t from = size > sizeof(magic) - 1 ? size - (sizeof(magic) - 1) : 1; from < size; from++) {
 		size_t have = f->len - from;

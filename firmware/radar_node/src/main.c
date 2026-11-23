@@ -38,6 +38,8 @@ static void check_bootloader_touch(void)
 
 int main(void)
 {
+	/* first, so a start that hangs is restarted too (Codex's review 18, B-016) */
+	int watchdog = s2i_watchdog_start();
 	int err = radar_ctrl_init(ble_svc_send_targets);
 
 	if (err) {
@@ -48,8 +50,7 @@ int main(void)
 		LOG_ERR("Bluetooth init failed: %d", err);
 	}
 
-	err = s2i_watchdog_start();
-	LOG_INF("watchdog %d ms: %d", S2I_WATCHDOG_MS, err);
+	LOG_INF("watchdog %d ms: %d", S2I_WATCHDOG_MS, watchdog);
 
 	int64_t next_log = k_uptime_get() + LOG_PERIOD_MS;
 	bool hung_said = false;

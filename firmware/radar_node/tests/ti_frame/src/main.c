@@ -531,6 +531,24 @@ ZTEST(ti_frame, test_a_byte_lost_from_a_frames_header_loses_only_that_frame)
 	}
 }
 
+ZTEST(ti_frame, test_a_byte_lost_from_a_short_frames_header_loses_only_that_frame)
+{
+	/* Codex's review 18: the same, with frames of 64 bytes (no TLVs), read the frame as a valid empty one and lost
+	 * the next */
+	for (size_t pos = 8; pos < TI_FRAME_HEADER_LEN; pos++) {
+		for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
+			size_t len = put_extra_frame(0, 10, pos, 1, EMPTY);
+
+			len = put_extra_frame(len, 11, 0, 0, EMPTY);
+			len = put_extra_frame(len, 12, 0, 0, EMPTY);
+			feed_parsed(len, chunk);
+			zassert_true(n_parsed >= 2, "lost at %u, chunk %u: %d parsed", (unsigned)pos, (unsigned)chunk, n_parsed);
+			zassert_equal(parsed[n_parsed - 2], 11, "lost at %u, chunk %u", (unsigned)pos, (unsigned)chunk);
+			zassert_equal(parsed[n_parsed - 1], 12, "lost at %u, chunk %u", (unsigned)pos, (unsigned)chunk);
+		}
+	}
+}
+
 ZTEST(ti_frame, test_an_empty_frame_is_read_and_so_is_the_next)
 {
 	size_t len = put_extra_frame(0, 20, 0, 0, EMPTY);

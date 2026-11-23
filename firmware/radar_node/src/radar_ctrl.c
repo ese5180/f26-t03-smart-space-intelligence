@@ -63,6 +63,7 @@ static int64_t last_frame_ms;
 #define RADAR_HUNG_MS 30000
 static atomic_t beat_ms;
 static atomic_t waiting_for_wish;
+static atomic_t wished_ms;   /* when the radar was last wanted */
 
 static void beat(void)
 {
@@ -71,7 +72,13 @@ static void beat(void)
 
 bool radar_ctrl_alive(void)
 {
-	return atomic_get(&waiting_for_wish) || (uint32_t)(k_uptime_get_32() - (uint32_t)atomic_get(&beat_ms)) < RADAR_HUNG_MS;
+	uint32_t now = k_uptime_get_32();
+
+	if (atomic_get(&waiting_for_wish)) {
+		/* waiting is going on, unless the radar was wanted and the thread never woke (Codex's review 18) */
+		return !(atomic_get(&want_running) && now - (uint32_t)atomic_get(&wished_ms) >= RADAR_HUNG_MS);
+	}
+	return now - (uint32_t)atomic_get(&beat_ms) < RADAR_HUNG_MS;
 }
 
 static struct k_spinlock stats_lock;
@@ -628,6 +635,7 @@ int radar_ctrl_init(radar_targets_cb cb)
 
 void radar_ctrl_start(void)
 {
+	atomic_set(&wished_ms, (atomic_val_t)k_uptime_get_32());
 	atomic_set(&want_running, 1);
 	k_sem_give(&wake_sem);
 }

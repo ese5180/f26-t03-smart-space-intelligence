@@ -17,7 +17,6 @@
 #define TI_FRAME_HEADER_LEN 40
 #define TI_FRAME_MAX_LEN    4096
 #define TI_FRAME_MAX_TLVS   128
-#define TI_FRAME_FOLLOWS    16   /* a frame's number is at most this far on from the one before it */
 
 #define TI_NEAR_TRACK_M   0.8f /* points this close belong to the person */
 #define TI_FAST_POINT_M_S 0.3f /* slower points are the standing body */
@@ -39,7 +38,7 @@
 #define TI_STATS_LEN      8   /* the two times */
 
 struct ti_framer {
-	/* a frame, and room for the header of one that may begin before its end, to tell (B-036) */
+	/* a frame, and room past its end for what follows it and the header of one begun before it (B-036) */
 	uint8_t buf[TI_FRAME_MAX_LEN + TI_FRAME_HEADER_LEN];
 	size_t len;
 	uint32_t frames;
