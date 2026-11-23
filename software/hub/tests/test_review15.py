@@ -1408,6 +1408,101 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
         self.assertIsNone(state.routines.night["up_at"])
 
+    def test_two_in_one_bed_close_together_are_two(self):
+        """Codex's review 31A: the resident lost in the bed at x=-0.20 m, the other one in it at x=0.24 m, held all along:
+        0.44 m away, they were taken for the resident found, and their getting up ended the night in bed at 22:10."""
+        from datetime import datetime
+        state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
+        for n in range(1, 6500):
+            people = [{"id": 1, "x_mm": -200, "y_mm": 2000}] if n < 6000 else []
+            if 100 <= n < 6300:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 4500 - min(n - 100, 25) * 100})   # walks in, lies there
+            elif 6300 <= n < 6330:
+                people.append({"id": 2, "x_mm": 240, "y_mm": 2000 + min(n - 6300, 25) * 100})  # and up, out of sight
+            frame(n, people)
+        self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
+        self.assertIsNone(state.routines.night["up_at"])
+
+    def radar_again(self, zones, routines, at, people_at, again_at):
+        """A GatewayState whose radar starts again at frame again_at, its frames numbered from 1, the gateway and its node
+        not (both boot ids as they were): subscribed again, the radar's board reset. Returns the state and every note."""
+        from s2i_hub.settings import DEFAULTS, merged
+        from s2i_hub.state import GatewayState
+        from tests.test_state import targets
+        state = GatewayState("gw-1", "gateway", "x", zones, merged(DEFAULTS, {"routines": routines}))
+        state.connection(True, 0)
+        t0 = int(at.timestamp() * 1000)
+        notes = []
+        for n in range(1, 400 if again_at < 400 else 6300):
+            number = n if n < again_at else n - again_at + 1
+            packet = {**targets(seq=n, frame=number), "gateway_uptime_ms": 1000 + n * 100, "targets": people_at(n)}
+            got = state.packet(packet, t0 + n * 100)
+            if n % 10 == 0:
+                got = got + state.tick(t0 + n * 100)
+            notes += [(n, kind, detail) for kind, detail in got]
+        return state, notes
+
+    def test_the_radar_started_again_its_track_far_off_is_not_the_one_by_the_bed_up(self):
+        """Codex's review 31A: track 1 by the bed, held by the walkway over its edge; the radar subscribed again, its
+        board reset, both boot ids as they were; the new run's track 1 far across the room was taken for them up."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+
+        def people_at(n):
+            if n < 40:   # walks to the bed's edge, into the walkway
+                return [{"id": 1, "x_mm": 1100, "y_mm": 2000 + max(0, 40 - n) * 100}] if n >= 20 else []
+            if n < 45:
+                return []   # the radar starting again, at 09:59:58
+            return [{"id": 1, "x_mm": 3800, "y_mm": 6000 - min(n - 45, 30) * 100}]   # someone else, far off
+        state, notes = self.radar_again([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                        datetime(2026, 11, 24, 9, 59, 54), people_at, again_at=40)
+        self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
+        # asked at 10:00; later, every bed known empty and someone up outside them, it is cleared (B-095), as before
+        raised = [n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"]
+        cleared = [n for n, kind, detail in notes if kind == "routine.cleared" and detail.get("what") == "morning"]
+        self.assertEqual(raised, [60], notes[:0] or raised)
+        self.assertTrue(all(n > 60 for n in cleared), cleared)
+
+    def test_the_radar_started_again_the_same_number_into_bed_is_someone_else(self):
+        """Codex's review 31A: the resident out of bed, the path lit for track 1; the radar subscribed again, both boot
+        ids as they were, and someone else into another bed as the new run's track 1 put it out."""
+        from datetime import datetime
+        other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
+
+        def people_at(n):
+            if n < 6000:
+                return [{"id": 1, "x_mm": 0, "y_mm": 2000}]
+            if n < 6030:
+                return [{"id": 1, "x_mm": 0, "y_mm": 2000 + min(n - 6000, 13) * 100}]   # up, the path lit
+            if n < 6050:
+                return []
+            return [{"id": 1, "x_mm": 2700, "y_mm": 6000 - min(n - 6050, 25) * 100}]   # the new run's 1, into the other bed
+        state, notes = self.radar_again([self.BED, other], {}, datetime(2026, 11, 24, 22, 0, 0), people_at, again_at=6030)
+        switched = [(n, detail["on"]) for n, kind, detail in notes if kind == "service.light"]
+        entered = [n for n, kind, detail in notes if kind == "zone.entered" and detail.get("zone") == "other"]
+        self.assertEqual(switched[0], (6017, True), switched)
+        self.assertTrue(entered and entered[0] < 6110, entered)
+        self.assertEqual(switched, [(6017, True)], "still lit, to its time")
+
+    def test_lit_for_someone_no_longer_known_stays_lit_to_its_time(self):
+        """Codex's review 31A: lit at 1 s for track 1, the numbers started again; track 2 of the new run up at 2 s and
+        back in bed at 4 s put it out, the first one's 60 s cut short."""
+        from s2i_hub.services import RoomServices
+        from s2i_hub.settings import DEFAULTS, merged
+        services = RoomServices(merged(DEFAULTS, {}))
+        night = 23 * 60
+        bed = {"kind": "bed", "zone": "bed", "lost": False}
+        self.assertTrue(services.note("zone.left", {**bed, "track": 1}, 1000, night))
+        services.forget_tracks()
+        self.assertTrue(services.note("zone.left", {**bed, "track": 2}, 2000, night))
+        self.assertEqual(services.note("zone.entered", {**bed, "track": 2}, 4000, night), [], "the first one's time is not up")
+        self.assertTrue(services.light["on"])
+        self.assertEqual(services.tick(61_000), [], "lit by track 2 at 2 s, held to 62 s")
+        self.assertEqual([detail["on"] for _, detail in services.tick(62_000)], [False])
+        # and in one run, the one who lit it back in bed puts it out
+        self.assertTrue(services.note("zone.left", {**bed, "track": 3}, 70_000, night))
+        self.assertEqual([detail["on"] for _, detail in services.note("zone.entered", {**bed, "track": 3}, 72_000, night)], [False])
+
     def test_a_visitor_across_the_room_is_not_the_one_by_the_bed_up(self):
         """Codex's review 30A: the walkway over the bed's edge held the one by the bed first, the bed was still to; a
         visitor across the room, outside every bed, was taken for them up, and no reminder at 10:00."""

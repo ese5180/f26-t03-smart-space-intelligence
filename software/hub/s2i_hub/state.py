@@ -147,13 +147,17 @@ def _open_concerns(care, rest):
 
 
 FOUND_M = 0.5   # someone held by a bed this near where one was lost in it is them found again, or in their place
+NEW_RUN_FRAMES = 20   # frame numbers back to this, or back by more: the radar started again
 
 
 def _found_again(lost, here, areas):
-    """Whether one lost in a bed is held by a bed again: someone in one now within FOUND_M of where they were last
-    seen; with no last place known, someone in the bed they were lost in. Two in one bed, a metre apart, are two."""
-    zone_id, _, at = lost
-    for last in here:
+    """Whether one lost in a bed is held by a bed again: someone seen in one now within FOUND_M of where they were
+    last seen, who was not in a bed beside them when they were lost; with no last place known, someone in the bed they
+    were lost in. Two in one bed are two, however near."""
+    zone_id, _, at, others = lost
+    for track, last in here:
+        if track in others:
+            continue
         x, y = last.get("x_mm", 0) / 1000, last.get("y_mm", 0) / 1000
         if at is None:
             if zone_id in areas and contains(areas[zone_id], x, y, ZONE_MARGIN_M):
@@ -169,7 +173,8 @@ class GatewayState:
         self.radar_pose = radar
         self.outline = outline    # the walls of a room someone has drawn
         self.bed_tracks = set()   # the tracks in a bed, all the bed areas as one, as the rules have heard (_for_rules)
-        self.bed_lost = set()     # (bed area, track) lost in it while someone else was in a bed: maybe still there
+        self.bed_lost = set()     # (bed area, track, where, others then) lost in it while someone else was in a bed
+        self.radar_frame = None   # the radar's last frame number, to know a new run of it by
         self.tracing = False      # someone is walking the walls, which may not be where they were drawn
         self.anchor = None        # (x, y, t_ms) where someone has been staying
         self.rested_ms = None     # when a track ended in a bed or chair
@@ -609,19 +614,23 @@ class GatewayState:
             return notes
         areas = {zone["id"]: zone for zone in self.zones.zones}
         someone_before = bool(self.bed_tracks)
+        before = frozenset(self.bed_tracks)
         self.bed_tracks = set(held)
         for kind, detail in beds:
             if kind == "zone.left" and detail.get("lost"):
                 last = self.zones.departed.get((detail.get("zone"), detail.get("track"))) or {}
                 at = (last["x_mm"] / 1000, last["y_mm"] / 1000) if "x_mm" in last and "y_mm" in last else None
-                self.bed_lost.add((detail.get("zone"), detail.get("track"), at))
+                # with those in a bed beside them then, who are someone else: the second in a bed 0.44 m away, held
+                # all along, was taken for the first found (Codex's review 31A)
+                self.bed_lost.add((detail.get("zone"), detail.get("track"), at, before - {detail.get("track")}))
         # found again: someone held by a bed now, where one was last seen lost in it, once the whole frame is in. By
         # where they are, not by the areas touching: someone into the far end of a bed drawn 20 cm over the resident's
         # was taken for the resident found (Codex's review 29A); and checked as each one came in, a new track in the
         # same frame as the old one's loss, in the same place, was not taken for them (Codex's review 30A)
         if self.bed_lost:
-            here = [presence.last for (zone_id, _), presence in self.zones.present.items()
-                    if presence.confirmed and presence.last and areas.get(zone_id, {}).get("kind") == "bed"]
+            seen = {target.get("id") for target in (self.frame or {}).get("targets") or ()}
+            here = [(track, presence.last) for (zone_id, track), presence in self.zones.present.items()
+                    if presence.confirmed and presence.last and areas.get(zone_id, {}).get("kind") == "bed" and track in seen]
             self.bed_lost = {lost for lost in self.bed_lost if not _found_again(lost, here, areas)}
         if not someone_before and self.bed_tracks:
             first = next((i for i in bed if notes[i][0] == "zone.entered"), None)
@@ -926,6 +935,15 @@ class GatewayState:
         return notes
 
     def _targets(self, p, now_ms):
+        number = p.get("frame")
+        if isinstance(number, int):
+            # the radar started again without the gateway or its node (subscribed again, its board reset): its frames
+            # and its track numbers from the start, both boot ids as they were (Codex's review 31A). Back near the
+            # start, not a frame or two out of order.
+            last = self.radar_frame
+            if last is not None and number < last and (number <= NEW_RUN_FRAMES or last - number > NEW_RUN_FRAMES):
+                self._new_tracks()
+            self.radar_frame = number
         notes = self._lapsed(now_ms)
         self.source = p["source"]
         self.frame_motion = p.get("motion")

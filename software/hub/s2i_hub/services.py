@@ -24,6 +24,7 @@ class RoomServices:
         # the tracks whose getting up lit the night path: one back in bed puts it out early, once all are; anyone else
         # into a bed put it out on someone still on their way (Codex's review 29A), and the time it is held does
         self.light_for = set()
+        self.unknown_until = None   # lit for someone no longer known by a number (the radar started again): to then
         self.curtain = {"position": 0.0, "from": 0.0, "target": None, "moved_ms": None}
 
     def _light_on(self, t_ms, reason):
@@ -33,12 +34,15 @@ class RoomServices:
         return [("service.light", {"on": True, "brightness": path["brightness"], "reason": reason})]
 
     def forget_tracks(self):
-        """The radar's numbers start again: whoever lit the path is no longer known by one. The light stays on and goes
-        out when its time is up."""
+        """The radar's numbers start again: whoever lit the path is no longer known by one. The light stays on to its
+        time for them, whoever else lights it and goes back to bed meanwhile (Codex's review 31A)."""
+        if self.light["on"] and self.light_for and self.light_off_ms is not None:
+            self.unknown_until = max(self.unknown_until or 0, self.light_off_ms)
         self.light_for = set()
 
     def _light_out(self, t_ms):
         self.light_for = set()
+        self.unknown_until = None
         self.light = {"on": False, "brightness": 0, "since_ms": t_ms, "reason": None}
         self.light_off_ms = None
         return [("service.light", {"on": False, "brightness": 0})]
@@ -78,7 +82,9 @@ class RoomServices:
             if not self.light["on"] or track not in self.light_for:
                 return []
             self.light_for.discard(track)
-            return [] if self.light_for else self._light_out(t_ms)
+            if self.light_for or (self.unknown_until is not None and t_ms < self.unknown_until):
+                return []   # someone else is still on their way
+            return self._light_out(t_ms)
         if is_bed and kind == "zone.left":
             # A track that ends in the bed is someone asleep and not moving, not someone getting up.
             if not detail.get("lost") and in_hours(minute_of_day, minutes(path["from"]), minutes(path["to"])):
