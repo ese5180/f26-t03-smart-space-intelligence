@@ -130,6 +130,9 @@ static int receiver_setting(const char *name, size_t len, settings_read_cb read,
 	if (len != 1 || read(arg, &stopped, 1) != 1) { return -EINVAL; }
 	atomic_set(&receiver_stopped, stopped ? 1 : 0);
 	atomic_set(&receiver_stopped_kept, stopped ? 1 : 0);
+	if (stopped) {
+		atomic_set(&asked, (1 << 4) | 0);   /* a stop asked before this start: what holds until asked otherwise */
+	}
 	if (stopped) { LOG_INF("receiver stopped by s2i_ble stop before this start: stays stopped"); }
 	return 0;
 }
@@ -966,16 +969,13 @@ int s2i_ble_receiver_start(void)
 
 void s2i_ble_receiver_follow_radar(void)
 {
-	static atomic_t requested;
-
-	/* Once per boot, so a later DHCP renewal cannot undo `s2i_ble stop`; nor can a restart (receiver_stopped). Asked
-	 * like any other, so a stop asked after it holds. */
-	if (atomic_get(&receiver_stopped)) {
-		LOG_INF("receiver kept stopped (s2i_ble stop); `s2i_ble live` starts it");
-		return;
-	}
-	if (atomic_cas(&requested, 0, 1)) {
-		ask_mode(1);   /* the radar, and the light node */
+	/* Only while nothing has ever been asked, in one step with the asking: a stop asked between a look at the stop
+	 * and the asking was undone by it (Codex's review 12, B-059). A stop kept from before this start counts as asked
+	 * (receiver_setting), and so does a DHCP renewal's second try. */
+	if (atomic_cas(&asked, 0, (1 << 4) | 1)) {   /* the radar, and the light node */
+		LOG_INF("BLE receiver asked to start: the network is up");
+	} else {
+		LOG_INF("receiver left as last asked (s2i_ble stop or a start by hand)");
 	}
 }
 
