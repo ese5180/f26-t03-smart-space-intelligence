@@ -294,6 +294,16 @@ class NightSummary(unittest.TestCase):
         run(self.routines, 1, start_min=61, minute=21 * 60 + 1, occupancy=UNSURE)
         self.assertEqual((self.routines.in_bed_ms, self.routines.night["bed_at"]), (None, None))
 
+    def test_in_bed_is_counted_only_to_when_the_room_went_quiet_once_known_empty(self):
+        """Codex's review 23A: in bed at 20:00, the room known empty at 21:15, and the summary said 630 min in bed."""
+        run(self.routines, 1, minute=NIGHT)
+        self.routines.note(*entered("bed"), 0, 22 * 60)
+        self.routines.note(*left("bed", lost=True), 10 * MIN_MS, 22 * 60 + 10)
+        run(self.routines, 1, start_min=75, minute=23 * 60 + 15, occupancy=lambda t: empty(15 * MIN_MS))
+        summary = next(detail for kind, detail in run(self.routines, 1, start_min=630, minute=9 * 60 + 30)
+                       if kind == "routine.night_summary")
+        self.assertEqual((summary["in_bed_min"], summary["up_at"]), (15, None), "to when it went quiet; up unknown")
+
     def test_still_in_bed_at_the_summary_is_counted_to_then(self):
         run(self.routines, 1, minute=NIGHT)
         self.routines.note(*entered("bed"), 0, 23 * 60)
@@ -357,6 +367,19 @@ class Morning(unittest.TestCase):
                     routines.note(*entered(kind, name=kind.title()), MIN_MS, MORNING)
                 self.assertEqual(kinds(run(routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
 
+    def test_out_of_one_of_two_beds_drawn_over_each_other_is_not_being_up(self):
+        """Codex's review 23A: two bed areas over each other; out of the smaller, still in the larger, and up."""
+        routines = Routines(settings(morning_on=True, morning_by="10:00"))
+        routines.note(*entered("bed", name="Bed"), MIN_MS, 6 * 60)
+        routines.note(*entered("bed", name="Inner"), MIN_MS, 6 * 60)
+        routines.note(*left("bed", name="Inner"), 60 * MIN_MS, 7 * 60)
+        in_bed = lambda t: {"state": "occupied", "since_ms": t, "in_bed": True}
+        self.assertEqual(kinds(run(routines, 5, start_min=61, minute=10 * 60, occupancy=in_bed)), ["routine.raised"])
+        routines = Routines(settings(morning_on=True, morning_by="10:00"))
+        routines.note(*entered("bed", name="Bed"), MIN_MS, 6 * 60)
+        routines.note(*left("bed", name="Bed"), 60 * MIN_MS, 7 * 60)
+        self.assertEqual(run(routines, 5, start_min=61, minute=10 * 60), [], "out of every bed: up")
+
     def test_a_track_ending_in_bed_is_not_being_up(self):
         self.routines.note(*left("bed", lost=True), MIN_MS, MORNING)
         self.assertEqual(kinds(run(self.routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
@@ -370,6 +393,7 @@ class Morning(unittest.TestCase):
         run(routines, 1, minute=10 * 60)
         routines.settings["routines"]["morning_by"] = "23:00"
         notes = routines.note(*left("bed"), 5 * MIN_MS, 11 * 60)
+        notes += routines.tick(5 * MIN_MS + 1000, 11 * 60, SEEN(0))   # up at the next look, nobody in bed (B-095)
         self.assertEqual(kinds(notes), ["routine.cleared"])
 
     def test_an_empty_room_is_someone_who_has_gone_out(self):

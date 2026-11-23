@@ -287,6 +287,10 @@ class GatewayState:
         quiet_from = max(self.someone_ms or 0, self.watching_since_ms, self.beyond_ms or 0)
         return {"state": "vacant", "since_ms": quiet_from} if now_ms - quiet_from >= vacant_ms else {"state": "unknown", "since_ms": None}
 
+    def _in_bed(self):
+        """Someone held by a bed area now, any of them (two can be drawn over each other)."""
+        return any(self.zones.state.get(zone["id"]) == "occupied" for zone in self.zones.zones if zone.get("kind") == "bed")
+
     def _up_out_of_bed(self, now_ms):
         """Someone seen now outside every bed area, with every bed known empty: for the morning rule, up (B-095). Known
         empty, not only not occupied: the first frame after a link came back, its bed still unknown, read someone lying
@@ -955,7 +959,7 @@ class GatewayState:
         reporting = not self.framed or self.reporting(now_ms)
         if not reporting:
             notes += self.care.tick(now_ms)
-        occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms)}
+        occupancy = {**self.occupancy(now_ms), "up_out_of_bed": self._up_out_of_bed(now_ms), "in_bed": self._in_bed()}
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting)
 

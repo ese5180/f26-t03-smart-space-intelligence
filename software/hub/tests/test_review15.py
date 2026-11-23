@@ -722,6 +722,39 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(title.startswith("S2I is on") for title in self.told))
         self.assertFalse(self.hub.watch_back_pending)
 
+    async def test_a_frame_let_go_by_the_next_ones_tracks_is_from_before(self):
+        """Codex's review 23A: with own_summaries the tracks wait for their cloud; frame 2's came before the pause, and
+        frame 3's tracks, after it, let frame 2 go: told as watching again on frame 2."""
+        from s2i_hub import protocol
+        self.hub.update_settings({"tracking": {"own_summaries": True}})
+        await self.settle()
+
+        def tracks(k):
+            self.hub.on_packet("gw-1", {"kind": protocol.TARGETS, "gateway_boot_id": 1, "gateway_seq": 10 * k,
+                                        "gateway_uptime_ms": 1000 + 100 * k, "source": "live_radar", "seq": 0,
+                                        "frame": k, "targets": [{"id": 1, "x_mm": 100, "y_mm": 2000}]},
+                               t_ms=self.wall_ms())
+
+        def cloud(k):
+            body = [[dx, 2000, -300, 800, 88] for dx in (-60, -20, 20, 60)]
+            for part in (0, 1):
+                self.hub.on_packet("gw-1", {"kind": protocol.POINTS, "gateway_boot_id": 1, "gateway_seq": 10 * k + 1 + part,
+                                            "gateway_uptime_ms": 1000 + 100 * k + 5 * (part + 1), "frame": k,
+                                            "part": part, "parts": 2, "points": body[2 * part:2 * part + 2]},
+                                   t_ms=self.wall_ms())
+        tracks(1)
+        cloud(1)
+        tracks(2)                                           # waits for its cloud
+        await self.switch({"privacy": {"paused": True}})
+        await self.switch({"privacy": {"paused": False}})
+        self.assertEqual(self.told[-1], f"S2I is not watching {self.room} yet")
+        tracks(3)                                           # lets frame 2 go, and waits for its own cloud
+        await self.settle()
+        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told, "frame 2 came before")
+        cloud(3)                                            # frame 3 itself
+        await self.settle()
+        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+
     async def test_s2i_switched_on_waits_for_a_frame_too(self):
         self.frame()
         await self.switch({"system": {"on": False}})
@@ -847,6 +880,15 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
             self.frame(state, n, 2500, 4000, t_ms)
         self.assertEqual(state.zones.state["bed"], "empty")
         self.assertTrue(state._up_out_of_bed(t_ms))
+
+    def test_in_one_of_two_beds_drawn_over_each_other_is_in_bed(self):
+        outer = {**self.BED, "id": "outer", "x0": -1.5, "x1": 1.5, "y0": 1.0, "y1": 3.0}
+        state = self.state([self.BED, outer])
+        for n in range(1, 140):   # in the larger, off the smaller
+            self.frame(state, n, 1300, 2700, 1000 + n * 100)
+        self.assertEqual((state.zones.state["bed"], state.zones.state["outer"]), ("empty", "occupied"))
+        self.assertTrue(state._in_bed())
+        self.assertFalse(state._up_out_of_bed(1000 + 139 * 100))
 
     def test_where_no_area_is_drawn_is_up(self):
         state = self.state([])
