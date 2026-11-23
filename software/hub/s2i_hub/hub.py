@@ -232,6 +232,10 @@ class Hub:
         self.timeline = None
         self.running = None       # running.py: whether the last Hub stopped cleanly, and this one's heartbeat
         self.listening = lambda: True   # __main__ says once uvicorn has the port (server.started)
+        # the settings' changes counted in this run, and the run's own name, said with the settings: what the page
+        # needs to tell which of two answers the Hub made later, when a read overtook a save (Codex's review 33C)
+        self.settings_version = 0
+        self.run_token = os.urandom(4).hex()
         self.recorder = Recorder(config.data_dir / "records")
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
@@ -1242,6 +1246,7 @@ class Hub:
         was = {**self.settings["voice"], "enabled": self.voice_on()}
         kept = self.safety()
         values = self.settings.update(change)
+        self.settings_version = getattr(self, "settings_version", 0) + 1   # once it is changed
         self._voice_settings(was, {**values["voice"], "enabled": self.voice_on()})
         now_safety = self.safety()
         changed = [(what, on) for what, on in now_safety.items() if kept[what] != on]

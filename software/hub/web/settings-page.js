@@ -102,6 +102,18 @@ function take(field, type) {
   return type === 'number' ? Number(field.value) : field.value.trim();
 }
 
+// Which change of the settings an answer shows: the Hub's count of them in this run, and the run's name. Two
+// answers of one run are ordered by it exactly; otherwise (another run, or a Hub that does not say) by when the
+// page asked.
+function stampOf(response) {
+  const said = response.headers?.get?.('X-Settings-Version');
+  return {run: response.headers?.get?.('X-Hub-Run') ?? '',
+          version: said === null || said === undefined || said === '' ? NaN : Number(said)};
+}
+
+// whether two stamps are of one run, with a count each: then they are ordered by it
+const counted = (a, b) => a && b && a.run === b.run && Number.isFinite(a.version) && Number.isFinite(b.version);
+
 // values with the one at path set, the rest as they were
 function withValue(values, path, value) {
   const [key, ...rest] = path.split('.');
@@ -120,6 +132,7 @@ export class SettingsPage {
     // to 31C).
     this.reads = 0;
     this.applied = 0;    // the read shown last
+    this.stamp = null;   // and which change of the settings it showed
     // path: {value, sent} a save's answer for its own field, kept over the reads shown that may not have had it (asked
     // before it was sent); a read asked after it was sent has it, or something newer. Written into the settings read, a
     // late answer put back a value older than the one read since (Codex's review 32C).
@@ -249,11 +262,17 @@ export class SettingsPage {
     return values;
   }
 
-  // A read shown: the saves' answers sent after it was asked stay over it, the rest go.
-  adopt(values, asked) {
+  // A read shown: the saves' answers it may not have had stay over it, the rest go. Of one run, by the Hub's
+  // count: a read asked after a save was sent could be answered before the Hub had it (Codex's review 33C).
+  // Otherwise by when it was asked: after the save was sent, it has it, or something newer.
+  adopt(values, asked, stamp = null) {
     this.values = values;
     this.applied = asked;
-    for (const [path, kept] of Object.entries(this.confirmed)) if (kept.sent < asked) delete this.confirmed[path];
+    this.stamp = stamp;
+    for (const [path, kept] of Object.entries(this.confirmed)) {
+      const had = counted(kept.stamp, stamp) ? stamp.version >= kept.stamp.version : kept.sent < asked;
+      if (had) delete this.confirmed[path];
+    }
   }
 
   // The settings as the Hub has them now, shown unless another read was asked for since.
@@ -263,7 +282,7 @@ export class SettingsPage {
       const response = await fetch(API);
       const values = await response.json();
       if (asked !== this.reads || !response.ok) return;
-      this.adopt(values, asked);
+      this.adopt(values, asked, stampOf(response));
       this.fill();
       this.onChange(this.shownValues());
     } catch { /* what was read last stays, with what was saved since; the next read brings the rest */ }
@@ -280,7 +299,7 @@ export class SettingsPage {
     this.radar = height;
     // the settings as read, unless read again since: a save meanwhile reads them again, and that read has it (an older
     // read here put back what was saved, Codex's review 27C)
-    if (asked === this.reads || this.values === undefined) this.adopt(values, asked);
+    if (asked === this.reads || this.values === undefined) this.adopt(values, asked, stampOf(settings));
     this.fill();
     this.showRadar();
     this.say('');
@@ -355,8 +374,11 @@ export class SettingsPage {
       // asked after it was sent is shown; with one shown, that read is newer, and the field shows it (Codex's review
       // 32C). Before the first read was in, it was written into nothing, and the save was said to have failed.
       if (latest && body && typeof body === 'object') {
-        if (readsBefore >= this.applied) {
-          this.confirmed[path] = {value: read(body, path), sent: readsBefore};
+        const stamp = stampOf(response);
+        // newer than the read shown: of one run, by the Hub's count; else when no read asked after it was sent is shown
+        const newer = counted(stamp, this.stamp) ? stamp.version > this.stamp.version : readsBefore >= this.applied;
+        if (newer) {
+          this.confirmed[path] = {value: read(body, path), sent: readsBefore, stamp};
           const values = this.shownValues();
           if (values !== undefined) this.onChange(values);
         } else if (take(field, type) === sent) {

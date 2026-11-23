@@ -99,6 +99,11 @@ class SettingsPutBack(unittest.TestCase):
                          "a read sent after a save, answered by the Hub before, is not shown over it (Codex's review 31C)")
         self.assertEqual(said["first_load"], {"said": "Saved.", "field": "23:00", "shown": "23:00"},
                          "saved before the first read was in: saved, and kept over that older read (Codex's review 32C)")
+        self.assertEqual(said["overtaken"], {"between": "21:00", "said": "Saved.", "field": "23:00", "shown": "23:00",
+                                             "room": "East wing"},
+                         "a save the Hub had after a read it answered first is kept over that read (Codex's review 33C)")
+        self.assertEqual(said["counted_late"], {"shown": "Value from other tab", "field": "Value from other tab"},
+                         "a save's answer older by the Hub's count than a read shown is not shown (Codex's review 32C)")
         for reread in ("fails", "answers"):
             self.assertEqual(said[f"late_{reread}"], {"shown": "Value from other tab", "field": "Value from other tab"},
                              f"a save's late answer is not shown over a read asked after it was sent; the read after {reread}")

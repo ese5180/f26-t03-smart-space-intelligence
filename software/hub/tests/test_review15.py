@@ -572,8 +572,25 @@ class ModelsThere(unittest.TestCase):
         hub = hub_in(folder.name)
         try:
             client = TestClient(api.create_app(hub))
-            self.assertEqual(client.put("/api/settings", json={"room_name": "East wing"}).status_code, 200)
-            self.assertEqual(client.get("/api/settings").json()["room_name"], "East wing")
+            first = client.get("/api/settings")
+            saved = client.put("/api/settings", json={"room_name": "East wing"})
+            self.assertEqual(saved.status_code, 200)
+            after = client.get("/api/settings")
+            self.assertEqual(after.json()["room_name"], "East wing")
+            # each answer says which change it shows, counted in this run, and which run (Codex's review 33C)
+            version = lambda answer: int(answer.headers["X-Settings-Version"])
+            self.assertEqual((version(saved), version(after)), (version(first) + 1, version(first) + 1))
+            self.assertEqual({first.headers["X-Hub-Run"], saved.headers["X-Hub-Run"], after.headers["X-Hub-Run"]},
+                             {first.headers["X-Hub-Run"]})
+            refused = client.put("/api/settings", json={"rest": {"night_from": "nope"}})
+            self.assertEqual(refused.status_code, 422)
+            self.assertEqual(version(client.get("/api/settings")), version(after), "nothing changed, nothing counted")
+            again = hub_in(folder.name)
+            try:
+                self.assertNotEqual(TestClient(api.create_app(again)).get("/api/settings").headers["X-Hub-Run"],
+                                    first.headers["X-Hub-Run"], "another run, another name")
+            finally:
+                again.recorder.close()
         finally:
             hub.recorder.close()
 

@@ -323,5 +323,40 @@ async function settle() {
     await settle();
     out['late_' + reread] = {shown: page.shownValues().room_name, field: room.value};
   }
+
+  // the night's start saved first, its request held at the Hub; the room's name saved and read again, the read
+  // answered before the first save was had (still 21:00); then that save, then the read after it fails. The same with
+  // the other way round: a save's answer older, by the Hub's count, than a read shown (Codex's reviews 33C and 32C).
+  page = fresh();
+  from.value = '23:00';
+  const held_from = page.change(from, 'rest.night_from', 'text');
+  room.value = 'East wing';
+  const quick_room = page.change(room, 'room_name', 'text');
+  await settle();
+  calls[1].accept({...before, room_name: 'East wing'}, 1, 't');
+  await quick_room;
+  gets[0].answer({...before, room_name: 'East wing'}, 1, 't');
+  await settle();
+  const between = page.shownValues().rest.night_from;
+  calls[0].accept({...before, room_name: 'East wing', rest: {...before.rest, night_from: '23:00'}}, 2, 't');
+  await held_from;
+  const said_after = document.getElementById('set-status').textContent;
+  gets[1].fail();
+  await settle();
+  out.overtaken = {between, said: said_after, field: from.value, shown: page.shownValues().rest.night_from,
+                   room: page.shownValues().room_name};
+  page = fresh();
+  room.value = 'Value from first tab';
+  const counted_late = page.change(room, 'room_name', 'text');
+  await settle();
+  page.refresh();
+  await settle();
+  gets[0].answer({...before, room_name: 'Value from other tab'}, 2, 't');
+  await settle();
+  calls[0].accept({...before, room_name: 'Value from first tab'}, 1, 't');
+  await counted_late;
+  gets[1].fail();
+  await settle();
+  out.counted_late = {shown: page.shownValues().room_name, field: room.value};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);
