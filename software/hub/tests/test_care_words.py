@@ -54,6 +54,9 @@ class AnnounceCare(unittest.TestCase):
         self.assertEqual(steps["its check, then its alarm"], ["", "Is everyone OK?"])
         self.assertEqual(steps["its alarm"], ["", "Someone may need help"])
         self.assertEqual(steps["two rooms"], ["", "Someone may need help (Room 12)"], "the louder, with its room")
+        self.assertEqual(steps["practice"], ["", "Practice: someone may need help"])
+        self.assertEqual(steps["practice, then a real alarm"], ["", "Someone may need help (Gateway)"],
+                         "a real room's before practice of the same stage (Codex's review 22C)")
 
 
 PUT_BACK = Path(__file__).resolve().parent / "js" / "settings_put_back.js"
@@ -68,7 +71,8 @@ class SettingsPutBack(unittest.TestCase):
         done = subprocess.run([*command, str(PUT_BACK), str(WEB / "settings-page.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        self.assertEqual(json.loads(done.stdout), {"room": "Room 1", "from": "22:4"})
+        self.assertEqual(json.loads(done.stdout), {"room": "Room 1", "from": "22:4", "same_field": "22:4"},
+                         "typed in again while refused, the same field keeps the new words (Codex's review 22C)")
 
 
 CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
@@ -83,10 +87,12 @@ class ClosingBack(unittest.TestCase):
         done = subprocess.run([*command, str(CLOSING), str(WEB / "closing.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        looks, first, after = json.loads(done.stdout)
+        looks, first, after, other = json.loads(done.stdout)
         self.assertEqual(looks, {"looks_in_the_air": 1}, "one look at a time")
-        self.assertEqual(first["after_first"], "shown")
+        self.assertEqual((first["after_first"], first["title"]), ("shown", "S²I Hub is running again"))
         self.assertEqual(after, {"after_back": "hidden"})
+        self.assertEqual(other, {"other_program": "S²I Hub is closed"},
+                         "another program answering 200 is not the Hub back (Codex's review 22C)")
 
 
 EVENTS = Path(__file__).resolve().parent / "js" / "events_kept.js"
@@ -100,7 +106,9 @@ class EventsKept(unittest.TestCase):
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
-        earlier, live, latest, many = json.loads(done.stdout)
+        earlier, live, latest, many, crossed = json.loads(done.stdout)
+        self.assertEqual(crossed, {"crossed": 200, "behind": False, "oldest": 4801, "newest": 5000},
+                         "an earlier page answered after Show latest is not mixed in (Codex's review 22C)")
         self.assertEqual(earlier, {"after_earlier": 1000, "behind": True, "latest_shown": True, "oldest": 3801,
                                    "newest": 4800}, "further back, the newest go; Show latest is offered")
         self.assertEqual(live["after_live"], 1000, "showing earlier ones, a new one waits for Show latest")

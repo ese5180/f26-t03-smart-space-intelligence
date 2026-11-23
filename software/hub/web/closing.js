@@ -68,7 +68,10 @@ export class Closing {
       if (asking) return;
       asking = true;
       try {
-        const there = (await fetch('/api/windows', {cache: 'no-store'})).ok;
+        // the Hub, by its own answer: any page that answers 200 on the port was taken for it (Codex's review 22C)
+        const answer = await fetch('/api/windows', {cache: 'no-store'});
+        const said = answer.ok ? await answer.json().catch(() => null) : null;
+        const there = said !== null && typeof said === 'object' && 'open' in said;
         if (there && round === this.round) this.cameBack();
       } catch { /* still closed */ } finally {
         asking = false;

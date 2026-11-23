@@ -39,5 +39,13 @@ vm.runInContext(`${src}
   refuse();                                       // the refusal comes back late
   await saving;
   out = {room: room.value, from: from.value};
+  // the same field typed in again while its first value is being refused (Codex's review 22C)
+  from.value = '23:00';
+  const again = page.change(from, 'rest.night_from', 'text');
+  await null;
+  from.value = '22:4';
+  refuse();
+  await again;
+  out.same_field = from.value;
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

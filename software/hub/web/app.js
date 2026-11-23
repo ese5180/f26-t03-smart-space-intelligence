@@ -286,6 +286,7 @@ let pickedZone = null;
 let timeline = [];
 let events = [];        // History's list: from the Hub's store, a page at a time, as far back as it goes
 let eventsBehind = false;   // it shows earlier events, the newest left out to keep it to EVENTS_KEPT (Show latest)
+let eventsAsked = 0;        // counts the asks for a page of History: only the last one's answer is used
 const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
@@ -1092,7 +1093,10 @@ function announceCare(g) {
   for (const c of liveConcerns()) {
     if (!shown.some((s) => s.g.id === c.g.id)) shown.push(c);
   }
-  const best = shown.sort((a, b) => b.rank - a.rank || (b.card ? 1 : 0) - (a.card ? 1 : 0))[0];
+  // a real room before practice or a recording of the same stage: on Practice, its card's alarm kept a real one from
+  // being said at all (Codex's review 22C); then the card before the bar
+  const real = (s) => (s.g.kind === 'gateway' ? 1 : 0);
+  const best = shown.sort((a, b) => b.rank - a.rank || real(b) - real(a) || (b.card ? 1 : 0) - (a.card ? 1 : 0))[0];
   const region = $('care-announce');
   if (!best) {
     announcedKey = null;   // over: the next one is said, whatever its title
@@ -1470,12 +1474,16 @@ async function loadEvents(earlier = false) {
   const asked = selected;
   const filter = $('event-filter').value;
   if (!asked) return;
+  // the last asked for is what is shown: an earlier page answered after Show latest went into the latest page,
+  // 1000 ids missing between (Codex's review 22C)
+  const ask = ++eventsAsked;
   const query = new URLSearchParams({gateway: asked, limit: EVENTS_PAGE, skip: 'zone.state'});
   if (filter !== 'all') query.set('group', filter);
   if (earlier && events.length) query.set('before_id', events[0].id);
   const response = await fetch(`/api/timeline?${query}`);
-  if (!response.ok || asked !== selected || filter !== $('event-filter').value) return;
+  if (!response.ok || ask !== eventsAsked || asked !== selected || filter !== $('event-filter').value) return;
   const rows = await response.json();
+  if (ask !== eventsAsked) return;
   const last = rows.at(-1)?.id ?? 0;   // what came over the socket while this was asked for stays (third review)
   events = earlier ? [...rows, ...events] : [...rows, ...events.filter((e) => e.id > last)];
   if (!earlier) eventsBehind = false;

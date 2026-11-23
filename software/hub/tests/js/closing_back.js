@@ -11,7 +11,11 @@ const ctx = {
   console, JSON, Object, Promise, String,
   document: {getElementById: el, createElement: () => ({})},
   answers: [], ticks: [], out: [],
-  fetch: () => new Promise((resolve) => ctx.answers.push(() => resolve({ok: true}))),
+  page: {open: 1},   // what the port answers: the Hub's own, or another program's page
+  fetch: () => new Promise((resolve) => ctx.answers.push(() => resolve({ok: true, json: async () => {
+    if (ctx.page === null) throw new SyntaxError('not JSON');
+    return ctx.page;
+  }}))),
   setInterval: (fn) => { ctx.ticks.push(fn); return ctx.ticks.length; },
   clearInterval: () => {},
   setTimeout: () => 0, clearTimeout: () => {},
@@ -27,13 +31,22 @@ vm.runInContext(`${src}
   tick();                             // the next comes round while it is in the air
   out.push({looks_in_the_air: answers.length});
   answers[0]();                       // the Hub is there
-  for (let i = 0; i < 5; i++) await null;
+  for (let i = 0; i < 20; i++) await null;
   out.push({after_first: screen.hidden === false ? 'shown' : 'hidden', title: document.getElementById('closed-title').textContent});
   closing.back();                     // Back
   for (const answer of answers.slice(1)) answer();   // anything else in the air answers now
   tick();
   for (const answer of answers.slice(1)) answer();
-  for (let i = 0; i < 5; i++) await null;
+  for (let i = 0; i < 20; i++) await null;
   out.push({after_back: screen.hidden ? 'hidden' : 'shown'});
+  // another program on the port, answering 200 with a page of its own (Codex's review 22C)
+  page = null;
+  const other = new Closing(() => false, () => {});
+  other.gone();
+  const before = answers.length;
+  ticks[ticks.length - 1]();
+  answers[before]();
+  for (let i = 0; i < 20; i++) await null;
+  out.push({other_program: document.getElementById('closed-title').textContent});
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

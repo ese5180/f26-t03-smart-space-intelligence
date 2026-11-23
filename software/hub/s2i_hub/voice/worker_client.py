@@ -149,14 +149,13 @@ def missing(python, models, mode="full", tts="0.6B"):
         gaps.append(f"the voice environment ({python}); run install.ps1 -Voice")
     if lacking(W.KWS_DIR, W.KWS_FILES):
         gaps.append(f"the model {W.KWS_DIR} in {models} ({', '.join(lacking(W.KWS_DIR, W.KWS_FILES))}); run install.ps1 -Voice")
-    if (models / W.ASR_CPU_DIR).exists():
+    chosen = W.recogniser(models, mode, has_cuda())   # as the worker chooses it
+    if chosen == "cpu":
         # the worker takes this one whenever its folder is there, whole or not
         if lacking(W.ASR_CPU_DIR, W.ASR_CPU_FILES):
             gaps.append(f"the model {W.ASR_CPU_DIR} in {models} is not whole "
                         f"({', '.join(lacking(W.ASR_CPU_DIR, W.ASR_CPU_FILES))}); run install.ps1 -Voice")
-    elif mode == "full" and W.local_model(models, W.ASR_MODEL) != W.ASR_MODEL and has_cuda():
-        pass   # the GPU one
-    elif lacking(W.SENSEVOICE_DIR, W.SENSEVOICE_FILES):
+    elif chosen == "sensevoice" and lacking(W.SENSEVOICE_DIR, W.SENSEVOICE_FILES):
         gaps.append(f"a model to write down speech on this computer ({W.ASR_CPU_DIR} or {W.SENSEVOICE_DIR}) in "
                     f"{models}; run install.ps1 -Voice")
     voice = W.TTS_MODELS.get(tts, W.TTS_MODELS["0.6B"])

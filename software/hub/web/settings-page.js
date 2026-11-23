@@ -252,12 +252,15 @@ export class SettingsPage {
       this.putBack(field, path, type);   // kept on: the switch goes back
       return;
     }
+    const sent = take(field, type);
     try {
-      const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, take(field, type)))});
+      const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, sent))});
       const body = await response.json().catch(() => null);
       const ours = path.startsWith('homeassistant.');
       if (!response.ok) {
-        this.putBack(field, path, type);
+        // put back only what was sent: typed in again while it was being refused, the new words stay (Codex's
+        // review 22C), and they are sent when that field changes
+        if (take(field, type) === sent) this.putBack(field, path, type);
         this.say(this.reason(body?.detail), true);
         if (ours) this.note(this.reason(body?.detail), true);
         else this.fieldError(field, this.reason(body?.detail));

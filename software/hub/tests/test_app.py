@@ -51,6 +51,20 @@ class Launching(unittest.TestCase):
         window.assert_not_called()
         self.assertIn("has not said it is S²I Hub", said.call_args.args[0])
 
+    def test_started_here_the_port_is_looked_at_once_and_busy_is_waited_for(self):
+        """Codex's review 22C: after starting the Hub, "hub" then "busy" from two looks warned with no wait."""
+        with mock.patch.object(app, "port_holder", side_effect=[None, "hub", "busy"]), \
+                mock.patch.object(app, "start_hub"), mock.patch.object(app, "open_window") as window, \
+                mock.patch.object(app, "say") as said:
+            app.main()
+        window.assert_called_once()
+        said.assert_not_called()
+        with mock.patch.object(app, "port_holder", side_effect=[None, "busy", "busy", "hub"]), \
+                mock.patch.object(app, "start_hub"), mock.patch.object(app, "open_window") as window, \
+                mock.patch.object(app.time, "sleep"):
+            app.main()
+        window.assert_called_once()
+
     def test_a_busy_hub_that_then_says_so_gets_its_window(self):
         with mock.patch.object(app, "port_holder", side_effect=["busy", "busy", "hub"]), \
                 mock.patch.object(app, "start_hub") as start, mock.patch.object(app, "open_window") as window, \

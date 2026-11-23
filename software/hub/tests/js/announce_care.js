@@ -46,5 +46,9 @@ step('its check, then its alarm', [room('gw-1', 'check', 20000)], 'gw-1');
 step('its alarm', [room('gw-1', 'alert', 20000)], 'gw-1');
 // two rooms: a check on the card, another room's alarm on the bar
 step('two rooms', [room('gw-1', 'check', 30000), {...room('gw-2', 'alert', 31000), board: {name: 'Room 12'}}], 'gw-1');
+// on Practice, its alarm on the card, and then a real room's (Codex's review 22C)
+const practice = {...room('sim', 'alert', 40000), kind: 'simulator'};
+step('practice', [practice], 'sim');
+step('practice, then a real alarm', [practice, room('gw-1', 'alert', 41000)], 'sim');
 `, ctx);
 for (const line of vm.runInContext('out', ctx)) console.log(JSON.stringify(line));

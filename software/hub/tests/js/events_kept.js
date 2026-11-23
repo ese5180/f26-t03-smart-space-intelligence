@@ -14,7 +14,7 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
-const parts = ['events', 'eventsBehind', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
+const parts = ['events', 'eventsBehind', 'eventsAsked', 'EVENTS_PAGE', 'EVENTS_KEPT', 'loadEvents', 'addEvent'].filter((p) =>
   new RegExp(`^(async function|function|const|let) ${p}\\b`, 'm').test(src));
 const els = {};
 const el = (id) => (els[id] ??= {id, hidden: true, value: 'all', children: [], prepend(row) { this.children.unshift(row); },
@@ -31,8 +31,11 @@ const ctx = {
     const limit = Number(query.get('limit'));
     const rows = [];
     for (let id = Math.max(1, before - limit); id < before; id++) rows.push({id, kind: 'zone.entered', t_ms: id});
-    return {ok: true, json: async () => rows};
+    const reply = {ok: true, json: async () => rows};
+    if (!ctx.holding) return reply;
+    return new Promise((resolve) => ctx.pending.push(() => resolve(reply)));   // answered when the test says
   },
+  holding: false, pending: [],
 };
 vm.createContext(ctx);
 vm.runInContext(`${parts.map(take).join('\n')}
@@ -47,5 +50,16 @@ vm.runInContext(`${parts.map(take).join('\n')}
   out.push({after_latest: events.length, behind: eventsBehind, newest: events.at(-1).id});
   for (let n = 0; n < 1200; n++) addEvent({id: ${NEWEST} + 2 + n, kind: 'zone.entered', t_ms: 1});
   out.push({after_many_live: events.length, rows: $('event-rows').children.length});
+  // Show earlier and then Show latest, the latest answered first (Codex's review 22C)
+  await loadEvents(false);
+  for (let i = 0; i < 5; i++) await loadEvents(true);
+  holding = true;
+  const earlier = loadEvents(true);
+  const latest = loadEvents(false);
+  pending[1]();
+  await latest;
+  pending[0]();
+  await earlier;
+  out.push({crossed: events.length, behind: eventsBehind, oldest: events[0].id, newest: events.at(-1).id});
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

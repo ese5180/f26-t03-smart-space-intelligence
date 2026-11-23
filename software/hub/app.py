@@ -115,7 +115,9 @@ def main():
         holder = held_until_known()
     elif holder is None:
         start_hub()
-        holder = held_until_known() if port_holder() == "busy" else port_holder()
+        holder = port_holder()   # once: looked at twice, "hub" then "busy" warned with no wait (Codex's review 22C)
+        if holder == "busy":
+            holder = held_until_known()
         if holder is None:
             say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
             return

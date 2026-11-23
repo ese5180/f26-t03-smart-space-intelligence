@@ -52,6 +52,18 @@ SENSEVOICE_FILES = {"model": "model.int8.onnx", "tokens": "tokens.txt"}
 ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
 
 
+def recogniser(models, mode, cuda):
+    """Which model writes down what is said, as load takes it and as worker_client.missing looks for it: "cpu" whenever
+    its folder is here, "gpu" in full with CUDA and the GPU model here, else "sensevoice". With CUDA and the GPU model
+    not here, load went to fetch it while the check had said SenseVoice would do (Codex's review 22C)."""
+    models = Path(models)
+    if (models / ASR_CPU_DIR).exists():
+        return "cpu"
+    if mode == "full" and cuda and local_model(models, ASR_MODEL) != ASR_MODEL:
+        return "gpu"
+    return "sensevoice"
+
+
 def local_model(models, repo):
     """The folder of repo's files already on this computer, or repo itself when there is none (then it is fetched).
     Given the name, every start asked Hugging Face first (the log said "unauthenticated requests to the HF Hub"), and
@@ -388,7 +400,8 @@ class Worker:
         except Exception:
             self.aec = None
         self.asr_cpu = None
-        if (self.models / ASR_CPU_DIR).exists():
+        chosen = recogniser(self.models, self.mode, torch.cuda.is_available())
+        if chosen == "cpu":
             d = self.models / ASR_CPU_DIR
             self.asr_cpu = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
                 **{key: str(d / name) for key, name in ASR_CPU_FILES.items()}, num_threads=4,
@@ -396,7 +409,7 @@ class Worker:
             self.asr = None
             self.asr_name = "Qwen3-ASR-0.6B int8 (CPU)"
             self.recognise(np.zeros(RATE, np.float32))
-        elif self.mode == "full" and torch.cuda.is_available():
+        elif chosen == "gpu":
             from transformers import AutoModelForMultimodalLM, AutoProcessor
             asr_model = local_model(self.models, ASR_MODEL)
             self.processor = AutoProcessor.from_pretrained(asr_model, cache_dir=self.models / "hf")

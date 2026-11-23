@@ -448,6 +448,27 @@ class ModelsThere(unittest.TestCase):
             self.whole(models, WK.ASR_CPU_DIR, {k: v for k, v in WK.ASR_CPU_FILES.items() if k != "encoder"})
             self.assertEqual(missing(system.executable, models, "light", "0.6B"), [])
 
+    def test_the_check_and_the_worker_choose_the_same_recogniser(self):
+        """Codex's review 22C: CUDA, no GPU model here and SenseVoice here: the check said SenseVoice would do, and the
+        worker went to fetch the GPU model."""
+        import os
+        import sys as system
+        from s2i_hub.voice import worker_client
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HF_HOME": folder, "HF_HUB_CACHE": folder}):
+            models = Path(folder)
+            self.whole(models, WK.KWS_DIR, WK.KWS_FILES)
+            self.whole(models, WK.SENSEVOICE_DIR, WK.SENSEVOICE_FILES)
+            self.snapshot(models, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
+            self.assertEqual(WK.recogniser(models, "full", True), "sensevoice", "no GPU model here: not fetched")
+            with mock.patch.object(worker_client, "has_cuda", return_value=True):
+                self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [])
+            self.snapshot(models, WK.ASR_MODEL)
+            self.assertEqual(WK.recogniser(models, "full", True), "gpu")
+            self.assertEqual(WK.recogniser(models, "full", False), "sensevoice")
+            self.assertEqual(WK.recogniser(models, "light", True), "sensevoice")
+            (models / WK.ASR_CPU_DIR).mkdir()
+            self.assertEqual(WK.recogniser(models, "full", True), "cpu", "the CPU one whenever its folder is here")
+
     def test_the_gpu_model_alone_needs_cuda(self):
         import os
         import sys as system
