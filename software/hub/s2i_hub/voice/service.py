@@ -14,6 +14,7 @@ What was said stays in memory for the page; the timeline keeps what it meant, an
 import array
 import asyncio
 from collections import deque
+from difflib import SequenceMatcher
 import itertools
 import math
 import queue
@@ -21,6 +22,7 @@ from pathlib import Path
 import time
 
 from . import brain, llm, lmstudio, replies, room_facts
+from . import understand as U
 from .assistant import Assistant
 from .gateway_link import GatewayLink
 from .link import MIC_PLAYING, RATE, find_port
@@ -29,8 +31,8 @@ from .worker_client import WorkerClient, missing
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
 SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to load
 ALERT_VOLUME = 60            # the question, "staff are told", "help" and the siren are never quieter than this
-ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told", "confirm_help", "help_unset", "told_unset")
-UNREACHED_FOR_MS = 10 * 60_000   # a message to staff that failed on every way this recently: it says nobody was reached
+ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told", "confirm_help", "help_unset", "told_unset",
+              "help_trying", "told_trying", "told_sent", "fine_noted")
 PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clause can take this long
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
@@ -92,6 +94,7 @@ class VoiceService:
         self.saying = None              # what is being said now, for the page
         self.prepared = None
         self.recent = deque(maxlen=RECENT)
+        self.said_log = deque(maxlen=8)   # (time, its own words, cleaned): heard back, they are no one's call (echo)
 
     @property
     def settings(self):
@@ -293,23 +296,36 @@ class VoiceService:
 
     # What the assistant asks of the room (act)
 
-    UNREACHED = {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"}
+    # What it says of telling staff, by what is known of this alert's message (hub.alert_state): never that they are on
+    # their way, which nothing here can know (review of 11/23, B-153; Codex's review of 6f366f7)
+    SAYS = {"none": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"},
+            "failed": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"},
+            "sent": {"help": "help_trying", "told": "told_sent", "fine_told": "fine_noted"},
+            "trying": {"help": "help_trying", "told": "told_trying", "fine_told": "fine_noted"}}
+
+    ECHO_S = 15   # its own words heard back this long after it began them
+
+    def echo(self, text):
+        """Whether what was heard is its own words come back through the microphone: most of one thing it said in the
+        last seconds. "要不要我现在就叫工作人员过来？" heard back was a call for help (Codex's review of 6f366f7). A
+        short answer inside it ("叫工作人员") is not most of it, so it is still heard."""
+        said = U.clean(text)
+        if len(said) < 4:
+            return False
+        now = time.time()
+        return any(now - when <= self.ECHO_S and len(said) >= .6 * len(words)
+                   and SequenceMatcher(None, said, words).ratio() >= .7 for when, words in self.said_log)
 
     def _honest(self, key):
-        """"Staff are coming" only when they can be: with no way of telling them set up, or every way failing the last
-        time, it says the alarm is raised but nobody reached, and to call out (review of 11/23, B-153: it promised staff
-        were on their way with nothing set up to tell them)."""
-        if key not in self.UNREACHED:
+        if key not in self.SAYS["trying"]:
             return key
         try:
-            ways = self.hub.staff()["ways"]
-            last = self.hub.staff_last.get(self.gateway() or "")
-            failed = (isinstance(last, dict) and last.get("all_failed") is True
-                      and time.time() * 1000 - last["t_ms"] < UNREACHED_FOR_MS)
-            unreached = (isinstance(ways, list) and not ways) or failed
+            state = self.hub.alert_state(self.gateway() or "")
+            if state is None and not self.hub.staff()["ways"]:
+                state = "none"   # no alert yet, and no way of telling anyone set up
         except Exception:
-            return key   # never a reason to say nothing
-        return self.UNREACHED[key] if unreached else key
+            state = None
+        return self.SAYS.get(state if state in self.SAYS else "trying")[key]   # unknown: only what is known, that it is trying
 
     def say(self, key, lang, chime=False, then=None, text=None, parts=None):
         """Says a fixed reply (key), its own words (text), or several of either one after another (parts, as (key,
@@ -323,6 +339,7 @@ class VoiceService:
                 spoken.append((words, voice, not own))
         words = " ".join(w for w, _, _ in spoken)
         self.saying = {"text": words, "lang": spoken[0][1]}
+        self.said_log.append((time.time(), U.clean(words)))
         if self.recent and self.recent[-1].get("reply") is None and time.time() - self.recent[-1]["t"] < 15:
             self.recent[-1]["reply"] = words
         # then only once words were heard: after a restart the question and "told" came out as the chime alone (the

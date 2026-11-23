@@ -45,7 +45,7 @@ ABILITY_WORDS = re.compile(r"你(都)?(能|会|可以)(帮我)?(做|干)(些)?(�
                            r"何ができ|뭘 할 수 있|무엇을 할 수 있|qué puedes hacer|que (peux|sais)-tu faire|was kannst du", re.I)
 
 # A call for help in a conversation with the assistant.
-CALLS = re.compile(r"救命|救救我|救我|快来人|来人(啊|呀|哪)|有人吗|有没有人|帮帮忙|叫救护车|打120|help me|call (an )?ambulance|call 911|call 999|emergency|"
+CALLS = re.compile(r"救命|救救我|救我|快来人|来人(啊|呀|哪)|有人吗|有没有人|帮帮忙|叫救护车|打120|help me|call (an )?ambulance|call 911|call 999|call 112|emergency|"
                    r"助けて|살려|도와주세요|도와줘|socorro|ayuda|au secours|hilfe", re.I)
 # With nobody speaking to the assistant, only a sentence that is nothing but a call counts: "help me find the remote" or
 # "这个电视剧救命啊太好笑了" is not one.
@@ -381,11 +381,17 @@ def call_alone(text):
 # ("快来，吃饭了", "救命，太好笑了" is ordinary talk beside a strong one): with nobody speaking to the assistant, those
 # are asked about first, and only these, with nothing but distress beside them, tell staff at once (review of 11/23,
 # B-011: two alarms in one night with nobody needing help).
-STRONG_CALL = re.compile(r"((救命|救救我|救我|快来人|来人(啊|呀|哪)|help me|help|somebody help( me)?|someone help( me)?|please help( me)?|"
-                         r"叫救护车|打120|打一二零|call (an )?ambulance|call 911|call 999|call 112|"
-                         r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
-# Having fallen and not being able to get up says it all, said to nobody in particular (B-030)
-CANNOT_GET_UP = re.compile(r"起不来|起不了|爬不起来|站不起来|动不了|(can ?not|can'?t|unable to) (get|stand) up|can'?t move", re.I)
+STRONG_CALL = re.compile(
+    r"(((请|麻烦|快|赶快|赶紧|please)\s*)?"
+    r"(救命|救救我|救我|快来人|来人(啊|呀|哪)|help me|help|somebody help( me)?|someone help( me)?|please help( me)?|"
+    r"(快)?(叫|喊|找)(一下|个)?(护士|医生|大夫|救护车)|快叫人|打120|打一二零|"
+    r"(call|get)( me)? (an? |the )?(ambulance|nurse|doctor)|call 911|call 999|call 112|"
+    r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
+# Words that only ask nicely or hurry: beside a call they are not ordinary talk ("Help me, please!" was asked about)
+POLITE_ONLY = re.compile(r"((please|pls|quick|quickly|now|right now|hurry|请|拜托|求求你|求你了|快|快点|快快|赶快|马上|现在)\s*(啊|呀|吧)?\s*)+", re.I)
+# Having fallen and not being able to get up says it all, said to nobody in particular (B-030); not of someone else
+CANNOT_GET_UP = re.compile(r"(?<![他她它])(起不来|起不了|爬不起来|站不起来|动不了)|"
+                           r"\bi (can ?not|can'?t|am unable to) (get|stand) up|\bi can'?t move", re.I)
 CLAUSE_BREAK = re.compile(r"[，,。！？!?；;.]+")
 
 
@@ -394,11 +400,13 @@ def strong_call(text):
     return bool(said) and STRONG_CALL.fullmatch(said) is not None
 
 
-def unprompted_call(text):
-    """What a sentence said to nobody in particular asks of the Hub: "tell" (staff at once), "ask" (whether to call
-    staff, first), or None. Tell: a strong call, or a weak one beside a clause of distress, with no ordinary talk beside
-    it; or having fallen and not getting up. Ask: any other call, or any other clause of distress."""
+def call_level(text):
+    """What a sentence asks of the Hub by its words alone, in any state: "tell" (staff at once), "ask" (whether to call
+    staff, first), or None. Tell: a strong call, or a weak one beside a clause of distress, with nothing but asking
+    nicely or hurrying beside it; or having fallen and not getting up, said of themselves and not taken back. Ask: any
+    other call, or any other clause of distress (review of 11/23, B-011, B-030; Codex's review of 6f366f7)."""
     parts = [part for part in CLAUSE_BREAK.split(text or "") if part.strip() and not filler(part)]
+    parts = [part for part in parts if not POLITE_ONLY.fullmatch(clean(part))] or parts
     if not parts:
         return None
     strong = [strong_call(part) for part in parts]
@@ -408,8 +416,9 @@ def unprompted_call(text):
     # ("这个电视剧救命啊太好笑了")
     distress = [not c and by_rules(CALLS.sub(" ", clean(part))).kind == HELP for part, c in zip(parts, calls)]
     talk = [not c and not d for c, d in zip(calls, distress)]
-    whole = clean(text)
-    if FALLEN.search(whole) and CANNOT_GET_UP.search(whole) and not FINE_WORDS.search(whole):
+    whole = NEGATED.sub(" ", clean(text))   # "我没有摔倒，我只是说他起不来" is neither
+    if (FALLEN.search(whole) and CANNOT_GET_UP.search(whole) and not FINE_WORDS.search(whole)
+            and not re.search(r"没有?摔|\bdidn'?t fall\b|\bnot fall", clean(text), re.I)):
         return "tell"
     if not any(talk) and (any(strong) or (any(weak) and any(distress))):
         return "tell"
@@ -418,19 +427,38 @@ def unprompted_call(text):
     return None
 
 
+unprompted_call = call_level
+
+
+def distress_only(text):
+    """Every part of it a call or distress, nothing of ordinary talk: as the answer to "shall I call the staff?", that
+    is a yes ("我起不来"), and "救命，太好笑了" is not (Codex's review of 6f366f7)."""
+    parts = [part for part in CLAUSE_BREAK.split(text or "") if part.strip() and not filler(part)]
+    parts = [part for part in parts if not POLITE_ONLY.fullmatch(clean(part))]
+    return bool(parts) and all(strong_call(part) or call_alone(part) or by_rules(CALLS.sub(" ", clean(part))).kind == HELP
+                               for part in parts)
+
+
 # What makes a sentence a call only by words people use for any favour ("帮我", "help", "需要人", "叫人", "快来"):
 # awake, "帮我查一下天气" told staff at once (review of 11/23, B-012). Such a sentence is asked about first.
-GENERIC_HELP = re.compile(r"(?<![帮幫])(帮(帮)?我|幫我)|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|叫人|"
-                          r"\bhelp( me)?\b|\bi need (someone|help|a hand)\b|\bget (someone|somebody|help)\b|"
+GENERIC_HELP = re.compile(r"(?<![帮幫])(帮(帮)?我|幫我)|需要(帮助|帮忙|人)|要(帮助|帮忙)|快来|(叫|喊|找)(一下|个|一个)?人|"
+                          r"\bhelp( me)?\b|\bi need (someone|somebody|help|a hand)\b|\bget (someone|somebody|help)\b|"
                           r"\bcall (someone|somebody)\b", re.I)
 
 
 def only_generic_help(text):
-    """A call by the rules only for words said for any favour: without them, nothing in it is a call."""
+    """A call by the rules only for words said for any favour: without them, nothing in it is a call ("帮我叫个人给客人送
+    毛巾", "Can you help me? I need someone to carry a bag.": Codex's review of 6f366f7)."""
     said = clean(text)
     if not said or strong_call(said) or call_alone(said):
         return False
     return by_rules(GENERIC_HELP.sub(" ", said)).kind != HELP
+
+
+def explicit_help(text):
+    """Said to the assistant: a call it acts on at once. Anything the rules call help that is more than words said for
+    any favour, or a call in any state (call_level "tell")."""
+    return call_level(text) == "tell" or (by_rules(text).kind == HELP and not only_generic_help(text) and distress_only(text))
 
 
 # As an answer, or just after "I'm fine", someone not waking or collapsing is a call whoever it is said of; in talk only

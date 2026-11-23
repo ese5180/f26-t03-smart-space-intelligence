@@ -111,6 +111,7 @@ class Hub:
         # gateway -> the last message to staff about someone there: when, and which ways failed. Per room and only care
         # messages: a practice reminder that went through made a real room's failed alarm read "told" (third review)
         self.staff_last = {}
+        self.alert_states = {}    # room -> the latest alert's message to staff: alert_state()
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
         self.drill = None
@@ -363,8 +364,13 @@ class Hub:
     def _send_alert(self, state, detail):
         """Replays never call anyone. Practice says so in the message, so nobody runs to an empty room."""
         practice = state.kind == "simulator"
+        notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
+            self._alert_state(state.id, "none")
             return
+        # What the voice may say of this alert: staff told, being tried, or nobody to tell (review of 11/23, B-153).
+        # Home Assistant is not a way of telling them: its state going out says nobody has seen it.
+        self._alert_state(state.id, "trying" if notify_set else "none")
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else ''}Please check on {room}"
@@ -445,6 +451,7 @@ class Hub:
     async def _send(self, state, title, message, urgent, care=False):
         """An urgent message that did not go is tried again after 10, 30 and 60 s, rather than at the next reminder
         5 min later (fifth review, 11/21)."""
+        began = wall_ms()
         for wait_s in (*RESEND_S, None):
             results = await notify.send(self.settings["notify"], title, message, urgent=urgent)
             for channel, error in results:
@@ -453,9 +460,22 @@ class Hub:
             if results and care:
                 self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in results if error],
                                              "all_failed": all(error for _, error in results)}
+                current = self.alert_states.get(state.id)
+                if current is not None and current["since_ms"] <= began and current["state"] != "sent":
+                    # this alert's own result: a service took it, or every way failed this time
+                    current["state"] = "sent" if any(error is None for _, error in results) else "failed"
             if not urgent or wait_s is None or not any(error for _, error in results):
                 return
             await asyncio.sleep(wait_s)
+
+    def _alert_state(self, gateway_id, value):
+        self.alert_states[gateway_id] = {"state": value, "since_ms": wall_ms()}
+
+    def alert_state(self, gateway_id):
+        """The latest alert's message to staff in this room: "trying" (not answered yet), "sent" (a service took it),
+        "failed" (every way failed) or "none" (no way set up); None before any alert. Nothing here says staff have
+        read it, let alone that they are on their way."""
+        return (self.alert_states.get(gateway_id) or {}).get("state")
 
     def staff(self):
         """Who hears when staff are told, for the page: the card said "Staff have been told" with no way of telling

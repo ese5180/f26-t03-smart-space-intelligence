@@ -45,8 +45,7 @@ SIREN_MS = 30_000         # how long that siren sounds: 6 rounds of 3.2 s and 5 
 TOLD_MOST_MS = 12_000     # "staff are told" not over this long after it was begun: the siren sounds anyway
 ASK_MOST_MS = 25_000      # a question not over this long after it was begun was never heard: it is asked again
 CALLS_AFTER_FINE_MS = 20_000   # after "I'm fine", a call or "I feel unwell" needs no name this long
-UNPROMPTED_AGAIN_MS = 30_000   # asked "shall I call the staff?" about a call said to nobody: another this soon tells them
-UNPROMPTED_EVERY_MS = 120_000  # and that is asked at most this often
+REFUSED_MS = 120_000           # after "no" to "shall I call the staff?", what may be a call is not asked about again this long
 REMIND_MS = 30_000        # "staff are told" said again, on its name or a call during a quiet alarm, at most this often
 THINK_FILLER_S = 1.5      # the model has not answered this long: "let me think", so the room knows it was heard
 FILLER_WAIT_S = 4.0       # an answer waits at most this long for "let me think" to finish
@@ -92,6 +91,7 @@ class Assistant:
         self.keyword_ms = None       # when the keyword spotter last heard a wake word that no sentence has used yet
         self.confirming_ms = None    # when it asked whether to call the staff, the model having heard a call for help
         self.unprompted_ms = None    # when it last asked that about a call said to nobody in particular
+        self.refused_ms = None       # when the answer to it was no
         self.confirm_pending = None  # that question is to be said; the wait for its answer starts once it has been
         self.stretch_ms = None       # when the stretch of speech being heard (or last heard) began
         self.quiet_ms = 0            # when that speech stopped; None while someone is speaking
@@ -538,6 +538,19 @@ class Assistant:
             return U.Meaning("wake")
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
         awake = (self.awake_until is not None and now < self.awake_until) or woke
+        echo = getattr(self.act, "echo", None)
+        if echo is not None and echo(said):
+            # Its own words heard back: "要不要我现在就叫工作人员过来？" read as a call (Codex's review of 6f366f7)
+            self._note(U.Meaning(U.NONE, source="echo"), text, lang, woke)
+            return U.Meaning(U.NONE, source="echo")
+        if U.call_level(said) == "tell" and (awake or confirming or self.voice["help_anytime"]):
+            # A clear call counts the same whatever is going on: waiting for yes or no, in a conversation or not
+            # ("Call 112" after "有人吗？" was no answer, and awake it was not understood: Codex's review of 6f366f7)
+            self._note(U.Meaning(U.HELP), text, lang, woke)
+            self.goodbyes += 1      # answers still being thought out are let go, as for any call (third review)
+            self.thinking = None
+            self._call_for_help(reply_lang)
+            return U.Meaning(U.HELP)
         if confirming and U.CONFIRM_YES.match(U.clean(said)):
             # Yes to "shall I call the staff?", even a plain "嗯", which is a filler anywhere else (sixth review)
             self._note(U.Meaning(U.HELP), text, lang, woke)
@@ -567,17 +580,14 @@ class Assistant:
         if not awake:
             meaning = U.by_rules(said)
             self._note(meaning, text, lang, woke)
-            # Said to nobody in particular: a clear call, with nothing but distress beside it ("我摔倒了！救命！": sixth
-            # review; "我摔倒了，起不来"), tells staff at once. Anything else that may be one ("快来，吃饭了", "救命，太好笑了",
-            # "有人吗", "I fell"), is asked about first, at most every 2 minutes, and called again soon after, it is told
-            # (review of 11/23, B-011, B-030: two alarms in one night with nobody needing help, and "叫救护车" heard as nothing)
-            call = U.unprompted_call(said) if self.voice["help_anytime"] else None
-            if call == "ask" and self.unprompted_ms is not None and now - self.unprompted_ms < UNPROMPTED_AGAIN_MS:
-                call = "tell"
-            if call == "tell":
-                self.unprompted_ms = None
-                self._call_for_help(reply_lang)
-            elif call == "ask" and (self.unprompted_ms is None or now - self.unprompted_ms >= UNPROMPTED_EVERY_MS):
+            # Said to nobody in particular, anything that may be a call ("快来，吃饭了", "救命，太好笑了", "有人吗", "I fell")
+            # is asked about first: a clear one has told staff above. Only a yes, or a clear call, then tells them; two
+            # sentences that may be calls are not one alarm, and after a no it is not asked again for 2 minutes
+            # (review of 11/23, B-011, B-030; Codex's review of 6f366f7)
+            call = U.call_level(said) if self.voice["help_anytime"] else None
+            waiting = confirming or (self.confirm_pending and self.unprompted_ms is not None and now - self.unprompted_ms < CONFIRM_MS)
+            refused = self.refused_ms is not None and now - self.refused_ms < REFUSED_MS
+            if call == "ask" and not waiting and not refused:
                 self.unprompted_ms = now
                 self.confirm_pending = True
                 self._say_pieces([("confirm_help", None)], reply_lang)
@@ -607,10 +617,16 @@ class Assistant:
                 # on the model: the rest is not answered, but a call for help in it still counts
                 # ("今天天气怎么样？我摔倒了", third review)
                 rules = U.by_rules(clause)
-                if rules.kind == U.HELP:
+                if U.explicit_help(clause):
                     self.act.spoken("help")
                     first = U.Meaning(U.HELP)
                     pieces = [] if self.alarm else [("help", None)]
+                    break
+                if rules.kind == U.HELP and self.interrupts == epoch:
+                    # words said for any favour are asked about here too (Codex's review of 6f366f7)
+                    self.confirm_pending = True
+                    first = U.Meaning(U.HELP, source="generic")
+                    pieces = [("confirm_help", None)]
                     break
                 if self.interrupts == epoch and await self._model_hears_a_call(clause, rules):
                     # Only sent away by a later sentence: what the rules cannot place is still asked about
@@ -621,8 +637,9 @@ class Assistant:
                     break
                 continue
             if confirming and n == 0:
-                # The answer to "shall I call the staff?": yes, or anything that is a call itself, calls them
-                answer = U.Meaning(U.HELP) if U.CONFIRM_YES.match(U.clean(clause)) else U.by_rules(clause, asking=True)
+                # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
+                # a help word in it is no answer (Codex's review of 6f366f7)
+                answer = self._yes_or_no(clause)
                 if answer.kind == U.HELP:
                     self.confirming_ms = self.confirm_pending = None
                     self.act.spoken("help")
@@ -631,7 +648,7 @@ class Assistant:
                         pieces.append(("help", None))
                     break
                 if answer.kind == U.FINE:
-                    self.confirming_ms = self.confirm_pending = None
+                    self._refused()
                     first = answer
                     pieces.append(("ok", None))
                     continue
@@ -648,7 +665,7 @@ class Assistant:
                 continue
             meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke, goodbyes)
             if last and meaning.kind == U.HELP and meaning.source in ("brain", "unwell", "generic") and any(
-                    U.by_rules(later).kind == U.HELP and U.by_rules(later).source == "rules" for later in parts[n + 1:]):
+                    U.explicit_help(later) for later in parts[n + 1:]):
                 # "我胸口好闷！救命！": the call after it is not waited on behind "shall I call the staff?" (sixth review)
                 self.confirming_ms = self.confirm_pending = None
                 self.act.spoken("help")
@@ -719,14 +736,29 @@ class Assistant:
     def _confirm_answer(self, said, text, lang, reply_lang, woke):
         """Only the answer to "shall I call the staff?", once the conversation is over: anything else opens no
         conversation, and the question still waits for its answer (fourth review)."""
-        answer = U.Meaning(U.HELP) if U.CONFIRM_YES.match(U.clean(said)) else U.by_rules(said, asking=True)
+        answer = self._yes_or_no(said)
         self._note(answer, text, lang, woke)
         if answer.kind == U.HELP:
             self._call_for_help(reply_lang)
         elif answer.kind == U.FINE:
-            self.confirming_ms = self.confirm_pending = None
+            self._refused()
             self._say("ok", reply_lang)
         return answer
+
+    @staticmethod
+    def _yes_or_no(said):
+        """The answer to "shall I call the staff?": yes, or nothing but distress, is HELP; fine or no is FINE; anything
+        else is no answer, and it still waits. Ordinary talk with a help word in it was a yes ("快来，吃饭了" after
+        "有人吗？", and after "不需要" too: Codex's review of 6f366f7)."""
+        if U.CONFIRM_YES.match(U.clean(said)) or U.distress_only(said):
+            return U.Meaning(U.HELP)
+        if U.by_rules(said, asking=True).kind == U.FINE or U.NEGATED.search(U.clean(said)):
+            return U.Meaning(U.FINE)
+        return U.Meaning(U.NONE)
+
+    def _refused(self):
+        self.confirming_ms = self.confirm_pending = None
+        self.refused_ms = self._clock
 
     async def _care_answer(self, said, text, lang, reply_lang, woke, now):
         """What was said while the Hub asks after someone (or has called staff): an answer, which needs no name."""
@@ -766,9 +798,10 @@ class Assistant:
                         "chat": "chat", "others": U.OTHERS}.get(thought["intent"], U.UNCLEAR)
                 meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain",
                                     volume=thought.get("volume"))
-        if meaning.kind == U.HELP and meaning.source == "rules" and U.only_generic_help(clause):
-            # A call only by words said for any favour ("帮我查一下天气", "Can you help me set a timer?"): asked about
-            # first, as the model's are; they told staff at once (review of 11/23, B-012)
+        if meaning.kind == U.HELP and meaning.source == "rules" and not U.explicit_help(clause):
+            # A call only by words said for any favour ("帮我查一下天气", "Can you help me set a timer?"), or beside
+            # ordinary talk ("救命，太好笑了"): asked about first, as the model's are; they told staff at once (review of
+            # 11/23, B-012)
             meaning = U.Meaning(U.HELP, source="generic")
         if meaning.kind == U.HELP and meaning.source in ("brain", "unwell", "generic"):
             # Only the model heard a call for help in it: ask before telling staff (11/19, "what can you do for me?")

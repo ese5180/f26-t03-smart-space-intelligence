@@ -1,5 +1,5 @@
 """What is a call for help, said to nobody in particular or to the assistant, after the review of 11/23 (B-011, B-012,
-B-030), and what it says when staff cannot be reached (B-153)."""
+B-030) and Codex's review of 6f366f7, and what it says of telling staff (B-153)."""
 from pathlib import Path
 import sys
 import time
@@ -8,61 +8,130 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub.voice import understand as U
+from s2i_hub.voice.assistant import Assistant
 from s2i_hub.voice.service import VoiceService
+from tests.test_voice import Act, hear, settings
 
 TOLD_AT_ONCE = ["救命", "救命啊", "救命！救命！", "救救我", "快来人啊", "来人啊", "help", "Help!", "Help me!", "Somebody help me",
-                "我摔倒了！救命！", "我胸口好闷！救命！", "叫救护车！", "打120", "Call an ambulance!", "Call 911",
-                "我摔倒了，起不来", "I fell and I can't get up"]
+                "Help me, please!", "请叫护士，我喘不上气", "快叫医生！", "我摔倒了！救命！", "我胸口好闷！救命！", "叫救护车！", "打120",
+                "Call an ambulance!", "Call 911", "Call 112", "我摔倒了，起不来", "I fell and I can't get up"]
 ASKED_FIRST = ["救命，太好笑了", "救命！笑死我了", "我的天，救命", "快来，吃饭了", "快来！你看这个", "有人吗？", "喂，有人吗？",
                "帮帮忙，别闹了", "Help! I need somebody", "我摔倒了", "我腿好痛", "快来"]
-NOTHING = ["今天天气不错", "这个电视剧救命啊太好笑了", "帮我拿一下遥控器", "我刚才去买菜了"]
+NOTHING = ["今天天气不错", "这个电视剧救命啊太好笑了", "帮我拿一下遥控器", "我刚才去买菜了", "我没有摔倒，我只是说他起不来"]
 
 
-class SaidToNobody(unittest.TestCase):
+class Levels(unittest.TestCase):
     def test_clear_calls_tell_staff_at_once(self):
         for said in TOLD_AT_ONCE:
-            self.assertEqual(U.unprompted_call(said), "tell", said)
+            self.assertEqual(U.call_level(said), "tell", said)
 
     def test_calls_beside_ordinary_talk_and_weak_calls_are_asked_about_first(self):
         for said in ASKED_FIRST:
-            self.assertEqual(U.unprompted_call(said), "ask", said)
+            self.assertEqual(U.call_level(said), "ask", said)
 
-    def test_ordinary_talk_is_nothing(self):
+    def test_ordinary_talk_and_talk_of_someone_else_is_nothing(self):
         for said in NOTHING:
-            self.assertIsNone(U.unprompted_call(said), said)
+            self.assertNotEqual(U.call_level(said), "tell", said)
 
 
-class SaidToTheAssistant(unittest.TestCase):
-    def test_a_favour_asked_is_not_a_call(self):
-        for said in ("帮我查一下明天的天气", "帮我讲个故事", "帮我设个闹钟", "帮我记一下", "帮我翻译一下", "Can you help me set a timer?",
-                     "help me pick a song"):
-            meaning = U.by_rules(said)
-            self.assertTrue(meaning.kind != U.HELP or U.only_generic_help(said), said)
-
-    def test_a_real_call_is_still_one(self):
-        for said in ("救命", "我摔倒了", "我起不来了", "叫护士", "我胸口好痛", "help me", "I can't get up"):
-            self.assertEqual(U.by_rules(said).kind, U.HELP, said)
-            self.assertFalse(U.only_generic_help(said), said)
+def assistant(**voice):
+    act = Act()
+    return Assistant(settings(**voice), act), act
 
 
-class Unreached(unittest.TestCase):
-    def service(self, ways, last=None):
+def helped(act):
+    return ("spoken", "help") in act.done
+
+
+class Unprompted(unittest.TestCase):
+    """Through Assistant.heard, as the speaker node's words come in, with nobody speaking to it."""
+
+    def test_two_sentences_that_may_be_calls_are_not_one_alarm(self):
+        a, act = assistant()
+        hear(a, "快来，吃饭了", 0)
+        self.assertIn(("say", "confirm_help", "zh"), act.done)
+        hear(a, "救命，太好笑了", 6_000)
+        hear(a, "救命，太好笑了", 23_000)
+        self.assertFalse(helped(act))
+
+    def test_no_means_no(self):
+        a, act = assistant()
+        hear(a, "有人吗？", 0)
+        hear(a, "不需要", 3_000)
+        hear(a, "快来，吃饭了", 8_000)
+        self.assertFalse(helped(act))
+        self.assertEqual([d for d in act.done if d[:2] == ("say", "confirm_help")], [("say", "confirm_help", "zh")])
+
+    def test_yes_calls_them(self):
+        a, act = assistant()
+        hear(a, "有人吗？", 0)
+        hear(a, "好", 5_000)
+        self.assertTrue(helped(act))
+
+    def test_asked_again_once_the_first_question_has_lapsed(self):
+        a, act = assistant()
+        hear(a, "有人吗？", 0)
+        hear(a, "有人吗？", 31_000)
+        self.assertEqual(len([d for d in act.done if d[:2] == ("say", "confirm_help")]), 2)
+
+    def test_a_clear_call_while_it_waits_for_yes_or_no(self):
+        a, act = assistant()
+        hear(a, "有人吗？", 0)
+        hear(a, "Call 112", 4_000, lang="en")
+        self.assertTrue(helped(act))
+
+    def test_its_own_question_heard_back_is_nothing(self):
+        a, act = assistant()
+        act.echo = lambda text: U.clean(text) == U.clean("要不要我现在就叫工作人员过来？")
+        hear(a, "有人吗？", 0)
+        hear(a, "要不要我现在就叫工作人员过来？", 2_000)
+        self.assertFalse(helped(act))
+
+
+class Awake(unittest.TestCase):
+    def woke(self, said, lang="zh"):
+        a, act = assistant()
+        hear(a, "你好小i", 0, lang=lang)
+        hear(a, said, 1_000, lang=lang)
+        return act
+
+    def test_a_clear_call_is_acted_on_at_once(self):
+        for said in ("Call 112", "我摔倒了", "叫护士", "救命"):
+            self.assertTrue(helped(self.woke(said, "en" if said.isascii() else "zh")), said)
+
+    def test_a_vague_or_everyday_request_is_asked_about(self):
+        for said in ("帮我叫个人", "帮我叫个人给客人送毛巾", "Can you help me? I need someone to carry a bag.", "救命，太好笑了"):
+            act = self.woke(said, "en" if said.isascii() else "zh")
+            self.assertFalse(helped(act), said)
+
+
+class EchoAndStatus(unittest.TestCase):
+    def service(self, state=None, ways=("ntfy",)):
         service = VoiceService.__new__(VoiceService)
         service.hub = mock.Mock()
-        service.hub.staff.return_value = {"ways": ways, "practice": False}
-        service.hub.staff_last = {} if last is None else {"gw-1": last}
+        service.hub.alert_state.return_value = state
+        service.hub.staff.return_value = {"ways": list(ways), "practice": False}
         service.gateway = lambda: "gw-1"
+        service.said_log = []
         return service
 
-    def test_staff_are_not_promised_with_no_way_to_tell_them(self):
-        service = self.service([])
-        self.assertEqual([service._honest(k) for k in ("help", "told", "fine_told", "ask")],
-                         ["help_unset", "told_unset", "told_unset", "ask"])
+    def test_what_it_says_follows_this_alerts_message(self):
+        for state, told in ((None, "told_trying"), ("trying", "told_trying"), ("sent", "told_sent"), ("failed", "told_unset"),
+                            ("none", "told_unset")):
+            service = self.service(state)
+            self.assertEqual(service._honest("told"), told, state)
+            self.assertNotEqual(service._honest("help"), "help", state)   # never "they'll be here soon"
+            self.assertNotEqual(service._honest("fine_told"), "fine_told", state)   # never "already on their way"
 
-    def test_nor_once_every_way_failed(self):
-        failed = {"t_ms": time.time() * 1000, "failed": ["ntfy"], "all_failed": True}
-        self.assertEqual(self.service(["ntfy"], failed)._honest("told"), "told_unset")
-        self.assertEqual(self.service(["ntfy"])._honest("told"), "told")
+    def test_with_no_way_set_up_and_no_alert_yet_it_says_nobody_is_reached(self):
+        self.assertEqual(self.service(None, ways=())._honest("help"), "help_unset")
+
+    def test_its_own_words_heard_back_are_an_echo_but_a_short_answer_is_not(self):
+        service = self.service()
+        service.said_log = [(time.time(), U.clean("要不要我现在就叫工作人员过来？"))]
+        self.assertTrue(service.echo("要不要我现在就叫工作人员过来"))
+        self.assertFalse(service.echo("叫工作人员"))
+        self.assertFalse(service.echo("救命"))
 
 
 if __name__ == "__main__":
