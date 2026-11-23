@@ -740,10 +740,10 @@ static void gaps_start(void)
 /* The radar thread, with in bytes put into the ring so far */
 static void pump_to(uint32_t in, size_t chunk, int64_t now_ms)
 {
+	ARG_UNUSED(now_ms);
 	while (true) {
-		uint32_t want = rx_gaps_readable(&gaps, taken, chunk, in, now_ms);
+		uint32_t want = rx_gaps_readable(&gaps, taken, chunk, in);
 
-		want = MIN(want, in - taken);
 		if (want == 0) {
 			return;
 		}
@@ -844,27 +844,101 @@ ZTEST(ti_frame, test_what_a_stopped_reception_still_hands_over_is_let_go)
 	}
 }
 
-ZTEST(ti_frame, test_a_stop_never_ended_by_the_driver_ends_by_itself)
+ZTEST(ti_frame, test_a_stop_the_driver_leaves_open_lets_nothing_through_until_it_ends)
 {
+	/* Codex's review 21B: ended for it after 200 ms, the last of that reception, coming at 201 ms, went to the framer.
+	 * Now the time only has the radar thread end the reception (radar_ctrl.c); until it has ended nothing is read */
 	gaps_start();
 	size_t len = put_frame(0, 10, 0, 0);
 	uint32_t stopped = len + 50;
 
 	len = put_frame(len, 11, 0, 0);
-	uint32_t in = len;
+	pump_to(stopped, 64, 0);
+	rx_gaps_stopped(&gaps, stopped, 0);
+	zassert_false(rx_gaps_stop_overdue(&gaps, RX_STOP_SETTLE_MS - 1));
+	zassert_true(rx_gaps_stop_overdue(&gaps, RX_STOP_SETTLE_MS));
+	pump_to(len, 64, RX_STOP_SETTLE_MS);
+	len = put_frame(len, 12, 0, 0);           /* the last of that reception, after the time */
+	pump_to(len, 64, RX_STOP_SETTLE_MS + 1);
+	zassert_equal(taken, stopped, "nothing past the stop while it is open");
+	rx_gaps_disabled(&gaps, len);             /* ended, by the driver or for it */
+	zassert_false(rx_gaps_stop_overdue(&gaps, RX_STOP_SETTLE_MS + 2));
+	len = put_frame(len, 13, 0, 0);
+	len = put_frame(len, 14, 0, 0);
+	pump_to(len, 64, RX_STOP_SETTLE_MS + 20);
+	zassert_true(was_parsed(10));
+	zassert_false(was_parsed(11) || was_parsed(12), "of the reception that stopped");
+	zassert_true(was_parsed(13) && was_parsed(14), "received again");
+}
+
+ZTEST(ti_frame, test_the_ring_full_in_what_a_stopped_reception_hands_over_keeps_the_stop)
+{
+	/* Codex's review 21B: the ring full in the tail put a gap there first, and the stop's stretch merged into it kept
+	 * only its later start: frame 12 of the stopped reception went to the framer */
+	gaps_start();
+	size_t len = put_frame(0, 10, 0, 0);
+	uint32_t stopped = len + 100;
+
+	len = put_frame(len, 11, 0, 0);
+	len = put_frame(len, 12, 0, 0);
+	uint32_t full = len - 40;                 /* in frame 12 */
 
 	pump_to(stopped, 64, 0);
 	rx_gaps_stopped(&gaps, stopped, 0);
-	pump_to(in, 64, RX_STOP_SETTLE_MS - 1);
-	zassert_equal(taken, stopped);
-	pump_to(in, 64, RX_STOP_SETTLE_MS);       /* all it handed over by then is let go */
-	len = put_frame(len, 12, 0, 0);
-	pump_to(len, 64, RX_STOP_SETTLE_MS + 10);
-	zassert_true(was_parsed(10));
-	zassert_false(was_parsed(11));
+	rx_gaps_lost(&gaps, full, full);
+	rx_gaps_lost(&gaps, full + 10, full + 10);
+	rx_gaps_disabled(&gaps, len);
 	len = put_frame(len, 13, 0, 0);
-	pump_to(len, 64, RX_STOP_SETTLE_MS + 20);
-	zassert_true(was_parsed(12) && was_parsed(13));
+	len = put_frame(len, 14, 0, 0);
+	pump_to(len, 64, 10);
+	zassert_true(was_parsed(10));
+	zassert_false(was_parsed(11) || was_parsed(12), "of the reception that stopped");
+	zassert_true(was_parsed(13) && was_parsed(14));
+}
+
+ZTEST(ti_frame, test_a_stop_reported_between_the_look_and_the_take_lets_nothing_through)
+{
+	/* Codex's review 21B: told 256 bytes could be taken, then the stop and its tail came, and they were taken */
+	gaps_start();
+	size_t len = put_frame(0, 10, 0, 0);
+	uint32_t stopped = len + 100;
+
+	len = put_frame(len, 11, 0, 0);
+	len = put_frame(len, 12, 0, 0);
+	uint32_t ended = len;
+
+	pump_to(len - (len - stopped), 64, 0);    /* all up to the stop taken */
+	uint32_t want = rx_gaps_readable(&gaps, taken, 256, stopped);   /* ring_in read: nothing more yet */
+
+	rx_gaps_stopped(&gaps, stopped, 0);       /* then, before the take, the stop and the tail */
+	zassert_equal(want, 0, "only what was in when ring_in was read");
+	pump_to(ended, 64, 1);
+	zassert_equal(taken, stopped);
+	rx_gaps_disabled(&gaps, ended);
+	len = put_frame(len, 13, 0, 0);
+	pump_to(len, 64, 2);
+	zassert_false(was_parsed(11) || was_parsed(12));
+	zassert_true(was_parsed(10) && was_parsed(13));
+}
+
+ZTEST(ti_frame, test_what_was_in_before_a_stop_still_goes)
+{
+	gaps_start();
+	size_t len = put_frame(0, 10, 0, 0);
+	size_t eleven = len;
+
+	len = put_frame(len, 11, 0, 0);
+	uint32_t stopped = len + 30;               /* in frame 12 */
+
+	uint32_t want = rx_gaps_readable(&gaps, 0, 4096, (uint32_t)eleven + 40);
+	zassert_equal(want, eleven + 40, "what was in when ring_in was read");
+	len = put_frame(len, 12, 0, 0);
+	pump_to(stopped, 64, 0);
+	rx_gaps_stopped(&gaps, stopped, 0);
+	rx_gaps_disabled(&gaps, len);
+	pump_to(len, 64, 1);
+	zassert_true(was_parsed(10) && was_parsed(11), "whole before the stop");
+	zassert_false(was_parsed(12));
 }
 
 ZTEST(ti_frame, test_a_gap_after_a_whole_frame_through_the_uarts_side_loses_nothing)

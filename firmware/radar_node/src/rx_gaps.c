@@ -27,9 +27,12 @@ static void add(struct rx_gaps *g, uint32_t from, uint32_t to)
 		struct rx_gap *last = &g->q[(g->put - 1) % RX_GAPS];
 
 		if (at_or_after(last->to, from)) {
-			/* nothing came between: the same loss again, or one running on from it */
+			/* nothing came between: the same loss again, or one running on from it, or over it from before */
 			if (at_or_after(to, last->to)) {
 				last->to = to;
+			}
+			if (!at_or_after(from, last->from)) {
+				last->from = from;
 			}
 			return;
 		}
@@ -47,7 +50,11 @@ void rx_gaps_lost(struct rx_gaps *g, uint32_t from, uint32_t to)
 {
 	k_spinlock_key_t key = k_spin_lock(&g->lock);
 
-	add(g, from, to);
+	/* in what a stopped reception still hands over: let go with all of it when it ends, from where it stopped. Kept
+	 * apart, its later start was all the stop's stretch kept (Codex's review 21B) */
+	if (!(g->stopping && at_or_after(from, g->stop_from))) {
+		add(g, from, to);
+	}
 	k_spin_unlock(&g->lock, key);
 }
 
@@ -79,13 +86,13 @@ void rx_gaps_disabled(struct rx_gaps *g, uint32_t at)
 	k_spin_unlock(&g->lock, key);
 }
 
-uint32_t rx_gaps_readable(struct rx_gaps *g, uint32_t out, uint32_t want, uint32_t in, int64_t now_ms)
+uint32_t rx_gaps_readable(struct rx_gaps *g, uint32_t out, uint32_t want, uint32_t in)
 {
 	k_spinlock_key_t key = k_spin_lock(&g->lock);
 
-	if (g->stopping && now_ms - g->stop_ms >= RX_STOP_SETTLE_MS) {
-		end_stop(g, in);
-	}
+	/* only what was in the ring when in was read: a stop reported after it, and what followed it, may be in there by
+	 * the time the bytes are taken (Codex's review 21B) */
+	want = MIN(want, at_or_after(in, out) ? in - out : 0);
 	if (g->stopping) {
 		uint32_t room = at_or_after(g->stop_from, out) ? g->stop_from - out : 0;
 
@@ -93,6 +100,15 @@ uint32_t rx_gaps_readable(struct rx_gaps *g, uint32_t out, uint32_t want, uint32
 	}
 	k_spin_unlock(&g->lock, key);
 	return want;
+}
+
+bool rx_gaps_stop_overdue(struct rx_gaps *g, int64_t now_ms)
+{
+	k_spinlock_key_t key = k_spin_lock(&g->lock);
+	bool overdue = g->stopping && now_ms - g->stop_ms >= RX_STOP_SETTLE_MS;
+
+	k_spin_unlock(&g->lock, key);
+	return overdue;
 }
 
 void rx_gaps_feed(struct rx_gaps *g, struct ti_framer *f, const uint8_t *data, uint32_t n, uint32_t start,

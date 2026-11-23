@@ -95,6 +95,7 @@ static atomic_t rx_stopped;
 static atomic_t ring_in;
 static uint32_t ring_out;
 static struct rx_gaps rx_gaps;
+static bool stop_ended_here;   /* the radar thread's: it has asked the driver to end a reception stopped on an error */
 
 static uint32_t ring_take(uint8_t *data, uint32_t size)
 {
@@ -540,10 +541,20 @@ static void pump_stream(void)
 		rx_start();
 	}
 	k_sem_take(&rx_sem, K_MSEC(100));
+	if (!rx_gaps_stop_overdue(&rx_gaps, k_uptime_get())) {
+		stop_ended_here = false;
+	} else if (!stop_ended_here) {
+		/* stopped on an error and not ended by the driver: ended here, and only its end lets the framer read on
+		 * (Codex's review 21B). Not receiving at all, nothing more of it can come */
+		stop_ended_here = true;
+		if (uart_rx_disable(uart) == -EFAULT) {
+			rx_gaps_disabled(&rx_gaps, (uint32_t)atomic_get(&ring_in));
+			rx_running = false;
+		}
+	}
 	while (true) {
 		/* none past where a reception stopped on an error until what it hands over has ended (Codex's review 20C) */
-		uint32_t want = rx_gaps_readable(&rx_gaps, ring_out, sizeof(chunk), (uint32_t)atomic_get(&ring_in),
-						 k_uptime_get());
+		uint32_t want = rx_gaps_readable(&rx_gaps, ring_out, sizeof(chunk), (uint32_t)atomic_get(&ring_in));
 
 		if (want == 0 || (n = ring_take(chunk, want)) == 0) {
 			break;
