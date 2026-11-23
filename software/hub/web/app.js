@@ -293,6 +293,8 @@ let eventsOf = null;        // the room and the group the list holds: another, a
 let eventsPaged = false;    // its first page is here: until then there is no earlier one to ask for
 let eventsCaught = null;    // behind: {of, list} of the events that come meanwhile, of that room and group, for Show latest
 let selects = 0;            // each choice of a room numbered: only the last one's History is asked for
+let webBuild = null;        // the build of the page the Hub served when this one was loaded
+let pageUpdated = false;    // and the Hub serves another now
 const EVENTS_PAGE = 200;
 let history = [];
 let rate = new Array(RATE_SECONDS).fill(null);
@@ -2016,12 +2018,25 @@ async function watchMoment(gateway, atMs) {
   toast('Playing from half a minute before. The ten minutes before that run through first.');
 }
 
+// A CSV cell, quoted; one starting = + - @ (or a tab or return) is a formula to a spreadsheet, so it is kept as words
+// (review C5-21, B-131).
+function csvCell(value) {
+  const text = String(value);
+  return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
+}
+
+// The day here, as 2026-11-23: by UTC, an evening's download was named for the next day (review C5-21, B-131).
+function localDay(when = new Date()) {
+  return `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, '0')}-${String(when.getDate()).padStart(2, '0')}`;
+}
+
 function downloadAlerts() {
-  const cell = (value) => `"${String(value).replaceAll('"', '""')}"`;
+  const cell = csvCell;
+  const day = localDay();
   const lines = [['Began', 'What', 'Asked after', 'Alarm after', 'How it ended', 'Answered in'],
     ...alertRows.map((r) => [r.began, r.what, r.asked, r.alarm, r.ended, r.answered])].map((row) => row.map(cell).join(','));
   const link = Object.assign(document.createElement('a'), {href: URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], {type: 'text/csv'})),
-    download: `s2i-alerts-${new Date().toISOString().slice(0, 10)}.csv`});
+    download: `s2i-alerts-${day}.csv`});
   link.click();
   URL.revokeObjectURL(link.href);
 }
@@ -2171,8 +2186,16 @@ function connect() {
         $('hub-lost').hidden = true;
         if (selected) loadTimeline();   // what came while it was stuck or away
         if (selected && page === 'history') loadEvents();
+        loadShape(page === 'room');     // and the room, drawn again elsewhere meanwhile (review C5-22, B-132)
       }
       hub = message;
+      // the Hub serves another build of this page now (it was updated): told, and the page is loaded again when it is
+      // next changed, not under what is being done here (review C5-22, B-132)
+      if (message.web && webBuild && message.web !== webBuild && !pageUpdated) {
+        pageUpdated = true;
+        toast('S²I Hub was updated. The page will load the new version when you next change pages.', 10_000);
+      }
+      webBuild ??= message.web;
       chooseDefault();
       render();
     } else if (message.type === 'voice') {
@@ -2328,7 +2351,10 @@ $('zone-restore').addEventListener('click', () => {
 });
 $('zone-template').addEventListener('click', () => saveZones(fetch(`${ROOM_API}/template`, {method: 'POST'}), () => 'Back to the sample room.'));
 
-addEventListener('hashchange', () => setPage(location.hash.slice(1)));
+addEventListener('hashchange', () => {
+  if (pageUpdated) location.reload();   // the Hub was updated: its page, on the page asked for
+  else setPage(location.hash.slice(1));
+});
 addEventListener('beforeunload', (event) => {
   if (editor.dirty || roomPage.editor.shape && roomPage.editor.dirty) event.preventDefault();
 });

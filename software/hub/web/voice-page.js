@@ -98,14 +98,23 @@ export class VoicePage {
   }
 
   async open() {
+    // Left before the answers came, the poll started all the same and asked every second from then on; opened twice,
+    // two of them (review C5-18, B-128)
+    this.opened = true;
+    const opening = this.opening = (this.opening ?? 0) + 1;
+    clearInterval(this.timer);
+    this.timer = null;
     const settings = await (await fetch('/api/settings')).json();
+    if (!this.opened || opening !== this.opening) return;
     this.values = settings.voice;
     this.fill();
     await this.poll();
+    if (!this.opened || opening !== this.opening) return;
     this.timer = setInterval(() => this.poll(), POLL_MS);
   }
 
   close() {
+    this.opened = false;
     clearInterval(this.timer);
     this.timer = null;
   }

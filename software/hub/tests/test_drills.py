@@ -119,6 +119,18 @@ class SeatTests(unittest.TestCase):
         drill.tick(READY_MS + len(SEAT_STEPS) * STEP_MS)
         self.assertFalse(drill.running)
 
+    def test_the_person_nearest_the_radar_where_it_stands_is_scored(self):
+        """Review C7-14, B-144: the one nearest the room's origin was scored, with the radar elsewhere."""
+        drill = SeatTrial(0, (3.0, 0.0))
+        for number, (name, posture, hand, wave) in enumerate(SEAT_STEPS):
+            start = READY_MS + number * STEP_MS
+            for t in range(start, start + STEP_MS, FRAME_MS):
+                by_the_radar = {**at(2.8, 1.0, 1), "posture": posture}
+                by_the_origin = {**at(0.3, 1.0, 2), "posture": "nothing asked"}
+                drill.frame([by_the_origin, by_the_radar], None, t, [{"track": 1}] if hand else [])
+        drill.tick(READY_MS + len(SEAT_STEPS) * STEP_MS)
+        self.assertEqual(drill.result()["posture_right"], 1)
+
     def test_all_read_right_scores_full_marks(self):
         result = self.run_through().result()
         self.assertEqual((result["posture_right"], result["hand_right"], result["waves"], result["wave_seen"]), (1, 1, 0, True))

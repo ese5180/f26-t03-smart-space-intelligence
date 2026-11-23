@@ -405,13 +405,19 @@ class WaveTrial:
                 "unasked_ms": self.unasked_ms, "held_ms": self.held_ms, "wave_ms": WAVE_MS, "stopped": self.stopped}
 
 
+def from_radar(target, radar):
+    """Metres from the radar, (x, y) in the room, to a target placed in the room."""
+    return math.hypot(target.get("x_mm", 0) / 1000 - radar[0], target.get("y_mm", 0) / 1000 - radar[1])
+
+
 class SeatTrial:
     """On a chair: a hand raised, a wave and a reach while sitting, standing up and sitting down. Each step is scored from
     3 s in, on the person nearest the radar: the posture read, a raised hand drawn or not, how far the figure moved off
     where it was while sitting, and any wave heard."""
     kind = "seat"
 
-    def __init__(self, t_ms):
+    def __init__(self, t_ms, radar=(0.0, 0.0)):
+        self.radar = radar   # where the radar is in the room: the room's origin was taken for it (review C7-14, B-144)
         self.started_ms = t_ms
         self.tallies = [{"frames": 0, "posture": 0, "hand_frames": 0, "hand": 0, "waves": 0, "moved_m": 0.0, "seen": 0} for _ in SEAT_STEPS]
         self.where = [None] * len(SEAT_STEPS)
@@ -445,7 +451,7 @@ class SeatTrial:
         number = self._scored(t_ms) if self.running else None
         if number is None or not targets:
             return
-        person = min(targets, key=lambda target: math.hypot(target.get("x_mm", 0), target.get("y_mm", 0)))
+        person = min(targets, key=lambda target: from_radar(target, self.radar))
         _, posture, hand, _ = SEAT_STEPS[number]
         tally = self.tallies[number]
         tally["frames"] += 1
@@ -500,7 +506,8 @@ class SeatTrial:
 class PostureTrial:
     kind = "posture"
 
-    def __init__(self, t_ms):
+    def __init__(self, t_ms, radar=(0.0, 0.0)):
+        self.radar = radar
         self.started_ms = t_ms
         self.samples = {pose: [] for pose in POSES}
         self.reached = ("settle", 0)
@@ -556,7 +563,8 @@ class FallTrial:
     tracker may drop someone lying still and start them again."""
     kind = "fall"
 
-    def __init__(self, t_ms):
+    def __init__(self, t_ms, radar=(0.0, 0.0)):
+        self.radar = radar
         self.started_ms = t_ms
         self.reached = ("ready", 0)
         self.stood = []           # where they stood, frame by frame, in the stand step
@@ -615,7 +623,7 @@ class FallTrial:
         starts, _ = self._starts()
         spot = None if name == "stand" else self._spot()
         near = [t for t in targets if spot is None or math.dist((t.get("x_mm", 0) / 1000, t.get("y_mm", 0) / 1000), spot) <= FALL_NEAR_M]
-        person = min(near, key=lambda t: math.hypot(t.get("x_mm", 0), t.get("y_mm", 0))) if near else None
+        person = min(near, key=lambda t: from_radar(t, self.radar)) if near else None
         tally = self.counts[name]
         tally["frames"] += 1
         if name == "lie" and person is None:
@@ -664,7 +672,7 @@ class FallTrial:
         share = lambda name: round(self.counts[name]["posture"] / self.counts[name]["seen"], 2) if self.counts[name]["seen"] else None
         lie = self.counts["lie"]
         spot = self._spot()
-        return {"spot": spot and [round(spot[0], 2), round(spot[1], 2)], "range_m": spot and round(math.hypot(*spot), 2),
+        return {"spot": spot and [round(spot[0], 2), round(spot[1], 2)], "range_m": spot and round(math.dist(spot, self.radar), 2),
                 "stood_right": share("stand"), "floor_after_s": seconds(self.floor_ms), "floor_share": share("lie"),
                 "lie_seen": round(lie["seen"] / lie["frames"], 2) if lie["frames"] else None,
                 "lost_s": seconds(self.lost_ms), "longest_lost_s": seconds(self.longest_lost_ms),
@@ -695,7 +703,8 @@ class FullTrial:
     on, and how soon getting up ended it. Waves heard where none was made are counted."""
     kind = "full"
 
-    def __init__(self, t_ms):
+    def __init__(self, t_ms, radar=(0.0, 0.0)):
+        self.radar = radar
         self.started_ms = t_ms
         self.tallies = [{"frames": 0, "posture": 0, "hand_frames": 0, "hand": 0, "extra": 0, "waves": 0} for _ in FULL_STEPS]
         self.reached = ("ready", 0)
@@ -741,7 +750,7 @@ class FullTrial:
         tally["extra"] += len(targets) >= 2
         if not targets:
             return
-        person = min(targets, key=lambda target: math.hypot(target.get("x_mm", 0), target.get("y_mm", 0)))
+        person = min(targets, key=lambda target: from_radar(target, self.radar))
         _, posture, hand, _ = FULL_STEPS[number]
         tally["posture"] += person.get("posture") == posture
         if hand is not None:

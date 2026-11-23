@@ -1085,7 +1085,7 @@ class Hub:
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
                 "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff(),
                 "boards": self.boards.snapshot(now), "speaker_name": self._speaker_name(),
-                "safety": self.safety()}
+                "safety": self.safety(), "web": getattr(self, "web_build", None)}
 
     def devices(self):
         now = wall_ms()
@@ -1642,8 +1642,9 @@ class Hub:
             return "Every area is past the walls. Move one in Room" if left_out else "Add an area first"
         if kind == "strip" and not self.rooms.shape:
             return "Save your room in Room first, so the strip has walls to go on"
-        self.drill = {"walk": lambda: drills.Walk(zones, now, left_out), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now),
-                      "seat": lambda: drills.SeatTrial(now), "fall": lambda: drills.FallTrial(now), "full": lambda: drills.FullTrial(now),
+        at = (self.rooms.radar()["x"], self.rooms.radar()["y"])   # where the radar stands, for who is nearest it (B-144)
+        self.drill = {"walk": lambda: drills.Walk(zones, now, left_out), "wave": lambda: drills.WaveTrial(now), "posture": lambda: drills.PostureTrial(now, at),
+                      "seat": lambda: drills.SeatTrial(now, at), "fall": lambda: drills.FallTrial(now, at), "full": lambda: drills.FullTrial(now, at),
                       "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now),
                       "strip": lambda: drills.Strip(self.rooms.walls(), now, self.rooms.shape.get("lights", []))}[kind]()
         self.drill_gateway = gateway_id

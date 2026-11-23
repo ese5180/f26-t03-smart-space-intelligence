@@ -99,6 +99,18 @@ class Registry(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.boards.rename("radar:nope", "x")
 
+    def test_more_to_keep_off_than_a_bind_names_names_those_seen_last(self):
+        """Review C3-18, B-117: a BIND names 4 at most, and with six radars certified elsewhere the first four, of any
+        age, were named: those seen last are the ones near enough to be taken."""
+        others, _ = self.report("GW-O", None)
+        keys = [(f"AA:00:00:00:00:{n:02X}", 1) for n in range(6)]
+        for n, key in enumerate(keys):
+            self.boards.seen("radar", key[0], 1000 * n, address_type=1)
+            self.boards.certify("radar:" + key[0], others["id"], 1000 * n)
+        mine, _ = self.report("GW-M", None)
+        mode, named = self.boards.binding(mine["id"], "radar", 10_000)
+        self.assertEqual((mode, named), (p.BIND_EXCEPT, list(reversed(keys))[:p.BIND_MAX]))
+
     def test_another_rooms_certified_node_stays_theirs(self):
         a, _ = self.report("GW-A", R1)
         self.boards.certify("radar:" + R1[0], a["id"], 0)

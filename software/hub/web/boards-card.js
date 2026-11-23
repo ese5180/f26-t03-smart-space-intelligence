@@ -27,16 +27,33 @@ export class BoardsCard {
   show(boards, here) {
     const list = $('board-list');
     if (!boards || this.busy || list.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
-    const signature = JSON.stringify([boards, [...here].sort()]);
-    if (signature === this.signature) return;
+    // what the list shows but the time each was last seen: the gateway's IDENTITY every 10 s changed that, and the list
+    // was made again, the focus and a click lost (review C5-19, B-129); the time is put in place
+    const signature = JSON.stringify([boards.map(({last_ms, ...rest}) => rest), [...here].sort()]);
+    if (signature === this.signature) {
+      this.when(boards, here);
+      return;
+    }
     this.signature = signature;
     $('boards-empty').hidden = boards.length > 0;
     list.replaceChildren(...boards.map((board) => this.item(board, here.has(board.id))));
   }
 
+  when(boards, here) {
+    for (const board of boards) {
+      const line = $('board-list').querySelector(`li[data-board="${CSS.escape(board.id)}"] .board-when`);
+      if (line) line.textContent = this.whenWords(board, here.has(board.id));
+    }
+  }
+
+  whenWords(board, now) {
+    return now ? 'Connected now' : `Last seen ${this.moment(board.last_ms)}`;
+  }
+
   item(board, now) {
     const node = board.kind !== 'gateway';
     const item = Object.assign(document.createElement('li'), {className: 'board'});
+    item.dataset.board = board.id;
     item.dataset.now = String(now);
     item.dataset.waiting = String(node && !board.certified);
     const name = Object.assign(document.createElement('input'), {type: 'text', value: board.name, maxLength: 40,
@@ -54,7 +71,7 @@ export class BoardsCard {
       : `${KIND[board.kind]}, not certified: nothing it sends is used`;
     const words = Object.assign(document.createElement('p'), {className: 'board-words'});
     words.append(Object.assign(document.createElement('span'), {className: 'board-status', textContent: status}),
-      Object.assign(document.createElement('span'), {className: 'board-when', textContent: now ? 'Connected now' : `Last seen ${this.moment(board.last_ms)}`}),
+      Object.assign(document.createElement('span'), {className: 'board-when', textContent: this.whenWords(board, now)}),
       Object.assign(document.createElement('code'), {textContent: shortKey(board.key), title: board.key}));
     const actions = Object.assign(document.createElement('div'), {className: 'board-actions'});
     if (node && !board.certified) actions.append(button('Certify', () => this.certify(board), true));

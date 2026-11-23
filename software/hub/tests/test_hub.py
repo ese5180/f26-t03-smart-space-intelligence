@@ -260,6 +260,28 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         kinds = [e["kind"] for e in self.hub.timeline.list("replay")]
         self.assertEqual(kinds, ["link.connected", "link.lost", "link.connected", "link.lost"])
 
+    async def test_a_replay_replaced_before_its_end_says_nothing_to_the_next(self):
+        """Review C1-16, B-108: another recording started while one played: the old one's end, "Replay finished", went
+        to the new one's state."""
+        target = {"kind": p.TARGETS, "gateway_boot_id": 5, "gateway_uptime_ms": 900, "source": "live_radar", "seq": 0,
+                  "targets": []}
+        lines = [{**target, "gateway_seq": i, "frame": i, "received_unix_ms": 1000 + i * 100} for i in range(100)]
+        self.write("e.jsonl", lines)
+        self.write("f.jsonl", lines)
+        said = []
+        heard = self.hub.on_connection
+        self.hub.on_connection = lambda gateway_id, connected, detail="", t_ms=None: (
+            said.append((detail, self.hub.replay_name)), heard(gateway_id, connected, detail, t_ms))
+        self.hub.start_replay("e.jsonl", 1)
+        await asyncio.sleep(.05)
+        self.hub.start_replay("f.jsonl", 1)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.assertNotIn("Replay finished", [detail for detail, _ in said])
+        self.hub.stop_replay()
+        await asyncio.gather(self.hub.replay_task, return_exceptions=True)
+        self.assertEqual([name for detail, name in said if detail == "Replay finished"], ["f.jsonl"], "its own end")
+
     async def test_replay_does_not_touch_the_persistent_timeline(self):
         self.write("d.jsonl", [{"frame": 1, "targets": []}])
         self.hub.start_replay("d.jsonl", 20)

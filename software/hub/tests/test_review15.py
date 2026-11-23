@@ -2186,3 +2186,62 @@ class IncidentsOffTheLoop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PageBuild(unittest.TestCase):
+    def test_the_hub_says_which_build_of_the_page_it_serves(self):
+        """Review C5-22, B-132: a page kept open through an update ran its old code on the new Hub; the state says
+        which build is served, and another file there is another build."""
+        from fastapi.testclient import TestClient
+        from s2i_hub import api
+        from tests.test_notes_isolated import hub_in
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "app.js").write_text("one", encoding="utf-8")
+            first = api.web_build(folder)
+            (Path(folder) / "app.js").write_text("two!", encoding="utf-8")
+            self.assertNotEqual(api.web_build(folder), first)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        hub = hub_in(folder.name)
+        try:
+            api.create_app(hub)
+            self.assertEqual(hub.snapshot()["web"], api.web_build())
+        finally:
+            hub.recorder.close()
+
+
+WEB_JS = Path(__file__).resolve().parents[1] / "web"
+JS = Path(__file__).resolve().parent / "js"
+
+
+def run_js(harness, page):
+    import json
+    import subprocess
+    from tests.test_care_words import runtime
+    command, env = runtime()
+    done = subprocess.run([*command, str(JS / harness), str(WEB_JS / page)], env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=60)
+    assert done.returncode == 0, done.stderr[-600:]
+    return json.loads(done.stdout)
+
+
+class PagesKeptRight(unittest.TestCase):
+    def setUp(self):
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+
+    def test_the_voice_page_leaves_no_poll_running(self):
+        """Review C5-18, B-128: Voice left before its answers came went on asking every second; opened twice, twice."""
+        self.assertEqual(run_js("voice_poll.js", "voice-page.js"), {"left_early": 0, "opened_twice": 1, "closed": 0})
+
+    def test_the_boards_list_puts_last_seen_in_place(self):
+        """Review C5-19, B-129: every IDENTITY, 10 s apart, made the boards list again, the focus and a click lost."""
+        self.assertEqual(run_js("boards_list.js", "boards-card.js"),
+                         {"last_seen_only": {"rebuilt": 1, "words": "Last seen at 11000"}, "renamed": 2})
+
+    def test_alerts_csv_cells_are_words_and_named_for_the_day_here(self):
+        """Review C5-21, B-131: a name starting with = was a formula to Excel; an evening's file was named for tomorrow."""
+        said = run_js("csv_cells.js", "app.js")
+        self.assertEqual(said["cells"], ['"\'=1+1"', '"\'+SUM(A1)"', '"\'-2"', '"\'@x"', '"Fall, 2 ""min"""', '"Room 1"'])
+        self.assertEqual(said["day"], "2026-11-23")

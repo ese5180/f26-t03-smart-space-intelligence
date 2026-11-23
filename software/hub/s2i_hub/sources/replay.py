@@ -166,4 +166,7 @@ class ReplaySource:
                     packet["source"] = "replay"
                 self.sink.on_packet(self.gateway_id, packet, t_ms=t_ms)
         finally:
-            self.sink.on_connection(self.gateway_id, False, "Replay finished", t_ms=previous or 0)
+            # of this replay only: replaced by another before it was done, its end went to the new one's state, which
+            # began with "Replay finished" and the old recording's time (review C1-16, B-108)
+            if getattr(self.sink, "replay_source", self) is self:
+                self.sink.on_connection(self.gateway_id, False, "Replay finished", t_ms=previous or 0)

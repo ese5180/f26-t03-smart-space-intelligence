@@ -27,6 +27,17 @@ from .settings import merged, within
 from .workshop import JOBS
 
 WEB = Path(__file__).resolve().parents[1] / "web"
+
+
+def web_build(folder=WEB):
+    """Which build of the page this Hub serves: its files' names, sizes and times. A page from an earlier build, kept
+    open through an update, ran its old code against the new Hub (review C5-22, B-132)."""
+    import hashlib
+    digest = hashlib.sha256()
+    for path in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
+        info = path.stat()
+        digest.update(f"{path.relative_to(folder).as_posix()}|{info.st_size}|{info.st_mtime_ns}\n".encode())
+    return digest.hexdigest()[:16]
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 MAX_ZONES = 20
 MIN_ZONE_M = .2
@@ -475,6 +486,7 @@ STOP_BUDGET_S = 8   # for Hub.stop once closed: the tasks, the recordings and Hi
 
 
 def create_app(hub):
+    hub.web_build = web_build()
     @asynccontextmanager
     async def lifespan(_):
         await hub.start()

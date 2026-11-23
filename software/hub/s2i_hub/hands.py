@@ -1,7 +1,10 @@
 """Where a raised hand is, read from the point cloud round each person. Pure logic on the frame's own time.
 
-It is only drawn: the page lifts the figure's arm toward it as soon as the hand goes up, which a wave (gestures.py) can
-only say a second or two later. Nothing is decided on it.
+The page lifts the figure's arm toward it as soon as the hand goes up, which a wave (gestures.py) can only say a second
+or two later. And it is used: state.py gives hands.up to Steady (a track with a hand up is not held still), to Postures
+(an arm up, not too close in, is a person standing or sitting with an arm raised, not taller) and to Statures (no
+height learnt from a frame with a hand up). A change here moves sitting and standing, and so the floor rules after
+them (review C7-18, B-147).
 
 A raised point is the radar node's own (ti_frame.h): within 0.8 m of the track, 0.7 m or more above the mean height of
 the points there, and below the ceiling line of postures.py, past which a point is a reflection. Static clutter is taken

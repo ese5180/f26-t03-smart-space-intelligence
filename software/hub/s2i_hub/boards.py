@@ -214,7 +214,10 @@ class Boards:
         own = [(b["key"], b.get("address_type", 1)) for b in self.own(gateway, kind)]
         if own and not self.looking_for(gateway, kind, now):
             return protocol.BIND_ONLY, own[:protocol.BIND_MAX]
-        taken = [(b["key"], b.get("address_type", 1)) for b in self.others(gateway, kind)] + own
+        # a BIND names BIND_MAX at most: with more, those seen last, near enough to be taken, are the ones named
+        # (B-117; the first ones, of any age, were before); the gateway's own come last, being looked past only
+        others = sorted(self.others(gateway, kind), key=lambda b: b.get("last_ms") or 0, reverse=True)
+        taken = [(b["key"], b.get("address_type", 1)) for b in others] + own
         return (protocol.BIND_EXCEPT, taken[:protocol.BIND_MAX]) if taken else (protocol.BIND_ANY, [])
 
     def binds_due(self, state_id, gateway, now, force=False):
