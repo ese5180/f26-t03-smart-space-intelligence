@@ -6,10 +6,11 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-Target <folder>] [-NoAutostart] [-NoShortcuts]
 #                                                        [-ManifestSha256 <the digest published with the download>]
 #
-# What it holds to (review P2S): the package is exactly what its manifest lists, every file by SHA-256; the copy is
-# made beside the installed one and checked whole before it takes its place; only a folder that is empty or holds an
-# S2I Hub install record is installed into, never through a link; and the install record says what is the install's,
-# for uninstall.ps1 to remove that and nothing else.
+# What it holds to (reviews P2S to P2V): the package is exactly what its manifest lists, every file by SHA-256; the
+# copy is made beside the installed one and checked whole before it takes its place; only a folder that is empty or
+# holds an S2I Hub install record is installed into, never through a link; a file of an old copy is the install's only
+# while it is as that copy's manifest lists it, by size and SHA-256, or one the program itself makes, and anything else
+# stops the install before it changes anything; and the install record says what is the install's, for uninstall.ps1.
 param(
     [string]$Target = (Join-Path $env:LOCALAPPDATA "Programs\S2I Hub"),
     [switch]$NoAutostart,
@@ -22,7 +23,6 @@ $ErrorActionPreference = "Stop"
 $Product = "S2I Hub"
 $Format = 2
 $Record = "install.json"
-$Ours = @("app", "app.previous", ".incoming", $Record, "uninstall.ps1")   # what an install puts in its folder
 $Required = @("software/hub/app.py", "software/hub/stop.ps1", "runtime/hub/python.exe", "runtime/hub/pythonw.exe",
               "install.ps1", "uninstall.ps1")
 $here = (Resolve-Path -LiteralPath $PSScriptRoot).Path
@@ -31,6 +31,7 @@ function Say([string]$text) { Write-Output $text }
 # Paths past 260 characters, as a long user name and the models' own folders can make, by their \\?\ form: Windows
 # PowerShell 5.1's own commands took such files for missing.
 function Long([string]$path) { if ($path.StartsWith('\\?\')) { return $path } return '\\?\' + $path }
+function Short([string]$path) { if ($path.StartsWith('\\?\')) { return $path.Substring(4) } return $path }
 
 function Sha256-Of([string]$path) {
     $stream = [IO.File]::OpenRead((Long $path))
@@ -54,12 +55,34 @@ function No-Links-On([string]$path) {
     }
 }
 
+function Walk([string]$root) {
+    # Everything under root, a level at a time, never into a link: Windows PowerShell 5.1's recursive listing went into
+    # junctions, so what it listed was not always under root (review P2V). Each entry: its name from root with forward
+    # slashes, its full path, whether a folder, its size, and whether a link (not gone into).
+    $found = New-Object System.Collections.Generic.List[object]
+    $folders = New-Object System.Collections.Generic.Queue[string]
+    $folders.Enqueue((Long $root))
+    $base = (Long $root).Length + 1
+    while ($folders.Count) {
+        $folder = $folders.Dequeue()
+        foreach ($info in (New-Object IO.DirectoryInfo $folder).EnumerateFileSystemInfos()) {
+            $link = [bool]($info.Attributes -band [IO.FileAttributes]::ReparsePoint)
+            $dir = [bool]($info.Attributes -band [IO.FileAttributes]::Directory)
+            $rel = $info.FullName.Substring($base) -replace '\\', '/'
+            $found.Add([pscustomobject]@{ name = $rel; path = $info.FullName; dir = $dir
+                                          bytes = $(if ($dir) { 0 } else { $info.Length }); link = $link })
+            if ($dir -and -not $link) { $folders.Enqueue($info.FullName) }
+        }
+    }
+    return $found
+}
+
 function Files-Under([string]$root) {
     # every file, by its name from root with forward slashes; a link anywhere in it is refused
     $names = @{}
-    foreach ($item in Get-ChildItem -LiteralPath (Long $root) -Recurse -Force) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a link: not part of S2I Hub." }
-        if (-not $item.PSIsContainer) { $names[$item.FullName.Substring((Long $root).Length + 1) -replace '\\', '/'] = $item.Length }
+    foreach ($entry in Walk $root) {
+        if ($entry.link) { throw "$(Short $entry.path) is a link: not part of S2I Hub." }
+        if (-not $entry.dir) { $names[$entry.name] = $entry.bytes }
     }
     return $names
 }
@@ -67,7 +90,7 @@ function Files-Under([string]$root) {
 function Read-Manifest([string]$path) {
     $text = [IO.File]::ReadAllText($path)
     try { $made = $text | ConvertFrom-Json } catch { throw "manifest.json cannot be read: download S2I Hub again." }
-    if ($made.product -ne $Product -or $made.format -ne $Format -or $made.files -isnot [psobject] -or -not $made.commit) {
+    if ($made.product -ne $Product -or $made.format -ne $Format -or $made.files -isnot [Management.Automation.PSCustomObject] -or -not $made.commit) {
         throw "manifest.json is not an S2I Hub package's: download S2I Hub again."
     }
     if ($made.preview -and -not $Preview) {
@@ -90,7 +113,7 @@ function Read-Manifest([string]$path) {
         $entries[$name] = @{ bytes = [long]$bytes; sha256 = $sha }
     }
     foreach ($name in $Required) { if (-not $entries.Contains($name)) { throw "manifest.json does not list ${name}: download S2I Hub again." } }
-    if ($made.voice) { foreach ($name in @("runtime/voice/python.exe")) { if (-not $entries.Contains($name)) { throw "manifest.json does not list $name." } } }
+    if ($made.voice) { foreach ($name in @("runtime/voice/python.exe")) { if (-not $entries.Contains($name)) { throw "manifest.json does not list ${name}." } } }
     return @{ made = $made; files = $entries }
 }
 
@@ -110,52 +133,57 @@ function Check-Whole([string]$root, $files, [string]$what) {
     if ($bad) { throw ("$what is not whole:`n" + (($bad | Select-Object -First 10) -join "`n")) }
 }
 
-function Is-Made([string]$name) {
-    # what the program writes into its own copy as it runs: Python's compiled files, and the Hugging Face cache's
-    # locks and its marks for files a model does not have
-    return $name -match '(^|/)__pycache__/[^/]+\.pyc$' -or $name -match '^models/voice/hf/\.locks/' -or
-           $name -match '^models/voice/hf/models--[^/]+/\.no_exist/'
+function Is-Made($entry) {
+    # What the program writes into its own copy as it runs, and nothing that only looks like it (review P2V): Python's
+    # compiled files, which begin with Python's own mark, and the model cache's lock files and its marks for files a
+    # model does not have, which are empty.
+    if ($entry.name -match '(^|/)__pycache__/[^/]+\.pyc$' -and $entry.bytes -ge 16) {
+        $stream = [IO.File]::OpenRead($entry.path)
+        try { $head = New-Object byte[] 4; [void]$stream.Read($head, 0, 4) } finally { $stream.Dispose() }
+        return $head[2] -eq 13 -and $head[3] -eq 10
+    }
+    return $entry.bytes -eq 0 -and ($entry.name -match '^models/voice/hf/\.locks/.+\.lock$' -or
+                                    $entry.name -match '^models/voice/hf/models--[^/]+/\.no_exist/')
 }
 
-function Listed-In([string]$folder, $fallback) {
-    # the names a copy's own manifest lists, or the fallback's (a copy that stopped before its manifest was written)
+function Copy-Listing([string]$folder) {
+    # a copy's own manifest, by name: size and SHA-256 of each file it lists; $null when it has none that can be read
     $listing = Join-Path $folder "manifest.json"
-    if (Test-Path -LiteralPath $listing) {
-        try {
-            $made = [IO.File]::ReadAllText($listing) | ConvertFrom-Json
-            if ($made.product -eq $Product) {
-                $names = @{}
-                foreach ($entry in $made.files.PSObject.Properties) { $names[$entry.Name] = $true }
-                $names["manifest.json"] = $true
-                return $names
-            }
-        } catch { }
+    if (-not (Test-Path -LiteralPath $listing)) { return $null }
+    try { $made = [IO.File]::ReadAllText($listing) | ConvertFrom-Json } catch { return $null }
+    if ($made.product -ne $Product -or $made.files -isnot [Management.Automation.PSCustomObject]) { return $null }
+    $entries = @{}
+    foreach ($entry in $made.files.PSObject.Properties) { $entries[$entry.Name] = @{ bytes = [long]$entry.Value.bytes; sha256 = [string]$entry.Value.sha256 } }
+    return $entries
+}
+
+function Sort-Copy([string]$folder) {
+    # What in an old copy is the install's: each file as its own manifest lists it, by size and SHA-256, or one the
+    # program made. Anything else, a file someone put there or one changed since, is theirs (review P2V).
+    $result = @{ ours = @(); theirs = @(); links = @() }
+    if (-not (Test-Path -LiteralPath $folder)) { return $result }
+    $listed = Copy-Listing $folder
+    foreach ($entry in Walk $folder) {
+        if ($entry.link) { $result.links += $entry.name; continue }
+        if ($entry.dir) { continue }
+        if ($entry.name -eq "manifest.json" -and $listed) { $result.ours += $entry; continue }
+        $item = if ($listed) { $listed[$entry.name] } else { $null }
+        if ($item -and $item.bytes -eq $entry.bytes -and (Sha256-Of $entry.path) -eq $item.sha256) { $result.ours += $entry }
+        elseif (Is-Made $entry) { $result.ours += $entry }
+        else { $result.theirs += $(if ($item) { "$($entry.name) (changed since it was installed)" } else { $entry.name }) }
     }
-    $names = @{ "manifest.json" = $true }
-    if ($fallback) { foreach ($name in $fallback.Keys) { $names[$name] = $true } }
-    return $names
+    if (-not $listed -and $result.theirs) { $result.unlisted = $true }
+    return $result
 }
 
-function Strays([string]$folder, $listed) {
-    # the files in a copy that are neither listed nor made by the program: somebody's, and kept (review P2U)
-    if (-not (Test-Path -LiteralPath $folder)) { return @() }
-    return @((Files-Under $folder).Keys | Where-Object { -not $listed.ContainsKey($_) -and -not (Is-Made $_) } | Sort-Object)
-}
-
-function Remove-Ours([string]$folder, $listed) {
-    # a copy this install made (.incoming, app.previous): its listed and made files, then its folders once empty. A
-    # copy with anything else in it was refused before anything changed (Strays); one left now stops the install.
+function Remove-Ours([string]$folder, $sorted) {
+    # the files found the install's, then the folders left empty: nothing else is touched
     if (-not (Test-Path -LiteralPath $folder)) { return }
-    $items = @(Get-ChildItem -LiteralPath (Long $folder) -Recurse -Force)
-    foreach ($item in $items) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a link: not part of S2I Hub." }
-    }
-    foreach ($item in $items | Where-Object { -not $_.PSIsContainer }) {
-        $name = $item.FullName.Substring((Long $folder).Length + 1) -replace '\\', '/'
-        if ($listed.ContainsKey($name) -or (Is-Made $name)) { [IO.File]::Delete($item.FullName) }
-    }
-    foreach ($dir in $items | Where-Object { $_.PSIsContainer } | Sort-Object { $_.FullName.Length } -Descending) {
-        if (-not [IO.Directory]::EnumerateFileSystemEntries($dir.FullName).GetEnumerator().MoveNext()) { [IO.Directory]::Delete($dir.FullName) }
+    if ($sorted.theirs -or $sorted.links) { throw "$folder holds what is not S2I Hub's; it is kept as it is." }
+    foreach ($entry in $sorted.ours) { [IO.File]::Delete($entry.path) }
+    $dirs = @(Walk $folder | Where-Object { $_.dir -and -not $_.link } | Sort-Object { $_.path.Length } -Descending)
+    foreach ($dir in $dirs) {
+        if (-not [IO.Directory]::EnumerateFileSystemEntries($dir.path).GetEnumerator().MoveNext()) { [IO.Directory]::Delete($dir.path) }
     }
     if ([IO.Directory]::EnumerateFileSystemEntries((Long $folder)).GetEnumerator().MoveNext()) {
         throw "$folder still holds files that are not part of S2I Hub; they are kept. Move them elsewhere, then install again."
@@ -170,7 +198,8 @@ function Runs-From([string]$folder) {
 function Stop-Ours([string]$folder) {
     # The Hub running from this copy, by its own process: the port it listens on and the data folder on its command
     # line, for stop.ps1, which closes the Hub on a port and its data folder whichever copy it runs from (review P2U).
-    # Not known for sure: the user closes it.
+    # A data folder given relative to where it was started cannot be told from here (review P2V). Not known for sure:
+    # the user closes it.
     $ours = Runs-From $folder
     if (-not $ours) { return }
     $ids = @($ours | ForEach-Object Id)
@@ -178,11 +207,14 @@ function Stop-Ours([string]$folder) {
     $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
                Where-Object { $hubs.Count -eq 1 -and $_.OwningProcess -eq $hubs[0].ProcessId } | ForEach-Object LocalPort | Select-Object -Unique)
     $stop = Join-Path $folder "software\hub\stop.ps1"
-    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not (Test-Path -LiteralPath $stop)) {
+    $data = $null
+    if ($hubs.Count -eq 1) {
+        $line = $hubs[0].CommandLine
+        $data = if ($line -match '--data-dir[= ]+"([^"]+)"') { $Matches[1] } elseif ($line -match '--data-dir[= ]+(\S+)') { $Matches[1] } else { Join-Path $env:USERPROFILE ".s2i\hub" }
+    }
+    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not (Test-Path -LiteralPath $stop) -or -not [IO.Path]::IsPathRooted($data)) {
         throw "S2I Hub is running from $folder and which one it is cannot be told for sure. Close it (Close S2I Hub), then install again."
     }
-    $line = $hubs[0].CommandLine
-    $data = if ($line -match '--data-dir[= ]+"([^"]+)"') { $Matches[1] } elseif ($line -match '--data-dir[= ]+(\S+)') { $Matches[1] } else { Join-Path $env:USERPROFILE ".s2i\hub" }
     Say "Closing the S2I Hub that is running from $folder (port $($ports[0]))"
     & powershell -NoProfile -ExecutionPolicy Bypass -File $stop -Quiet -Port $ports[0] -DataDir $data
     $deadline = (Get-Date).AddSeconds(30)
@@ -242,34 +274,37 @@ $app = Join-Path $Target "app"
 $previous = Join-Path $Target "app.previous"
 $incoming = Join-Path $Target ".incoming"
 $room = $made.bytes * 1.05
-if (Test-Path -LiteralPath $previous) { $room -= ((Files-Under $previous).Values | Measure-Object -Sum).Sum }
 if ($free -lt $room) { throw ("Not enough room on {0}: {1:N1} GB free, {2:N1} GB needed." -f $drive, ($free / 1GB), ($room / 1GB)) }
 
 Say "Checking this folder (every file)"
 Check-Whole $here $package.files "This copy of S2I Hub"
 
 # ---- the copies already there: anything in them that is not S2I Hub's stops the install before it changes anything ----
-$previousListed = Listed-In $previous $null
-$incomingListed = Listed-In $incoming $package.files
-$kept = @(Strays $previous $previousListed | ForEach-Object { "app.previous\$($_ -replace '/', '\')" }) +
-        @(Strays $incoming $incomingListed | ForEach-Object { ".incoming\$($_ -replace '/', '\')" })
+Say "Checking the copies already there"
+$previousSorted = Sort-Copy $previous
+$incomingSorted = Sort-Copy $incoming
+$kept = @($previousSorted.theirs | ForEach-Object { "app.previous\$($_ -replace '/', '\')" }) +
+        @($previousSorted.links | ForEach-Object { "app.previous\$($_ -replace '/', '\') (a link)" }) +
+        @($incomingSorted.theirs | ForEach-Object { ".incoming\$($_ -replace '/', '\')" }) +
+        @($incomingSorted.links | ForEach-Object { ".incoming\$($_ -replace '/', '\') (a link)" })
 if ($kept) {
-    throw ("These files in $Target are not part of S2I Hub, and installing would remove the folder they are in. " +
+    $why = if ($incomingSorted.unlisted) { " (.incoming has no manifest: an install that stopped before it was written, and nothing of it can be told to be S2I Hub's)" } else { "" }
+    throw ("These files in $Target are not part of S2I Hub as it installed them$why, and installing would remove the folder they are in. " +
            "Move them elsewhere, then install again; nothing was changed:`n" + (($kept | Select-Object -First 10) -join "`n"))
 }
-$appStrays = @(Strays $app (Listed-In $app $null))
-if ($appStrays) { Say "$($appStrays.Count) files in $app are not part of S2I Hub; they stay, in app.previous." }
+$appLinks = if (Test-Path -LiteralPath $app) { @(Walk $app | Where-Object { $_.link }) } else { @() }
+if ($appLinks) { throw "$app holds a link ($($appLinks[0].name)): nothing was changed." }
 
-# ---- the copy, beside the installed one ----
+# ---- the copy, beside the installed one: its manifest first, so a copy that stops part way can be told ----
 New-Item -ItemType Directory -Force -Path $Target | Out-Null
 if (-not $record) {
     # the folder is the install's from now on
     $record = [pscustomobject]@{ product = $Product; format = $Format; commit = $null; shortcuts = @() }
     [IO.File]::WriteAllText($recordPath, ($record | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
 }
-Remove-Ours $incoming $incomingListed
+Remove-Ours $incoming $incomingSorted
 Say "Copying to $incoming"
-foreach ($name in @($package.files.Keys) + @("manifest.json")) {
+foreach ($name in @("manifest.json") + @($package.files.Keys)) {
     $to = Join-Path $incoming ($name -replace '/', '\')
     [IO.Directory]::CreateDirectory((Long (Split-Path $to))) | Out-Null
     [IO.File]::Copy((Long (Join-Path $here ($name -replace '/', '\'))), (Long $to), $true)
@@ -280,7 +315,7 @@ Check-Whole $incoming $package.files "The copy in $incoming"
 # ---- the switch ----
 Stop-Ours $app
 Stop-Ours $previous
-Remove-Ours $previous $previousListed
+Remove-Ours $previous $previousSorted
 if (Test-Path -LiteralPath $app) { [IO.Directory]::Move((Long $app), (Long $previous)) }
 try {
     [IO.Directory]::Move((Long $incoming), (Long $app))
@@ -288,6 +323,7 @@ try {
     if (-not (Test-Path -LiteralPath $app) -and (Test-Path -LiteralPath $previous)) { [IO.Directory]::Move((Long $previous), (Long $app)) }
     throw "The new copy could not take the old one's place, which is back as it was: $($_.Exception.Message)"
 }
+# the old copy is kept whole as app.previous, whatever is in it; the next install checks it file by file
 Copy-Item -LiteralPath (Join-Path $app "uninstall.ps1") -Destination (Join-Path $Target "uninstall.ps1") -Force
 
 # ---- shortcuts, each kept in the record ----
@@ -300,6 +336,9 @@ if ($made.voice) {
     $run += ' --voice-python "{0}" --voice-models "{1}"' -f (Join-Path $app "runtime\voice\python.exe"), (Join-Path $app "models\voice")
 } else {
     $run += " --no-voice"
+}
+if ($made.llm) {
+    $run += ' --llm-server "{0}" --llm-model-file "{1}"' -f (Join-Path $app ($made.llm.server -replace '/', '\')), (Join-Path $app ($made.llm.model -replace '/', '\'))
 }
 $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 $close = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $hub "stop.ps1")
@@ -314,10 +353,14 @@ function Place([string]$path, [string]$target, [string]$arguments, [string]$fold
     }
     $script:links += Shortcut $path $target $arguments $folder $icon $about
 }
+$menuMade = [bool]$record.menu_made
 if (-not $NoShortcuts) {
     $desktop = [Environment]::GetFolderPath("Desktop")
     $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "S2I Hub"
-    New-Item -ItemType Directory -Force -Path $menu | Out-Null
+    if (-not (Test-Path -LiteralPath $menu)) {
+        New-Item -ItemType Directory -Path $menu | Out-Null
+        $menuMade = $true   # the Start menu folder is the install's only if it made it (review P2V)
+    }
     foreach ($folder in @($desktop, $menu)) {
         Place (Join-Path $folder "S2I Hub.lnk") $pythonw $run $hub "Open S2I Hub, starting it if it is not running"
         Place (Join-Path $folder "Close S2I Hub.lnk") $powershell $close $hub "Close S2I Hub and everything it runs"
@@ -336,7 +379,7 @@ $keptLinks = @($recorded | Where-Object { $p = $_.path; -not ($links | Where-Obj
 $record = [pscustomobject]@{
     product = $Product; format = $Format; commit = $made.commit; installed = (Get-Date).ToString("s")
     previous = $(if (Test-Path -LiteralPath $previous) { [IO.File]::ReadAllText((Join-Path $previous "manifest.json")) | ConvertFrom-Json | ForEach-Object commit } else { $null })
-    shortcuts = @($links + $keptLinks)
+    shortcuts = @($links + $keptLinks); menu_made = $menuMade
 }
 $tmp = "$recordPath.tmp"
 [IO.File]::WriteAllText($tmp, ($record | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
