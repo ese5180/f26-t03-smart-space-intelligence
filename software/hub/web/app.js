@@ -155,7 +155,7 @@ const TIMELINE_TEXT = {
   'care.alert': (d) => (d.voice === 'help' && d.track == null ? 'Someone asked for help out loud. Alarm raised'
     : REST_WORDS[d.rule] ? `${REST_WORDS[d.rule](d)}. Alarm raised` : 'Someone may need help. Alarm raised'),
   'care.remind': (d) => `On the sofa for ${span(d.still_s)}. Reminded to move about`,
-  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: d.by ? `${d.by} checked: they are OK` : 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over', said_fine: 'They said they are fine', on_sofa: 'They are on the sofa, which is not the floor', ok: 'Dealt with', area_gone: 'Its area was changed'}[d.reason] ?? 'No longer a concern'),
+  'care.cleared': (d) => ({moving: 'They are moving again', upright: 'They are up again', someone_there: 'Someone is there with them', acknowledged: d.by ? `${d.by} checked: they are OK` : 'Someone checked: they are OK', waved: 'They waved: they are OK', left: 'They left the room', off: 'Watching over the room was turned off', got_up: 'They got up', back_in_bed: 'Back in bed', morning: 'The night is over', said_fine: 'They said they are fine', on_sofa: 'They are on the sofa, which is not the floor', in_bed: 'They are in bed, which is not the floor', ok: 'Dealt with', area_gone: 'Its area was changed'}[d.reason] ?? 'No longer a concern'),
   'rest.learned': (d) => `Learned from ${d.samples}: ${LEARNED_WHAT[d.what]} ${span(d.value_s)} (was ${span(d.was_s)})`,
   'posture.changed': (d) => ({stand: 'Someone stood up', sit: 'Someone sat down', floor: 'Someone is on the floor', lie: 'Someone lay down'}[d.posture]),
   'care.waved': () => 'They may be waving for attention. The concern stays until someone has looked',
@@ -2048,7 +2048,7 @@ const CONCERN_WHAT = {care: 'Not moving', voice: 'Asked for help out loud', slee
   sudden: 'Went down suddenly in bed or on the sofa', night: 'Up in the night, not back in bed'};
 const ENDED = {moving: 'Moved again', upright: 'Got up', someone_there: 'Someone came', acknowledged: 'Someone checked', waved: 'Waved',
   left: 'Left the room', off: 'Turned off', got_up: 'Got up', back_in_bed: 'Back in bed', morning: 'Morning came', said_fine: 'Said they are fine',
-  on_sofa: 'On the sofa', ok: 'Dealt with', area_gone: 'Area changed'};
+  on_sofa: 'On the sofa', in_bed: 'In bed', ok: 'Dealt with', area_gone: 'Area changed'};
 let alertRows = [];
 
 function concernWhat(c) {

@@ -10,6 +10,7 @@ from tests.test_care_gaps import ON_FLOOR, Room
 
 STANDING = {"x_mm": 100, "y_mm": 2000, "z_mm": -170}
 SOFA = {"id": "sofa", "name": "Sofa", "kind": "sofa", "x0": -1.0, "y0": 2.3, "x1": 1.0, "y1": 3.3}
+BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1.0, "y0": 2.3, "x1": 1.0, "y1": 3.3}
 
 
 def kinds(room):
@@ -68,14 +69,29 @@ class LostOnTheFloor(unittest.TestCase):
         self.assertIn("care.cleared", kinds(room))
 
 
-class SofaWithItsRulesOff(unittest.TestCase):
-    def test_on_the_floor_in_a_sofa_area_with_the_sofa_rules_off_is_asked_about(self):
-        """B-023: with beds and sofas off, nothing watched someone low in a sofa area at all."""
-        noon = int(datetime(2026, 11, 22, 12, 0).timestamp() * 1000)
-        room = Room([SOFA], merged(DEFAULTS, {"rest": {"enabled": False}}), start_ms=noon)
-        inside = {"id": 1, "x_mm": 100, "y_mm": 2400, "z_mm": -1040}
-        room.run(noon + 300_000, [inside], noon, step=500)
-        self.assertEqual(kinds(room)[:2], ["care.check", "care.alert"])
+class LyingInABedOrSofaArea(unittest.TestCase):
+    """The user's decision of 11/24 (B-023, B-151): someone low in a drawn bed or sofa area is lying there, not on the
+    floor, with the bed and sofa rules on or off; out of the areas, the floor rule as ever."""
+    NOON = int(datetime(2026, 11, 22, 12, 0).timestamp() * 1000)
+    INSIDE = {"id": 1, "x_mm": 100, "y_mm": 2800, "z_mm": -1040}
+
+    def floor_notes(self, zones, rest_on):
+        room = Room(zones, merged(DEFAULTS, {"rest": {"enabled": rest_on}}), start_ms=self.NOON)
+        room.run(self.NOON + 300_000, [self.INSIDE], self.NOON, step=500)
+        return [kind for _, kind, detail in room.notes if kind.startswith("care.") and detail.get("rule") != "still"
+                and detail.get("place") not in ("bed", "sofa")]
+
+    def test_low_in_a_bed_area_is_not_asked_about_as_a_fall(self):
+        for rest_on in (True, False):
+            self.assertEqual(self.floor_notes([BED], rest_on), [], rest_on)
+
+    def test_low_in_a_sofa_area_is_not_asked_about_as_a_fall_with_the_sofa_rules_off_either(self):
+        """B-023 had the floor rule kept here with the rules off; the user chose otherwise on 11/24."""
+        for rest_on in (True, False):
+            self.assertEqual(self.floor_notes([SOFA], rest_on), [], rest_on)
+
+    def test_low_with_no_area_is_asked_about(self):
+        self.assertEqual(self.floor_notes([], True)[:2], ["care.check", "care.alert"])
 
 
 def target(x, y, vx=0.0, track=1):
@@ -390,7 +406,7 @@ class SofaEdge(unittest.TestCase):
         for i in range(10, 1270):
             t, inside = i * 100, i >= 30
             notes += care.frame([{"id": 1, "x_mm": 1000, "y_mm": 2100 if inside else 2000}], None, lambda _: False, t,
-                                posture=lambda _: "floor", dropped=lambda _: i < 30, on_sofa=lambda _: inside)
+                                posture=lambda _: "floor", dropped=lambda _: i < 30, lying_area=lambda _: inside)
         self.assertEqual([kind for kind, _ in notes][:2], ["care.check", "care.alert"])
 
 

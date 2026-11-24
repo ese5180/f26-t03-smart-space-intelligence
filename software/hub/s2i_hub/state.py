@@ -857,11 +857,13 @@ class GatewayState:
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] in REST_KINDS
 
-    def _on_sofa(self, track):
-        """The sofa areas leave someone low on them to the sofa rules (rest.py). With those rules off, nothing would be
-        watching there at all, so the floor rules stay (review of 11/23, B-023)."""
+    def _lying_area(self, track):
+        """The bed or sofa area someone is in ("bed" or "sofa"), or None. Someone low in one is lying there, not on the
+        floor: only the bed and sofa rules apply (rest.py), and with those rules off, none. The user's decision of 11/24,
+        answering B-023 and B-151: "如果我在沙发和床上倒下，说明我是躺下了，而不是倒地"; "床区域不读成地上，默认按照
+        正常处理". Sofas alone since 11/21; with the rules off the floor rule had stayed there (review of 11/23)."""
         zone = self.zones.holding(track)
-        return zone is not None and zone["kind"] == "sofa" and self.rest.on
+        return zone["kind"] if zone is not None and zone["kind"] in ("bed", "sofa") else None
 
     def _parts(self, people, cloud, radar):
         """Each person's points as head, torso, arms and legs, and what the posture rules read, for the body view."""
@@ -968,7 +970,7 @@ class GatewayState:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
                 notes += self.care.waved(detail["track"]) + self.rest.waved(detail["track"], now_ms)
             notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard,
-                                     self._on_sofa)
+                                     self._lying_area)
         notes += self.rest.frame(targets, {motion["track"]: motion for motion in told or []}, zone_notes, now_ms, self._minute(now_ms),
                                  self.postures.dropped_at, lambda zone: self._points_in(zone, now_ms))
         return notes

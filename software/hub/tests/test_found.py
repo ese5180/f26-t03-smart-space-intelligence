@@ -91,14 +91,14 @@ class State(unittest.TestCase):
         state.tick(NOON + 6000)
         self.assertIsNone(state.snapshot(NOON + 6000)["care"])
 
-    def test_a_drawn_sofa_tells_the_floor_rule_who_is_on_it(self):
-        """11/21: lying on a sofa read 0.59 m, under the floor line. In a sofa area only the sofa rules apply; a bed area,
-        or no area, keeps the floor rule."""
-        for zones, on_sofa in (([SOFA], True), ([BED], False), ([], False)):
+    def test_a_drawn_bed_or_sofa_tells_the_floor_rule_who_is_lying_there(self):
+        """11/21: lying on a sofa read 0.59 m, under the floor line, and only the sofa rules apply there; on 11/24 the user
+        decided the same for beds. No area keeps the floor rule."""
+        for zones, area in (([SOFA], "sofa"), ([BED], "bed"), ([], None)):
             state = self.state(zones)
             for i in range(10):
                 state.packet(frame(i + 1, person()), NOON + i * 100)
-            self.assertIs(state._on_sofa(1), on_sofa, zones)
+            self.assertEqual(state._lying_area(1), area, zones)
 
     def test_a_restart_with_no_version_heard_yet_is_not_an_update(self):
         state = self.state()
@@ -127,7 +127,7 @@ class Care(unittest.TestCase):
         notes = []
         for i in range(400):
             notes += self.care.frame([person()], None, lambda track: True, NOON + i * 100, posture=lambda track: "floor",
-                                     on_sofa=lambda track: True)
+                                     lying_area=lambda track: True)
         self.assertEqual(kinds(notes), [])
 
     def test_a_floor_concern_from_outside_the_sofa_is_not_ended_by_drifting_onto_it(self):
@@ -138,7 +138,7 @@ class Care(unittest.TestCase):
         notes = []
         for i in range(100):
             notes += self.care.frame([person()], None, lambda track: True, NOON + 12_100 + i * 100, posture=lambda track: "floor",
-                                     on_sofa=lambda track: True)
+                                     lying_area=lambda track: True)
         self.assertNotIn("care.cleared", kinds(notes))
         self.assertEqual(self.care.snapshot(NOON + 22_000)["stage"], "alert")
 
@@ -148,7 +148,7 @@ class Care(unittest.TestCase):
         notes = []
         for i in range(600):
             notes += self.care.frame([person()], None, lambda track: True, NOON + 2000 + i * 100, posture=lambda track: "floor",
-                                     on_sofa=lambda track: True)
+                                     lying_area=lambda track: True)
         self.assertEqual(kinds(notes), [])
 
     def test_off_the_sofa_the_floor_rule_still_applies(self):

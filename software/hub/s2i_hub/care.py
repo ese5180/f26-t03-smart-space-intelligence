@@ -435,11 +435,11 @@ class CareWatch:
         return [("care.adopted", {**self._detail(track, kept), "was": key})] if kept.stage != OK else []
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
-              dropped=lambda track: False, heard=lambda track: True, on_sofa=lambda track: False):
+              dropped=lambda track: False, heard=lambda track: True, lying_area=lambda track: None):
         """targets are this frame's tracks. resting(track id) says if a track is somewhere people rest,
         leaving(x, y) says if a place is next to a way out of the room, posture(track id) gives a track's posture if it
         is known, dropped(track id) says if it was seen going down, heard(track id) if its height can be believed, and
-        on_sofa(track id) if it is in a drawn sofa area."""
+        lying_area(track id) the drawn bed or sofa area it is in ("bed", "sofa"), or None."""
         notes = []
         seen = {target["id"] for target in targets}
         for target in targets:
@@ -476,15 +476,17 @@ class CareWatch:
             notes += self._rejoin(track, x, y, t_ms)
             watch = self.watches[track]
             kept_down = watch.floor and (watch.stage != OK or watch.dropped or watch.abrupt or t_ms - watch.floor_ms >= SOFA_GRACE_MS)
-            if on_sofa(track) and not kept_down:
-                # On a drawn sofa only the sofa rules apply (rest.py: reminders, a sudden drop by day, long stillness by
-                # day), however low the radar reads it: lying on a sofa read 0.59 m, under the floor line, and was asked
-                # about as a fall. The user's choice on 11/21, told that a fall inside the area then gets only those:
-                # "沙发区一律不按地上算". Only for someone first read low on it: someone already on the floor outside it,
-                # asked about or told of, seen going down there, or down there 5 s, keeps the floor rules when their track
-                # drifts in, as it does at the sofa's edge; the alert was cleared as "on_sofa" (review of 11/23, B-006).
+            area = lying_area(track)
+            if area and not kept_down:
+                # On a drawn bed or sofa only their own rules apply (rest.py: reminders, a sudden drop by day, long
+                # stillness), however low the radar reads it: lying on a sofa read 0.59 m, under the floor line, and was
+                # asked about as a fall. The user's choices, told that a fall inside the area then gets only those:
+                # "沙发区一律不按地上算" (11/21), and for beds too on 11/24, "如果我在沙发和床上倒下，说明我是躺下了".
+                # Only for someone first read low there: someone already on the floor outside it, asked about or told
+                # of, seen going down there, or down there 5 s, keeps the floor rules when their track drifts in, as it
+                # does at an area's edge; the alert was cleared as "on_sofa" (review of 11/23, B-006).
                 if watch.stage != OK:
-                    notes.append(("care.cleared", {**self._detail(track, watch), "reason": "on_sofa"}))
+                    notes.append(("care.cleared", {**self._detail(track, watch), "reason": "in_bed" if area == "bed" else "on_sofa"}))
                 fresh = self.watches[track] = Watch(x, y, t_ms)
                 fresh.trail = [(t_ms, x, y)]
                 continue
