@@ -557,6 +557,23 @@ class WaveTests(unittest.TestCase):
             self.assertEqual(walk(speed), [], speed)
         self.assertEqual(len(walk(0)), 1, "waving where they stand")
 
+    def test_bursts_walking_up_slowly_with_the_track_jittering_are_not_a_wave(self):
+        """Codex's review P2Q, B-097: the track 2.5 cm to one side, then the other, frame after frame, made a straight
+        walk at 0.5 m/s read crooked, and a wave."""
+        def walk(speed_m_s, jitter_m, pattern="..-...-...-...-....-...-...-...."):
+            detector, fired = WaveDetector(), []
+            for i, symbol in enumerate(pattern):
+                t_ms = i * FRAME_MS
+                where = (jitter_m * (-1) ** i, 3.2 - speed_m_s * t_ms / 1000)
+                if detector.frame(motion(symbol), speed_m_s, t_ms, 0, where):
+                    fired.append(t_ms)
+            return fired
+
+        for speed in (.5, .35):
+            self.assertEqual(walk(speed, .025), [], speed)
+        self.assertEqual(len(walk(0, .025)), 1, "waving where they stand, the track jittering")
+        self.assertEqual(len(walk(0, .2)), 1, "or wandering 0.4 m from side to side")
+
     def test_catching_the_hand_going_the_same_way_still_counts(self):
         self.assertEqual(len(run(WaveDetector(), "..+...+...+...+....")), 1)
 

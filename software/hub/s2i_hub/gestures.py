@@ -136,7 +136,9 @@ ONE_WAY = 6              # ...not this many all one way, which is reaching or le
 DRIFT_M = .4             # ...and a body that has not moved this far
 WALKED_M = .3            # bursts by someone gone this far from where they were within SUPPORT_MS...
 WALKED_M_S = .3          # ...at this speed or more, start to end...
-WALKED_STRAIGHT = .75    # ...and that straight (start to end over the way gone) are their legs walking
+WALKED_STRAIGHT = .75    # ...and that straight (start to end over the way gone) are their legs walking...
+WALKED_EVERY_MS = 250    # ...the way gone taken from where the body was this far apart: frame by frame, a track's
+                         # jitter of 2.5 cm a side made a straight walk at 0.5 m/s read 0.71 (Codex's review P2Q)
 NEAR_BURST = (12, 2000)  # close up, raised points as thick as this are a hand beside the head... (7 until 11/9, when an hour
                          # of class gave 58 waves nobody made, 39 of them this way; 12 took them to 32 and kept 5 of 8 coached waves)
 NEAR_MOVING = 5          # ...waving, with fast points in this many of the frames it is up in. Without, it is held up
@@ -286,8 +288,16 @@ class WaveDetector:
             return False
         span_s = (self.body[-1][0] - self.body[0][0]) / 1000
         net = math.dist(self.body[0][1:], self.body[-1][1:])
-        way = sum(math.dist(a[1:], b[1:]) for a, b in zip(self.body, itertools.islice(self.body, 1, None)))
-        return span_s > 0 and net >= WALKED_M and net / span_s >= WALKED_M_S and net >= WALKED_STRAIGHT * way
+        if span_s <= 0 or net < WALKED_M or net / span_s < WALKED_M_S:
+            return False
+        kept = [self.body[0]]
+        for row in itertools.islice(self.body, 1, None):
+            if row[0] - kept[-1][0] >= WALKED_EVERY_MS:
+                kept.append(row)
+        if kept[-1] is not self.body[-1]:
+            kept.append(self.body[-1])
+        way = sum(math.dist(a[1:], b[1:]) for a, b in zip(kept, kept[1:]))
+        return net >= WALKED_STRAIGHT * way
 
     def _to_and_fro(self):
         """Fast frames going both ways. Lowering a hand that was held up goes one way, and the raised frames the hand
