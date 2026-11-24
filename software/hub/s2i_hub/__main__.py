@@ -64,6 +64,9 @@ def arguments(argv=None):
     parser.add_argument("--voice-python", type=Path, default=Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe",
                         help="The voice environment's Python, which runs the models")
     parser.add_argument("--no-voice", action="store_true", help="Run without the voice assistant")
+    parser.add_argument("--llm-server", type=Path, default=None,
+                        help="llama-server.exe to run the language model with, instead of LM Studio (an install's own)")
+    parser.add_argument("--llm-model-file", type=Path, default=None, help="The GGUF model --llm-server runs")
     args = parser.parse_args(argv)
     if args.images is None:
         args.images = [PRIVATE / "releases"]
@@ -91,7 +94,8 @@ def take_port(port):
 def main():
     args = arguments()
     config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images, args.test_images, args.private,
-                    None if args.no_voice else args.voice_models, args.voice_python, radar_images=args.radar_images)
+                    None if args.no_voice else args.voice_models, args.voice_python, radar_images=args.radar_images,
+                    llm_server=args.llm_server, llm_model_file=args.llm_model_file)
     try:
         held = hold(args.data_dir)   # noqa: F841 - kept for as long as the Hub runs
     except AlreadyRunning as exc:

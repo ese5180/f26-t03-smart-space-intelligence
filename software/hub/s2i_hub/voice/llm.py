@@ -18,7 +18,9 @@ SCHEMA = {
             "brightness": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
             "effect": {"type": ["string", "null"], "enum": EFFECTS + [None]}}},
     },
-    "required": ["intent"],
+    # light required as well, its parts each nullable: with intent alone required, a model held to the schema stopped
+    # after it, and a light asked for came with no colour, brightness or effect (llama-server, 11/23)
+    "required": ["intent", "light"],
 }
 PROMPT = """You read one sentence that someone said out loud in their room, in any language, and say what it asks of the
 room's assistant. Reply with JSON only.

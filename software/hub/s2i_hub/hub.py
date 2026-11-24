@@ -86,6 +86,8 @@ class Config:
     voice_models: Path = None                       # the voice assistant's models; None runs the Hub without it
     voice_python: Path = None                       # the voice environment's Python, which runs the models (voice/worker.py)
     radar_images: Path = None                       # the radar node's builds; None: the private folder's releases-xiao
+    llm_server: Path = None                         # llama-server.exe an install brings; None: LM Studio, as before
+    llm_model_file: Path = None                     # the GGUF it runs
 
 
 QUIT_LIGHT_WAIT_S = 3   # for the light strips to say they are dark; the Hub closes anyway after it
@@ -221,6 +223,9 @@ class Hub:
         # on the speaker's port while the Hub talked to the second, whose questions and siren made no sound (backend
         # review, 11/21). Only the latest wanted start happens, and none once the Hub is closing.
         self.voice_lock = asyncio.Lock()
+        from .voice.llamaserver import LlamaServer, LmStudio
+        # the language model: the install's own llama-server, or LM Studio as before (packaging plan, section 5)
+        self.llm = LlamaServer(config.llm_server, config.llm_model_file) if config.llm_server else LmStudio()
         self.voice_wanted = 0
         self.closing = False
         self.states = {}
@@ -1313,9 +1318,8 @@ class Hub:
                 if loading is not None and not loading.done():
                     await asyncio.wait({loading}, timeout=QUIT_MODEL_WAIT_S)
                 if not system_on(self.settings) and self.voice is None:
-                    from .voice import lmstudio
                     voice = self.settings["voice"]
-                    await asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"])
+                    await asyncio.to_thread(self.llm.release, voice["llm_url"], voice["llm_model"])
         room = self.settings["room_name"]
         care, sensing = self.settings["care"]["enabled"], not self.settings["privacy"]["paused"]
         if on and not self._still_the_switch(cycle):
@@ -1481,14 +1485,13 @@ class Hub:
             await asyncio.sleep(.05)
         released = False
         if self.config.voice_models is not None:
-            from .voice import lmstudio
             voice = self.settings["voice"]
             left = CLOSE_BUDGET_S - (time.monotonic() - began)
             try:
                 if loading is not None and not loading.done() and left > CLOSE_RELEASE_S:
                     # still loading: unloaded before it finished, it would stay in the graphics card with no Hub (third review)
                     await asyncio.wait({loading}, timeout=min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
-                released = bool(await asyncio.wait_for(asyncio.to_thread(lmstudio.release, voice["llm_url"], voice["llm_model"]),
+                released = bool(await asyncio.wait_for(asyncio.to_thread(self.llm.release, voice["llm_url"], voice["llm_model"]),
                                                        CLOSE_RELEASE_S))
             except Exception as exc:   # noqa: BLE001 - stop.ps1 unloads it itself when the Hub says it did not
                 print(f"hub: the language model was not let go: {exc!r}", file=sys.stderr, flush=True)

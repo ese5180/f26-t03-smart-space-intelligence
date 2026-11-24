@@ -286,11 +286,23 @@ class VoiceService:
     async def _language_model(self):
         """Loaded while it may be asked, unloaded when graphics memory is to be saved."""
         url, model = self.settings["llm_url"], self.settings["llm_model"]
+        backend = self._llm()
         if self.mode == "full" and self.settings["understand_with_llm"]:
-            self.llm_problem = await asyncio.to_thread(lmstudio.ensure, url, model)
+            self.llm_problem = await asyncio.to_thread(backend.ensure, url, model)
         else:
             self.llm_problem = None
-            await asyncio.to_thread(lmstudio.release, url, model)
+            await asyncio.to_thread(backend.release, url, model)
+
+    def _llm(self):
+        """The Hub's language model: the install's own llama-server, or LM Studio (llamaserver.py)."""
+        found = getattr(self.hub, "llm", None)
+        if found is None:
+            from .llamaserver import LmStudio
+            found = LmStudio()
+        return found
+
+    def _llm_url(self):
+        return self._llm().url_for(self.settings["llm_url"])
 
     async def shut_down(self):
         """The worker and the node's port let go. It was called stop, and stop (quiet, for the assistant) defined
@@ -585,7 +597,7 @@ class VoiceService:
         language = self.settings["language"]
         answer_in = replies.HEARD.get(lang) if language == "auto" else language
         prompt_text = f"{text}\n(Answer in {LANGUAGE_NAMES[answer_in]}.)" if answer_in in LANGUAGE_NAMES else text
-        answer = await brain.think(prompt_text, self.settings["llm_url"], self.settings["llm_model"], facts,
+        answer = await brain.think(prompt_text, self._llm_url(), self.settings["llm_model"], facts,
                                    history=self.conversation())
         if answer is None:
             self._recover_language_model()
@@ -686,7 +698,7 @@ class VoiceService:
     async def llm(self, text, asking):
         if not self.settings["understand_with_llm"] or self.mode != "full":
             return None
-        return await llm.ask(text, self.settings["llm_url"], self.settings["llm_model"], asking)
+        return await llm.ask(text, self._llm_url(), self.settings["llm_model"], asking)
 
     def brief(self):
         """For the microphone on every page."""
