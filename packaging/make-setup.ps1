@@ -25,7 +25,9 @@ if ($TryTarget) {
     # would end the setup's own string
     if ($TryTarget -match "[`"']") { throw "a try-out folder with no quote in its path, please" }
     # a % in it is kept as it is: the setup no longer runs install.ps1 through cmd (review P3D, B-162)
-    $TryTarget = [IO.Path]::GetFullPath($TryTarget)   # and a path Windows takes, before anything is made (review P3D)
+    # and a path Windows takes, before anything is made (review P3D), with no backslash at its end: the setup hands it
+    # over in double quotes, and a backslash before the closing one would take it for part of the path
+    $TryTarget = [IO.Path]::GetFullPath($TryTarget).TrimEnd('\')
 }
 $short = $made.commit.Substring(0, 8)
 $to = Join-Path $Out ("S2I Hub setup $short" + $(if ($TryTarget) { " (try-out)" } else { "" }))

@@ -11,7 +11,8 @@
 ;
 ; PowerShell is started by itself, not through cmd, and writes the log itself: cmd /c expanded a %NAME% in the paths it
 ; was given (the user's temp folder, the log's), and an install into a folder with one in it failed (review P3D, B-162).
-; Every path is handed over in single quotes, a quote in it doubled: nothing in it is read as PowerShell.
+; It runs setup-run.ps1 with -File, each path an argument of its own: no path is ever read as PowerShell (review P3E: a
+; path with a typographic quote in it, put into PowerShell in quotes, ended the string).
 
 #ifndef Package
   #error Package must be given: /DPackage="<the package folder>"
@@ -72,24 +73,24 @@ SetupLogging=yes
 [Files]
 ; into a short folder: the package's deepest paths are 164 characters
 Source: "{#Package}\*"; DestDir: "{tmp}\p"; Flags: recursesubdirs createallsubdirs ignoreversion
+; the setup's own way into install.ps1, beside the package and not in it (the package is checked against its manifest)
+Source: "setup-run.ps1"; DestDir: "{tmp}"; Flags: ignoreversion
 
 [Code]
 var
   LogFile: String;
   Failed: Integer;   // 0, or the exit code to end with: 10 install.ps1 failed, 11 it could not be run
 
-function PsQuoted(Text: String): String;
+function Arg(Name, Value: String): String;
 begin
-  // a PowerShell string that is only ever text: in single quotes, a single quote in it doubled
-  StringChangeEx(Text, #39, #39#39, True);
-  Result := #39 + Text + #39;
+  // one argument, in double quotes: none can be in a Windows path, and none of these paths ends in a backslash
+  Result := ' ' + Name + ' "' + Value + '"';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
   Params: String;
-  Script: String;
   Shell: String;
 begin
   if CurStep = ssPostInstall then
@@ -98,17 +99,12 @@ begin
     ForceDirectories(ExtractFileDir(LogFile));
     WizardForm.StatusLabel.Caption := 'Checking every file and installing S2I Hub. This takes several minutes...';
     Shell := ExpandConstant('{#Shell}');
-    // install.ps1 run in this PowerShell, everything it says into the log as text, and its exit code passed on; one
+    // setup-run.ps1 runs install.ps1, everything it says into the log as UTF-8 text, and passes its exit code on; one
     // that stops on an error says it in the log and ends with 1
-    Script := '$global:LASTEXITCODE = 0; try { & ' + PsQuoted(ExpandConstant('{tmp}\p\install.ps1')) + ' {#InstallArgs}';
+    Params := '-NoProfile -ExecutionPolicy Bypass' + Arg('-File', ExpandConstant('{tmp}\setup-run.ps1')) +
+              Arg('-Script', ExpandConstant('{tmp}\p\install.ps1')) + Arg('-Log', LogFile) + ' {#InstallArgs}';
     if '{#TryTarget}' <> '' then
-      Script := Script + ' -Target ' + PsQuoted('{#TryTarget}') + ' -NoShortcuts';
-    Script := Script + ' *>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { ($_ | Out-String).TrimEnd() } else { [string]$_ } }' +
-              ' | Out-File -LiteralPath ' + PsQuoted(LogFile) + ' -Encoding utf8 -Width 4096; $code = $LASTEXITCODE }' +
-              ' catch { ($_ | Out-String) | Out-File -LiteralPath ' + PsQuoted(LogFile) + ' -Append -Encoding utf8 -Width 4096; $code = 1 };' +
-              ' exit $code';
-    // no double quote is in it (none can be in a Windows path), so the whole of it is one argument
-    Params := '-NoProfile -ExecutionPolicy Bypass -Command "' + Script + '"';
+      Params := Params + Arg('-Target', '{#TryTarget}') + ' -NoShortcuts';
     if not FileExists(Shell) then
     begin
       // no PowerShell to run install.ps1 with: cmd would only have said 1 (review P2X)
