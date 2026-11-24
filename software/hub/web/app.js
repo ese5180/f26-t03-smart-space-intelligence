@@ -559,7 +559,7 @@ async function loadReplayLayouts() {
   const versions = response?.ok ? await response.json() : [];
   $('replay-layout').replaceChildren(...versions.slice().reverse().map((v) => Object.assign(document.createElement('option'), {
     value: String(v.version),
-    textContent: `Version ${v.version}${v.saved_ms ? `, saved ${new Date(v.saved_ms).toLocaleString()}` : ''}, ${v.zones} areas`,
+    textContent: `Version ${v.version}${v.saved_ms ? `, saved ${new Date(v.saved_ms).toLocaleString()}` : ''}, ${v.zones} ${v.zones === 1 ? 'area' : 'areas'}`,
   })));
   $('replay-show').disabled = !versions.length;
 }
