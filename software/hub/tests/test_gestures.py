@@ -524,6 +524,24 @@ class WaveTests(unittest.TestCase):
     def test_three_bursts_are_enough(self):
         self.assertEqual(len(run(WaveDetector(), "..++....--....++...")), 1)
 
+    def test_bursts_walking_up_slowly_are_not_a_wave(self):
+        """Review C7-10, B-097: walking up to the radar at 0.5 m/s, under the walking speed, the legs' swing made bursts
+        enough. Waving where they stand, or with the track wandering 0.9 m on the floor, is still a wave."""
+        pattern = "." * 25 + "..-...-...-...-...."   # the legs' fast points one way, toward the radar, as in C7-10
+
+        def walk(step_m, sway_m=0.0):
+            detector, fired = WaveDetector(), []
+            for i, symbol in enumerate(pattern):
+                t_ms = i * FRAME_MS
+                where = (sway_m * (-1) ** (i // 3), 3.2 - step_m * i)
+                if detector.frame(motion(symbol), .5, t_ms, 0, where):
+                    fired.append(t_ms)
+            return fired
+
+        self.assertEqual(walk(.5 * FRAME_MS / 1000), [])
+        self.assertEqual(len(walk(0)), 1)
+        self.assertEqual(len(walk(0, sway_m=.45)), 1)
+
     def test_catching_the_hand_going_the_same_way_still_counts(self):
         self.assertEqual(len(run(WaveDetector(), "..+...+...+...+....")), 1)
 
