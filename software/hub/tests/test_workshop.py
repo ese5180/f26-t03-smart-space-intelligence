@@ -715,6 +715,16 @@ class RadarNode(Bench):
     def test_the_files_are_offered(self):
         self.assertEqual(self.workshop().details()["radar_images"], ["radar.uf2"])
 
+    def test_an_installed_hub_offers_its_own_and_not_the_private_folders(self):
+        """Review P2S: an installed Hub looked for the radar's builds in the developers' private folder."""
+        own = self.root / "installed" / "firmware" / "radar"
+        own.mkdir(parents=True)
+        (own / "radar-node-2026-11-23.uf2").write_bytes(b"uf2")
+        (own / "light-node-2026-11-23.uf2").write_bytes(b"light")
+        made = workshop.Workshop([self.images], None, self.private, self.data, self.tree, tools=lambda: None,
+                                 run=self.ran, radar_images=own)
+        self.assertEqual(made.details()["radar_images"], ["radar-node-2026-11-23.uf2"])
+
     async def test_another_boards_software_is_neither_offered_nor_written(self):
         (self.private / workshop.XIAO_FOLDER / "light-node-1c03841-2026-11-16.uf2").write_bytes(b"light")
         (self.private / workshop.XIAO_FOLDER / "zephyr.uf2").write_bytes(b"whose?")   # a west build, any board

@@ -23,6 +23,7 @@ OWN_GROUP = 0x00000200   # CREATE_NEW_PROCESS_GROUP: the Hub outlives this launc
 PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "S2I Hub" / "window"
 LOG = Path.home() / ".s2i" / "hub" / "hub.log"
 DEFAULT_ARGS = ("--gateway", "auto", "--simulate")   # the real room, with practice one click away
+BACKGROUND = "--background"   # at sign-in: the Hub started if it is not running, and no window (review P2S)
 BROWSERS = (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
             Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
             Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"))
@@ -138,6 +139,9 @@ def open_window():
 
 
 def main():
+    background = BACKGROUND in sys.argv
+    if background:
+        sys.argv.remove(BACKGROUND)   # the launcher's own: not for the Hub
     holder = port_holder()
     if holder == "busy":
         # held, and not yet known: no second Hub beside it, and no window on what may not be one
@@ -151,7 +155,8 @@ def main():
             say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
             return
     if holder == "hub":
-        open_window()
+        if not background:
+            open_window()
     elif holder == "other":
         say(f"Another program is using port {PORT}, so S²I Hub cannot start. Close that program, then open S²I Hub again.")
     elif holder == "busy":

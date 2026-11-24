@@ -81,6 +81,7 @@ class Config:
     private: Path = None                            # where this computer keeps its signing key
     voice_models: Path = None                       # the voice assistant's models; None runs the Hub without it
     voice_python: Path = None                       # the voice environment's Python, which runs the models (voice/worker.py)
+    radar_images: Path = None                       # the radar node's builds; None: the private folder's releases-xiao
 
 
 QUIT_LIGHT_WAIT_S = 3   # for the light strips to say they are dark; the Hub closes anyway after it
@@ -285,7 +286,7 @@ class Hub:
         self.rest_profiles = {}
         self.updater = ota.Updater()
         self.workshop = Workshop(config.images, config.test_images, config.private or config.data_dir / "private", config.data_dir, SOURCE,
-                                 on_done=self._software_done)
+                                 on_done=self._software_done, radar_images=config.radar_images)
         self.software_gateway = None
         self.insights = Insights(config.data_dir / "insights")
         self.sending = set()

@@ -54,6 +54,9 @@ def arguments(argv=None):
                         help="Folder of signed gateway images, one folder per release. Repeat for more; given, "
                              "~/.s2i/private/releases is not used")
     parser.add_argument("--test-images", type=Path, default=PRIVATE / "releases-test", help="Folder of images that must fail, for the safety tests")
+    parser.add_argument("--radar-images", type=Path, default=None,
+                        help="Folder of the radar node's builds (radar*.uf2); by default releases-xiao in --private. "
+                             "An installed Hub has its own (review P2S)")
     parser.add_argument("--private", type=Path, default=PRIVATE, help="Where this computer keeps its signing key; keep it outside Git")
     parser.add_argument("--port", type=int, default=8785)
     parser.add_argument("--voice-models", type=Path, default=Path.home() / ".s2i" / "voice-models",
@@ -88,7 +91,7 @@ def take_port(port):
 def main():
     args = arguments()
     config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images, args.test_images, args.private,
-                    None if args.no_voice else args.voice_models, args.voice_python)
+                    None if args.no_voice else args.voice_models, args.voice_python, radar_images=args.radar_images)
     try:
         held = hold(args.data_dir)   # noqa: F841 - kept for as long as the Hub runs
     except AlreadyRunning as exc:

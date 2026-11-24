@@ -17,6 +17,16 @@ class Launching(unittest.TestCase):
         start.assert_not_called()
         window.assert_called_once()
 
+    def test_at_sign_in_the_hub_is_started_with_no_window(self):
+        """Review P2S: started at sign-in, the Hub opened its window on the desktop each time."""
+        with mock.patch.object(app, "port_holder", side_effect=[None, "hub", "hub"]), \
+                mock.patch.object(app, "start_hub") as start, mock.patch.object(app, "open_window") as window, \
+                mock.patch.object(sys, "argv", ["app.py", "--gateway", "auto", app.BACKGROUND]):
+            app.main()
+            self.assertEqual(sys.argv, ["app.py", "--gateway", "auto"], "not passed on to the Hub")
+        start.assert_called_once()
+        window.assert_not_called()
+
     def test_the_hub_is_started_and_left_running_when_the_window_closes(self):
         """The user, 11/21: closing the window closed the Hub, which nobody asked for."""
         with mock.patch.object(app, "port_holder", side_effect=[None, "hub", "hub"]), \

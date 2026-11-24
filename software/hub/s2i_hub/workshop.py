@@ -242,9 +242,12 @@ def code_of(data):
 class Workshop:
     """One job at a time, and not during an update. state is what the page shows while one runs."""
 
-    def __init__(self, images, test_images, private, data_dir, source, tools=find_tools, run=run_tool, on_done=lambda job, result: None):
+    def __init__(self, images, test_images, private, data_dir, source, tools=find_tools, run=run_tool, on_done=lambda job, result: None,
+                 radar_images=None):
         self.images, self.test_images = [Path(folder) for folder in images], Path(test_images) if test_images else None
         self.private, self.data_dir, self.source = Path(private), Path(data_dir), Path(source)
+        # an installed Hub's own; by default this computer's private folder (review P2S)
+        self.radar_folder = Path(radar_images) if radar_images else self.private / XIAO_FOLDER
         self.tools = tools
         self.run_tool = run
         self.on_done = on_done
@@ -304,7 +307,7 @@ class Workshop:
     def _radar_images(self):
         """The radar's software, and not another board's left in the same folder: a light node build sat in this list on
         11/20, one choice away from being written over the radar's."""
-        return sorted((path for path in (self.private / XIAO_FOLDER).glob("*.uf2") if path.name.startswith(RADAR_BUILD)),
+        return sorted((path for path in self.radar_folder.glob("*.uf2") if path.name.startswith(RADAR_BUILD)),
                       reverse=True)
 
     def _has_source(self):
