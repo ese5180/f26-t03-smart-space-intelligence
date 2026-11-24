@@ -116,9 +116,28 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
             raise ValueError(WITHDRAWN[image["version"]])
         if (path.parent / WITHDRAWN_MARK).exists():
             raise ValueError(f"{image['version']} was withdrawn (its folder says so). Never install it")
+        # An encrypted image's hash is of its plain code, which only MCUboot reads back: here the file itself is told
+        # by its build's manifest, which lists it as it was made. Unchecked, a damaged one was offered as sound, and
+        # the gateway only rolled back (review C3-19, B-118).
+        if flags & FLAG_ENCRYPTED:
+            listed = manifest_sha256(path)
+            if listed is None:
+                raise ValueError("This encrypted image cannot be checked: its build's manifest does not list it")
+            if listed != image["sha256"]:
+                raise ValueError("The file is damaged: it is not the file its build made")
     except (ValueError, struct.error) as error:
         image["problem"] = str(error) if isinstance(error, ValueError) and not isinstance(error, struct.error) else "The file is damaged"
     return image
+
+
+def manifest_sha256(path):
+    """The SHA-256 the build's manifest lists for this file, or None."""
+    try:
+        made = json.loads((Path(path).parent / MANIFEST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    listed = (made.get("files") or {}).get(Path(path).name) if isinstance(made, dict) else None
+    return listed.lower() if isinstance(listed, str) else None
 
 
 def manifest_build_id(path, sha256):

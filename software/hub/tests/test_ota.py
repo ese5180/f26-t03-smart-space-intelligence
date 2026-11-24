@@ -1,6 +1,7 @@
 """Signed image checks and the update flow, against a stand-in for the gateway's update service."""
 import asyncio
 import hashlib
+import json
 from pathlib import Path
 import struct
 import sys
@@ -27,10 +28,14 @@ def signed(version=(0, 2, 2), key=ota.TEAM_KEY_HASH, load=ota.LOAD_ADDRESS, magi
 
 
 class Images(unittest.TestCase):
-    def check(self, data):
+    def check(self, data, listed=None):
+        """listed: the SHA-256 the build's manifest lists for the file, if it has one (True: the file's own)."""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "zephyr.signed.bin")
             path.write_bytes(data)
+            if listed is not None:
+                sha = hashlib.sha256(data).hexdigest() if listed is True else listed
+                Path(folder, ota.MANIFEST_FILE).write_text(json.dumps({"files": {path.name: sha}}), encoding="utf-8")
             return read_image(path)
 
     def test_a_good_image_is_described(self):
@@ -49,10 +54,18 @@ class Images(unittest.TestCase):
 
     def test_an_encrypted_image_is_accepted_without_reading_its_code(self):
         data = signed(encrypted=True)
-        image = self.check(data)
+        image = self.check(data, listed=True)
         self.assertIsNone(image["problem"])
         self.assertNotEqual(hashlib.sha256(data[:32 + len(BODY)]).hexdigest(), image["hash"])  # what it carries is not what was hashed
-        self.assertIsNotNone(self.check(signed(encrypted=True, key="00" * 32))["problem"])
+        self.assertIsNotNone(self.check(signed(encrypted=True, key="00" * 32), listed=True)["problem"])
+
+    def test_an_encrypted_image_is_told_by_its_builds_manifest(self):
+        """Review C3-19, B-118: a damaged encrypted image was offered as sound, its hash being of the plain code."""
+        data = signed(encrypted=True)
+        self.assertEqual(self.check(data, listed="0" * 64)["problem"], "The file is damaged: it is not the file its build made")
+        self.assertEqual(self.check(data)["problem"],
+                         "This encrypted image cannot be checked: its build's manifest does not list it")
+        self.assertIsNone(self.check(signed())["problem"], "a plain image is told by its own hash, manifest or not")
 
     def test_an_image_for_the_layout_before_0_3_0_is_refused(self):
         self.assertEqual(self.check(signed(load=0x20000))["problem"], "This image is not for this gateway")

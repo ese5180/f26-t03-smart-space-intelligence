@@ -1,5 +1,6 @@
 """Building and the safety tests, with the SDK's tools and the gateway stood in for."""
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -285,6 +286,9 @@ class Refusals(Bench):
         folder.mkdir()
         (folder / "zephyr.signed.bin").write_bytes(signed((0, 3, 1)))
         (folder / "zephyr.signed.encrypted.bin").write_bytes(signed((0, 3, 1), encrypted=True))
+        (folder / ota.MANIFEST_FILE).write_text(json.dumps({"version": "0.3.1", "files": {   # as its build lists them (B-118)
+            name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+            for name in ("zephyr.signed.bin", "zephyr.signed.encrypted.bin")}}), encoding="utf-8")
         signed_code = []
 
         def imgtool(command, env, cwd, line):
