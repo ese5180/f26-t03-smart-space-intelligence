@@ -669,11 +669,17 @@ class CareMachine(RuleBasedStateMachine):
             # to B-006 all passed the tests before)
             down = [(track, watch, watch.stage) for track, watch in self.care.watches.items()
                     if self.care._down(watch) and not watch.waved_off]
+            # up frame after frame where they lay: a frame up elsewhere, or a gap, starts it again (Codex's P2Q:
+            # frames up 2 m off counted to getting up where they lay)
+            lying = {track: watch for track, watch, _ in down}
             for track in list(self.rising):
-                if track not in where or posture not in UPRIGHT or self.now - self.rising[track][1] > RISING_GAP_MS:
+                watch = lying.get(track)
+                if (track not in where or posture not in UPRIGHT or self.now - self.rising[track][1] > RISING_GAP_MS
+                        or watch is None or math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) > UP_THERE_M):
                     del self.rising[track]
-            for track in where:
-                if posture in UPRIGHT:
+            for track, watch in lying.items():
+                if (track in where and posture in UPRIGHT
+                        and math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) <= UP_THERE_M):
                     since = self.rising.get(track, (self.now, self.now))[0]
                     self.rising[track] = (min(since, self.now), self.now)
             self.take(self.care.frame(targets, motion, lambda track: resting, self.now, lambda x, y: x > 3, lambda track: posture))
@@ -681,10 +687,12 @@ class CareMachine(RuleBasedStateMachine):
             for track, watch, stage in down:
                 up_there = (track in where and posture in UPRIGHT
                             and math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) <= UP_THERE_M
-                            and (stage == OK or self.now - self.rising[track][0] >= RISE_MS))
-                # an abrupt stop, not read on the floor: in view, they moved on, and by a way out with the track gone, they
-                # went out (care.py: only someone read on the floor is kept until seen getting up where they were)
-                moved_on = not watch.floor and (track in where or watch.x > 3)
+                            and (stage == OK or (track in self.rising and self.now - self.rising[track][0] >= RISE_MS)))
+                # an abrupt stop, not read on the floor: in view, they moved on; not yet asked about, by a way out with
+                # the track gone, they went out (care.py: only someone read on the floor is kept until seen getting up
+                # where they were)
+                seen_there = any(math.hypot(x - watch.x, y - watch.y) <= UP_THERE_M for x, y in where.values())
+                moved_on = not watch.floor and (track in where or seen_there or (watch.x > 3 and stage == OK))
                 assert id(watch) in kept or up_there or moved_on, "someone down dropped from the watches"
             for track in where:
                 assert not self.care.watches[track].lost, "a track in view called lost"
@@ -709,7 +717,8 @@ class CareMachine(RuleBasedStateMachine):
             self.quiet[track] = watch.x, watch.y, self.now, source, None
         held = self.quiet.get(track)
         if held and held[4] is not None and watch is not None and watch.floor and watch.stage == OK:
-            self.quiet[track] = (*held[:4], self.now)   # a wave from the floor ends the wait after someone looked (B-050)
+            # a wave from the floor ends the wait after someone looked (B-050): ended, whatever the clock does after
+            self.quiet[track] = (*held[:4], -math.inf)
         calling = watch is not None and watch.stage != OK and (watch.floor or watch.stage == ALERT) and track not in self.told
         notes = self.care.waved(track)
         assert not calling or kinds(notes) == ["care.waved"], "a wave for help went unheard"
@@ -776,6 +785,15 @@ class CareMachineCatches(unittest.TestCase):
 
     def test_one_frame_up_where_they_lay_may_not_end_it(self):
         machine = self.down_until_the_alert()
+        self.ends_at_once(machine)
+        with self.assertRaisesRegex(AssertionError, "someone down dropped"):
+            machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
+
+    def test_frames_up_elsewhere_do_not_count_to_getting_up_where_they_lay(self):
+        """Codex's review P2Q: two frames up 2 m off, then 1.3 s up where they lay, passed for RISE_MS."""
+        machine = self.down_until_the_alert()
+        machine.frames(where={0: (3, 3)}, speed=0, posture=STAND, resting=False, frames=2, step=100, hand=False)
+        machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=13, step=100, hand=False)
         self.ends_at_once(machine)
         with self.assertRaisesRegex(AssertionError, "someone down dropped"):
             machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
