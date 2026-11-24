@@ -62,6 +62,7 @@ static struct bt_conn *current_conn;
 static atomic_t up_on;
 static atomic_t mic_mode = ATOMIC_INIT(S2I_AUDIO_MIC_SPEECH);
 static atomic_t frames_heard, frames_sent;
+static atomic_t made_room;   /* a microphone frame dropped for a status: the next one says there is a gap */
 
 /* The capture thread's own */
 static struct adpcm_state mic_state;
@@ -77,7 +78,7 @@ static struct up_frame preroll[GATE_PREROLL];
 static int preroll_at, preroll_held;
 
 static void advertise_work_handler(struct k_work *work);
-static K_WORK_DEFINE(advertise_work, advertise_work_handler);
+static K_WORK_DELAYABLE_DEFINE(advertise_work, advertise_work_handler);
 
 static void up_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
 {
@@ -254,6 +255,9 @@ static bool speaking(const int16_t *samples)
 
 static void put_up(struct up_frame *f)
 {
+	if (atomic_clear(&made_room)) {
+		mic_gap = true;
+	}
 	if (mic_gap) {
 		f->data[3] |= S2I_AUDIO_MIC_GAP;
 	}
@@ -326,7 +330,18 @@ void ble_audio_status(const uint8_t *payload, size_t len)
 	}
 	f.data[0] = S2I_AUDIO_UP_STATUS;
 	memcpy(&f.data[1], payload, len);
-	(void)k_msgq_put(&up_q, &f, K_NO_WAIT); /* another comes within a second */
+	if (k_msgq_put(&up_q, &f, K_NO_WAIT) != 0) {
+		/* Full of microphone frames: the oldest makes room. Dropped instead, the status left the Hub thinking the
+		 * node gone after 3 s, and it stopped sending speech and the siren (review C4-11, B-072). The capture thread
+		 * marks the gap in its next frame; called from the workqueue too, this does not touch its state itself. */
+		struct up_frame oldest;
+
+		if (k_msgq_get(&up_q, &oldest, K_NO_WAIT) == 0 && oldest.data[0] == S2I_AUDIO_UP_MIC) {
+			audio_link_count_mic_drop();
+			atomic_set(&made_room, 1);
+		}
+		(void)k_msgq_put(&up_q, &f, K_NO_WAIT);
+	}
 }
 
 static const struct bt_data ad[] = {
@@ -338,13 +353,27 @@ static const struct bt_data sd[] = {
 	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
 
+/*
+ * Advertising that will not start (-ENOMEM, -EIO now and then) is tried again ADV_RETRY_MS on, until it does or the
+ * gateway has connected: only the connection's recycling started it again, and the node went unheard until it was
+ * restarted (review C6-06, B-086, as on the radar and light nodes).
+ */
+#define ADV_RETRY_MS 1000
+
 static void advertise_work_handler(struct k_work *work)
 {
-	ARG_UNUSED(work);
+	k_spinlock_key_t held = k_spin_lock(&conn_lock);
+	bool connected_now = current_conn != NULL;
+
+	k_spin_unlock(&conn_lock, held);
+	if (connected_now) {
+		return;   /* advertised again when this connection is recycled */
+	}
 	int err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 
 	if (err && err != -EALREADY) {
-		LOG_ERR("advertising failed: %d", err);
+		LOG_ERR("advertising failed: %d, trying again in %d ms", err, ADV_RETRY_MS);
+		k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(ADV_RETRY_MS));
 	}
 }
 
@@ -381,7 +410,7 @@ static K_WORK_DELAYABLE_DEFINE(unsubscribed_work, unsubscribed_handler);
 static void connected(struct bt_conn *conn, uint8_t err)
 {
 	if (err) {
-		k_work_submit(&advertise_work);
+		k_work_reschedule(&advertise_work, K_NO_WAIT);
 		return;
 	}
 	k_spinlock_key_t key = k_spin_lock(&conn_lock);
@@ -418,7 +447,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
  * with no free connection, and the node was never heard again after its gateway restarted (11/21). */
 static void recycled(void)
 {
-	k_work_submit(&advertise_work);
+	k_work_reschedule(&advertise_work, K_NO_WAIT);
 }
 
 BT_CONN_CB_DEFINE(audio_conn_cb) = {
@@ -438,7 +467,7 @@ int ble_audio_init(void)
 	k_thread_create(&up_thread, up_stack, K_THREAD_STACK_SIZEOF(up_stack), up_sender, NULL, NULL, NULL,
 			K_PRIO_PREEMPT(7), 0, K_NO_WAIT);
 	k_thread_name_set(&up_thread, "audio_up");
-	k_work_submit(&advertise_work);
+	k_work_reschedule(&advertise_work, K_NO_WAIT);
 	LOG_INF("Bluetooth up: advertising as %s", CONFIG_BT_DEVICE_NAME);
 	return 0;
 }

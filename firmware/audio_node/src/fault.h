@@ -33,4 +33,9 @@ const struct fault_info *fault_last(void);
 /* The node has run FAULT_GOOD_S without a fatal error. */
 void fault_good(void);
 
+/* Whether a computer has set the USB port up since it was plugged in (usb_device.c). Without one, a second fatal error
+ * restarts the node rather than sending it into its bootloader: on a charger it stayed there, with no question and no
+ * siren, until it was unplugged (review C4-09, B-070). */
+bool usb_host_attached(void);
+
 #endif /* AUDIO_FAULT_H_ */

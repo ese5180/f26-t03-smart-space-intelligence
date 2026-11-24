@@ -99,8 +99,10 @@ static const struct device *const i2s_dev = DEVICE_DT_GET(DT_ALIAS(i2s_tx));
 K_MEM_SLAB_DEFINE_STATIC(spk_slab, BLOCK_SIZE, BLOCK_COUNT, 4);
 RING_BUF_DECLARE(stream_ring, STREAM_BYTES);
 K_SEM_DEFINE(wake, 0, 1);
-K_THREAD_STACK_DEFINE(spk_stack, 1536);
+K_THREAD_STACK_DEFINE(spk_stack, 2048);   /* 1536 with 646 bytes of it one array left little room (review C4-16) */
 static struct k_thread spk_thread;
+static atomic_t beat_ms;    /* when the speaker's loop last came round */
+static atomic_t started;    /* whether its thread runs */
 
 static struct k_spinlock lock;
 /* Requests, under lock. */
@@ -249,7 +251,7 @@ static enum outcome render(int16_t *block, struct player *p, bool streaming)
 		return INTERRUPTED;
 	}
 	if (streaming) {
-		int16_t mono[BLOCK_IN_MAX];
+		static int16_t mono[BLOCK_IN_MAX];   /* only this thread renders: off its stack (review C4-16, B-122) */
 		size_t need = resampler_need();
 		size_t used = 0;
 
@@ -383,6 +385,7 @@ static void speaker_main(void *a, void *b, void *c)
 	struct player p;
 
 	for (;;) {
+		atomic_set(&beat_ms, (atomic_val_t)k_uptime_get_32());
 		(void)k_sem_take(&wake, K_MSEC(50));
 		k_spinlock_key_t key = k_spin_lock(&lock);
 		int sound = pending_sound;
@@ -522,7 +525,16 @@ int speaker_init(void)
 	k_thread_create(&spk_thread, spk_stack, K_THREAD_STACK_SIZEOF(spk_stack), speaker_main, NULL, NULL, NULL,
 			4, 0, K_NO_WAIT);
 	k_thread_name_set(&spk_thread, "speaker");
+	atomic_set(&beat_ms, (atomic_val_t)k_uptime_get_32());
+	atomic_set(&started, 1);
 	LOG_INF("speaker ready: I2S %u Hz (really %u, streams resampled) on D8/D9/D10, level cap %d%%", SPEAKER_RATE_HZ,
 		OUT_RATE_HZ, CONFIG_S2I_AUDIO_MAX_LEVEL);
 	return 0;
+}
+
+/* Whether the speaker's loop is going round (SPEAKER_HUNG_MS): it does at least every 50 ms, playing or not, and a
+ * block out takes at most IO_TIMEOUT_MS. With no speaker there is nothing to watch. */
+bool speaker_alive(void)
+{
+	return !atomic_get(&started) || (uint32_t)(k_uptime_get_32() - (uint32_t)atomic_get(&beat_ms)) < SPEAKER_HUNG_MS;
 }

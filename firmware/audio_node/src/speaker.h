@@ -59,6 +59,11 @@ bool speaker_sounding(void);
 
 void speaker_stats(struct speaker_stats *stats);
 
+#define SPEAKER_HUNG_MS 3000
+
+/* Whether the speaker's thread is going, for the watchdog (main.c): its loop came round within SPEAKER_HUNG_MS. */
+bool speaker_alive(void);
+
 /* Called from the speaker thread whenever playback starts or stops. */
 typedef void (*speaker_change_cb)(void);
 void speaker_on_change(speaker_change_cb cb);

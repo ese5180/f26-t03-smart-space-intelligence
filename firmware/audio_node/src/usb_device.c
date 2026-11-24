@@ -56,10 +56,24 @@ static void enter_bootloader(struct k_work *work)
 
 static K_WORK_DELAYABLE_DEFINE(bootloader_work, enter_bootloader);
 
+/* Whether a computer has set the USB port up since it was plugged in: a charger gives power and nothing else */
+static atomic_t host_seen;
+
+bool usb_host_attached(void)
+{
+	return atomic_get(&host_seen) != 0;
+}
+
 static void usb_message(struct usbd_context *const ctx, const struct usbd_msg *const msg)
 {
 	ARG_UNUSED(ctx);
 	uint32_t baud = 0;
+
+	if (msg->type == USBD_MSG_CONFIGURATION) {
+		atomic_set(&host_seen, 1);
+	} else if (msg->type == USBD_MSG_VBUS_REMOVED) {
+		atomic_set(&host_seen, 0);
+	}
 
 	if (msg->type == USBD_MSG_CDC_ACM_LINE_CODING &&
 	    uart_line_ctrl_get(msg->dev, UART_LINE_CTRL_BAUD_RATE, &baud) == 0 && baud == BOOTLOADER_TOUCH_BAUD) {

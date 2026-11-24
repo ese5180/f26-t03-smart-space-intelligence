@@ -22,6 +22,7 @@
 #include "ble_audio.h"
 #include "fault.h"
 #include "speaker.h"
+#include "s2i_watchdog.h"
 
 LOG_MODULE_REGISTER(audio_node, LOG_LEVEL_INF);
 
@@ -92,6 +93,9 @@ static int capture(const struct device *mic)
 			LOG_ERR("microphone read failed: %d", err);
 			break;
 		}
+		if (speaker_alive()) {
+			s2i_watchdog_feed();   /* fed every 100 ms block, while the speaker's loop goes round too */
+		}
 		if (size == BLOCK_SIZE) {
 			const int16_t *s = buffer;
 
@@ -139,14 +143,27 @@ int main(void)
 	if (speaker_init() == 0) {
 		speaker_on_change(speaker_changed);
 	}
+	/* Started once the rest is up; not fed for S2I_WATCHDOG_MS, the chip restarts. A node that hung stayed so until its
+	 * power was pulled, with no question and no siren all that time (review C4-09, B-070). */
+	int watchdog = s2i_watchdog_start();
+
+	LOG_INF("watchdog %d ms: %d", S2I_WATCHDOG_MS, watchdog);
 	if (!device_is_ready(mic)) {
 		LOG_ERR("microphone not ready");
-		return -ENODEV;
+		for (;;) {   /* the speaker and Bluetooth still work: kept fed while the speaker goes round */
+			if (speaker_alive()) {
+				s2i_watchdog_feed();
+			}
+			k_msleep(1000);
+		}
 	}
 	for (;;) {
 		int err = capture(mic);
 
 		LOG_ERR("capture stopped (%d); starting again in 1 s", err);
+		if (speaker_alive()) {
+			s2i_watchdog_feed();   /* a microphone that will not start is not a hung node */
+		}
 		k_msleep(1000);
 	}
 	return 0;

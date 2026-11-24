@@ -50,7 +50,7 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 	kept.magic = FAULT_MAGIC;
 	count = count < 0xFF ? count + 1 : count;
 	nrf_power_gpregret_set(NRF_POWER, COUNT_REG, count);
-	if (count >= FAULT_DFU_AFTER) {
+	if (count >= FAULT_DFU_AFTER && usb_host_attached()) {
 		nrf_power_gpregret_set(NRF_POWER, BOOT_REG, UF2_BOOTLOADER_MAGIC);
 	}
 	/* No log flush: the log goes out over USB, which needs interrupts, and waiting on it here is how a build hung */
