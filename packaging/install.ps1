@@ -161,7 +161,7 @@ function Copy-Listing([string]$folder) {
     return $entries
 }
 
-function Sort-Copy([string]$folder) {
+function Sort-Copy([string]$folder, [switch]$Staging) {
     # What in an old copy is the install's: each file as its own manifest lists it, by size and SHA-256, or one the
     # program made. Anything else, a file someone put there or one changed since, is theirs (review P2V).
     $result = @{ ours = @(); theirs = @(); links = @() }
@@ -178,6 +178,7 @@ function Sort-Copy([string]$folder) {
         $item = if ($listed) { $listed[$entry.name] } else { $null }
         if ($item -and $item.bytes -eq $entry.bytes -and (Sha256-Of $entry.path) -eq $item.sha256) { $result.ours += $entry }
         elseif (Is-Made $entry) { $result.ours += $entry }
+        elseif ($Staging -and $entry.name -match '\.s2i-partial$') { $result.ours += $entry }   # a copy this install began
         else { $result.theirs += $(if ($item) { "$($entry.name) (changed since it was installed)" } else { $entry.name }) }
     }
     if (-not $listed -and $result.theirs) { $result.unlisted = $true }
@@ -299,7 +300,7 @@ Check-Whole $here $package.files "This copy of S2I Hub"
 # ---- the copies already there: anything in them that is not S2I Hub's stops the install before it changes anything ----
 Say "Checking the copies already there"
 $previousSorted = Sort-Copy $previous
-$incomingSorted = Sort-Copy $incoming
+$incomingSorted = Sort-Copy $incoming -Staging
 $kept = @($previousSorted.theirs | ForEach-Object { "app.previous\$($_ -replace '/', '\')" }) +
         @($previousSorted.links | ForEach-Object { "app.previous\$($_ -replace '/', '\') (a link)" }) +
         @($incomingSorted.theirs | ForEach-Object { ".incoming\$($_ -replace '/', '\')" }) +
@@ -323,9 +324,14 @@ if (-not $record) {
 Remove-Ours $incoming $incomingSorted
 Say "Copying to $incoming"
 foreach ($name in @("manifest.json") + @($package.files.Keys)) {
+    # each under a name of its own till it is whole, then given its name: a copy that stops part way leaves no half
+    # file under a listed name for the next install to take for someone's (review P3C)
     $to = Join-Path $incoming ($name -replace '/', '\')
+    $part = "$to.s2i-partial"
     [IO.Directory]::CreateDirectory((Long (Split-Path $to))) | Out-Null
-    [IO.File]::Copy((Long (Join-Path $here ($name -replace '/', '\'))), (Long $to), $true)
+    [IO.File]::Copy((Long (Join-Path $here ($name -replace '/', '\'))), (Long $part), $true)
+    if ([IO.File]::Exists((Long $to))) { [IO.File]::Delete((Long $to)) }
+    [IO.File]::Move((Long $part), (Long $to))
 }
 Say "Checking the copy (every file)"
 Check-Whole $incoming $package.files "The copy in $incoming"

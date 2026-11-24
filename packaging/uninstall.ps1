@@ -177,7 +177,8 @@ foreach ($copy in $copies) {
     foreach ($entry in $copy.entries | Where-Object { -not $_.dir }) {
         $item = $listed[$entry.name]
         $ours = ($item -and $item.bytes -eq $entry.bytes -and (Sha256-Of $entry.path) -eq $item.sha256) -or (Is-Made $entry) -or
-                ($entry.name -eq "manifest.json" -and $listed.Count)
+                ($entry.name -eq "manifest.json" -and $listed.Count) -or
+                ($copy.name -eq ".incoming" -and $entry.name -match '\.s2i-partial$')   # a copy an install began (review P3C)
         if ($ours -and $entry.name -ne "manifest.json") {
             [IO.File]::Delete($entry.path)
         } elseif (-not $ours) {
