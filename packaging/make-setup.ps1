@@ -31,6 +31,9 @@ $defines = @("/DPackage=$Package", "/DCommit=$short", "/DOutDir=$to", "/DInstall
 if ($TryTarget) {
     # the setup quotes it, so spaces are fine (review P2W); a quote of either kind would end the setup's own string
     if ($TryTarget -match "[`"']") { throw "a try-out folder with no quote in its path, please" }
+    # the setup runs install.ps1 through cmd /c, which would expand a %NAME% in it: "%TEMP%\x" became a path with a
+    # second drive in it, and the try-out failed (exit 10)
+    if ($TryTarget -match "%") { throw "a try-out folder with no % in its path, please: give the folder itself" }
     $defines += "/DTryTarget=$([IO.Path]::GetFullPath($TryTarget))"
 }
 & $Iscc @defines (Join-Path $PSScriptRoot "S2I-Hub.iss")
