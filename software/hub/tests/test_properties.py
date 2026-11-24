@@ -586,7 +586,7 @@ class CareMachine(RuleBasedStateMachine):
         self.steady = True       # the clock has not gone back
         self.in_view = set()
         self.renamed = []        # a new track taking over from a lost one keeps its concern
-        self.rising = {}         # tracks read upright frame after frame: since when, and their last such frame
+        self.rising = {}         # tracks read upright frame after frame: since when, their last such frame, whose watch
         adopt = self.care._adopt
 
         def adopting(track, x, y):
@@ -675,13 +675,14 @@ class CareMachine(RuleBasedStateMachine):
             for track in list(self.rising):
                 watch = lying.get(track)
                 if (track not in where or posture not in UPRIGHT or self.now - self.rising[track][1] > RISING_GAP_MS
-                        or watch is None or math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) > UP_THERE_M):
+                        or watch is None or self.rising[track][2] != id(watch)   # the time is that watch's
+                        or math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) > UP_THERE_M):
                     del self.rising[track]
             for track, watch in lying.items():
                 if (track in where and posture in UPRIGHT
                         and math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) <= UP_THERE_M):
-                    since = self.rising.get(track, (self.now, self.now))[0]
-                    self.rising[track] = (min(since, self.now), self.now)
+                    since = self.rising.get(track, (self.now, self.now, id(watch)))[0]
+                    self.rising[track] = (min(since, self.now), self.now, id(watch))
             self.take(self.care.frame(targets, motion, lambda track: resting, self.now, lambda x, y: x > 3, lambda track: posture))
             kept = {id(watch) for watch in self.care.watches.values()}
             for track, watch, stage in down:
@@ -735,6 +736,7 @@ class CareMachine(RuleBasedStateMachine):
         assert kinds(notes) == ["care.unknown"] * (len(self.stages) - len(kept)), "a concern ended without a word"
         self.take(notes)
         self.quiet.clear()
+        self.rising.clear()   # getting up is read without a break: a gap starts it again (Codex's review P2R)
         assert set(self.stages) == kept, "a concern staff were told of, or a floor question, ended with the frames"
         assert (self.care.snapshot(self.now) is None) == (not kept)
 
@@ -794,6 +796,16 @@ class CareMachineCatches(unittest.TestCase):
         machine = self.down_until_the_alert()
         machine.frames(where={0: (3, 3)}, speed=0, posture=STAND, resting=False, frames=2, step=100, hand=False)
         machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=13, step=100, hand=False)
+        self.ends_at_once(machine)
+        with self.assertRaisesRegex(AssertionError, "someone down dropped"):
+            machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
+
+    def test_getting_up_is_timed_again_after_the_frames_stopped(self):
+        """Codex's review P2R: 1.4 s up where they lay, the frames stopped, and one frame after: the time before the
+        gap counted to RISE_MS."""
+        machine = self.down_until_the_alert()
+        machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=15, step=100, hand=False)
+        machine.frames_stop()
         self.ends_at_once(machine)
         with self.assertRaisesRegex(AssertionError, "someone down dropped"):
             machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
