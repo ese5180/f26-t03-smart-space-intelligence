@@ -84,6 +84,7 @@ class Watch:
         self.said_fine = False   # said out loud they were fine while this could not end it
         self.lost = False
         self.floor_ms = None     # when they were first read on the floor
+        self.low_out_ms = None   # when last read low outside every drawn bed and sofa area
         self.abrupt_ms = None    # when an abrupt stop was seen, carried to the watch that follows an upright reading
         self.acked = False       # quiet because someone acknowledged, not because they waved
         self.rose = False        # read up near where they were on the floor for RISE_MS, with no jump on the way
@@ -109,6 +110,11 @@ class CareWatch:
         self.called_ms = None    # someone asked for help out loud with nobody of concern on the radar; staff were told
         self.in_area = {}        # track -> since when its point has been inside a drawn bed or sofa area, without a break
 
+    def renumbered(self):
+        """The radar's track numbers start again, or frames stopped: a number's time in a bed or sofa area is no longer
+        its person's (review of P3L: a new track 1 took the old one's two seconds in the area). Concerns stay."""
+        self.in_area.clear()
+
     def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
         self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
         self.abrupt_check_ms, self.abrupt_alert_ms = abrupt_check_s * 1000, abrupt_alert_s * 1000
@@ -128,7 +134,7 @@ class CareWatch:
         any concern about someone down, with its timer, asked about yet or not: ended by a 3 s gap before the first
         question, it was never asked again and staff were never told (review of 11/23, B-003)."""
         notes = []
-        self.in_area.clear()
+        self.renumbered()
         for track, watch in list(self.watches.items()):
             if watch.stage == ALERT or self._down(watch):
                 watch.lost = True
@@ -483,13 +489,23 @@ class CareWatch:
             crossed = self._crossed(watch, x, y, t_ms)
             notes += self._rejoin(track, x, y, t_ms)
             watch = self.watches[track]
-            kept_down = watch.floor and (watch.stage != OK or watch.dropped or watch.abrupt or t_ms - watch.floor_ms >= SOFA_GRACE_MS)
             area = lying_area(x, y)
             if area:
                 inside_since = self.in_area.setdefault(track, t_ms)
             else:
                 self.in_area.pop(track, None)
+                if posture(track) == FLOOR:
+                    watch.low_out_ms = t_ms
+            # down outside an area for SOFA_GRACE_MS: what was read outside it, not time spent in it (review of P3L)
+            kept_down = watch.floor and (watch.stage != OK or watch.dropped or watch.abrupt or (
+                watch.low_out_ms is not None and watch.low_out_ms - watch.floor_ms >= SOFA_GRACE_MS))
             if area and t_ms - inside_since >= AREA_ENTER_MS and not kept_down:
+                if watch.floor and t_ms - inside_since < SOFA_GRACE_MS:
+                    # Read low outside the line moments ago, and in the area since for less than SOFA_GRACE_MS: what was
+                    # seen outside is kept, and nothing is said meanwhile. In and out across the line, each spell in the
+                    # area started the floor's timer again, and someone low on the line was never asked about (review
+                    # of P3L). In the area that long without a break, they are lying there.
+                    continue
                 # On a drawn bed or sofa only their own rules apply (rest.py: reminders, a sudden drop by day, long
                 # stillness), however low the radar reads it: lying on a sofa read 0.59 m, under the floor line, and was
                 # asked about as a fall. The user's choices, told that a fall inside the area then gets only those:

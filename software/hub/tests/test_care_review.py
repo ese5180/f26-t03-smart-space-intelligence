@@ -108,6 +108,51 @@ class LyingInABedOrSofaArea(unittest.TestCase):
             for rest_on in (True, False):
                 self.assertEqual(self.edge(zone, rest_on, 3400)[:2], ["care.check", "care.alert"], (zone["kind"], rest_on))
 
+    def wobble(self, zone, out_s, in_s, room=None, t=None, seconds=305):
+        """Low on the line: out_s just outside it (y 3.4 m), then in_s just inside (y 3.2 m), over and over."""
+        if room is None:
+            room = Room([zone], merged(DEFAULTS, {"rest": {"enabled": False}}), start_ms=self.NOON)
+            t = room.run(self.NOON + 4000, [{"id": 1, "x_mm": 100, "y_mm": 2900, "z_mm": STANDING["z_mm"]}], self.NOON)
+        end = t + seconds * 1000
+        while t < end:
+            t = room.run(t + int(out_s * 1000), [{"id": 1, "x_mm": 100, "y_mm": 3400, "z_mm": ON_FLOOR["z_mm"]}], t, step=200)
+            t = room.run(t + int(in_s * 1000), [{"id": 1, "x_mm": 100, "y_mm": 3200, "z_mm": ON_FLOOR["z_mm"]}], t, step=200)
+        return room, t
+
+    def floor(self, room):
+        return [kind for _, kind, detail in room.notes if kind.startswith("care.") and detail.get("rule") != "still"
+                and detail.get("place") not in ("bed", "sofa")]
+
+    def test_low_on_the_line_in_and_out_is_asked_about(self):
+        """Review of P3L: 1.2 s out, 0.6 s in, over and over: each spell in the area started the floor's timer again, and
+        nobody was asked in 305 s. What was read outside stays until they have been in the area SOFA_GRACE_MS."""
+        for zone in (BED, SOFA):
+            for out_s, in_s in ((1.2, 0.6), (1.6, 0.2), (0.4, 1.4)):
+                room, _ = self.wobble(zone, out_s, in_s)
+                self.assertEqual(self.floor(room)[:2], ["care.check", "care.alert"], (zone["kind"], out_s, in_s))
+
+    def test_an_alert_on_the_floor_stays_when_they_wobble_onto_the_line(self):
+        for zone in (BED, SOFA):
+            room = Room([zone], merged(DEFAULTS, {"rest": {"enabled": False}}), start_ms=self.NOON)
+            t = room.run(self.NOON + 130_000, [{"id": 1, "x_mm": 100, "y_mm": 3400, "z_mm": ON_FLOOR["z_mm"]}], self.NOON, step=200)
+            self.assertIn("care.alert", self.floor(room))
+            room, _ = self.wobble(zone, 1.2, 0.6, room, t, seconds=60)
+            self.assertNotIn("care.cleared", self.floor(room))
+
+    def test_lying_in_the_area_with_a_moment_outside_now_and_then_is_lying_there(self):
+        """The other side: lying in the bed, read outside its line for a frame or two once a minute, is not asked about."""
+        for zone in (BED, SOFA):
+            room, _ = self.wobble(zone, 0.4, 60)
+            self.assertEqual(self.floor(room), [], zone["kind"])
+
+    def test_numbers_starting_again_forget_time_in_the_area(self):
+        """Review of P3L: a new track 1 after the numbers started again took the old track 1's time in the area."""
+        room = Room([BED], merged(DEFAULTS, {"rest": {"enabled": False}}), start_ms=self.NOON)
+        room.run(self.NOON + 2000, [{"id": 1, "x_mm": 100, "y_mm": 2900, "z_mm": ON_FLOOR["z_mm"]}], self.NOON)
+        self.assertIn(1, room.state.care.in_area)
+        room.state._new_tracks()
+        self.assertEqual(room.state.care.in_area, {})
+
     def test_down_just_inside_the_line_is_lying_there(self):
         for zone in (BED, SOFA):
             self.assertEqual(self.edge(zone, False, 3200), [], zone["kind"])

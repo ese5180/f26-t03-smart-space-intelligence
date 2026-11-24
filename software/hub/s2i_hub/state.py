@@ -804,6 +804,7 @@ class GatewayState:
         else into bed under the same number put it out (review 30A)."""
         self.services.forget_tracks()
         self.routines.forget_tracks()
+        self.care.renumbered()
         # Who was seen together stays, to go by its own time: a pair of numbers seen together before only keeps one lost
         # in bed from being taken for found, the safe side for the night in bed. Cleared here, a new link said late
         # cleared what was seen in the new run, and the resident was taken for up (review 35A).
