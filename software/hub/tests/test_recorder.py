@@ -99,10 +99,53 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertLessEqual(self.own_bytes(hub), 1024)
             hub.recorder.close()
 
+    def test_another_hubs_recordings_copied_in_as_named_are_kept(self):
+        """Review P2W, B-111: another Hub's recording copied in under its own name was taken for this Hub's, by the
+        name alone, and deleted; by age, by room, and by both."""
+        import os
+        import time
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as elsewhere:
+            hub = self.hub(folder, 1024)
+            other = Recorder(Path(elsewhere), free_floor=0)
+            for n in range(20):
+                other.write("gw-9", {"kind": 1, "seq": n})
+            other.close()
+            made = next(Path(elsewhere).glob("gw-9-*.jsonl"))
+            hub.recorder.directory.mkdir(parents=True, exist_ok=True)
+            copied = hub.recorder.directory / made.name
+            copied.write_bytes(made.read_bytes())
+            os.utime(copied, (time.time() - 30 * 86400, time.time() - 30 * 86400))
+            for n in range(100):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+            self.assertTrue(copied.exists(), "by room")
+            hub.settings.values["privacy"]["keep_days"] = 7
+            hub.tidy_records()
+            self.assertTrue(copied.exists(), "by age and room")
+            self.assertLessEqual(self.own_bytes(hub), 1024)
+            hub.recorder.close()   # before its folder goes
+
+    def test_recordings_an_earlier_hub_made_here_are_entered_once(self):
+        """Those there when this list is begun were made by an earlier Hub here: entered, said so, and theirs to go."""
+        import json
+        import os
+        import time
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            records.mkdir()
+            earlier = records / "gw-1-20261001T000000Z.jsonl"
+            earlier.write_text('{"kind": 1}\n', encoding="utf-8")
+            os.utime(earlier, (time.time() - 30 * 86400, time.time() - 30 * 86400))
+            hub = self.hub(folder, 10 ** 9)
+            listed = json.loads((records / store.REGISTRY).read_text(encoding="utf-8"))
+            self.assertEqual(listed["files"], [earlier.name])
+            self.assertEqual(listed["migrated"]["files"], [earlier.name])
+            hub.settings.values["privacy"]["keep_days"] = 7
+            self.assertEqual(hub.tidy_records(), [earlier.name])
+            self.assertEqual(json.loads((records / store.REGISTRY).read_text(encoding="utf-8"))["files"], [])
+
     def test_with_no_room_at_all_recording_pauses_and_says_why(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder, 10)
             self.assertFalse(hub.recorder.write("gw-1", {"kind": 1, "seq": 1}))
             self.assertIn("limit", hub.recorder.problem)
             hub.recorder.close()
-

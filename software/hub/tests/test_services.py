@@ -785,14 +785,16 @@ class RecordKeeping(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
-        self.hub = Hub(Config(Path(self.folder.name)))
-        self.records = self.hub.recorder.directory
+        # recordings an earlier Hub made here, there when this one starts (store.REGISTRY)
+        self.records = Path(self.folder.name) / "records"
         self.records.mkdir(parents=True)
-        self.old = self.records / "gw-1-20261101T000000Z.jsonl"   # named as the Hub names its own (store.OWN_RECORDING)
+        self.old = self.records / "gw-1-20261101T000000Z.jsonl"
         self.old.write_text("{}", encoding="utf-8")
         self.new = self.records / "gw-1-20261123T000000Z.jsonl"
         self.new.write_text("{}", encoding="utf-8")
         os.utime(self.old, (time.time() - 10 * 86400, time.time() - 10 * 86400))
+        self.hub = Hub(Config(Path(self.folder.name)))
+        self.assertEqual(self.hub.recorder.directory, self.records)
 
     def test_recordings_past_the_limit_are_deleted(self):
         self.hub.settings.update({"privacy": {"keep_days": 7}})

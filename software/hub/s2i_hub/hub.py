@@ -26,7 +26,7 @@ from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
 from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
-from .store import Recorder, Timeline, own_recordings
+from .store import Recorder, Timeline, forget_recordings, own_recordings
 from .workshop import Workshop
 from .zones import contains
 
@@ -1855,6 +1855,7 @@ class Hub:
                 continue  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
             total -= size
             gone.append(path.name)
+        forget_recordings(self.recorder.directory, gone)
         if gone:
             print(f"hub: recordings over {room / 1024 ** 3:.1f} GB: the oldest {len(gone)} deleted", file=sys.stderr, flush=True)
         return gone
@@ -1881,6 +1882,7 @@ class Hub:
                     gone.append(path.name)
             except OSError:
                 pass  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
+        forget_recordings(self.recorder.directory, gone)
         return gone
 
     def self_check(self):

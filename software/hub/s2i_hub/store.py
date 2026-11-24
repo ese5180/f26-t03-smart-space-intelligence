@@ -216,26 +216,75 @@ PAUSE_S = 60                    # after a write fails, recording is tried again 
 SEGMENT_SHARE = 1 / 16
 SEGMENT_MAX_BYTES = 256 * 1024 ** 2
 LINE_END_EXTRA = len(os.linesep) - 1   # a text file's line ends as the system writes them: two bytes on Windows
-# The recordings this Hub makes, by their names (gateway, UTC time, a number when two begin in one second): only these
-# are ever deleted, by age or by room. Anything else in the folder is somebody's, and stays (review P2V, B-111).
+# How this Hub names its recordings (gateway, UTC time, a number when two begin in one second)
 OWN_RECORDING = re.compile(r"^.+-\d{8}T\d{6}Z(?:-\d+)?\.jsonl$")
+# The recordings this Hub made, by name, kept beside them: only these are ever deleted, by age or by room. By their names
+# alone, another Hub's recordings copied in as they were named were taken for its own and deleted (review P2W, B-111).
+# Those there when it first runs with this list were made by an earlier Hub here, and are entered once, as migrated.
+REGISTRY = "hub-recordings.json"
+
+
+def read_registry(directory):
+    """The names on the list, or None when there is no list. One that cannot be read lists nothing: nothing is then
+    taken for the Hub's."""
+    try:
+        data = json.loads((Path(directory) / REGISTRY).read_text(encoding="utf-8"))
+        return {str(name) for name in data["files"]}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def write_registry(directory, names, migrated=None):
+    path = Path(directory) / REGISTRY
+    data = {"version": 1, "files": sorted(names)}
+    try:
+        before = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(before, dict) and "migrated" in before:
+            data["migrated"] = before["migrated"]
+    except (OSError, ValueError):
+        pass
+    if migrated is not None:
+        data["migrated"] = migrated
+    tmp = path.with_name(REGISTRY + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def migrate_registry(directory):
+    """The list begun, once, with the recordings an earlier Hub made here (named as it named them). Only when the Hub
+    starts: what is put in the folder after that is not an earlier Hub's."""
+    directory = Path(directory)
+    if not directory.is_dir() or read_registry(directory) is not None:
+        return
+    found = sorted(path.name for path in directory.iterdir() if path.is_file() and OWN_RECORDING.match(path.name))
+    write_registry(directory, found, migrated={"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "files": found})
+
+
+def forget_recordings(directory, names):
+    listed = read_registry(directory)
+    if listed:
+        write_registry(directory, listed - set(names))
 
 
 def own_recordings(directory):
-    """The recordings in directory that this Hub made, and the bytes the other files there take."""
+    """The recordings in directory that this Hub made, by its list, and the bytes the other files there take."""
+    directory = Path(directory)
+    listed = read_registry(directory) or set()
     own, others = [], 0
     try:
-        entries = list(Path(directory).iterdir())
+        entries = list(directory.iterdir())
     except OSError:
         return own, others
     for path in entries:
         try:
-            if not path.is_file():
+            if not path.is_file() or path.name in (REGISTRY, REGISTRY + ".tmp"):
                 continue
             size = path.stat().st_size
         except OSError:
             continue
-        if OWN_RECORDING.match(path.name):
+        if path.name in listed:
             own.append(path)
         else:
             others += size
@@ -258,6 +307,7 @@ class Recorder:
         self.total = None      # the bytes of this Hub's recordings, looked at again every FREE_CHECK_EVERY packets
         self.room = None       # () -> the bytes the recordings may take, or None for no limit (hub.py)
         self.tidy = None       # (bytes) -> deletes the oldest closed recordings till they take no more (hub.py)
+        migrate_registry(directory)   # with no folder yet there is nothing of an earlier Hub's: the list begins empty
         self.last_write = {}   # gateway -> when its file was last written (time.monotonic)
         self.free_floor = free_floor
         self.disk_usage = disk_usage
@@ -322,6 +372,8 @@ class Recorder:
         while path.exists():   # a segment closed within the second it began
             path = self.directory / f"{gateway}-{stamp}-{n}.jsonl"
             n += 1
+        listed = read_registry(self.directory)
+        write_registry(self.directory, (listed if listed is not None else set()) | {path.name})   # entered before it is begun
         return path
 
     def _keep_to(self, room, segment, adding):
