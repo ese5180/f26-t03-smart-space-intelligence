@@ -548,7 +548,8 @@ class ApiTests(unittest.TestCase):
 
 class FaultsInRules(unittest.IsolatedAsyncioTestCase):
     async def test_one_does_not_end_the_link_for_good(self):
-        server = await asyncio.start_server(lambda reader, writer: None, "127.0.0.1", 0)
+        accepted = []   # closed at the end: left open, the loop closed under them and they were reported (C1-21, B-112)
+        server = await asyncio.start_server(lambda reader, writer: accepted.append(writer), "127.0.0.1", 0)
         reasons, sessions = [], []
         source = GatewaySource("g", "127.0.0.1", server.sockets[0].getsockname()[1], SimpleNamespace(on_connection=lambda g, up, why="": reasons.append(why)))
 
@@ -563,7 +564,14 @@ class FaultsInRules(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("s2i_hub.sources.gateway", "ERROR"):
             await wait_for(lambda: len(sessions) == 2)
         task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        for writer in accepted:
+            writer.close()
         server.close()
+        await server.wait_closed()
         self.assertIn("a rule broke", reasons[0])
 
 
