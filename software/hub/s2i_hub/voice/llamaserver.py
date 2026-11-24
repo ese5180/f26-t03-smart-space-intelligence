@@ -179,6 +179,14 @@ class LlamaServer:
                                     stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         except OSError:
             return ""
+        # held to the Hub as the server is: a Hub that ends however it ends takes the look with it (review P2Z: one
+        # killed outright left it running, a card that hangs keeping it for good)
+        job = _Job()
+        if not job.add(look):
+            look.kill()
+            look.communicate()
+            job.close()
+            return ""
         deadline = time.monotonic() + 30
         try:
             while True:
@@ -195,6 +203,7 @@ class LlamaServer:
             if look.poll() is None:
                 look.kill()
                 look.wait(5)
+            job.close()
         self._listing = out.decode("utf-8", "replace")
         return self._listing
 

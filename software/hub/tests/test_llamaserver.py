@@ -236,6 +236,45 @@ class Server(unittest.TestCase):
         self.assertIn("was let go as it started", said["problem"])
         self.assertIsNotNone(started[0].poll(), "the look ended")
 
+    @unittest.skipUnless(os.name == "nt", "a Windows job")
+    def test_its_look_at_the_cards_goes_with_the_hub_however_the_hub_ends(self):
+        """Review P2Z: a Hub killed outright as it looked at the cards left the look running."""
+        pid_file = self.folder / "look.pid"
+        hub = textwrap.dedent(f"""
+            import os, subprocess, sys, threading, time
+            sys.path.insert(0, {str(HERE)!r})
+            from s2i_hub.voice import llamaserver
+            real = subprocess.Popen
+
+            def slow_look(args, **kw):
+                look = real([{PYTHON!r}, "-c", "import time; time.sleep(60)"], **kw)
+                open({str(pid_file)!r}, "w").write(str(look.pid))
+                return look
+            llamaserver.subprocess.Popen = slow_look
+            server = llamaserver.LlamaServer({str(self.fake)!r}, {str(self.model)!r}, run=lambda *a, **k: None)
+            threading.Thread(target=server.ensure, args=(None, "qwen3.5-4b"), daemon=True).start()
+            while not os.path.exists({str(pid_file)!r}):
+                time.sleep(.05)
+            time.sleep(.5)
+            os._exit(9)   # ended outright as it looked
+        """)
+        done = subprocess.run([sys.executable, "-c", hub], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 9, done.stderr)
+        look = int(pid_file.read_text())
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32")
+        deadline = time.monotonic() + 10
+        alive = True
+        while alive and time.monotonic() < deadline:
+            handle = kernel32.OpenProcess(0x1000, False, look)   # PROCESS_QUERY_LIMITED_INFORMATION
+            code = ctypes.c_ulong()
+            alive = bool(handle) and kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value == 259   # STILL_ACTIVE
+            if handle:
+                kernel32.CloseHandle(handle)
+            if alive:
+                time.sleep(.2)
+        self.assertFalse(alive, "the look went with the Hub")
+
     def test_a_listening_table_that_cannot_be_read_is_not_taken_for_ready(self):
         """Review P2Y: with the table not read, health and the model's name alone made it ready."""
         from unittest import mock
