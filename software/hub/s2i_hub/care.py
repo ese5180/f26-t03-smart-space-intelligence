@@ -111,9 +111,23 @@ class CareWatch:
         self.in_area = {}        # track -> since when its point has been inside a drawn bed or sofa area, without a break
 
     def renumbered(self):
-        """The radar's track numbers start again, or frames stopped: a number's time in a bed or sofa area is no longer
-        its person's (review of P3L: a new track 1 took the old one's two seconds in the area). Concerns stay."""
+        """The radar's track numbers start again: a number heard before is someone else's now. Each concern goes on
+        under a key no track has, lost, so it is still asked about and told of on time (tick), and a track of the new
+        numbers where it was takes it over only as _adopt lets one: shown down again before it may show them up. Kept
+        under its old number, the concern about someone down was ended as "upright" by whoever the radar gave that
+        number next, standing beside them (review of P3M). A watch with no concern goes; so does what each number did in
+        a bed or sofa area (review of P3L)."""
         self.in_area.clear()
+        for track in [key for key in self.watches if isinstance(key, int) and key >= 0]:   # spare keys are below 0
+            watch = self.watches.pop(track)
+            if watch.stage != OK or self._down(watch):
+                watch.lost = True
+                self._unseen(watch)
+                self.spare -= 1
+                self.watches[self.spare] = watch
+        self.took.clear()
+        self.spiked.clear()
+        self.recent.clear()
 
     def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
         self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
@@ -134,7 +148,7 @@ class CareWatch:
         any concern about someone down, with its timer, asked about yet or not: ended by a 3 s gap before the first
         question, it was never asked again and staff were never told (review of 11/23, B-003)."""
         notes = []
-        self.renumbered()
+        self.in_area.clear()   # unseen is a break
         for track, watch in list(self.watches.items()):
             if watch.stage == ALERT or self._down(watch):
                 watch.lost = True

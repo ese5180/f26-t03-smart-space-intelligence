@@ -339,6 +339,14 @@ class Postures:
         self.hints = {}
         self.said = {}   # track: what walked last said of it, before this frame, on the clock as it was then
 
+    def forget(self):
+        """The radar's track numbers start again: what each number read is someone else's now. Kept, a new track 1
+        standing beside someone down was read on the floor as the old track 1 had been, and showed them down and then
+        up (review of P3M)."""
+        self.tracks.clear()
+        self.hints.clear()
+        self.said.clear()
+
     def _put_back(self, by_ms):
         """The clock went back by_ms: every time kept moves back with it, as if it had not. Kept as they were, readings
         from just before were up to WINDOW_MS ahead of the new ones and stayed in the window with them: someone sitting

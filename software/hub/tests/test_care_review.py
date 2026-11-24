@@ -3,6 +3,7 @@ B-002..B-007, B-021, B-023, B-024): none of these may make a real floor event be
 from datetime import datetime
 import unittest
 
+from s2i_hub import protocol as p
 from s2i_hub.care import ALERT, CHECK, CareWatch
 from s2i_hub.settings import DEFAULTS, merged
 
@@ -156,6 +157,37 @@ class LyingInABedOrSofaArea(unittest.TestCase):
     def test_down_just_inside_the_line_is_lying_there(self):
         for zone in (BED, SOFA):
             self.assertEqual(self.edge(zone, False, 3200), [], zone["kind"])
+
+
+class NumbersStartAgain(unittest.TestCase):
+    """Review of P3M: the radar's numbers started again (its frame numbers back to 1, the gateway's packets going on),
+    and the new track 1 was someone standing beside the one down: their concern was ended as "upright"."""
+    HELPER = {"x_mm": 500, "y_mm": 2000, "z_mm": -170}   # 0.4 m from them, standing
+
+    def renumbered_after(self, down_s):
+        room = Room()
+        t = room.run(down_s * 1000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+        seq = room.seq
+        notes = []
+        for frame in range(1, 1 + 200 * 5):   # 200 s more, the new numbers from 1, the helper only
+            seq += 1
+            packet = {"kind": p.TARGETS, "gateway_boot_id": 1, "gateway_seq": seq, "gateway_uptime_ms": 1000, "source": "live_radar",
+                      "seq": frame & 0xFFFF, "frame": frame, "targets": [{"id": 1, **self.HELPER}]}
+            notes += [(t, kind, detail) for kind, detail in room.state.packet(packet, t)]
+            notes += [(t, kind, detail) for kind, detail in room.state.tick(t)]
+            t += 200
+        return room, [(t_ms, kind) for t_ms, kind, _ in room.notes + notes if kind.startswith("care.")]
+
+    def test_asked_about_before_the_numbers_start_again_it_still_reaches_staff(self):
+        room, notes = self.renumbered_after(55)
+        kinds = [kind for _, kind in notes if kind != "care.adopted"]   # the helper's track may carry it: told so
+        self.assertEqual(kinds, ["care.check", "care.alert"])
+        self.assertLessEqual(next(t for t, kind in notes if kind == "care.alert"), 125_000, "on time")
+
+    def test_told_of_before_the_numbers_start_again_it_stays(self):
+        room, notes = self.renumbered_after(130)
+        self.assertEqual([kind for _, kind in notes if kind != "care.adopted"], ["care.check", "care.alert"])
+        self.assertEqual(room.state.care.snapshot(10**9)["stage"], ALERT)
 
 
 def target(x, y, vx=0.0, track=1):
