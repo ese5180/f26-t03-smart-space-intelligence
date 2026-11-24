@@ -376,8 +376,16 @@ $stagedBefore = if ($record) { $record.staging } else { $null }
 $sourceHere = Staged-Source $here $stagedBefore
 $begun = @()   # those that go: each wholly the install's
 $leftBegun = @()   # those kept as they are
+# only the folder the record says a copy was begun in is the install's to tidy: one of that name that no install record
+# names (a copy someone keeps there) is left as it is, whatever is in it (review P3G)
+$recordedFolder = if ($stagedBefore -and $stagedBefore.folder) { [string]$stagedBefore.folder } else { "" }
 if (Test-Path -LiteralPath $Target) {
     foreach ($folder in @(Get-ChildItem -LiteralPath $Target -Force -Directory | Where-Object { $_.Name -eq ".incoming" -or $_.Name -like ".incoming-*" })) {
+        if ($folder.Name -ne $recordedFolder) {
+            $leftBegun += $folder.Name
+            Say "$($folder.FullName) is kept as it is: no install record names it as a copy S2I Hub began."
+            continue
+        }
         $sorted = Sort-Copy $folder.FullName $stagedBefore $sourceHere
         if ($sorted.theirs -or $sorted.links) {
             $leftBegun += $folder.Name
@@ -408,8 +416,9 @@ $listingHere = Join-Path $here "manifest.json"
 $staging = [pscustomobject]@{
     id = [guid]::NewGuid().ToString("N").Substring(0, 16)   # this install's own: its half files are named by it (review P3E)
     manifest_sha256 = (Sha256-Of $listingHere); manifest_bytes = (Get-Item -LiteralPath $listingHere).Length; began = (Get-Date).ToString("s") }
-# .incoming, or with one kept as it is, a folder of this install's own
+# .incoming, or with one kept as it is, a folder of this install's own; named in the record, as the one to tidy
 $incoming = if ($leftBegun -contains ".incoming") { Join-Path $Target ".incoming-$($staging.id)" } else { Join-Path $Target ".incoming" }
+$staging | Add-Member -NotePropertyName folder -NotePropertyValue (Split-Path -Leaf $incoming)
 $record | Add-Member -Force -NotePropertyName staging -NotePropertyValue $staging
 Write-Record $record
 Say "Copying to $incoming"

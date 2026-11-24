@@ -120,8 +120,15 @@ if ($record.product -ne $Product) { throw "$recordPath is not an S2I Hub install
 $kept = @()
 $copies = @()
 $whole = @()   # the copies left whole for a link: nothing in them is run, read or removed
-$begunCopies = @(Get-ChildItem -LiteralPath $Target -Force -Directory | Where-Object { $_.Name -like ".incoming-*" } | ForEach-Object Name)
-foreach ($copy in @(".incoming") + $begunCopies + @("app", "app.previous")) {   # copies begun first: told by app's (P3E, P3F)
+# a copy an install began is removed only when the record names its folder: another of that name, a copy someone keeps
+# there, is left as it is (review P3G)
+$recordedFolder = if ($record.staging -and $record.staging.folder) { [string]$record.staging.folder } else { "" }
+$begunCopies = @(if ($recordedFolder -and (Test-Path -LiteralPath (Join-Path $Target $recordedFolder))) { $recordedFolder })
+foreach ($other in @(Get-ChildItem -LiteralPath $Target -Force -Directory | Where-Object {
+        ($_.Name -eq ".incoming" -or $_.Name -like ".incoming-*") -and $_.Name -ne $recordedFolder })) {
+    $kept += "$($other.FullName) (no install record names it: kept as it is)"
+}
+foreach ($copy in $begunCopies + @("app", "app.previous")) {   # the copy begun first: told by app's (P3E, P3F)
     $folder = Join-Path $Target $copy
     if (-not (Test-Path -LiteralPath $folder)) { continue }
     if (Is-Link $folder) { $kept += "$folder (a link: not followed)"; $whole += $folder; continue }
@@ -137,7 +144,7 @@ foreach ($folder in $whole) {
         throw "S2I Hub is running from $folder, which holds a link and is left whole, so its stop script is not run. Close it yourself (Close S2I Hub), then remove S2I Hub again: nothing removed."
     }
 }
-foreach ($copy in @($copies | Where-Object { $_.name -ne ".incoming" -and $_.name -notlike ".incoming-*" })) { Stop-Ours $copy.folder }
+foreach ($copy in @($copies | Where-Object { $begunCopies -notcontains $_.name })) { Stop-Ours $copy.folder }
 if (Runs-From $Target) { throw "Something is still running from $Target. Close it, then remove S2I Hub again: nothing removed." }
 
 # ---- the shortcuts it made, while they are as it made them ----
@@ -231,8 +238,10 @@ foreach ($copy in $copies) {
             }
         } catch { }
     }
-    $staged = if ($copy.name -eq ".incoming" -or $copy.name -like ".incoming-*") { $record.staging } else { $null }
-    $source = if ($staged) { Staged-Source (Join-Path $Target "app") $staged } else { "" }
+    $staged = if ($begunCopies -contains $copy.name) { $record.staging } else { $null }
+    # app tells half files by only as the copy this uninstall goes through, not one left whole for a link (review P3G)
+    $appCopy = @($copies | Where-Object { $_.name -eq "app" })
+    $source = if ($staged -and $appCopy) { Staged-Source $appCopy[0].folder $staged } else { "" }
     $listingSha = if ($staged -and $listed.Count) { Sha256-Of $listing } else { "" }
     foreach ($entry in $copy.entries | Where-Object { -not $_.dir }) {
         $item = $listed[$entry.name]
@@ -255,7 +264,7 @@ foreach ($copy in $copies) {
 }
 
 # ---- the record and this script, once the program is gone ----
-$left = @("app", "app.previous", ".incoming") + $begunCopies | Where-Object { Test-Path -LiteralPath (Join-Path $Target $_) }
+$left = @("app", "app.previous") + $begunCopies | Where-Object { Test-Path -LiteralPath (Join-Path $Target $_) }
 if (-not $left) {
     Remove-Item -LiteralPath $recordPath
     $self = Join-Path $Target "uninstall.ps1"
