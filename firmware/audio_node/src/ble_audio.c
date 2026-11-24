@@ -178,23 +178,50 @@ bool ble_audio_connected(void)
 	return atomic_get(&up_on);
 }
 
+/*
+ * A status the stack had no buffer for (-ENOMEM and the like, the link crowded) is kept and sent again, STATUS_TRIES
+ * times STATUS_RETRY_MS apart, before anything else: taken off the queue and dropped, the Hub went without it, and
+ * after STATUS_FRESH_S took the node for gone (Codex's review P2Q, B-072). One comes every second, so a later one
+ * stands in for it after that.
+ */
+#define STATUS_TRIES     5
+#define STATUS_RETRY_MS  20
+
 static void up_sender(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
-	struct up_frame f;
+	struct up_frame f, held;
+	bool holding = false;
+	int tries = 0;
 
 	for (;;) {
-		k_msgq_get(&up_q, &f, K_FOREVER);
-		struct bt_conn *conn = conn_get();
+		bool again = holding;
 
-		if (conn != NULL && atomic_get(&up_on) &&
-		    bt_gatt_notify(conn, &audio_svc.attrs[UP_ATTR_IDX], f.data, f.len) != 0 && f.data[0] == S2I_AUDIO_UP_MIC) {
-			audio_link_count_mic_drop();
+		if (holding) {
+			f = held;
+		} else {
+			k_msgq_get(&up_q, &f, K_FOREVER);
 		}
+		struct bt_conn *conn = conn_get();
+		int err = conn != NULL && atomic_get(&up_on) ?
+			bt_gatt_notify(conn, &audio_svc.attrs[UP_ATTR_IDX], f.data, f.len) : -ENOTCONN;
+
 		if (conn) {
 			bt_conn_unref(conn);
+		}
+		if (f.data[0] == S2I_AUDIO_UP_STATUS) {
+			bool crowded = err == -ENOMEM || err == -ENOBUFS || err == -EAGAIN;
+
+			tries = again ? tries + 1 : 0;
+			holding = crowded && tries < STATUS_TRIES;
+			if (holding) {
+				held = f;
+				k_msleep(STATUS_RETRY_MS);
+			}
+		} else if (err != 0 && err != -ENOTCONN && f.data[0] == S2I_AUDIO_UP_MIC) {
+			audio_link_count_mic_drop();
 		}
 	}
 }
