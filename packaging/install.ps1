@@ -114,6 +114,10 @@ function Read-Manifest([string]$path) {
     }
     foreach ($name in $Required) { if (-not $entries.Contains($name)) { throw "manifest.json does not list ${name}: download S2I Hub again." } }
     if ($made.voice) { foreach ($name in @("runtime/voice/python.exe")) { if (-not $entries.Contains($name)) { throw "manifest.json does not list ${name}." } } }
+    if ($made.llm) {
+        # the language model it brings: its server and its model, both listed (llamaserver.py)
+        foreach ($name in @($made.llm.server, $made.llm.model)) { if (-not $name -or -not $entries.Contains($name)) { throw "manifest.json does not list the language model's ${name}." } }
+    }
     return @{ made = $made; files = $entries }
 }
 

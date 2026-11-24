@@ -7,7 +7,11 @@
 #   runtime\hub     Python 3.12, copied from this computer's install, with the Hub's packages from its environment
 #   runtime\voice   the same Python with the voice assistant's packages (torch with CUDA among them)
 #   software\hub    the Hub at the commit (git archive), without its tests and the developers' body page
-#   models\voice    the voice models the voice assistant loads, by name, and nothing else in that folder
+#   models\voice    the voice models the voice assistant loads, by name, and nothing else in that folder; Kokoro for
+#                   speech on the processor where there is no NVIDIA card
+#   llm\llama-server, models\llm  llama.cpp's llama-server (Vulkan, with the processor's own) and the GGUF it runs, so
+#                   that understanding needs no LM Studio
+#   THIRD-PARTY.txt what of others' is in the package, under which licence, from where
 #   firmware\releases  for each signed gateway build not withdrawn: its manifest and its one update image
 #   firmware\radar  the radar node's builds (radar*.uf2), for the Hub's radar update
 #   install.ps1, uninstall.ps1, Install S2I Hub.cmd, from packaging\ at the same commit
@@ -27,6 +31,10 @@ param(
     [string]$Releases = (Join-Path $env:USERPROFILE ".s2i\private\releases"),
     [string]$RadarImages = (Join-Path $env:USERPROFILE ".s2i\private\releases-xiao"),
     [string[]]$RadarBuilds = @(),   # which of them go in, by file name: a release names them; a preview takes them all
+    [string]$Kokoro = (Join-Path $env:USERPROFILE ".s2i\downloads\kokoro-v1_1\unpacked\kokoro-multi-lang-v1_1"),
+    [string]$LlamaServer = (Join-Path $env:USERPROFILE ".s2i\llm\llama-b12211\vulkan"),
+    [string]$LlamaBuild = "b12211",
+    [string]$LlmModel = (Join-Path $env:USERPROFILE ".lmstudio\models\lmstudio-community\Qwen3.5-4B-GGUF\Qwen3.5-4B-Q4_K_M.gguf"),
     [switch]$NoVoice,   # a package without the voice assistant: a few hundred MB instead of about 11 GB
     [switch]$Preview    # a package to try out with something missing: marked so, and install.ps1 takes it only with -Preview
 )
@@ -148,7 +156,21 @@ if (-not $NoVoice) {
             Copy-Item -LiteralPath $from -Destination $to
         } else { throw "the voice model $name is not in $VoiceModels" }
     }
+    # Kokoro, for speech on the processor (s2i_hub/voice/worker.py KOKORO_DIR), from where it was downloaded
+    if (-not (Test-Path -LiteralPath (Join-Path $Kokoro "model.onnx"))) { throw "no Kokoro in $Kokoro" }
+    Copy-Tree $Kokoro (Join-Path $stage "models\voice\kokoro-multi-lang-v1_1")
+    Imports (Join-Path $stage "runtime\voice\python.exe") @("torch", "transformers", "sherpa_onnx", "silero_vad", "soxr", "numpy")
 }
+
+Step "the language model"
+# llama-server from llama.cpp's own Windows build (Vulkan, which carries the processor's backends as well), and the
+# GGUF that LM Studio ran here: the install runs it itself (s2i_hub/voice/llamaserver.py)
+if (-not (Test-Path -LiteralPath (Join-Path $LlamaServer "llama-server.exe"))) { throw "no llama-server.exe in $LlamaServer" }
+if (-not (Test-Path -LiteralPath $LlmModel)) { throw "no language model at $LlmModel" }
+Copy-Tree $LlamaServer (Join-Path $stage "llm\llama-server")
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "models\llm") | Out-Null
+Copy-Item -LiteralPath $LlmModel -Destination (Join-Path $stage "models\llm")
+$llm = [ordered]@{ server = "llm/llama-server/llama-server.exe"; model = "models/llm/" + (Split-Path $LlmModel -Leaf); build = $LlamaBuild }
 
 Step "the signed gateway builds"
 $shipped = @()
@@ -189,6 +211,27 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage "firmware\radar") | 
 foreach ($file in $radar) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $stage "firmware\radar") }
 Step ("radar: " + (($radar | ForEach-Object Name) -join ", "))
 
+Step "what of others' is in it"
+# each part with the licence its own page declares (checked 11/23 on Hugging Face and GitHub); the Python packages' own
+# licence files are in runtime\*\Lib\site-packages, each with its package
+$notice = @"
+S2I Hub: what of others' is in this package
+===========================================
+
+Python 3.12 (runtime\hub, runtime\voice)          PSF License 2.0       https://www.python.org/
+Python packages (runtime\*\Lib\site-packages)     each its own; its licence file is beside it
+llama.cpp $LlamaBuild, llama-server (llm\)          MIT                   https://github.com/ggml-org/llama.cpp
+Qwen3.5-4B, GGUF Q4_K_M (models\llm\)             Apache-2.0            https://huggingface.co/Qwen/Qwen3.5-4B
+Qwen3-TTS-12Hz-1.7B-CustomVoice (models\voice\hf) Apache-2.0            https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+Qwen3-ASR-0.6B (models\voice\hf, and int8)        Apache-2.0            https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf
+Kokoro v1.1-zh (models\voice\kokoro-*)            Apache-2.0            https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
+sherpa-onnx and its model conversions             Apache-2.0            https://github.com/k2-fsa/sherpa-onnx
+SenseVoice Small int8 (models\voice\sherpa-onnx-sense-voice-*)
+                                                  FunASR model licence ("other"): read it before passing this package on
+                                                                        https://huggingface.co/FunAudioLLM/SenseVoiceSmall
+"@
+[IO.File]::WriteAllText((Join-Path $stage "THIRD-PARTY.txt"), $notice, (New-Object Text.UTF8Encoding $false))
+
 Step "checking what is in it"
 $root = (Resolve-Path $stage).Path
 $all = @(Get-ChildItem -LiteralPath (Long $root) -Recurse -Force)
@@ -217,7 +260,7 @@ foreach ($file in $all | Where-Object { -not $_.PSIsContainer } | Sort-Object Fu
 $manifest = [ordered]@{
     product = "S2I Hub"; format = 2; commit = $full; built = (Get-Date).ToString("s"); voice = -not $NoVoice
     preview = [bool]$Preview; lacks = $gaps
-    python = (Version-Of $HubVenv); gateway_builds = $shipped; radar_builds = @($radar | ForEach-Object Name)
+    python = (Version-Of $HubVenv); gateway_builds = $shipped; radar_builds = @($radar | ForEach-Object Name); llm = $llm
     bytes = $total; files = $files
 }
 $text = $manifest | ConvertTo-Json -Depth 5
