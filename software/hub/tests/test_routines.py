@@ -177,9 +177,63 @@ class Bathroom(unittest.TestCase):
         notes = self.routines.tick(int(30.5 * MIN_MS), DAY, empty(0))
         self.assertIn("routine.raised", kinds(notes))
 
+    def test_another_area_out_of_sight_for_a_minute_keeps_a_visit_seen_since(self):
+        """Review P3D, with the real areas: the frames stop; as they come back someone is seen into the bathroom, the
+        hall still unknown; the hall's minute out of sight forgot that new visit, and its half hour never came."""
+        from s2i_hub.zones import ZoneEngine
+        zones = [{"id": "bath", "name": "Bathroom", "kind": "bathroom", "x0": 0, "y0": 0, "x1": 1, "y1": 1},
+                 {"id": "hall", "name": "Hall", "kind": "path", "x0": 2, "y0": 0, "x1": 3, "y1": 1}]
+        engine = ZoneEngine(zones)
+        notes = []
+
+        def take(new, t_ms):
+            for kind, detail in new:
+                notes.extend(self.routines.note(kind, detail, t_ms, DAY))
+
+        for t_ms in range(0, 15_000, 500):   # known first: nobody in either
+            take(engine.frame([], t_ms), t_ms)
+        self.assertEqual(engine.state, {"bath": "empty", "hall": "empty"})
+        down = 15_000
+        take(engine.no_data(down), down)
+        back = down + 59_000                 # frames again 59 s on: someone in the bathroom
+        t_ms = back
+        while t_ms <= back + 31 * MIN_MS:
+            take(engine.frame([{"id": 7, "x_mm": 500, "y_mm": 500}], t_ms), t_ms)
+            notes.extend(self.routines.tick(t_ms, DAY, {"state": "occupied", "since_ms": t_ms}))
+            t_ms += 100 if t_ms < back + 2_000 else 1_000
+        self.assertEqual(engine.state, {"bath": "occupied", "hall": "empty"})
+        self.assertIn("routine.raised", kinds(notes), "the visit seen since the gap goes on to its half hour")
+
+    def test_an_area_forgotten_leaves_what_is_known_elsewhere(self):
+        """Review P3D: one area unknown for a minute had everyone forgotten, and held back the bathroom's reminder
+        meanwhile; only what was in it from before goes, and the bathroom is said by its own areas."""
+        self.go_in()
+        run(self.routines, 29, occupancy=lambda t: empty(0))
+        self.routines.note("zone.state", {"zone": "bed", "name": "Bed", "kind": "bed", "state": "unknown"},
+                           int(29.5 * MIN_MS), DAY)
+        notes = []
+        for at in (29.7, 30, 30.6, 31, 32):
+            notes += self.routines.tick(int(at * MIN_MS), DAY, empty(0))
+        self.assertIn("routine.raised", kinds(notes), "the bathroom's half hour, the bed unknown")
+        self.assertNotIn("routine.cleared", kinds(notes), "and not taken back when the bed is forgotten")
+        self.assertIsNotNone(self.routines.visit)
+        self.assertEqual(self.routines.unknown, {}, "the bed forgotten after its minute")
+
+    def test_an_area_forgotten_takes_what_was_in_it_from_before(self):
+        """The bathroom itself unknown for a minute, frames coming: its visit from before goes, and nothing is said."""
+        self.go_in()
+        run(self.routines, 20, occupancy=lambda t: empty(0))
+        self.routines.note("zone.state", {"zone": "bathroom", "name": "Bathroom", "kind": "bathroom", "state": "unknown"},
+                           21 * MIN_MS, DAY)
+        notes = []
+        for at in range(21, 40):
+            notes += self.routines.tick(at * MIN_MS, DAY, empty(0))
+        self.assertIsNone(self.routines.visit)
+        self.assertNotIn("routine.raised", kinds(notes))
+
     def test_two_areas_of_one_name_are_known_again_each_on_its_own(self):
         """Areas are told apart by id: a second area named Bathroom seen again is not the first one seen again."""
-        self.go_in()
+        self.routines.note("zone.entered", {"zone": "z1", "name": "Bathroom", "kind": "bathroom", "track": 1}, 0, DAY)
         run(self.routines, 29, occupancy=lambda t: empty(0))
         for zone in ("z1", "z2"):
             self.routines.note("zone.state", {"zone": zone, "name": "Bathroom", "kind": "bathroom", "state": "unknown"},

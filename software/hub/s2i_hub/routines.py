@@ -66,7 +66,7 @@ class Routines:
         self.in_since_ms = None  # how long someone other than housekeeping has been in
         self.silent_ms = None
         self.door_ms = None      # when someone was last at the door at night
-        self.unknown = {}        # area id, or name ("*" for all) -> since when it has been unknown (frames stopped, a new layout)
+        self.unknown = {}        # area id, or name ("*" for all) -> {"since", "kind", "name"}: unknown since then (frames stopped, a new layout)
         self.set_aside = {}      # what -> which one (_instance) was raised and told, then set aside in a gap in frames (B-155)
 
     @property
@@ -121,6 +121,49 @@ class Routines:
         self.door_ms = None
         return [note for what in list(self.open) if what not in ("dnd", "service") for note in self._clear(what, "unknown")]  # that is the guest's own switch
 
+    def _expire(self, entry):
+        """One area unknown for GAP_KEEP_MS, frames coming: what was known in it from before it went unknown is
+        forgotten, and only that. A visit seen since, there or anywhere else, stays (review P3D: the hall out of sight
+        for a minute forgot a bathroom visit seen half a second before, and its half hour never came)."""
+        since, kind, notes = entry["since"], entry["kind"], []
+        if self.visit and self._in(entry, self.visit) and self.visit["since_ms"] < since:
+            self.visit = None
+            self.set_aside.pop("bathroom", None)
+            notes += self._clear("bathroom", "unknown")
+        if kind == "bed":
+            # the beds are kept together: what any bed held from before goes (a night in it, and getting up from it)
+            if self.bed_ms is not None and self.bed_ms < since:
+                self.bed_ms = None
+            if self.in_bed_ms is not None and self.in_bed_ms < since:
+                self.in_bed_ms = None
+            if self.bed_since is not None and self.bed_since[0] < since:
+                self.bed_since = None
+            if self.up_ms is not None and self.up_ms < since:
+                self.up_ms = None
+                self.set_aside.pop("night", None)
+                notes += self._clear("night", "unknown")
+        if kind == "door" and self.door_ms is not None and self.door_ms < since:
+            self.door_ms = None
+            self.set_aside.pop("left", None)
+            notes += self._clear("left", "unknown")
+        return notes
+
+    @staticmethod
+    def _in(entry, visit):
+        """Whether a visit is to this area: by id when both have one, by name otherwise."""
+        if visit.get("zone") and entry.get("zone"):
+            return visit["zone"] == entry["zone"]
+        return visit.get("name") == entry.get("name")
+
+    @staticmethod
+    def _whole(area, entry):
+        """An unknown that does not say which area, or what kind it is: the whole room's."""
+        return area == "*" or entry["kind"] is None
+
+    def _unsure(self, kind):
+        """Whether an area of this kind, or the whole room, is unknown now and not yet forgotten."""
+        return any(self._whole(area, entry) or entry["kind"] == kind for area, entry in self.unknown.items())
+
     def _is_night(self, minute):
         """Night is the beds-and-sofas night (rest.py), 21:00 to 09:00 unless set otherwise, not the night light's."""
         rest = self.settings["rest"]
@@ -165,7 +208,8 @@ class Routines:
         # each area unknown on its own: another area known again is not the bathroom known again (review P3C, B-161)
         area = detail.get("zone") or detail.get("name") or "*"   # by id: two areas may share a name
         if kind == "zone.state" and detail.get("state") == "unknown":
-            self.unknown.setdefault(area, t_ms)
+            self.unknown.setdefault(area, {"since": t_ms, "kind": detail.get("kind"), "name": detail.get("name"),
+                                           "zone": detail.get("zone")})
             return []
         if kind.startswith("zone."):
             self.unknown.pop(area, None)   # known again: its state, or someone seen entering or leaving it
@@ -179,7 +223,8 @@ class Routines:
             self.door_ms = t_ms
         if place == "bathroom":
             if arriving:
-                self.visit = {"name": detail.get("name"), "since_ms": t_ms, "left_ms": None, "counted": False}
+                self.visit = {"name": detail.get("name"), "zone": detail.get("zone"), "since_ms": t_ms, "left_ms": None,
+                              "counted": False}
             elif self.visit:
                 self.visit["left_ms"] = t_ms
         notes = []
@@ -426,19 +471,22 @@ class Routines:
         """occupancy is the state's own: occupied, vacant or unknown, and since when. reporting is False once frames have
         stopped coming: an unknown room can also be one the radar is watching but has not yet had long enough to call."""
         forgotten = []
-        for area, since in list(self.unknown.items()):
-            if t_ms < since:
+        for entry in self.unknown.values():
+            if t_ms < entry["since"]:
                 # the clock put back since the area went unknown: the gap counts from now, not from a time still to
                 # come (property tests, 11/24, B-161: unknown "since" an hour ahead, who was where was kept for an hour)
-                self.unknown[area] = t_ms
-        if self.unknown and t_ms - min(self.unknown.values()) >= GAP_KEEP_MS:
+                entry["since"] = t_ms
+        gone = [area for area, entry in self.unknown.items() if t_ms - entry["since"] >= GAP_KEEP_MS]
+        if gone and (not reporting or any(self._whole(area, self.unknown[area]) for area in gone)):
+            # the whole room unknown, or no frames, for GAP_KEEP_MS: nothing is known of who is where
             self.unknown.clear()
             forgotten = self._forget()
-        if self.unknown:
-            # an area unknown and who is where not yet forgotten: kept, so that a short gap picks up the same visit,
-            # but nothing new is said of where anyone is meanwhile (B-161: a long bathroom visit was raised with nothing
-            # known; review P3C: and with the hall seen again first, the bathroom still unknown). Said once every area
-            # is known again; an area unknown for GAP_KEEP_MS has everyone forgotten.
+        else:
+            for area in gone:   # frames coming, and one area still unknown: only what was in it from before goes
+                forgotten += self._expire(self.unknown.pop(area))
+        if any(self._whole(area, entry) for area, entry in self.unknown.items()):
+            # the whole room unknown and who is where not yet forgotten: kept, so that a short gap picks up the same
+            # visit, but nothing new is said of where anyone is meanwhile (B-161)
             return (forgotten + self._service(t_ms) + self._morning(t_ms, minute, occupancy) + self._long_dnd(t_ms, occupancy)
                     + self._silent(t_ms, reporting))
         if not reporting:
@@ -446,9 +494,16 @@ class Routines:
             # the radar's silence only (B-155). Who is where is kept meanwhile, so the same visit picks up again.
             return (forgotten + self.blind() + self._service(t_ms) + self._morning(t_ms, minute, occupancy)
                     + self._long_dnd(t_ms, occupancy) + self._silent(t_ms, reporting))
-        return forgotten + (self._service(t_ms) + self._bathroom(t_ms, minute, occupancy) + self._night(t_ms, minute, occupancy) + self._morning(t_ms, minute, occupancy)
+        # Each by its own areas: the bathroom's visit not while that bathroom is unknown, getting up at night not while
+        # a bed is, the door not while a door is (review P3C: the hall seen again first was taken for the bathroom seen
+        # again; P3D: and a hall still unknown held back a bathroom that was seen)
+        bathroom = [] if self.visit and any(self._in(entry, self.visit) for entry in self.unknown.values()) \
+            else self._bathroom(t_ms, minute, occupancy)
+        night = [] if self._unsure("bed") else self._night(t_ms, minute, occupancy)
+        left = [] if self._unsure("door") else self._left(t_ms, occupancy)
+        return forgotten + (self._service(t_ms) + bathroom + night + self._morning(t_ms, minute, occupancy)
                             + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
-                            + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + self._left(t_ms, occupancy))
+                            + self._mismatch(t_ms, occupancy) + self._silent(t_ms, reporting) + left)
 
     def snapshot(self):
         return {"open": list(self.open.values()), "away": self.away_since_ms is not None, "away_s": self.away_s, "night": self.night}
