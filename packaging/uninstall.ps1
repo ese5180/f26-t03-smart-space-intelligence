@@ -123,6 +123,8 @@ function Recorded-Folder($staged, [string]$target) {
     if (-not $staged -or -not $staged.folder) { return "" }
     $name = [string]$staged.folder
     if ($name -notmatch '^\.incoming(-[0-9a-f]{16})?$') { return "" }
+    # one with an id of its own is that very record's: the install names it by the id it records (review P3I)
+    if ($name -ne ".incoming" -and $name -ne ".incoming-$([string]$staged.id)") { return "" }
     $path = Join-Path $target $name
     if (-not (Test-Path -LiteralPath $path -PathType Container)) { return "" }
     if (Is-Link $path) { return "" }
