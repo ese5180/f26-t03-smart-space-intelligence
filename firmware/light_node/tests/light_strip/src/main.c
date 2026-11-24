@@ -149,8 +149,9 @@ ZTEST(light_strip, test_max_level_caps_every_channel)
 
 ZTEST(light_strip, test_uneven_strip_splits_into_contiguous_segments)
 {
-	/* The real strip has 30 pixels: segment k covers [k*30/4, (k+1)*30/4),
-	 * i.e. 0-6, 7-14, 15-21 and 22-29. Mask 0b1001 = first and last segment.
+	/* The real strip has 30 pixels: pixel i is in segment floor(4i/30), as
+	 * light_effect_render and the Hub draw it: 0-7, 8-14, 15-22 and 23-29.
+	 * Mask 0b1001 = first and last segment.
 	 */
 	static struct led_rgb strip30[30];
 	struct s2i_light_command c = command(0x09, 100, 10, 20, 30);
@@ -159,7 +160,7 @@ ZTEST(light_strip, test_uneven_strip_splits_into_contiguous_segments)
 	zassert_equal(light_strip_apply(&ls, &c), S2I_LIGHT_OK);
 	zassert_equal(sent_len, 30);
 	for (size_t i = 0; i < 30; i++) {
-		bool lit = i <= 6 || i >= 22;
+		bool lit = i <= 7 || i >= 23;
 
 		zassert_true(lit ? is_rgb(sent[i], 10, 20, 30) : is_rgb(sent[i], 0, 0, 0),
 			     "pixel %zu", i);

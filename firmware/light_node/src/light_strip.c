@@ -38,17 +38,15 @@ enum s2i_light_result light_strip_apply(struct light_strip *ls,
 		return S2I_LIGHT_BAD_VALUE;
 	}
 
-	/* Segment k covers [k * n / 4, (k + 1) * n / 4), so every pixel is in one segment. */
-	for (size_t k = 0; k < S2I_LIGHT_SEGMENTS; k++) {
-		size_t start = k * ls->num_pixels / S2I_LIGHT_SEGMENTS;
-		size_t end = (k + 1) * ls->num_pixels / S2I_LIGHT_SEGMENTS;
-		bool on = cmd->segment_mask & BIT(k);
+	/* Pixel i is in segment floor(4 i / n), as light_effect_render and the Hub's page draw it: split
+	 * [k n / 4, (k + 1) n / 4) instead, 30 pixels were 0-6, 7-14, 15-21, 22-29 here and 0-7, 8-14, 15-22, 23-29
+	 * there (review C6-14, B-136). */
+	for (size_t i = 0; i < ls->num_pixels; i++) {
+		bool on = cmd->segment_mask & BIT(i * S2I_LIGHT_SEGMENTS / ls->num_pixels);
 
-		for (size_t i = start; i < end; i++) {
-			ls->pixels[i].r = on ? scale(cmd->r, cmd->brightness, ls->max_level) : 0;
-			ls->pixels[i].g = on ? scale(cmd->g, cmd->brightness, ls->max_level) : 0;
-			ls->pixels[i].b = on ? scale(cmd->b, cmd->brightness, ls->max_level) : 0;
-		}
+		ls->pixels[i].r = on ? scale(cmd->r, cmd->brightness, ls->max_level) : 0;
+		ls->pixels[i].g = on ? scale(cmd->g, cmd->brightness, ls->max_level) : 0;
+		ls->pixels[i].b = on ? scale(cmd->b, cmd->brightness, ls->max_level) : 0;
 	}
 	if (led_strip_update_rgb(ls->dev, ls->pixels, ls->num_pixels) != 0) {
 		return S2I_LIGHT_BUSY;
