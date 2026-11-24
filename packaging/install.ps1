@@ -217,6 +217,19 @@ function Staged-Source([string]$folder, $staged) {
     return ""
 }
 
+function Recorded-Folder($staged, [string]$target) {
+    # the folder the record names a copy as begun in, when it is one an install makes: one name of its own right under
+    # the install's folder (.incoming, or .incoming-<16 hex>), and a plain folder there now; "" otherwise, and then
+    # nothing of it is touched (review P3H: a file of that name was taken for the folder, and a record could name any)
+    if (-not $staged -or -not $staged.folder) { return "" }
+    $name = [string]$staged.folder
+    if ($name -notmatch '^\.incoming(-[0-9a-f]{16})?$') { return "" }
+    $path = Join-Path $target $name
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) { return "" }
+    if (Is-Link $path) { return "" }
+    return $name
+}
+
 function Write-Record($record) {
     # whole or not at all: written beside it, then put in its place
     $tmp = "$recordPath.tmp"
@@ -378,9 +391,9 @@ $begun = @()   # those that go: each wholly the install's
 $leftBegun = @()   # those kept as they are
 # only the folder the record says a copy was begun in is the install's to tidy: one of that name that no install record
 # names (a copy someone keeps there) is left as it is, whatever is in it (review P3G)
-$recordedFolder = if ($stagedBefore -and $stagedBefore.folder) { [string]$stagedBefore.folder } else { "" }
+$recordedFolder = if (Test-Path -LiteralPath $Target) { Recorded-Folder $stagedBefore $Target } else { "" }
 if (Test-Path -LiteralPath $Target) {
-    foreach ($folder in @(Get-ChildItem -LiteralPath $Target -Force -Directory | Where-Object { $_.Name -eq ".incoming" -or $_.Name -like ".incoming-*" })) {
+    foreach ($folder in @(Get-ChildItem -LiteralPath $Target -Force | Where-Object { $_.Name -eq ".incoming" -or $_.Name -like ".incoming-*" })) {
         if ($folder.Name -ne $recordedFolder) {
             $leftBegun += $folder.Name
             Say "$($folder.FullName) is kept as it is: no install record names it as a copy S2I Hub began."
@@ -416,8 +429,10 @@ $listingHere = Join-Path $here "manifest.json"
 $staging = [pscustomobject]@{
     id = [guid]::NewGuid().ToString("N").Substring(0, 16)   # this install's own: its half files are named by it (review P3E)
     manifest_sha256 = (Sha256-Of $listingHere); manifest_bytes = (Get-Item -LiteralPath $listingHere).Length; began = (Get-Date).ToString("s") }
-# .incoming, or with one kept as it is, a folder of this install's own; named in the record, as the one to tidy
-$incoming = if ($leftBegun -contains ".incoming") { Join-Path $Target ".incoming-$($staging.id)" } else { Join-Path $Target ".incoming" }
+# .incoming, or with anything at all of that name there still (a folder kept, a file), a folder of this install's own;
+# named in the record, as the one to tidy (review P3H: a file named .incoming stopped the install)
+$incoming = Join-Path $Target ".incoming"
+if (Test-Path -LiteralPath $incoming) { $incoming = Join-Path $Target ".incoming-$($staging.id)" }
 $staging | Add-Member -NotePropertyName folder -NotePropertyValue (Split-Path -Leaf $incoming)
 $record | Add-Member -Force -NotePropertyName staging -NotePropertyValue $staging
 Write-Record $record

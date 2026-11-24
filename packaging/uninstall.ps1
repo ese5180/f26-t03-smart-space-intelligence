@@ -116,15 +116,31 @@ if (-not (Test-Path -LiteralPath $recordPath)) { throw "$Target is not an S2I Hu
 $record = [IO.File]::ReadAllText($recordPath) | ConvertFrom-Json
 if ($record.product -ne $Product) { throw "$recordPath is not an S2I Hub install record: nothing removed." }
 
+function Recorded-Folder($staged, [string]$target) {
+    # the folder the record names a copy as begun in, when it is one an install makes: one name of its own right under
+    # the install's folder (.incoming, or .incoming-<16 hex>), and a plain folder there now; "" otherwise, and then
+    # nothing of it is touched (review P3H: a file of that name was taken for the folder, and a record could name any)
+    if (-not $staged -or -not $staged.folder) { return "" }
+    $name = [string]$staged.folder
+    if ($name -notmatch '^\.incoming(-[0-9a-f]{16})?$') { return "" }
+    $path = Join-Path $target $name
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) { return "" }
+    if (Is-Link $path) { return "" }
+    return $name
+}
+
 # ---- before anything is stopped, read or removed: which copies hold a link, and are left whole (review P2V) ----
 $kept = @()
 $copies = @()
 $whole = @()   # the copies left whole for a link: nothing in them is run, read or removed
 # a copy an install began is removed only when the record names its folder: another of that name, a copy someone keeps
 # there, is left as it is (review P3G)
-$recordedFolder = if ($record.staging -and $record.staging.folder) { [string]$record.staging.folder } else { "" }
-$begunCopies = @(if ($recordedFolder -and (Test-Path -LiteralPath (Join-Path $Target $recordedFolder))) { $recordedFolder })
-foreach ($other in @(Get-ChildItem -LiteralPath $Target -Force -Directory | Where-Object {
+$recordedFolder = Recorded-Folder $record.staging $Target
+$begunCopies = @(if ($recordedFolder) { $recordedFolder })
+if ($record.staging -and $record.staging.folder -and -not $recordedFolder) {
+    $kept += "$($record.staging.folder) (named in the install record, but not a folder an install makes here: left as it is)"
+}
+foreach ($other in @(Get-ChildItem -LiteralPath $Target -Force | Where-Object {
         ($_.Name -eq ".incoming" -or $_.Name -like ".incoming-*") -and $_.Name -ne $recordedFolder })) {
     $kept += "$($other.FullName) (no install record names it: kept as it is)"
 }
