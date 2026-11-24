@@ -900,6 +900,13 @@ class Hub:
             was = concern_key({**detail, "track": detail.get("was")})
             if was in owners:
                 owners[key] = owners.pop(was)
+            elif (isinstance(detail.get("track"), int) and detail["track"] < 0 and detail.get("was") is not None
+                  and detail.get("was") == self.drill_person and self._rehearsing(state)):
+                # the person rehearsing's concern moved to a key no track has (the radar's numbers started again, or
+                # its track jumped off) before anything was asked of them: after it, nothing says whose it was, so it
+                # is decided now, by their own track. Left to its first question, after the rehearsal had stopped, it
+                # went to staff as real (review of P3O). A call for help out loud still makes it real.
+                owners[key] = self._rehearsals_own(state, {**detail, "track": detail["was"]}, now)
         if (kind == "care.adopted" and detail.get("was") is not None and detail.get("was") == self.drill_person
                 and state.id == self.drill_gateway and self._rehearsing(state)):
             # the person rehearsing, under the track the care watch gave them: in this room and this rehearsal only,
@@ -953,7 +960,9 @@ class Hub:
 
     def _forget_owners(self, state):
         """With no concern open and no rehearsal running, whose each concern was is over."""
-        if state.id in self.concern_owner and not self._rehearsing(state) and not state.open_concerns():
+        if (state.id in self.concern_owner and not self._rehearsing(state) and not state.open_concerns()
+                and not any(state.care._down(watch) for watch in state.care.watches.values())):
+            # kept while someone down has yet to be asked about: whose it is was decided for them (_judge_rehearsal)
             del self.concern_owner[state.id]
 
     def _record(self, state, kind, detail, now):

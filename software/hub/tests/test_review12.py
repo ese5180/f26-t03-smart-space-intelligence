@@ -273,6 +273,28 @@ class PrivateAreas(unittest.TestCase):
             alert = {**asked, "track": adopted[0]["track"]}
             self.assertTrue(hub._judge_rehearsal(room.state, "care.alert", alert, 120_000), "still the rehearsal's")
 
+    def test_a_rehearsal_stopped_before_its_question_after_new_numbers_stays_the_rehearsals(self):
+        """Review of P3O: the person rehearsing down 15 s, new numbers, the rehearsal stopped at 16.8 s: the question at
+        40 s and the alert went to staff as real. Whose it is, is decided as it moves, by their own track."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            room.state._new_tracks()
+            moved = [d for kind, d in room.state.tick(15_000) if kind == "care.adopted"]
+            for detail in moved:
+                hub._judge_rehearsal(room.state, "care.adopted", detail, 15_000)
+            hub.drill.running = False   # stopped before anything was asked
+            hub._forget_owners(room.state)
+            asked = {**moved[0]}
+            self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked, 40_000), "still the rehearsal's")
+            self.assertTrue(hub._judge_rehearsal(room.state, "care.alert", asked, 120_000))
+
     def test_no_layout_can_be_named_for_a_raw_recording(self):
         """Review of P3L: a layout named for it still went with the radar's place now and any change to the room
         meanwhile. A raw recording's people stay hidden; the replay request takes no layout."""
