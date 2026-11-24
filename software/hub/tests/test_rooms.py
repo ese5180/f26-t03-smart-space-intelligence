@@ -362,6 +362,8 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         self.hub = Hub(Config(Path(self.folder.name, "data"), recordings=[records]))
         await self.hub.start()
         self.hub.save_layout([ZONE])
+        # nights agreed: ZONE is a bed, and replay shows nobody in a bed with nights not agreed (B-157)
+        self.hub.settings.update({"routines": {"night_on": True}})
 
     async def asyncTearDown(self):
         await self.hub.stop()

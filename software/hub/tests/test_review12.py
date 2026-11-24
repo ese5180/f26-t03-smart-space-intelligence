@@ -193,6 +193,32 @@ class PrivateAreas(unittest.TestCase):
             hub.settings.values["routines"]["night_on"] = True   # agreed: kept as it came
             self.assertEqual(len(hub._recordable(state, frame)["targets"]), 2)
 
+    def test_an_early_recording_replayed_does_not_show_anyone_in_an_area_not_agreed_to(self):
+        """B-157: recordings from before 4a2e354 were written raw, and replay showed whoever was in the bed with nights not
+        agreed. The user, 11/24: filtered, the files kept for training, and the room live never filtered."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            bed = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 2, "x1": 1, "y1": 4}
+            hub.settings.values["routines"]["night_on"] = False
+            frame = {"kind": protocol.TARGETS, "targets": [{"id": 1, "x_mm": 0, "y_mm": 3000}, {"id": 2, "x_mm": 2500, "y_mm": 1000}],
+                     "motions": [{"track": 1}, {"track": 2}]}
+            seen = {}
+            for kind in ("replay", "gateway"):
+                state = GatewayState(kind if kind == "replay" else "gw-1", kind, "x", [bed], hub.settings.values,
+                                     {**DEFAULT_RADAR, "height": 1.63})
+                hub.states[state.id] = state
+                given = mock.Mock(return_value=[])
+                with mock.patch.object(state, "packet", given), mock.patch.object(hub, "node_ok", lambda *a: True), \
+                        mock.patch.object(hub, "_keep_packet", mock.Mock()):
+                    hub.on_packet(state.id, json.loads(json.dumps(frame)), t_ms=1_000)
+                seen[kind] = [t["id"] for t in given.call_args.args[0]["targets"]]
+            self.assertEqual(seen, {"replay": [2], "gateway": [1, 2]}, "replayed without them; live, everyone")
+            hub.settings.values["routines"]["night_on"] = True   # agreed: replayed as it was recorded
+            given = mock.Mock(return_value=[])
+            with mock.patch.object(hub.states["replay"], "packet", given):
+                hub.on_packet("replay", json.loads(json.dumps(frame)), t_ms=2_000)
+            self.assertEqual([t["id"] for t in given.call_args.args[0]["targets"]], [1, 2])
+
 
 if __name__ == "__main__":
     unittest.main()

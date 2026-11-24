@@ -377,6 +377,12 @@ class Hub:
                 self._keep_packet(gateway_id, {**self._recordable(state, record), "received_unix_ms": arrived})
         elif state.kind == "gateway" and self._keeps(packet):
             self._keep_packet(gateway_id, {**self._recordable(state, packet), "received_unix_ms": now})
+        if state.kind == "replay":
+            # A recording made before what is written down was filtered (4a2e354, B-106) holds anyone in an area nobody
+            # has agreed to being watched: replayed, they are not shown, as a recording made now would not hold them. The
+            # file is left as it is: what the models are trained on is read from it (the user, 11/24, B-157: "早期录像
+            # 可以过滤……但是要保证剩下来的可以成功的训练我们的模型"). The room live is never filtered.
+            packet = self._recordable(state, packet)
         cloud, frame = state.cloud, state.frame
         # the tracks packet carries the number it came with into the state, and the frame made of it carries it out:
         # let go later (tracking.own_* holds tracks for their cloud, and the next tracks let the one before go), a
