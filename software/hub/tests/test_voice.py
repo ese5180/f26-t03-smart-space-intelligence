@@ -2912,6 +2912,21 @@ class ApiTests(unittest.TestCase):
         voice.apply_volume()
         self.assertEqual(voice.link.volume.call_args.args, (20,))
 
+    def test_the_volume_slider_moved_while_asking_softly_keeps_it_soft(self):
+        """Review of P3K: asking softly about someone up at night, the Voice page set to 50: from 35 to 60, no alarm on."""
+        from s2i_hub.voice import service as S
+        voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        voice.assistant.concerns = {("night", None, None): "check"}
+        voice.settings["volume"] = 50
+        voice.apply_volume()
+        self.assertEqual(voice.link.volume.call_args.args, (S.QUIET_VOLUME,))
+        voice.assistant.concerns = {("night", None, None): "check", ("still", 1, None): "check"}   # someone down too: never quiet
+        voice.apply_volume()
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
+        voice.assistant.concerns = {}
+        voice.apply_volume()
+        self.assertEqual(voice.link.volume.call_args.args, (50,), "asked no more: the page's")
+
     def test_the_siren_says_whether_the_node_took_it(self):
         from s2i_hub.voice import service as S
         voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())

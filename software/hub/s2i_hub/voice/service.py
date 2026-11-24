@@ -566,8 +566,9 @@ class VoiceService:
 
     def apply_volume(self):
         """The Voice page's volume changed: at once, but not under ALERT_VOLUME while it asks after someone or the alarm
-        is on (seventh review: the slider took the siren down to 10)."""
-        self._level(self.assistant.alarm or self.assistant.asking)
+        is on (seventh review: the slider took the siren down to 10), and still soft while it asks softly about someone
+        up at night: moved then, the soft question went to ALERT_VOLUME (review of P3K)."""
+        self._level(self.assistant.alarm or self.assistant.asking, quiet=self.assistant.asking_softly and not self.assistant.alarm)
 
     def _level(self, alert, quiet=False):
         """The volume set on the Voice page, but never under ALERT_VOLUME for what keeps someone safe: turned down to 10

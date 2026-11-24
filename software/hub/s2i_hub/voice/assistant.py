@@ -113,6 +113,13 @@ class Assistant:
         return (self.voice["ask_on_check"] and any(stage == "check" for stage in self.concerns.values())
                 and not self.answered)
 
+    @property
+    def asking_softly(self):
+        """Asking only about someone up at night and not back: softly, they are awake and the rest of the house may not
+        be (the user, 11/24, B-039, "可以通过语音助手轻声问询"). A question about anyone down is never quiet."""
+        checks = [key for key, stage in self.concerns.items() if stage == "check"]
+        return self.asking and bool(checks) and all(key[0] == "night" for key in checks)
+
     def state(self, now):
         if any(stage == "alert" for stage in self.concerns.values()):
             return "alarm"
@@ -283,10 +290,7 @@ class Assistant:
         self.asks += 1
         self.asked_ms = None
         key = "ask" if self.asks == 1 else "ask_again"
-        # someone up at night and not back is asked softly: they are awake, the rest of the house may not be (the user,
-        # 11/24, B-039, "可以通过语音助手轻声问询"); a question about anyone down is never quiet
-        quiet = bool(self.question_about) and all(concern[0] == "night" for concern in self.question_about)
-        self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked, quiet=quiet)
+        self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked, quiet=self.asking_softly)
 
     def _asked(self):
         """Called once the question has been said; the wait for an answer starts then, and only now are its checks
