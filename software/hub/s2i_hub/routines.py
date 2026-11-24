@@ -49,6 +49,7 @@ class Routines:
         self.bed_since = None    # when someone last got into bed, at any hour, until seen getting out (B-094)
         self.bed_area = None     # {"zone", "name"}: the bed the bed times above are of, the last one entered or left
         self.up_lost = False     # who was up at night forgotten with an area unknown, not seen back in bed (rest.py)
+        self.up_from = None      # {"zone", "name", "track"}: the bed someone got up from at night, and their track
         self.elsewhere_ms = None  # when someone last came into an area other than a bed, for the morning's next look
         self.out_of_bed = False   # and whether it was getting out of a bed, not only coming into another area
         self.elsewhere_tracks = set()   # the tracks that came into another area: up once one of them is seen outside every bed
@@ -192,16 +193,18 @@ class Routines:
             self.bed_ms = t_ms
         self.up_ms, self.up_counted = None, False
         self.up_lost = False   # seen back in bed
+        self.up_from = None
         return self._clear("night")
 
-    def _out_of_bed(self, t_ms, minute, lost):
-        if lost:
+    def _out_of_bed(self, t_ms, minute, detail):
+        if detail.get("lost"):
             return []  # they may well still be there, asleep and not moving
         settled = self.bed_ms is not None and t_ms - self.bed_ms >= SETTLED_MS / self.shorten
         self.bed_ms = None
         if self._is_night(minute) and settled and self._on("night_on"):
             self.up_ms = t_ms
             self.up_lost = False
+            self.up_from = {"zone": detail.get("zone"), "name": detail.get("name"), "track": detail.get("track")}
         return []
 
     def layout(self, zones):
@@ -255,10 +258,25 @@ class Routines:
                     self.elsewhere_tracks.add(detail.get("track"))
                 self.elsewhere_ms = t_ms
         if place == "bed":
+            if arriving and self.up_ms is not None and not self.back_from(self.up_from, detail):
+                # someone else into another bed: who is up from theirs is not back (review P3F: it ended the question
+                # about them, and staff were never told)
+                return notes
             self.bed_area = {"zone": detail.get("zone"), "name": detail.get("name")}
             self._bed_times(t_ms, minute, arriving, detail.get("lost"))
-            notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail.get("lost"))
+            notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail)
         return notes
+
+    @classmethod
+    def back_from(cls, up_from, detail):
+        """Whether going into this bed is someone up from up_from back in bed: into that same bed, under any track (the
+        radar may start a new one), or into any bed under the track that left it. None known of where they got up from,
+        any bed (rest.py uses this too)."""
+        if not up_from:
+            return True
+        if cls._in({"zone": detail.get("zone"), "name": detail.get("name")}, up_from):
+            return True
+        return detail.get("track") is not None and detail.get("track") == up_from.get("track")
 
     def _bed_times(self, t_ms, minute, arriving, lost):
         """When they went to bed at night and got up, for the morning summary (user, 11/10). A track lost in bed is

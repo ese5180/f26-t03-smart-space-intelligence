@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub.rest import RestProfile, RestWatch
 from s2i_hub.settings import DEFAULTS, merged
 from s2i_hub.state import GatewayState
+from s2i_hub import protocol
 
 MIN_MS = 60_000
 DAY0 = 1440 * MIN_MS       # a midnight
@@ -574,6 +575,64 @@ class InTheHub(unittest.TestCase):
             state._observe({"frame": 1, "seq": 1, "targets": [{"id": 1, "x_mm": 2500, "y_mm": 2500, "z_mm": -300}]}, t)
         self.assertIsNone(state.rest.snapshot(self.NOON + 31 * MIN_MS))
 
+
+
+class TwoBedsInTheHub(unittest.TestCase):
+    """Review P3F, through the frames as the gateway gives them: someone up from Bed A at night is asked at 30 minutes;
+    whose going to bed ends that, and whose does not."""
+    BED_A = {"id": "bed-a", "name": "Bed A", "kind": "bed", "x0": -2, "y0": 1.5, "x1": -0.2, "y1": 3.5}
+    BED_B = {"id": "bed-b", "name": "Bed B", "kind": "bed", "x0": 0.2, "y0": 1.5, "x1": 2, "y1": 3.5}
+    NIGHT = datetime(2026, 11, 10, 1, 0).timestamp() * 1000
+    IN_A = {"x_mm": -1100, "y_mm": 2500, "z_mm": -800}
+    IN_B = {"x_mm": 1100, "y_mm": 2500, "z_mm": -800}
+    OUT = {"x_mm": 0, "y_mm": 5000, "z_mm": -300}
+
+    def setUp(self):
+        self.state = GatewayState("gw-1", "gateway", zones=[self.BED_A, self.BED_B],
+                                  settings=merged(DEFAULTS, {"routines": {"night_on": True}}))
+        self.frame = 0
+        self.notes = []
+
+    def run_for(self, start_min, end_min, people, gap=()):
+        """Frames every second from start_min to end_min (minutes after 01:00), people(t) the tracks then; none in gap."""
+        for t in range(int(self.NIGHT + start_min * MIN_MS), int(self.NIGHT + end_min * MIN_MS), 1000):
+            if not any(self.NIGHT + a * MIN_MS <= t < self.NIGHT + b * MIN_MS for a, b in gap):
+                self.frame += 1
+                targets = [{"id": track, **where} for track, where in people(t)]
+                # as the gateway hands a frame over (GatewayState.packet), the rules served from it
+                self.notes += self.state.packet({"kind": protocol.TARGETS, "gateway_boot_id": 1, "gateway_seq": self.frame,
+                                                 "gateway_uptime_ms": self.frame, "source": "live_radar", "seq": 0,
+                                                 "frame": self.frame, "targets": targets}, t)
+            self.notes += self.state.tick(t)
+
+    def night(self):
+        return [(kind, detail.get("reason")) for kind, detail in self.notes
+                if kind.startswith("care.") and detail.get("rule") == "night"]
+
+    def asked(self):
+        self.run_for(0, 15, lambda t: [(1, self.IN_A)])         # settled in Bed A
+        self.run_for(15, 46, lambda t: [(1, self.OUT)])         # up at 01:15, and not back
+        self.assertEqual(self.night(), [("care.check", None)])
+
+    def test_someone_else_into_the_other_bed_does_not_end_the_question(self):
+        self.asked()
+        self.run_for(46, 57, lambda t: [(1, self.OUT), (2, self.IN_B)])
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)], "staff told at 10 minutes")
+
+    def test_kept_through_a_gap_someone_else_into_the_other_bed_does_not_end_it(self):
+        self.asked()
+        self.run_for(46, 57, lambda t: [(1, self.OUT), (2, self.IN_B)], gap=((46, 46.1),))
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)])
+
+    def test_back_into_the_same_bed_under_a_new_track_ends_it(self):
+        self.asked()
+        self.run_for(46, 50, lambda t: [(3, self.IN_A)])         # the radar starts a new track on them
+        self.assertEqual(self.night(), [("care.check", None), ("care.cleared", "back_in_bed")])
+
+    def test_the_one_up_into_the_other_bed_ends_it(self):
+        self.asked()
+        self.run_for(46, 50, lambda t: [(1, self.IN_B)])
+        self.assertEqual(self.night(), [("care.check", None), ("care.cleared", "back_in_bed")])
 
 if __name__ == "__main__":
     unittest.main()
