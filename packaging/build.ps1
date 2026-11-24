@@ -51,7 +51,10 @@ function Runtime([string]$venv, [string]$to) {
         (Join-Path $Python "Lib\idlelib"), (Join-Path $Python "Lib\tkinter"), (Join-Path $Python "tcl"),
         (Join-Path $Python "Tools"), (Join-Path $Python "Doc"), (Join-Path $Python "Scripts"),
         (Join-Path $Python "include"), (Join-Path $Python "libs"), "__pycache__") @("*.pyc")
-    Copy-Tree (Join-Path $venv "Lib\site-packages") (Join-Path $to "Lib\site-packages") @("__pycache__") @("*.pyc")
+    # not the packages' own tests, nor torch's C++ headers (for building extensions): nothing runs them, and they held
+    # the longest paths; their licences stay
+    $packages = Join-Path $venv "Lib\site-packages"
+    Copy-Tree $packages (Join-Path $to "Lib\site-packages") @("__pycache__", "tests", (Join-Path $packages "torch\include")) @("*.pyc")
     $made = & (Join-Path $to "python.exe") -E -s -c "import sys; print('%d.%d.%d' % sys.version_info[:3])"
     if ($LASTEXITCODE -ne 0 -or $made -ne (Version-Of $venv)) { throw "the Python in $to does not run as $(Version-Of $venv)" }
 }
@@ -120,14 +123,15 @@ foreach ($name in @("install.ps1", "uninstall.ps1", "Install S2I Hub.cmd")) {
 
 Step "the manifest"
 $files = [ordered]@{}
+$total = 0
 $root = (Resolve-Path $stage).Path
 foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName) {
     $name = $file.FullName.Substring($root.Length + 1) -replace '\\', '/'
     $entry = [ordered]@{ bytes = $file.Length }
     if (-not $NoHash) { $entry.sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLower() }
     $files[$name] = $entry
+    $total += $file.Length
 }
-$total = ($files.Values | Measure-Object -Property bytes -Sum).Sum
 $manifest = [ordered]@{
     product = "S2I Hub"; commit = $commit; built = (Get-Date).ToString("s"); voice = -not $NoVoice
     python = (Version-Of $HubVenv); gateway_builds = $shipped; bytes = $total; files = $files

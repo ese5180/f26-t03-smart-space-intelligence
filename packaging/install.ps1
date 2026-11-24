@@ -7,6 +7,7 @@
 param(
     [string]$Target = (Join-Path $env:LOCALAPPDATA "Programs\S2I Hub"),
     [switch]$NoAutostart,
+    [switch]$NoShortcuts,   # no shortcuts and no start at sign-in: an install to try out, or for a script
     [switch]$Quick   # check the copy by sizes only, not SHA-256 (a minute instead of several for 11 GB)
 )
 
@@ -16,17 +17,27 @@ $manifest = Get-Content -LiteralPath (Join-Path $here "manifest.json") -Raw -Enc
 
 function Say([string]$text) { Write-Output $text }
 
+# Paths past 260 characters, as a long user name and the models' own folders can make, by their \\?\ form: Windows
+# PowerShell 5.1's own commands took such files for missing.
+function Long([string]$path) { if ($path.StartsWith('\\?\')) { return $path } return '\\?\' + $path }
+
+function Sha256-Of([string]$path) {
+    $stream = [System.IO.File]::OpenRead((Long $path))
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        return (($sha.ComputeHash($stream) | ForEach-Object { $_.ToString("x2") }) -join "")
+    } finally { $stream.Dispose() }
+}
+
 function Check-Files([string]$root, [bool]$hashes) {
     # every file the manifest lists, as it lists it: what was not, is named
     $bad = @()
     foreach ($entry in $manifest.files.PSObject.Properties) {
         $path = Join-Path $root ($entry.Name -replace '/', '\')
-        if (-not (Test-Path -LiteralPath $path)) { $bad += "missing: $($entry.Name)"; continue }
-        if ((Get-Item -LiteralPath $path).Length -ne $entry.Value.bytes) { $bad += "wrong size: $($entry.Name)"; continue }
-        if ($hashes -and $entry.Value.sha256 -and
-            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() -ne $entry.Value.sha256) {
-            $bad += "damaged: $($entry.Name)"
-        }
+        $info = New-Object System.IO.FileInfo (Long $path)
+        if (-not $info.Exists) { $bad += "missing: $($entry.Name)"; continue }
+        if ($info.Length -ne $entry.Value.bytes) { $bad += "wrong size: $($entry.Name)"; continue }
+        if ($hashes -and $entry.Value.sha256 -and (Sha256-Of $path) -ne $entry.Value.sha256) { $bad += "damaged: $($entry.Name)" }
     }
     return $bad
 }
@@ -81,6 +92,10 @@ if ($manifest.voice) {
 }
 $close = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $hub "stop.ps1")
 $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+if ($NoShortcuts) {
+    Say "S2I Hub is installed in $Target, with no shortcuts."
+    return
+}
 $desktop = [Environment]::GetFolderPath("Desktop")
 $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "S2I Hub"
 New-Item -ItemType Directory -Force -Path $menu | Out-Null
