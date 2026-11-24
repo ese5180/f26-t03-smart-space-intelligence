@@ -41,6 +41,7 @@ const FIELDS = [
   ['set-bathroom-wait', 'routines.bathroom_s', 'minutes'],
   ['set-night-on', 'routines.night_on', 'check'],
   ['set-night-wait', 'routines.night_s', 'minutes'],
+  ['set-wake-at', 'routines.wake_at', 'text'],
   ['set-morning-on', 'routines.morning_on', 'check'],
   ['set-morning-by', 'routines.morning_by', 'text'],
   ['set-away-on', 'routines.away_on', 'check'],

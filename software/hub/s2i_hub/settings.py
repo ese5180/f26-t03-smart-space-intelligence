@@ -33,7 +33,10 @@ DEFAULTS = {
              "still_s": 1800, "still_low_s": 1800, "still_high_s": 3600, "still_tell_s": 300,
              "sudden_check_s": 20, "sudden_tell_s": 300,
              "learn": True, "learn_after": 7},
-    "routines": {"bathroom_on": False, "bathroom_s": 1800, "night_on": False, "night_s": 1800, "morning_on": False, "morning_by": "10:00",
+    # wake_at: getting up from then on is the morning, not up at night (the user, 11/24, B-039: 07:30 was taken for a night
+    # trip with the night till 09:00)
+    "routines": {"bathroom_on": False, "bathroom_s": 1800, "night_on": False, "night_s": 1800, "wake_at": "07:00",
+                 "morning_on": False, "morning_by": "10:00",
                  "away_on": True, "away_s": 1800, "housekeeping_on": True, "housekeeping_s": 300, "dnd_on": False, "dnd_s": 86400,
                  "silent_on": True, "silent_s": 300, "mismatch_on": True, "left_on": False, "left_s": 180},
     "notify": {"ntfy_url": "", "webhook_url": "", "practice": True},

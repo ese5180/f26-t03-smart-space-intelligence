@@ -33,6 +33,7 @@ import math
 from pathlib import Path
 import sys
 
+from .routines import up_hours
 from .services import in_hours, minutes as clock_minutes
 
 PLACES = ("bed", "sofa")
@@ -359,7 +360,7 @@ class RestWatch:
         turned off: forgotten through a gap in frames, out of sight, taken back in bed when it was not certain, or
         another getting up after it, it went, or began again, and was never asked or never told (reviews 8, 9, P3E-P3I).
         Asked only with frames coming; staff told on time with or without them."""
-        night = self._night(minute)
+        night = up_hours(self.settings, minute)   # to the wake-up time (B-039)
         if not self.on or not self._sleep_agreed() or not night:
             return self._up_ended("back_in_bed" if night else "morning")
         if self.up and back_ms is not None and back_ms >= self.up["since_ms"]:

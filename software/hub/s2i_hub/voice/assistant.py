@@ -283,7 +283,10 @@ class Assistant:
         self.asks += 1
         self.asked_ms = None
         key = "ask" if self.asks == 1 else "ask_again"
-        self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked)
+        # someone up at night and not back is asked softly: they are awake, the rest of the house may not be (the user,
+        # 11/24, B-039, "可以通过语音助手轻声问询"); a question about anyone down is never quiet
+        quiet = bool(self.question_about) and all(concern[0] == "night" for concern in self.question_about)
+        self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked, quiet=quiet)
 
     def _asked(self):
         """Called once the question has been said; the wait for an answer starts then, and only now are its checks

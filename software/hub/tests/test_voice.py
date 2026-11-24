@@ -318,9 +318,10 @@ class Act:
         self.thought = thought
         self.thought_asked = []
 
-    def say(self, key, lang, chime=False, then=None, text=None, parts=None):
+    def say(self, key, lang, chime=False, then=None, text=None, parts=None, quiet=False):
         self.done.append(("say", key, lang) + (("chime",) if chime else ()) + ((text,) if key == "custom" else ()))
         self.parts = parts
+        self.quiet = quiet
         if then:
             then()
 
@@ -366,7 +367,7 @@ class HubLikeAct(Act):
         self.assistant = None
         self.pending = None
 
-    def say(self, key, lang, chime=False, then=None, text=None, parts=None):
+    def say(self, key, lang, chime=False, then=None, text=None, parts=None, quiet=False):
         self.done.append(("say", key))
         self.pending = then
 
@@ -633,6 +634,21 @@ class AssistantTests(unittest.TestCase):
         a.care("care.check", CHECK, 0)
         self.assertEqual(act.done, [("say", "ask", "zh", "chime")])
         self.assertEqual(a.state(0), "asking")
+
+    def test_someone_up_at_night_is_asked_softly_and_anyone_down_never(self):
+        """The user, 11/24 (B-039): "可以通过语音助手轻声问询". The question about someone up at night and not back is
+        said softly; one about someone down is never quiet, nor one with both open."""
+        a, act = self.assistant()
+        a.care("care.check", {"rule": "night", "place": "bed", "zone": None, "track": None}, 0)
+        self.assertEqual(act.done, [("say", "ask", "zh", "chime")])
+        self.assertTrue(act.quiet)
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        self.assertFalse(act.quiet)
+        a, act = self.assistant()
+        a.care("care.check", FLOOR, 0)
+        a.care("care.check", {"rule": "night", "place": "bed", "zone": None, "track": None}, 0)
+        self.assertFalse(act.quiet)
 
     def test_an_answer_needs_no_wake_word(self):
         a, act = self.assistant(Act(notes={"fine": [("care.cleared", {"reason": "said_fine"})]}))
@@ -2849,6 +2865,21 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
         voice.stop()
         self.assertEqual(voice.link.volume.call_args.args, (10,))
+
+    def test_the_question_about_someone_up_at_night_is_soft_but_never_during_the_alarm(self):
+        """The user, 11/24 (B-039): asked softly at night; the alarm keeps everything loud."""
+        from s2i_hub.voice import service as S
+        voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+        voice.settings["volume"] = 80
+        voice.loop = not_running()
+        voice.say("ask", "zh", quiet=True)
+        self.assertEqual(voice.link.volume.call_args.args, (S.QUIET_VOLUME,))
+        voice.settings["volume"] = 0
+        voice.say("ask", "zh", quiet=True)
+        self.assertEqual(voice.link.volume.call_args.args, (S.QUIET_VOLUME,), "soft, never silent")
+        voice.assistant.alarm = True
+        voice.say("ask", "zh", quiet=True)
+        self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
 
     def test_everything_said_during_the_alarm_is_loud_enough(self):
         """Seventh review: "那就好" during the siren took the node, and the siren with it, down to 10."""

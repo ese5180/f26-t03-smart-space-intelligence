@@ -20,6 +20,13 @@ quiet is mentioned too: a room that says nothing is not a room that is fine."""
 from .services import in_hours, minutes as clock_minutes
 from .settings import sensing_off
 
+
+def up_hours(settings, minute):
+    """Whether getting up now is up at night: from the night's start (rest.night_from) to the wake-up time
+    (routines.wake_at). Shared with rest.py, whose question about someone up at night ends there too."""
+    return in_hours(minute, clock_minutes(settings["rest"]["night_from"]),
+                    clock_minutes(settings["routines"].get("wake_at") or settings["rest"]["night_to"]))
+
 MORNING_FROM = 5 * 60    # activity from here on counts as being up
 BED_SINCE_MS = 12 * 3600_000   # in bed before the night began counts from then if no longer ago than this
 SUMMARY_AFTER_MIN = 30   # the night's summary comes this long after the night ends
@@ -185,6 +192,11 @@ class Routines:
         rest = self.settings["rest"]
         return in_hours(minute, clock_minutes(rest["night_from"]), clock_minutes(rest["night_to"]))
 
+    def _up_hours(self, minute):
+        """When getting up is up at night: from the night's start to the wake-up time, 07:00 unless set otherwise (the
+        user, 11/24, B-039: up at 07:30 was a night trip, the night lasting till 09:00)."""
+        return up_hours(self.settings, minute)
+
     def _back_in_bed(self, t_ms):
         if self.up_ms is not None and self.up_counted:
             self.night["longest_ms"] = max(self.night["longest_ms"], t_ms - self.up_ms)
@@ -203,7 +215,7 @@ class Routines:
             return []  # they may well still be there, asleep and not moving
         settled = self.bed_ms is not None and t_ms - self.bed_ms >= SETTLED_MS / self.shorten
         self.bed_ms = None
-        if self._is_night(minute) and settled and self._on("night_on"):
+        if self._up_hours(minute) and settled and self._on("night_on"):
             self.up_ms = t_ms
             self.up_lost = False
             self.up_from = {"zone": detail.get("zone"), "name": detail.get("name"), "track": detail.get("track"), "seen_ms": t_ms}
@@ -344,10 +356,10 @@ class Routines:
 
     def _night(self, t_ms, minute, occupancy):
         notes = []
-        if not self._is_night(minute) or not self._on("night_on"):
+        if not self._up_hours(minute) or not self._on("night_on"):
             self.up_lost, self.up_from = False, None   # the night over: nothing of it goes on
         if self.up_ms is not None:
-            if not self._is_night(minute) or not self._on("night_on"):
+            if not self._up_hours(minute) or not self._on("night_on"):
                 self.up_ms = None
                 notes += self._clear("night")
             else:

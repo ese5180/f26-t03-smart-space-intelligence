@@ -348,6 +348,7 @@ class RoutineSettings(BaseModel):
     bathroom_s: int = Field(ge=60, le=MAX_WAIT_S)
     night_on: bool
     night_s: int = Field(ge=60, le=MAX_WAIT_S)
+    wake_at: str = Field(pattern=CLOCK)
     morning_on: bool
     morning_by: str = Field(pattern=CLOCK)
     away_on: bool

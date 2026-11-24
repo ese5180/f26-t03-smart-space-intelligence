@@ -442,6 +442,24 @@ class UpAtNight(unittest.TestCase):
         notes = watch.tick(at(9), minute_of(at(9)), None)
         self.assertEqual([detail["reason"] for _, detail in notes], ["morning"])
 
+    def test_getting_up_after_the_wake_up_time_is_the_morning(self):
+        """The user, 11/24 (B-039): the night lasts till 09:00 for the beds, and getting up at 07:30 was asked about as
+        up at night. From the wake-up time, 07:00 unless set otherwise, it is the morning."""
+        from s2i_hub.routines import Routines
+        for wake_at, counted in (("07:00", False), ("08:00", True)):
+            values = merged(settings(), {"routines": {"wake_at": wake_at}})
+            routines = Routines(values)
+            routines.note(*entered(BED), at(6), minute_of(at(6)))
+            routines.note(*left(BED), at(7, 30), minute_of(at(7, 30)))
+            self.assertEqual(routines.up_ms is not None, counted, wake_at)
+
+    def test_a_question_about_someone_up_ends_at_the_wake_up_time(self):
+        watch = RestWatch(settings())
+        self.assertEqual(rules(self.tick(watch, at(6), at(6, 31), at(6))), [("care.check", "night")])
+        notes = self.tick(watch, at(6, 31), at(7, 1), at(6))
+        self.assertEqual([(kind, detail.get("reason")) for kind, detail in notes if kind == "care.cleared"],
+                         [("care.cleared", "morning")])
+
     def test_without_their_agreement_nothing(self):
         self.assertEqual(self.tick(RestWatch(settings(night_on=False)), at(2), at(3), at(2)), [])
 
