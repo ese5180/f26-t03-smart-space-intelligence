@@ -31,7 +31,10 @@ WRAP_S = 0x8000 * MIC_SAMPLES / RATE
 # begun its numbering again, as it does when it restarts (Codex's review 15, B-074)
 LATE_FRAMES = 64
 PCM_SAMPLES = 320                # each speech frame down
-STATUS_FRESH_S = 3
+# the node's status comes every second; missed this long, the node is taken for gone. At 3 s a link crowded with
+# microphone frames had it gone, and speech and the siren held back (review C4-11, B-072: the node now sends its
+# status ahead of them)
+STATUS_FRESH_S = 5
 QUEUE_BLOCKS = 50                # 5 s of microphone for a busy assistant, then the oldest goes
 LEAD_S = .3                      # speech kept this far ahead, for a moment of slow Wi-Fi; the node holds a second
 
