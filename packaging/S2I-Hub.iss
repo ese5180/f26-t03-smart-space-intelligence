@@ -116,6 +116,12 @@ begin
       Failed := 11;
       Log('install.ps1 could not be run: ' + SysErrorMessage(ResultCode));
     end
+    else if ResultCode = 12 then
+    begin
+      // setup-run.ps1: the log could not be begun (nothing was run) or written to on the way (review P3F)
+      Failed := 10;
+      Log('install.ps1 could not write its log (12): ' + LogFile);
+    end
     else if ResultCode <> 0 then
     begin
       Failed := 10;
@@ -124,7 +130,9 @@ begin
     else
       Log('install.ps1 finished');
     // suppressible, so that a silent install (/VERYSILENT /SUPPRESSMSGBOXES) is not left waiting on a message
-    if Failed <> 0 then
+    if (Failed = 10) and (ResultCode = 12) then
+      SuppressibleMsgBox('S2I Hub could not be installed: its log could not be written at ' + LogFile + '.', mbError, MB_OK, IDOK)
+    else if Failed <> 0 then
       SuppressibleMsgBox('S2I Hub could not be installed. What happened is in ' + LogFile + '.', mbError, MB_OK, IDOK)
     else
       SuppressibleMsgBox('S2I Hub is installed. Open it from the desktop.', mbInformation, MB_OK, IDOK);
