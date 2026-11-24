@@ -8,6 +8,7 @@ in a Windows job that closes with the Hub, so a Hub that ends however it ends ta
 with it."""
 import os
 import re
+import socket
 import subprocess
 import time
 
@@ -70,19 +71,49 @@ class _Job:
         self.handle, self.kernel32 = handle, kernel32
 
     def add(self, process):
+        """Whether the process is in the job, so that it ends with the Hub. Off Windows there is no job, and nothing to
+        hold it to."""
+        if os.name != "nt":
+            return True
+        if not self.handle:
+            return False
+        from ctypes import wintypes
+        return bool(self.kernel32.AssignProcessToJobObject(wintypes.HANDLE(self.handle), wintypes.HANDLE(int(process._handle))))
+
+    def close(self):
+        """Lets go of the job: what is still in it ends (review P2W: five starts left seven handles open)."""
         if self.handle:
-            import ctypes
             from ctypes import wintypes
-            self.kernel32.AssignProcessToJobObject(wintypes.HANDLE(self.handle), wintypes.HANDLE(int(process._handle)))
+            self.kernel32.CloseHandle(wintypes.HANDLE(self.handle))
+            self.handle = None
+
+
+def free_port():
+    """A port nothing on this computer has: each start has its own, so that what answers on it is this server."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def port_taken(port):
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
 
 
 class LlamaServer:
-    def __init__(self, exe, model_file, port=PORT, run=subprocess.Popen, list_devices=None):
-        self.exe, self.model_file, self.port = str(exe), str(model_file), port
+    def __init__(self, exe, model_file, port=None, run=subprocess.Popen, list_devices=None):
+        """port: one to run on, for tests; by default a free one each start."""
+        self.exe, self.model_file = str(exe), str(model_file)
+        self.fixed_port, self.port = port, port or PORT
         self.run = run
         self.list_devices = list_devices or self._list_devices
         self.process = None
         self.job = None
+        self.alias = None    # the model name it was started with: the settings' name, which can change
         self.device = None   # what it runs on, once started: a device id, or None for the processor
 
     def url_for(self, settings_url):
@@ -98,57 +129,90 @@ class LlamaServer:
             return ""
 
     def _answers(self):
+        """This server, with its model: its own process alive, ready on its port, and naming the model it was given
+        (review P2W: health alone on a fixed port could be another program's)."""
+        if self.process is None or self.process.poll() is not None:
+            return False
         try:
-            return httpx.get(f"http://127.0.0.1:{self.port}/health", timeout=2).json().get("status") == "ok"
-        except (httpx.HTTPError, ValueError, AttributeError):
+            if httpx.get(f"http://127.0.0.1:{self.port}/health", timeout=2).json().get("status") != "ok":
+                return False
+            models = httpx.get(f"http://127.0.0.1:{self.port}/v1/models", timeout=2).json().get("data", [])
+            return any(m.get("id") == self.alias for m in models)
+        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
             return False
 
     def loaded(self, url=None, model=None):
-        return self.process is not None and self.process.poll() is None and self._answers()
+        return self._answers() and (model is None or model == self.alias)
 
     def ensure(self, url, model):
-        """Starts the server with the model if it is not running. Returns None, or what went wrong."""
-        if self.loaded():
+        """Starts the server with the model if it is not running as that model: one started under a name since
+        changed is started again (review P2W). Returns None, or what went wrong."""
+        if self.loaded(url, model):
             return None
         self.release(url, model)
         if not os.path.exists(self.exe) or not os.path.exists(self.model_file):
             return f"the language model is not in this install ({self.exe if not os.path.exists(self.exe) else self.model_file})"
-        self.device = choose_device(self.list_devices())
+        device = choose_device(self.list_devices())
+        problem = self._start(model, device)
+        if problem and device and problem.startswith("stopped"):
+            # a card it found but could not load on (a driver too old, too little memory): the processor, once
+            problem = self._start(model, None)
+        return None if problem is None else f"the language model {problem}"
+
+    def _start(self, model, device):
+        self.port = self.fixed_port or free_port()
+        if self.fixed_port:
+            # a port it has just let go of is free again a moment later
+            deadline = time.monotonic() + 3
+            while port_taken(self.fixed_port) and time.monotonic() < deadline:
+                time.sleep(.1)
+            if port_taken(self.fixed_port):
+                return f"cannot start: port {self.fixed_port} is taken by another program"
+        self.alias, self.device = model, device
         args = [self.exe, "-m", self.model_file, "--host", "127.0.0.1", "--port", str(self.port), "-c", str(CONTEXT),
                 "--alias", model, "--reasoning-budget", "0", "--jinja", "-np", "1"]
-        args += ["--device", self.device, "-ngl", "99"] if self.device else ["-ngl", "0"]
+        args += ["--device", device, "-ngl", "99"] if device else ["-ngl", "0"]
         try:
             self.process = self.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     creationflags=NO_WINDOW)
         except OSError as exc:
             self.process = None
-            return f"the language model did not start: {exc}"
+            return f"did not start: {exc}"
         self.job = _Job()
-        self.job.add(self.process)
+        if not self.job.add(self.process):
+            # not held to the Hub, it would outlive it with the graphics memory: not started at all
+            self.release()
+            return "could not be held to the Hub (a Windows job), so it was not started"
         deadline = time.monotonic() + START_S
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 code = self.process.returncode
-                self.process = None
-                return f"the language model stopped as it started (exit {code})"
+                self.release()
+                return f"stopped as it started (exit {code}{', on ' + device if device else ''})"
             if self._answers():
                 return None
             time.sleep(.25)
-        self.release(url, model)
-        return f"the language model did not answer within {START_S} s"
+        self.release()
+        return f"did not answer within {START_S} s"
 
     def release(self, url=None, model=None):
-        """Stops the server, giving its graphics memory back. Whether it was running and is not now."""
+        """Stops the server, giving its graphics memory back, and lets go of its job. Whether it was running and is not
+        now."""
         process, self.process = self.process, None
-        if process is None or process.poll() is not None:
-            return False
-        process.terminate()
+        job, self.job = self.job, None
+        was_running = process is not None and process.poll() is None
         try:
-            process.wait(10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(5)
-        return True
+            if was_running:
+                process.terminate()
+                try:
+                    process.wait(10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(5)
+        finally:
+            if job is not None:
+                job.close()
+        return was_running
 
 
 class LmStudio:

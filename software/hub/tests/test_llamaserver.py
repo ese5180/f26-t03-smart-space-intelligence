@@ -25,14 +25,18 @@ FAKE = textwrap.dedent("""
     import json, sys
     from http.server import BaseHTTPRequestHandler, HTTPServer
     args = sys.argv[1:]
-    open(args[args.index("--record") + 1], "w").write(json.dumps(args))
+    with open(args[args.index("--record") + 1], "a") as record:
+        record.write(json.dumps(args) + "\\n")
     if "--fail" in args:
         sys.exit(3)
+    if "--fail-on-device" in args and "--device" in args:
+        sys.exit(5)   # a card found, and not loaded on
     port = int(args[args.index("--port") + 1])
+    alias = args[args.index("--alias") + 1]
 
     class Answer(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = json.dumps({"status": "ok"} if self.path == "/health" else {"data": [{"id": "qwen3.5-4b"}]}).encode()
+            body = json.dumps({"status": "ok"} if self.path == "/health" else {"data": [{"id": alias}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -75,20 +79,23 @@ class Server(unittest.TestCase):
         self.record = self.folder / "args.json"
         self.port = free_port()
 
-    def server(self, listing=LISTING, fail=False):
+    def server(self, listing=LISTING, fail=False, fail_on_device=False, port="fixed"):
         def run(args, **kw):
-            extra = ["--record", str(self.record)] + (["--fail"] if fail else [])
+            extra = ["--record", str(self.record)] + (["--fail"] if fail else []) + (["--fail-on-device"] if fail_on_device else [])
             return subprocess.Popen([sys.executable, str(self.fake), *args[1:], *extra], **kw)
-        made = LlamaServer(self.fake, self.model, port=self.port, run=run, list_devices=lambda: listing)
+        made = LlamaServer(self.fake, self.model, port=self.port if port == "fixed" else port, run=run, list_devices=lambda: listing)
         self.addCleanup(made.release)
         return made
+
+    def starts(self):
+        return [json.loads(line) for line in self.record.read_text(encoding="utf-8").splitlines()]
 
     def test_it_starts_on_the_discrete_card_answers_and_is_let_go(self):
         server = self.server()
         self.assertIsNone(server.ensure("http://127.0.0.1:1234/v1", "qwen3.5-4b"))
         self.assertTrue(server.loaded())
         self.assertEqual(server.url_for("http://127.0.0.1:1234/v1"), f"http://127.0.0.1:{self.port}/v1")
-        args = json.loads(self.record.read_text(encoding="utf-8"))
+        args = self.starts()[-1]
         self.assertEqual(args[args.index("--device") + 1], "Vulkan1")
         self.assertEqual(args[args.index("--alias") + 1], "qwen3.5-4b")
         self.assertIn("--reasoning-budget", args)
@@ -100,7 +107,7 @@ class Server(unittest.TestCase):
     def test_with_no_card_it_runs_on_the_processor(self):
         server = self.server(listing="Available devices:\n")
         self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
-        args = json.loads(self.record.read_text(encoding="utf-8"))
+        args = self.starts()[-1]
         self.assertNotIn("--device", args)
         self.assertEqual(args[args.index("-ngl") + 1], "0")
 
@@ -109,6 +116,66 @@ class Server(unittest.TestCase):
         self.assertIn("stopped as it started", server.ensure(None, "qwen3.5-4b"))
         self.model.unlink()
         self.assertIn("not in this install", self.server().ensure(None, "qwen3.5-4b"))
+
+    def test_a_model_name_changed_is_started_again_under_it(self):
+        """Review P2W: the settings' model name changed, and the server kept the old one."""
+        server = self.server()
+        self.assertIsNone(server.ensure(None, "first-alias"))
+        self.assertIsNone(server.ensure(None, "first-alias"))
+        self.assertIsNone(server.ensure(None, "changed-alias"))
+        aliases = [args[args.index("--alias") + 1] for args in self.starts()]
+        self.assertEqual(aliases, ["first-alias", "changed-alias"])
+        self.assertTrue(server.loaded(None, "changed-alias"))
+
+    def test_on_its_own_port_each_start_and_a_port_taken_is_said(self):
+        server = self.server(port=None)
+        self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
+        first = server.port
+        server.release()
+        self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
+        self.assertEqual(server.url_for(None), f"http://127.0.0.1:{server.port}/v1")
+        self.assertNotEqual(first, 0)
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", self.port))
+            taken.listen()
+            self.assertIn("is taken by another program", self.server().ensure(None, "qwen3.5-4b"))
+
+    def test_a_card_it_cannot_load_on_gives_way_to_the_processor(self):
+        """Review P2W: a card found but not loaded on ended in a failure, not the processor."""
+        server = self.server(fail_on_device=True)
+        self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
+        self.assertIsNone(server.device)
+        started = self.starts()
+        self.assertEqual(len(started), 2)
+        self.assertIn("--device", started[0])
+        self.assertEqual(started[1][started[1].index("-ngl") + 1], "0")
+
+    def test_not_held_to_the_hub_it_is_not_started(self):
+        from unittest import mock
+        with mock.patch.object(llamaserver._Job, "add", return_value=False):
+            problem = self.server().ensure(None, "qwen3.5-4b")
+        self.assertIn("could not be held to the Hub", problem)
+
+    @unittest.skipUnless(os.name == "nt", "a Windows job")
+    def test_its_job_is_let_go_every_time(self):
+        """Review P2W: five starts and releases left seven handles open."""
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32")
+        count = ctypes.c_ulong()
+
+        def handles():
+            kernel32.GetProcessHandleCount(kernel32.GetCurrentProcess(), ctypes.byref(count))
+            return count.value
+        server = self.server()
+        self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
+        job = server.job
+        self.assertTrue(server.release())
+        self.assertIsNone(job.handle)
+        before = handles()
+        for _ in range(5):
+            self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
+            self.assertTrue(server.release())
+        self.assertLessEqual(handles() - before, 1)
 
     @unittest.skipUnless(os.name == "nt", "a Windows job")
     def test_it_goes_with_the_hub_however_the_hub_ends(self):
