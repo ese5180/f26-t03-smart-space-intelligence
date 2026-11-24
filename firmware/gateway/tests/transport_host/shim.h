@@ -17,6 +17,7 @@
 
 /* util */
 #define BIT(n) (1UL << (n))
+#define BIT_MASK(n) (BIT(n) - 1UL)
 #ifndef MAX
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))

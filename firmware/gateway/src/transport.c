@@ -627,8 +627,12 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 	}
 	if (packet[5] == HELLO && len == LAN_HEADER) {
 		if (sender) { peer = *sender; peer_seen = k_uptime_get(); }
-		else {
+		else if (!tcp_registered) {
 			tcp_registered = true;
+			/* a new session: every link's numbers again, ahead of its next frame. Said in a batch the last receiver
+			 * took and lost, a link's count was not said to the next, and its frames came first (review P2T) */
+			diag_due = BIT_MASK(S2I_ROLES);
+			diag_batched = 0;
 		}
 		send_packet(HELLO, NULL, 0);
 	} else if (packet[5] == INFO_REQUEST && len == LAN_HEADER && registered(sender)) {

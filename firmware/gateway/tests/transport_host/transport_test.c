@@ -258,6 +258,58 @@ static void test_each_link_has_its_own_count(void)
 	puts("PASS test_each_link_has_its_own_count");
 }
 
+/* Review P2T: a batch with a link's numbers taken whole by a receiver that was then lost; the next receiver's first
+ * frame of that link has the numbers ahead of it. */
+static void test_a_new_session_is_told_each_links_numbers_again(void)
+{
+	start();
+	connect_radar();
+	frame(1);
+	rounds(1);
+	CHECK(n_seen == 2 && seen[0].kind == BLE_DIAGNOSTICS && !(diag_due & BIT(0)));
+	close_client();   /* the receiver gone before it read them */
+	client = 8;
+	uint8_t hello[LAN_HEADER] = {'S', '2', 'I', 'G', 1, HELLO};
+	process_input(hello, sizeof(hello), NULL);
+	CHECK(tcp_registered);
+	int before = n_seen;
+	frame(2);
+	rounds(1);
+	int first = -1;
+	for (int i = before; i < n_seen; ++i) { if (seen[i].kind == TARGETS) { first = i; break; } }
+	CHECK(first > before && seen[first - 1].kind == BLE_DIAGNOSTICS && seen[first - 1].role == 0 && seen[first - 1].epoch == 1);
+	/* the same session's HELLO every 10 s does not say them again */
+	before = n_seen;
+	process_input(hello, sizeof(hello), NULL);
+	frame(3);
+	rounds(1);
+	for (int i = before; i < n_seen; ++i) { CHECK(seen[i].kind != BLE_DIAGNOSTICS || seen[i].role != 0); }
+	puts("PASS test_a_new_session_is_told_each_links_numbers_again");
+}
+
+/* B-001: a batch nearly full, cut part way into a message's header; nothing joins it while the rest waits, and the rest
+ * goes whole when the link takes it. */
+static void test_a_batch_cut_inside_a_header_goes_on_whole(void)
+{
+	start();
+	connect_radar();
+	for (uint16_t s = 1; s <= 12; ++s) { CHECK(frame(s) == 0); }
+	take_queued();   /* the numbers and up to 12 frames in the batch */
+	size_t in_batch = batch_len;
+	CHECK(in_batch > 3 * (LAN_HEADER + 9));
+	take_only = LAN_HEADER + DIAG_LEN + 5;   /* inside the next message's header */
+	flush_tcp();
+	CHECK(tail_waiting);
+	uint8_t extra[4] = {0};
+	CHECK(!send_packet(HEALTH, extra, sizeof(extra)));   /* refused while the rest waits */
+	rounds(2);
+	CHECK(!tail_waiting && wire_read == wire_len);   /* every message whole */
+	int frames = 0;
+	for (int i = 0; i < n_seen; ++i) { frames += seen[i].kind == TARGETS; }
+	CHECK(frames == 12 && seen[0].kind == BLE_DIAGNOSTICS);
+	puts("PASS test_a_batch_cut_inside_a_header_goes_on_whole");
+}
+
 int main(int argc, char **argv)
 {
 	host_verbose = argc > 1;
@@ -266,5 +318,7 @@ int main(int argc, char **argv)
 	test_a_dropped_disconnect_is_said_once_the_queue_is_through();
 	test_numbers_in_a_batch_dropped_or_cut_are_said_again();
 	test_each_link_has_its_own_count();
+	test_a_new_session_is_told_each_links_numbers_again();
+	test_a_batch_cut_inside_a_header_goes_on_whole();
 	return 0;
 }
