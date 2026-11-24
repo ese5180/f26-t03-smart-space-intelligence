@@ -12,7 +12,7 @@ python -m venv ~/.s2i/venvs/hub
 
 On Windows, `software/hub/install.ps1` does all of this and puts an icon on the desktop.
 
-`app.py` starts the Hub, with practice mode beside the real room, and opens it in a window of its own. It stops the Hub half a minute after the last window closes, so a window reopened before then finds it running. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
+`app.py` starts the Hub, with practice mode beside the real room, under `s2i_hub/supervise.py`, which starts it again if it stops without being closed, and opens it in a window of its own. Closing the window leaves the Hub running and watching the room; **Close S²I Hub**, in Settings or on the desktop (`stop.ps1`), closes it. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
 
 With no options the Hub searches the computer's own networks for a gateway. It tries TCP 7402 on the /24 around each private address and accepts only a reply in LAN v1, so it finds the gateway again on a new hotspot without a configured address. If a found gateway stops answering, it searches again.
 
@@ -157,7 +157,7 @@ One person made these waves in one room, and the settings were chosen on the sam
 
 The Hub reads each person as standing, sitting, lying on a bed or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Lying on a bed needs a bed area drawn, and no real bed has been measured yet. Sitting and standing are told apart by the mean height of the highest points near the track, and only swap after movement. Someone slumped in a chair is not called on the floor, because their highest points stay up. On one labelled session this gave 99.6% of 1,384 frames, and about 14 changes an hour over a real evening, but the thresholds were set on that same person.
 
-Sitting or standing still is no concern here, however long it lasts; beds and sofas have rules of their own, below. Someone on the floor, anywhere, who is not moving is asked about first, on screen, then staff are told. The floor comes first, in a bed or sofa area too. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
+Sitting or standing still is no concern here, however long it lasts; beds and sofas have rules of their own, below. Someone on the floor, anywhere, who is not moving is asked about first, on screen, then staff are told. The floor comes first in a bed area too. On a drawn sofa only the sofa rules apply, however low the radar reads someone lying there, but someone read on the floor outside it for 5 s keeps the floor rules if their track drifts in. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
 
 | | Ask | Tell staff |
 | --- | --- | --- |
@@ -165,7 +165,7 @@ Sitting or standing still is no concern here, however long it lasts; beds and so
 | On the floor with no drop seen | 40 s | 120 s |
 | Otherwise | 15 min | 30 min |
 
-Only getting up ends a concern about the floor: three seconds sitting, standing or in bed, with points near them to show it. Moving about on the floor does not, a track lost by a door has not left, and a wave from the floor is passed on to staff and cancels nothing. A height with no points near it for 30 s is not believed. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person. Someone up within a metre of where it vanished ends the concern with the words "Someone is there with them", because the Hub cannot tell if that is the person or a helper.
+Only getting up ends a concern about the floor: three seconds sitting, standing or in bed where they were down, with points near them to show it. Moving about on the floor does not, a track lost by a door has not left, and a wave from the floor is passed on to staff and cancels nothing. A height with no points near it for 30 s is not believed. A track that vanishes in the room keeps its timer, because the radar can drop a motionless person. Someone up within a metre of where it vanished ends the concern with the words "Someone is there with them", because the Hub cannot tell if that is the person or a helper.
 
 Nothing here has been tested on a real fall. On 6 tracked hours of real use the only concerns were the two times someone lay on the floor on purpose, but those hours are one person in one room, and a chair 2 m from the radar and a bed have not been measured. Sitting and lying on the floor read the same. Radar software without elevation gives no posture, and the Hub then watches for someone who stopped abruptly and stayed down, or who has not moved for a long time away from a bed or chair.
 
@@ -183,7 +183,7 @@ Someone in bed or on a sofa for too long, or too still there, is asked about too
 | Not moving there by day | 30 min | 5 min after asking |
 | On a sofa | A reminder to move about after 90 min, then every 30 min | Never |
 
-The radar measures no breathing, so asleep and fainted look the same, and a nap can be asked about. Not moving means no fast points on the person and the track staying within 0.45 m: lying still on the floor for 90 s on 11/4 had none in 1,063 frames, and sitting at a desk on 11/10 had two or more in 4.4% of frames. A track that ends in the bed or on the sofa is the person still there until a track is seen leaving it. Getting out of the area, moving, a wave or They are OK answers; sitting up in bed does not, because in bed it reads the same as lying. The drop that marks going down suddenly also fires on 16% of getting into bed and 11% of sitting down, so staff hear in minutes there, not seconds. The two night rules wait for the person's agreement (Up at night). With it, the summary on the timeline each morning also says when they went to bed at night, when they got up and how long they were in bed.
+The radar measures no breathing, so asleep and fainted look the same, and a nap can be asked about. Not moving means no fast points on the person and the track staying within 0.45 m: lying still on the floor for 90 s on 11/4 had none in 1,063 frames, and sitting at a desk on 11/10 had two or more in 4.4% of frames. A track that ends in the bed or on the sofa is the person still there until a track is seen leaving it. Before anyone has been asked about them, the area also counts as empty once every track there is gone and it has given no radar point for 2 minutes; once they have been asked about, only a track leaving it ends that. Getting out of the area, moving, a wave or They are OK answers; sitting up in bed does not, because in bed it reads the same as lying. The drop that marks going down suddenly also fires on 16% of getting into bed and 11% of sitting down, so staff hear in minutes there, not seconds. The two night rules wait for the person's agreement (Up at night). With it, the summary on the timeline each morning also says when they went to bed at night, when they got up and how long they were in bed.
 
 Each wait can follow the person. Once there are seven nights in bed, still spells by day or sittings on the sofa, of ten minutes or more and ended without staff being told, the wait becomes the 90th percentile of them plus a margin (30, 10 and 15 minutes), kept within the shortest and longest set in Settings (8 to 9 hours, 30 to 60 minutes, 90 to 120 minutes). What has been learned is kept in `rest-learned.json` in the data folder, each change goes on the timeline, and practice learns nothing.
 
@@ -291,7 +291,7 @@ python software/hub/s2i.py check
 | Route | Purpose |
 | --- | --- |
 | `GET /api/state` | All gateways with link quality, alerts and zones, current replay, layout version |
-| `GET /api/windows` | How many pages are connected. `app.py` stops the Hub when this stays at 0 |
+| `GET /api/windows` | How many pages are connected. `app.py` asks it to tell whether a Hub is already answering |
 | `GET /api/check` | The self check, with what to fix |
 | `GET /api/insights?day=` | One day's totals: floor cells, hours, areas and link |
 | `GET`, `PUT /api/settings` | Settings. `PUT` merges and validates the whole result |
