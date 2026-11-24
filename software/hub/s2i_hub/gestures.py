@@ -136,7 +136,7 @@ ONE_WAY = 6              # ...not this many all one way, which is reaching or le
 DRIFT_M = .4             # ...and a body that has not moved this far
 WALKED_SEEN_MS = 500     # bursts by someone seen this long at least, off the floor...
 WALKED_M_S = .3          # ...going at this speed or more, fitted to every place seen (least squares)...
-WALKED_M = .2            # ...this far on that way within SUPPORT_MS...
+WALKED_M = .2            # ...this far on that way within SUPPORT_MS, by that fitted speed...
 WALKED_ONWARD = .8       # ...and onward that steadily (net over the way gone, both along it) are their legs walking...
 WALKED_EVERY_MS = 250    # ...the way gone taken from where the body was this far apart: frame by frame, a track's
                          # jitter of 2.5 cm made a straight walk at 0.5 m/s read 0.71 of the way (Codex's review P2Q)
@@ -299,11 +299,13 @@ class WaveDetector:
 
     def _walking(self):
         """Whether the body has been going one way within SUPPORT_MS, as walking does: at WALKED_M_S or more fitted to
-        every place, WALKED_M on along that way, and onward that steadily. Only the going along the fitted way is
-        measured, so a sway to the side, however wide, changes nothing: taken over the whole way gone, a 5 cm sway, then
-        7.5, made a walk read crooked and a wave (Codex's reviews P2R, P2S). Fitted, not start to end, and taken 250 ms
-        apart, a frame period of 66 ms is no different from 100. Never on the floor, where nobody walks and a wave is
-        passed on to staff. The 44 waves of the recordings' wave steps: two fitted 0.3 m/s or more, one on the floor
+        every place, WALKED_M on by that speed, and onward that steadily along the fitted way. Only the going along it is
+        measured: taken over the whole way gone, a 5 cm sway, then 7.5, made a walk read crooked and a wave; and the
+        distance is the fitted one, not the start and end along the way: in the first 0.66 s a sway of 10 cm turned the
+        way enough to take a walk at 0.35 m/s for 0.19 m (Codex's reviews P2R to P2T). Every phase of a sway of up to
+        10 cm either side every 0.6 s, at 66 or 100 ms a frame. Wider, the body goes sideways faster than it walks, and
+        at 66 ms its first 0.66 s cannot tell which way it is going. Never on the floor, where nobody walks and a wave
+        is passed on to staff. The 44 waves of the recordings' wave steps: two fitted 0.3 m/s or more, one on the floor
         and one in class not by bursts."""
         if self.floor or len(self.body) < 3 or self.body[-1][0] - self.body[0][0] < WALKED_SEEN_MS:
             return False
@@ -320,7 +322,8 @@ class WaveDetector:
         along = [(row[1] * vx + row[2] * vy) / speed for row in kept]
         steps = [later - earlier for earlier, later in zip(along, along[1:])]
         net, way = sum(steps), sum(abs(step) for step in steps)
-        return net >= WALKED_M and net >= WALKED_ONWARD * way
+        span_s = (self.body[-1][0] - self.body[0][0]) / 1000
+        return speed * span_s >= WALKED_M and net >= WALKED_ONWARD * way
 
     def _to_and_fro(self):
         """Fast frames going both ways. Lowering a hand that was held up goes one way, and the raised frames the hand

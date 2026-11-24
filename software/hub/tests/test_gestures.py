@@ -615,6 +615,28 @@ class WaveTests(unittest.TestCase):
             self.assertEqual(len(walk(0, sway)), 1, f"waving where they stand, swaying {sway}")
         self.assertEqual(len(walk(.35, .075, floor=True)), 1, "on the floor nobody walks: a wave is a wave")
 
+    def test_bursts_walking_up_slowly_with_a_sway_at_any_phase_are_not_a_wave(self):
+        """Codex's review P2T, B-097: at 66 ms a frame, 0.35 m/s with a sway of 10 cm begun where it crosses the middle
+        made a wave at 660 ms: the sway turned the fitted way, and along it the walk had gone 0.194 m. Every phase, both
+        frame periods, and waving where they stand at every phase."""
+        import math as m
+
+        def walk(speed_m_s, sway_m, phase_ms, frame_ms, pattern="..-...-...-...-....-...-...-...-...-...."):
+            detector, fired = WaveDetector(), []
+            for i, symbol in enumerate(pattern):
+                t_ms = i * frame_ms
+                where = (sway_m * m.sin(2 * m.pi * (t_ms + phase_ms) / 600), 3.2 - speed_m_s * t_ms / 1000)
+                if detector.frame(motion(symbol), speed_m_s, t_ms, 0, where):
+                    fired.append(t_ms)
+            return fired
+
+        for frame_ms in (66, FRAME_MS):
+            for sway in (.05, .075, .1):
+                for phase in range(0, 600, 50):
+                    for speed in (.35, .5):
+                        self.assertEqual(walk(speed, sway, phase, frame_ms), [], (speed, sway, phase, frame_ms))
+                    self.assertEqual(len(walk(0, sway, phase, frame_ms)), 1, ("where they stand", sway, phase, frame_ms))
+
     def test_catching_the_hand_going_the_same_way_still_counts(self):
         self.assertEqual(len(run(WaveDetector(), "..+...+...+...+....")), 1)
 
