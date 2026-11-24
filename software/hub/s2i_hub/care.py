@@ -110,8 +110,10 @@ class CareWatch:
 
     @staticmethod
     def _down(watch):
-        """Read on the floor, or stopped abruptly: what the floor rules protect. Nothing but an acknowledgement or the
-        person seen up where they were down may end it; a gap, a lost track or a track number moving on only delays."""
+        """Read on the floor, or stopped abruptly: what the floor rules protect. A gap, a lost track or a track number
+        moving on only delays. Read on the floor, nothing but an acknowledgement or the person seen up where they were
+        down ends it. Stopped abruptly and not read on the floor, it ends as well when they move on in view, and, not yet
+        asked about, when they are lost by a way out (Codex's review P2Q)."""
         return watch.floor or watch.abrupt
 
     def no_data(self):
@@ -541,7 +543,11 @@ class CareWatch:
                     del self.watches[track]
                 continue
             passing = watch.stage == OK and not self._down(watch) and t_ms - watch.still_ms < self._limits(watch)[0] / 4
-            if not watch.lost and ((leaving(watch.x, watch.y) and not watch.floor) or passing):
+            # by a way out: walked out. Never someone read on the floor, nor someone stopped abruptly once asked about:
+            # an alert about a stop by the door ended as 'left' with the track lost, when nothing said they had gone
+            # (Codex's review P2Q)
+            went_out = leaving(watch.x, watch.y) and not watch.floor and (watch.stage == OK or not watch.abrupt)
+            if not watch.lost and (went_out or passing):
                 # Walked out, or a passing track that was never of concern. Never someone read on the floor or stopped
                 # abruptly: lost 5 s after going down, they were dropped as passing and never asked about (B-002).
                 del self.watches[track]

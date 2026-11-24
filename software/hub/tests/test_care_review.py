@@ -396,3 +396,33 @@ class SofaEdge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class StoppedByTheDoor(unittest.TestCase):
+    """Codex's review P2Q: an alert about someone who stopped abruptly by a way out ended as 'left' once their track was
+    lost, with nothing to say they had gone. Not yet asked about, a stop there and the track lost is someone gone out."""
+
+    def stop_there(self, still_s):
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        notes, t = [], 0
+        for targets, frames in (([target(3.5, 2, 1.8)], 20), ([target(3.5, 2)], int(still_s * 10)), ([], 30)):
+            for _ in range(frames):
+                notes += care.frame(targets, None, lambda _: False, t, leaving=lambda x, y: x > 3,
+                                    posture=lambda _: None, dropped=lambda _: False)
+                t += 100
+        return care, [kind for kind, _ in notes], t
+
+    def test_asked_about_and_told_of_it_stays_when_the_track_is_lost(self):
+        care, kinds, t = self.stop_there(70)
+        self.assertEqual(kinds[:2], ["care.check", "care.alert"])
+        self.assertNotIn("care.cleared", kinds)
+        self.assertEqual(care.snapshot(t)["stage"], ALERT)
+
+    def test_asked_about_it_stays_too(self):
+        care, kinds, t = self.stop_there(30)
+        self.assertEqual(kinds, ["care.check"])
+        self.assertIsNotNone(care.snapshot(t))
+
+    def test_not_yet_asked_about_it_is_someone_gone_out(self):
+        care, kinds, t = self.stop_there(5)
+        self.assertEqual(kinds, [])
+        self.assertEqual(care.watches, {})
