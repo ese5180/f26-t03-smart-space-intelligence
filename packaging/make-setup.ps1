@@ -7,12 +7,14 @@
 # download page, and the package's manifest digest.
 param(
     [Parameter(Mandatory)] [string]$Package,
-    [string]$Out = (Join-Path (Split-Path (Split-Path $PSScriptRoot)) "build-installer"),
+    [string]$Out,   # by default build-installer beside the repository
     [string]$Iscc = (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
     [string]$TryTarget   # a setup to try out: it installs there, with no shortcuts, and its folder is named so
 )
 
 $ErrorActionPreference = "Stop"
+# here, not as the default: Windows PowerShell 5.1 has no $PSScriptRoot yet for an advanced script's defaults
+if (-not $Out) { $Out = Join-Path (Split-Path (Split-Path $PSScriptRoot)) "build-installer" }
 $Package = (Resolve-Path -LiteralPath $Package).Path
 $made = [IO.File]::ReadAllText((Join-Path $Package "manifest.json")) | ConvertFrom-Json
 if ($made.product -ne "S2I Hub") { throw "$Package is not an S2I Hub package" }
