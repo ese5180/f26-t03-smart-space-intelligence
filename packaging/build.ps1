@@ -41,6 +41,9 @@ param(
     # eSpeak NG's source at the commit sherpa-onnx builds with (cmake/espeak-ng-for-piper.cmake, v1.10.46 to v1.12.0)
     [string]$EspeakSource = (Join-Path $env:USERPROFILE ".s2i\downloads\espeak-ng-source\espeak-ng-f6fed6c58b5e0998b8e68c6610125e2d07d595a7.zip"),
     [string]$EspeakSourceSha256 = "70cbf4050e7a014aae19140b05e57249da4720f56128459fbe3a93beaf971ae6",
+    # the espeak-ng-data built from that source by build-espeak-ng-data.sh, with its list of SHA-256 and its record:
+    # it takes the place of the data Kokoro's download brings, whose build nothing records (review P2Y)
+    [string]$EspeakData = (Join-Path $env:USERPROFILE ".s2i\downloads\espeak-ng-data-f6fed6c"),
     [switch]$NoVoice,   # a package without the voice assistant: a few hundred MB instead of about 11 GB
     [switch]$Preview    # a package to try out with something missing: marked so, and install.ps1 takes it only with -Preview
 )
@@ -90,14 +93,16 @@ function Runtime([string]$venv, [string]$to) {
     # computer (review P2S)
     $packages = Join-Path $venv "Lib\site-packages"
     Copy-Tree $packages (Join-Path $to "Lib\site-packages") @("__pycache__", "tests", (Join-Path $packages "torch\include")) @("*.pyc", "direct_url.json")
-    $made = & (Join-Path $to "python.exe") -E -s -c "import sys; print('%d.%d.%d' % sys.version_info[:3])"
+    # -B: nothing compiled into the package as it is checked, so that each build of a commit is the same files (the
+    # installed program compiles its own, which install.ps1 and uninstall.ps1 know for its own)
+    $made = & (Join-Path $to "python.exe") -B -E -s -c "import sys; print('%d.%d.%d' % sys.version_info[:3])"
     if ($LASTEXITCODE -ne 0 -or $made -ne (Version-Of $venv)) { throw "the Python in $to does not run as $(Version-Of $venv)" }
 }
 
 function Imports([string]$python, [string[]]$modules) {
     # the package's own Python, isolated from this computer's: what the Hub needs must import from the package alone
     $code = "import importlib, sys`nbad = []`nfor m in sys.argv[1:]:`n    try: importlib.import_module(m)`n    except Exception as e: bad.append(m + ': ' + repr(e))`nprint('\n'.join(bad))"
-    $bad = & $python -E -s -I -c $code @modules
+    $bad = & $python -B -E -s -I -c $code @modules
     if ($LASTEXITCODE -ne 0 -or $bad) {
         if (-not $Preview) { throw "the package's Python at $python cannot import: $bad" }
         Write-Warning "a preview: the package's Python cannot import: $bad"
@@ -173,6 +178,23 @@ if (-not $NoVoice) {
     $missing = @($kokoroFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Kokoro $_) -PathType Leaf) })
     if ($missing) { throw "Kokoro in $Kokoro lacks: $($missing -join ', ')" }
     Copy-Tree $Kokoro (Join-Path $stage "models\voice\kokoro-multi-lang-v1_1")
+    # its espeak-ng-data, the one built here from the source the package carries: every file as its list says, and the
+    # same files as the data it takes the place of
+    $built = Join-Path $EspeakData "espeak-ng-data"
+    $listed = @{}
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $EspeakData "espeak-ng-data.sha256"))) {
+        if ($line -match '^([0-9a-f]{64})  \./(.+)$') { $listed[$Matches[2]] = $Matches[1] }
+    }
+    $names = @(Get-ChildItem -LiteralPath $built -Recurse -File | ForEach-Object { $_.FullName.Substring($built.Length + 1) -replace '\\', '/' })
+    $wrong = @($names | Where-Object { -not $listed.ContainsKey($_) -or
+        (Get-FileHash -LiteralPath (Join-Path $built $_) -Algorithm SHA256).Hash.ToLower() -ne $listed[$_] })
+    if ($wrong -or $names.Count -ne $listed.Count) { throw "the espeak-ng-data in $built is not as espeak-ng-data.sha256 lists it: $($wrong | Select-Object -First 5)" }
+    $theirs = Join-Path $Kokoro "espeak-ng-data"
+    $theirNames = @(Get-ChildItem -LiteralPath $theirs -Recurse -File | ForEach-Object { $_.FullName.Substring($theirs.Length + 1) -replace '\\', '/' })
+    if (Compare-Object ($names | Sort-Object) ($theirNames | Sort-Object)) { throw "the espeak-ng-data built has not the files of Kokoro's" }
+    $into = Join-Path $stage "models\voice\kokoro-multi-lang-v1_1\espeak-ng-data"
+    Remove-Item -LiteralPath $into -Recurse -Force
+    Copy-Tree $built $into
     Imports (Join-Path $stage "runtime\voice\python.exe") @("torch", "transformers", "sherpa_onnx", "silero_vad", "soxr", "numpy")
 }
 
@@ -265,6 +287,10 @@ if (-not $NoVoice) {
     if ((Get-FileHash -LiteralPath $EspeakSource -Algorithm SHA256).Hash.ToLower() -ne $EspeakSourceSha256) { throw "$EspeakSource is not the eSpeak NG source sherpa-onnx pins" }
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "licenses\sources") | Out-Null
     Copy-Item -LiteralPath $EspeakSource -Destination (Join-Path $stage "licenses\sources")
+    # and how the data was built from it: the script, the list of what it made, and the record of the build
+    foreach ($name in @("build-espeak-ng-data.sh", "espeak-ng-data.sha256", "espeak-ng-data-BUILD.txt")) {
+        Copy-Item -LiteralPath (Join-Path $EspeakData $name) -Destination (Join-Path $stage "licenses\sources")
+    }
 }
 $espeakZip = Split-Path $EspeakSource -Leaf
 foreach ($own in @("runtime\hub\LICENSE.txt", "llm\llama-server\LICENSE-LLVM-OpenMP")) {
@@ -282,7 +308,8 @@ Each part, the licence it is under, where its licence text is in this package, a
 packages' own licence files are beside each package in runtime\*\Lib\site-packages.
 
 Nothing of others' is changed in this package: each part is as it was downloaded from where it is named below, and
-where a part is a conversion or quantization of a model, it is the converter's, as they published it. None of the
+where a part is a conversion or quantization of a model, it is the converter's, as they published it. The one part
+made here is Kokoro's espeak-ng-data, built from eSpeak NG's source with nothing in it changed (below). None of the
 upstream repositories below has a NOTICE file (looked for on 11/24).
 
 Python 3.12 (runtime\hub, runtime\voice)
@@ -295,9 +322,10 @@ llama.cpp $LlamaBuild, llama-server and the ggml libraries (llm\llama-server), i
     libomp.dll: LLVM OpenMP, llm\llama-server\LICENSE-LLVM-OpenMP
     what it builds in from its vendor folder, at the same tag (licenses\llama.cpp-$LlamaBuild-vendor):
       cpp-httplib (MIT, yhirose), nlohmann json (MIT, Niels Lohmann), xxHash (BSD-2-Clause, Yann Collet),
-      rotate-bits (MIT, William Casarin), sha256 (public domain, Igor Pavlov); sha1 (public domain, Steve Reid),
-      miniaudio, stb_image and sheredom's subprocess.h are public domain (Unlicense) or MIT at the user's choice,
-      taken here as public domain
+      rotate-bits (MIT, William Casarin), sha256 (public domain, Igor Pavlov); and with no notice to carry:
+      sha1 (public domain, Steve Reid); miniaudio (public domain (Unlicense) or MIT No Attribution, taken as public
+      domain); stb_image (MIT or public domain (Unlicense), taken as public domain); sheredom's subprocess.h
+      (public domain, the Unlicense)
 Qwen3.5-4B by the Qwen team, Alibaba Cloud; GGUF Q4_K_M by lmstudio-community (models\llm)
     Apache-2.0, licenses\Apache-2.0.txt                               https://huggingface.co/Qwen/Qwen3.5-4B
 Qwen3-TTS-12Hz-1.7B-CustomVoice by the Qwen team (models\voice\hf)
@@ -306,17 +334,26 @@ Qwen3-ASR-0.6B by the Qwen team (models\voice\hf, and sherpa-onnx's int8 convers
     Apache-2.0, licenses\Apache-2.0.txt                               https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf
 Kokoro-82M v1.1-zh by hexgrad, as converted by sherpa-onnx (models\voice\kokoro-multi-lang-v1_1)
     Apache-2.0, models\voice\kokoro-multi-lang-v1_1\LICENSE           https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
+    except its espeak-ng-data, which is built for this package (below); the rest as sherpa-onnx's
+    kokoro-multi-lang-v1_1 download has it
     its espeak-ng-data: eSpeak NG's compiled data, GPL-3.0, licenses\espeak-ng-COPYING.txt
-      its source: licenses\sources\$espeakZip, the source of the eSpeak NG that
-      sherpa-onnx builds with (csukuangfj/espeak-ng, a fork of rhasspy/espeak-ng, eSpeak NG 1.52-dev, at the commit
-      and SHA-256 pinned in sherpa-onnx's cmake/espeak-ng-for-piper.cmake, v1.10.46 to v1.12.0). The data is as
-      sherpa-onnx ships it in kokoro-multi-lang-v1_1 and was not rebuilt here; its format (phondata 0x014801) is that
-      source's, and each of its 113 dictionaries has its source there. The source's own licence files (COPYING,
-      COPYING.APACHE, COPYING.BSD2, COPYING.UCD) are in it.
+      built for this package from its source, licenses\sources\$espeakZip, by
+      licenses\sources\build-espeak-ng-data.sh, nothing in the source changed; what it made is listed in
+      licenses\sources\espeak-ng-data.sha256, and how and where it was built, and how it compares with the data
+      sherpa-onnx ships, in licenses\sources\espeak-ng-data-BUILD.txt. The source is csukuangfj/espeak-ng (a fork of
+      rhasspy/espeak-ng, eSpeak NG 1.52-dev) at the commit and SHA-256 pinned in sherpa-onnx's
+      cmake/espeak-ng-for-piper.cmake, v1.10.46 to v1.12.0. The source's own licence files (COPYING, COPYING.APACHE,
+      COPYING.BSD2, COPYING.UCD) are in it.
                                                                       https://github.com/csukuangfj/espeak-ng
                                                                       https://github.com/espeak-ng/espeak-ng
-    its dict: CppJieba's dictionaries, MIT, licenses\cppjieba-LICENSE.txt
+    its dict: CppJieba's dictionaries as csukuangfj/cppjieba (a fork of yanyiwu/cppjieba) released them for
+      sherpa-onnx, release sherpa-onnx-2024-04-19, dict.tar.bz2; MIT, licenses\cppjieba-LICENSE.txt
+                                                                      https://github.com/csukuangfj/cppjieba/releases/tag/sherpa-onnx-2024-04-19
                                                                       https://github.com/yanyiwu/cppjieba
+    its date-zh.fst, number-zh.fst, phone-zh.fst: the Chinese text rules of icefall-tts-aishell3-vits-low-2024-04-06
+      by csukuangfj (data/date.fst, data/number.fst, data/phone.fst at revision 57345c00), Apache-2.0,
+      licenses\Apache-2.0.txt
+                                                                      https://huggingface.co/csukuangfj/icefall-tts-aishell3-vits-low-2024-04-06
 sherpa-onnx, its keyword spotter and model conversions (models\voice\sherpa-onnx-*)
     Apache-2.0, licenses\Apache-2.0.txt                               https://github.com/k2-fsa/sherpa-onnx
 3D-Speaker CAM++ speaker model, as converted by sherpa-onnx (models\voice\speaker)
