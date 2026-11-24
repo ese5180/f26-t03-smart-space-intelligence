@@ -354,17 +354,31 @@ static int radar_tx_line_high(void)
 	return level;
 }
 
+/* Reception ended, asked twice: the driver says so within 100 ms, nearly always the first time. */
+static bool rx_stop_sure(void)
+{
+	return rx_stop() || rx_stop();
+}
+
 static void radar_hw_reset(void)
 {
-	rx_stop();
+	/* The TX line is read on the receive pin, only while reception has ended: read with it still on, the pin's
+	 * configuration and pull were changed under the UART (Codex's review P2Q, B-088). Not ended, the reset goes on
+	 * and the line is not read. */
+	bool ended = rx_stop_sure();
+
 	gpio_pin_set_raw(gpio0, RADAR_RESET_PIN, 0);
 	k_sleep(RADAR_RESET_PULSE);
-	int held = radar_tx_line_high();
+	int held = ended ? radar_tx_line_high() : 0;
 
 	gpio_pin_set_raw(gpio0, RADAR_RESET_PIN, 1);
 	k_sleep(RADAR_BOOT_TIME);
-	LOG_INF("radar reset: TX line %s while held, %s after boot",
-		held ? "high" : "low", radar_tx_line_high() ? "high" : "low");
+	if (ended) {
+		LOG_INF("radar reset: TX line %s while held, %s after boot",
+			held ? "high" : "low", radar_tx_line_high() ? "high" : "low");
+	} else {
+		LOG_WRN("radar reset; its TX line not read: reception would not end");
+	}
 }
 
 /*
@@ -496,13 +510,19 @@ static int radar_stop(void)
 		int err = radar_sync();
 
 		if (err == 0 && stream_silent(K_MSEC(500))) {
-			rx_stop();
+			/* The radar is stopped: it said so and has gone quiet. Reception asked to end too, and its end is the
+			 * next start's to wait for (set_baud): not ended, it is said and counted, not taken for the radar still
+			 * going (Codex's review P2Q, B-088) */
+			if (!rx_stop_sure()) {
+				atomic_inc(&uart_errors);
+				LOG_WRN("radar stopped, but reception would not end");
+			}
 			return 0;
 		}
 		LOG_WRN("radar stop not confirmed (%s)", err ? "no answer to sensorStop" : "still sending after it");
 		k_sleep(K_MSEC(200));
 	}
-	rx_stop();
+	(void)rx_stop_sure();
 	return -EIO;
 }
 
