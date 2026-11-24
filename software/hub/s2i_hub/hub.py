@@ -58,6 +58,7 @@ RADAR_STATUS_STALE_MS = 5000 # the radar node reports once a second: nothing for
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
+RECORDER_CLOSE_S = 10   # the recording thread's time to write what it was handed when the Hub closes
 DAY_S = 86_400
 MIN_FREE_BYTES = 2 * 1024 ** 3
 # What the recordings may take with privacy.max_gb at 0: a share of their disk, and never more than this. 90 days were
@@ -254,6 +255,7 @@ class Hub:
         self._tidying = threading.Lock()   # one tidy of the recordings at a time
         self._busy = set()                 # recordings the last tidy could not delete (review P3A), each once (P3B)
         self._tidy_task = None             # the tidy running off the Hub's thread (review P2Z)
+        self._tidy_queued = False          # a tidy waiting on the recording thread
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
         self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
@@ -1847,25 +1849,38 @@ class Hub:
 
     def _tidy_recordings(self, room=None):
         with self._tidying:
-            self._busy = set()
-            # closings not yet entered, tried again; entries for files no one here is writing, found from before (P3A)
-            self.recorder.enter_closed()
-            try:
-                moved = settle_left_open(self.recorder.directory, self.recorder.open_names)
-            except OSError as exc:
-                moved = []
-                print(f"hub: the list of recordings could not be written: {exc}", file=sys.stderr, flush=True)
-            if moved:
-                print(f"hub: {len(moved)} recording{'s' if len(moved) != 1 else ''} left open and never entered as closed: "
-                      "kept, found from before", file=sys.stderr, flush=True)
-            gone = self._recordings_past_days() + self._recordings_past_room(room)
+            return self._tidy_recordings_held(room)
+
+    def _tidy_recordings_held(self, room=None):
+        self._busy = set()
+        # closings not yet entered, tried again; entries for files no one here is writing, found from before (P3A)
+        self.recorder.enter_closed()
+        try:
+            moved = settle_left_open(self.recorder.directory, self.recorder.open_names)
+        except OSError as exc:
+            moved = []
+            print(f"hub: the list of recordings could not be written: {exc}", file=sys.stderr, flush=True)
+        if moved:
+            print(f"hub: {len(moved)} recording{'s' if len(moved) != 1 else ''} left open and never entered as closed: "
+                  "kept, found from before", file=sys.stderr, flush=True)
+        gone = self._recordings_past_days() + self._recordings_past_room(room)
         self.recorder.invalidate()   # looked at again before the next recording
         return gone
 
     def _tidy_soon(self, room=None):
         """The recordings tidied off the Hub's thread: each is read whole before it goes (review P2Z), which must not hold
-        up the care rules. One at a time; asked again while one runs, nothing more. Without a running loop (tests, a
-        Hub made to be looked at) it is done here and now. Whether it was done before this returns."""
+        up the care rules. Once the Hub runs, on the recording thread itself, one thing after another with the
+        recordings it writes: no tidy on another thread waits on the recorder while the recorder waits on it (review
+        P3C). Without a running Hub (tests, a Hub made to be looked at) it is done here and now, or, under a running loop,
+        on a thread of its own. Whether it was done before this returns."""
+        if self.recorder.threaded:
+            if threading.current_thread() is self.recorder.worker:
+                return self._tidy_for_recorder(room)
+            if not self._tidy_queued:   # one waiting at a time: asked again before it runs, nothing more
+                self._tidy_queued = True
+                if not self.recorder.submit_task(lambda: self._queued_tidy(room)):
+                    self._tidy_queued = False
+            return False
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -1875,8 +1890,23 @@ class Hub:
             self._tidy_task = loop.create_task(asyncio.to_thread(self._guarded, "tidy", self._tidy_recordings, room))
         return False
 
+    def _queued_tidy(self, room):
+        self._tidy_queued = False
+        self._guarded("tidy", self._tidy_recordings, room)
+
     def _tidy_for_recorder(self, room):
-        return self._tidy_soon(room)
+        """Asked by the recorder as it writes, holding its own lock: never waits for a tidy already under way (review
+        P3C: one on another thread held the tidy's lock and waited on the recorder's), and then says it was not done."""
+        if threading.current_thread() is not self.recorder.worker and not self.recorder.threaded:
+            return self._tidy_soon(room)
+        if not self._tidying.acquire(blocking=False):
+            return False
+        try:
+            self._guarded("tidy", self._tidy_recordings_held, room)
+        finally:
+            self._tidying.release()
+        return True
+
     def recordings_room(self):
         """How many bytes the recordings may take: privacy.max_gb, or with it at 0 a share of their disk (B-111)."""
         max_gb = self.settings["privacy"].get("max_gb") or 0
@@ -2297,6 +2327,18 @@ class Hub:
             raise ValueError("Too many light commands are waiting")
         return self.light_seq
 
+    async def _close_recorder(self):
+        """Off the event loop, and not for ever: the recording thread writes what it was handed and stops (review P3C:
+        closing it on the loop held the loop up). Whether it did in time."""
+        try:
+            closed = await asyncio.wait_for(asyncio.to_thread(self.recorder.close, RECORDER_CLOSE_S), RECORDER_CLOSE_S + 5)
+        except asyncio.TimeoutError:
+            closed = False
+        if not closed:
+            print("hub: recording did not stop in time: its last files are left as they are, and found from before "
+                  "at the next start", file=sys.stderr, flush=True)
+        return closed
+
     async def stop(self):
         self.stopping = True
         self.workshop.stop()
@@ -2307,7 +2349,7 @@ class Hub:
         await asyncio.gather(*pending, return_exceptions=True)
         if self.fake:
             await self.fake.stop()
-        self.recorder.close()
+        await self._close_recorder()
         self.insights.flush()
         started = self.running is not None and self.running.started_ms is not None
         if started:   # a Hub that never took its port was never the one running, and leaves the last one's marker

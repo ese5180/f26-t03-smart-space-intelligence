@@ -799,6 +799,119 @@ class KeptToTheirRoom(unittest.TestCase):
                 self.assertEqual(hub.tidy_records(), [])
             self.assertEqual(hub.recordings_status()["busy_files"], 1)
 
+    def test_a_tidy_asked_for_and_the_recorder_at_its_room_both_finish(self):
+        """Review P3C: the recording thread, holding its lock at the room's edge, waited for the tidy's lock, which a
+        tidy on another thread held while it waited for the recorder's. Now every tidy is the recording thread's."""
+        import threading
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 4096)
+            hub.recorder.threaded = True
+            stop = threading.Event()
+
+            def ask():
+                while not stop.is_set():
+                    hub._tidy_soon()
+                    stop.wait(.05)
+            asking = threading.Thread(target=ask)
+            asking.start()
+            try:
+                for n in range(300):
+                    hub.recorder.submit("gw-1", {"kind": 1, "seq": n, "pad": "x" * 40})
+                drained = hub.recorder.drain(20)
+            finally:
+                stop.set()
+                asking.join()
+            self.assertTrue(drained, "neither waited on the other")
+            self.assertTrue(hub.recorder.drain(20))
+            self.assertLessEqual(self.own_bytes(hub), 4096)
+            self.assertTrue(hub.recorder.close())
+
+    def test_a_tidy_under_way_elsewhere_is_not_waited_on_by_the_recorder(self):
+        import threading
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 2048)
+            hub.recorder.threaded = True
+            with hub._tidying:   # a tidy under way on another thread
+                for n in range(100):
+                    hub.recorder.submit("gw-1", {"kind": 1, "seq": n, "pad": "x" * 40})
+                self.assertTrue(hub.recorder.drain(10), "the recorder went on: paused for room, never stuck")
+            self.assertTrue(hub.recorder.close())
+
+    def test_closing_gives_up_in_time_on_a_recording_thread_that_does_not_stop(self):
+        """Review P3C: closing waited on the thread for good, and forgot it was still running."""
+        import threading
+        import time as clock
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            stuck = threading.Event()
+            with mock.patch.object(hub.recorder, "write", lambda *args: stuck.wait(30)):
+                hub.recorder.submit("gw-1", {"kind": 1})
+                began = clock.monotonic()
+                self.assertFalse(hub.recorder.close(timeout=.5))
+                self.assertLess(clock.monotonic() - began, 2)
+                self.assertIsNotNone(hub.recorder.worker, "still known to be running")
+            stuck.set()
+            self.assertTrue(hub.recorder.close())
+
+    def test_the_hub_closes_recording_off_its_loop(self):
+        """Review P3C: Hub.stop closed the recorder on the event loop, and the loop waited on the recording thread."""
+        import asyncio
+        import time as clock
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+
+            def slow_close(timeout=10.0):
+                clock.sleep(.3)
+                return True
+
+            async def run():
+                late = []
+                loop = asyncio.get_running_loop()
+                asked = loop.time()
+                loop.call_later(.02, lambda: late.append(loop.time() - asked))
+                with mock.patch.object(hub.recorder, "close", slow_close):
+                    self.assertTrue(await hub._close_recorder())
+                return late
+            late = asyncio.run(run())
+            self.assertTrue(late and late[0] < .15, late)
+
+    def test_a_list_not_read_just_now_is_not_taken_for_no_recordings(self):
+        """Review P3C: with the list not read, what the recordings take was counted as nothing, and recording went on
+        past a room made smaller."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(30):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n, "pad": "x" * 30})
+            taken = self.own_bytes(hub)
+            self.assertGreater(taken, 512)
+            hub.settings.values["privacy"]["max_gb"] = 512 / 1024 ** 3
+            hub.recorder.invalidate()
+            real = store.recordings_in
+
+            def unread(directory):
+                found = real(directory)
+                return {**found, "own": {}, "own_bytes": 0, "problem": "the list of this Hub's recordings cannot be read"}
+            # the list unreadable for the recorder and for the Hub's tidy alike
+            with mock.patch.object(store, "recordings_in", unread), mock.patch("s2i_hub.hub.recordings_in", unread):
+                self.assertFalse(hub.recorder.write("gw-1", {"kind": 1, "seq": 99}))
+            self.assertIsNotNone(hub.recorder.problem, "paused, and why said")
+            self.assertEqual(self.own_bytes(hub), taken, "nothing added past the room")
+            hub.recorder.close()
+
+    def test_with_nothing_known_and_the_list_not_read_recording_pauses_and_says_why(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 4096)
+            real = store.recordings_in
+            with mock.patch.object(store, "recordings_in", lambda d: {**real(d), "problem": "cannot be read just now"}):
+                self.assertFalse(hub.recorder.write("gw-1", {"kind": 1}))
+            self.assertIn("cannot be read just now", hub.recorder.problem)
+            hub.recorder.close()
+
     def test_with_no_room_at_all_recording_pauses_and_says_why(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder, 10)

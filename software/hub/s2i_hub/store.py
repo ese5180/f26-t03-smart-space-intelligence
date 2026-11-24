@@ -698,6 +698,7 @@ class Recorder:
         self.threaded = False  # set by the Hub when it runs: packets handed to the recording thread (submit)
         self.queue = queue.Queue(QUEUE_MAX)
         self.worker = None
+        self._starting = threading.Lock()
         self.free_floor = free_floor
         self.disk_usage = disk_usage
         self.problem = None
@@ -759,10 +760,20 @@ class Recorder:
         except queue.Full:
             pass   # the recording thread is behind: the next tidy asks again
 
+    def submit_task(self, work):
+        """Work on the recordings done on the recording thread, in turn with what it writes (a tidy). Whether taken."""
+        try:
+            self._start_worker()
+            self.queue.put_nowait(("task", work, None))
+            return True
+        except queue.Full:
+            return False   # the recording thread is behind: the next tidy asks again
+
     def _start_worker(self):
-        if self.worker is None or not self.worker.is_alive():
-            self.worker = threading.Thread(target=self._run, name="recording", daemon=True)
-            self.worker.start()
+        with self._starting:   # one recording thread, whichever thread hands work over first
+            if self.worker is None or not self.worker.is_alive():
+                self.worker = threading.Thread(target=self._run, name="recording", daemon=True)
+                self.worker.start()
 
     def _run(self):
         while True:
@@ -775,6 +786,8 @@ class Recorder:
                     self.write(first, second)
                 elif kind == "idle":
                     self.close_idle(first)
+                elif kind == "task":
+                    first()
             except Exception as exc:   # the thread goes on, whatever one packet met
                 log.warning("Recording failed: %r", exc)
             finally:
@@ -949,9 +962,13 @@ class Recorder:
             return {Path(stream.name) for stream in self.files.values()}
 
     def _own_total(self):
-        own, _ = own_recordings(self.directory)
+        """What this Hub's recordings take. A list that cannot be read just now raises OSError: counted as nothing, the
+        room was taken for empty and recording went on past it (review P3C)."""
+        found = recordings_in(self.directory)
+        if found["problem"]:
+            raise OSError(found["problem"])
         total = 0
-        for path in own:
+        for path in found["own"]:
             try:
                 total += path.stat().st_size
             except OSError:
@@ -965,7 +982,12 @@ class Recorder:
         total = self.total
         if total is None or self.stale or self.written % FREE_CHECK_EVERY == 0:
             self.stale = False
-            total = self.total = self._own_total()
+            try:
+                total = self.total = self._own_total()
+            except OSError:
+                if total is None:
+                    raise   # nothing known of what they take: recording pauses, and says why
+                self.stale = True   # what was known stands, and the list is read again with the next recording
         if total + adding <= room - segment:
             return
         # within a segment of the room: tidied ahead of it, off the Hub's thread where the Hub runs (each file read whole
@@ -993,14 +1015,29 @@ class Recorder:
                 self._take_off(gateway)
         self.enter_closed()
 
-    def close(self):
-        """What was handed over written, the recording thread stopped, every file closed and entered."""
-        if self.worker is not None and self.worker.is_alive():
-            self.drain()
+    def close(self, timeout=10.0):
+        """What was handed over written, the recording thread stopped, every file closed and entered, within timeout.
+        Whether it all was. A thread that does not stop in time is left with its files as they are (their entries are
+        settled as found from before at the next start), never waited on for ever (review P3C)."""
+        deadline = time.monotonic() + timeout
+        worker = self.worker
+        if worker is not None and worker.is_alive():
+            self.drain(max(.1, deadline - time.monotonic()))
             try:
-                self.queue.put(None, timeout=5)
+                self.queue.put(None, timeout=max(.1, deadline - time.monotonic()))
             except queue.Full:
                 pass
-            self.worker.join(10)
+            worker.join(max(.1, deadline - time.monotonic()))
+            if worker.is_alive():
+                log.warning("The recording thread did not stop in time: its files are left as they are")
+                return False
         self.worker = None
-        self.close_all()
+        if not self.lock.acquire(timeout=max(.1, deadline - time.monotonic())):
+            return False
+        try:
+            for gateway in list(self.files):
+                self._take_off(gateway)
+        finally:
+            self.lock.release()
+        self.enter_closed()
+        return not self.to_enter
