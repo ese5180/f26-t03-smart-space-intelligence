@@ -1023,6 +1023,37 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertEqual(sorted(line["seq"] for line in lines), [0, 1])
             self.assertFalse(hub.recorder.submit("gw-1", {"kind": 1}))
 
+    def test_a_recorder_not_threaded_closes_only_after_its_idle_closing_is_entered(self):
+        """Review P3H: not threaded, close() said all was entered while closing an idle file was still entering it, and
+        that entering then failed once and was left to be entered after."""
+        import threading
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            self.assertTrue(hub.recorder.submit("gw-1", {"kind": 1}))
+            real = store.write_registry
+            entering, go, calls = threading.Event(), threading.Event(), []
+
+            def held_once(directory, listed):
+                calls.append(1)
+                if len(calls) == 1:   # the idle closing's entering, held, and then failing once
+                    entering.set()
+                    go.wait(5)
+                    raise OSError("the disk is busy just now")
+                real(directory, listed)
+            with mock.patch.object(store, "write_registry", held_once):
+                idle = threading.Thread(target=hub.recorder.submit_close_idle, args=(0,))
+                idle.start()
+                self.assertTrue(entering.wait(5))
+                self.assertFalse(hub.recorder.close(.3), "not said closed while the idle closing is being entered")
+                go.set()
+                idle.join(5)
+                self.assertTrue(hub.recorder.closed.wait(5))
+            self.assertTrue(hub.recorder.closed_ok, "entered after all, by the closing")
+            self.assertEqual(hub.recorder.to_enter, [])
+            listed = store.read_registry(hub.recorder.directory)
+            self.assertTrue(listed["files"] and all(entry.get("sha256") for entry in listed["files"].values()), listed)
+
     def test_closed_again_after_a_reopen_stays_closed(self):
         """The last asked of the two stands: reopen() and then a closing, both while a slow closing is entering."""
         import time as clock

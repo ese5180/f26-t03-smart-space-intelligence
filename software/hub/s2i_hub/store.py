@@ -746,17 +746,8 @@ class Recorder:
                 # written here and now: not once a closing was asked (review P3F: a recorder not threaded opened a new
                 # file after it was closed), and entered as under way, which the closing waits for on its own thread,
                 # not under its lock (review P3G: close(0.05) waited 325 ms on a write)
-                with self._closing:
-                    if self._close_asked.is_set():
-                        return False
-                    self._writing_here += 1
-                try:
-                    return self.write(gateway, packet)
-                finally:
-                    with self._closing:
-                        self._writing_here -= 1
-                        if not self._writing_here:
-                            self._written_here.notify_all()
+                done = self._here(lambda: self.write(gateway, packet))
+                return bool(done)
             if time.monotonic() < self.paused_until:
                 return False
             # whether it is closing, and handing over, one step under the closing's lock: nothing slips in after a closing
@@ -779,7 +770,9 @@ class Recorder:
     def submit_close_idle(self, idle_s):
         """The files of gateways gone quiet closed, by the recording thread when there is one."""
         if not self.threaded:
-            self.close_idle(idle_s)
+            # as a write here and now is: none once closing, and the closing waits for one under way (review P3H: its
+            # entering went on, and failed, after close() had said all was entered)
+            self._here(lambda: self.close_idle(idle_s))
             return
         try:
             with self._closing:
@@ -801,6 +794,21 @@ class Recorder:
             return True
         except queue.Full:
             return False   # the recording thread is behind: the next tidy asks again
+
+    def _here(self, work):
+        """Work on the files done on the caller's thread (a recorder not threaded): not once a closing was asked (then
+        None), and entered as under way till it is done, which the closing waits for on its own thread."""
+        with self._closing:
+            if self._close_asked.is_set():
+                return None
+            self._writing_here += 1
+        try:
+            return work()
+        finally:
+            with self._closing:
+                self._writing_here -= 1
+                if not self._writing_here:
+                    self._written_here.notify_all()
 
     def _start_worker(self):
         """A recording thread, if none is taking work. Called holding the closing's lock, which a thread that ends takes
