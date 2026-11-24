@@ -87,6 +87,7 @@ class ReplayRequest(BaseModel):
     gateway: str | None = None
     at_ms: int | None = None
     speed: float = Field(default=1, gt=0, le=20)
+    layout: int | None = Field(default=None, ge=1)   # the room layout a raw recording was made with (B-157)
 
 
 class Zone(BaseModel):
@@ -1068,7 +1069,9 @@ def create_app(hub):
                 raise HTTPException(404, "No recording holds that moment")
         if name not in hub.recordings():
             raise HTTPException(404, "No such recording")
-        hub.start_replay(name, request.speed, request.at_ms)   # a moment in a named recording too: the progress bar
+        if request.layout is not None and hub.rooms.get(request.layout) is None:
+            raise HTTPException(404, "No such room layout")
+        hub.start_replay(name, request.speed, request.at_ms, request.layout)   # a moment in a named recording too: the progress bar
         return {"recording": name}
 
     @app.post("/api/replay/pause", status_code=202)

@@ -539,6 +539,8 @@ function renderReplayControls() {
   $('replay-pause').disabled = !replay.running;
   $('replay-pause').textContent = replay.paused ? 'Play' : 'Pause';
   $('replay-pause').setAttribute('aria-pressed', String(Boolean(replay.paused)));
+  $('replay-hidden').hidden = !replay.hidden;
+  if (replay.hidden && !$('replay-layout').options.length) loadReplayLayouts();
   if (!known) {
     $('replay-time').textContent = '';
     return;
@@ -550,12 +552,35 @@ function renderReplayControls() {
   $('replay-time').textContent = `${time(at)} of ${time(replay.first_ms).slice(0, 5)}–${time(replay.last_ms).slice(0, 5)}`;
 }
 
+// A recording written raw, before the Hub left areas nobody agreed to out of it, is played without its people until the
+// person names the room layout it was made with (B-157): the layouts saved, newest first
+async function loadReplayLayouts() {
+  const response = await fetch(`${ROOM_API}/versions`).catch(() => null);
+  const versions = response?.ok ? await response.json() : [];
+  $('replay-layout').replaceChildren(...versions.slice().reverse().map((v) => Object.assign(document.createElement('option'), {
+    value: String(v.version),
+    textContent: `Version ${v.version}${v.saved_ms ? `, saved ${new Date(v.saved_ms).toLocaleString()}` : ''}, ${v.zones} areas`,
+  })));
+  $('replay-show').disabled = !versions.length;
+}
+
+async function replayWithLayout() {
+  const replay = hub?.replay;
+  const layout = Number($('replay-layout').value);
+  if (!replay?.recording || !layout) return;
+  await fetch('/api/replay', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({recording: replay.recording, at_ms: replay.at_ms ?? undefined, speed: replay.speed ?? 1, layout})});
+  stage.clear();
+  timeline = [];
+}
+
 async function seekReplay() {
   seeking = false;
   const replay = hub?.replay;
   if (!replay?.recording) return;
   await fetch('/api/replay', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({recording: replay.recording, at_ms: Number($('replay-seek').value) + 30_000, speed: replay.speed ?? 1})});
+    body: JSON.stringify({recording: replay.recording, at_ms: Number($('replay-seek').value) + 30_000, speed: replay.speed ?? 1,
+      layout: replay.layout ?? undefined})});
   stage.clear();
   timeline = [];
   toast('Going there. The ten minutes before it run through first.');
@@ -2426,6 +2451,7 @@ document.addEventListener('s2i-settings', () => {
     voicePage.open();
   }
 });
+$('replay-show').addEventListener('click', replayWithLayout);
 $('replay-pause').addEventListener('click', () => fetch('/api/replay/pause', {method: 'POST', headers: {'Content-Type': 'application/json'},
   body: JSON.stringify({paused: !hub?.replay?.paused})}));
 $('replay-seek').addEventListener('input', () => {

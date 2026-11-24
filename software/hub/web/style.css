@@ -103,6 +103,9 @@ h3 { font-size: 17px; font-weight: 700; }
 .banner.replay { background: var(--mustard-ground); flex-wrap: wrap; }
 .banner.replay .button { margin-left: 0; }
 .replay-seek { flex: 1; min-width: 160px; display: flex; }
+/* a raw recording played without its people (B-157): a line of its own under the controls, the layout choice in it */
+.replay-hidden { flex-basis: 100%; margin: 0; font-weight: 400; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.replay-hidden label { display: flex; align-items: center; gap: var(--space-2); }
 .replay-seek input { width: 100%; accent-color: var(--clay); }
 #replay-time { font-weight: 400; white-space: nowrap; }
 .safety-off { background: var(--mustard-ground); }

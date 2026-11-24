@@ -193,31 +193,86 @@ class PrivateAreas(unittest.TestCase):
             hub.settings.values["routines"]["night_on"] = True   # agreed: kept as it came
             self.assertEqual(len(hub._recordable(state, frame)["targets"]), 2)
 
-    def test_an_early_recording_replayed_does_not_show_anyone_in_an_area_not_agreed_to(self):
-        """B-157: recordings from before 4a2e354 were written raw, and replay showed whoever was in the bed with nights not
-        agreed. The user, 11/24: filtered, the files kept for training, and the room live never filtered."""
+    BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 2, "x1": 1, "y1": 4}
+    FRAME = {"kind": protocol.TARGETS, "targets": [{"id": 1, "x_mm": 0, "y_mm": 3000}, {"id": 2, "x_mm": 2500, "y_mm": 1000}],
+             "motions": [{"track": 1}, {"track": 2}]}
+
+    def given(self, hub, state, packet, t_ms=1_000):
+        """The tracks GatewayState is given of one packet, as the Hub hands it on."""
+        given = mock.Mock(return_value=[])
+        with mock.patch.object(state, "packet", given), mock.patch.object(hub, "node_ok", lambda *a: True), \
+                mock.patch.object(hub, "_keep_packet", mock.Mock()):
+            hub.on_packet(state.id, json.loads(json.dumps(packet)), t_ms=t_ms)
+        return [t["id"] for t in given.call_args.args[0]["targets"]]
+
+    def replaying(self, hub, zones):
+        state = GatewayState("replay", "replay", "x", zones, hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+        hub.states[state.id] = state
+        return state
+
+    def test_what_is_recorded_now_says_it_kept_to_what_was_agreed(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
-            bed = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 2, "x1": 1, "y1": 4}
+            state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            self.assertEqual(hub._recordable(state, self.FRAME)[H.KEPT_PRIVATE], 1)
+            self.assertNotIn(H.KEPT_PRIVATE, hub._recordable(state, {"kind": protocol.GATEWAY_INFO}))
+
+    def test_a_recording_kept_to_what_was_agreed_is_replayed_by_the_areas_and_agreement_now(self):
+        """B-157: a line this Hub wrote, filtered again by the room's areas and what is agreed now."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
             hub.settings.values["routines"]["night_on"] = False
-            frame = {"kind": protocol.TARGETS, "targets": [{"id": 1, "x_mm": 0, "y_mm": 3000}, {"id": 2, "x_mm": 2500, "y_mm": 1000}],
-                     "motions": [{"track": 1}, {"track": 2}]}
-            seen = {}
-            for kind in ("replay", "gateway"):
-                state = GatewayState(kind if kind == "replay" else "gw-1", kind, "x", [bed], hub.settings.values,
-                                     {**DEFAULT_RADAR, "height": 1.63})
-                hub.states[state.id] = state
-                given = mock.Mock(return_value=[])
-                with mock.patch.object(state, "packet", given), mock.patch.object(hub, "node_ok", lambda *a: True), \
-                        mock.patch.object(hub, "_keep_packet", mock.Mock()):
-                    hub.on_packet(state.id, json.loads(json.dumps(frame)), t_ms=1_000)
-                seen[kind] = [t["id"] for t in given.call_args.args[0]["targets"]]
-            self.assertEqual(seen, {"replay": [2], "gateway": [1, 2]}, "replayed without them; live, everyone")
-            hub.settings.values["routines"]["night_on"] = True   # agreed: replayed as it was recorded
-            given = mock.Mock(return_value=[])
-            with mock.patch.object(hub.states["replay"], "packet", given):
-                hub.on_packet("replay", json.loads(json.dumps(frame)), t_ms=2_000)
-            self.assertEqual([t["id"] for t in given.call_args.args[0]["targets"]], [1, 2])
+            state = self.replaying(hub, [self.BED])
+            self.assertEqual(self.given(hub, state, {**self.FRAME, H.KEPT_PRIVATE: 1}), [2])
+            hub.settings.values["routines"]["night_on"] = True
+            self.assertEqual(self.given(hub, state, {**self.FRAME, H.KEPT_PRIVATE: 1}), [1, 2])
+            self.assertFalse(hub.replay_hidden)
+
+    def test_a_raw_recording_is_replayed_without_its_people_whatever_the_room_now(self):
+        """Review of P3K: written raw, with areas since taken away: kept to the room's areas now, someone in a bed drawn
+        then and gone now was shown. Its people are left out, whatever the room's areas now; the room live, never."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub.settings.values["routines"]["night_on"] = False
+            for zones in ([], [self.BED]):
+                hub.replay_hidden = False
+                self.assertEqual(self.given(hub, self.replaying(hub, zones), self.FRAME), [], zones)
+                self.assertTrue(hub.replay_hidden)
+            live = GatewayState("gw-1", "gateway", "x", [self.BED], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            hub.states[live.id] = live
+            self.assertEqual(self.given(hub, live, self.FRAME), [1, 2], "the room live, everyone")
+            points = {"kind": protocol.POINTS, "points": [[0, 3000, 0, 0, 10]]}
+            with mock.patch.object(hub.states["replay"], "packet", mock.Mock(return_value=[])) as given:
+                hub.on_packet("replay", points, t_ms=2_000)
+            self.assertEqual(given.call_args.args[0]["points"], [])
+
+    def test_a_raw_recording_is_replayed_by_the_layout_named_or_whole_with_nothing_withheld(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub.settings.values["routines"]["night_on"] = False
+            hub.replay_layout = 3   # the person named the layout it was made with: the replay's areas are that layout's
+            self.assertEqual(self.given(hub, self.replaying(hub, [self.BED]), self.FRAME), [2])
+            hub.replay_layout = None
+            hub.settings.values["routines"].update(night_on=True, bathroom_on=True)
+            self.assertEqual(self.given(hub, self.replaying(hub, []), self.FRAME), [1, 2])
+            self.assertFalse(hub.replay_hidden)
+
+    def test_naming_a_layout_replays_with_its_areas(self):
+        from fastapi.testclient import TestClient
+        from s2i_hub.api import create_app
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            old = hub.rooms.save([self.BED], 1_000)["version"]
+            hub.rooms.save([], 2_000)
+            Path(folder, "rec").mkdir()
+            (Path(folder, "rec") / "r.jsonl").write_text(json.dumps({**self.FRAME, "received_unix_ms": 1_500}) + "\n", encoding="utf-8")
+            hub.config.recordings.append(Path(folder, "rec"))
+            started = []
+            with mock.patch.object(hub, "start_replay", lambda *a: started.append(a)):
+                client = TestClient(create_app(hub))
+                self.assertEqual(client.post("/api/replay", json={"recording": "r.jsonl", "layout": 99}).status_code, 404)
+                self.assertEqual(client.post("/api/replay", json={"recording": "r.jsonl", "layout": old}).status_code, 202)
+            self.assertEqual(started[-1][3], old)
 
 
 if __name__ == "__main__":
