@@ -20,7 +20,8 @@ from tests.test_workshop import EXPECT, Bench, Live, to_hex
 
 
 class Bluetooth(unittest.IsolatedAsyncioTestCase):
-    """B-013: every gateway advertises "S2I-Gateway", and connecting by the name reached whichever answered first."""
+    """B-013: every gateway advertises "S2I-Gateway", and connecting by the name reached whichever answered first. The
+    user, 11/24: "蓝牙链接不要按照名字，用别的方式，我们需要确保安全性": only the address the gateway says is used."""
 
     async def opened(self, found, target=None, running=None):
         """found: (name, address) on the air; running: address -> the version its slot 0 runs."""
@@ -30,31 +31,34 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
         link._make = lambda address: made.append(address) or mock.Mock(connect=mock.AsyncMock())
         link.slots = mock.AsyncMock(side_effect=lambda: [{"slot": 0, "version": running.get(made[-1])}])
         on_air = [SimpleNamespace(name=name, address=address) for name, address in found]
-        with mock.patch("bleak.BleakScanner.discover", mock.AsyncMock(return_value=on_air)):
+        self.scanned = mock.AsyncMock(return_value=on_air)
+        with mock.patch("bleak.BleakScanner.discover", self.scanned):
             try:
                 await link.open()
             except (ota.Refused, ota.LinkLost) as error:
                 return made, error
         return made, None
 
-    async def test_two_gateways_on_the_air_are_not_guessed_between(self):
-        made, error = await self.opened([("S2I-Gateway", "AA:01"), ("S2I-Gateway", "AA:02"), ("Phone", "CC:01")],
-                                        {"version": "0.3.20", "alone": True})
-        self.assertIsInstance(error, ota.Refused)
-        self.assertEqual(made, [])
+    async def test_a_gateway_that_does_not_say_its_address_is_never_reached_over_bluetooth(self):
+        """Before 11/24, the one gateway on the air running this room's version was used once the person said every
+        other was off (alone): its name and version were all that said which it was. Now not at all, whatever is said."""
+        for target in ({"version": "0.3.20"}, {"version": "0.3.20", "alone": True}):
+            made, error = await self.opened([("Phone", "CC:01"), ("S2I-Gateway", "AA:01")], target, {"AA:01": "0.3.20.0"})
+            self.assertIsInstance(error, ota.Refused, target)
+            self.assertIn("USB", str(error))
+            self.assertEqual(made, [], target)
+            self.assertIsNone(target.get("address"))
+            self.scanned.assert_not_called()   # nothing on the air is even looked at
 
-    async def test_the_one_gateway_on_the_air_running_this_rooms_version_is_kept_for_the_job(self):
-        target = {"version": "0.3.20", "alone": True}
-        made, error = await self.opened([("Phone", "CC:01"), ("S2I-Gateway", "AA:01")], target, {"AA:01": "0.3.20.0"})
+    async def test_the_name_does_not_find_the_gateway(self):
+        """The address alone: the gateway at it is reached whatever it calls itself, and a device called S2I-Gateway
+        at another address is not."""
+        made, error = await self.opened([("S2I-Gateway", "BB:02"), ("", "aa:01")], {"address": "AA:01", "version": "0.3.21"})
         self.assertIsNone(error)
-        self.assertEqual((made, target["address"]), (["AA:01"], "AA:01"))
-
-    async def test_the_only_gateway_on_the_air_being_another_is_refused(self):
-        """Review of 3009a88: the one candidate was another room's gateway, and was connected to."""
-        target = {"version": "0.3.20", "alone": True}
-        made, error = await self.opened([("S2I-Gateway", "BB:02")], target, {"BB:02": "0.3.18"})
-        self.assertIsInstance(error, ota.Refused)
-        self.assertIsNone(target.get("address"))
+        self.assertEqual(made, ["aa:01"])
+        made, error = await self.opened([("S2I-Gateway", "BB:02")], {"address": "AA:01", "version": "0.3.21"})
+        self.assertIsInstance(error, ota.LinkLost)
+        self.assertEqual(made, [])
 
     async def test_a_gateway_that_says_its_address_is_found_among_others(self):
         made, error = await self.opened([("S2I-Gateway", "BB:02"), ("S2I-Gateway", "aa:01")], {"address": "AA:01", "version": "0.3.21"})
@@ -69,13 +73,13 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(made, [])
 
     async def test_no_gateway_on_the_air_is_tried_again_later(self):
-        made, error = await self.opened([("Phone", "CC:01")], {"version": "0.3.20", "alone": True})
+        made, error = await self.opened([("Phone", "CC:01")], {"address": "AA:01", "version": "0.3.21"})
         self.assertIsInstance(error, ota.LinkLost)
         self.assertEqual(made, [])
 
     async def test_nothing_is_sent_or_restarted_on_another_gateway_in_a_whole_update(self):
-        """Through Updater: retries and the restart all go to the gateway first checked, never one that turns up later."""
-        target = {"version": "0.3.20", "alone": True}
+        """Through Updater: retries and the restart all go to the gateway's address, never one that turns up later."""
+        target = {"address": "AA:01", "version": "0.3.20"}
         air = [[("S2I-Gateway", "AA:01")], [("S2I-Gateway", "BB:02")]]
         made, sent = [], []
 
@@ -328,7 +332,7 @@ class Identity(unittest.TestCase):
                     first, second = hub._ble_link("gw-1")(), hub._ble_link("gw-1")()
                 return first.target, second.target
         first, second = asyncio.run(run())
-        self.assertEqual(first, {"address": "D4:3A:2C:11:22:33", "version": "0.3.21", "alone": False})
+        self.assertEqual(first, {"address": "D4:3A:2C:11:22:33", "version": "0.3.21"})
         self.assertIsNot(first, second)   # each job its own; every link of one job shares one
 
 
@@ -359,22 +363,28 @@ class Confirmed(unittest.TestCase):
         hub.identified[state.id] = "board-1"   # 0.3.16 on, it has said which board it is
         return hub
 
-    def test_a_gateway_that_cannot_say_which_it_is_asks_that_the_others_are_off(self):
+    def test_a_gateway_that_does_not_say_its_bluetooth_address_is_sent_to_usb(self):
+        """The user, 11/24 (B-013): no Bluetooth update, nor Software job over Bluetooth, for a gateway that does not
+        say its address; nothing on the page lifts it (it once asked whether every other gateway was off)."""
         async def run():
             with tempfile.TemporaryDirectory() as folder:
                 hub = self.hub(folder)
                 image = {"name": "0.3.21", "version": "0.3.21", "problem": None, "file": str(Path(folder) / "x.bin"), "hash": "h"}
                 Path(image["file"]).write_bytes(b"x")
-                with mock.patch.object(hub, "images", lambda gid: [image]), mock.patch.object(ota, "check_signed", lambda *a, **k: None),                         mock.patch.object(hub.updater, "start", lambda *a, **k: None):
-                    asked = hub.start_update("gw-1", "0.3.21", False)
-                    went = hub.start_update("gw-1", "0.3.21", False, alone=True)
-                    asked_job = hub.start_software("gw-1", "slots", None, False)
-                return asked, went, asked_job
-        asked, went, asked_job = asyncio.run(run())
-        self.assertIsInstance(asked, ota.NeedsConfirm)
-        self.assertEqual(asked.confirm, "alone")
+                started = mock.Mock()
+                with mock.patch.object(hub, "images", lambda gid: [image]), mock.patch.object(ota, "check_signed", lambda *a, **k: None), \
+                        mock.patch.object(hub.updater, "start", started):
+                    refused = hub.start_update("gw-1", "0.3.21", False)
+                    refused_job = hub.start_software("gw-1", "slots", None, False)
+                    hub.gateway_ble["gw-1"] = "D4:3A:2C:11:22:33"
+                    went = hub.start_update("gw-1", "0.3.21", False)
+                return refused, refused_job, went, started.call_count
+        refused, refused_job, went, started = asyncio.run(run())
+        for answer in (refused, refused_job):
+            self.assertIsInstance(answer, str)
+            self.assertIn("USB", answer)
         self.assertIsNone(went)
-        self.assertEqual(getattr(asked_job, "confirm", None), "alone")
+        self.assertEqual(started, 1, "only the one with an address")
 
     def test_a_new_board_install_asks_first(self):
         async def run():
@@ -388,12 +398,12 @@ class Confirmed(unittest.TestCase):
         from s2i_hub.api import create_app
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder)
-            with mock.patch.object(hub, "start_update", lambda *a, **k: ota.NeedsConfirm("Switch the others off", "alone")):
-                answer = TestClient(create_app(hub)).post("/api/updates/start", json={"gateway": "gw-1", "image": "0.3.21"})
+            with mock.patch.object(hub, "start_software", lambda *a, **k: ota.NeedsConfirm("A new board?", "new_board")):
+                answer = TestClient(create_app(hub)).post("/api/software", json={"gateway": "gw-1", "job": "install", "whole": True})
         self.assertEqual(answer.status_code, 409)
-        self.assertEqual(answer.json()["detail"], {"words": "Switch the others off", "confirm": "alone"})
+        self.assertEqual(answer.json()["detail"], {"words": "A new board?", "confirm": "new_board"})
 
-    def test_bluetooth_without_an_address_or_a_yes_writes_nothing(self):
+    def test_bluetooth_without_an_address_writes_nothing(self):
         async def run():
             link = ota.BleLink({"version": "0.3.20"})
             link._make = mock.Mock()

@@ -56,11 +56,9 @@ export function confirmSafety(path, value) {
   return ask(question);
 }
 
-// A request the Hub may answer with something only the person can say (409 with {words, confirm}: every other gateway
-// switched off, or a new board on the cable): asked here, and sent again with it said. Resolves {ok, detail}, detail
-// being why it did not start.
+// A request the Hub may answer with something only the person can say (409 with {words, confirm}: a new board on the
+// cable): asked here, and sent again with it said. Resolves {ok, detail}, detail being why it did not start.
 const CONFIRMS = {
-  alone: {title: 'Only this gateway switched on?', ok: 'They are off, update it', field: 'alone'},
   new_board: {title: 'Set up a new board?', ok: 'Write it', field: 'new_board'},
 };
 

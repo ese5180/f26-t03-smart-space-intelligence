@@ -339,9 +339,14 @@ def hex_image(path):
     return bytes(memory[:end])
 
 
+# Why a gateway that does not say its Bluetooth address is not reached over Bluetooth (B-013)
+NO_ADDRESS_WORDS = ("This gateway's software ({version}) does not say its Bluetooth address, and the Hub reaches a gateway "
+                    "over Bluetooth only at the address it says, never by its name. Use USB on the Software page instead. "
+                    "From 0.3.21 a gateway says its address.")
+
+
 class BleLink:
     """The gateway's SMP service over Bluetooth."""
-    DEVICE = "S2I-Gateway"
 
     def __init__(self, target=None):
         """target: which gateway this job is for, one dict shared by every attempt and restart of the job:
@@ -371,45 +376,27 @@ class BleLink:
         """Every gateway advertises the same name, and connecting by it reached whichever answered first: with two
         switched on, an update, its trial and its restart could go to the other room's gateway (review of 11/23, B-013).
 
-        A gateway that reports its Bluetooth address in its IDENTITY (0.3.21 on) is reached at that address alone,
-        whoever else is on the air. One that does not (0.3.20 and before) is reached only when it is the one gateway
-        advertising, and only if it runs what the room's gateway says it runs over Wi-Fi; its address is then kept for
-        every later attempt and restart of the same job, so a different gateway turning up half way is never used
-        (review of 3009a88). Two gateways on the same version, one of them off the air, cannot be told apart
-        this way: the page says to switch the others off."""
+        The name is not used at all (the user, 11/24: "蓝牙链接不要按照名字，用别的方式，我们需要确保安全性"). A gateway
+        is reached only at the Bluetooth address its IDENTITY reports over Wi-Fi (0.3.21 on), whatever any device on the
+        air calls itself, and every attempt and restart of one job goes to that address. One that does not report it
+        (0.3.20 and before) is not reached over Bluetooth at all, only over USB: the earlier way, the one gateway on the
+        air once the person said every other was off, is gone, as nothing but the name and a version said which it was.
+        What is written is still checked by its signature, here and by the gateway's bootloader."""
         from bleak import BleakScanner
+        address = self.target.get("address")
+        if not address:
+            raise Refused(NO_ADDRESS_WORDS.format(version=self.target.get("version") or "it runs"))
         try:
-            found = [d for d in await BleakScanner.discover(timeout=SCAN_S) if (d.name or "") == self.DEVICE]
+            found = [d for d in await BleakScanner.discover(timeout=SCAN_S) if same_address(d.address, address)]
         except self.lost as lost:
             raise LinkLost(str(lost) or "Bluetooth is not available") from lost
-        address = self.target.get("address")
-        if not address and not self.target.get("alone"):
-            # nothing says which gateway is this room's: only the person can, by switching the others off and saying so
-            # on the page (review of 34a9450)
-            raise Refused("This gateway's software cannot say which gateway it is over Bluetooth. Switch off every other "
-                          "S²I gateway near this computer and confirm, or update it over USB")
-        if address:
-            found = [d for d in found if same_address(d.address, address)]
-            if not found:
-                raise LinkLost("This room's gateway is not on Bluetooth right now")
-        elif len(found) > 1:
-            raise Refused(f"{len(found)} S²I gateways are on Bluetooth, and the Hub cannot tell which one is this room's. "
-                          "Switch the others off for the update, or update this one over USB")
-        elif not found:
-            raise LinkLost("No gateway found over Bluetooth")
+        if not found:
+            raise LinkLost("This room's gateway is not on Bluetooth right now")
         self.client = self._make(found[0].address)
         try:
             await self.client.connect(connect_timeout_s=30)
         except self.lost as lost:
             raise LinkLost(str(lost) or "Could not reach the gateway by Bluetooth") from lost
-        if not address:
-            want = self.target.get("version")
-            running = next((slot for slot in await self.slots() if slot["slot"] == 0), {})
-            if not want or short_version(running.get("version")) != short_version(want):
-                raise Refused(f"The gateway on Bluetooth runs {short_version(running.get('version')) or 'something unknown'}, "
-                              f"not the {want or 'version'} this room's gateway says it runs over Wi-Fi, so it may be another "
-                              "room's. Switch the other gateways off, or update this one over USB")
-            self.target["address"] = found[0].address   # this job's gateway from now on
 
     async def slots(self):
         from smpclient.requests.image_management import ImageStatesRead

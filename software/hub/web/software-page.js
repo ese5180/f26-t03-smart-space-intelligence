@@ -115,7 +115,7 @@ export class SoftwarePage {
     box.hidden = !text;
   }
 
-  // A refusal the person can lift (every other gateway off, a new board on the cable) is asked about first
+  // A refusal the person can lift (a new board on the cable) is asked about first
   async post(url, body, fallback) {
     this.say(null);
     const {ok, detail} = await postConfirmed(url, body);

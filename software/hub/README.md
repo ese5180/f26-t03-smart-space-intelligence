@@ -78,7 +78,7 @@ Devices lists the signed images it finds. Each is checked before it is offered: 
 
 | Step | What happens |
 | --- | --- |
-| Reach | Connect to `S2I-Gateway` and read both slots. An image already running, or a gateway still on trial, is refused |
+| Reach | Connect to the gateway at the Bluetooth address it reports over Wi-Fi, never by its name, and read both slots. Gateway software before 0.3.21 reports no address and is updated over USB on the Software page. An image already running, or a gateway still on trial, is refused |
 | Send | Upload to the second slot. The old software keeps running; a dropped link resumes, four times at most |
 | Try | Mark the image for a trial and restart. The Hub never confirms it, because that would remove the way back |
 | Prove | Done only when the gateway returns with the new version and has confirmed itself |
