@@ -177,6 +177,20 @@ class Bathroom(unittest.TestCase):
         notes = self.routines.tick(int(30.5 * MIN_MS), DAY, empty(0))
         self.assertIn("routine.raised", kinds(notes))
 
+    def test_two_areas_of_one_name_are_known_again_each_on_its_own(self):
+        """Areas are told apart by id: a second area named Bathroom seen again is not the first one seen again."""
+        self.go_in()
+        run(self.routines, 29, occupancy=lambda t: empty(0))
+        for zone in ("z1", "z2"):
+            self.routines.note("zone.state", {"zone": zone, "name": "Bathroom", "kind": "bathroom", "state": "unknown"},
+                               int(29.8 * MIN_MS), DAY)
+        self.routines.note("zone.state", {"zone": "z2", "name": "Bathroom", "kind": "bathroom", "state": "empty"},
+                           int(30.2 * MIN_MS), DAY)
+        notes = []
+        for at in (30.5, 30.7, 31, 32):
+            notes += self.routines.tick(int(at * MIN_MS), DAY, empty(0))
+        self.assertNotIn("routine.raised", kinds(notes))
+
     def test_a_gap_in_frames_raises_nothing_and_the_visit_picks_up_after(self):
         """B-155: with the link down for a moment as the half hour came, "a long time in the bathroom" was raised of a
         room nobody could see, and stayed open."""

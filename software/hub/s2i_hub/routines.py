@@ -66,7 +66,7 @@ class Routines:
         self.in_since_ms = None  # how long someone other than housekeeping has been in
         self.silent_ms = None
         self.door_ms = None      # when someone was last at the door at night
-        self.unknown = {}        # area name ("*" for all) -> since when it has been unknown (frames stopped, a new layout)
+        self.unknown = {}        # area id, or name ("*" for all) -> since when it has been unknown (frames stopped, a new layout)
         self.set_aside = {}      # what -> which one (_instance) was raised and told, then set aside in a gap in frames (B-155)
 
     @property
@@ -163,7 +163,7 @@ class Routines:
         been unknown for GAP_KEEP_MS: forgotten at once, a 3 s gap (a BLE drop, the 4 s reconnect, saving the areas)
         lost someone up at night in the bathroom, and nothing ever asked after them (fourth review, 11/21)."""
         # each area unknown on its own: another area known again is not the bathroom known again (review P3C, B-161)
-        area = detail.get("name") or "*"
+        area = detail.get("zone") or detail.get("name") or "*"   # by id: two areas may share a name
         if kind == "zone.state" and detail.get("state") == "unknown":
             self.unknown.setdefault(area, t_ms)
             return []
