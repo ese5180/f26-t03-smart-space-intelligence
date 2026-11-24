@@ -110,15 +110,84 @@ function Check-Whole([string]$root, $files, [string]$what) {
     if ($bad) { throw ("$what is not whole:`n" + (($bad | Select-Object -First 10) -join "`n")) }
 }
 
-function Remove-Ours([string]$folder) {
-    # a folder this install made (.incoming, app.previous): removed without following any link in it
+function Is-Made([string]$name) {
+    # what the program writes into its own copy as it runs: Python's compiled files, and the Hugging Face cache's
+    # locks and its marks for files a model does not have
+    return $name -match '(^|/)__pycache__/[^/]+\.pyc$' -or $name -match '^models/voice/hf/\.locks/' -or
+           $name -match '^models/voice/hf/models--[^/]+/\.no_exist/'
+}
+
+function Listed-In([string]$folder, $fallback) {
+    # the names a copy's own manifest lists, or the fallback's (a copy that stopped before its manifest was written)
+    $listing = Join-Path $folder "manifest.json"
+    if (Test-Path -LiteralPath $listing) {
+        try {
+            $made = [IO.File]::ReadAllText($listing) | ConvertFrom-Json
+            if ($made.product -eq $Product) {
+                $names = @{}
+                foreach ($entry in $made.files.PSObject.Properties) { $names[$entry.Name] = $true }
+                $names["manifest.json"] = $true
+                return $names
+            }
+        } catch { }
+    }
+    $names = @{ "manifest.json" = $true }
+    if ($fallback) { foreach ($name in $fallback.Keys) { $names[$name] = $true } }
+    return $names
+}
+
+function Strays([string]$folder, $listed) {
+    # the files in a copy that are neither listed nor made by the program: somebody's, and kept (review P2U)
+    if (-not (Test-Path -LiteralPath $folder)) { return @() }
+    return @((Files-Under $folder).Keys | Where-Object { -not $listed.ContainsKey($_) -and -not (Is-Made $_) } | Sort-Object)
+}
+
+function Remove-Ours([string]$folder, $listed) {
+    # a copy this install made (.incoming, app.previous): its listed and made files, then its folders once empty. A
+    # copy with anything else in it was refused before anything changed (Strays); one left now stops the install.
     if (-not (Test-Path -LiteralPath $folder)) { return }
-    Files-Under $folder | Out-Null   # throws on a link
-    [IO.Directory]::Delete((Long $folder), $true)
+    $items = @(Get-ChildItem -LiteralPath (Long $folder) -Recurse -Force)
+    foreach ($item in $items) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a link: not part of S2I Hub." }
+    }
+    foreach ($item in $items | Where-Object { -not $_.PSIsContainer }) {
+        $name = $item.FullName.Substring((Long $folder).Length + 1) -replace '\\', '/'
+        if ($listed.ContainsKey($name) -or (Is-Made $name)) { [IO.File]::Delete($item.FullName) }
+    }
+    foreach ($dir in $items | Where-Object { $_.PSIsContainer } | Sort-Object { $_.FullName.Length } -Descending) {
+        if (-not [IO.Directory]::EnumerateFileSystemEntries($dir.FullName).GetEnumerator().MoveNext()) { [IO.Directory]::Delete($dir.FullName) }
+    }
+    if ([IO.Directory]::EnumerateFileSystemEntries((Long $folder)).GetEnumerator().MoveNext()) {
+        throw "$folder still holds files that are not part of S2I Hub; they are kept. Move them elsewhere, then install again."
+    }
+    [IO.Directory]::Delete((Long $folder))
 }
 
 function Runs-From([string]$folder) {
     @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder + '\', [StringComparison]::OrdinalIgnoreCase) })
+}
+
+function Stop-Ours([string]$folder) {
+    # The Hub running from this copy, by its own process: the port it listens on and the data folder on its command
+    # line, for stop.ps1, which closes the Hub on a port and its data folder whichever copy it runs from (review P2U).
+    # Not known for sure: the user closes it.
+    $ours = Runs-From $folder
+    if (-not $ours) { return }
+    $ids = @($ours | ForEach-Object Id)
+    $hubs = @(Get-CimInstance Win32_Process | Where-Object { $ids -contains $_.ProcessId -and $_.CommandLine -match '-m s2i_hub(\s|$)' })
+    $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+               Where-Object { $hubs.Count -eq 1 -and $_.OwningProcess -eq $hubs[0].ProcessId } | ForEach-Object LocalPort | Select-Object -Unique)
+    $stop = Join-Path $folder "software\hub\stop.ps1"
+    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not (Test-Path -LiteralPath $stop)) {
+        throw "S2I Hub is running from $folder and which one it is cannot be told for sure. Close it (Close S2I Hub), then install again."
+    }
+    $line = $hubs[0].CommandLine
+    $data = if ($line -match '--data-dir[= ]+"([^"]+)"') { $Matches[1] } elseif ($line -match '--data-dir[= ]+(\S+)') { $Matches[1] } else { Join-Path $env:USERPROFILE ".s2i\hub" }
+    Say "Closing the S2I Hub that is running from $folder (port $($ports[0]))"
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $stop -Quiet -Port $ports[0] -DataDir $data
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Runs-From $folder) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    if (Runs-From $folder) { throw "S2I Hub is still running from $folder. Close it (Close S2I Hub), then install again." }
 }
 
 function Shortcut([string]$path, [string]$target, [string]$arguments, [string]$folder, [string]$icon, [string]$about) {
@@ -129,6 +198,16 @@ function Shortcut([string]$path, [string]$target, [string]$arguments, [string]$f
     $link.IconLocation = $icon
     $link.Description = $about
     $link.Save()
+    return [pscustomobject]@{ path = $path; target = $link.TargetPath; arguments = $link.Arguments }
+}
+
+function Is-Ours($recorded, [string]$path) {
+    # a shortcut at path that this install made and that is still as it made it
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    $entry = @($recorded | Where-Object { $_ -and $_.path -eq $path }) | Select-Object -First 1
+    if (-not $entry) { return $false }
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+    return $link.TargetPath -eq $entry.target -and $link.Arguments -eq $entry.arguments
 }
 
 # ---- the package ----
@@ -169,6 +248,18 @@ if ($free -lt $room) { throw ("Not enough room on {0}: {1:N1} GB free, {2:N1} GB
 Say "Checking this folder (every file)"
 Check-Whole $here $package.files "This copy of S2I Hub"
 
+# ---- the copies already there: anything in them that is not S2I Hub's stops the install before it changes anything ----
+$previousListed = Listed-In $previous $null
+$incomingListed = Listed-In $incoming $package.files
+$kept = @(Strays $previous $previousListed | ForEach-Object { "app.previous\$($_ -replace '/', '\')" }) +
+        @(Strays $incoming $incomingListed | ForEach-Object { ".incoming\$($_ -replace '/', '\')" })
+if ($kept) {
+    throw ("These files in $Target are not part of S2I Hub, and installing would remove the folder they are in. " +
+           "Move them elsewhere, then install again; nothing was changed:`n" + (($kept | Select-Object -First 10) -join "`n"))
+}
+$appStrays = @(Strays $app (Listed-In $app $null))
+if ($appStrays) { Say "$($appStrays.Count) files in $app are not part of S2I Hub; they stay, in app.previous." }
+
 # ---- the copy, beside the installed one ----
 New-Item -ItemType Directory -Force -Path $Target | Out-Null
 if (-not $record) {
@@ -176,7 +267,7 @@ if (-not $record) {
     $record = [pscustomobject]@{ product = $Product; format = $Format; commit = $null; shortcuts = @() }
     [IO.File]::WriteAllText($recordPath, ($record | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
 }
-Remove-Ours $incoming
+Remove-Ours $incoming $incomingListed
 Say "Copying to $incoming"
 foreach ($name in @($package.files.Keys) + @("manifest.json")) {
     $to = Join-Path $incoming ($name -replace '/', '\')
@@ -187,16 +278,9 @@ Say "Checking the copy (every file)"
 Check-Whole $incoming $package.files "The copy in $incoming"
 
 # ---- the switch ----
-$stop = Join-Path $app "software\hub\stop.ps1"
-if ((Runs-From $app) -and (Test-Path -LiteralPath $stop)) {
-    # only a Hub running from the copy being replaced: stop.ps1 closes the Hub on its port, whichever folder it runs from
-    Say "Closing the S2I Hub that is running"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $stop -Quiet
-}
-$deadline = (Get-Date).AddSeconds(30)
-while ((Runs-From $app) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
-if (Runs-From $app) { throw "S2I Hub is still running from $app. Close it (Close S2I Hub), then install again." }
-Remove-Ours $previous
+Stop-Ours $app
+Stop-Ours $previous
+Remove-Ours $previous $previousListed
 if (Test-Path -LiteralPath $app) { [IO.Directory]::Move((Long $app), (Long $previous)) }
 try {
     [IO.Directory]::Move((Long $incoming), (Long $app))
@@ -219,32 +303,40 @@ if ($made.voice) {
 }
 $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 $close = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $hub "stop.ps1")
-$made_links = @()
+# Each made only where there is none, or where the one there is this install's as it made it: a shortcut of the same
+# name that is somebody else's is left as it is (review P2U). The record keeps what each points at.
+$recorded = @($record.shortcuts | Where-Object { $_ -and $_.path })
+$links = @()
+function Place([string]$path, [string]$target, [string]$arguments, [string]$folder, [string]$about) {
+    if ((Test-Path -LiteralPath $path) -and -not (Is-Ours $recorded $path)) {
+        Say "$path is there already and is not this install's: it is left as it is."
+        return
+    }
+    $script:links += Shortcut $path $target $arguments $folder $icon $about
+}
 if (-not $NoShortcuts) {
     $desktop = [Environment]::GetFolderPath("Desktop")
     $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "S2I Hub"
     New-Item -ItemType Directory -Force -Path $menu | Out-Null
     foreach ($folder in @($desktop, $menu)) {
-        Shortcut (Join-Path $folder "S2I Hub.lnk") $pythonw $run $hub $icon "Open S2I Hub, starting it if it is not running"
-        Shortcut (Join-Path $folder "Close S2I Hub.lnk") $powershell $close $hub $icon "Close S2I Hub and everything it runs"
-        $made_links += (Join-Path $folder "S2I Hub.lnk"), (Join-Path $folder "Close S2I Hub.lnk")
+        Place (Join-Path $folder "S2I Hub.lnk") $pythonw $run $hub "Open S2I Hub, starting it if it is not running"
+        Place (Join-Path $folder "Close S2I Hub.lnk") $powershell $close $hub "Close S2I Hub and everything it runs"
     }
-    $uninstall = Join-Path $menu "Uninstall S2I Hub.lnk"
-    Shortcut $uninstall $powershell ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $Target "uninstall.ps1")) $env:TEMP $icon "Remove S2I Hub; its data stays"
-    $made_links += $uninstall
+    Place (Join-Path $menu "Uninstall S2I Hub.lnk") $powershell ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $Target "uninstall.ps1")) $env:TEMP "Remove S2I Hub; its data stays"
     $startup = Join-Path ([Environment]::GetFolderPath("Startup")) "S2I Hub.lnk"
     if ($NoAutostart) {
-        if ((Test-Path -LiteralPath $startup) -and ($record.shortcuts -contains $startup)) { Remove-Item -LiteralPath $startup }
+        if (Is-Ours $recorded $startup) { Remove-Item -LiteralPath $startup }
     } else {
         # at sign-in the Hub starts with no window: the page opens from the desktop shortcut (review P2S)
-        Shortcut $startup $pythonw "$run --background" $hub $icon "Start S2I Hub at sign-in"
-        $made_links += $startup
+        Place $startup $pythonw "$run --background" $hub "Start S2I Hub at sign-in"
     }
 }
+# what was made now, and what was made before and is still there as it was made
+$keptLinks = @($recorded | Where-Object { $p = $_.path; -not ($links | Where-Object { $_.path -eq $p }) -and (Is-Ours $recorded $p) })
 $record = [pscustomobject]@{
     product = $Product; format = $Format; commit = $made.commit; installed = (Get-Date).ToString("s")
     previous = $(if (Test-Path -LiteralPath $previous) { [IO.File]::ReadAllText((Join-Path $previous "manifest.json")) | ConvertFrom-Json | ForEach-Object commit } else { $null })
-    shortcuts = @(@($record.shortcuts) + $made_links | Where-Object { $_ } | Select-Object -Unique)
+    shortcuts = @($links + $keptLinks)
 }
 $tmp = "$recordPath.tmp"
 [IO.File]::WriteAllText($tmp, ($record | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))

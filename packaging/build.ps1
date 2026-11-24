@@ -34,6 +34,11 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot
 $gaps = @()   # what a preview lacks
+if ($NoVoice) {
+    # every feature is the product: one without the voice assistant is only ever a preview (review P2U)
+    if (-not $Preview) { throw "a package without the voice assistant is a preview: add -Preview" }
+    $gaps += "the voice assistant"
+}
 $withdrawn = @("0.3.19")   # as s2i_hub/ota.py WITHDRAWN: never installed, never shipped
 # The voice models by the names the voice worker loads (s2i_hub/voice/worker.py): the wake word, both ways of writing
 # down what is said, telling voices apart, the phrases said ahead, the keyword lists and the two Hugging Face models

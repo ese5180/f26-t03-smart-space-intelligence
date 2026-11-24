@@ -25,30 +25,66 @@ function Is-Link([string]$path) {
 function Inside([string]$path, [string]$folder) {
     $path -and ([IO.Path]::GetFullPath($path)).StartsWith($folder + '\', [StringComparison]::OrdinalIgnoreCase)
 }
+function No-Links-On([string]$path) {
+    # the folder and every folder above it that is there: removing through a link removes somewhere else (review P2U)
+    $at = $path
+    while ($at) {
+        if ((Test-Path -LiteralPath $at) -and (Is-Link $at)) { throw "$at is a link (junction or symbolic link): nothing removed." }
+        $up = Split-Path $at
+        if ($up -eq $at) { break }
+        $at = $up
+    }
+}
+function Is-Made([string]$name) {
+    # what the program writes into its own copy as it runs (as install.ps1 has it)
+    return $name -match '(^|/)__pycache__/[^/]+\.pyc$' -or $name -match '^models/voice/hf/\.locks/' -or
+           $name -match '^models/voice/hf/models--[^/]+/\.no_exist/'
+}
+function Runs-From([string]$folder) {
+    @(Get-Process | Where-Object { Inside $_.Path $folder })
+}
+function Stop-Ours([string]$folder) {
+    # the Hub running from this copy, by its own process, its port and its data folder (as install.ps1 has it)
+    $ours = Runs-From $folder
+    if (-not $ours) { return }
+    $ids = @($ours | ForEach-Object Id)
+    $hubs = @(Get-CimInstance Win32_Process | Where-Object { $ids -contains $_.ProcessId -and $_.CommandLine -match '-m s2i_hub(\s|$)' })
+    $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+               Where-Object { $hubs.Count -eq 1 -and $_.OwningProcess -eq $hubs[0].ProcessId } | ForEach-Object LocalPort | Select-Object -Unique)
+    $stop = Join-Path $folder "software\hub\stop.ps1"
+    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not (Test-Path -LiteralPath $stop)) {
+        throw "S2I Hub is running from $folder and which one it is cannot be told for sure. Close it (Close S2I Hub), then remove it again: nothing removed."
+    }
+    $line = $hubs[0].CommandLine
+    $data = if ($line -match '--data-dir[= ]+"([^"]+)"') { $Matches[1] } elseif ($line -match '--data-dir[= ]+(\S+)') { $Matches[1] } else { Join-Path $env:USERPROFILE ".s2i\hub" }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $stop -Quiet -Port $ports[0] -DataDir $data
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Runs-From $folder) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    if (Runs-From $folder) { throw "S2I Hub is still running from $folder. Close it (Close S2I Hub), then remove it again: nothing removed." }
+}
 
 $Target = [IO.Path]::GetFullPath($Target).TrimEnd('\')
 $recordPath = Join-Path $Target $Record
-if ((Is-Link $Target) -or -not (Test-Path -LiteralPath $recordPath)) { throw "$Target is not an S2I Hub install: nothing removed." }
+No-Links-On $Target
+if (-not (Test-Path -LiteralPath $recordPath)) { throw "$Target is not an S2I Hub install: nothing removed." }
 $record = [IO.File]::ReadAllText($recordPath) | ConvertFrom-Json
 if ($record.product -ne $Product) { throw "$recordPath is not an S2I Hub install record: nothing removed." }
 
 # ---- closed first ----
-$app = Join-Path $Target "app"
-$stop = Join-Path $app "software\hub\stop.ps1"
-function Running { @(Get-Process | Where-Object { Inside $_.Path $Target }) }
-# only a Hub running from this install: stop.ps1 closes the Hub on its port, whichever folder it runs from
-if ((Running) -and (Test-Path -LiteralPath $stop)) { & powershell -NoProfile -ExecutionPolicy Bypass -File $stop -Quiet }
-$deadline = (Get-Date).AddSeconds(30)
-while ((Running) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
-if (Running) { throw "S2I Hub is still running from $Target. Close it (Close S2I Hub), then remove it again: nothing removed." }
+Stop-Ours (Join-Path $Target "app")
+Stop-Ours (Join-Path $Target "app.previous")
+if (Runs-From $Target) { throw "Something is still running from $Target. Close it, then remove S2I Hub again: nothing removed." }
 
 # ---- the shortcuts it made, while they still point into it ----
 $shell = New-Object -ComObject WScript.Shell
 $kept = @()
-foreach ($path in @($record.shortcuts)) {
+foreach ($entry in @($record.shortcuts)) {
+    # only while it is as this install made it: what it points at and its arguments, as the record has them (review P2U)
+    $path = if ($entry -is [string]) { $entry } else { $entry.path }
     if (-not $path -or -not (Test-Path -LiteralPath $path)) { continue }
     $link = $shell.CreateShortcut($path)
-    if ((Inside $link.TargetPath $Target) -or $link.Arguments.IndexOf($Target, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    $same = if ($entry -is [string]) { Inside $link.TargetPath $Target } else { $link.TargetPath -eq $entry.target -and $link.Arguments -eq $entry.arguments }
+    if ($same) {
         Remove-Item -LiteralPath $path
     } else {
         $kept += "$path (points elsewhere now)"
@@ -71,11 +107,15 @@ foreach ($copy in @("app", "app.previous", ".incoming")) {
         if ($made.product -eq $Product) { foreach ($entry in $made.files.PSObject.Properties) { $listed[$entry.Name] = $true } }
     }
     $items = @(Get-ChildItem -LiteralPath (Long $folder) -Recurse -Force)
+    $linked = @($items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+    if ($linked) {
+        # a link in it: the listing may have gone through it to somewhere else, so nothing in this copy is removed
+        $kept += "$folder (holds a link, $($linked[0].FullName.Substring(4)): nothing in it removed)"
+        continue
+    }
     foreach ($item in $items | Where-Object { -not $_.PSIsContainer }) {
         $name = $item.FullName.Substring((Long $folder).Length + 1) -replace '\\', '/'
-        $compiled = $name -match '(^|/)__pycache__/[^/]+\.pyc$'
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $kept += "$($item.FullName) (a link)"; continue }
-        if ($listed.ContainsKey($name) -or $compiled -or ($name -eq "manifest.json" -and $listed.Count)) {
+        if ($listed.ContainsKey($name) -or (Is-Made $name) -or ($name -eq "manifest.json" -and $listed.Count)) {
             [IO.File]::Delete($item.FullName)
         } else {
             $kept += $item.FullName.Substring(4)
