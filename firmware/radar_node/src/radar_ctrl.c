@@ -164,6 +164,9 @@ static void uart_cb(const struct device *dev, struct uart_event *evt, void *user
 		rx_gaps_disabled(&rx_gaps, (uint32_t)atomic_get(&ring_in));   /* and it ends here */
 		rx_running = false;
 		k_sem_give(&rx_disabled_sem);
+		/* and the thread wakes to start it again now, not when its 100 ms wait is up: some 5 kB, a frame or two,
+		 * came and went meanwhile (review C6-08, B-088) */
+		k_sem_give(&rx_sem);
 		break;
 	default:
 		break;
@@ -176,19 +179,29 @@ static int rx_start(void)
 
 	rx_next = 1;
 	k_sem_reset(&rx_disabled_sem);
+	/* running before it is enabled: an error at once ends it from the interrupt, and set after, the flag said running
+	 * over a reception already ended, until the radar was reset 3 s on (review C6-08, B-088) */
+	rx_running = true;
 	err = uart_rx_enable(uart, rx_bufs[0], RX_CHUNK, RX_TIMEOUT_US);
-	if (err == 0) {
-		rx_running = true;
+	if (err != 0) {
+		rx_running = false;
 	}
 	return err;
 }
 
-static void rx_stop(void)
+/* Whether reception has ended: false when the driver had not said so within 100 ms, and its interrupt may still be
+ * writing into the ring (review C6-08, B-088: the ring was emptied under it all the same). */
+static bool rx_stop(void)
 {
+	bool ended = true;
+
 	if (rx_running && uart_rx_disable(uart) == 0) {
-		k_sem_take(&rx_disabled_sem, K_MSEC(100));
+		ended = k_sem_take(&rx_disabled_sem, K_MSEC(100)) == 0;
 	}
-	rx_running = false;
+	if (ended) {
+		rx_running = false;
+	}
+	return ended;
 }
 
 static int set_baud(uint32_t baud)
@@ -196,7 +209,9 @@ static int set_baud(uint32_t baud)
 	struct uart_config cfg;
 	int err;
 
-	rx_stop();
+	if (!rx_stop()) {
+		return -EBUSY;   /* tried again with the next start; the ring is left to the interrupt meanwhile */
+	}
 	err = uart_config_get(uart, &cfg);
 	if (err) {
 		return err;

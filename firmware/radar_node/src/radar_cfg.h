@@ -33,6 +33,7 @@
 #define RADAR_CFG_H_
 
 #include <zephyr/toolchain.h>
+#include <zephyr/sys/util.h>
 
 #define RADAR_BOOT_BAUD   115200
 #define RADAR_STREAM_BAUD 500000
@@ -69,6 +70,20 @@
 #define RADAR_MICRO_DOPPLER "microDopplerCfg 1 0 0.5 0 1 1 12.5 87.5 1"
 #define RADAR_CLASSIFIER    "classifierCfg 1 3 4"
 #endif
+
+/*
+ * The bursts must hold their chirps, two to a burst, all of them added up, and the frame its 32 bursts: built otherwise
+ * the radar sent no frames and the node stalled, reset and configured it again every 3 s for good (review C6-12,
+ * B-134). A chirp takes about 31 us; what was seen to work and not gives the bound here: four added up in bursts
+ * 400 us apart gave frames (max.conf, 11/3), two in bursts 200 us apart none. The frame needs as long again as its
+ * bursts for the radar's processing and sending, and 66 ms is the shortest tried (fast15.conf).
+ */
+#define RADAR_CHIRP_US      45
+#define RADAR_BURST_EDGE_US 40
+BUILD_ASSERT(2 * MAX(1, CONFIG_S2I_RADAR_CHIRPS_ACCUM) * RADAR_CHIRP_US + RADAR_BURST_EDGE_US <= CONFIG_S2I_RADAR_BURST_US,
+	     "the bursts are too close for their chirps (S2I_RADAR_CHIRPS_ACCUM, S2I_RADAR_BURST_US)");
+BUILD_ASSERT(CONFIG_S2I_RADAR_FRAME_MS * 1000 >= 2 * 32 * CONFIG_S2I_RADAR_BURST_US && CONFIG_S2I_RADAR_FRAME_MS >= 50,
+	     "the frame period is too short for its bursts (S2I_RADAR_FRAME_MS, S2I_RADAR_BURST_US)");
 
 static const char *const radar_cfg_lines[] = {
 	"channelCfg 7 3 0",
