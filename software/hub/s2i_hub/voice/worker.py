@@ -114,6 +114,10 @@ ASR_CPU_DIR = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"
 ASR_CPU_FILES = {"conv_frontend": "conv_frontend.onnx", "encoder": "encoder.int8.onnx", "decoder": "decoder.int8.onnx",
                  "tokenizer": "tokenizer"}
 ASR_HOTWORDS = "小i,S2I"       # the wake words written down right: 14 of 16 samples, against 10 without
+# With no voice on the graphics card (light, or no CUDA): Kokoro v1.1-zh on the processor, 3 to 4 times faster than it
+# speaks on this computer, Chinese and English. It speaks what has not been made before; what has, it does not remake.
+KOKORO_DIR = "kokoro-multi-lang-v1_1"
+KOKORO_VOICES = {"zh": 3, "en": 0}   # zf_001 and af_maple, the voices file's order
 TTS_MODELS = {"0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",   # 2.4 GB while speaking
               "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}   # 4.4 GB, and can be told how to speak (style)
 FAR_MAX_S = 3.0               # the echo canceller's reference never holds more than this
@@ -359,6 +363,8 @@ class Worker:
         self.send_lock = threading.Lock()
         self.speech_jobs = queue.Queue()
         self.tts = None
+        self.cpu_tts = None               # Kokoro, once it has been wanted
+        self.gpu_voice = mode == "full"   # whether the voice is made on the graphics card; with no CUDA, it is not
         self.tts_parked = None            # the speech model in the PC's memory while it is off the GPU
         self.warm_at = 0.0                # when it was last read through there (see keep_warm)
         self.stream_rate = 2.0            # seconds of speech made per second, as last measured
@@ -429,6 +435,7 @@ class Worker:
         except Exception:
             self.aec = None
         self.asr_cpu = None
+        self.gpu_voice = self.mode == "full" and torch.cuda.is_available()
         chosen = recogniser(self.models, self.mode, torch.cuda.is_available())
         if chosen == "cpu":
             d = self.models / ASR_CPU_DIR
@@ -667,7 +674,7 @@ class Worker:
                 if path.exists():
                     self.send("speech_part", message[1], self.at_speed(self.tighten(path.read_bytes())))
                     self.send("speech_end", message[1], {"ms": 0})
-                elif self.mode != "full":
+                elif not self.can_speak(message[3]):
                     self.send("speech_end", message[1], {"error": "no voice in this mode"})
                 else:
                     self.speech_jobs.put(message)
@@ -806,14 +813,52 @@ class Worker:
                       f"graphs in {time.perf_counter() - loaded:.1f} s", file=sys.stderr, flush=True)
             self.tts_used = time.monotonic()
 
+    def cpu_phrase_path(self, text, lang):
+        key = hashlib.sha1(f"{KOKORO_DIR}|{KOKORO_VOICES.get(lang)}|{lang}|{text}".encode("utf-8")).hexdigest()[:20]
+        return self.cache / f"{key}.pcm"
+
+    def can_speak(self, lang):
+        """Whether a sentence not made before can be spoken now: by the graphics card's voice, or by Kokoro."""
+        return self.gpu_voice or (lang in KOKORO_VOICES and (self.models / KOKORO_DIR / "model.onnx").exists())
+
+    def cpu_speech(self, text, lang):
+        """16 kHz int16 speech made by Kokoro on the processor."""
+        np = self.np
+        with self.tts_lock:
+            if self.cpu_tts is None:
+                import sherpa_onnx
+                k = self.models / KOKORO_DIR
+                model = sherpa_onnx.OfflineTtsModelConfig(kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
+                    model=str(k / "model.onnx"), voices=str(k / "voices.bin"), tokens=str(k / "tokens.txt"),
+                    data_dir=str(k / "espeak-ng-data"), dict_dir=str(k / "dict"),
+                    lexicon=f"{k / 'lexicon-us-en.txt'},{k / 'lexicon-zh.txt'}"), num_threads=4, provider="cpu")
+                self.cpu_tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
+                    model=model, rule_fsts=f"{k / 'phone-zh.fst'},{k / 'date-zh.fst'},{k / 'number-zh.fst'}",
+                    max_num_sentences=1))
+            made = self.cpu_tts.generate(text, sid=KOKORO_VOICES[lang], speed=1.0)
+        import soxr
+        a = soxr.resample(np.asarray(made.samples, np.float32), made.sample_rate, RATE)
+        peak = float(np.abs(a).max()) if len(a) else 0.0
+        if peak > 0:
+            a = a * (.9 / peak)
+        return (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
+
     def make_speech(self, text, lang, keep=True):
-        """16 kHz int16 speech, from the disk if made before; kept there if keep. None if it cannot be made in this
-        mode."""
+        """16 kHz int16 speech, from the disk if made before; kept there if keep. With no voice on the graphics card,
+        Kokoro's. None if it cannot be made here."""
         path = self.phrase_path(text, lang)
         if path.exists():
             return self.tighten(path.read_bytes())
-        if self.mode != "full":
-            return None
+        if not self.gpu_voice:
+            if not self.can_speak(lang):
+                return None
+            kept = self.cpu_phrase_path(text, lang)
+            if kept.exists():
+                return self.tighten(kept.read_bytes())
+            pcm = self.tighten(self.cpu_speech(text, lang))
+            if keep:
+                kept.write_bytes(pcm)
+            return pcm
         pcm = self.tighten(self.synthesise(text, lang))
         units = len(text.split()) * 2.5 if lang in ("en", "es", "fr", "de") else sum(ch.isalnum() for ch in text)
         if len(pcm) / 2 / RATE > SLOW_S_PER_CHAR * max(units, 4) + 2 * EDGE_KEEP_S:
@@ -852,6 +897,15 @@ class Worker:
         slower (the laptop held the GPU to 33 W on 11/20: 0.36x), the reply is made clause by clause, and each clause
         is held back until what is left of it can be made while what is ready (and what is still playing) is spoken:
         the first clause starts early and no clause stops in the middle; the pauses fall between clauses."""
+        if not self.gpu_voice:
+            # Kokoro makes a sentence 3 to 4 times faster than it is said: made whole, then sent
+            pcm = self.make_speech(text, lang)
+            if pcm is None:
+                self.send("speech_end", job_id, {"error": "no voice in this mode"})
+                return
+            self.send("speech_part", job_id, self.at_speed(pcm))
+            self.send("speech_end", job_id, {"ms": 0, "voice": "kokoro"})
+            return
         np = self.np
         import soxr
         started = time.perf_counter()
@@ -1035,7 +1089,7 @@ class Worker:
                 continue
             try:
                 if job[0] == "warm":
-                    if self.mode == "full":
+                    if self.gpu_voice:
                         self.load_tts()
                     continue
                 if job[0] == "stream":
@@ -1048,10 +1102,12 @@ class Worker:
                 if job[0] == "prepare":
                     started, made = time.perf_counter(), 0
                     for text, lang in job[1]:
-                        if not self.phrase_path(text, lang).exists():
+                        # on the processor each is made when it is first said: made all at once, a reply waited
+                        # behind minutes of them
+                        if self.gpu_voice and not self.phrase_path(text, lang).exists():
                             self.make_speech(text, lang)
                             made += 1
-                    if self.mode == "full" and self.tts is None and self.tts_parked is None:
+                    if self.gpu_voice and self.tts is None and self.tts_parked is None:
                         # Loaded once now and kept in the PC's memory, so that the first reply in its own words after
                         # a start waits about 2 s for the voice rather than 9 s from the disk (11/20)
                         self.load_tts()

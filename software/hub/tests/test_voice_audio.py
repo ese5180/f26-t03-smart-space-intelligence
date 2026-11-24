@@ -294,5 +294,66 @@ class ListenTests(unittest.TestCase):
         self.assertEqual(self.listen([None] * 5, then=[("reset",)]), [])
 
 
+@unittest.skipIf(np is None, "numpy is in the voice environment only")
+class SpeakingOnTheProcessor(unittest.TestCase):
+    """With no voice on the graphics card (light, or no CUDA), a sentence not made before had no voice at all; Kokoro
+    now speaks it on the processor (packaging plan, section 5)."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.models = Path(folder.name)
+        self.sent = []
+        sent = self.sent
+
+        class Conn:
+            def send(self, message):
+                sent.append(message)
+        self.worker = W.Worker(Conn(), folder.name, "light")
+        self.worker.np = np
+        self.worker.cache.mkdir(parents=True, exist_ok=True)
+
+    def test_with_no_kokoro_there_is_no_voice_as_before(self):
+        self.assertFalse(self.worker.can_speak("zh"))
+        self.worker.stream_speech(7, "您好", "zh")
+        self.assertEqual(self.sent, [("speech_end", 7, {"error": "no voice in this mode"})])
+
+    def test_with_kokoro_a_sentence_is_made_whole_sent_and_kept(self):
+        from unittest import mock
+        (self.models / W.KOKORO_DIR).mkdir()
+        (self.models / W.KOKORO_DIR / "model.onnx").write_bytes(b"onnx")
+        self.assertTrue(self.worker.can_speak("zh") and self.worker.can_speak("en"))
+        self.assertFalse(self.worker.can_speak("ja"), "Kokoro speaks Chinese and English")
+        made = []
+        with mock.patch.object(W.Worker, "cpu_speech", lambda w, text, lang: made.append(text) or pcm(tone(1.0))):
+            self.worker.stream_speech(7, "您好，需要帮助吗？", "zh")
+            self.assertEqual([m[0] for m in self.sent], ["speech_part", "speech_end"])
+            self.assertEqual(self.sent[-1][2].get("voice"), "kokoro")
+            self.worker.stream_speech(8, "您好，需要帮助吗？", "zh")
+        self.assertEqual(made, ["您好，需要帮助吗？"], "kept on the disk, not made again")
+        self.assertTrue(self.worker.cpu_phrase_path("您好，需要帮助吗？", "zh").exists())
+
+    def test_a_phrase_made_before_by_the_gpu_voice_is_taken_first(self):
+        from unittest import mock
+        (self.models / W.KOKORO_DIR).mkdir()
+        (self.models / W.KOKORO_DIR / "model.onnx").write_bytes(b"onnx")
+        self.worker.phrase_path("好的。", "zh").write_bytes(pcm(tone(.5)))
+        with mock.patch.object(W.Worker, "cpu_speech", side_effect=AssertionError("made again")):
+            self.assertIsNotNone(self.worker.make_speech("好的。", "zh"))
+
+    def test_the_real_kokoro_speaks_where_it_is_on_this_computer(self):
+        import os
+        from pathlib import Path
+        here = Path(os.environ.get("USERPROFILE", "")) / ".s2i" / "downloads" / "kokoro-v1_1" / "unpacked"
+        if not (here / W.KOKORO_DIR / "model.onnx").exists():
+            self.skipTest("Kokoro is not on this computer")
+        worker = W.Worker(None, str(here), "light")
+        worker.np = np
+        speech = worker.cpu_speech("您好，我在这里。", "zh")
+        self.assertGreater(len(speech) / 2 / RATE, .8)
+
+
 if __name__ == "__main__":
     unittest.main()
