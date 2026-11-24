@@ -161,18 +161,54 @@ function Copy-Listing([string]$folder) {
     return $entries
 }
 
-function Is-Staged($entry, $listed, [string]$listingSha, $staged) {
-    # A copy into .incoming that an install began and did not finish, as the install record says (review P3D: the
-    # suffix alone took anyone's file of that name for the install's): the manifest the install began with, or a file
-    # that very manifest lists, each under its name and ".s2i-partial", and no larger than it is to be
-    if (-not $staged) { return $false }
-    $match = [regex]::Match($entry.name, '^(.+)\.s2i-partial$')
-    if (-not $match.Success) { return $false }
+function Sha256-Start([string]$path, [long]$bytes) {
+    # the SHA-256 of a file's first bytes, or "" when it has fewer
+    $stream = [IO.File]::OpenRead((Long $path))
+    try {
+        if ($stream.Length -lt $bytes) { return "" }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $buffer = New-Object byte[] (4MB)
+        $left = $bytes
+        while ($left -gt 0) {
+            $read = $stream.Read($buffer, 0, [int][Math]::Min([long]$buffer.Length, $left))
+            if ($read -le 0) { return "" }
+            [void]$sha.TransformBlock($buffer, 0, $read, $null, 0)
+            $left -= $read
+        }
+        [void]$sha.TransformFinalBlock($buffer, 0, 0)
+        return ($sha.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
+    } finally { $stream.Dispose() }
+}
+
+function Is-Staged($entry, $listed, [string]$listingSha, $staged, [string]$source) {
+    # A copy into .incoming that an install began and did not finish, as the install record says: under the name and
+    # the id that install gave its half files, of the manifest it began with or of a file that very manifest lists, and
+    # no larger than it is to be; and where that package is here to compare with (source), the start of its file byte
+    # for byte. Review P3D: a suffix alone took anyone's file of that name for the install's; P3E: so did a name and a
+    # length, whatever was in it.
+    if (-not $staged -or -not $staged.id) { return $false }
+    $match = [regex]::Match($entry.name, '^(.+)\.s2i-partial-([0-9a-f]+)$')
+    if (-not $match.Success -or $match.Groups[2].Value -ne [string]$staged.id) { return $false }
     $name = $match.Groups[1].Value
-    if ($name -eq "manifest.json") { return [bool]($entry.bytes -le [long]$staged.manifest_bytes) }
-    if (-not $listed -or $listingSha -ne [string]$staged.manifest_sha256) { return $false }
-    $item = $listed[$name]
-    return [bool]($item -and $entry.bytes -le $item.bytes)
+    if ($name -eq "manifest.json") {
+        if ($entry.bytes -gt [long]$staged.manifest_bytes) { return $false }
+    } else {
+        if (-not $listed -or $listingSha -ne [string]$staged.manifest_sha256) { return $false }
+        $item = $listed[$name]
+        if (-not $item -or $entry.bytes -gt $item.bytes) { return $false }
+    }
+    if (-not $source) { return $true }
+    $whole = Join-Path $source ($name -replace '/', '\')
+    if (-not [IO.File]::Exists((Long $whole))) { return $false }
+    return (Sha256-Of $entry.path) -eq (Sha256-Start $whole $entry.bytes)
+}
+
+function Staged-Source([string]$folder, $staged) {
+    # a folder holding the very package a copy under way was of, to compare its half files with; "" when there is none
+    if (-not $staged -or -not (Test-Path -LiteralPath $folder)) { return "" }
+    $listing = Join-Path $folder "manifest.json"
+    if ([IO.File]::Exists((Long $listing)) -and (Sha256-Of $listing) -eq [string]$staged.manifest_sha256) { return $folder }
+    return ""
 }
 
 function Write-Record($record) {
@@ -182,7 +218,7 @@ function Write-Record($record) {
     Move-Item -LiteralPath $tmp -Destination $recordPath -Force
 }
 
-function Sort-Copy([string]$folder, $Staged) {
+function Sort-Copy([string]$folder, $Staged, [string]$Source) {
     # What in an old copy is the install's: each file as its own manifest lists it, by size and SHA-256, or one the
     # program made. Anything else, a file someone put there or one changed since, is theirs (review P2V).
     $result = @{ ours = @(); theirs = @(); links = @() }
@@ -201,7 +237,7 @@ function Sort-Copy([string]$folder, $Staged) {
         $item = if ($listed) { $listed[$entry.name] } else { $null }
         if ($item -and $item.bytes -eq $entry.bytes -and (Sha256-Of $entry.path) -eq $item.sha256) { $result.ours += $entry }
         elseif (Is-Made $entry) { $result.ours += $entry }
-        elseif (Is-Staged $entry $listed $listingSha $Staged) { $result.ours += $entry }   # a copy an install began
+        elseif (Is-Staged $entry $listed $listingSha $Staged $Source) { $result.ours += $entry }   # a copy an install began
         else { $result.theirs += $(if ($item) { "$($entry.name) (changed since it was installed)" } else { $entry.name }) }
     }
     if (-not $listed -and $result.theirs) { $result.unlisted = $true }
@@ -323,7 +359,8 @@ Check-Whole $here $package.files "This copy of S2I Hub"
 # ---- the copies already there: anything in them that is not S2I Hub's stops the install before it changes anything ----
 Say "Checking the copies already there"
 $previousSorted = Sort-Copy $previous
-$incomingSorted = Sort-Copy $incoming $(if ($record) { $record.staging } else { $null })
+$stagedBefore = if ($record) { $record.staging } else { $null }
+$incomingSorted = Sort-Copy $incoming $stagedBefore (Staged-Source $here $stagedBefore)
 $kept = @($previousSorted.theirs | ForEach-Object { "app.previous\$($_ -replace '/', '\')" }) +
         @($previousSorted.links | ForEach-Object { "app.previous\$($_ -replace '/', '\') (a link)" }) +
         @($incomingSorted.theirs | ForEach-Object { ".incoming\$($_ -replace '/', '\')" }) +
@@ -348,17 +385,25 @@ Remove-Ours $incoming $incomingSorted
 # what is copied, said in the record before the first file: a copy that stops part way is known for the install's by
 # it, and by nothing else (review P3D)
 $listingHere = Join-Path $here "manifest.json"
-$record | Add-Member -Force -NotePropertyName staging -NotePropertyValue ([pscustomobject]@{
-    manifest_sha256 = (Sha256-Of $listingHere); manifest_bytes = (Get-Item -LiteralPath $listingHere).Length; began = (Get-Date).ToString("s") })
+$staging = [pscustomobject]@{
+    id = [guid]::NewGuid().ToString("N").Substring(0, 16)   # this install's own: its half files are named by it (review P3E)
+    manifest_sha256 = (Sha256-Of $listingHere); manifest_bytes = (Get-Item -LiteralPath $listingHere).Length; began = (Get-Date).ToString("s") }
+$record | Add-Member -Force -NotePropertyName staging -NotePropertyValue $staging
 Write-Record $record
 Say "Copying to $incoming"
 foreach ($name in @("manifest.json") + @($package.files.Keys)) {
     # each under a name of its own till it is whole, then given its name: a copy that stops part way leaves no half
     # file under a listed name for the next install to take for someone's (review P3C)
     $to = Join-Path $incoming ($name -replace '/', '\')
-    $part = "$to.s2i-partial"
+    $part = "$to.s2i-partial-$($staging.id)"
     [IO.Directory]::CreateDirectory((Long (Split-Path $to))) | Out-Null
-    [IO.File]::Copy((Long (Join-Path $here ($name -replace '/', '\'))), (Long $part), $true)
+    # written from the start on, never made its full size first (as a file copy may be): a half file is the start of
+    # the package's file, which the next install can tell byte for byte (review P3E)
+    $from = [IO.File]::OpenRead((Long (Join-Path $here ($name -replace '/', '\'))))
+    try {
+        $into = New-Object IO.FileStream((Long $part), [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None, 1MB)
+        try { $from.CopyTo($into, 4MB) } finally { $into.Dispose() }
+    } finally { $from.Dispose() }
     if ([IO.File]::Exists((Long $to))) { [IO.File]::Delete((Long $to)) }
     [IO.File]::Move((Long $part), (Long $to))
 }

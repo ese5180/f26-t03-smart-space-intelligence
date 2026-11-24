@@ -120,7 +120,7 @@ if ($record.product -ne $Product) { throw "$recordPath is not an S2I Hub install
 $kept = @()
 $copies = @()
 $whole = @()   # the copies left whole for a link: nothing in them is run, read or removed
-foreach ($copy in @("app", "app.previous", ".incoming")) {
+foreach ($copy in @(".incoming", "app", "app.previous")) {   # .incoming first: its half files are told by app's (P3E)
     $folder = Join-Path $Target $copy
     if (-not (Test-Path -LiteralPath $folder)) { continue }
     if (Is-Link $folder) { $kept += "$folder (a link: not followed)"; $whole += $folder; continue }
@@ -162,18 +162,54 @@ if ($record.menu_made -and (Test-Path -LiteralPath $menu) -and -not (Is-Link $me
     Remove-Item -LiteralPath $menu   # only the folder the install made, and only empty
 }
 
-function Is-Staged($entry, $listed, [string]$listingSha, $staged) {
-    # A copy into .incoming that an install began and did not finish, as the install record says (review P3D: the
-    # suffix alone took anyone's file of that name for the install's): the manifest the install began with, or a file
-    # that very manifest lists, each under its name and ".s2i-partial", and no larger than it is to be
-    if (-not $staged) { return $false }
-    $match = [regex]::Match($entry.name, '^(.+)\.s2i-partial$')
-    if (-not $match.Success) { return $false }
+function Sha256-Start([string]$path, [long]$bytes) {
+    # the SHA-256 of a file's first bytes, or "" when it has fewer
+    $stream = [IO.File]::OpenRead((Long $path))
+    try {
+        if ($stream.Length -lt $bytes) { return "" }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $buffer = New-Object byte[] (4MB)
+        $left = $bytes
+        while ($left -gt 0) {
+            $read = $stream.Read($buffer, 0, [int][Math]::Min([long]$buffer.Length, $left))
+            if ($read -le 0) { return "" }
+            [void]$sha.TransformBlock($buffer, 0, $read, $null, 0)
+            $left -= $read
+        }
+        [void]$sha.TransformFinalBlock($buffer, 0, 0)
+        return ($sha.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
+    } finally { $stream.Dispose() }
+}
+
+function Is-Staged($entry, $listed, [string]$listingSha, $staged, [string]$source) {
+    # A copy into .incoming that an install began and did not finish, as the install record says: under the name and
+    # the id that install gave its half files, of the manifest it began with or of a file that very manifest lists, and
+    # no larger than it is to be; and where that package is here to compare with (source), the start of its file byte
+    # for byte. Review P3D: a suffix alone took anyone's file of that name for the install's; P3E: so did a name and a
+    # length, whatever was in it.
+    if (-not $staged -or -not $staged.id) { return $false }
+    $match = [regex]::Match($entry.name, '^(.+)\.s2i-partial-([0-9a-f]+)$')
+    if (-not $match.Success -or $match.Groups[2].Value -ne [string]$staged.id) { return $false }
     $name = $match.Groups[1].Value
-    if ($name -eq "manifest.json") { return [bool]($entry.bytes -le [long]$staged.manifest_bytes) }
-    if (-not $listed -or $listingSha -ne [string]$staged.manifest_sha256) { return $false }
-    $item = $listed[$name]
-    return [bool]($item -and $entry.bytes -le $item.bytes)
+    if ($name -eq "manifest.json") {
+        if ($entry.bytes -gt [long]$staged.manifest_bytes) { return $false }
+    } else {
+        if (-not $listed -or $listingSha -ne [string]$staged.manifest_sha256) { return $false }
+        $item = $listed[$name]
+        if (-not $item -or $entry.bytes -gt $item.bytes) { return $false }
+    }
+    if (-not $source) { return $true }
+    $whole = Join-Path $source ($name -replace '/', '\')
+    if (-not [IO.File]::Exists((Long $whole))) { return $false }
+    return (Sha256-Of $entry.path) -eq (Sha256-Start $whole $entry.bytes)
+}
+
+function Staged-Source([string]$folder, $staged) {
+    # a folder holding the very package a copy under way was of, to compare its half files with; "" when there is none
+    if (-not $staged -or -not (Test-Path -LiteralPath $folder)) { return "" }
+    $listing = Join-Path $folder "manifest.json"
+    if ([IO.File]::Exists((Long $listing)) -and (Sha256-Of $listing) -eq [string]$staged.manifest_sha256) { return $folder }
+    return ""
 }
 
 # ---- each program copy: the files as its manifest lists them, and what the program made there ----
@@ -189,12 +225,13 @@ foreach ($copy in $copies) {
         } catch { }
     }
     $staged = if ($copy.name -eq ".incoming") { $record.staging } else { $null }
+    $source = if ($staged) { Staged-Source (Join-Path $Target "app") $staged } else { "" }
     $listingSha = if ($staged -and $listed.Count) { Sha256-Of $listing } else { "" }
     foreach ($entry in $copy.entries | Where-Object { -not $_.dir }) {
         $item = $listed[$entry.name]
         $ours = ($item -and $item.bytes -eq $entry.bytes -and (Sha256-Of $entry.path) -eq $item.sha256) -or (Is-Made $entry) -or
                 ($entry.name -eq "manifest.json" -and $listed.Count) -or
-                (Is-Staged $entry $(if ($listed.Count) { $listed } else { $null }) $listingSha $staged)   # a copy an install began (P3C, P3D)
+                (Is-Staged $entry $(if ($listed.Count) { $listed } else { $null }) $listingSha $staged $source)   # a copy an install began (P3C-P3E)
         if ($ours -and $entry.name -ne "manifest.json") {
             [IO.File]::Delete($entry.path)
         } elseif (-not $ours) {
