@@ -14,12 +14,25 @@ $ErrorActionPreference = "Stop"
 $hub = $PSScriptRoot
 $venv = Join-Path $env:USERPROFILE ".s2i\venvs\hub"
 
-$python = Get-Command py -ErrorAction SilentlyContinue
-if ($python) { $make = @("py", "-3.12") } else { $make = @("python") }
+# A Python 3.12 environment at $path: by the py launcher where there is one, else by the python on PATH. Without the
+# launcher the arguments were taken as "python python -m venv", and the error said Python 3.12 was missing when it was
+# not; with it, the version was never checked (review C1-13, B-047).
+function New-HubVenv([string]$path) {
+    if (Get-Command py -ErrorAction SilentlyContinue) { & py -3.12 -m venv $path }
+    elseif (Get-Command python -ErrorAction SilentlyContinue) { & python -m venv $path }
+    else { throw "Python 3.12 is needed. Install it from python.org, then run this again." }
+    $made = Join-Path $path "Scripts\python.exe"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $made)) { throw "Python 3.12 is needed. Install it from python.org, then run this again." }
+    $version = & $made -c "import sys; print('%d.%d' % sys.version_info[:2])"
+    if ($version -ne "3.12") {
+        Remove-Item -LiteralPath $path -Recurse -Force
+        throw "Python 3.12 is needed, and this Python is $version. Install 3.12 from python.org, then run this again."
+    }
+}
+
 if (-not (Test-Path (Join-Path $venv "Scripts\python.exe"))) {
     Write-Output "Creating the Python environment"
-    & $make[0] $make[1..($make.Length - 1)] -m venv $venv
-    if ($LASTEXITCODE -ne 0) { throw "Python 3.12 is needed. Install it from python.org, then run this again." }
+    New-HubVenv $venv
 }
 
 Write-Output "Installing packages"
@@ -30,7 +43,7 @@ if ($Voice) {
     Write-Output "Installing the voice assistant (about 11 GB)"
     $voiceVenv = Join-Path $env:USERPROFILE ".s2i\venvs\voice"
     $vpy = Join-Path $voiceVenv "Scripts\python.exe"
-    if (-not (Test-Path $vpy)) { & $make[0] $make[1..($make.Length - 1)] -m venv $voiceVenv }
+    if (-not (Test-Path $vpy)) { New-HubVenv $voiceVenv }
     & $vpy -m pip install --quiet "torch==2.15.0" --index-url https://download.pytorch.org/whl/cu132
     if ($LASTEXITCODE -ne 0) { throw "Installing PyTorch failed." }
     # transformers is held at 5.15.1: the Qwen3-TTS code breaks on 5.23 (Mimi's upsample became read-only)
