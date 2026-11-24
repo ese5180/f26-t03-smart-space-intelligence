@@ -161,7 +161,7 @@ One person made these waves in one room, and the settings were chosen on the sam
 
 The Hub reads each person as standing, sitting, lying on a bed or on the floor (`s2i_hub/postures.py`), so set the radar's height in Room. Lying on a bed needs a bed area drawn, and no real bed has been measured yet. Sitting and standing are told apart by the mean height of the highest points near the track, and only swap after movement. Someone slumped in a chair is not called on the floor, because their highest points stay up. On one labelled session this gave 99.6% of 1,384 frames, and about 14 changes an hour over a real evening, but the thresholds were set on that same person.
 
-Sitting or standing still is no concern here, however long it lasts; beds and sofas have rules of their own, below. Someone on the floor, anywhere, who is not moving is asked about first, on screen, then staff are told. The floor comes first in a bed area too. With beds and sofas on in Settings, a drawn sofa has only the sofa rules, however low the radar reads someone lying there; with them off, the floor rules watch the sofa as they do anywhere else. Someone read on the floor outside a sofa keeps the floor rules if their track drifts in, once they have been asked about, seen dropping fast or stopping abruptly, or down there 5 s. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
+Sitting or standing still is no concern here, however long it lasts; beds and sofas have rules of their own, below. Someone on the floor who is not moving is asked about first, on screen, then staff are told, anywhere but in a drawn bed or sofa area. Lying in one of those is lying down, not on the floor, however low the radar reads someone there, with beds and sofas on in Settings or off; with them on, the bed and sofa rules below watch them there. Someone read on the floor outside a bed or sofa area keeps the floor rules if their track drifts in, once they have been asked about, seen dropping fast or stopping abruptly, or down there 5 s. The wait depends on whether the points near them were seen dropping fast. That finds about three quarters of falls on a public dataset thinned to match this radar, and also fires on 11% of people sitting down, so it only shortens the wait. A slow slide to the floor gets the longer wait.
 
 | | Ask | Tell staff |
 | --- | --- | --- |
@@ -182,7 +182,7 @@ Someone in bed or on a sofa for too long, or too still there, is asked about too
 | In a bed or on a sofa | Ask | Tell staff |
 | --- | --- | --- |
 | In bed into the night (21:00 to 09:00) | 8.5 h after getting in | 10 min after asking |
-| Up at night and not back in bed | Up at night wait, 30 min | 10 min after asking |
+| Up at night (to the wake-up time, 07:00) and not back in bed | Up at night wait, 30 min, asked softly | 10 min after asking |
 | Went down suddenly there by day, then not moving | 20 s | 5 min after asking |
 | Not moving there by day | 30 min | 5 min after asking |
 | On a sofa | A reminder to move about after 90 min, then every 30 min | Never |
@@ -214,7 +214,7 @@ Quiet services watch the ordinary day (`s2i_hub/routines.py`). Each has its own 
 | Service | Says something when | Wait | On at first |
 | --- | --- | --- | --- |
 | A long time in the bathroom | Someone went in and has not been seen since | 30 min | No |
-| Up at night | Someone left the bed during the night hours (21:00 to 09:00) and has not gone back. With beds and sofas on, they are asked first and staff told after (above) | 30 min | No |
+| Up at night | Someone left the bed between the start of the night (21:00) and the wake-up time (07:00, set in Settings) and has not gone back. With beds and sofas on, they are asked first, softly by the voice assistant, and staff told after (above) | 30 min | No |
 | Left at night | Someone went to the door during the night hours and has not been seen since | 3 min | No |
 | Not up by the morning | Someone is still in bed at this time | 10:00 | No |
 | Save energy when empty | The room has looked empty for this long. Decided and shown, not carried out, until heating and lights are connected | 30 min | Yes |
