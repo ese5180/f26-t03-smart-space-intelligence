@@ -107,8 +107,9 @@ def port_taken(port):
 
 
 def listeners(port):
-    """The processes listening on port on this computer's loopback or every address, by process id; None where it
-    cannot be told (off Windows, or the table not read)."""
+    """The processes listening on port on this computer's loopback or every address, by process id. None off Windows,
+    where it is not told; on Windows a table that cannot be read raises OSError (review P2Y: it was taken for nothing
+    to check, and the server for ready on its health alone)."""
     if os.name != "nt":
         return None
     import ctypes
@@ -126,9 +127,9 @@ def listeners(port):
         if done == 0:
             break
         if done != 122:   # ERROR_INSUFFICIENT_BUFFER
-            return None
+            raise OSError(f"the listening table could not be read (error {done})")
     else:
-        return None
+        raise OSError("the listening table kept growing as it was read")
     count = ctypes.cast(table, ctypes.POINTER(wintypes.DWORD))[0]
     rows = (Row * count).from_buffer(table, ctypes.sizeof(wintypes.DWORD))
     loopback, everywhere = socket.htonl(0x7F000001), 0
@@ -146,7 +147,8 @@ class LlamaServer:
         self.exe, self.model_file = str(exe), str(model_file)
         self.fixed_port, self.port = port, port or PORT
         self.run = run
-        self.list_devices = list_devices or self._list_devices
+        self.list_devices = list_devices   # for tests: () -> the listing; by default llama-server's own, which a release stops
+        self._listing = None                # the cards, once listed: they do not change while the Hub runs
         self.listening = listening
         self.process = None
         self.job = None
@@ -160,21 +162,57 @@ class LlamaServer:
         """The address to ask: this server's own, whatever the settings name for LM Studio."""
         return f"http://127.0.0.1:{self.port}/v1"
 
-    def _list_devices(self):
+    def _released_since(self, releases):
+        with self._asked:
+            return self._releases != releases
+
+    def _devices(self, releases):
+        """The cards llama-server finds, or None when a release was asked as it looked (review P2Y: the look held the
+        lock a release waited on, up to its 30 s, and the start went ahead after it). Not under the lock: a release
+        stops the look and does not wait for it."""
+        if self.list_devices is not None:
+            return self.list_devices()
+        if self._listing is not None:
+            return self._listing
         try:
-            done = subprocess.run([self.exe, "--list-devices"], capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace", timeout=30, creationflags=NO_WINDOW)
-            return done.stdout + done.stderr
-        except (OSError, subprocess.TimeoutExpired):
+            look = subprocess.Popen([self.exe, "--list-devices"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+        except OSError:
             return ""
+        deadline = time.monotonic() + 30
+        try:
+            while True:
+                if self._released_since(releases) or time.monotonic() > deadline:
+                    look.kill()
+                    look.communicate()
+                    return None if self._released_since(releases) else ""
+                try:
+                    out, _ = look.communicate(timeout=.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if look.poll() is None:
+                look.kill()
+                look.wait(5)
+        self._listing = out.decode("utf-8", "replace")
+        return self._listing
+
+    def _owners(self, port):
+        """Who listens on port: a set, None where it is not told, or an OSError where it cannot be read now."""
+        try:
+            return self.listening(port)
+        except OSError as exc:
+            return exc
 
     def _answers(self, process, port, alias):
-        """This server, with its model: its own process alive, the one listening on its port where that can be told,
-        ready, and naming the model it was given (reviews P2W, P2X)."""
+        """This server, with its model: its own process alive, the one listening on its port (where that is told: a
+        table that cannot be read now is not taken for it), ready, and naming the model it was given (reviews P2W to
+        P2Y)."""
         if process is None or process.poll() is not None:
             return False
-        owners = self.listening(port)
-        if owners is not None and owners != {process.pid}:
+        owners = self._owners(port)
+        if isinstance(owners, OSError) or (owners is not None and owners != {process.pid}):
             return False
         try:
             if httpx.get(f"http://127.0.0.1:{port}/health", timeout=2).json().get("status") != "ok":
@@ -193,13 +231,21 @@ class LlamaServer:
         changed is started again (review P2W). Returns None, or what went wrong."""
         with self._asked:
             releases = self._releases
+        if not os.path.exists(self.exe) or not os.path.exists(self.model_file):
+            return f"the language model is not in this install ({self.exe if not os.path.exists(self.exe) else self.model_file})"
+        if self.loaded(url, model):
+            return None
+        listing = self._devices(releases)
+        if listing is None:
+            return "the language model was let go as it started"
+        device = choose_device(listing)
         with self._life:
+            # a release asked while the cards were looked at, or while this waited for another start: nothing started
+            if self._released_since(releases):
+                return "the language model was let go as it started"
             if self.loaded(url, model):
                 return None
             self._stop()
-            if not os.path.exists(self.exe) or not os.path.exists(self.model_file):
-                return f"the language model is not in this install ({self.exe if not os.path.exists(self.exe) else self.model_file})"
-            device = choose_device(self.list_devices())
             kind, problem = self._start_on(model, device, releases)
             if kind == "stopped" and device:
                 # a card it found but could not load on (a driver too old, too little memory): the processor, once
@@ -240,10 +286,9 @@ class LlamaServer:
             self._stop()
             return "start", "could not be held to the Hub (a Windows job), so it was not started"
         deadline = time.monotonic() + START_S
+        unread = None   # the last time the listening table could not be read, said if it never could be
         while time.monotonic() < deadline:
-            with self._asked:
-                let_go = self._releases != releases
-            if let_go:
+            if self._released_since(releases):
                 self._stop()
                 return "let go", "was let go as it started"
             if process.poll() is not None:
@@ -255,13 +300,17 @@ class LlamaServer:
                 return "stopped", f"stopped as it started (exit {code}{', on ' + device if device else ''})"
             if self._answers(process, port, model):
                 return None, None
-            owners = self.listening(port)
-            if owners and owners - {process.pid}:
+            owners = self._owners(port)
+            if isinstance(owners, OSError):
+                unread = owners
+            elif owners and owners - {process.pid}:
                 # another program answers on the port it was given: this one is let go, and another port tried
                 self._stop()
                 return "port", f"found port {port} taken by another program as it started"
             time.sleep(.25)
         self._stop()
+        if unread is not None:
+            return "timeout", f"could not be told to be the one on port {port} within {START_S} s ({unread})"
         return "timeout", f"did not answer within {START_S} s"
 
     def release(self, url=None, model=None):

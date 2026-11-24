@@ -93,7 +93,7 @@ class Server(unittest.TestCase):
             extra += ["--slow"] if slow else []
             return subprocess.Popen([PYTHON, str(self.fake), *args[1:], *extra], **kw)
         made = LlamaServer(self.fake, self.model, port=self.port if port == "fixed" else port, run=run,
-                           list_devices=lambda: listing, **more)
+                           list_devices=more.pop("list_devices", lambda: listing), **more)
         self.addCleanup(made.release)
         return made
 
@@ -187,6 +187,67 @@ class Server(unittest.TestCase):
         self.assertIsNone(server.process)
         self.assertIsNone(server.job)
         self.assertIsNone(server.ensure(None, "qwen3.5-4b"), "a start after the release goes ahead")
+
+    def test_a_release_while_the_cards_are_looked_at_starts_nothing(self):
+        """Review P2Y: the look at the cards held the lock a release waited on, and the start went ahead after it."""
+        import threading
+        looking, go_on = threading.Event(), threading.Event()
+
+        def cards():
+            looking.set()
+            go_on.wait(10)
+            return LISTING
+        server = self.server(list_devices=cards)
+        said = {}
+        starting = threading.Thread(target=lambda: said.update(problem=server.ensure(None, "qwen3.5-4b")))
+        starting.start()
+        self.assertTrue(looking.wait(10))
+        began = time.monotonic()
+        self.assertFalse(server.release(), "nothing running")
+        self.assertLess(time.monotonic() - began, 2, "the release did not wait for the look")
+        go_on.set()
+        starting.join(10)
+        self.assertIn("was let go as it started", said["problem"])
+        self.assertEqual(self.launched, [], "nothing started after the release")
+
+    def test_its_own_look_at_the_cards_is_stopped_by_a_release(self):
+        """llama-server --list-devices can take up to 30 s on a card that is slow to answer: a release stops it."""
+        import threading
+        from unittest import mock
+        started = []
+        real_popen = subprocess.Popen
+
+        def slow_look(args, **kw):
+            look = real_popen([PYTHON, "-c", "import time; time.sleep(60)"], **kw)
+            started.append(look)
+            return look
+        made = LlamaServer(self.fake, self.model, run=lambda *a, **k: self.fail("not to be started"))
+        self.addCleanup(made.release)
+        said = {}
+        with mock.patch.object(llamaserver.subprocess, "Popen", slow_look):
+            starting = threading.Thread(target=lambda: said.update(problem=made.ensure(None, "qwen3.5-4b")))
+            starting.start()
+            deadline = time.monotonic() + 10
+            while not started and time.monotonic() < deadline:
+                time.sleep(.05)
+            made.release()
+            starting.join(10)
+        self.assertFalse(starting.is_alive())
+        self.assertIn("was let go as it started", said["problem"])
+        self.assertIsNotNone(started[0].poll(), "the look ended")
+
+    def test_a_listening_table_that_cannot_be_read_is_not_taken_for_ready(self):
+        """Review P2Y: with the table not read, health and the model's name alone made it ready."""
+        from unittest import mock
+
+        def unreadable(port):
+            raise OSError("the listening table could not be read (error 87)")
+        with mock.patch.object(llamaserver, "START_S", 3):
+            server = self.server(listening=unreadable)
+            problem = server.ensure(None, "qwen3.5-4b")
+        self.assertIn("could not be told to be the one on port", problem)
+        self.assertIn("error 87", problem)
+        self.assertIsNone(server.process)
 
     def test_a_free_port_taken_before_the_server_listens_is_given_up_for_another(self):
         """Review P2X: the port was found free, let go, and only then given to the server."""
