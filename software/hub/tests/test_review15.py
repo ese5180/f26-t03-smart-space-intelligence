@@ -2427,7 +2427,8 @@ class PageFilesFresh(unittest.TestCase):
             self.skipTest("no Node here (nor VS Code to borrow it from)")
         self.assertEqual(run_js("room_saved.js", "room-page.js"), {
             "order": {"with_chair": {"dirty": True, "undo": 2}, "undone_clean": True},
-            "redo": {"redo": 1, "dirty": False},
+            "redo": {"redo": 1, "after_read": 1, "dirty": False,
+                     "elsewhere": {"items": 1, "redo": 0, "dirty": False}},
             "plain": {"undo": 0, "dirty": False, "height": 2.1},
         })
 

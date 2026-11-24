@@ -75,6 +75,11 @@ export class RoomEditor {
     this.onChange();
   }
 
+  // Whether the room in the editor is this one, key order aside
+  matches(shape) {
+    return asSaved(this.shape) === asSaved({...copy(shape), lights: copy(shape.lights ?? [])});
+  }
+
   load(shape) {
     this.shape = {...copy(shape), lights: copy(shape.lights ?? [])};
     this.saved = asSaved(this.shape);

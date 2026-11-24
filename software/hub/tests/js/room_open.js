@@ -19,7 +19,8 @@ vm.runInContext(`${src}
 const room = (name) => ({name, radar: {height: 2}});
 function made(shape) {
   const page = Object.create(RoomPage.prototype);
-  page.editor = {shape, dirty: false, load(s) { this.shape = s; }, markSaved() {}, show() {}, setRadar() {}};
+  page.editor = {shape, dirty: false, load(s) { this.shape = s; }, markSaved() {}, matches: () => false, show() {},
+                 setRadar() {}};
   page.stage = {radar: {height: 2}, setShape() {}, setRadar() {}};
   page.render = () => {};
   page.sample = () => room('sample');
@@ -242,6 +243,7 @@ async function settle() {
     get dirty() { return JSON.stringify(this.shape) !== this.saved; },
     load(s) { this.shape = JSON.parse(JSON.stringify(s)); this.saved = JSON.stringify(this.shape); this.past = []; },
     markSaved(s) { this.saved = JSON.stringify(s); },
+    matches(s) { return JSON.stringify(this.shape) === JSON.stringify(s); },
     change(s) { this.past.push(JSON.stringify(this.shape)); this.shape = s; },
     show() {}, hide() {}, setRadar() {},
   });

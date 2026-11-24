@@ -61,7 +61,20 @@ function made() {
   page.editor.undo();
   answers.shift()({ok: true, json: async () => ({shape: {...back(), radar: {height: 2.2, heading: 0, x: 0, y: 0}}})});
   await again;
-  out.redo = {redo: page.editor.future.length, dirty: page.editor.dirty};
+  const after_save = page.editor.future.length;
+  // and the read the save's own notice brings, the same room in the Hub's order: the redo still stays (Codex's P2N)
+  page.custom = page.editor.shape;
+  const notice = page.open();
+  answers.shift()({ok: true, json: async () => ({shape: {...back(), radar: {height: 2.2, heading: 0, x: 0, y: 0}},
+                                                 radar: {height: 2.2, heading: 0, x: 0, y: 0}})});
+  await notice;
+  out.redo = {redo: after_save, after_read: page.editor.future.length, dirty: page.editor.dirty};
+  // a room saved elsewhere read with nothing changed here: loaded, its history begun again
+  const elsewhere = page.open();
+  answers.shift()({ok: true, json: async () => ({shape: {...back(), items: [{type: 'sofa', x: 3, y: 2, turn: 0}]},
+                                                 radar: {height: 2.35, heading: 0, x: 0, y: 0}})});
+  await elsewhere;
+  out.redo.elsewhere = {items: page.editor.shape.items.length, redo: page.editor.future.length, dirty: page.editor.dirty};
   // nothing done while it was out: the room the Hub sent is loaded, the history begun again from it, as before
   page = made();
   page.editor.load(sent());

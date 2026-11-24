@@ -159,8 +159,14 @@ export class RoomPage {
     this.custom = shape;
     this.previous = Boolean(previous);
     this.height = radar?.height ?? null;
-    if (!this.editor.shape || !this.editor.dirty) {
-      this.editor.load(shape ?? this.sample());
+    const room = shape ?? this.sample();
+    if (this.editor.shape && this.editor.matches(room)) {
+      // the room in the editor already: taken as saved, its undo and redo kept. Loaded again, the read the save's own
+      // notice brought cleared the redo the save had kept (Codex's review P2N, B-132)
+      this.editor.markSaved(room);
+      this.showSaved();
+    } else if (!this.editor.shape || !this.editor.dirty) {
+      this.editor.load(room);
       // and under the editor, the room taken: the app's read, refused for this one, sets nothing, and the room
       // under it stayed the sample room (Codex's review P2J, B-132)
       this.showSaved();
@@ -169,7 +175,7 @@ export class RoomPage {
         // A draft kept from before takes the height entered in Settings since, unless its own height was changed here
         this.editor.setRadar({height: this.height});
       }
-      this.editor.markSaved(shape ?? this.sample());   // its changes are from the room taken, as saved now
+      this.editor.markSaved(room);   // its changes are from the room taken, as saved now
       this.stage.setShape(this.editor.shape);
     }
     this.draftHeight = this.height;
