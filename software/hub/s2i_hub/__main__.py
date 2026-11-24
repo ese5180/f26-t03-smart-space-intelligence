@@ -11,7 +11,7 @@ import uvicorn
 
 from .api import create_app
 from .hub import AUTO, Config, Hub
-from .single import AlreadyRunning, hold
+from .single import AlreadyRunning, hold, hold_live
 
 
 PRIVATE = Path.home() / ".s2i" / "private"
@@ -107,6 +107,13 @@ def main():
     if listening is None:
         say(f"did not start: port {args.port} is taken by another program, and nothing of the Hub was begun")
         raise SystemExit(DID_NOT_START)
+    try:
+        # with a gateway to connect to, the computer's one live Hub; simulation and replays alone take nothing
+        live = hold_live() if args.gateway else None   # noqa: F841 - kept for as long as the Hub runs
+    except AlreadyRunning as exc:
+        listening.close()
+        say(f"{exc}; nothing of this Hub was begun")
+        raise SystemExit(ALREADY_RUNNING) from None
     say(f"http://127.0.0.1:{args.port}/  data: {args.data_dir}")
     hub = Hub(config)
     hub.port = args.port

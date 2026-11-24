@@ -2644,6 +2644,38 @@ class PageFilesFresh(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_one_live_hub_to_a_computer(self):
+        """Codex's review P2T, B-045: two Hubs with other data folders and ports both took the one gateway."""
+        import os
+        import subprocess
+        from s2i_hub.single import AlreadyRunning, hold_live
+        name = f"Local\\S2I-Hub-live-test-{os.getpid()}"
+        held = hold_live(name)
+        self.assertTrue(held)
+        code = "from s2i_hub.single import hold_live, AlreadyRunning\ntry:\n    hold_live(%r)\nexcept AlreadyRunning:\n    print('refused')" % name
+        done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.stdout.strip(), "refused", done.stderr)
+        with self.assertRaises(AlreadyRunning):
+            hold_live(name)   # nor a second time in the same process
+
+    def test_a_live_hub_running_starts_nothing_of_a_second(self):
+        """The second is refused after its own folder and port, before anything of it starts."""
+        import os
+        import subprocess
+        import tempfile
+        from s2i_hub.single import hold_live
+        name = f"Local\\S2I-Hub-live-test-{os.getpid()}-2"
+        held = hold_live(name)   # noqa: F841 - the live Hub, here
+        with tempfile.TemporaryDirectory() as data:
+            done = subprocess.run([sys.executable, "-X", "utf8", "-m", "s2i_hub", "--port", "0", "--data-dir", data,
+                                   "--gateway", "127.0.0.1:9", "--no-voice"], cwd=Path(__file__).resolve().parents[1],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60,
+                                  env={**os.environ, "S2I_LIVE_LOCK": name})
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        self.assertIn("connected to the room's gateway", done.stdout)
+        self.assertNotIn("http://127.0.0.1", done.stdout, "nothing of the Hub was begun")
+
     def test_a_port_taken_starts_nothing(self):
         """Review C1-11, B-045: the Hub took its port only once it had started, a second Hub taking the gateway's one
         receiver and the speaker first."""
