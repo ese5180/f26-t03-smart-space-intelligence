@@ -2794,6 +2794,12 @@ class RoomFactsTests(unittest.TestCase):
         self.assertIn("nobody", people(self.state([]), 100_000)[0])
 
 
+def not_running():
+    """A stand-in event loop that runs nothing: what it is given is closed, not left never awaited (review
+    C4-19, B-125)."""
+    return mock.Mock(create_task=mock.Mock(side_effect=lambda coroutine: coroutine.close()))
+
+
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -2823,7 +2829,7 @@ class ApiTests(unittest.TestCase):
         """Sixth review: a test sentence cut the question off, and it was never asked again."""
         from s2i_hub.voice.service import VoiceService
         self.hub.voice = VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
-        self.hub.voice.loop = mock.Mock()
+        self.hub.voice.loop = not_running()
         self.hub.voice.assistant.care("care.check", FLOOR, 0)
         self.assertTrue(self.hub.voice.assistant.asking)
         with TestClient(create_app(self.hub)) as client:
@@ -2834,7 +2840,7 @@ class ApiTests(unittest.TestCase):
         from s2i_hub.voice import service as S
         voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
         voice.settings["volume"] = 10
-        voice.loop = mock.Mock()
+        voice.loop = not_running()
         voice.say("ask", "zh")
         self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
         voice.say("ok", "zh")
@@ -2849,7 +2855,7 @@ class ApiTests(unittest.TestCase):
         from s2i_hub.voice import service as S
         voice = S.VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
         voice.settings["volume"] = 10
-        voice.loop = mock.Mock()
+        voice.loop = not_running()
         voice.assistant.alarm = True
         voice.say("fine", "zh")
         self.assertEqual(voice.link.volume.call_args.args, (S.ALERT_VOLUME,))
