@@ -913,6 +913,95 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertTrue(hub.recorder.submit("gw-1", {"kind": 1}), "a Hub started again records again")
             self.assertTrue(hub.recorder.close(10))
 
+    def test_work_handed_over_as_a_closing_begins_is_done_before_it_or_not_taken(self):
+        """Review P3E: a thread that had seen no closing was held up; the closing was done and its thread gone; let go, it
+        handed its work to a recording thread of its own, which did it after the files were closed (True, and closed)."""
+        import threading
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            handing, go = threading.Event(), threading.Event()
+
+            class Held(store.queue.Queue):
+                def put_nowait(self, item):
+                    if item[0] == "task":   # held up as it hands its work over
+                        handing.set()
+                        go.wait(5)
+                    return super().put_nowait(item)
+            hub.recorder.queue = Held(store.QUEUE_MAX)   # before any recording thread waits on the queue
+            hub.recorder.submit("gw-1", {"kind": 1})
+            self.assertTrue(hub.recorder.drain(5))
+            ran, taken = [], []
+            work = lambda: ran.append(hub.recorder.closed.is_set())   # noqa: E731
+            giver = threading.Thread(target=lambda: taken.append(hub.recorder.submit_task(work)))
+            giver.start()
+            self.assertTrue(handing.wait(5))
+            closer = threading.Thread(target=hub.recorder.ask_close)
+            closer.start()
+            closer.join(.3)
+            self.assertTrue(closer.is_alive(), "the closing waits for the handing over under way")
+            go.set()
+            giver.join(5)
+            closer.join(5)
+            self.assertTrue(hub.recorder.closed.wait(5))
+            self.assertEqual((taken, ran), ([True], [False]), "taken, and done before the files were closed")
+            self.assertTrue(hub.recorder.closed_ok)
+            late = []
+            self.assertFalse(hub.recorder.submit_task(lambda: late.append(1)), "nothing taken once it is closing")
+            self.assertFalse(hub.recorder.submit("gw-1", {"kind": 1}))
+            hub.recorder.worker.join(2)
+            self.assertFalse(hub.recorder.worker.is_alive())
+            self.assertIsNone(hub.recorder._live, "and no thread of its own started")
+            self.assertEqual(late, [])
+
+    def test_started_again_while_a_slow_closing_is_still_entering_records_once_it_is_done(self):
+        """Review P3E: reopen() asked while the last entering was slower than the closing's time was lost, and the
+        packets after it were refused until reopen() was asked again."""
+        import time as clock
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            hub.recorder.submit("gw-1", {"kind": 1, "seq": 0})
+            self.assertTrue(hub.recorder.drain(5))
+            real = store.write_registry
+
+            def slow(directory, listed):
+                clock.sleep(.4)
+                real(directory, listed)
+            with mock.patch.object(store, "write_registry", slow):
+                self.assertFalse(hub.recorder.close(timeout=.05), "not done in time")
+                hub.recorder.reopen()
+                self.assertFalse(hub.recorder.submit("gw-1", {"kind": 1}), "not while it is still closing")
+                self.assertTrue(hub.recorder.closed.wait(5))
+            self.assertTrue(hub.recorder.submit("gw-1", {"kind": 1, "seq": 1}), "taken again, with no second reopen")
+            self.assertTrue(hub.recorder.drain(5))
+            self.assertTrue(hub.recorder.close(5))
+            lines = [json.loads(line) for path in sorted(hub.recorder.directory.glob("gw-1-*.jsonl"))
+                     for line in path.read_bytes().splitlines()]
+            self.assertEqual(sorted(line.get("seq") for line in lines), [0, 1])   # two files begun in one second
+
+    def test_closed_again_after_a_reopen_stays_closed(self):
+        """The last asked of the two stands: reopen() and then a closing, both while a slow closing is entering."""
+        import time as clock
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            hub.recorder.submit("gw-1", {"kind": 1})
+            self.assertTrue(hub.recorder.drain(5))
+            real = store.write_registry
+
+            def slow(directory, listed):
+                clock.sleep(.4)
+                real(directory, listed)
+            with mock.patch.object(store, "write_registry", slow):
+                self.assertFalse(hub.recorder.close(timeout=.05))
+                hub.recorder.reopen()
+                hub.recorder.ask_close()
+                self.assertTrue(hub.recorder.closed.wait(5))
+            self.assertFalse(hub.recorder.submit("gw-1", {"kind": 1}))
+
     def test_a_hub_whose_last_entering_is_stuck_still_ends_in_time_and_is_found_from_before_at_the_next_start(self):
         """Review P3D, in a process of its own: the list's last write stuck for 30 s, the process ends within the
         recorder's time and not after it; the next start finds the file it left open as one from before, not lost."""
