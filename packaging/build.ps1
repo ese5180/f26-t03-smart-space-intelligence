@@ -288,7 +288,7 @@ SenseVoice Small, Cantonese fine-tune sensevoice_small_yue (WSYue-ASR, ASLP-lab)
                                                                       https://huggingface.co/FunAudioLLM/SenseVoiceSmall
                                                                       https://huggingface.co/ASLP-lab/WSYue-ASR
 "@
-[IO.File]::WriteAllText((Join-Path $stage "THIRD-PARTY.txt"), $notice, (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $stage "THIRD-PARTY.txt"), (($notice -replace "`r?`n", "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
 
 Step "checking what is in it"
 $root = (Resolve-Path $stage).Path
