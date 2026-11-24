@@ -52,7 +52,7 @@ Source: "{#Package}\*"; DestDir: "{tmp}\p"; Flags: recursesubdirs createallsubdi
 
 [Code]
 var
-  Log: String;
+  LogFile: String;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
@@ -61,14 +61,21 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    Log := ExpandConstant('{localappdata}\S2I Hub\install.log');
-    ForceDirectories(ExtractFileDir(Log));
+    LogFile := ExpandConstant('{localappdata}\S2I Hub\install.log');
+    ForceDirectories(ExtractFileDir(LogFile));
     WizardForm.StatusLabel.Caption := 'Checking every file and installing S2I Hub. This takes several minutes...';
     Params := '/c powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\p\install.ps1') +
-              '" {#InstallArgs} > "' + Log + '" 2>&1';
+              '" {#InstallArgs} > "' + LogFile + '" 2>&1';
+    // suppressible, so that a silent install (/VERYSILENT /SUPPRESSMSGBOXES) is not left waiting on a message
     if not Exec(ExpandConstant('{cmd}'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
-      MsgBox('S2I Hub could not be installed. What happened is in ' + Log + '.', mbError, MB_OK)
+    begin
+      Log('install.ps1 failed (' + IntToStr(ResultCode) + '): ' + LogFile);
+      SuppressibleMsgBox('S2I Hub could not be installed. What happened is in ' + LogFile + '.', mbError, MB_OK, IDOK);
+    end
     else
-      MsgBox('S2I Hub is installed. Open it from the desktop.', mbInformation, MB_OK);
+    begin
+      Log('install.ps1 finished');
+      SuppressibleMsgBox('S2I Hub is installed. Open it from the desktop.', mbInformation, MB_OK, IDOK);
+    end;
   end;
 end;
