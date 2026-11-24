@@ -105,6 +105,7 @@ and waves at other times went from 48 to 49.
 None of this has been measured properly. The waves are one person's, the evening's were never labelled, and the numbers
 were chosen on the same recordings they are quoted from."""
 from collections import deque
+import itertools
 import math
 
 from .protocol import frames_at
@@ -133,7 +134,9 @@ FAR_M = 2.0              # beyond this the turns are too sparse to count, so rai
 SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
-WALKED_M = 1.0           # bursts by someone this far from where they were SUPPORT_MS ago are their legs walking
+WALKED_M = .3            # bursts by someone gone this far from where they were within SUPPORT_MS...
+WALKED_M_S = .3          # ...at this speed or more, start to end...
+WALKED_STRAIGHT = .75    # ...and that straight (start to end over the way gone) are their legs walking
 NEAR_BURST = (12, 2000)  # close up, raised points as thick as this are a hand beside the head... (7 until 11/9, when an hour
                          # of class gave 58 waves nobody made, 39 of them this way; 12 took them to 32 and kept 5 of 8 coached waves)
 NEAR_MOVING = 5          # ...waving, with fast points in this many of the frames it is up in. Without, it is held up
@@ -276,9 +279,15 @@ class WaveDetector:
         """How far apart the body has been within SUPPORT_MS."""
         return max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
 
-    def _walked(self):
-        """How far the body is from where it was SUPPORT_MS ago."""
-        return math.dist(self.body[0][1:], self.body[-1][1:]) if len(self.body) > 1 else 0
+    def _walking(self):
+        """Whether the body has been going one way within SUPPORT_MS, as walking does: WALKED_M at WALKED_M_S or more,
+        and that straight."""
+        if len(self.body) < 3:
+            return False
+        span_s = (self.body[-1][0] - self.body[0][0]) / 1000
+        net = math.dist(self.body[0][1:], self.body[-1][1:])
+        way = sum(math.dist(a[1:], b[1:]) for a, b in zip(self.body, itertools.islice(self.body, 1, None)))
+        return span_s > 0 and net >= WALKED_M and net / span_s >= WALKED_M_S and net >= WALKED_STRAIGHT * way
 
     def _to_and_fro(self):
         """Fast frames going both ways. Lowering a hand that was held up goes one way, and the raised frames the hand
@@ -356,12 +365,13 @@ class WaveDetector:
         # at the thighs or the desk, 0.7 to 1.0 m off the floor, made bursts twice with no hand up. Seen by the node's own
         # top: a real wave there, both hands beside the head, was up only by that
         bursts = self.strong >= BURSTS and (not self.seated or range_m >= SEATED_FROM_M or bool(self.seen_up))
-        # and not by someone walking up slowly: at 0.5 m/s, under WALK_M_S, the legs' swing made bursts enough (review
-        # C7-10, B-097). Gone this far from where they were within SUPPORT_MS, they are walking. Not by how far the
-        # track wanders (DRIFT_M): someone waving on the floor wandered 0.93 m on 11/4 and was lost; from start to end
-        # the 44 waves in the recordings' wave steps went at most 0.77 m. Nor by the fast points all going one way: a
-        # wave the radar catches only going one way is still a wave
-        bursts = bursts and self._walked() < WALKED_M
+        # and not by someone walking up slowly: at 0.35 to 0.5 m/s, under WALK_M_S, the legs' swing made bursts enough,
+        # a track new or not (review C7-10, B-097; Codex's review P2P). Walking goes one way, steadily: the 44 waves in
+        # the recordings' wave steps went at most 0.53 of the way they wandered start to end, but for two in class, 0.88
+        # at 0.25 m/s and 0.69. Not by how far the track wanders (DRIFT_M): someone waving on the floor wandered
+        # 0.93 m on 11/4 and was lost. Nor by the fast points all going one way: a wave the radar catches only going
+        # one way is still a wave
+        bursts = bursts and not self._walking()
         if bursts or (self.flips >= FLIPS and self._big_enough(range_m)) or self._seated_waving(range_m):
             return True
         if range_m >= ARM_FROM_M and self._arm_waving():

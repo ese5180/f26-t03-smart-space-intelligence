@@ -542,6 +542,21 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(len(walk(0)), 1)
         self.assertEqual(len(walk(0, sway_m=.45)), 1)
 
+    def test_bursts_on_a_new_track_walking_up_slowly_are_not_a_wave(self):
+        """Codex's review P2P, B-097: a track new to the radar, walking up at 0.5 m/s, made a wave 1 s on, with 0.5 m
+        gone; at 0.35 m/s, 0.875 m in 2.5 s."""
+        def walk(speed_m_s, pattern="..-...-...-...-....-...-...-...."):
+            detector, fired = WaveDetector(), []
+            for i, symbol in enumerate(pattern):
+                t_ms = i * FRAME_MS
+                if detector.frame(motion(symbol), speed_m_s, t_ms, 0, (0, 3.2 - speed_m_s * t_ms / 1000)):
+                    fired.append(t_ms)
+            return fired
+
+        for speed in (.5, .35):
+            self.assertEqual(walk(speed), [], speed)
+        self.assertEqual(len(walk(0)), 1, "waving where they stand")
+
     def test_catching_the_hand_going_the_same_way_still_counts(self):
         self.assertEqual(len(run(WaveDetector(), "..+...+...+...+....")), 1)
 
