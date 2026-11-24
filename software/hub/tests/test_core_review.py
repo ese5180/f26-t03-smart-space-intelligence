@@ -501,7 +501,7 @@ class KeptToTheLimit(unittest.TestCase):
             os.utime(path, (when, when))
             paths.append(path)
         from s2i_hub import store
-        store.write_registry(hub.recorder.directory, [path.name for path in paths])   # made by this Hub
+        store.enter_closed(hub.recorder.directory, paths)   # made and closed by this Hub
         return paths
 
     def test_the_oldest_recordings_go_while_they_take_more_than_their_room(self):

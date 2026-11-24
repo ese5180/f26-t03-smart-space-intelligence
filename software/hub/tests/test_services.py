@@ -785,7 +785,7 @@ class RecordKeeping(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
-        # recordings an earlier Hub made here, there when this one starts (store.REGISTRY)
+        # recordings an earlier Hub made here, there when this one starts: found from before (store.REGISTRY)
         self.records = Path(self.folder.name) / "records"
         self.records.mkdir(parents=True)
         self.old = self.records / "gw-1-20261101T000000Z.jsonl"
@@ -795,6 +795,7 @@ class RecordKeeping(unittest.TestCase):
         os.utime(self.old, (time.time() - 10 * 86400, time.time() - 10 * 86400))
         self.hub = Hub(Config(Path(self.folder.name)))
         self.assertEqual(self.hub.recorder.directory, self.records)
+        self.hub.adopt_earlier_recordings()   # found from before: let tidy, as the user would (review P2X)
 
     def test_recordings_past_the_limit_are_deleted(self):
         self.hub.settings.update({"privacy": {"keep_days": 7}})

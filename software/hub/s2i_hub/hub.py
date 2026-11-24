@@ -26,7 +26,7 @@ from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
 from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
-from .store import Recorder, Timeline, forget_recordings, own_recordings
+from .store import Recorder, Timeline, adopt_earlier, forget_recordings, recordings_in, same_file
 from .workshop import Workshop
 from .zones import contains
 
@@ -1824,41 +1824,77 @@ class Hub:
         return int(min(total * RECORDINGS_SHARE, RECORDINGS_MAX_GB * 1024 ** 3))
 
     def _recordings_past_room(self, room=None):
-        """This Hub's own recordings only, the oldest first, till they take no more than room (by default their room):
-        anything else in the folder stays where it is, and the room it takes is said (review P2V)."""
+        """This Hub's own recordings only, the oldest first, till they take no more than room (by default their room),
+        each only while it is still the file the Hub closed (store.same_file): anything else in the folder stays where
+        it is, and the room it takes is said (reviews P2V, P2X). With the room made smaller than the files being written,
+        those are closed and go as the oldest do; recording goes on in new files."""
         if not self.recorder.directory.is_dir():
             return []
-        writing = {Path(stream.name) for stream in self.recorder.files.values()}
-        own, others = own_recordings(self.recorder.directory)
-        files = []
-        for path in own:
-            try:
-                seen = path.stat()
-            except OSError:
-                continue
-            files.append((seen.st_mtime, seen.st_size, path))
         room = self.recordings_room() if room is None else room
-        total = sum(size for _, size, _ in files)
-        if others and others != getattr(self, "_others_said", None):
-            self._others_said = others
-            print(f"hub: {others / 1024 ** 2:.0f} MB of files in {self.recorder.directory} are not this Hub's recordings: "
-                  "they are left where they are", file=sys.stderr, flush=True)
         gone = []
-        for _, size, path in sorted(files, key=lambda row: row[0]):
+        for closing in (False, True):
+            if closing:
+                # only when it is the files being written that take the room: one kept in use or changed elsewhere does
+                # not have them closed at every tidy
+                written = sum(found["own"][path].get("bytes", 0) or path.stat().st_size
+                              for path in writing if path in found["own"] and path.exists())
+                if not written or total - written > room:
+                    break
+                self.recorder.close_all()
+            found = recordings_in(self.recorder.directory)
+            others = found["others_bytes"] + found["earlier_bytes"]
+            if others and others != getattr(self, "_others_said", None):
+                self._others_said = others
+                print(f"hub: {others / 1024 ** 2:.0f} MB of files in {self.recorder.directory} are not this Hub's recordings "
+                      "or were found from before: they are left where they are", file=sys.stderr, flush=True)
+            writing = {Path(stream.name) for stream in self.recorder.files.values()}
+            files = []
+            for path, known in found["own"].items():
+                try:
+                    files.append((path.stat().st_mtime, path, known))
+                except OSError:
+                    continue
+            total = found["own_bytes"]
+            for _, path, known in sorted(files, key=lambda row: row[0]):
+                if total <= room:
+                    break
+                if path in writing or not same_file(path, known):
+                    continue   # being written, or not as the Hub closed it: kept (review P2X)
+                try:
+                    path.unlink()
+                except OSError:
+                    continue  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
+                total -= known["bytes"]
+                gone.append(path.name)
             if total <= room:
                 break
-            if path in writing:
-                continue
-            try:
-                path.unlink()
-            except OSError:
-                continue  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
-            total -= size
-            gone.append(path.name)
-        forget_recordings(self.recorder.directory, gone)
+        self._forget(gone)
         if gone:
             print(f"hub: recordings over {room / 1024 ** 3:.1f} GB: the oldest {len(gone)} deleted", file=sys.stderr, flush=True)
         return gone
+
+    def _forget(self, names):
+        try:
+            forget_recordings(self.recorder.directory, names)
+        except OSError as exc:   # the files are gone all the same; tidying must never stop the Hub
+            print(f"hub: the list of recordings could not be written: {exc}", file=sys.stderr, flush=True)
+
+    def recordings_status(self):
+        """For the settings page: this Hub's recordings and their room, those found from before (kept till the user
+        lets the Hub tidy them), and everything else in the folder (review P2X)."""
+        found = recordings_in(self.recorder.directory)
+        return {"own_bytes": found["own_bytes"], "room_bytes": self.recordings_room(),
+                "earlier_files": len(found["earlier"]), "earlier_bytes": found["earlier_bytes"],
+                "others_bytes": found["others_bytes"], "problem": self.recorder.problem or found["problem"]}
+
+    def adopt_earlier_recordings(self):
+        """The user lets the Hub tidy the recordings found from before: those still as they were found are taken for its
+        own, and go by age and by room like the rest."""
+        taken = adopt_earlier(self.recorder.directory)
+        if taken:
+            print(f"hub: {len(taken)} recording{'s' if len(taken) != 1 else ''} from before tidied with this Hub's own from now on",
+                  file=sys.stderr, flush=True)
+        return taken
 
     def _recordings_past_days(self):
         keep_days = self.settings["privacy"]["keep_days"]
@@ -1875,14 +1911,14 @@ class Hub:
             return []
         writing = {Path(stream.name) for stream in self.recorder.files.values()}
         gone = []
-        for path in own_recordings(self.recorder.directory)[0]:   # this Hub's alone (review P2V)
+        for path, known in recordings_in(self.recorder.directory)["own"].items():   # this Hub's alone (reviews P2V, P2X)
             try:
-                if path not in writing and path.stat().st_mtime < oldest:
+                if path not in writing and path.stat().st_mtime < oldest and same_file(path, known):
                     path.unlink()
                     gone.append(path.name)
             except OSError:
                 pass  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
-        forget_recordings(self.recorder.directory, gone)
+        self._forget(gone)
         return gone
 
     def self_check(self):

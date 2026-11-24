@@ -1036,6 +1036,20 @@ def create_app(hub):
     async def recordings():
         return [{"name": name, "bytes": path.stat().st_size} for name, path in hub.recordings().items()]
 
+    @app.get("/api/recordings/room")
+    async def recordings_room():
+        """The Hub's recordings and their room, those found from before, and the rest of the folder (B-111)."""
+        return await asyncio.to_thread(hub.recordings_status)
+
+    @app.post("/api/recordings/earlier/adopt")
+    async def adopt_earlier_recordings():
+        """The user lets the Hub tidy the recordings found from before, by age and by room like its own (review P2X)."""
+        try:
+            taken = hub.adopt_earlier_recordings()
+        except OSError as exc:
+            raise HTTPException(503, f"The list of recordings could not be written: {exc}")
+        return {"taken": len(taken)}
+
     @app.post("/api/replay", status_code=202)
     async def start_replay(request: ReplayRequest):
         name = request.recording

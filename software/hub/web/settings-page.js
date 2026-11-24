@@ -150,6 +150,7 @@ export class SettingsPage {
     this.waiting = {};   // path: saves of it queued or in the air, whose field holds what is still to be saved
     for (const [id, path, type] of FIELDS) $(id).addEventListener('change', (event) => this.change(event.target, path, type));
     $('set-test').addEventListener('click', () => this.test());
+    $('set-adopt-earlier').addEventListener('click', () => this.adoptEarlier());
     $('set-ha-password').addEventListener('change', (event) => { if (event.target.value) this.password(event.target.value); });
     $('set-ha-forget').addEventListener('click', () => this.password(''));
     $('set-radar-height').addEventListener('change', () => this.radarHeight());
@@ -324,6 +325,7 @@ export class SettingsPage {
     if (asked === this.reads || this.values === undefined) this.adopt(values, asked, stampOf(settings));
     this.fill();
     this.showRadar();
+    this.showRecordings();
     // not over a save the Hub started again for, with nothing read since: an older opening answered late, its settings
     // not taken, took the warning away and left the old value under nothing (review P2O, B-160)
     if (!this.unsure) this.say('');
@@ -436,5 +438,50 @@ export class SettingsPage {
   async test() {
     await fetch('/api/notify/test', {method: 'POST'});
     this.say('Test message sent. Check History for the result.');
+  }
+
+  // What the recordings take: the Hub's own against their room, those found from before (kept till the user lets the
+  // Hub tidy them) and anything else in the folder, which stays (review P2X, B-111).
+  async showRecordings() {
+    const line = $('set-recordings-room');
+    const button = $('set-adopt-earlier');
+    let room;
+    try {
+      const response = await fetch('/api/recordings/room');
+      if (!response.ok) throw new Error('not read');
+      room = await response.json();
+    } catch {
+      line.textContent = '';
+      button.hidden = true;
+      return;
+    }
+    const gb = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+      : `${Math.max(bytes / 1024 ** 2, bytes ? 0.1 : 0).toFixed(1)} MB`);
+    const parts = [`The Hub's recordings take ${gb(room.own_bytes)} of ${gb(room.room_bytes)}.`];
+    if (room.earlier_files) {
+      const one = room.earlier_files === 1;
+      parts.push(`${room.earlier_files} ${one ? 'recording' : 'recordings'} from before (${gb(room.earlier_bytes)}) `
+        + `${one ? 'is' : 'are'} kept until you let the Hub tidy ${one ? 'it' : 'them'}.`);
+    }
+    if (room.others_bytes) parts.push(`Other files in the folder take ${gb(room.others_bytes)}, and stay.`);
+    if (room.problem) parts.push(room.problem);
+    line.textContent = parts.join(' ');
+    button.hidden = !room.earlier_files;
+  }
+
+  async adoptEarlier() {
+    const button = $('set-adopt-earlier');
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/recordings/earlier/adopt', {method: 'POST'});
+      if (!response.ok) throw new Error('not taken');
+      const {taken} = await response.json();
+      this.say(`${taken} ${taken === 1 ? 'recording' : 'recordings'} from before will be tidied with the Hub's own.`);
+    } catch {
+      this.say('S²I Hub is not responding. Try again in a moment.', true);
+    } finally {
+      button.disabled = false;
+      this.showRecordings();
+    }
   }
 }
