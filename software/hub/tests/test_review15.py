@@ -2564,3 +2564,11 @@ class PageFilesFresh(unittest.TestCase):
                     self.assertEqual((again.status_code, again.text), (200, "let b = 2;"))
             finally:
                 hub.recorder.close()
+
+
+class CommandLine(unittest.TestCase):
+    def test_images_given_leave_the_default_out(self):
+        """Review C1-19, B-110: --images was appended to the default, which could not be left out."""
+        from s2i_hub.__main__ import PRIVATE, arguments
+        self.assertEqual(arguments([]).images, [PRIVATE / "releases"])
+        self.assertEqual(arguments(["--images", "a", "--images", "b"]).images, [Path("a"), Path("b")])

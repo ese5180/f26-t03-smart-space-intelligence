@@ -38,7 +38,7 @@ def watch_windows_closing():
     return handler   # kept, or the callback is collected
 
 
-def main():
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description="S2I Hub, the local room backend")
     parser.add_argument("--gateway", action="append", default=[],
                         help="Gateway host or host:port, or 'auto' to search the local networks. Repeat for more")
@@ -46,8 +46,11 @@ def main():
     parser.add_argument("--recordings", action="append", type=Path, default=[], help="Extra folder of JSONL recordings")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".s2i" / "hub",
                         help="Timeline and records; keep it outside Git")
-    parser.add_argument("--images", action="append", type=Path, default=[PRIVATE / "releases"],
-                        help="Folder of signed gateway images, one folder per release")
+    # appended to a default, the default could not be left out: an installed Hub given its own folder offered this
+    # computer's private releases as well (review C1-19, B-110)
+    parser.add_argument("--images", action="append", type=Path, default=None,
+                        help="Folder of signed gateway images, one folder per release. Repeat for more; given, "
+                             "~/.s2i/private/releases is not used")
     parser.add_argument("--test-images", type=Path, default=PRIVATE / "releases-test", help="Folder of images that must fail, for the safety tests")
     parser.add_argument("--private", type=Path, default=PRIVATE, help="Where this computer keeps its signing key; keep it outside Git")
     parser.add_argument("--port", type=int, default=8785)
@@ -56,9 +59,16 @@ def main():
     parser.add_argument("--voice-python", type=Path, default=Path.home() / ".s2i" / "venvs" / "voice" / "Scripts" / "python.exe",
                         help="The voice environment's Python, which runs the models")
     parser.add_argument("--no-voice", action="store_true", help="Run without the voice assistant")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.images is None:
+        args.images = [PRIVATE / "releases"]
     if not args.gateway and not args.simulate:
         args.gateway = [AUTO]
+    return args
+
+
+def main():
+    args = arguments()
     config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images, args.test_images, args.private,
                     None if args.no_voice else args.voice_models, args.voice_python)
     try:
