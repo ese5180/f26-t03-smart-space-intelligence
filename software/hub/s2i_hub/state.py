@@ -50,6 +50,7 @@ FILL_NEAR_MM = 800       # ...and beginning this near where the chip last had a 
 FILL_IDS = range(200, 230)   # the numbers it is shown under, clear of the chip's and of the node's summaries
 INFO_WAIT_MS = 3000
 BOOT_KEY_FROM = (0, 3, 21)   # the first gateway software that sends BOOT_KEY after its GATEWAY_INFO
+LINK_AHEAD_FROM = (0, 3, 21) # the first that says a radar link's numbers ahead of its frames (transport.c, B-158)
 KEY_ASKS = 5                 # times INFO is asked for again on one link for a BOOT_KEY that has not come
 
 
@@ -1105,6 +1106,12 @@ class GatewayState:
                 # (Codex's review 36A). Said late, what the numbers were taken for in the new run is forgotten too:
                 # the safe side for each rule (the night path stays lit, the morning asks).
                 self._new_tracks()
+                if self.version is not None and version_tuple(self.version) >= LINK_AHEAD_FROM:
+                    # said ahead of the new run's frames, so every pair seen together is of the last run: kept, a
+                    # pair of the last run's numbers kept the resident's new number, out of bed in plain sight, from
+                    # being taken for them found, and their getting up went unseen (Codex's review 37A, B-159). From
+                    # older software it can come late, after pairs of the new run, and they stay (Codex's review 35A).
+                    self.together.clear()
             if node.link == "subscribed" and p["link"] != "subscribed":
                 self.radar_away = True   # gone: its next frame is of a new run
         if (role == "light" and p["link"] == node.link == "subscribed" and node.epoch is not None

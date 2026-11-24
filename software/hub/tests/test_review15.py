@@ -1473,7 +1473,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNotNone(state.routines.in_bed_ms, "the resident is still taken to be in bed")
         self.assertIsNone(state.routines.night["up_at"])
 
-    def radar_again(self, zones, routines, at, people_at, again_at, number_at=None, diagnostics=None):
+    def radar_again(self, zones, routines, at, people_at, again_at, number_at=None, diagnostics=None, version=None):
         """A GatewayState whose radar starts again at frame again_at, its frames numbered from 1 (or by number_at), the
         gateway and its node not (both boot ids as they were): subscribed again, the radar's board reset. diagnostics:
         frame -> the radar link the gateway says then. Returns the state and every note."""
@@ -1482,6 +1482,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         from tests.test_state import diag, targets
         state = GatewayState("gw-1", "gateway", "x", zones, merged(DEFAULTS, {"routines": routines}))
         state.connection(True, 0)
+        state.version = version   # the gateway software it says it runs, where that matters
         t0 = int(at.timestamp() * 1000)
         notes = []
         number_at = number_at or (lambda n: n if n < again_at else n - again_at + 1)
@@ -1674,6 +1675,36 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
         raised = [n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"]
         self.assertEqual(raised, [60])
+
+    def test_a_pair_of_the_last_run_does_not_hide_the_resident_up_under_a_new_number(self):
+        """Codex's review 37A, B-159: the last run's numbers 1 and 2 seen together; in the new run, said ahead of its
+        frames, the resident in bed went from number 1 to 2 where they lay, in plain sight, and walked out of bed: kept,
+        the old pair made number 2 someone else, and their getting up went unseen (in bed 18.6 s, not 8.6). Said by
+        gateway 0.3.21, which says a new link ahead of its frames, the old pairs go with the old run; from older
+        software, which can say it late, after pairs of the new run, they stay (Codex's review 35A)."""
+        from datetime import datetime
+        other = {**self.BED, "id": "other", "name": "Bed B", "x0": 2.1, "x1": 3.5}
+
+        def people_at(n):
+            if n <= 35:   # the last run: the resident in bed, someone coming up to its side
+                return [{"id": 1, "x_mm": -400, "y_mm": 3300}, {"id": 2, "x_mm": 1600, "y_mm": max(3100, 4100 - n * 45)}]
+            if n < 91:
+                return None   # the radar starting again
+            resident = {"id": 1 if n < 105 else 2, "x_mm": -200, "y_mm": min(4050, 2200 + max(0, n - 165) * 100)}
+            return [resident, {"id": 3, "x_mm": 2900, "y_mm": min(4050, 2200 + max(0, n - 130) * 100)}]
+
+        def night(version):
+            state, notes = self.radar_again([self.BED, other], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0),
+                                            people_at, again_at=88, number_at=lambda n: 100 + n if n <= 35 else n - 90,
+                                            diagnostics={10: "subscribed", 88: "subscribed"}, version=version)
+            return state.routines.night
+        said_ahead = night("0.3.21")
+        self.assertIsNotNone(said_ahead["up_at"], "their getting up seen")
+        self.assertFalse(said_ahead["left_unseen"])
+        for older in (None, "0.3.20"):
+            kept = night(older)
+            self.assertIsNone(kept["up_at"], older)
+            self.assertTrue(kept["left_unseen"], older)
 
     def test_frames_missed_a_while_and_kept_pace_with_are_the_same_run(self):
         """Codex's review 35A: by the bed's edge, held by the walkway at 09:59:57.8; 2.2 s with no frames, the link
