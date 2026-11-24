@@ -27,6 +27,7 @@ SETTLED_MS = 10 * 60_000 # in bed this long before getting up counts as a night 
 TRIP_MS = 60_000         # back within this was not really up
 VISIT_MS = 30_000        # in the bathroom area this long is a visit, not walking past
 GAP_KEEP_MS = 60_000     # who is up at night, in the bathroom or out of bed is kept through a gap in frames this long
+TRACK_KEPT_MS = 2_000    # the one up at night is known by their track only while it is seen with no longer gap than this
 # What may be raised, or stay open, with no frames: the guest's own switches, nobody up yet this morning, and the radar
 # not reporting. The rest say where someone is, which nothing can say then (B-155).
 BLIND_OK = ("dnd", "morning", "silent", "service")
@@ -48,8 +49,8 @@ class Routines:
         self.in_bed_ms = None    # when someone got into bed at night, until seen getting out, for the night's summary
         self.bed_since = None    # when someone last got into bed, at any hour, until seen getting out (B-094)
         self.bed_area = None     # {"zone", "name"}: the bed the bed times above are of, the last one entered or left
-        self.up_lost = False     # who was up at night forgotten with an area unknown, not seen back in bed (rest.py)
-        self.up_from = None      # {"zone", "name", "track"}: the bed someone got up from at night, and their track
+        self.up_lost = False     # who was up at night no longer followed, and not known to be back in bed (rest.py)
+        self.up_from = None      # {"zone", "name", "track", "seen_ms"}: the bed someone got up from at night, their track
         self.elsewhere_ms = None  # when someone last came into an area other than a bed, for the morning's next look
         self.out_of_bed = False   # and whether it was getting out of a bed, not only coming into another area
         self.elsewhere_tracks = set()   # the tracks that came into another area: up once one of them is seen outside every bed
@@ -204,7 +205,7 @@ class Routines:
         if self._is_night(minute) and settled and self._on("night_on"):
             self.up_ms = t_ms
             self.up_lost = False
-            self.up_from = {"zone": detail.get("zone"), "name": detail.get("name"), "track": detail.get("track")}
+            self.up_from = {"zone": detail.get("zone"), "name": detail.get("name"), "track": detail.get("track"), "seen_ms": t_ms}
         return []
 
     def layout(self, zones):
@@ -258,33 +259,48 @@ class Routines:
                     self.elsewhere_tracks.add(detail.get("track"))
                 self.elsewhere_ms = t_ms
         if place == "bed":
-            if arriving and self.up_ms is not None and not self.back_from(self.up_from, detail, seen):
-                # someone else into another bed: who is up from theirs is not back (review P3F: it ended the question
-                # about them, and staff were never told)
+            how = self.back_how(detail, t_ms, seen) if arriving and (self.up_ms is not None or self.up_lost) else "theirs"
+            if how is None:
+                # someone else into another bed, or into theirs with them seen elsewhere: who is up is not back (review
+                # P3F, P3G: it ended the question about them, and staff were never told)
                 return notes
+            lost = self.up_lost or (self.up_ms is not None and how != "theirs")
             self.bed_area = {"zone": detail.get("zone"), "name": detail.get("name")}
             self._bed_times(t_ms, minute, arriving, detail.get("lost"))
             notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail)
+            if arriving:
+                # counted back in bed here all the same; not known to be them, the question about them goes on (rest.py)
+                self.up_lost = lost
         return notes
 
-    @classmethod
-    def back_from(cls, up_from, detail, seen=None):
-        """Whether going into this bed is someone up from up_from back in bed (rest.py uses this too). Into any bed under
-        the track that left it, yes. Into that same bed under another track (the radar may give them a new one), only
-        while theirs is seen nowhere now (seen: the tracks in this frame; None, not known). Once the radar's numbers have
-        started again, no one: their number is someone else's, and staff are told on time (review P3G: someone else into
-        that bed with them still up, and the same number after the gateway started again, both ended the question). None
-        known of where they got up from, any bed."""
-        if not up_from:
-            return True
-        if up_from.get("renumbered"):
-            return False
+    def saw(self, seen, t_ms):
+        """Each frame's tracks: the one up at night is known by their track while it is seen with no gap longer than
+        TRACK_KEPT_MS; after one, that number may be anyone's (review P3H: the same number after two minutes unseen, and
+        after two frames unseen, was taken for them)."""
+        up_from = self.up_from
+        if self.up_ms is None or not up_from or up_from.get("track") is None or up_from["track"] not in seen:
+            return
+        if t_ms - up_from["seen_ms"] > TRACK_KEPT_MS:
+            self.up_from = {**up_from, "track": None}
+        else:
+            up_from["seen_ms"] = t_ms
+
+    def back_how(self, detail, t_ms, seen=None):
+        """Going into a bed, with someone up at night or no longer followed: "theirs" when it is their own track, seen
+        all along, so they are back for certain; "maybe" into the very bed they left under another track, theirs seen
+        nowhere now (or after they were lost: not known to be them); None for someone else into another bed, or into
+        theirs while they are seen elsewhere (reviews P3F-P3H). Only "theirs" ends the question about them (rest.py)."""
+        up_from = self.up_from
+        if self.up_ms is None or not up_from:
+            return "maybe"
         track = up_from.get("track")
-        if track is not None and detail.get("track") == track:
-            return True
-        if not cls._in({"zone": detail.get("zone"), "name": detail.get("name")}, up_from):
-            return False
-        return seen is None or track is None or track not in seen
+        if (track is not None and detail.get("track") == track and t_ms - up_from["seen_ms"] <= TRACK_KEPT_MS):
+            return "theirs"
+        if not self._in({"zone": detail.get("zone"), "name": detail.get("name")}, up_from):
+            return None
+        if track is not None and seen is not None and track in seen:
+            return None
+        return "maybe"
 
     def _bed_times(self, t_ms, minute, arriving, lost):
         """When they went to bed at night and got up, for the morning summary (user, 11/10). A track lost in bed is
@@ -325,6 +341,8 @@ class Routines:
 
     def _night(self, t_ms, minute, occupancy):
         notes = []
+        if not self._is_night(minute) or not self._on("night_on"):
+            self.up_lost, self.up_from = False, None   # the night over: nothing of it goes on
         if self.up_ms is not None:
             if not self._is_night(minute) or not self._on("night_on"):
                 self.up_ms = None
@@ -393,7 +411,7 @@ class Routines:
             self.elsewhere_ms = None
         self.elsewhere_tracks = set()
         if self.up_from:
-            self.up_from = {**self.up_from, "track": None, "renumbered": True}
+            self.up_from = {**self.up_from, "track": None}
 
     def _morning(self, t_ms, minute, occupancy):
         by = clock_minutes(self.settings["routines"]["morning_by"])

@@ -575,8 +575,8 @@ class GatewayState:
         held = self._bed_held()
         each = self._for_each(notes, self.bed_tracks, held)
         room = self._for_rules(notes, held)
-        # the tracks in the frame these notes came with, if they did: going into a bed is whoever was up only while they
-        # are seen nowhere else (Routines.back_from)
+        # the tracks in the frame these notes came with, if they did: going into a bed is whoever was up only under
+        # their own track, or into their bed while they are seen nowhere else (Routines.back_how)
         seen = ({target["id"] for target in self.frame["targets"]} if self.frame and self.frame["t_ms"] == now_ms else None)
         return (notes + [note for kind, detail in each for note in self.services.note(kind, detail, now_ms, minute)]
                 + [note for kind, detail in room for note in self.routines.note(kind, detail, now_ms, minute, seen)])
@@ -804,7 +804,6 @@ class GatewayState:
         else into bed under the same number put it out (review 30A)."""
         self.services.forget_tracks()
         self.routines.forget_tracks()
-        self.rest.forget_tracks()
         # Who was seen together stays, to go by its own time: a pair of numbers seen together before only keeps one lost
         # in bed from being taken for found, the safe side for the night in bed. Cleared here, a new link said late
         # cleared what was seen in the new run, and the resident was taken for up (review 35A).
@@ -945,6 +944,7 @@ class GatewayState:
                     "hollow": self.people.hollow(target["id"], now_ms), "facing": self._facing(target["id"])} for target in people]
         self.frame = {"frame": p["frame"], "seq": p["seq"], "t_ms": now_ms, "targets": targets, "beyond": len(p["targets"]) - len(inside),
                       "came": p.get("came")}   # the number its tracks packet came to the Hub with, if it said
+        self.routines.saw({target["id"] for target in targets}, now_ms)   # who is up at night, followed frame by frame
         ids = sorted({target["id"] for target in targets})
         for i, one in enumerate(ids):
             for other in ids[i + 1:]:
@@ -1182,7 +1182,7 @@ class GatewayState:
                      "outside_tracks": self._outside_tracks(now_ms)}
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting,
-                                      up_lost=self.routines.up_lost, up_from=self.routines.up_from)
+                                      up_lost=self.routines.up_lost)
 
     def concern(self, now_ms):
         """What most needs someone to look: the care watch's, or a bed's or sofa's (rest.py). The floor wins a tie."""

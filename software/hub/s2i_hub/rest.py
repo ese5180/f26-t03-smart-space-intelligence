@@ -33,7 +33,6 @@ import math
 from pathlib import Path
 import sys
 
-from .routines import Routines
 from .services import in_hours, minutes as clock_minutes
 
 PLACES = ("bed", "sofa")
@@ -199,11 +198,6 @@ class RestWatch:
             if detail.get("kind") not in PLACES:
                 continue
             if kind == "zone.entered":
-                if (detail.get("kind") == "bed" and self.up and self.up.get("kept")
-                        and Routines.back_from(self.up.get("from"), detail, {target["id"] for target in targets})):
-                    # someone up at night, kept through a gap, is in bed again: they, not someone else into another bed
-                    # (review P3F: anyone into any bed ended it, and staff were never told)
-                    out += self._up_ended("back_in_bed")
                 self._entered(detail, t_ms, minute)
             elif kind == "zone.left":
                 self._left(detail, t_ms)
@@ -343,10 +337,10 @@ class RestWatch:
 
     # Up at night, from Routines' record of it
 
-    def tick(self, t_ms, minute, up_ms, reporting=True, up_lost=False, up_from=None):
-        """up_lost: who was up was forgotten with an area out of sight (Routines.up_lost), not seen back in bed. up_from:
-        the bed they got up from and their track (Routines.up_from), which only their own going back to bed ends."""
-        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting, up_lost, up_from)
+    def tick(self, t_ms, minute, up_ms, reporting=True, up_lost=False):
+        """up_lost: who was up is no longer followed and not known to be back in bed (Routines.up_lost): only Routines,
+        which sees them go back under their own track, ends the question by going to bed (reviews P3E-P3H)."""
+        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting, up_lost)
 
     def _tick_stays(self, t_ms, reporting):
         """While frames are away, a question kept through the gap (no_data) still comes to its alert on time."""
@@ -359,14 +353,16 @@ class RestWatch:
                 notes.append(("care.alert", self._detail(stay, t_ms)))
         return notes
 
-    def _tick_up(self, t_ms, minute, up_ms, reporting=True, up_lost=False, up_from=None):
+    def _tick_up(self, t_ms, minute, up_ms, reporting=True, up_lost=False):
         """up_ms is when someone settled in bed got up at night, while they are not back, or None. reporting is False
         while frames are missing: Routines then forgets who is up, and staff told of someone up at night were told it
         had ended ("back_in_bed") after 2 s of Wi-Fi trouble (eighth review). Such an alert stays until someone says they
         are OK, morning comes, or someone is seen in bed."""
         # forgotten with an area out of sight, frames or not, is not back in bed either (review P3E: the bed unknown for a
         # minute, frames coming, ended the question as "back_in_bed", and the alert never came)
-        if (up_ms is None and self.up and self.up["stage"] in (CHECK, ALERT) and (not reporting or up_lost or self.up.get("kept"))
+        # frames or not: a question kept through a gap is ended by Routines seeing them back under their own track
+        # (up_lost false), not by anyone into any bed (review P3H)
+        if (up_ms is None and self.up and self.up["stage"] in (CHECK, ALERT) and (not reporting or up_lost)
                 and self.on and self._sleep_agreed() and self._night(minute)):
             # The question too: Routines would never raise it again, and staff were never told (ninth review)
             self.up["kept"] = True
@@ -377,7 +373,7 @@ class RestWatch:
         if not self.on or not self._sleep_agreed() or up_ms is None:
             return self._up_ended("back_in_bed" if self._night(minute) else "morning")
         if self.up is None or self.up["since_ms"] != up_ms:
-            self.up = {"since_ms": up_ms, "stage": OK, "asked_ms": None, "from": up_from}
+            self.up = {"since_ms": up_ms, "stage": OK, "asked_ms": None}
         notes = []
         if self.up["stage"] == OK and t_ms - up_ms >= self.settings["routines"]["night_s"] * 1000 / self.shorten:
             self.up.update(stage=CHECK, asked_ms=t_ms)
@@ -386,11 +382,6 @@ class RestWatch:
             self.up["stage"] = ALERT
             notes.append(("care.alert", self._up_detail(t_ms)))
         return notes
-
-    def forget_tracks(self):
-        """The radar's numbers start again: the one up at night can no longer be told by number (Routines.back_from)."""
-        if self.up and self.up.get("from"):
-            self.up["from"] = {**self.up["from"], "track": None, "renumbered": True}
 
     def _up_detail(self, t_ms):
         return {"rule": "night", "place": "bed", "zone": None, "name": None, "track": None, "still_s": round((t_ms - self.up["since_ms"]) / 1000)}

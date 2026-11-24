@@ -372,8 +372,8 @@ class Answers(unittest.TestCase):
 
 
 class UpAtNight(unittest.TestCase):
-    def tick(self, watch, start_ms, end_ms, up_ms):
-        return [note for t in range(start_ms, end_ms, MIN_MS) for note in watch.tick(t, minute_of(t), up_ms)]
+    def tick(self, watch, start_ms, end_ms, up_ms, up_lost=False):
+        return [note for t in range(start_ms, end_ms, MIN_MS) for note in watch.tick(t, minute_of(t), up_ms, up_lost=up_lost)]
 
     def test_up_and_not_back_is_asked_and_staff_told_ten_minutes_later(self):
         watch = RestWatch(settings())
@@ -399,11 +399,12 @@ class UpAtNight(unittest.TestCase):
         self.assertIn(("care.alert", "night"), rules(self.tick(watch, at(2), at(2, 41), at(2))))
         self.assertEqual(watch.tick(at(2, 41), minute_of(at(2, 41)), None, reporting=False), [])
         self.assertEqual(watch.no_data(), [])
-        self.assertEqual(watch.tick(at(2, 42), minute_of(at(2, 42)), None), [], "frames back, Routines has forgotten")
+        self.assertEqual(watch.tick(at(2, 42), minute_of(at(2, 42)), None, up_lost=True), [], "frames back, Routines has forgotten")
         self.assertEqual(watch.snapshot(at(2, 42))["stage"], "alert")
-        notes = watch.frame([person()], {}, [entered(BED)], at(2, 50), minute_of(at(2, 50)))
-        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes if kind == "care.cleared"],
-                         [("care.cleared", "back_in_bed")])
+        self.assertEqual(watch.frame([person()], {}, [entered(BED)], at(2, 45), minute_of(at(2, 45))), [],
+                         "anyone into the bed is not them back: Routines says when it is (review P3H)")
+        notes = watch.tick(at(2, 50), minute_of(at(2, 50)), None, up_lost=False)   # Routines: back under their own track
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "back_in_bed")])
 
     def test_the_question_outlasts_a_gap_and_staff_are_told_on_time(self):
         """Ninth review: a 3 s gap turned the question into care.unknown, and nothing ever asked again."""
@@ -411,7 +412,7 @@ class UpAtNight(unittest.TestCase):
         self.assertEqual(rules(self.tick(watch, at(2), at(2, 31), at(2))), [("care.check", "night")])
         self.assertEqual(watch.tick(at(2, 31), minute_of(at(2, 31)), None, reporting=False), [])
         self.assertEqual(watch.no_data(), [])
-        self.assertEqual(rules(self.tick(watch, at(2, 32), at(2, 41), None)), [("care.alert", "night")])
+        self.assertEqual(rules(self.tick(watch, at(2, 32), at(2, 41), None, up_lost=True)), [("care.alert", "night")])
 
     def test_an_alert_kept_through_a_gap_ends_in_the_morning_or_when_someone_says_ok(self):
         watch = RestWatch(settings())
@@ -462,7 +463,8 @@ class UpAtNight(unittest.TestCase):
 
     def test_their_own_bed_out_of_sight_is_not_them_back_in_it(self):
         """Bed A itself unknown for a minute, frames coming: who was up is forgotten, and that is not back in bed. The
-        question goes on to its alert, and ends when someone is seen in the bed."""
+        question goes on to its alert; someone into the bed after is not known to be them (review P3H), and it ends
+        when someone says they are OK."""
         routines, watch = self.up_from_bed_a()
         routines.note("zone.state", {**self.BED_A, "state": "unknown"}, at(2, 31), minute_of(at(2, 31)))
         notes = self.both(routines, watch, at(2, 31), at(2, 45))
@@ -470,10 +472,9 @@ class UpAtNight(unittest.TestCase):
         self.assertNotIn("care.cleared", kinds(notes))
         self.assertIn(("care.alert", "night"), rules(notes))
         routines.note(*entered(self.BED_A), at(2, 50), minute_of(at(2, 50)))
-        self.assertFalse(routines.up_lost, "seen back in bed")
-        notes = watch.frame([person()], {}, [entered(self.BED_A)], at(2, 50), minute_of(at(2, 50)))
-        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes if kind == "care.cleared"],
-                         [("care.cleared", "back_in_bed")])
+        self.assertTrue(routines.up_lost, "lost before: whoever went into the bed is not known to be them")
+        self.assertNotIn("care.cleared", kinds(self.both(routines, watch, at(2, 50), at(2, 55))))
+        self.assertEqual([detail["reason"] for _, detail in watch.acknowledge(at(2, 55))], ["acknowledged"])
 
 
 class Learning(unittest.TestCase):
@@ -625,10 +626,35 @@ class TwoBedsInTheHub(unittest.TestCase):
         self.run_for(46, 57, lambda t: [(1, self.OUT), (2, self.IN_B)], gap=((46, 46.1),))
         self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)])
 
-    def test_back_into_the_same_bed_under_a_new_track_ends_it(self):
+    def test_into_their_bed_under_a_new_track_is_not_known_to_be_them(self):
+        """Review P3H: their track gone and a new one into their bed may be them or anyone: the question goes on to
+        staff, who look (it ended it before)."""
         self.asked()
-        self.run_for(46, 50, lambda t: [(3, self.IN_A)])         # the radar starts a new track on them
+        self.run_for(46, 57, lambda t: [(3, self.IN_A)])         # the radar starts a new track, on them or someone else
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)])
+
+    def test_back_into_their_bed_under_their_own_track_ends_it(self):
+        self.asked()
+        self.run_for(46, 50, lambda t: [(1, self.IN_A)])
         self.assertEqual(self.night(), [("care.check", None), ("care.cleared", "back_in_bed")])
+
+    def test_unseen_for_two_frames_after_a_gap_they_are_not_told_from_someone_else(self):
+        """Review P3H: after a gap, their track missing for the first two frames and then outside again, someone else
+        into Bed A ended the question."""
+        self.asked()
+        self.run_for(46, 57, lambda t: [(2, self.IN_A)] if t < self.NIGHT + 46.15 * MIN_MS else [(1, self.OUT), (2, self.IN_A)],
+                     gap=((46, 46.1),))
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)])
+
+    def test_their_number_back_after_two_minutes_unseen_may_be_anyone(self):
+        """Review P3H: frames coming, their track unseen for 120 s, and then the same number in Bed B, with no restart
+        known: the number may be someone else's now."""
+        self.asked()
+        self.run_for(46, 48, lambda t: [(4, self.OUT)])          # someone else about; theirs not seen
+        self.run_for(48, 48.2, lambda t: [(1, self.OUT), (4, self.OUT)])   # the number seen again, outside the beds
+        self.run_for(48.2, 57, lambda t: [(1, self.IN_B), (4, self.OUT)])  # and into Bed B
+        self.assertIn(("zone.entered", "Bed B", 1), [(kind, detail.get("name"), detail.get("track")) for kind, detail in self.notes])
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)])
 
     def test_someone_else_into_their_bed_with_them_still_seen_does_not_end_it(self):
         """Review P3G: after a short gap, track 1 still outside and track 2 into Bed A ended the question."""
