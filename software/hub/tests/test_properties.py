@@ -658,7 +658,12 @@ class CareMachine(RuleBasedStateMachine):
                     self.quiet[track] = (*held[:2], self.now, *held[3:])
             for track in [track for track, held in self.quiet.items() if track not in where and self.now - held[2] > KEPT_MS]:
                 del self.quiet[track]  # long enough gone not to be the same person
+            # someone down stays watched through any frame: lost from sight, carried to another track or key, reset
+            # where they moved, but never dropped (review C2-24, B-114: B-002 to B-006 all passed the tests before)
+            down = [watch for watch in self.care.watches.values() if self.care._down(watch) and not watch.waved_off]
             self.take(self.care.frame(targets, motion, lambda track: resting, self.now, lambda x, y: x > 3, lambda track: posture))
+            kept = {id(watch) for watch in self.care.watches.values()}
+            assert all(id(watch) in kept for watch in down), "someone down dropped from the watches"
             for track in where:
                 assert not self.care.watches[track].lost, "a track in view called lost"
             self.in_view = set(where)
