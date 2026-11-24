@@ -197,9 +197,15 @@ function Is-Staged($entry, $listed, [string]$listingSha, $staged, [string]$sourc
         $item = $listed[$name]
         if (-not $item -or $entry.bytes -gt $item.bytes) { return $false }
     }
-    if (-not $source) { return $true }
+    # with nothing to tell it by, it is kept (review P3F: name, id and length alone took a half file changed since for
+    # the install's); and what it is told by is first found whole, as its manifest has it, and a plain file
+    if (-not $source) { return $false }
     $whole = Join-Path $source ($name -replace '/', '\')
     if (-not [IO.File]::Exists((Long $whole))) { return $false }
+    if ([IO.File]::GetAttributes((Long $whole)) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    if ($name -ne "manifest.json") {
+        if ((New-Object IO.FileInfo (Long $whole)).Length -ne $item.bytes -or (Sha256-Of $whole) -ne $item.sha256) { return $false }
+    }
     return (Sha256-Of $entry.path) -eq (Sha256-Start $whole $entry.bytes)
 }
 
@@ -349,26 +355,40 @@ $drive = Split-Path -Qualifier $Target
 $free = (Get-PSDrive -Name $drive.TrimEnd(':')).Free
 $app = Join-Path $Target "app"
 $previous = Join-Path $Target "app.previous"
-$incoming = Join-Path $Target ".incoming"
 $room = $made.bytes * 1.05
 if ($free -lt $room) { throw ("Not enough room on {0}: {1:N1} GB free, {2:N1} GB needed." -f $drive, ($free / 1GB), ($room / 1GB)) }
 
 Say "Checking this folder (every file)"
 Check-Whole $here $package.files "This copy of S2I Hub"
 
-# ---- the copies already there: anything in them that is not S2I Hub's stops the install before it changes anything ----
+# ---- the copies already there: anything in app.previous that is not S2I Hub's stops the install before it changes
+# anything; a copy an install began and did not finish (.incoming, .incoming-<id>) is removed when all of it is the
+# install's, and otherwise kept as it is, and this copy goes to a folder of its own (review P3F) ----
 Say "Checking the copies already there"
 $previousSorted = Sort-Copy $previous
-$stagedBefore = if ($record) { $record.staging } else { $null }
-$incomingSorted = Sort-Copy $incoming $stagedBefore (Staged-Source $here $stagedBefore)
 $kept = @($previousSorted.theirs | ForEach-Object { "app.previous\$($_ -replace '/', '\')" }) +
-        @($previousSorted.links | ForEach-Object { "app.previous\$($_ -replace '/', '\') (a link)" }) +
-        @($incomingSorted.theirs | ForEach-Object { ".incoming\$($_ -replace '/', '\')" }) +
-        @($incomingSorted.links | ForEach-Object { ".incoming\$($_ -replace '/', '\') (a link)" })
+        @($previousSorted.links | ForEach-Object { "app.previous\$($_ -replace '/', '\') (a link)" })
 if ($kept) {
-    $why = if ($incomingSorted.unlisted) { " (.incoming has no manifest: an install that stopped before it was written, and nothing of it can be told to be S2I Hub's)" } else { "" }
-    throw ("These files in $Target are not part of S2I Hub as it installed them$why, and installing would remove the folder they are in. " +
+    throw ("These files in $Target are not part of S2I Hub as it installed them, and installing would remove the folder they are in. " +
            "Move them elsewhere, then install again; nothing was changed:`n" + (($kept | Select-Object -First 10) -join "`n"))
+}
+$stagedBefore = if ($record) { $record.staging } else { $null }
+$sourceHere = Staged-Source $here $stagedBefore
+$begun = @()   # those that go: each wholly the install's
+$leftBegun = @()   # those kept as they are
+if (Test-Path -LiteralPath $Target) {
+    foreach ($folder in @(Get-ChildItem -LiteralPath $Target -Force -Directory | Where-Object { $_.Name -eq ".incoming" -or $_.Name -like ".incoming-*" })) {
+        $sorted = Sort-Copy $folder.FullName $stagedBefore $sourceHere
+        if ($sorted.theirs -or $sorted.links) {
+            $leftBegun += $folder.Name
+            $why = @($sorted.theirs | Select-Object -First 5 | ForEach-Object { "  $($folder.Name)\$($_ -replace '/', '\')" }) +
+                   @($sorted.links | Select-Object -First 5 | ForEach-Object { "  $($folder.Name)\$($_ -replace '/', '\') (a link)" })
+            Say ("$($folder.FullName) is kept as it is: not all in it can be told to be S2I Hub's. It can be deleted once " +
+                 "nothing in it is wanted.`n" + ($why -join "`n"))
+        } else {
+            $begun += [pscustomobject]@{ path = $folder.FullName; sorted = $sorted }
+        }
+    }
 }
 if ((Test-Path -LiteralPath $app) -and (Is-Link $app)) { throw "$app is a link (junction or symbolic link): nothing was changed." }
 $appLinks = if (Test-Path -LiteralPath $app) { @(Walk $app | Where-Object { $_.link }) } else { @() }
@@ -381,13 +401,15 @@ if (-not $record) {
     $record = [pscustomobject]@{ product = $Product; format = $Format; commit = $null; shortcuts = @() }
     Write-Record $record
 }
-Remove-Ours $incoming $incomingSorted
+foreach ($one in $begun) { Remove-Ours $one.path $one.sorted }
 # what is copied, said in the record before the first file: a copy that stops part way is known for the install's by
 # it, and by nothing else (review P3D)
 $listingHere = Join-Path $here "manifest.json"
 $staging = [pscustomobject]@{
     id = [guid]::NewGuid().ToString("N").Substring(0, 16)   # this install's own: its half files are named by it (review P3E)
     manifest_sha256 = (Sha256-Of $listingHere); manifest_bytes = (Get-Item -LiteralPath $listingHere).Length; began = (Get-Date).ToString("s") }
+# .incoming, or with one kept as it is, a folder of this install's own
+$incoming = if ($leftBegun -contains ".incoming") { Join-Path $Target ".incoming-$($staging.id)" } else { Join-Path $Target ".incoming" }
 $record | Add-Member -Force -NotePropertyName staging -NotePropertyValue $staging
 Write-Record $record
 Say "Copying to $incoming"

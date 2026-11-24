@@ -120,7 +120,8 @@ if ($record.product -ne $Product) { throw "$recordPath is not an S2I Hub install
 $kept = @()
 $copies = @()
 $whole = @()   # the copies left whole for a link: nothing in them is run, read or removed
-foreach ($copy in @(".incoming", "app", "app.previous")) {   # .incoming first: its half files are told by app's (P3E)
+$begunCopies = @(Get-ChildItem -LiteralPath $Target -Force -Directory | Where-Object { $_.Name -like ".incoming-*" } | ForEach-Object Name)
+foreach ($copy in @(".incoming") + $begunCopies + @("app", "app.previous")) {   # copies begun first: told by app's (P3E, P3F)
     $folder = Join-Path $Target $copy
     if (-not (Test-Path -LiteralPath $folder)) { continue }
     if (Is-Link $folder) { $kept += "$folder (a link: not followed)"; $whole += $folder; continue }
@@ -136,7 +137,7 @@ foreach ($folder in $whole) {
         throw "S2I Hub is running from $folder, which holds a link and is left whole, so its stop script is not run. Close it yourself (Close S2I Hub), then remove S2I Hub again: nothing removed."
     }
 }
-foreach ($copy in @($copies | Where-Object { $_.name -ne ".incoming" })) { Stop-Ours $copy.folder }
+foreach ($copy in @($copies | Where-Object { $_.name -ne ".incoming" -and $_.name -notlike ".incoming-*" })) { Stop-Ours $copy.folder }
 if (Runs-From $Target) { throw "Something is still running from $Target. Close it, then remove S2I Hub again: nothing removed." }
 
 # ---- the shortcuts it made, while they are as it made them ----
@@ -198,9 +199,15 @@ function Is-Staged($entry, $listed, [string]$listingSha, $staged, [string]$sourc
         $item = $listed[$name]
         if (-not $item -or $entry.bytes -gt $item.bytes) { return $false }
     }
-    if (-not $source) { return $true }
+    # with nothing to tell it by, it is kept (review P3F: name, id and length alone took a half file changed since for
+    # the install's); and what it is told by is first found whole, as its manifest has it, and a plain file
+    if (-not $source) { return $false }
     $whole = Join-Path $source ($name -replace '/', '\')
     if (-not [IO.File]::Exists((Long $whole))) { return $false }
+    if ([IO.File]::GetAttributes((Long $whole)) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    if ($name -ne "manifest.json") {
+        if ((New-Object IO.FileInfo (Long $whole)).Length -ne $item.bytes -or (Sha256-Of $whole) -ne $item.sha256) { return $false }
+    }
     return (Sha256-Of $entry.path) -eq (Sha256-Start $whole $entry.bytes)
 }
 
@@ -224,7 +231,7 @@ foreach ($copy in $copies) {
             }
         } catch { }
     }
-    $staged = if ($copy.name -eq ".incoming") { $record.staging } else { $null }
+    $staged = if ($copy.name -eq ".incoming" -or $copy.name -like ".incoming-*") { $record.staging } else { $null }
     $source = if ($staged) { Staged-Source (Join-Path $Target "app") $staged } else { "" }
     $listingSha = if ($staged -and $listed.Count) { Sha256-Of $listing } else { "" }
     foreach ($entry in $copy.entries | Where-Object { -not $_.dir }) {
@@ -248,7 +255,7 @@ foreach ($copy in $copies) {
 }
 
 # ---- the record and this script, once the program is gone ----
-$left = @("app", "app.previous", ".incoming") | Where-Object { Test-Path -LiteralPath (Join-Path $Target $_) }
+$left = @("app", "app.previous", ".incoming") + $begunCopies | Where-Object { Test-Path -LiteralPath (Join-Path $Target $_) }
 if (-not $left) {
     Remove-Item -LiteralPath $recordPath
     $self = Join-Path $Target "uninstall.ps1"
