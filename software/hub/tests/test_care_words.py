@@ -104,6 +104,10 @@ class SettingsPutBack(unittest.TestCase):
                          "a save the Hub had after a read it answered first is kept over that read (Codex's review 33C)")
         self.assertEqual(said["counted_late"], {"shown": "Value from other tab", "field": "Value from other tab"},
                          "a save's answer older by the Hub's count than a read shown is not shown (Codex's review 32C)")
+        self.assertEqual(said["across_runs"], {"said": "Saved. S²I Hub started again meanwhile: reload the page to see the "
+                                                        "settings as it has them now."},
+                         "saved by a Hub started again, the read after failing: said so (Codex's review 34C, B-160)")
+        self.assertEqual(said["across_runs_read"], {"said": "Saved.", "room": "New room"})
         self.assertEqual(said["unread"], {"read_it": False, "said": "S²I Hub is not responding. Try again in a moment.", "values": True},
                          "opened while the Hub does not answer: said, and nothing filled (review C5-13, B-082)")
         for reread in ("fails", "answers"):

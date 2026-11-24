@@ -359,6 +359,45 @@ async function settle() {
   await settle();
   out.counted_late = {shown: page.shownValues().room_name, field: room.value};
 
+  // the Hub started again while a save was out, a read the old run answered shown, and the read after the save
+  // failing: 'Saved.' says the field may not show it, and the reload that does (Codex's review 34C, B-160)
+  page = fresh();
+  gets.length = 0;
+  const run_one = page.open();
+  await settle();
+  gets.find((g) => g.url === API).answer({...before, room_name: 'Old room'}, 5, '1');
+  gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
+  await run_one;
+  room.value = 'New room';
+  const across = page.change(room, 'room_name', 'text');
+  await settle();
+  page.refresh();                                                      // asked after the save was sent...
+  await settle();
+  gets.at(-1).answer({...before, room_name: 'Old room'}, 5, '1');      // ...answered by the old run, before it had it
+  await settle();
+  calls.at(-1).accept({...before, room_name: 'New room'}, 1, '2');     // the save, by the Hub started again
+  await settle();
+  gets.at(-1).fail();                                                  // and the read after it fails
+  await across;
+  await settle();
+  out.across_runs = {said: document.getElementById('set-status').textContent};
+  // the same with the read after it answering: just 'Saved.', and the room the Hub has
+  page = fresh();
+  gets.length = 0;
+  const run_again = page.open();
+  await settle();
+  gets.find((g) => g.url === API).answer({...before, room_name: 'Old room'}, 5, '1');
+  gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
+  await run_again;
+  room.value = 'New room';
+  const read_after = page.change(room, 'room_name', 'text');
+  await settle();
+  calls.at(-1).accept({...before, room_name: 'New room'}, 1, '2');
+  await settle();
+  gets.at(-1).answer({...before, room_name: 'New room'}, 1, '2');
+  await read_after;
+  out.across_runs_read = {said: document.getElementById('set-status').textContent, room: page.shownValues().room_name};
+
   // opened while the Hub does not answer: said so, nothing filled, and the page told it was not read (B-082)
   page = fresh();
   page.values = undefined;
