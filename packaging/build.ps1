@@ -125,7 +125,8 @@ $archive = Join-Path $stage "source.tar"
 if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
 $source = Join-Path $stage ".source"
 New-Item -ItemType Directory -Path $source | Out-Null
-& tar -x -f $archive -C $source
+# Windows' own tar: another on the PATH (Git's GNU tar) takes "C:" in a path for a remote host
+& (Join-Path $env:SystemRoot "System32\tar.exe") -x -f $archive -C $source
 if ($LASTEXITCODE -ne 0) { throw "unpacking the commit failed" }
 Remove-Item -LiteralPath $archive
 New-Item -ItemType Directory -Path (Join-Path $stage "software") | Out-Null
