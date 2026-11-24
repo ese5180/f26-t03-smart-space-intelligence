@@ -1304,7 +1304,7 @@ class Hub:
         kept = self.safety()
         agreed = {kind: self._agreed(kind) for kind in ("bed", "bathroom")}
         values = self.settings.update(change)
-        if any(on and not self._agreed(kind) for kind, on in agreed.items()) and self.replay_running():
+        if any(on and not self._agreed(kind) for kind, on in agreed.items()) and "replay" in self.states:
             self._replay_again()
         self.settings_version = getattr(self, "settings_version", 0) + 1   # once it is changed
         self._voice_settings(was, {**values["voice"], "enabled": self.voice_on()})
@@ -2234,13 +2234,21 @@ class Hub:
         return best and best[1]
 
     def _replay_again(self):
-        """Agreement withdrawn while a recording plays or stands paused: what is on the page was let through under what
-        was agreed then, and paused, nothing came to change it (review of P3M: the bed area occupied and the track
-        still there). The recording is started again where it was, the ten minutes before run through at once under
-        what is agreed now, and left paused if it was."""
-        source = self.replay_source
-        paused = not source.going.is_set()
-        self.start_replay(self.replay_name, source.speed, None if source.at_ms is None else source.at_ms + REPLAY_LEAD_MS)
+        """Agreement withdrawn with a recording played: what is on the page, and in its History, was let through under
+        what was agreed then; paused or ended, nothing came to change it (reviews of P3M and P3N: the bed area occupied
+        with the track in it, its bed's events still there). All of it goes at once, the replay stopped first. A replay
+        that was still on is started again where it was, the ten minutes before run through under what is agreed now,
+        paused if it was; one that had ended, or whose recording is gone, stays ended."""
+        source, name, running = self.replay_source, self.replay_name, self.replay_running()
+        paused = source is not None and not source.going.is_set()
+        self.stop_replay()
+        self.timeline.clear("replay")
+        self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings,
+                                             self.rooms.radar(), self.rooms.walls())
+        self.replay_hidden = False
+        if not running or name not in self.recordings():
+            return
+        self.start_replay(name, source.speed, None if source.at_ms is None else source.at_ms + REPLAY_LEAD_MS)
         if paused:
             self.replay_source.pause(True)
 

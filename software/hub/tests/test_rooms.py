@@ -418,6 +418,37 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.hub.snapshot()["replay"]["paused"], "still paused")
         self.hub.stop_replay()
 
+    async def test_agreement_withdrawn_after_a_recording_ended_takes_its_events_out(self):
+        """Review of P3N: ended, the replay's bed events were still in its History after nights were withdrawn."""
+        target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
+        entries = await self.play([self.frame(i, 1000 + i * 100, [target]) for i in range(10)])
+        self.assertIn("zone.entered", [e["kind"] for e in entries])
+        self.assertFalse(self.hub.replay_running())
+        self.hub.update_settings({"routines": {"night_on": False}})
+        self.assertEqual(self.hub.timeline.list("replay"), [])
+        self.assertEqual([z["tracks"] for z in self.hub.states["replay"].snapshot(10**12)["zones"]], [[]])
+        self.assertFalse(self.hub.replay_running(), "ended, it stays ended")
+
+    async def test_agreement_withdrawn_with_the_recording_gone_still_takes_the_people_out(self):
+        """Review of P3N: paused, its recording no longer to be found, the old replay stayed with the bed occupied."""
+        target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
+        lines = [self.frame(i, 1000 + i * 100, [target]) for i in range(600)]
+        (self.records / "r.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+        self.hub.start_replay("r.jsonl", 1)
+        for _ in range(50):
+            await asyncio.sleep(0.1)
+            zones = self.hub.states["replay"].snapshot(self.hub.replay_source.at_ms or 0)["zones"]
+            if zones and zones[0]["state"] == "occupied":
+                break
+        self.hub.replay_source.pause(True)
+        from unittest import mock
+        with mock.patch.object(self.hub, "recordings", lambda: {}):   # no longer to be found
+            self.hub.update_settings({"routines": {"night_on": False}})
+        await asyncio.sleep(0.2)
+        self.assertFalse(self.hub.replay_running(), "stopped")
+        self.assertEqual(self.hub.timeline.list("replay"), [])
+        self.assertEqual([z["tracks"] for z in self.hub.states["replay"].snapshot(10**12)["zones"]], [[]])
+
     async def test_silence_mid_recording_never_reads_empty(self):
         lines = [self.frame(i, 1000 + i * 100, []) for i in range(5)]
         lines += [self.line(5 + i, 2000 + i * 1000) for i in range(30)]
