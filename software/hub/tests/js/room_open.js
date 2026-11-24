@@ -19,7 +19,7 @@ vm.runInContext(`${src}
 const room = (name) => ({name, radar: {height: 2}});
 function made(shape) {
   const page = Object.create(RoomPage.prototype);
-  page.editor = {shape, dirty: false, load(s) { this.shape = s; }, show() {}, setRadar() {}};
+  page.editor = {shape, dirty: false, load(s) { this.shape = s; }, markSaved() {}, show() {}, setRadar() {}};
   page.stage = {radar: {height: 2}, setShape() {}, setRadar() {}};
   page.render = () => {};
   page.sample = () => room('sample');
@@ -235,5 +235,55 @@ async function settle() {
   answers.shift()({ok: true, json: async () => ({shape: high('D')})});
   await inOrder;
   out.late_save = {...lateOut, then: {rereads, under: page.stage.shown, confirmed: upToHere}};
+  // staying on Room: a save answered late, refused, leaves the draft made since and its undo; one taken keeps the
+  // changes made since it was sent over it, still to save (Codex's review P2L, B-132)
+  const drafting = (shape) => ({
+    shape, saved: JSON.stringify(shape), past: [], open: true,
+    get dirty() { return JSON.stringify(this.shape) !== this.saved; },
+    load(s) { this.shape = JSON.parse(JSON.stringify(s)); this.saved = JSON.stringify(this.shape); this.past = []; },
+    markSaved(s) { this.saved = JSON.stringify(s); },
+    change(s) { this.past.push(JSON.stringify(this.shape)); this.shape = s; },
+    show() {}, hide() {}, setRadar() {},
+  });
+  const with_items = (name, items) => ({name, radar: {height: 2.35}, items});
+  page = made(with_items('A', []));
+  page.editor = drafting(with_items('A', []));
+  page.stage = scene();
+  upToHere = 0;
+  counted = 0;
+  rereads = 0;
+  page.numberRead = () => ++counted;
+  page.confirmed = (shape, radar, asked) => {
+    if (asked <= upToHere) return false;
+    upToHere = asked;
+    return true;
+  };
+  page.reread = () => { rereads += 1; };
+  page.editor.change(with_items('B', []));
+  const sentB = page.save();                                 // 1, as sent
+  page.confirmed(with_items('B', []), {height: 2.35}, ++counted);   // the Hub's notice of it, read: 2
+  page.editor.change(with_items('B', ['bed']));              // a bed added since
+  answers.shift()({ok: true, json: async () => ({shape: with_items('B', [])})});
+  await sentB;
+  const refused_kept = {items: page.editor.shape.items, undo: page.editor.past.length, dirty: page.editor.dirty,
+                        kept: page.custom.name, rereads};
+  // taken: a chair added after it was sent stays over the room saved, still to save; taken away, nothing is
+  page.editor.change(with_items('C', []));
+  const sentC = page.save();
+  page.editor.change(with_items('C', ['chair']));
+  answers.shift()({ok: true, json: async () => ({shape: with_items('C', [])})});
+  await sentC;
+  const taken_kept = {items: page.editor.shape.items, undo: page.editor.past.length, dirty: page.editor.dirty,
+                      kept: page.custom.name, under: page.stage.shown};
+  page.editor.change(with_items('C', []));
+  taken_kept.clean_again = !page.editor.dirty;
+  // gone back to the sample room, refused: the drawn room and its draft stay
+  page.numberRead = () => 1;   // numbered before what was taken
+  const backSample = page.useSample();
+  await settle();
+  answers.shift()({ok: true, json: async () => ({shape: null})});
+  await backSample;
+  out.kept_edits = {refused: refused_kept, taken: taken_kept,
+                    sample_refused: {kept: page.custom.name, items: page.editor.shape.items, rereads}};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

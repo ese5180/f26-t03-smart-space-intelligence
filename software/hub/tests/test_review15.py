@@ -2410,6 +2410,11 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["late_save"], {"rereads": 1, "under": "sample",
                                              "then": {"rereads": 1, "under": "sample", "confirmed": 3}},
                          "a save answered late sets nothing and the room is read again (Codex's review P2K, B-132)")
+        self.assertEqual(said["kept_edits"], {
+            "refused": {"items": ["bed"], "undo": 2, "dirty": True, "kept": "A", "rereads": 1},
+            "taken": {"items": ["chair"], "undo": 4, "dirty": True, "kept": "C", "under": "C", "clean_again": True},
+            "sample_refused": {"kept": "C", "items": [], "rereads": 2},
+        }, "a late answer leaves the draft made since and its undo (Codex's review P2L, B-132)")
         # and opened at Room, the app's first read is asked before the page's own
         source = (WEB_JS / "app.js").read_text(encoding="utf-8")
         self.assertLess(source.index("\nloadShape();"), source.index("\nsetPage(location.hash.slice(1));"))

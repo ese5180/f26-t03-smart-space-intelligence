@@ -61,6 +61,13 @@ export class RoomEditor {
     return this.shape.outline.map((a, index) => [a, this.shape.outline[(index + 1) % this.shape.outline.length]]);
   }
 
+  // The room saved, with the draft over it kept as it is, its undo too: changed since it was sent, the changes are
+  // still to save (Codex's review P2L, B-132)
+  markSaved(shape) {
+    this.saved = JSON.stringify({...copy(shape), lights: copy(shape.lights ?? [])});
+    this.onChange();
+  }
+
   load(shape) {
     this.shape = {...copy(shape), lights: copy(shape.lights ?? [])};
     this.saved = JSON.stringify(this.shape);

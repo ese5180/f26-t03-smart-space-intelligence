@@ -169,6 +169,7 @@ export class RoomPage {
         // A draft kept from before takes the height entered in Settings since, unless its own height was changed here
         this.editor.setRadar({height: this.height});
       }
+      this.editor.markSaved(shape ?? this.sample());   // its changes are from the room taken, as saved now
       this.stage.setShape(this.editor.shape);
     }
     this.draftHeight = this.height;
@@ -194,27 +195,45 @@ export class RoomPage {
   // now, its height the one entered; the sample room keeps the height entered, the one confirmed (Codex's P2H).
   // Refused, which is the Hub's room now is read again; taken, it is under the editor if the page is open, and the
   // app shows it if not.
-  savedNow(shape, numbered) {
+  // Asked before anything here changes: refused, the page, its draft and its undo stay as they are (Codex's review P2L:
+  // the editor took the late answer first, and the changes made since were gone).
+  savedNow(shape, numbered, previous) {
+    if (this.confirmed?.(shape, shape ? shape.radar : undefined, numbered, previous) === false) {
+      this.reread?.();
+      return false;
+    }
     if (numbered != null) this.savedAs = Math.max(this.savedAs ?? 0, numbered);
     if (shape) this.height = this.draftHeight = shape.radar.height;
-    const taken = this.confirmed?.(shape, shape ? shape.radar : undefined, numbered, this.previous);
-    if (taken === false) this.reread?.();
-    else if (this.editor.open) this.showSaved();
+    return true;
+  }
+
+  // The room saved, taken here: in the editor, over what it held when the request was sent; changed since, the changes
+  // stay over it, still to save, their undo with them (Codex's review P2L, B-132). Under the editor, if the page is
+  // open, what it shows (Codex's review P2J); off the page, the app shows the room on Home.
+  tookSaved(shape, previous, sent) {
+    this.custom = shape;
+    this.previous = previous;
+    const saved = shape ?? this.sample();
+    if (JSON.stringify(this.editor.shape) === sent) this.editor.load(saved);
+    else this.editor.markSaved(saved);
+    if (!this.editor.open) return;
+    if (this.editor.dirty) this.stage.setShape(this.editor.shape);
+    else this.showSaved();
   }
 
   async save() {
     const numbered = this.numberRead?.();   // as it is sent
+    const sent = JSON.stringify(this.editor.shape);
     try {
-      const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(this.editor.shape)});
+      const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: sent});
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         const detail = body?.detail;
         $('room-status').textContent = Array.isArray(detail) ? detail[0].msg.replace(/^Value error, /, '') : 'That room could not be saved.';
         return;
       }
-      this.custom = body.shape;
-      this.editor.load(body.shape);
-      this.savedNow(body.shape, numbered);   // under the editor too, not left to the next read (Codex's review P2J)
+      if (!this.savedNow(body.shape, numbered, this.previous)) return;
+      this.tookSaved(body.shape, this.previous, sent);
       this.note = 'Saved.';
       this.render();
     } catch {
@@ -234,32 +253,31 @@ export class RoomPage {
     if (!(await ask({title: 'Go back to the sample room?', ok: 'Use the sample room', keep: 'Keep my room',
       body: 'The room you drew is set aside, and Bring back the room I drew puts it back.'}))) return;
     const numbered = this.numberRead?.();
+    const sent = JSON.stringify(this.editor.shape);
     const response = await fetch(API, {method: 'DELETE'});
     if (!response.ok) {
       this.note = 'That did not work. Your room is still in use.';
       this.render();
       return;
     }
-    this.custom = null;
-    this.previous = true;
-    this.editor.load(this.sample());
-    this.savedNow(null, numbered);
+    if (!this.savedNow(null, numbered, true)) return;
+    this.tookSaved(null, true, sent);
     this.note = 'Back to the sample room.';
     this.render();
   }
 
   async bringBack() {
     const numbered = this.numberRead?.();
+    const sent = JSON.stringify(this.editor.shape);
     const response = await fetch(`${API}/previous`, {method: 'POST'});
     if (!response.ok) {
       this.note = 'There is no room set aside.';
       this.render();
       return;
     }
-    this.custom = (await response.json()).shape;
-    this.previous = false;
-    this.editor.load(this.custom);
-    this.savedNow(this.custom, numbered);
+    const back = (await response.json()).shape;
+    if (!this.savedNow(back, numbered, false)) return;
+    this.tookSaved(back, false, sent);
     this.note = 'Your room is back.';
     this.render();
   }
