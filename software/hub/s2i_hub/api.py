@@ -390,6 +390,7 @@ class PrivacySettings(BaseModel):
     paused: bool
     record: bool
     keep_days: int = Field(ge=0, le=3650)
+    max_gb: float = Field(default=0, ge=0, le=100_000)   # 0: RECORDINGS_SHARE of the disk, up to RECORDINGS_MAX_GB
 
 
 class GuestSettings(BaseModel):

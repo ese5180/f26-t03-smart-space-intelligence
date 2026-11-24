@@ -66,6 +66,7 @@ const FIELDS = [
   ['set-paused', 'privacy.paused', 'check'],
   ['set-record', 'privacy.record', 'check'],
   ['set-keep', 'privacy.keep_days', 'number'],
+  ['set-max-gb', 'privacy.max_gb', 'number'],
 ];
 
 // Radar height: kept in metres, shown in the unit it was entered in

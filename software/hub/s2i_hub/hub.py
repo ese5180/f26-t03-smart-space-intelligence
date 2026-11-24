@@ -58,6 +58,10 @@ SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
 DAY_S = 86_400
 MIN_FREE_BYTES = 2 * 1024 ** 3
+# What the recordings may take with privacy.max_gb at 0: a share of their disk, and never more than this. 90 days were
+# about 100 GB, and nothing kept them from a small disk (review C1-20, B-111); here that is 90 days still.
+RECORDINGS_SHARE = 0.15
+RECORDINGS_MAX_GB = 100
 GOOD_FPS = 9
 AUTO = "auto"
 SKIP_NOTE_MS = 10 * 60_000   # a gateway found that is not this room's is noted in History this often at most
@@ -1796,9 +1800,54 @@ class Hub:
         return state.last_packet_ms if state.kind == "replay" else now
 
     def tidy_records(self):
-        """Delete History and recordings past the guest's limit. Zero keeps them. The recording being written is never
-        touched. Returns the recordings deleted."""
+        """Delete History and recordings past the guest's limit. Zero keeps them. Then the oldest recordings while they
+        take more than their room (recordings_room), whatever the limit. The recording being written is never touched.
+        Returns the recordings deleted."""
         self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet has its file closed, whatever the limit (B-149)
+        gone = self._recordings_past_days()
+        return gone + self._recordings_past_room()
+
+    def recordings_room(self):
+        """How many bytes the recordings may take: privacy.max_gb, or with it at 0 a share of their disk (B-111)."""
+        max_gb = self.settings["privacy"].get("max_gb") or 0
+        if max_gb:
+            return int(max_gb * 1024 ** 3)
+        try:
+            total = shutil.disk_usage(self.recorder.directory).total
+        except OSError:
+            total = RECORDINGS_MAX_GB * 1024 ** 3
+        return int(min(total * RECORDINGS_SHARE, RECORDINGS_MAX_GB * 1024 ** 3))
+
+    def _recordings_past_room(self):
+        if not self.recorder.directory.is_dir():
+            return []
+        writing = {Path(stream.name) for stream in self.recorder.files.values()}
+        files = []
+        for path in self.recorder.directory.glob("*.jsonl"):
+            try:
+                seen = path.stat()
+            except OSError:
+                continue
+            files.append((seen.st_mtime, seen.st_size, path))
+        room = self.recordings_room()
+        total = sum(size for _, size, _ in files)
+        gone = []
+        for _, size, path in sorted(files, key=lambda row: row[0]):
+            if total <= room:
+                break
+            if path in writing:
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                continue  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
+            total -= size
+            gone.append(path.name)
+        if gone:
+            print(f"hub: recordings over {room / 1024 ** 3:.1f} GB: the oldest {len(gone)} deleted", file=sys.stderr, flush=True)
+        return gone
+
+    def _recordings_past_days(self):
         keep_days = self.settings["privacy"]["keep_days"]
         if not keep_days:
             return []

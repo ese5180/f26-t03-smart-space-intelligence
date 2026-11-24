@@ -488,6 +488,54 @@ class KeptToTheLimit(unittest.TestCase):
             insights.flush()
             self.assertEqual(insights.days(), [], "and not written back")
 
+    def recordings(self, hub, sizes):
+        """Recording files of these sizes, oldest first, a minute apart."""
+        import os
+        import time
+        hub.recorder.directory.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for n, size in enumerate(sizes):
+            path = hub.recorder.directory / f"gw-1-2026112{n}T000000Z.jsonl"
+            path.write_bytes(b"x" * size)
+            when = time.time() - 3600 + n * 60
+            os.utime(path, (when, when))
+            paths.append(path)
+        return paths
+
+    def test_the_oldest_recordings_go_while_they_take_more_than_their_room(self):
+        """Review C1-20, B-111: 90 days of recordings were about 100 GB, with nothing to keep them from a small disk."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub.settings.values["privacy"].update(keep_days=90, max_gb=2500 / 1024 ** 3)
+            paths = self.recordings(hub, [1000, 1000, 1000])
+            self.assertEqual(hub.tidy_records(), [paths[0].name])
+            self.assertEqual([path.exists() for path in paths], [False, True, True])
+
+    def test_their_room_is_kept_with_no_limit_on_days_and_the_one_being_written_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub.settings.values["privacy"].update(keep_days=0, max_gb=2500 / 1024 ** 3)
+            paths = self.recordings(hub, [1000, 1000, 1000])
+
+            class Open:
+                name = str(paths[0])
+            hub.recorder.files["gw-1"] = Open()   # the oldest is still being written
+            try:
+                self.assertEqual(hub.tidy_records(), [paths[1].name])
+            finally:
+                hub.recorder.files.pop("gw-1")
+            self.assertEqual([path.exists() for path in paths], [True, False, True])
+
+    def test_by_default_their_room_is_a_share_of_the_disk_up_to_100_gb(self):
+        from s2i_hub import hub as hub_module
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            self.assertEqual(hub.settings.values["privacy"]["max_gb"], 0)
+            with mock.patch.object(hub_module.shutil, "disk_usage", return_value=mock.Mock(total=256 * 1024 ** 3)):
+                self.assertEqual(hub.recordings_room(), int(256 * 1024 ** 3 * hub_module.RECORDINGS_SHARE))
+            with mock.patch.object(hub_module.shutil, "disk_usage", return_value=mock.Mock(total=4000 * 1024 ** 3)):
+                self.assertEqual(hub.recordings_room(), 100 * 1024 ** 3)
+
     def test_the_hub_prunes_them_with_history(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
