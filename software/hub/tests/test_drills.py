@@ -504,7 +504,7 @@ class HubDrills(unittest.IsolatedAsyncioTestCase):
             drill.stops.append((x, y))
         self.hub.end_drill()
         shape = self.hub.measured_strip()
-        self.assertEqual(shape["lights"], [{"wall": 0, "at": 1.0, "length": 2.0, "height": .3, "leds": 60}])
+        self.assertEqual(shape["lights"], [{"wall": 0, "at": 1.0, "length": 2.0, "height": .3, "leds": 30}])
         self.assertIn("drill.strip", [entry["kind"] for entry in self.hub.timeline.list("sim")])
 
 

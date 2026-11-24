@@ -15,7 +15,7 @@ OFF_LINE_M = .25       # a stop this far off the line through the rest was somew
 PAIR_APART_M = .3      # two stops closer than this say nothing about which way a line runs
 SHORTEST_M = .1
 DEFAULT_HEIGHT_M = .3
-DEFAULT_LEDS = 60
+DEFAULT_LEDS = 30   # the strip in use, 1 m of 30 LEDs (firmware/light_node/app.overlay); it was 60 (B-146)
 
 
 def fit(spots):

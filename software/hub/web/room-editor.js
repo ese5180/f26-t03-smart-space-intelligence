@@ -187,7 +187,8 @@ export class RoomEditor {
     const length = this.wallLength(wall);
     const strip = Math.max(SHORTEST_STRIP_M, Math.min(STRIP_M, snap(length - .2)));
     this.change(() => {
-      this.shape.lights.push({wall, at: snap((length - strip) / 2), length: strip, height: .3, leds: 60});
+      // the strip in use has 30 LEDs (firmware/light_node/app.overlay); it was 60 (B-146)
+      this.shape.lights.push({wall, at: snap((length - strip) / 2), length: strip, height: .3, leds: 30});
       this.selected = {kind: 'light', index: this.shape.lights.length - 1};
     });
   }

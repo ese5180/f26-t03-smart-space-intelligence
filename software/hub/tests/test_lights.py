@@ -293,6 +293,27 @@ class Director(unittest.TestCase):
         self.assertEqual(self.sent[-1]["param"], round(255 * .2))
         self.assertEqual(self.sent[-1]["speed"], 128 * 85 // 255)   # the width slider in the middle: a sixth either side
 
+    def test_follow_me_moves_by_an_led_of_the_strip_in_use(self):
+        """Review C7-17, B-146: the step was taken for a 60-LED strip, a third of an LED of the 30 in use, and Follow me
+        sent three commands for every LED the glow moved."""
+        from s2i_hub.lights import follow_step
+        self.assertEqual(follow_step(ROOM), 8)
+        self.assertEqual(follow_step({"lights": [{**ROOM["lights"][0], "leds": 60}]}), 4)
+        self.assertEqual(follow_step({"lights": [{"wall": 0}]}), 8, "no count: the strip in use")
+        self.shape = ROOM
+        self.online()
+        self.scene(effect="follow")
+        self.answer()
+        self.answer()
+        self.director.frame([person(1.2, 1)], self.now)
+        self.director.frame([person(1.2, 1)], self.now + FOLLOW_EVERY_MS)
+        self.answer()
+        first = len(self.sent)
+        self.director.frame([person(1.23, 1)], self.now + 2 * FOLLOW_EVERY_MS)   # 4 of 255, a 2 m strip of 30: under one LED
+        self.assertEqual(len(self.sent), first)
+        self.director.frame([person(1.28, 1)], self.now + 3 * FOLLOW_EVERY_MS)   # 10: an LED on
+        self.assertEqual(len(self.sent), first + 1)
+
     def test_follow_me_with_the_strip_the_other_way_round(self):
         self.shape = ROOM
         self.settings["lights"]["din_at_start"] = False

@@ -32,7 +32,7 @@ FOLLOW_NARROWEST = 4
 # A scene's effects by the names the Lights page uses: each is one of the node's, and follow is its spot moved by the Hub
 SCENE_EFFECTS = ("static", "breathe", "blink", "spectrum", "wave", "chase", "twinkle", "follow")
 FOLLOW_EVERY_MS = 200
-FOLLOW_STEP = 3             # of 255: under one LED of a 60-LED strip, so the glow moves as soon as it can show it
+STRIP_LEDS = 30             # the strip in use, 1 m of 30 (firmware/light_node/app.overlay, chain-length)
 ANSWER_WAIT_MS = 2000       # a command with no answer by then is taken as lost
 RETRY_FIRST_MS, RETRY_MOST_MS = 500, 8000
 
@@ -50,6 +50,15 @@ def along_strip(shape, x, y, din_at_start=True):
     along = ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / length
     share = min(1.0, max(0.0, (along - strip["at"]) / strip["length"]))
     return round(255 * (share if din_at_start else 1 - share))
+
+
+def follow_step(shape):
+    """In 255ths of the first strip drawn, just under one of its LEDs, so the glow moves as soon as it can show it.
+    Fixed for a 60-LED strip, it was a third of an LED of the 30 in use, and Follow me sent three commands for every LED
+    the glow moved (review C7-17, B-146). A strip drawn with no count is taken for the one in use."""
+    lights = (shape or {}).get("lights") or [{}]
+    leds = lights[0].get("leds") or STRIP_LEDS
+    return max(1, 255 // leds)
 
 
 class LightDirector:
@@ -122,7 +131,7 @@ class LightDirector:
         layer, command = self.wanted()
         if command["effect"] != "spot" or self.shown != (layer, self._steady(command)):
             return
-        if self.pending or (self.spot is not None and abs(command["param"] - self.spot) < FOLLOW_STEP):
+        if self.pending or (self.spot is not None and abs(command["param"] - self.spot) < follow_step(self.shape())):
             return
         if self.sent_ms is not None and now - self.sent_ms < FOLLOW_EVERY_MS:
             return
