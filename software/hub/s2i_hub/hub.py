@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol, strips
@@ -26,7 +27,8 @@ from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
 from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
-from .store import Recorder, Timeline, adopt_earlier, forget_recordings, recordings_in, same_file
+from .store import (Recorder, Timeline, adopt_earlier, delete_if_same, earlier_token, forget_recordings,
+                    recordings_in)
 from .workshop import Workshop
 from .zones import contains
 
@@ -248,7 +250,9 @@ class Hub:
         self.run_token = os.urandom(4).hex()
         self.recorder = Recorder(config.data_dir / "records")
         self.recorder.room = self.recordings_room   # kept to as they are written (B-111)
-        self.recorder.tidy = self._recordings_past_room
+        self.recorder.tidy = self._tidy_for_recorder
+        self._tidying = threading.Lock()   # one tidy of the recordings at a time
+        self._tidy_task = None             # the tidy running off the Hub's thread (review P2Z)
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
         self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
@@ -1807,11 +1811,46 @@ class Hub:
     def tidy_records(self):
         """Delete History and recordings past the guest's limit. Zero keeps them. Then the oldest recordings while they
         take more than their room (recordings_room), whatever the limit. The recording being written is never touched.
-        Returns the recordings deleted."""
-        self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet has its file closed, whatever the limit (B-149)
-        gone = self._recordings_past_days()
-        return gone + self._recordings_past_room()
+        Returns the recordings deleted. All of it here and now: the Hub itself tidies its recordings off its thread
+        (_tidy_soon), as each is read whole before it goes."""
+        self._tidy_history()
+        return self._tidy_recordings()
 
+    def _tidy_history(self):
+        """History and the day's totals past the days kept, and the files of gateways gone quiet closed: on the Hub's
+        thread, where SQLite stays."""
+        self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet has its file closed, whatever the limit (B-149)
+        keep_days = self.settings["privacy"]["keep_days"]
+        if not keep_days:
+            return
+        # History by the clock its events are stamped with: by the computer's, a clock 30 days fast pruned what this
+        # Hub had just written (review 8, B-054)
+        if self.timeline is not None:
+            self.timeline.prune(int(wall_ms() - keep_days * DAY_S * 1000))
+        # the day's totals too, by their day (B-145)
+        self._guarded("insights", self.insights.prune, datetime.fromtimestamp(wall_ms() / 1000 - keep_days * DAY_S).strftime("%Y-%m-%d"))
+
+    def _tidy_recordings(self, room=None):
+        with self._tidying:
+            gone = self._recordings_past_days() + self._recordings_past_room(room)
+        self.recorder.total = None   # looked at again before the next recording
+        return gone
+
+    def _tidy_soon(self, room=None):
+        """The recordings tidied off the Hub's thread: each is read whole before it goes (review P2Z), which must not hold
+        up the care rules. One at a time; asked again while one runs, nothing more. Without a running loop (tests, a
+        Hub made to be looked at) it is done here and now. Whether it was done before this returns."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._guarded("tidy", self._tidy_recordings, room)
+            return True
+        if self._tidy_task is None or self._tidy_task.done():
+            self._tidy_task = loop.create_task(asyncio.to_thread(self._guarded, "tidy", self._tidy_recordings, room))
+        return False
+
+    def _tidy_for_recorder(self, room):
+        return self._tidy_soon(room)
     def recordings_room(self):
         """How many bytes the recordings may take: privacy.max_gb, or with it at 0 a share of their disk (B-111)."""
         max_gb = self.settings["privacy"].get("max_gb") or 0
@@ -1825,9 +1864,9 @@ class Hub:
 
     def _recordings_past_room(self, room=None):
         """This Hub's own recordings only, the oldest first, till they take no more than room (by default their room),
-        each only while it is still the file the Hub closed (store.same_file): anything else in the folder stays where
-        it is, and the room it takes is said (reviews P2V, P2X). With the room made smaller than the files being written,
-        those are closed and go as the oldest do; recording goes on in new files."""
+        each only while every byte of it is what the Hub wrote (store.delete_if_same): anything else in the folder stays
+        where it is, and the room it takes is said (reviews P2V to P2Z). With the room made smaller than the files being
+        written, those are closed and go as the oldest do; recording goes on in new files."""
         if not self.recorder.directory.is_dir():
             return []
         room = self.recordings_room() if room is None else room
@@ -1836,8 +1875,12 @@ class Hub:
             if closing:
                 # only when it is the files being written that take the room: one kept in use or changed elsewhere does
                 # not have them closed at every tidy
-                written = sum(found["own"][path].get("bytes", 0) or path.stat().st_size
-                              for path in writing if path in found["own"] and path.exists())
+                written = 0
+                for path in writing:
+                    try:
+                        written += path.stat().st_size if path in found["own"] else 0
+                    except OSError:
+                        pass
                 if not written or total - written > room:
                     break
                 self.recorder.close_all()
@@ -1847,30 +1890,28 @@ class Hub:
                 self._others_said = others
                 print(f"hub: {others / 1024 ** 2:.0f} MB of files in {self.recorder.directory} are not this Hub's recordings "
                       "or were found from before: they are left where they are", file=sys.stderr, flush=True)
-            writing = {Path(stream.name) for stream in self.recorder.files.values()}
+            writing = self.recorder.writing()
             files = []
             for path, known in found["own"].items():
                 try:
                     files.append((path.stat().st_mtime, path, known))
                 except OSError:
                     continue
-            total = found["own_bytes"] - sum(found["own"][path]["bytes"] for path in found["own"] if path.name in changed)
+            total = found["own_bytes"] - sum(found["own"][path].get("bytes", 0) for path in found["own"] if path.name in changed)
             for _, path, known in sorted(files, key=lambda row: row[0]):
                 if total <= room:
                     break
-                if path in writing or path.name in changed:
+                if path in writing or path.name in changed or not known:
                     continue
-                if not same_file(path, known):
-                    # not as the Hub closed it: kept, and no longer counted as the Hub's (review P2Y: it held the room)
+                done = delete_if_same(path, known)
+                if done == "changed":
+                    # not as the Hub wrote it: kept, and no longer counted as the Hub's (review P2Y: it held the room)
                     changed.append(path.name)
                     total -= known["bytes"]
-                    continue
-                try:
-                    path.unlink()
-                except OSError:
-                    continue  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
-                total -= known["bytes"]
-                gone.append(path.name)
+                elif done == "deleted":
+                    total -= known["bytes"]
+                    gone.append(path.name)
+                # busy: open elsewhere, it goes next time; tidying must never stop the Hub
             if total <= room:
                 break
         self._forget(gone, changed)
@@ -1891,8 +1932,8 @@ class Hub:
 
     def recordings_status(self):
         """For the settings page: this Hub's recordings and their room, those found from before (kept till the user
-        lets the Hub apply its limits to them, and how many of them are already older than the days kept), and
-        everything else in the folder (reviews P2X, P2Y)."""
+        lets the Hub apply its limits to them, how many of them are already older than the days kept, and a token for
+        what was shown), and everything else in the folder (reviews P2X to P2Z)."""
         found = recordings_in(self.recorder.directory)
         keep_days = self.settings["privacy"]["keep_days"]
         older = 0
@@ -1905,44 +1946,43 @@ class Hub:
                     pass
         return {"own_bytes": found["own_bytes"], "room_bytes": self.recordings_room(), "keep_days": keep_days,
                 "earlier_files": len(found["earlier"]), "earlier_bytes": found["earlier_bytes"], "earlier_older": older,
+                "earlier_token": earlier_token({path.name: known for path, known in found["earlier"].items()})
+                if found["earlier"] else None,
                 "others_bytes": found["others_bytes"], "problem": self.recorder.problem or found["problem"]}
 
-    def adopt_earlier_recordings(self):
-        """The user lets the Hub apply its limits to the recordings found from before: those still as they were found
-        are read whole and taken for its own, and from the next tidy on go by age and by room like the rest. Reads every
-        byte of them: the page runs it off the Hub's thread."""
-        taken = adopt_earlier(self.recorder.directory)
+    def adopt_earlier_recordings(self, token=None):
+        """The user lets the Hub apply its limits to the recordings found from before, those that were shown (token):
+        those still as they were found are read whole and taken for its own, and from the next tidy on go by age and by
+        room like the rest. What its recordings take is looked at again before the next is written (review P2Z: it was
+        not, and one more went past the room). Reads every byte of them: the page runs it off the Hub's thread."""
+        taken = adopt_earlier(self.recorder.directory, token)
+        self.recorder.total = None
         if taken:
             print(f"hub: {len(taken)} recording{'s' if len(taken) != 1 else ''} from before now kept to this Hub's limits",
                   file=sys.stderr, flush=True)
         return taken
 
     def _recordings_past_days(self):
+        """This Hub's own recordings older than the days kept (by their files' own times, which are the computer's),
+        each only while every byte of it is what the Hub wrote (reviews P2V to P2Z)."""
         keep_days = self.settings["privacy"]["keep_days"]
-        if not keep_days:
+        if not keep_days or not self.recorder.directory.is_dir():
             return []
-        # History by the clock its events are stamped with: by the computer's, a clock 30 days fast pruned what this
-        # Hub had just written (review 8, B-054). Recordings by their files' own times, which are the computer's.
-        if self.timeline is not None:
-            self.timeline.prune(int(wall_ms() - keep_days * DAY_S * 1000))
-        # the day's totals too, by their day (B-145)
-        self._guarded("insights", self.insights.prune, datetime.fromtimestamp(wall_ms() / 1000 - keep_days * DAY_S).strftime("%Y-%m-%d"))
         oldest = time.time() - keep_days * DAY_S
-        if not self.recorder.directory.is_dir():
-            return []
-        writing = {Path(stream.name) for stream in self.recorder.files.values()}
+        writing = self.recorder.writing()
         gone, changed = [], []
-        for path, known in recordings_in(self.recorder.directory)["own"].items():   # this Hub's alone (reviews P2V, P2X)
+        for path, known in recordings_in(self.recorder.directory)["own"].items():   # this Hub's alone
             try:
-                if path in writing or path.stat().st_mtime >= oldest:
+                if path in writing or not known or path.stat().st_mtime >= oldest:
                     continue
-                if not same_file(path, known):
-                    changed.append(path.name)   # kept, as anybody's (review P2Y)
-                    continue
-                path.unlink()
-                gone.append(path.name)
             except OSError:
-                pass  # Windows keeps a file in use. It goes next time, and tidying must never stop the Hub.
+                continue
+            done = delete_if_same(path, known)
+            if done == "changed":
+                changed.append(path.name)   # kept, as anybody's (review P2Y)
+            elif done == "deleted":
+                gone.append(path.name)
+            # busy: open elsewhere, it goes next time; tidying must never stop the Hub
         self._forget(gone, changed)
         return gone
 
@@ -1991,7 +2031,8 @@ class Hub:
                 self._guarded("voice", self.voice.tick, now)
 
             if ticks % TIDY_EVERY_S == 0:
-                self._guarded("tidy", self.tidy_records)
+                self._guarded("tidy", self._tidy_history)
+                self._tidy_soon()
             self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))
             self._guarded("clock", self._watch_clock)
 
@@ -2123,7 +2164,8 @@ class Hub:
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
         self._spawn(self._when_listening(), "starting")
-        self.tidy_records()
+        self._tidy_history()
+        self._tidy_soon()   # the recordings off the Hub's thread: each is read whole before it goes
         self.loopwatch = LoopWatch()
         self._spawn(self.loopwatch.run(), "the stall watch", again=self.loopwatch.run)
         self._spawn(self._ticker(), "the once-a-second work", again=self._ticker)

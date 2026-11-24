@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import contextlib
 import os
 from pathlib import Path
 import sys
@@ -799,8 +800,12 @@ class RecordKeeping(unittest.TestCase):
 
     def test_recordings_past_the_limit_are_deleted(self):
         self.hub.settings.update({"privacy": {"keep_days": 7}})
-        with mock.patch.object(Path, "unlink", side_effect=PermissionError):
+        # in use elsewhere (open for writing, as Windows keeps it): kept, and it goes next time
+        busy = open(self.old, "ab") if os.name == "nt" else None
+        with mock.patch("s2i_hub.hub.delete_if_same", return_value="busy") if busy is None else contextlib.nullcontext():
             self.assertEqual(self.hub.tidy_records(), [])
+        if busy is not None:
+            busy.close()
         self.assertEqual(self.hub.tidy_records(), ["gw-1-20261101T000000Z.jsonl"])
         self.assertFalse(self.old.exists())
         self.assertTrue(self.new.exists())

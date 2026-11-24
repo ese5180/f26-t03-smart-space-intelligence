@@ -490,7 +490,13 @@ export class SettingsPage {
     const button = $('set-adopt-earlier');
     button.disabled = true;
     try {
-      const response = await fetch('/api/recordings/earlier/adopt', {method: 'POST'});
+      // only those shown: the Hub refuses if the list changed since (review P2Z)
+      const response = await fetch('/api/recordings/earlier/adopt', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token: room.earlier_token})});
+      if (response.status === 409) {
+        this.say('The recordings from before have changed since they were shown. Look at them again, then apply.', true);
+        return;
+      }
       if (!response.ok) throw new Error('not taken');
       const {taken} = await response.json();
       this.say(`The retention limits now apply to ${taken} earlier ${taken === 1 ? 'recording' : 'recordings'}, from the next tidy.`);

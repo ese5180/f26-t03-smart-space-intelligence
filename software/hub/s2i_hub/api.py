@@ -73,6 +73,10 @@ class DrillRequest(BaseModel):
     kind: Literal["walk", "wave", "posture", "seat", "fall", "full", "trace", "places", "strip"]
 
 
+class AdoptEarlier(BaseModel):
+    token: str = Field(min_length=1, max_length=64)   # what the page showed: /api/recordings/room earlier_token
+
+
 class ReplayPause(BaseModel):
     paused: bool
 
@@ -1042,11 +1046,14 @@ def create_app(hub):
         return await asyncio.to_thread(hub.recordings_status)
 
     @app.post("/api/recordings/earlier/adopt")
-    async def adopt_earlier_recordings():
-        """The user lets the Hub apply its limits to the recordings found from before, by age and by room like its own
-        (reviews P2X, P2Y)."""
+    async def adopt_earlier_recordings(request: AdoptEarlier):
+        """The user lets the Hub apply its limits to the recordings found from before, those the page showed (its
+        token), by age and by room like its own (reviews P2X to P2Z)."""
+        from .store import EarlierChanged
         try:
-            taken = await asyncio.to_thread(hub.adopt_earlier_recordings)   # each read whole: off the Hub's thread
+            taken = await asyncio.to_thread(hub.adopt_earlier_recordings, request.token)   # each read whole: off the Hub's thread
+        except EarlierChanged:
+            raise HTTPException(409, "The recordings from before have changed since they were shown. Look at them again.")
         except OSError as exc:
             raise HTTPException(503, f"The list of recordings could not be written: {exc}")
         return {"taken": len(taken)}

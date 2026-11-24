@@ -222,12 +222,12 @@ LINE_END_EXTRA = len(os.linesep) - 1   # a text file's line ends as the system w
 # How this Hub names its recordings (gateway, UTC time, a number when two begin in one second)
 OWN_RECORDING = re.compile(r"^.+-\d{8}T\d{6}Z(?:-\d+)?\.jsonl$")
 # The recordings this Hub made, kept beside them (B-111): only these are ever deleted, by age or by room, and each only
-# while it is still the file the Hub closed. Reviews P2W to P2Y: by their names alone, another Hub's recordings copied in
-# as they were named were taken for its own and deleted; so was a file put in place of one it closed, and one changed in
-# the middle when only its ends were compared. A closed recording is known by its size, the SHA-256 of all of it (worked
-# out as it is written, so closing it reads nothing), its last write and its file id: while the last three are as they
-# were it is the same file; when the file system says otherwise, every byte is read again and compared. (A file changed
-# and then given back its old time by hand would pass for the same: nothing the Hub does or a copy does sets that.)
+# while every byte of it is still what the Hub wrote. Reviews P2W to P2Z: by their names alone, another Hub's recordings
+# copied in as they were named were taken for its own and deleted; so was a file put in place of one it closed, one
+# changed in the middle when only its ends were compared, and one changed with its size and time kept when the file
+# system's word was taken. A closed recording is known by its size and the SHA-256 of all of it, worked out as it is
+# written; before it is deleted it is read whole through a handle no one else can write, rename or delete it by, and
+# deleted through that handle only if it matches (delete_if_same). That reading is done off the Hub's thread.
 # Recordings found from before (there when the list was begun, left open by a Hub that ended, named on a list of an
 # earlier form) are kept and deleted only once the user lets the Hub apply its limits to them (adopt_earlier).
 REGISTRY = "hub-recordings.json"
@@ -368,23 +368,83 @@ def file_identity(path):
     return {**_seen(after), "sha256": digest.hexdigest()}
 
 
-def same_file(path, known):
-    """Whether path is still the closed recording known: by the file system while it says nothing has changed, and by
-    every byte when it does (a file touched, or copied back, is the same only if all of it is)."""
+def _read_whole(stream):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(HASH_CHUNK), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def delete_if_same(path, known):
+    """Deletes the recording at path only while every byte of it is the closed recording known: read whole and deleted
+    through one handle that no one else can write, rename or delete it by meanwhile (review P2Z). Returns "deleted",
+    "changed" (kept: not as the Hub closed it) or "busy" (kept for now: open elsewhere, or not to be read or deleted).
+    It reads the whole file: run it off the Hub's thread."""
     if not _closed_ok(known):
-        return False
+        return "changed"
+    if os.name == "nt":
+        return _delete_if_same_windows(path, known)
+    # elsewhere: read through one descriptor, and deleted only if the name still leads to that file
     try:
-        seen = os.stat(path)
+        fd = os.open(path, os.O_RDONLY)
     except OSError:
-        return False
-    if seen.st_size != known["bytes"]:
-        return False
-    if _seen(seen) == {k: known[k] for k in _FOUND}:
-        return True
+        return "busy"
     try:
-        return file_identity(path)["sha256"] == known["sha256"]
+        with os.fdopen(fd, "rb") as stream:
+            held = os.fstat(stream.fileno())
+            if held.st_size != known["bytes"] or _read_whole(stream) != known["sha256"]:
+                return "changed"
+            now = os.stat(path)
+            if (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) != (held.st_dev, held.st_ino, held.st_size, held.st_mtime_ns):
+                return "changed"
+            os.unlink(path)
+            return "deleted"
     except OSError:
-        return False
+        return "busy"
+
+
+def _delete_if_same_windows(path, known):
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                     wintypes.DWORD, wintypes.HANDLE]
+    kernel32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    generic_read, delete, share_read, open_existing, sequential = 0x80000000, 0x00010000, 0x1, 3, 0x08000000
+    # others may read it while it is checked, never write, rename or delete it
+    handle = kernel32.CreateFileW(str(path), generic_read | delete, share_read, None, open_existing, sequential, None)
+    if handle is None or handle == ctypes.c_void_p(-1).value:
+        return "busy"
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    except OSError:
+        kernel32.CloseHandle(handle)
+        return "busy"
+    with os.fdopen(fd, "rb") as stream:   # closing it closes the handle, and deletes the file if it was marked so
+        try:
+            if os.fstat(stream.fileno()).st_size != known["bytes"] or _read_whole(stream) != known["sha256"]:
+                return "changed"
+        except OSError:
+            return "busy"
+
+        class Disposition(ctypes.Structure):   # FILE_DISPOSITION_INFO
+            _fields_ = [("DeleteFile", wintypes.BOOLEAN)]
+        mark = Disposition(True)
+        if not kernel32.SetFileInformationByHandle(handle, 4, ctypes.byref(mark), ctypes.sizeof(mark)):   # FileDispositionInfo
+            return "busy"
+    return "deleted"
+
+
+def earlier_token(earlier):
+    """What the user was shown of the recordings found from before: applying the limits takes these, and only while
+    they are still the ones there (review P2Z: one found meanwhile was taken with them)."""
+    return hashlib.sha256(json.dumps(earlier, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+class EarlierChanged(ValueError):
+    """The recordings found from before are no longer those the user was shown."""
 
 
 def enter_closed(directory, paths):
@@ -491,12 +551,15 @@ def begin_registry(directory):
         change_registry(directory, close_up)
 
 
-def adopt_earlier(directory):
+def adopt_earlier(directory, token=None):
     """The recordings found from before, still as they were found, taken for this Hub's: each read whole, and from the
-    next tidy on deleted by age and by room like its own. Those changed since are left as anybody's. Reads every byte
-    of them: run it off the Hub's thread. Returns the names taken."""
+    next tidy on deleted by age and by room like its own. Those changed since are left as anybody's. With token, only
+    while they are those the user was shown (earlier_token), else EarlierChanged and nothing taken. Reads every byte of
+    them: run it off the Hub's thread. Returns the names taken."""
     directory = Path(directory)
     listed = read_registry(directory) or {"earlier": {}}
+    if token is not None and earlier_token(listed["earlier"]) != token:
+        raise EarlierChanged("the recordings from before have changed since they were shown")
     read = {}
     for name, known in listed["earlier"].items():
         try:
@@ -507,6 +570,8 @@ def adopt_earlier(directory):
     taken = []
 
     def adopt(new):
+        if token is not None and earlier_token(new["earlier"]) != token:
+            raise EarlierChanged("the recordings from before have changed since they were shown")
         for name, now in read.items():
             if new["earlier"].get(name) != listed["earlier"][name]:
                 continue   # changed on the list meanwhile: left for the next time
@@ -534,7 +599,8 @@ class Recorder:
         self.digests = {}      # gateway -> the SHA-256 of what is in it, worked out as it is written
         self.total = None      # the bytes of this Hub's recordings, looked at again every FREE_CHECK_EVERY packets
         self.room = None       # () -> the bytes the recordings may take, or None for no limit (hub.py)
-        self.tidy = None       # (bytes) -> deletes the oldest closed recordings till they take no more (hub.py)
+        self.tidy = None       # (bytes) -> tidies the oldest till they take no more; True when done before it returns (hub.py)
+        self.lock = threading.RLock()   # the files being written, for a tidy off the Hub's thread (review P2Z)
         self.last_write = {}   # gateway -> when its file was last written (time.monotonic)
         self.free_floor = free_floor
         self.disk_usage = disk_usage
@@ -565,6 +631,10 @@ class Recorder:
         """Whether it was written."""
         if time.monotonic() < self.paused_until:
             return False
+        with self.lock:
+            return self._write(gateway, packet)
+
+    def _write(self, gateway, packet):
         try:
             self._begin()
             self.directory.mkdir(parents=True, exist_ok=True)
@@ -643,30 +713,44 @@ class Recorder:
 
     def close_all(self):
         """Every file being written closed and entered: a new one begins with each gateway's next packet."""
-        for gateway in list(self.files):
-            self._close(gateway)
+        with self.lock:
+            for gateway in list(self.files):
+                self._close(gateway)
+
+    def writing(self):
+        """The files being written now."""
+        with self.lock:
+            return {Path(stream.name) for stream in self.files.values()}
+
+    def _own_total(self):
+        own, _ = own_recordings(self.directory)
+        total = 0
+        for path in own:
+            try:
+                total += path.stat().st_size
+            except OSError:
+                pass
+        return total
 
     def _keep_to(self, room, segment, adding):
         """Keeps this Hub's recordings within room as they are written: looked at every FREE_CHECK_EVERY packets, and
         tidied when over; with nothing closed left to delete, recording pauses and says why. The room is watched all the
         same: recording never stops the care rules."""
         if self.total is None or self.written % FREE_CHECK_EVERY == 0:
-            own, _ = own_recordings(self.directory)
-            self.total = sum(path.stat().st_size for path in own if path.exists())
-        if self.total + adding <= room:
+            self.total = self._own_total()
+        if self.total + adding <= room - segment:
             return
-        if self.tidy:
-            self.tidy(max(0, room - segment - adding))   # a segment's headroom, so as not to tidy at every packet
-            own, _ = own_recordings(self.directory)
-            self.total = sum(path.stat().st_size for path in own if path.exists())
+        # within a segment of the room: tidied ahead of it, off the Hub's thread where the Hub runs (each file read whole
+        # before it goes, review P2Z), here and now where it does not (tidy returns True)
+        if self.tidy and self.tidy(max(0, room - 2 * segment - adding)):
+            self.total = self._own_total()
             written = sum(os.path.getsize(stream.name) for stream in self.files.values() if os.path.exists(stream.name))
             if self.total + adding > room and written and self.total - written + adding <= room:
                 # the room made smaller than what is being written (review P2X): those files are closed and go as the
                 # oldest do, and recording goes on in new ones; it pauses when even then there is no room
                 self.close_all()
                 self.tidy(max(0, room - segment - adding))
-                own, _ = own_recordings(self.directory)
-                self.total = sum(path.stat().st_size for path in own if path.exists())
+                self.total = self._own_total()
         if self.total + adding > room:
             self.total = None
             raise OSError(f"The recordings have reached their limit of {room / 1024 ** 3:.1f} GB, so recording has paused")
@@ -675,8 +759,9 @@ class Recorder:
         """Closes the files of gateways that have sent nothing for idle_s: a gateway that stopped kept its last file open
         for good, and the privacy limit passed it over (review of 11/23, B-149). Its next packet opens a new one."""
         now = time.monotonic()
-        for gateway in [g for g in self.files if now - self.last_write.get(g, now) >= idle_s]:
-            self._close(gateway)
+        with self.lock:
+            for gateway in [g for g in self.files if now - self.last_write.get(g, now) >= idle_s]:
+                self._close(gateway)
 
     def close(self):
         self.close_all()

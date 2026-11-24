@@ -423,6 +423,120 @@ class KeptToTheirRoom(unittest.TestCase):
             status = hub.recordings_status()
             self.assertEqual((status["earlier_files"], status["earlier_older"], status["keep_days"]), (2, 1, 7))
 
+    def closed_one(self, hub, packets=40):
+        for n in range(packets):
+            hub.recorder.write("gw-1", {"kind": 1, "seq": n, "pad": "x" * 40})
+        hub.recorder.close()
+        return next(hub.recorder.directory.glob("gw-1-*.jsonl"))
+
+    def test_a_change_that_keeps_size_and_time_is_still_found(self):
+        """Review P2Z: the file system's word (size, time, id) was taken, and a change with its time put back deleted."""
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            path = self.closed_one(hub)
+            before = os.stat(path)
+            data = bytearray(path.read_bytes())
+            data[len(data) // 2] ^= 1
+            with open(path, "r+b") as stream:   # in place: the same file, the same size
+                stream.write(bytes(data))
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual((os.stat(path).st_size, os.stat(path).st_mtime_ns, os.stat(path).st_ino),
+                             (before.st_size, before.st_mtime_ns, before.st_ino))
+            hub.settings.values["privacy"]["max_gb"] = 1 / 1024 ** 3
+            self.assertEqual(hub.tidy_records(), [])
+            self.assertTrue(path.exists())
+            self.assertNotIn(path.name, self.listed(hub.recorder.directory)["files"])
+
+    def test_a_change_made_while_it_was_written_is_found(self):
+        """Review P2Z: another writer changed the file being written; closing it put the Hub's digest beside the file
+        system's word of the changed file, and it was deleted."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(20):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+            path = next(hub.recorder.directory.glob("gw-1-*.jsonl"))
+            with open(path, "r+b") as other:   # another handle, the same length
+                other.seek(3)
+                other.write(b"Z")
+            hub.recorder.close()
+            self.aged(path)
+            hub.settings.values["privacy"]["keep_days"] = 7
+            self.assertEqual(hub.tidy_records(), [])
+            self.assertTrue(path.exists())
+
+    def test_the_room_is_kept_on_the_next_recording_after_the_limits_are_applied(self):
+        """Review P2Z: the recorder kept the total it had before, and the next frame went past the room."""
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            records.mkdir()
+            for day in ("01", "02", "03"):
+                (records / f"gw-1-202610{day}T000000Z.jsonl").write_text('{"kind": 1, "pad": "' + "x" * 120 + '"}\n',
+                                                                      encoding="utf-8")
+            hub = self.hub(folder, 512)
+            self.assertTrue(hub.recorder.write("gw-1", {"kind": 1, "seq": 0}))
+            token = hub.recordings_status()["earlier_token"]
+            self.assertEqual(len(hub.adopt_earlier_recordings(token)), 3)
+            self.assertTrue(hub.recorder.write("gw-1", {"kind": 1, "seq": 1}))
+            self.assertLessEqual(self.own_bytes(hub), 512)
+            hub.recorder.close()
+
+    def test_the_limits_are_applied_only_to_the_recordings_shown(self):
+        """Review P2Z: one found after the page asked was taken with those the user was shown."""
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            records.mkdir()
+            shown = records / "gw-1-20261001T000000Z.jsonl"
+            shown.write_text("{}\n", encoding="utf-8")
+            hub = self.hub(folder, 10 ** 9)
+            token = hub.recordings_status()["earlier_token"]
+            later = records / "gw-1-20261002T000000Z.jsonl"
+            later.write_text("{}\n", encoding="utf-8")
+            store.change_registry(records, lambda listed: listed["earlier"].__setitem__(later.name, store._seen(later.stat())))
+            with self.assertRaises(store.EarlierChanged):
+                hub.adopt_earlier_recordings(token)
+            self.assertEqual(self.listed(records)["files"], {}, "nothing taken")
+            self.assertEqual(sorted(hub.adopt_earlier_recordings(hub.recordings_status()["earlier_token"])),
+                             [shown.name, later.name])
+
+    @unittest.skipUnless(__import__("os").name == "nt", "Windows' handles")
+    def test_one_open_elsewhere_is_kept_and_goes_next_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            path = self.closed_one(hub)
+            known = self.listed(hub.recorder.directory)["files"][path.name]
+            with open(path, "ab"):
+                self.assertEqual(store.delete_if_same(path, known), "busy")
+            self.assertTrue(path.exists())
+            self.assertEqual(store.delete_if_same(path, known), "deleted")
+            self.assertFalse(path.exists())
+
+    def test_the_hub_tidies_its_recordings_off_its_own_thread(self):
+        """Each is read whole before it goes: never on the thread the care rules run on (review P2Z)."""
+        import asyncio
+        import threading
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            path = self.closed_one(hub)
+            self.aged(path)
+            hub.settings.values["privacy"]["keep_days"] = 7
+            threads = []
+            real = store.delete_if_same
+
+            def watched(*args):
+                threads.append(threading.get_ident())
+                return real(*args)
+
+            async def run():
+                with mock.patch("s2i_hub.hub.delete_if_same", watched):
+                    self.assertFalse(hub._tidy_soon(), "not done before it returns")
+                    await hub._tidy_task
+            asyncio.run(run())
+            self.assertFalse(path.exists())
+            self.assertTrue(threads)
+            self.assertNotIn(threading.get_ident(), threads)
+
     def test_with_no_room_at_all_recording_pauses_and_says_why(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder, 10)
