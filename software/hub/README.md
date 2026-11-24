@@ -60,6 +60,8 @@ What the radar can see is its sector, cut off at the side limit of the tracker's
 
 Live radar, recordings and practice data use the same pipeline and never share a label. A recording stays `replay` even if it was live when recorded. The label at the top right names the frames on screen as Live, Recording or Practice, and it reads **Not connected** when there are none. A position older than 2 seconds is not drawn.
 
+Recordings leave out anyone in a bed area while nights are not agreed to, and anyone in a bathroom area while visits are not (Up at night and A long time in the bathroom in Settings). A recording made before the Hub did this is played back without people or points, unless both are agreed to or the room layout it was made with is chosen on the replay bar. The recording files are not changed.
+
 ## Following a firmware update
 
 The Hub times each restart from the packets alone, without help from the phone:
@@ -315,7 +317,7 @@ python software/hub/s2i.py check
 | `POST /api/rooms/default/template` | Makes the demo room zones current |
 | `GET /api/timeline?gateway=&after_id=&limit=` | Connections, restarts, versions, alerts and zone events |
 | `GET /api/recordings` | Recordings available to replay |
-| `POST /api/replay` | `{"recording": "name.jsonl", "speed": 1}` |
+| `POST /api/replay` | `{"recording": "name.jsonl", "speed": 1}`, and `"layout": 11` for the room layout an older recording was made with |
 | `DELETE /api/replay` | Stop the replay |
 | `POST /api/sim/update` | Rehearse an update on the built-in gateway |
 | `POST /api/sim/act` | `{"action": "wave"}`, `fall`, `bathroom` or `get_up`, for the built-in gateway's person |
