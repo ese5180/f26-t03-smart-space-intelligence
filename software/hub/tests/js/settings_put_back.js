@@ -381,6 +381,41 @@ async function settle() {
   await across;
   await settle();
   out.across_runs = {said: document.getElementById('set-status').textContent};
+  // an opening by the old run answered late, its radar's height last: the warning stays, until a read is taken
+  // (Codex's review P2O, B-160)
+  page = fresh();
+  gets.length = 0;
+  const opened_by_one = page.open();
+  await settle();
+  gets.find((g) => g.url === API).answer({...before, room_name: 'Old room'}, 5, '1');
+  gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});
+  await opened_by_one;
+  const late_open = page.open();                                       // opened again by the old run...
+  await settle();
+  const late_gets = gets.slice(-2);
+  late_gets.find((g) => g.url === API).answer({...before, room_name: 'Old room'}, 5, '1');
+  room.value = 'New room';
+  const across_again = page.change(room, 'room_name', 'text');
+  await settle();
+  page.refresh();
+  await settle();
+  gets.at(-1).answer({...before, room_name: 'Old room'}, 5, '1');
+  await settle();
+  calls.at(-1).accept({...before, room_name: 'New room'}, 1, '2');
+  await settle();
+  gets.at(-1).fail();
+  await across_again;
+  await settle();
+  late_gets.find((g) => g.url === HEIGHT_API).answer({height: 2, unit: 'm', entered: true});   // ...its height last
+  await late_open;
+  await settle();
+  const after_late_open = document.getElementById('set-status').textContent;
+  page.refresh();
+  await settle();
+  gets.at(-1).answer({...before, room_name: 'New room'}, 1, '2');
+  await settle();
+  out.across_runs_late_open = {said: after_late_open, then: document.getElementById('set-status').textContent,
+                               room: page.shownValues().room_name};
   // the same with the read after it answering: just 'Saved.', and the room the Hub has
   page = fresh();
   gets.length = 0;

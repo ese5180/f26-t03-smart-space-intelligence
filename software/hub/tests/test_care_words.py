@@ -108,6 +108,9 @@ class SettingsPutBack(unittest.TestCase):
                                                         "settings as it has them now."},
                          "saved by a Hub started again, the read after failing: said so (Codex's review 34C, B-160)")
         self.assertEqual(said["across_runs_read"], {"said": "Saved.", "room": "New room"})
+        self.assertEqual(said["across_runs_late_open"], {
+            "said": "Saved. S²I Hub started again meanwhile: reload the page to see the settings as it has them now.",
+            "then": "", "room": "New room"}, "kept through an older opening, gone once a read is taken (Codex's P2O)")
         self.assertEqual(said["unread"], {"read_it": False, "said": "S²I Hub is not responding. Try again in a moment.", "values": True},
                          "opened while the Hub does not answer: said, and nothing filled (review C5-13, B-082)")
         for reread in ("fails", "answers"):

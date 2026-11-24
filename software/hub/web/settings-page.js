@@ -273,6 +273,7 @@ export class SettingsPage {
     this.values = values;
     this.applied = asked;
     this.stamp = stamp;
+    if (this.unsure) this.say('');   // read and shown: what the page shows is the Hub's now
     for (const [path, kept] of Object.entries(this.confirmed)) {
       const had = counted(kept.stamp, stamp) ? stamp.version >= kept.stamp.version : kept.sent < asked;
       if (had) delete this.confirmed[path];
@@ -322,7 +323,9 @@ export class SettingsPage {
     if (asked === this.reads || this.values === undefined) this.adopt(values, asked, stampOf(settings));
     this.fill();
     this.showRadar();
-    this.say('');
+    // not over a save the Hub started again for, with nothing read since: an older opening answered late, its settings
+    // not taken, took the warning away and left the old value under nothing (Codex's review P2O, B-160)
+    if (!this.unsure) this.say('');
     return true;
   }
 
@@ -352,6 +355,7 @@ export class SettingsPage {
     const status = $('set-status');
     status.textContent = text;
     status.dataset.tone = bad ? 'bad' : '';
+    this.unsure = text === SAVED_UNSURE;   // said until a read taken shows the settings as the Hub has them now
   }
 
   change(field, path, type) {
