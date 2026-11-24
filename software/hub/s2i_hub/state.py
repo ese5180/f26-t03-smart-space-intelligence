@@ -229,6 +229,7 @@ class GatewayState:
         self.presence = learned.Presence()   # the learned check on People's choice (tracking.learned)
         self.own = None          # our own tracker on the point cloud (tracking.own_tracker), made when first used
         self.held = None         # (own) a frame's tracks waiting for its cloud, with what came meanwhile
+        self.renumber_notes = []  # what the care watch said as the radar's numbers started again, for the next notes
         self.cloud_seen_ms = None   # (own) when a frame's whole cloud last came
         self.fill = None         # (own_fill) our own tracker, run on every cloud to stand in when the chip has nobody
         self.fill_ids = {}       # (own_fill) its track number: the number it is shown under
@@ -445,7 +446,9 @@ class GatewayState:
         return bool(tracking.get("own_tracker") or tracking.get("own_summaries") or tracking.get("own_fill"))
 
     def _one(self, p, now_ms):
-        return self._serve(self._packet(p, now_ms) + self._review(now_ms), now_ms)
+        notes = self._packet(p, now_ms)
+        moved, self.renumber_notes = self.renumber_notes, []
+        return self._serve(moved + notes + self._review(now_ms), now_ms)
 
     def _own_packet(self, p, now_ms):
         """tracking.own_tracker: the tracks are made here from the point cloud (tracker.py), so a frame's tracks packet
@@ -804,7 +807,7 @@ class GatewayState:
         else into bed under the same number put it out (review 30A)."""
         self.services.forget_tracks()
         self.routines.forget_tracks()
-        self.care.renumbered()
+        self.renumber_notes += self.care.renumbered()   # handed on first with the packet's notes (_one, tick)
         self.postures.forget()
         # Who was seen together stays, to go by its own time: a pair of numbers seen together before only keeps one lost
         # in bed from being taken for found, the safe side for the night in bed. Cleared here, a new link said late
@@ -1167,7 +1170,7 @@ class GatewayState:
         return notes
 
     def tick(self, now_ms):
-        notes = []
+        notes, self.renumber_notes = self.renumber_notes, []
         if (self.connected and (self.info_ms is None or self.info_ms < self.connected_ms) and not self.info_silent and not self.info_held
                 and now_ms - self.connected_ms >= INFO_WAIT_MS):
             self.info_silent = True

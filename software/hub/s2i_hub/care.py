@@ -85,6 +85,7 @@ class Watch:
         self.lost = False
         self.floor_ms = None     # when they were first read on the floor
         self.low_out_ms = None   # when last read low outside every drawn bed and sofa area
+        self.renumbered = False  # kept over the radar's numbers starting again: only someone looking ends it
         self.abrupt_ms = None    # when an abrupt stop was seen, carried to the watch that follows an upright reading
         self.acked = False       # quiet because someone acknowledged, not because they waved
         self.rose = False        # read up near where they were on the floor for RISE_MS, with no jump on the way
@@ -111,23 +112,30 @@ class CareWatch:
         self.in_area = {}        # track -> since when its point has been inside a drawn bed or sofa area, without a break
 
     def renumbered(self):
-        """The radar's track numbers start again: a number heard before is someone else's now. Each concern goes on
-        under a key no track has, lost, so it is still asked about and told of on time (tick), and a track of the new
-        numbers where it was takes it over only as _adopt lets one: shown down again before it may show them up. Kept
-        under its old number, the concern about someone down was ended as "upright" by whoever the radar gave that
-        number next, standing beside them (review of P3M). A watch with no concern goes; so does what each number did in
-        a bed or sofa area (review of P3L)."""
+        """The radar's track numbers start again: a number heard before is someone else's now. Returns the notes.
+
+        Each concern goes on under a key no track has, lost, told in a care.adopted note so that what keeps concerns by
+        their track (the voice, the strip, whose a rehearsal's is) moves with it: moved silently, a rehearsal's question
+        went on to staff as a real alert (review of P3N). Kept under its old number, it was ended as "upright" by whoever
+        the radar gave that number next, standing beside them (review of P3M); taken over by someone else beside them
+        who went low for 8 s and got up, it was too (review of P3N). Nothing after new numbers says which track is
+        whose, so such a concern is still asked about and told of on time, under any track that takes it over or none,
+        and only someone looking ends it (acknowledge). A watch with no concern goes; so does what each number did in a
+        bed or sofa area (review of P3L)."""
+        notes = []
         self.in_area.clear()
         for track in [key for key in self.watches if isinstance(key, int) and key >= 0]:   # spare keys are below 0
             watch = self.watches.pop(track)
             if watch.stage != OK or self._down(watch):
-                watch.lost = True
+                watch.lost = watch.renumbered = True
                 self._unseen(watch)
                 self.spare -= 1
                 self.watches[self.spare] = watch
+                notes.append(("care.adopted", {**self._detail(self.spare, watch), "was": track}))
         self.took.clear()
         self.spiked.clear()
         self.recent.clear()
+        return notes
 
     def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
         self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
@@ -181,6 +189,13 @@ class CareWatch:
             notes.append(("care.cleared", {**self._voice_detail(), "reason": reason}))
             self.called_ms = None
         for track, watch in list(self.watches.items()):
+            if watch.renumbered:
+                # kept over new numbers, so nothing after could end it: looked at, it ends. Someone still down is a new
+                # track's own concern from its first frame low (renumbered)
+                if watch.stage != OK:
+                    notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
+                del self.watches[track]
+                continue
             if watch.stage == OK and reason != "off":
                 continue
             if watch.stage != OK:
@@ -503,6 +518,11 @@ class CareWatch:
             crossed = self._crossed(watch, x, y, t_ms)
             notes += self._rejoin(track, x, y, t_ms)
             watch = self.watches[track]
+            if watch.renumbered:
+                # a concern from before the radar's numbers started again, taken over by this track: nothing says this is
+                # them, so nothing it does ends it; it is asked about and told of on time (renumbered)
+                notes += self._escalate(track, watch, t_ms)
+                continue
             area = lying_area(x, y)
             if area:
                 inside_since = self.in_area.setdefault(track, t_ms)
@@ -599,7 +619,8 @@ class CareWatch:
                     notes.append(("care.cleared", {**self._detail(track, watch), "reason": "left"}))
                 continue
             watch.lost = True
-            if watch.stage == CHECK and not self._down(watch) and self._up_nearby(track, watch, targets, posture, heard):
+            if (watch.stage == CHECK and not self._down(watch) and not watch.renumbered
+                    and self._up_nearby(track, watch, targets, posture, heard)):
                 # Never for someone down: a track up beside a lost floor concern took it away, asked about or not, and
                 # held its alert back while it stood there (review of 11/23, B-007). Someone beside them is not them.
                 notes += self._upright(track, watch, t_ms, "someone_there", SOMEONE_THERE_MS)

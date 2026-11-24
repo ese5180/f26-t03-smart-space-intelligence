@@ -253,6 +253,26 @@ class PrivateAreas(unittest.TestCase):
             self.assertEqual(self.given(hub, self.replaying(hub, []), self.FRAME), [1, 2])
             self.assertFalse(hub.replay_hidden)
 
+    def test_a_rehearsal_concern_moved_over_new_numbers_stays_the_rehearsals(self):
+        """Review of P3N: the radar's numbers started again under a rehearsal's question; moved silently to a key no
+        track has, it went on to staff as a real alert. Told as care.adopted, whose it is moves with it."""
+        from s2i_hub.care import concern_key
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(55_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            asked = next(d for _, kind, d in room.notes if kind == "care.check")
+            hub.concern_owner[room.state.id] = {concern_key(asked): True}   # the rehearsal's
+            room.state._new_tracks()
+            moved = room.state.tick(56_000)
+            adopted = [d for kind, d in moved if kind == "care.adopted"]
+            self.assertEqual([d["was"] for d in adopted], [1])
+            for detail in adopted:
+                hub._judge_rehearsal(room.state, "care.adopted", detail, 56_000)
+            alert = {**asked, "track": adopted[0]["track"]}
+            self.assertTrue(hub._judge_rehearsal(room.state, "care.alert", alert, 120_000), "still the rehearsal's")
+
     def test_no_layout_can_be_named_for_a_raw_recording(self):
         """Review of P3L: a layout named for it still went with the radar's place now and any change to the room
         meanwhile. A raw recording's people stay hidden; the replay request takes no layout."""
