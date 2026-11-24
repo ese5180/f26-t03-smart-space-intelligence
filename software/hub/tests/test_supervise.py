@@ -39,7 +39,7 @@ class Supervise(unittest.TestCase):
         self.assertEqual((last, waits), (ALREADY_RUNNING, []))
 
     def test_a_closing_is_kept_when_the_log_cannot_say_so(self):
-        """Codex's review of 3db1049: the Hub ended with 0, writing that to the log failed, and it was started again."""
+        """Review of 3db1049: the Hub ended with 0, writing that to the log failed, and it was started again."""
         from s2i_hub import supervise as S
         real = S.say
 
@@ -62,7 +62,7 @@ class Supervise(unittest.TestCase):
 
 class RealStart(unittest.TestCase):
     def test_a_hub_that_cannot_take_its_port_ends_with_did_not_start_and_keeps_the_last_marker(self):
-        """Codex's review of aea101d: a failed start ended with 0, so supervise never tried again, and it used up the
+        """Review of aea101d: a failed start ended with 0, so supervise never tried again, and it used up the
         last Hub's marker as if it had started."""
         import json
         import socket

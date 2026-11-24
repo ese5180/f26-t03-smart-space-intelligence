@@ -20,7 +20,7 @@ export const SAFETY = {
 
 // What the rooms' radars are doing while switched off or paused, as their gateways say (B-040): it said "the radar
 // has stopped" while the radar went on measuring. Each gateway says "measuring", "stopping", "stopped" or "unknown".
-// "stopped" only once the radar node's own frame count has stood still (Codex's review of 9067454).
+// "stopped" only once the radar node's own frame count has stood still (review of 9067454).
 const RADAR_CLAUSE = {
   stopped: 'the radar has stopped',
   stopping: 'the radar is being stopped',

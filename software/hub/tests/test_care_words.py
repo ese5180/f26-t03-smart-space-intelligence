@@ -1,5 +1,5 @@
 """What the alarm card and bar say of a live room, practice and a recording, from app.js's own functions run in Node:
-a replay said "Staff have been told. Please go and look." of a moment long past (Codex's review 14, B-034)."""
+a replay said "Staff have been told. Please go and look." of a moment long past (review 14, B-034)."""
 import json
 from pathlib import Path
 import subprocess
@@ -20,7 +20,7 @@ class CareWords(unittest.TestCase):
         live, practice, replay, replay_check, replay_voice, lost, lost_replay, lost_note = [
             json.loads(line) for line in done.stdout.splitlines()]
         self.assertTrue(lost["title"].startswith("Last heard:"), "with S²I Hub not updating the page (B-075)")
-        self.assertTrue(lost_replay["title"].startswith("Recording:"), "a recording says what it is (Codex's review 18A)")
+        self.assertTrue(lost_replay["title"].startswith("Recording:"), "a recording says what it is (review 18A)")
         self.assertNotIn("go and look", lost_replay["stale"])
         self.assertIn("go and look", lost_note["stale"])
         self.assertEqual(live["title"], "Someone may need help")
@@ -38,7 +38,7 @@ ANNOUNCE = Path(__file__).resolve().parent / "js" / "announce_care.js"
 
 @unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
 class AnnounceCare(unittest.TestCase):
-    """Codex's review 19B, B-083: the card and the bar wrote their titles to the one region in turn at every redraw,
+    """Review 19B, B-083: the card and the bar wrote their titles to the one region in turn at every redraw,
     and an alarm begun with the same title as one just ended was not said."""
 
     def test_one_title_once_for_each_concern_and_stage(self):
@@ -56,7 +56,7 @@ class AnnounceCare(unittest.TestCase):
         self.assertEqual(steps["two rooms"], ["", "Someone may need help (Room 12)"], "the louder, with its room")
         self.assertEqual(steps["practice"], ["", "Practice: someone may need help"])
         self.assertEqual(steps["practice, then a real alarm"], ["", "Someone may need help (Gateway)"],
-                         "a real room's before practice of the same stage (Codex's review 22C)")
+                         "a real room's before practice of the same stage (review 22C)")
 
 
 PUT_BACK = Path(__file__).resolve().parent / "js" / "settings_put_back.js"
@@ -65,7 +65,7 @@ PUT_BACK = Path(__file__).resolve().parent / "js" / "settings_put_back.js"
 @unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
 class SettingsPutBack(unittest.TestCase):
     def test_a_late_refusal_puts_back_its_own_field_only(self):
-        """Codex's review 19B, B-081: the room name refused after the cursor had moved on, and 22:4 being typed in the
+        """Review 19B, B-081: the room name refused after the cursor had moved on, and 22:4 being typed in the
         night's start went back to 21:00."""
         command, env = runtime()
         done = subprocess.run([*command, str(PUT_BACK), str(WEB / "settings-page.js")], env=env, capture_output=True,
@@ -73,44 +73,44 @@ class SettingsPutBack(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
         said = json.loads(done.stdout)
         self.assertEqual(said["other_field"], {"room": "Room 1", "from": "22:4"})
-        self.assertEqual(said["same_field"], "22:4", "typed in again while refused, it keeps the new words (Codex's 22C)")
+        self.assertEqual(said["same_field"], "22:4", "typed in again while refused, it keeps the new words (review 22C)")
         self.assertEqual(said["in_turn"], {"in_the_air": 1, "sent": ["22:00", "23:00"], "shown": "23:00", "kept": "23:00"},
-                         "one save of a field at a time, the Hub given them in order (Codex's reviews 23C, 24C)")
+                         "one save of a field at a time, the Hub given them in order (reviews 23C, 24C)")
         self.assertEqual(said["refused_then_saved"], {"shown": "23:30", "error": ""},
                          "no error left under the later value saved")
         self.assertEqual(said["queued_value"], {"sent": ["22:00", "23:00"], "shown": "20:00"},
-                         "a queued save sends what was given, and what is being typed stays (Codex's review 25C)")
+                         "a queued save sends what was given, and what is being typed stays (review 25C)")
         self.assertEqual(said["two_fields"], {"each": {"room": "East wing", "from": "23:00"}, "room": "East wing",
                                               "from": "23:00"},
-                         "each field as saved, then the last read asked, not an earlier one come late (Codex's review 26C)")
+                         "each field as saved, then the last read asked, not an earlier one come late (review 26C)")
         self.assertEqual(said["reopened"], {"room": "East wing", "field": "East wing"},
-                         "an older read on opening is not put back over a newer save (Codex's review 27C)")
+                         "an older read on opening is not put back over a newer save (review 27C)")
         self.assertEqual(said["reopened_quiet"], {"room": "West wing", "field": "West wing"},
                          "nothing saved meanwhile: what the Hub has is taken")
         self.assertEqual(said["restarted"], {"after_late": "New saved value", "room": "New saved value", "from": "21:00"},
-                         "the Hub started again: the read after the last save shows what it has (Codex's review 28C)")
+                         "the Hub started again: the read after the last save shows what it has (review 28C)")
         self.assertEqual(said["unnumbered"], {"room": "East wing", "field": "East wing"},
-                         "no numbers: a save shown while reading keeps the read off (Codex's review 28C)")
+                         "no numbers: a save shown while reading keeps the read off (review 28C)")
         self.assertEqual(said["overlapped"], {"after_late": "Live room from B", "room": "Confirmed on B", "height": 2},
-                         "the last open() is shown, and the running Hub's save after it (Codex's review 29C)")
+                         "the last open() is shown, and the running Hub's save after it (review 29C)")
         self.assertEqual(said["same_number"], {"room": "C saved value", "field": "C saved value"},
-                         "two runs under one number: the read asked last (Codex's review 30C)")
+                         "two runs under one number: the read asked last (review 30C)")
         self.assertEqual(said["interleaved"], {"before_read": "C saved value", "room": "C saved value", "field": "C saved value"},
-                         "a read sent after a save, answered by the Hub before, is not shown over it (Codex's review 31C)")
+                         "a read sent after a save, answered by the Hub before, is not shown over it (review 31C)")
         self.assertEqual(said["first_load"], {"said": "Saved.", "field": "23:00", "shown": "23:00"},
-                         "saved before the first read was in: saved, and kept over that older read (Codex's review 32C)")
+                         "saved before the first read was in: saved, and kept over that older read (review 32C)")
         self.assertEqual(said["overtaken"], {"between": "21:00", "said": "Saved.", "field": "23:00", "shown": "23:00",
                                              "room": "East wing"},
-                         "a save the Hub had after a read it answered first is kept over that read (Codex's review 33C)")
+                         "a save the Hub had after a read it answered first is kept over that read (review 33C)")
         self.assertEqual(said["counted_late"], {"shown": "Value from other tab", "field": "Value from other tab"},
-                         "a save's answer older by the Hub's count than a read shown is not shown (Codex's review 32C)")
+                         "a save's answer older by the Hub's count than a read shown is not shown (review 32C)")
         self.assertEqual(said["across_runs"], {"said": "Saved. S²I Hub started again meanwhile: reload the page to see the "
                                                         "settings as it has them now."},
-                         "saved by a Hub started again, the read after failing: said so (Codex's review 34C, B-160)")
+                         "saved by a Hub started again, the read after failing: said so (review 34C, B-160)")
         self.assertEqual(said["across_runs_read"], {"said": "Saved.", "room": "New room"})
         self.assertEqual(said["across_runs_late_open"], {
             "said": "Saved. S²I Hub started again meanwhile: reload the page to see the settings as it has them now.",
-            "then": "", "room": "New room"}, "kept through an older opening, gone once a read is taken (Codex's P2O)")
+            "then": "", "room": "New room"}, "kept through an older opening, gone once a read is taken (review P2O)")
         self.assertEqual(said["unread"], {"read_it": False, "said": "S²I Hub is not responding. Try again in a moment.", "values": True},
                          "opened while the Hub does not answer: said, and nothing filled (review C5-13, B-082)")
         for reread in ("fails", "answers"):
@@ -124,7 +124,7 @@ CLOSING = Path(__file__).resolve().parent / "js" / "closing_back.js"
 @unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
 class ClosingBack(unittest.TestCase):
     def test_a_look_answered_after_back_opens_nothing(self):
-        """Codex's review 19B, B-076: two looks in the air; the first said the Hub was back, Back was pressed, and the
+        """Review 19B, B-076: two looks in the air; the first said the Hub was back, Back was pressed, and the
         slower one opened the closed screen again."""
         command, env = runtime()
         done = subprocess.run([*command, str(CLOSING), str(WEB / "closing.js")], env=env, capture_output=True,
@@ -132,12 +132,12 @@ class ClosingBack(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
         looks, first, after, other, hanging = json.loads(done.stdout)
         self.assertEqual(hanging, {"hanging": {"asked_while_hanging": 1, "title": "S²I Hub is running again"}},
-                         "a look whose answer never ends is given up, and the next one goes (Codex's review 23C)")
+                         "a look whose answer never ends is given up, and the next one goes (review 23C)")
         self.assertEqual(looks, {"looks_in_the_air": 1}, "one look at a time")
         self.assertEqual((first["after_first"], first["title"]), ("shown", "S²I Hub is running again"))
         self.assertEqual(after, {"after_back": "hidden"})
         self.assertEqual(other, {"other_program": "S²I Hub is closed"},
-                         "another program answering 200 is not the Hub back (Codex's review 22C)")
+                         "another program answering 200 is not the Hub back (review 22C)")
 
 
 EVENTS = Path(__file__).resolve().parent / "js" / "events_kept.js"
@@ -146,7 +146,7 @@ EVENTS = Path(__file__).resolve().parent / "js" / "events_kept.js"
 @unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
 class EventsKept(unittest.TestCase):
     def test_history_keeps_to_its_limit_whichever_way_it_grows(self):
-        """Codex's review 19B, B-077: Show earlier five times from the first page left 1200 in the list and the table."""
+        """Review 19B, B-077: Show earlier five times from the first page left 1200 in the list and the table."""
         command, env = runtime()
         done = subprocess.run([*command, str(EVENTS), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)
@@ -154,45 +154,45 @@ class EventsKept(unittest.TestCase):
         (earlier, live, latest, many, crossed, waiting, same_group, failed, other_room, twice, quiet, trimmed, arrived,
          chosen_again, back_again, group) = json.loads(done.stdout)
         self.assertEqual(chosen_again, {"chosen_again": {"behind_again": True, "kept": True, "newest": 1351, "behind": False}},
-                         "the room shown chosen again keeps what came for Show latest (Codex's review 31C)")
+                         "the room shown chosen again keeps what came for Show latest (review 31C)")
         self.assertEqual(back_again, {"back_again": {"after_old": {"count": 1, "paged": False, "oldest": 1352},
                                                      "asked_after": 2, "newest": 1352, "oldest": 1001, "count": 201}},
-                         "an earlier page asked before the room was chosen again is not taken (Codex's review 31C)")
+                         "an earlier page asked before the room was chosen again is not taken (review 31C)")
         self.assertEqual(arrived, {"arrived": {"asked_page": 1, "kept": [1341, 1342], "newest": 1342, "count": 202}},
-                         "the new room's alarms before and while its first page comes stay (Codex's review 30C)")
+                         "the new room's alarms before and while its first page comes stay (review 30C)")
         self.assertEqual(trimmed, {"trimmed": {"before_earlier": 201, "pushed_off": {"count": 1000, "behind": True, "has_it": False},
                                                "kept": [1311, 1312], "newest": 1312, "behind": False}},
-                         "an alarm pushed off the newest end by Show earlier comes back with Show latest (Codex's 29C)")
+                         "an alarm pushed off the newest end by Show earlier comes back with Show latest (review 29C)")
         self.assertEqual(twice, {"twice": {"behind_twice": True, "kept_alarm": True, "newest": 1301, "behind": False}},
-                         "Show latest again keeps what came for the first (Codex's review 28C)")
+                         "Show latest again keeps what came for the first (review 28C)")
         self.assertEqual(quiet, {"quiet": {"behind_quiet": True, "after_failing": False, "kept_alarm": True,
                                            "newest": 1302}},
                          "what came while behind waits for a Show latest that works")
         self.assertEqual(other_room, {"other_room": {"behind_room": True, "asked_rooms": 2, "has_other": False,
                                                      "newest": 1200, "count": 200}},
-                         "another room's list has none of the last room's alarms (Codex's review 27C)")
+                         "another room's list has none of the last room's alarms (review 27C)")
         self.assertEqual(failed, {"failed_latest": {"behind": True, "latest_shown": True, "unchanged": True}},
-                         "a failed Show latest leaves the list as it was, nothing after a gap (Codex's review 26C)")
+                         "a failed Show latest leaves the list as it was, nothing after a gap (review 26C)")
         self.assertEqual(same_group, {"same_group": {"behind_before": True, "kept_alarm": True, "behind": False}},
-                         "Show latest in the same group keeps an alarm that comes meanwhile (Codex's review 25C)")
+                         "Show latest in the same group keeps an alarm that comes meanwhile (review 25C)")
         self.assertEqual(waiting, {"waiting": {"asked_earlier": 0, "kept_alarm": True, "behind": False,
                                                "newest": 5001, "count": 201}},
-                         "the group's from the ask: its alarm kept, no earlier page asked for (Codex's review 24C)")
+                         "the group's from the ask: its alarm kept, no earlier page asked for (review 24C)")
         self.assertEqual(group, {"group": 201, "kinds": ["care.alert"], "behind": False, "newest": 5000 + 9999},
-                         "another group starts its own list, and a new alarm goes in (Codex's review 23C)")
+                         "another group starts its own list, and a new alarm goes in (review 23C)")
         self.assertEqual(crossed["over_latest"], {"count": 1000, "newest": 6201, "behind": False, "earlier_shown": True},
-                         "the latest page and what came after it, past EVENTS_KEPT: the newest kept (Codex's review 28C)")
+                         "the latest page and what came after it, past EVENTS_KEPT: the newest kept (review 28C)")
         # the latest page, 4801 to 5000, and the 1200 that came over the socket beyond the stand-in store's newest (5002 to
         # 6201), pushed off by Show earlier and kept for Show latest: the newest 1000, up to 6201, the last one seen
-        # (Codex's review 29C); nothing of the earlier page answered after it, all of which is 4800 or less
+        # (review 29C); nothing of the earlier page answered after it, all of which is 4800 or less
         self.assertEqual({k: v for k, v in crossed.items() if k != "over_latest"},
                          {"crossed": 1000, "behind": False, "oldest": 5202, "newest": 6201},
-                         "an earlier page answered after Show latest is not mixed in (Codex's review 22C)")
+                         "an earlier page answered after Show latest is not mixed in (review 22C)")
         self.assertEqual(earlier, {"after_earlier": 1000, "behind": True, "latest_shown": True, "oldest": 3801,
                                    "newest": 4800}, "further back, the newest go; Show latest is offered")
         self.assertEqual(live["after_live"], 1000, "showing earlier ones, a new one waits for Show latest")
         self.assertEqual(latest, {"after_latest": 201, "behind": False, "newest": 5001},
-                         "the one that came while behind is kept for Show latest, in the store or not (Codex's 28C)")
+                         "the one that came while behind is kept for Show latest, in the store or not (review 28C)")
         self.assertEqual(many, {"after_many_live": 1000, "rows": 1000})
 
 
@@ -202,7 +202,7 @@ NIGHT = Path(__file__).resolve().parent / "js" / "night_words.js"
 @unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
 class NightWords(unittest.TestCase):
     def test_a_room_found_empty_is_not_still_in_bed(self):
-        """Codex's review 24A, B-094: when they got up unknown, the room found empty, read "still there"."""
+        """Review 24A, B-094: when they got up unknown, the room found empty, read "still there"."""
         command, env = runtime()
         done = subprocess.run([*command, str(NIGHT), str(WEB / "app.js")], env=env, capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=60)

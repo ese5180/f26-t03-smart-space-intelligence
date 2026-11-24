@@ -32,7 +32,7 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 def web_build(folder=WEB):
     """Which build of the page this Hub serves: its files' names and what is in them. A page from an earlier build, kept
     open through an update, ran its old code against the new Hub (review C5-22, B-132); by their sizes and times, a
-    file changed in the same length at the same time was the same build (Codex's review P2A)."""
+    file changed in the same length at the same time was the same build (review P2A)."""
     import hashlib
     digest = hashlib.sha256()
     for path in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
@@ -42,7 +42,7 @@ def web_build(folder=WEB):
 
 class FreshFiles(StaticFiles):
     """The page's files, each sent whole every time it is asked for. Told "not modified" by their size and time, a script
-    changed in the same length at the same time was kept from before by a page that had it (Codex's review P2B, B-132)."""
+    changed in the same length at the same time was kept from before by a page that had it (review P2B, B-132)."""
 
     def is_not_modified(self, response_headers, request_headers):
         return False
@@ -529,7 +529,7 @@ def create_app(hub):
             return JSONResponse({"detail": "Foreign origin"}, status_code=403)
         response = await call_next(request)
         # An updated Hub must not meet a page kept from before: nothing kept at all, for no file is told apart by its
-        # size and time alone (Codex's review P2B, B-132: "no-cache" let a page check its old script and keep it).
+        # size and time alone (review P2B, B-132: "no-cache" let a page check its old script and keep it).
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -553,7 +553,7 @@ def create_app(hub):
         try:
             return await hub.close_once()
         finally:
-            hub.quit()   # whatever closing met, the Hub ends (Codex's review 9, B-041)
+            hub.quit()   # whatever closing met, the Hub ends (review 9, B-041)
 
     @app.post("/api/close", status_code=202)
     async def close_everything():
@@ -594,8 +594,8 @@ def create_app(hub):
         real = hub.states[gateway].kind == "gateway"
         in_db = gateway in timeline.stored, real and "hub" in timeline.stored
         # what only memory has, taken before SQLite is read: practice and replays, and what is still waiting to be
-        # written (Codex's review 19B). Taken after, an entry written meanwhile, and gone from memory, was in neither
-        # (Codex's review 22A); taken first, it is in this, or written before the read and in that
+        # written (review 19B). Taken after, an entry written meanwhile, and gone from memory, was in neither
+        # (review 22A); taken first, it is in this, or written before the read and in that
         kept = timeline.in_memory(gateway, INCIDENT_KINDS, 20_000, since)
         kept_started = timeline.in_memory("hub", ["hub.started"], 1000, since) if real else []
 
@@ -643,7 +643,7 @@ def create_app(hub):
         known_room(room)
         now = hub.rooms.current()["version"]
         if layout.base_version is not None and layout.base_version != now:
-            # with the version saved now, which a page asking again goes by (Codex's review P2F)
+            # with the version saved now, which a page asking again goes by (review P2F)
             raise HTTPException(409, {"message": "The areas were saved again somewhere else since these changes began.",
                                       "version": now})
         return hub.save_layout([zone.model_dump() for zone in layout.zones])
@@ -709,7 +709,7 @@ def create_app(hub):
         return {**hub.insights.report(day), "days": hub.insights.days(), "week": hub.insights.week(day) if agreed else []}
 
     # which change of the settings an answer shows, counted in this run of the Hub, and which run: a read the Hub
-    # answered before a save sent earlier, shown first, put that save back (Codex's review 33C)
+    # answered before a save sent earlier, shown first, put that save back (review 33C)
     def versioned(response):
         response.headers["X-Settings-Version"] = str(getattr(hub, "settings_version", 0))
         response.headers["X-Hub-Run"] = str(getattr(hub, "run_token", ""))
@@ -1091,7 +1091,7 @@ def create_app(hub):
             hub.unsubscribe(queue)
 
     # The page says which build it is: the first state it heard could be from a Hub updated since it was loaded, and
-    # that was taken for its own (Codex's review P2A, B-132).
+    # that was taken for its own (review P2A, B-132).
     @app.get("/", include_in_schema=False)
     @app.get("/index.html", include_in_schema=False)
     async def page():

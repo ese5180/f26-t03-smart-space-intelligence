@@ -64,15 +64,15 @@ export class Closing {
     if (!this.closed) this.finished([]);
     clearInterval(this.looking);
     const round = ++this.round;
-    let asking = false;   // one look at a time: two in the air, the slower one came back after Back (Codex's review 19B)
+    let asking = false;   // one look at a time: two in the air, the slower one came back after Back (review 19B)
     this.looking = setInterval(async () => {
       if (asking) return;
       asking = true;
-      // given up after LOOK_FOR_MS: an answer whose body never ended held every look after it (Codex's review 23C)
+      // given up after LOOK_FOR_MS: an answer whose body never ended held every look after it (review 23C)
       const stop = new AbortController();
       const late = setTimeout(() => stop.abort(), LOOK_FOR_MS);
       try {
-        // the Hub, by its own answer: any page that answers 200 on the port was taken for it (Codex's review 22C)
+        // the Hub, by its own answer: any page that answers 200 on the port was taken for it (review 22C)
         const answer = await fetch('/api/windows', {cache: 'no-store', signal: stop.signal});
         const said = answer.ok ? await answer.json().catch(() => null) : null;
         const there = said !== null && typeof said === 'object' && 'open' in said;

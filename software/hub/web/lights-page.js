@@ -61,7 +61,7 @@ function paint(canvas, pixels) {
   if (!width || !height) return;
   if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, {width, height});
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;   // no 2D graphics here: nothing drawn, and the page still starts (Codex's review of fac9b7a)
+  if (!ctx) return;   // no 2D graphics here: nothing drawn, and the page still starts (review of fac9b7a)
   ctx.clearRect(0, 0, width, height);
   const pitch = width / pixels.length;
   const size = Math.min(pitch * .62, height * .5);
@@ -334,8 +334,8 @@ export class LightsPage {
   show(hub) {
     const gateway = this.source();
     const lights = gateway?.lights;
-    // what it shows as the light node said; what it is asked while that is not known, said so (Codex's review 11)
-    // what it shows as the light node said; what it is asked while that is not known, said so (Codex's reviews 11, 12)
+    // what it shows as the light node said; what it is asked while that is not known, said so (review 11)
+    // what it shows as the light node said; what it is asked while that is not known, said so (reviews 11, 12)
     const shown = lights?.showing;
     const pending = lights && lights.wanted !== shown && ['asking', 'alarm'].includes(lights.wanted);
     let [title, why] = SHOWING[pending ? lights.wanted : shown] ?? ['', ''];

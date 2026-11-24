@@ -262,7 +262,7 @@ class GatewayState:
         self.anchor = None
         # The night path's light no longer by track numbers: frames stopped, whoever lit it may come back under another
         # number and another under theirs, before a new run of the radar is known (its new link said late). Its time
-        # holds; back in that bed under that number, someone else put it out after 13 s (Codex's review 37A).
+        # holds; back in that bed under that number, someone else put it out after 13 s (review 37A).
         self.services.forget_tracks()
         self.rest_tracks, self.tracks_seen = {}, set()
         resting = next((z for z in self.zones.zones for (zone, _), presence in self.zones.present.items()
@@ -321,8 +321,8 @@ class GatewayState:
 
     def _in_bed_area(self, now_ms):
         """Anyone in a bed area in the frame now, held by it yet or not: by the bed's edge, held by a walkway drawn over
-        it before the bed had them, they were taken for up (Codex's review 27A). Only for the morning rule to wait on:
-        one frame of it after getting out of bed is not being back in it (Codex's review 28A)."""
+        it before the bed had them, they were taken for up (review 27A). Only for the morning rule to wait on:
+        one frame of it after getting out of bed is not being back in it (review 28A)."""
         if not self._frame_is_fresh(now_ms) or not self.frame:
             return False
         beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
@@ -332,8 +332,8 @@ class GatewayState:
     def _in_bed(self):
         """A track held by a bed area, last seen in it, any of them (two can be drawn over each other). Not the area's
         own state, which stays occupied EMPTY_MS after the last one left: out of the only bed and then out of sight, up
-        was let go in those seconds (Codex's review 24A). By where it was last seen, not whether it is seen this very
-        frame: a moment unseen in the larger of two beds took someone out of the smaller for up (Codex's review 25A)."""
+        was let go in those seconds (review 24A). By where it was last seen, not whether it is seen this very
+        frame: a moment unseen in the larger of two beds took someone out of the smaller for up (review 25A)."""
         beds = {zone["id"]: zone for zone in self.zones.zones if zone.get("kind") == "bed"}
         for (zone_id, _), presence in self.zones.present.items():
             zone = beds.get(zone_id)
@@ -358,7 +358,7 @@ class GatewayState:
     def _up_out_of_bed(self, now_ms):
         """Someone seen now outside every bed area, with every bed known empty: for the morning rule, up (B-095). Known
         empty, not only not occupied: the first frame after a link came back, its bed still unknown, read someone lying
-        in it as up, and nothing took that back once the bed said occupied (Codex's review 19B). Outside by where they
+        in it as up, and nothing took that back once the bed said occupied (review 19B). Outside by where they
         are, with the margin a track must clear to leave an area, not by the area that holds them: one not yet held by
         the bed they are in is in it all the same."""
         beds = [zone for zone in self.zones.zones if zone.get("kind") == "bed"]
@@ -403,7 +403,7 @@ class GatewayState:
     def wants_info(self):
         """Ask once per connection; ask again while an image that answers is unconfirmed, and, a few times, while one
         that sends BOOT_KEY (0.3.21 on) has not yet: lost from a batch, it left the board refused a USB write until the
-        link was made again (Codex's review 10, B-029)."""
+        link was made again (review 10, B-029)."""
         if self.version is not None and self.confirmed is False:
             return True
         if self.boot_key is None and self.version and version_tuple(self.version) >= BOOT_KEY_FROM and self.key_asks < KEY_ASKS:
@@ -586,7 +586,7 @@ class GatewayState:
     def _for_each(notes, before, held):
         """The notes the night path hears: of the bed areas, each one's first into a bed and out of the last, all of
         them as one bed for that one (two can be drawn over each other: out of one, in the other, is not getting up,
-        Codex's review 26A). Someone else's getting up, the resident still in bed, is a way to light all the same:
+        Review 26A). Someone else's getting up, the resident still in bed, is a way to light all the same:
         with the beds as one for the room, the second one out of bed went in the dark (review of 11/23)."""
         bed = [i for i, (kind, detail) in enumerate(notes) if kind in ("zone.entered", "zone.left") and detail.get("kind") == "bed"]
         if not bed:
@@ -607,12 +607,12 @@ class GatewayState:
         """The notes the routines hear: of the bed areas, all of them as one bed for the room, only the first one into a
         bed of a room with nobody in one, and the last one out, once a frame. History has each; the rules took one of
         two beds drawn over each other for the bed, and out of it, still in the other, ended the night in bed and was
-        taken for up (Codex's review 26A); and their night is the room's, so someone else out of another bed ended it
-        with the resident still in theirs (Codex's review 27A).
+        taken for up (review 26A); and their night is the room's, so someone else out of another bed ended it
+        with the resident still in theirs (review 27A).
 
         The last one out is lost in bed, for the rules, if anyone was lost in a bed since and not found in it again:
         the resident lost in theirs and someone else out of another in the same frame, the last of the two the rules
-        heard was the one up, and the night in bed ended (Codex's review 28A)."""
+        heard was the one up, and the night in bed ended (review 28A)."""
         bed = [i for i, (kind, detail) in enumerate(notes) if kind in ("zone.entered", "zone.left") and detail.get("kind") == "bed"]
         beds = [notes[i] for i in bed]
 
@@ -629,21 +629,21 @@ class GatewayState:
                 last, gone_ms = self.zones.departed.get((detail.get("zone"), track)) or ({}, None)
                 at = (last["x_mm"] / 1000, last["y_mm"] / 1000) if "x_mm" in last and "y_mm" in last else None
                 # with those in a bed beside them before they went, who are someone else: the second in a bed 0.44 m
-                # away, held all along, was taken for the first found (Codex's review 31A). Before they went, not
+                # away, held all along, was taken for the first found (review 31A). Before they went, not
                 # before their leaving was said a second later: one in their place in that second was taken for
-                # someone beside them (Codex's review 32A).
+                # someone beside them (review 32A).
                 # And anyone seen with them in the TOGETHER_MS before they went, in a bed then or not: a visitor by
-                # the bed, seen with the resident, into the bed after they went, was taken for them found (Codex's
-                # review 33A); and by the last frame they were seen in alone, a visitor missed in that one frame was
-                # (Codex's review 34A).
+                # the bed, seen with the resident, into the bed after they went, was taken for them found (review
+                # 33A); and by the last frame they were seen in alone, a visitor missed in that one frame was
+                # (review 34A).
                 others = frozenset(other for (zone_id, other), presence in self.zones.present.items()
                                    if other != track and presence.confirmed and areas.get(zone_id, {}).get("kind") == "bed"
                                    and (gone_ms is None or presence.first_ms < gone_ms)) | self._seen_with(track, gone_ms)
                 self.bed_lost.add((detail.get("zone"), track, at, others))
         # found again: someone held by a bed now, where one was last seen lost in it, once the whole frame is in. By
         # where they are, not by the areas touching: someone into the far end of a bed drawn 20 cm over the resident's
-        # was taken for the resident found (Codex's review 29A); and checked as each one came in, a new track in the
-        # same frame as the old one's loss, in the same place, was not taken for them (Codex's review 30A)
+        # was taken for the resident found (review 29A); and checked as each one came in, a new track in the
+        # same frame as the old one's loss, in the same place, was not taken for them (review 30A)
         if self.bed_lost:
             seen = {target.get("id") for target in (self.frame or {}).get("targets") or ()}
             here = [(track, presence.last) for (zone_id, track), presence in self.zones.present.items()
@@ -785,7 +785,7 @@ class GatewayState:
         self._new_tracks()
         # Told by the boot id every packet carries, before this one is used: every pair seen together is of the last
         # boot, whatever the gateway's software. Kept, a pair of its numbers kept the resident's new number, out of bed
-        # in plain sight, from being taken for them found (Codex's review P2T, B-159).
+        # in plain sight, from being taken for them found (review P2T, B-159).
         self.together.clear()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
@@ -798,12 +798,12 @@ class GatewayState:
     def _new_tracks(self):
         """The radar's track numbers start again (the gateway or the radar node started again, and the radar's board
         with it): a number heard before is someone else now. The night path held one for whoever lit it, and someone
-        else into bed under the same number put it out (Codex's review 30A)."""
+        else into bed under the same number put it out (review 30A)."""
         self.services.forget_tracks()
         self.routines.forget_tracks()
         # Who was seen together stays, to go by its own time: a pair of numbers seen together before only keeps one lost
         # in bed from being taken for found, the safe side for the night in bed. Cleared here, a new link said late
-        # cleared what was seen in the new run, and the resident was taken for up (Codex's review 35A).
+        # cleared what was seen in the new run, and the resident was taken for up (review 35A).
 
     def _frame_is_fresh(self, now_ms):
         return self.frame is not None and abs(now_ms - self.frame["t_ms"]) <= FRAME_EXPIRY_MS  # abs: the clock can be put back
@@ -972,13 +972,13 @@ class GatewayState:
     def _targets(self, p, now_ms):
         number = p.get("frame")
         # The radar started again without the gateway or its node (subscribed again, its board reset): its track
-        # numbers from the start, both boot ids as they were (Codex's review 31A). Known by the first frame after the
+        # numbers from the start, both boot ids as they were (review 31A). Known by the first frame after the
         # radar was subscribed again with no frames for a while, or by its frame numbers going back by more than a
         # frame or two, whichever comes first: by numbers back near the start alone, a run whose first frames never
-        # came was missed, and a frame out of order near the start was taken for one (Codex's review 32A).
+        # came was missed, and a frame out of order near the start was taken for one (review 32A).
         # Only by what says so: not by gaps in the frames, nor by their pace against a clock. The gateway stamps a
-        # frame when it sends it, not when it was seen, and a gap or a slow send was taken for a new run (Codex's
-        # reviews 35A and 36A). A new run whose first frames never came and whose new link is said late is not known
+        # frame when it sends it, not when it was seen, and a gap or a slow send was taken for a new run (reviews
+        # 35A and 36A). A new run whose first frames never came and whose new link is said late is not known
         # until that is said: that wants the run said in the frames themselves (gateway 0.3.21, not yet).
         last = self.radar_frame
         if last is not None and (self.awaiting_frame or self.radar_away
@@ -1106,16 +1106,16 @@ class GatewayState:
             if node.epoch is not None and p["link_epoch"] != node.epoch:
                 # a new link to the radar: subscribed again, its board reset with it, whether its frames came before
                 # this or not and whatever its link said: told by the age of the last frame alone, a run was missed
-                # when this came early, late, or with the link said subscribed both times (Codex's review 33A). Every
+                # when this came early, late, or with the link said subscribed both times (review 33A). Every
                 # time: kept from it as "the run its frames showed already", a second new link a moment later was
-                # (Codex's review 36A). Said late, what the numbers were taken for in the new run is forgotten too:
+                # (review 36A). Said late, what the numbers were taken for in the new run is forgotten too:
                 # the safe side for each rule (the night path stays lit, the morning asks).
                 self._new_tracks()
                 if self.version is not None and version_tuple(self.version) >= LINK_AHEAD_FROM:
                     # said ahead of the new run's frames, so every pair seen together is of the last run: kept, a
                     # pair of the last run's numbers kept the resident's new number, out of bed in plain sight, from
-                    # being taken for them found, and their getting up went unseen (Codex's review 37A, B-159). From
-                    # older software it can come late, after pairs of the new run, and they stay (Codex's review 35A).
+                    # being taken for them found, and their getting up went unseen (review 37A, B-159). From
+                    # older software it can come late, after pairs of the new run, and they stay (review 35A).
                     self.together.clear()
             if node.link == "subscribed" and p["link"] != "subscribed":
                 self.radar_away = True   # gone: its next frame is of a new run
@@ -1169,7 +1169,7 @@ class GatewayState:
             notes.append(("radar.stale", {}))
         notes += self._review(now_ms) + self.services.tick(now_ms)
         # the one test of whether frames are coming, as occupancy() has: a frame still fresh from a link gone down is not
-        # one (Codex's review 10, B-155)
+        # one (review 10, B-155)
         reporting = not self.framed or self.reporting(now_ms)
         if not reporting:
             notes += self.care.tick(now_ms)

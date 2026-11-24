@@ -7,7 +7,7 @@ to find the prompt and, at the end, `s2i upload`, so the heartbeat with the coun
 
 With more than one gateway on USB, name the one at GATEWAY_IP with --port: the first that answered was taken, and its
 log could be another gateway's (review of 11/23, B-140). A console named, or the only one, that does not answer with
-the prompt is a FAIL: going on without it, the PASS said nothing of the log or the upload (Codex's review 20B). With
+the prompt is a FAIL: going on without it, the PASS said nothing of the log or the upload (review 20B). With
 no gateway on USB at all, --counts-only checks only what the gateway refused, and says so.
 
 The two test events count in Memfault as a real check-in and alert do (room_care_checks, room_care_alerts): run it on

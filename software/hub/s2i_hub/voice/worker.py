@@ -40,7 +40,7 @@ MIN_SILENCE_MS = 450          # a pause this long ends a sentence
 HEARD_ALL = 16                # sentences of all streams waiting: past this the oldest of an earlier stream goes
 HEARD_STALE_S = 30            # and one that has waited this long is let go when its turn comes, the Hub told
 HEARD_KEPT = 8                # sentences of one stream waiting to be written down; past this one is let go, and the
-                              # Hub told. Each stream has its own: the last room's left none for the next (Codex's 19B)
+                              # Hub told. Each stream has its own: the last room's left none for the next (review 19B)
 WRITING_STUCK_S = 45          # one sentence written down for longer than this: the worker stops answering pings
 WAKE_ALONE_S = .7             # this little speech after the keyword spotter fired: the wake word was said on its own
 KWS_DIR = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
@@ -55,7 +55,7 @@ ASR_MODEL = "Qwen/Qwen3-ASR-0.6B-hf"
 def recogniser(models, mode, cuda):
     """Which model writes down what is said, as load takes it and as worker_client.missing looks for it: "cpu" whenever
     its folder is here, "gpu" in full with CUDA and the GPU model here, else "sensevoice". With CUDA and the GPU model
-    not here, load went to fetch it while the check had said SenseVoice would do (Codex's review 22C)."""
+    not here, load went to fetch it while the check had said SenseVoice would do (review 22C)."""
     models = Path(models)
     if (models / ASR_CPU_DIR).exists():
         return "cpu"
@@ -66,12 +66,12 @@ def recogniser(models, mode, cuda):
 
 def whole(snapshot):
     """A model's files all here: its config and its weights, every part of them if they come in parts. A config alone
-    was taken for the model, and the worker went to load it and failed (Codex's review 24C)."""
+    was taken for the model, and the worker went to load it and failed (review 24C)."""
     if not (snapshot / "config.json").is_file():
         return False
     # the weights the loader takes, in its order: safetensors in one file, in parts, then PyTorch in one file, in
-    # parts. An index left beside the one file kept it from being used (Codex's review 26C); and PyTorch's one file
-    # passed while the loader took the safetensors parts the index named, missing (Codex's review 27C)
+    # parts. An index left beside the one file kept it from being used (review 26C); and PyTorch's one file
+    # passed while the loader took the safetensors parts the index named, missing (review 27C)
     for single, index in (("model.safetensors", "model.safetensors.index.json"), ("pytorch_model.bin", "pytorch_model.bin.index.json")):
         if (snapshot / single).is_file():
             return True
@@ -87,7 +87,7 @@ def _parts_here(snapshot, index):
         parts = set(json.loads((snapshot / index).read_text(encoding="utf-8"))["weight_map"].values())
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return False
-    # each part a file name: a null among them stopped the check before SenseVoice was looked at (Codex's review 25C)
+    # each part a file name: a null among them stopped the check before SenseVoice was looked at (review 25C)
     if not parts or not all(isinstance(part, str) and part.strip() and Path(part).name == part for part in parts):
         return False
     return all((snapshot / part).is_file() for part in parts)
@@ -392,7 +392,7 @@ class Worker:
 
     def send(self, *message):
         if message[0] in ("wake", "sentence") and isinstance(message[1], dict):
-            # the stream it was heard in, so the Hub lets go of an earlier one's (Codex's review 15, B-103); a
+            # the stream it was heard in, so the Hub lets go of an earlier one's (review 15, B-103); a
             # sentence written down later says the stream it ended in
             message = (message[0], {"stream": getattr(self, "stream", 0), **message[1]}, *message[2:])
         with self.send_lock:
@@ -460,7 +460,7 @@ class Worker:
 
     def load_gpu_asr(self):
         """The GPU recogniser, or False with what went wrong said, for SenseVoice to be loaded in its place: what the
-        check found here could still fail to load, and the worker never came up (Codex's review 24C)."""
+        check found here could still fail to load, and the worker never came up (review 24C)."""
         torch, np = self.torch, self.np
         try:
             from transformers import AutoModelForMultimodalLM, AutoProcessor
@@ -528,7 +528,7 @@ class Worker:
         """Whether someone is being heard, as the Hub is told it: from the start of a sentence until it has been
         written down and sent, as before the writing had a thread of its own, so that nothing is said into the gap
         (B-121). handed and written are the stream of a sentence handed on or written down. Only this stream's
-        sentences count: the last room's still waiting held the next one as heard (Codex's review 19B). Both threads
+        sentences count: the last room's still waiting held the next one as heard (review 19B). Both threads
         change it."""
         with self.hearing_lock:
             if speaking is not None:
@@ -556,7 +556,7 @@ class Worker:
                 self.send("error", f"recognition: {HEARD_KEPT} sentences waiting, one let go")
                 return
             if len(self.heard) >= HEARD_ALL:
-                # earlier streams' left no end of them ahead of this one: the oldest of them goes (Codex's review 22A)
+                # earlier streams' left no end of them ahead of this one: the oldest of them goes (review 22A)
                 old = next((item for item in self.heard if item[1][4] != stream), None)
                 if old is None:
                     self.tell_hearing(speaking=False)
@@ -582,7 +582,7 @@ class Worker:
                 if not stale:
                     self.writing_since = time.monotonic()
             if stale:
-                # waited too long behind others: what it answered has moved on (Codex's review 22A)
+                # waited too long behind others: what it answered has moved on (review 22A)
                 self.tell_hearing(written=job[4])
                 self.send("error", f"recognition: a sentence of stream {job[4]} waited over {HEARD_STALE_S} s, let go")
                 continue
@@ -753,7 +753,7 @@ class Worker:
                     self.tell_hearing(speaking=True)   # someone is speaking: nothing is said over them (sixth review)
                 ended = event and "end" in event and speech is not None
                 # what the VAD heard as speech, not the buffer with the 0.25 s before it and the pause after it: a
-                # 32 ms blip after a full pre-roll passed the buffer's length (Codex's review 13, B-032)
+                # 32 ms blip after a full pre-roll passed the buffer's length (review 13, B-032)
                 voiced = ((event["end"] if ended else getattr(self.vad, "current_sample", 0)) - voiced_from) if speech is not None else 0
                 if speech is not None and (ended or len(speech) >= MAX_SPEECH_S * RATE):
                     alone = bool(kws_hit and ended and len(speech) - (kws_at or 0) < WAKE_ALONE_S * RATE)

@@ -188,7 +188,7 @@ class Care(unittest.TestCase):
         self.assertTrue(self.care.watches[1].lost)
         notes = self.care.frame([person(z_mm=-1500)], None, lambda track: False, NOON + 30_000, posture=lambda track: "stand")
         notes += self.care.frame([person(z_mm=-1500)], None, lambda track: False, NOON + 40_000, posture=lambda track: "stand")
-        # Up when frames came back is not them getting up: the number may be someone else's now (Codex's review of
+        # Up when frames came back is not them getting up: the number may be someone else's now (review of
         # 3e7d73b). The alert stays until someone looks.
         self.assertNotIn("care.cleared", kinds(notes), "seen up once frames came back")
         self.assertIn(("care.cleared", "acknowledged"), [(k, d["reason"]) for k, d in self.care.acknowledge()])
@@ -255,7 +255,7 @@ class Heights(unittest.TestCase):
         self.assertEqual(postures.of(1), "floor")
 
     def test_a_walk_first_seen_as_the_clock_is_put_back_is_on_the_new_clock(self):
-        """Codex's review 22A: People found the walk in the very frame the clock went back, on the new clock already;
+        """Review 22A: People found the walk in the very frame the clock went back, on the new clock already;
         put back again, it sat them down 6 s early."""
         def first_sitting(put_back, walk_from):
             postures, t, walked_at = Postures(), NOON, None
@@ -274,7 +274,7 @@ class Heights(unittest.TestCase):
                 self.assertLessEqual(abs(first_sitting(True, walk_from) - first_sitting(False, walk_from)), 2)
 
     def test_the_clock_put_back_in_a_replay_holds_up_no_move(self):
-        """Codex's review 21A: the walk People said it saw kept its time from before the clock went back, and the track
+        """Review 21A: the walk People said it saw kept its time from before the clock went back, and the track
         read standing 6 s longer before it sat down. Through GatewayState, People's own walk included."""
         from tests.test_state import targets
 
@@ -349,7 +349,7 @@ class Days(unittest.TestCase):
         routines = self.routines(morning_on=True)
         routines.tick(NOON, 10 * 60, self.SEEN)
         # up at the next look, nobody being in bed: a walkway's note alone can be someone lying in a bed under it (B-095);
-        # seen there, outside every bed (a frame with nobody in it says nothing, Codex's review 29A)
+        # seen there, outside every bed (a frame with nobody in it says nothing, review 29A)
         notes = routines.note("zone.entered", {"kind": "path"}, NOON + 300_000, 10 * 60 + 5)
         notes += routines.tick(NOON + 301_000, 10 * 60 + 5, {**self.SEEN, "outside_beds": True})
         self.assertEqual(kinds(notes), ["routine.cleared"])

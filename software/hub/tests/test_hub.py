@@ -440,7 +440,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.hub.staff_last[state.id]["failed"], [])
 
     def test_a_resend_goes_only_where_it_failed_and_not_once_someone_looked(self):
-        """B-102, and Codex's review 10: alert A acknowledged, then alert B in the same room, and A was sent again."""
+        """B-102, and review 10: alert A acknowledged, then alert B in the same room, and A was sent again."""
         state = next(iter(self.hub.states.values()))
         calls = []
 
@@ -472,7 +472,7 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(all(only == ["webhook"] for only in b_calls[1:]) and len(b_calls) > 1, "B is resent on the failed way only")
 
     def test_looking_at_the_room_covers_every_alert_open_then_and_none_after(self):
-        """Codex's review 11: A waiting to be resent, then B, then They are OK: only B was taken as looked at."""
+        """Review 11: A waiting to be resent, then B, then They are OK: only B was taken as looked at."""
         state = next(iter(self.hub.states.values()))
         a = self.hub._alert_state(state.id, "trying")
         b = self.hub._alert_state(state.id, "trying")
@@ -516,7 +516,7 @@ class ApiTests(unittest.TestCase):
         self.assertIn("S²I Hub", self.client.get("/").text)
 
     def test_the_page_is_checked_for_changes_every_time_it_loads(self):
-        # nothing kept at all: "no-cache" let a page check its old script by size and time and keep it (Codex's review
+        # nothing kept at all: "no-cache" let a page check its old script by size and time and keep it (review
         # P2B, B-132)
         for path in ("/", "/app.js", "/stage/stage.js"):
             self.assertEqual(self.client.get(path).headers["cache-control"], "no-store")

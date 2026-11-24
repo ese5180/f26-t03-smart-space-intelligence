@@ -68,7 +68,7 @@ enum next_frame { NEXT_NONE, NEXT_HERE, NEXT_WAIT };
 /*
  * Whether frames that can be run from the magic at from right up to end, one after another by the lengths their
  * headers give. A run like that inside a frame is the frames after it: a block of bytes lost the length of the next
- * frame put the one after that where the frame said it ended (Codex's review 18B). A frame's own bytes do not make one.
+ * frame put the one after that where the frame said it ended (review 18B). A frame's own bytes do not make one.
  */
 static bool frames_run_to(const struct ti_framer *f, size_t from, size_t end)
 {
@@ -91,7 +91,7 @@ static bool frames_run_to(const struct ti_framer *f, size_t from, size_t end)
  * B-036). A magic inside a frame is its own bytes when another frame's magic follows where it says it ends: the next
  * frame begins there. Otherwise the frame is short, and the first header that can be, from that magic on, is the next
  * frame. Judged by the frame's own header, a frame that lost a byte of it, or a point whose numbers are a magic's
- * bytes, lost the frame after or itself (Codex's reviews 16 to 18). Fewer than 8 bytes lost put the next magic across
+ * bytes, lost the frame after or itself (reviews 16 to 18). Fewer than 8 bytes lost put the next magic across
  * the end: a frame whose last bytes could begin one waits for them (its own padding is taken at once). Each byte is
  * looked at once.
  */
@@ -186,7 +186,7 @@ void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_fra
 
 		if (take == 0) {
 			/* full, and the frame at its start still undecided: never so with the room above, but a byte goes
-			 * rather than nothing ever moving again (Codex's review 16, B-036) */
+			 * rather than nothing ever moving again (review 16, B-036) */
 			f->invalid_headers++;
 			f->resync_bytes++;
 			discard(f, 1);

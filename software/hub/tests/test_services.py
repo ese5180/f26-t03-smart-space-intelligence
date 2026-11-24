@@ -151,7 +151,7 @@ class PostureCareTests(unittest.TestCase):
         self.assertEqual(watch.snapshot(16_100)["stage"], ALERT)
 
     def test_a_new_track_standing_there_does_not_end_a_question_either(self):
-        """Codex's review of b724da2: someone up beside a lost floor concern took it away before the alert was due."""
+        """Review of b724da2: someone up beside a lost floor concern took it away before the alert was due."""
         watch = CareWatch(check_s=10, alert_s=30, abrupt_check_s=2, abrupt_alert_s=20)
         self.still(watch, "floor", 3)
         self.assertEqual(watch.snapshot(3000)["stage"], CHECK)

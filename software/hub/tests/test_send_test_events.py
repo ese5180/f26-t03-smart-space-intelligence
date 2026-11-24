@@ -1,5 +1,5 @@
 """validation/mvp/care-events/send_test_events.py, with the USB console and the gateway's port stood in for (B-140,
-Codex's review 20B): a console named that does not answer fails rather than passing on the counts alone."""
+Review 20B): a console named that does not answer fails rather than passing on the counts alone."""
 import contextlib
 import importlib.util
 import io

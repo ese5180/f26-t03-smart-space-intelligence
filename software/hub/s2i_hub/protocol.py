@@ -63,7 +63,7 @@ RADAR_STATES = {0: "idle", 1: "configuring", 2: "streaming", 3: "error"}   # the
 # and on 1/0; RADAR_STATE comes back on each switch and with every IDENTITY, format 1, what was asked, measuring now.
 RADAR_STATE, RADAR_POWER = 10, 135
 # From 0.3.21, after each GATEWAY_INFO: format 1 and the whole SHA-256 of the key the running software is signed with,
-# from its own TLVs. Its bootloader started it, so holds that key (Codex's review 9, B-029).
+# from its own TLVs. Its bootloader started it, so holds that key (review 9, B-029).
 BOOT_KEY = 11
 # From 0.3.21 a trial image keeps itself only once the Hub has read its version and says to keep it (B-057)
 KEEP_IMAGE = 136
@@ -151,7 +151,7 @@ def encode_light_effect(seq, effect, mask, brightness, colour, colour2=(0, 0, 0)
 
 def encode_keep_image(version, build_id):
     """Keep this build: the Hub has read it running, on a session that works both ways. The build id is the eight bytes
-    the gateway reports (GATEWAY_INFO): the version alone kept another build of it too (Codex's review 8, B-057)."""
+    the gateway reports (GATEWAY_INFO): the version alone kept another build of it too (review 8, B-057)."""
     major, minor, patch = (int(part) for part in version.split(".")[:3])
     build = bytes.fromhex(build_id)
     if len(build) != 8:

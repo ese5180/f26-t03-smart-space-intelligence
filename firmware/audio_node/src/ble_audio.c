@@ -181,7 +181,7 @@ bool ble_audio_connected(void)
 /*
  * A status the stack had no buffer for (-ENOMEM and the like, the link crowded) is kept and sent again, STATUS_TRIES
  * times STATUS_RETRY_MS apart, before anything else: taken off the queue and dropped, the Hub went without it, and
- * after STATUS_FRESH_S took the node for gone (Codex's review P2Q, B-072). One comes every second, so a later one
+ * after STATUS_FRESH_S took the node for gone (review P2Q, B-072). One comes every second, so a later one
  * stands in for it after that.
  */
 #define STATUS_TRIES     5
@@ -416,7 +416,7 @@ static void unsubscribed_handler(struct k_work *work)
 	ARG_UNUSED(work);
 	k_spinlock_key_t key = k_spin_lock(&conn_lock);
 	/* only a connection that has had its wait: one come since this was set off has its own, and was let go in the
-	 * middle of subscribing (Codex's review 17, B-085) */
+	 * middle of subscribing (review 17, B-085) */
 	bool due = current_conn != NULL && k_uptime_get() - connected_ms >= S2I_SUBSCRIBE_WAIT_MS;
 	struct bt_conn *conn = due ? bt_conn_ref(current_conn) : NULL;
 

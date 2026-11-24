@@ -5,9 +5,9 @@
  * told of a gap at its start and the bytes up to its end, which may be wrong, are let go. A full ring loses bytes that
  * never went in, so its stretch is empty. An error on the line is reported (UART_RX_STOPPED) before the driver hands
  * over what was left of that reception (UART_RX_RDY), and says nowhere which byte was lost: the stretch is all it still
- * hands over, to UART_RX_DISABLED, and nothing past where it stopped is read until then (Codex's review 20C). Only
+ * hands over, to UART_RX_DISABLED, and nothing past where it stopped is read until then (review 20C). Only
  * the end of that reception ends it: a stop the driver leaves open has the radar thread end the reception itself
- * (rx_gaps_stop_overdue), and what comes before it ends is let go too (Codex's review 21B).
+ * (rx_gaps_stop_overdue), and what comes before it ends is let go too (review 21B).
  *
  * The UART callback calls rx_gaps_lost, rx_gaps_stopped and rx_gaps_disabled; the radar thread rx_gaps_readable and
  * rx_gaps_feed. Both sides take the lock.

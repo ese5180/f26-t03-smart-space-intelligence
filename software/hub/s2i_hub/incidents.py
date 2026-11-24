@@ -65,7 +65,7 @@ def incidents(entries, restarts=()):
             del open_[key]
             concern.update(end_ms=t_ms, reason=detail.get("reason"), by=detail.get("by"))
             done.append(concern)
-    if restarts and open_:   # a restart after the last entry ends what was open then too (Codex's review of aea101d)
+    if restarts and open_:   # a restart after the last entry ends what was open then too (review of aea101d)
         for concern in open_.values():
             concern.update(end_ms=restarts[0], reason="hub_restarted", by=None)
             done.append(concern)

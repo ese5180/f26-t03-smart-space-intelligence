@@ -38,7 +38,7 @@ static void check_bootloader_touch(void)
 
 int main(void)
 {
-	/* first, so a start that hangs is restarted too (Codex's review 18, B-016) */
+	/* first, so a start that hangs is restarted too (review 18, B-016) */
 	int watchdog = s2i_watchdog_start();
 	int err = radar_ctrl_init(ble_svc_send_targets);
 

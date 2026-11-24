@@ -167,7 +167,7 @@ static void unsubscribed_handler(struct k_work *work)
 	ARG_UNUSED(work);
 	k_spinlock_key_t key = k_spin_lock(&conn_lock);
 	/* only a connection that has had its wait: one come since this was set off has its own, and was let go in the
-	 * middle of subscribing (Codex's review 17, B-085) */
+	 * middle of subscribing (review 17, B-085) */
 	bool due = current_conn != NULL && k_uptime_get() - connected_ms >= S2I_SUBSCRIBE_WAIT_MS;
 	struct bt_conn *conn = due ? bt_conn_ref(current_conn) : NULL;
 

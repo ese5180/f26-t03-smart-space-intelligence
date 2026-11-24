@@ -31,7 +31,7 @@ function drawHeat(canvas, report, outline, zones) {
   canvas.width = width * ratio;
   canvas.height = height * ratio;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;   // no 2D graphics here: the report's words still show (Codex's review of fac9b7a)
+  if (!ctx) return;   // no 2D graphics here: the report's words still show (review of fac9b7a)
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   const box = bounds(outline);
   const scale = Math.min((width - 2 * PADDING) / (box.x1 - box.x0), (height - 2 * PADDING) / (box.y1 - box.y0));

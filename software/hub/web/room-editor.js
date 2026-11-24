@@ -23,7 +23,7 @@ const BAD = '#b3261e';
 const snap = (value) => Number((Math.round(value / SNAP_M) * SNAP_M).toFixed(2));
 const copy = (value) => JSON.parse(JSON.stringify(value));
 // A room as text with each object's keys in one order, its lists in theirs: the room the Hub sends back saved has the
-// same values in another order, and was taken for changed (Codex's review P2M, B-132)
+// same values in another order, and was taken for changed (review P2M, B-132)
 const sameOrder = (value) => Array.isArray(value) ? value.map(sameOrder)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sameOrder(value[key])]))
   : value;
@@ -69,7 +69,7 @@ export class RoomEditor {
   }
 
   // The room saved, with the draft over it kept as it is, its undo too: changed since it was sent, the changes are
-  // still to save (Codex's review P2L, B-132)
+  // still to save (review P2L, B-132)
   markSaved(shape) {
     this.saved = asSaved({...copy(shape), lights: copy(shape.lights ?? [])});
     this.onChange();

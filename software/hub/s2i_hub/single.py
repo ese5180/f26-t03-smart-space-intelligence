@@ -7,7 +7,7 @@ from pathlib import Path
 
 LOCK_NAME = "hub.lock"
 # One live Hub to a computer: one that may connect to a real gateway, and through it the speaker, whatever its data
-# folder and port. Two with other folders and ports both took the one gateway's receiver (Codex's review P2T, B-045).
+# folder and port. Two with other folders and ports both took the one gateway's receiver (review P2T, B-045).
 # A Windows mutex in the global namespace, so every session sees it; it goes with the process. S2I_LIVE_LOCK names
 # another, for tests beside a Hub that is running.
 LIVE_MUTEX = "Global\\S2I-Hub-live"

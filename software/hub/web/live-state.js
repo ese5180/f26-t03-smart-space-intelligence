@@ -9,7 +9,7 @@
 // answer, or the stream not catching up within RECOVER_WINDOW_MS) FRESH_TRIES times, the page starts a new connection.
 // The page's timer calls tick() each second, so all this goes on when nothing comes at all; and an answer's age counts
 // from when it was asked for, so a slow answer does not hide how late the stream is.
-// Codex's reviews 6 to 10: queued states, a request that hung, a stream that stayed 20 s behind, a connection that went
+// Reviews 6 to 10: queued states, a request that hung, a stream that stayed 20 s behind, a connection that went
 // silent, and a slow answer were each shown live or never left.
 
 export const STATE_STALE_MS = 5000;

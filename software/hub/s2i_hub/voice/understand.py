@@ -58,14 +58,14 @@ NEGATED = re.compile(r"不(需要|用|要)(人)?(帮助|帮忙|帮|救|叫人|�
                      r"no pain|(doesn'?t|does not) hurt|"
                      r"痛くない|안 아파|no me duele|no necesito (ninguna )?ayuda|pas besoin d'aide|pas mal|keine hilfe|"
                      # a call refused ("Please don't call anyone", "I don't need you to call anyone", "别叫人了"): they
-                     # were help words, and told staff just after "I'm fine" (Codex's review 14, B-069)
+                     # were help words, and told staff just after "I'm fine" (review 14, B-069)
                      r"(别|甭|不必|没必要|用不着|不用再)(去)?(叫|喊|找)(人|护士|医生|大夫|工作人员|家人|救护车|护工)?|"
                      r"((don'?t|do not|doesn'?t|does not) need (you |anyone |anybody |someone )?to |no need (for you )?to |"
                      r"there'?s no need to |(please )?(don'?t|do not|never) |needn'?t |you don'?t (have|need) to )"
                      r"(call|get|ring|phone|fetch|bother|send for|tell|alert)( for)? "
                      r"(anyone|anybody|someone|somebody|help|an ambulance|(the|a|my|any) \w+)", re.I)
 # What says the denial after it was not said: "I didn't say don't call anyone", "It's not that I don't need help",
-# "不是不疼" keep their words (Codex's review 14, B-069)
+# "不是不疼" keep their words (review 14, B-069)
 UNDENIED = re.compile(r"(not that|didn'?t (say|mean)|never said|isn'?t that|i'?m not saying|不是说|并不是|不是|没说|谁说)\s*"
                       r"(i|you|we|that)?\s*$", re.I)
 
@@ -410,7 +410,7 @@ STRONG_CALL = re.compile(
     r"助けて|살려(주세요)?|도와주세요|socorro|ayuda|au secours|hilfe)\s*(啊|呀|啦|吧|!)?\s*)+", re.I)
 # Words that only ask nicely or hurry: beside a call they are not ordinary talk ("Help me, please!" was asked about)
 POLITE_ONLY = re.compile(r"((please|pls|quick|quickly|now|right now|hurry|请|拜托|求求你|求你了|快|快点|快快|赶快|马上|现在)\s*(啊|呀|吧)?\s*)+", re.I)
-# Where they are, beside a call, is not ordinary talk ("Help! I'm in the bathroom.": Codex's review of ab2cf17)
+# Where they are, beside a call, is not ordinary talk ("Help! I'm in the bathroom.": review of ab2cf17)
 WHERE_ONLY = re.compile(r"((i'?m|i am|我在|我人在|在)\s*(in|on|at|by|near)?\s*(the |my )?\s*"
                         r"(bathroom|toilet|kitchen|bedroom|living room|floor|bath|shower|hall|stairs|"
                         r"卫生间|浴室|厕所|洗手间|厨房|卧室|客厅|地上|床边|门口|阳台|走廊|楼梯)(里|上|边|这里|这儿)?\s*)", re.I)
@@ -434,7 +434,7 @@ GONE = re.compile(r"昏倒|晕倒|昏过去|晕过去|不省人事|叫不醒|没
                   r"can'?t wake (him|her|them)|(isn'?t|is not|not) responding|unresponsive|won'?t respond|doesn'?t respond", re.I)
 THINGS = re.compile(r"手机|电脑|电视|遥控|机器|网络|屏幕|\b(phone|computer|tv|remote|app|screen|wi-?fi|laptop|printer)\b", re.I)
 # An event said not to have happened, taken out of its clause before anything is looked for in it: "他没有晕倒" and "My
-# father never fainted" were told at once (Codex's review of 11b729f). Not "没有呼吸" or "not breathing", which is the
+# father never fainted" were told at once (review of 11b729f). Not "没有呼吸" or "not breathing", which is the
 # emergency itself.
 NOT_HAPPENED = re.compile(r"(没有?|并没有?|从来没有?|从没|不曾|未)(摔倒|摔|跌倒|滑倒|晕倒|昏倒|晕过去|昏过去|倒在地上|倒地|"
                           r"失去意识|失去知觉|不省人事)(过)?|"
@@ -470,7 +470,7 @@ def looped(text):
 def unsaid(part):
     """A clause with what it says did not happen taken out ("他没有晕倒", "My dad is not unresponsive", "他不是没呼吸"),
     which is what telling staff and asking first both look in: only the telling did, and the asking read the denial as
-    distress (Codex's review 8, B-030)."""
+    distress (review 8, B-030)."""
     return NOT_HAPPENED.sub(" ", denials_out(clean(part)))
 
 
@@ -501,7 +501,7 @@ def who(part, at=None, after=-1):
     """Who the clause says did what is at `at` (where the fall, or the not getting up, is said): the nearest person
     named before it, at it included ("I fell" names its own subject), and after `after`. The first named anywhere took
     "I fell trying to help my dad" for the dad's fall, and the first before it took "My father was next to me when I
-    fell" for the father's (Codex's reviews 10 and 11, B-030). None when nobody is named there."""
+    fell" for the father's (reviews 10 and 11, B-030). None when nobody is named there."""
     named = mentions(part)
     if at is None:
         return named[0][1] if named else None
@@ -530,14 +530,14 @@ def same_person(a, b):
 
 def fell_and_stuck(text):
     """Having fallen and not getting up, now: of themselves ("I fell and can't get up", one subject for both), or of
-    someone they are with ("My dad fell and can't get up", "My grandpa just fell and isn't responding"; Codex's review
+    someone they are with ("My dad fell and can't get up", "My grandpa just fell and isn't responding"; review
     of 09ac4cd), or someone with them not answering or not breathing. Not a fall that is past or a habit ("我去年摔倒
-    了，他现在还是站不起来", "I fell last week. I can't get up before seven.": Codex's review of ab2cf17), not "almost",
+    了，他现在还是站不起来", "I fell last week. I can't get up before seven.": review of ab2cf17), not "almost",
     not a phone that is not responding, and not taken back.
 
     Each clause is about someone (who): a fall and not getting up go together only if they are of the same person, and
     being fine takes back only that person's fall. Two people other than the speaker were one: "我妈妈没事" took back the
-    dad's fall, and "My dad fell. My mom can't get up." was one person's emergency (Codex's review 9, B-030). Not
+    dad's fall, and "My dad fell. My mom can't get up." was one person's emergency (review 9, B-030). Not
     breathing or not answering is taken back only in its own clause: an emergency is not missed for a word of comfort
     beside it."""
     said = [clean(part) for part in CLAUSE_BREAK.split(text or "") if part.strip()]
@@ -564,7 +564,7 @@ def fell_and_stuck(text):
             if stuck_at is None:
                 continue
             # in the next clause, whoever it names; in the same one, whoever it names between the two: "I fell and my
-            # father can't get up" is two people (Codex's review 11)
+            # father can't get up" is two people (review 11)
             who_stuck = who(stuck, stuck_at) if m != n else who(stuck, stuck_at, after=fell_at)
             if who_stuck is not None and not same_person(fallen, who_stuck):
                 continue
@@ -581,7 +581,7 @@ def call_level(text):
     """What a sentence asks of the Hub by its words alone, in any state: "tell" (staff at once), "ask" (whether to call
     staff, first), or None. Tell: a strong call, or a weak one beside a clause of distress, with nothing but asking
     nicely or hurrying beside it; or having fallen and not getting up, said of themselves and not taken back. Ask: any
-    other call, or any other clause of distress (review of 11/23, B-011, B-030; Codex's review of 6f366f7)."""
+    other call, or any other clause of distress (review of 11/23, B-011, B-030; review of 6f366f7)."""
     parts = [part for part in CLAUSE_BREAK.split(text or "") if part.strip() and not filler(part)]
     parts = [part for part in parts if not (POLITE_ONLY.fullmatch(clean(part)) or WHERE_ONLY.fullmatch(clean(part)))] or parts
     if not parts:
@@ -607,11 +607,11 @@ unprompted_call = call_level
 
 def distress_only(text):
     """Every part of it a call or distress, nothing of ordinary talk: as the answer to "shall I call the staff?", that
-    is a yes ("我起不来"), and "救命，太好笑了" is not (Codex's review of 6f366f7)."""
+    is a yes ("我起不来"), and "救命，太好笑了" is not (review of 6f366f7)."""
     parts = [part for part in CLAUSE_BREAK.split(text or "") if part.strip() and not filler(part)]
     parts = [part for part in parts if not (POLITE_ONLY.fullmatch(clean(part)) or WHERE_ONLY.fullmatch(clean(part)))]
     strong = [strong_call(part) or (not call_alone(part) and by_rules(CALLS.sub(" ", clean(part))).kind == HELP) for part in parts]
-    # A weak call ("有人吗？") is no yes, even said again: it stays a question (Codex's review of ab2cf17)
+    # A weak call ("有人吗？") is no yes, even said again: it stays a question (review of ab2cf17)
     return bool(parts) and any(strong) and all(s or call_alone(part) for s, part in zip(strong, parts))
 
 
@@ -624,7 +624,7 @@ GENERIC_HELP = re.compile(r"(?<![帮幫])(帮(帮)?我|幫我)|需要(帮助|帮
 
 def only_generic_help(text):
     """A call by the rules only for words said for any favour: without them, nothing in it is a call ("帮我叫个人给客人送
-    毛巾", "Can you help me? I need someone to carry a bag.": Codex's review of 6f366f7)."""
+    毛巾", "Can you help me? I need someone to carry a bag.": review of 6f366f7)."""
     said = clean(text)
     if not said or strong_call(said) or call_alone(said):
         return False

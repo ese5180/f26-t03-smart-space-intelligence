@@ -55,7 +55,7 @@ class Director(unittest.TestCase):
         self.assertTrue(self.sent[-1].get("plain"), "and from then on")
 
     def test_what_the_page_is_told_is_what_the_light_node_took(self):
-        """Codex's review 11: refused, or shown steady by an old light node, the page still said a blinking red."""
+        """Review 11: refused, or shown steady by an old light node, the page still said a blinking red."""
         self.online()
         self.answer()
         self.director.note("care.alert", {"track": 1}, self.now)

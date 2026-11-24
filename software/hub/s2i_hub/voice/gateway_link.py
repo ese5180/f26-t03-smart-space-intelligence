@@ -28,7 +28,7 @@ BLOCK_FRAMES = 5                 # 100 ms, as the node sent over USB
 # that says it follows a quiet spell yet is behind the last one, sooner than that, is one from before (B-074)
 WRAP_S = 0x8000 * MIC_SAMPLES / RATE
 # ...and one come late is at most this far behind (what the gateway and Bluetooth hold); further behind, the node has
-# begun its numbering again, as it does when it restarts (Codex's review 15, B-074)
+# begun its numbering again, as it does when it restarts (review 15, B-074)
 LATE_FRAMES = 64
 PCM_SAMPLES = 320                # each speech frame down
 # the node's status comes every second; missed this long, the node is taken for gone. At 3 s a link crowded with
@@ -91,10 +91,10 @@ class GatewayLink(NodeLink):
 
     def _new_stream(self, key):
         """Another microphone, or the same one begun again: nothing of the last goes with it. Kept, a room's frames
-        waiting went out joined to the next room's, and its numbering made the next one's first frames old (Codex's
-        review 15, B-103, B-074). Said at once (on_stream), not with its first block: until then what was heard of
+        waiting went out joined to the next room's, and its numbering made the next one's first frames old (review
+        15, B-103, B-074). Said at once (on_stream), not with its first block: until then what was heard of
         the last room was taken for the next one's, and that first block could be pushed out of a full queue
-        (Codex's review 16). Every block carries its stream's number."""
+        (review 16). Every block carries its stream's number."""
         self.stream_key = key
         self.streams += 1
         self.parts, self.flags, self.mic_seq, self.mic_at = [], 0, None, None
@@ -132,7 +132,7 @@ class GatewayLink(NodeLink):
         if not data:
             return
         if stream != self.stream_key:
-            self.uptime_s = None   # another node's, or connection's: its uptime is not this one's (Codex's review 17)
+            self.uptime_s = None   # another node's, or connection's: its uptime is not this one's (review 17)
             self._new_stream(stream)
         if data[0] == UP_MIC and len(data) == MIC_LEN:
             _, seq, flags, predictor, index = MIC_HEADER.unpack_from(data)
@@ -142,14 +142,14 @@ class GatewayLink(NodeLink):
             behind = step == 0 or step >= 0x8000
             late = behind and (-step) & 0xFFFF <= LATE_FRAMES
             if behind and not late:
-                # far behind: the node has begun again from 0, its numbering a new stream's (Codex's review 15)
+                # far behind: the node has begun again from 0, its numbering a new stream's (review 15)
                 self._new_stream(self.stream_key)
                 step, behind = 1, False
             if behind and not flags & MIC_RESUMED:
-                return   # the same frame again, or one from before: no gap, and nothing new (Codex's review 13)
+                return   # the same frame again, or one from before: no gap, and nothing new (review 13)
             if behind and time.monotonic() - self.mic_at < WRAP_S:
                 # one that follows a quiet spell, come again or late: taken, it let go of what was waiting and put the
-                # number back, so the next frame made a second sentence's end and a gap (Codex's review 14, B-074).
+                # number back, so the next frame made a second sentence's end and a gap (review 14, B-074).
                 # A real one after a spell of more than WRAP_S may be any number, and is taken
                 return
             if flags & MIC_RESUMED:
@@ -181,7 +181,7 @@ class GatewayLink(NodeLink):
             uptime = status.get("uptime_s")
             if uptime is not None and self.uptime_s is not None and uptime < self.uptime_s:
                 # restarted: its numbering begins again. Not its status coming late, with its sound coming all the
-                # while: that let go of what was being heard (Codex's review 16, B-074)
+                # while: that let go of what was being heard (review 16, B-074)
                 self._new_stream(self.stream_key)
             self.uptime_s = uptime
             self.status, self.status_at = status, time.monotonic()

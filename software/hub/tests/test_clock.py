@@ -30,7 +30,7 @@ class Steady(unittest.TestCase):
         self.assertIs(service.wall_ms, clock.wall_ms)
 
     def test_nothing_else_reads_the_computers_clock_for_the_hubs_own_times(self):
-        """Codex's review 8: History was pruned, incidents listed and Home Assistant timed by the computer's clock."""
+        """Review 8: History was pruned, incidents listed and Home Assistant timed by the computer's clock."""
         from s2i_hub import api, homeassistant, loopwatch, workshop
         for module in (api, homeassistant, loopwatch, workshop):
             self.assertIs(module.wall_ms, clock.wall_ms, module.__name__)

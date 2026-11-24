@@ -37,7 +37,7 @@ function Port-Of([string]$line) {
 function Recorded-Hub([object[]]$all) {
     # The process id the Hub wrote when it took its port (running.py), when that process is still a Hub of this port:
     # the very instance, by its id, rather than any Python whose command line looks like one (review of 11/23, B-104).
-    # Of this port: one data folder can serve a Hub on another port, and that one was stopped (Codex's review 15)
+    # Of this port: one data folder can serve a Hub on another port, and that one was stopped (review 15)
     try {
         $marker = Get-Content -Raw -Path $runningFile -ErrorAction Stop | ConvertFrom-Json
         $id = [int]$marker.pid
@@ -50,23 +50,23 @@ function Recorded-Hub([object[]]$all) {
 }
 
 function Same-Process($p) {
-    # still the process taken, not another given its id since: the same start time and command line (Codex's review 15)
+    # still the process taken, not another given its id since: the same start time and command line (review 15)
     $now = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$p.ProcessId)" -ErrorAction SilentlyContinue
     return [bool]($now -and $now.CreationDate -eq $p.CreationDate -and $now.CommandLine -eq $p.CommandLine)
 }
 
 function Hub-Processes {
     # The Hub this closes: the one holding $port, the supervise and launcher processes above it, and what runs under
-    # them. A Hub on another port, or with another data folder, is left alone (Codex's review of 3db1049). When no Hub
+    # them. A Hub on another port, or with another data folder, is left alone (review of 3db1049). When no Hub
     # holds the port (one stuck starting, or a supervise waiting to start it again), those started for $port, and what
-    # runs under them: another port's Hub and supervise were taken too (Codex's review of 09ac4cd). A voice worker on
+    # runs under them: another port's Hub and supervise were taken too (review of 09ac4cd). A voice worker on
     # its own, with no Hub of this port above it, is not this one's.
     $all = @(All-Hub-Processes)
     $byId = @{}
     foreach ($p in @(Get-CimInstance Win32_Process)) { $byId[[int]$p.ProcessId] = $p }
     $mine = New-Object System.Collections.Generic.HashSet[int]
     # the port held by a Hub: another program on it is no Hub's, and a Hub of this port still starting is looked
-    # for as when nothing holds it (Codex's review 15, B-104)
+    # for as when nothing holds it (review 15, B-104)
     $allIds = @($all | ForEach-Object { [int]$_.ProcessId })
     $owner = @(Listening | Where-Object { $allIds -contains [int]$_.OwningProcess } | ForEach-Object { $_.OwningProcess } | Select-Object -First 1)
     if (-not $owner.Count) {
@@ -82,7 +82,7 @@ function Hub-Processes {
     }
     # Up from the Hub through its own processes only (its venv launcher, supervise, the launcher app): a cmd.exe in
     # between counts only with a Hub process above it too. A shell that started two rooms' Hubs is neither's, and
-    # everything under it was taken (Codex's review of 11b729f).
+    # everything under it was taken (review of 11b729f).
     $hubIds = New-Object System.Collections.Generic.HashSet[int]
     foreach ($p in $all) { [void]$hubIds.Add([int]$p.ProcessId) }
     $id = if ($owner.Count) { [int]$owner[0] } else { -1 }
@@ -119,7 +119,7 @@ $target = @(Hub-Processes)   # who this closes, taken while the Hub still holds 
 $targetIds = @($target | ForEach-Object { [int]$_.ProcessId })
 $answered = $false
 # Asked to quit only on the port this Hub holds itself: a Hub still starting holds none, and whatever else had the
-# port by then was sent the request (Codex's review 15, B-104)
+# port by then was sent the request (review 15, B-104)
 $asking = @(Listening | Where-Object { $targetIds -contains [int]$_.OwningProcess }).Count -gt 0
 if ($running -and -not $asking) {
     Note "The Hub has not opened port $port (starting, or stuck); stopping it outright."
@@ -169,7 +169,7 @@ if ($running) {
 }
 
 # The Hub's windows: its own browser profile, opened by the launcher, for this port's page. Ordinary browser windows
-# are left alone, and so is another port's Hub's window (Codex's review 16, B-104)
+# are left alone, and so is another port's Hub's window (review 16, B-104)
 $page = [regex]::Escape("--app=http://127.0.0.1:$port/")
 $windows = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" | Where-Object {
     $_.CommandLine -match 'S2I Hub[\\/]window' -and $_.CommandLine -match $page -and $_.CommandLine -notmatch '--type='

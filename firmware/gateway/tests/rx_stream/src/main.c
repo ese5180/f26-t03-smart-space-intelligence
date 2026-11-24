@@ -57,7 +57,7 @@ ZTEST(rx_stream, test_half_range_and_empty_initialization)
 }
 ZTEST(rx_stream, test_a_link_counted_where_it_is_made)
 {
-	/* Codex's review P2S, B-158: disconnected, connecting and subscribed all lost on the way; the count said with the
+	/* Review P2S, B-158: disconnected, connecting and subscribed all lost on the way; the count said with the
 	 * next is a new link, and the same count again is not */
 	struct s2i_rx_stream s = {0};
 	s2i_rx_link(&s, 1, 23); s2i_rx_link(&s, 2, 247);

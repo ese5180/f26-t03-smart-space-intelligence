@@ -63,7 +63,7 @@ static int32_t spot_now(int32_t from_q8, int32_t to_q8, int64_t since_ms, int64_
 
 int main(void)
 {
-	/* first, so a start that hangs is restarted too (Codex's review 18, B-016) */
+	/* first, so a start that hangs is restarted too (review 18, B-016) */
 	int watchdog = s2i_watchdog_start();
 	int strip_err = light_strip_init(&strip, strip_dev, pixels, PIXELS, CONFIG_S2I_LIGHT_MAX_LEVEL);
 

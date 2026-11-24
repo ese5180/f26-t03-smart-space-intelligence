@@ -63,7 +63,7 @@ struct peer {
 	int64_t closing_at;   /* when it was asked to disconnect: a link that never says it has is let go (B-059) */
 	/* A link let go while the controller still called it connected: its reference is kept and it is asked to
 	 * disconnect again until it has, no new one is made to the role meanwhile, and the gateway restarts if it never
-	 * goes (Codex's review 8, B-059). Control thread only. */
+	 * goes (review 8, B-059). Control thread only. */
 	struct bt_conn *stale;
 	int64_t stale_at;
 	int left_behind;
@@ -90,21 +90,21 @@ static int64_t resume_at;
  * is up, kept apart from the event queue: (number << 4) | mode, the number one more for each. The control thread takes
  * the latest each round, so the last asked always holds, whatever order they were asked and taken in: a stop refused
  * during a recovery, a start queued before a stop, and a stop taken after the start asked after it each undid the last
- * one asked (Codex's reviews 8, 10 and 11, B-059). */
+ * one asked (reviews 8, 10 and 11, B-059). */
 static atomic_t asked;
 static atomic_t phase_view[S2I_ROLES];
 static atomic_t radar_targets;
 /* The Hub's switch (from 0.3.21): off, the radar node's targets are not asked for, so it keeps its radar stopped, on
  * every connection until switched on again. Kept in flash: a restart switched off started the radar again until the
- * Hub's word came (Codex's review of 9067454, B-040). The control thread puts the link right each round, so a switch
+ * Hub's word came (review of 9067454, B-040). The control thread puts the link right each round, so a switch
  * whose event did not fit the queue, or two in quick turn, still lands. */
 static atomic_t radar_wanted = ATOMIC_INIT(1);
 /* The switch as last written to flash, or -1 when that is not known: a save that failed is tried again each round
- * (save_radar_switch), not only when the switch changes (Codex's review of 1196308). */
+ * (save_radar_switch), not only when the switch changes (review of 1196308). */
 static atomic_t radar_kept = ATOMIC_INIT(-1);
 static atomic_t radar_keep;   /* a Hub's switch is to be kept */
 /* `s2i_ble stop` lasts until `s2i_ble live`, `live_radar` or `test`, restarts included: kept only in memory, the
- * restart for a link that would not close started the receiver again at boot (Codex's review 9, B-059). */
+ * restart for a link that would not close started the receiver again at boot (review 9, B-059). */
 static atomic_t receiver_stopped;
 static atomic_t receiver_stopped_kept = ATOMIC_INIT(-1);   /* as last written to flash; -1 not known */
 
@@ -884,7 +884,7 @@ static void control(void *a, void *b, void *c)
 		}
 		/* A link closing that never says it has (its disconnect lost with an event, or refused): asked again every
 		 * CLOSING_RETRY_MS, let go once it reads disconnected, and in any case after CLOSING_GIVE_UP_MS, so no lost
-		 * event or stuck driver keeps a role, and the receiver, waiting for ever (Codex's review of e72ad1a) */
+		 * event or stuck driver keeps a role, and the receiver, waiting for ever (review of e72ad1a) */
 		for (int i = 0; i < S2I_ROLES; ++i) {
 			struct peer *p = &peers[i];
 			int64_t closing_for = k_uptime_get() - p->closing_at;
@@ -907,14 +907,14 @@ static void control(void *a, void *b, void *c)
 			int64_t stale_for = k_uptime_get() - p->stale_at;
 			if (!p->stale || stale_for / CLOSING_RETRY_MS == (stale_for - 100) / CLOSING_RETRY_MS) { continue; }
 			struct bt_conn_info info;
-			/* closed only when it says so: a query that fails says nothing (Codex's review 9, B-059) */
+			/* closed only when it says so: a query that fails says nothing (review 9, B-059) */
 			if (bt_conn_get_info(p->stale, &info) == 0 && info.state == BT_CONN_STATE_DISCONNECTED) {
 				bt_conn_unref(p->stale);
 				p->stale = NULL;
 				LOG_INF("role=%u old link closed at last", p->role);
 			} else if (stale_for >= STALE_RESTART_MS && !atomic_get(&receiver_stopped)) {
 				/* stopped by hand, the receiver needs the link for nothing: no restart, which could start it again
-				 * if the stop had not reached flash (Codex's review 10, B-059) */
+				 * if the stop had not reached flash (review 10, B-059) */
 				LOG_ERR("role=%u old link never closed; restarting", p->role);
 				sys_reboot(SYS_REBOOT_COLD);
 			} else {
@@ -1017,7 +1017,7 @@ int s2i_ble_receiver_start(void)
 void s2i_ble_receiver_follow_radar(void)
 {
 	/* Only while nothing has ever been asked, in one step with the asking: a stop asked between a look at the stop
-	 * and the asking was undone by it (Codex's review 12, B-059). A stop kept from before this start counts as asked
+	 * and the asking was undone by it (review 12, B-059). A stop kept from before this start counts as asked
 	 * (receiver_setting), and so does a DHCP renewal's second try. */
 	if (atomic_cas(&asked, 0, (1 << 4) | 1)) {   /* the radar, and the light node */
 		LOG_INF("BLE receiver asked to start: the network is up");

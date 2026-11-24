@@ -44,7 +44,7 @@ class NotesIsolated(unittest.TestCase):
 
 
 class AlertReceipts(unittest.TestCase):
-    """Codex's review of ab2cf17: alert A's message, answered after alert B was raised in the same room, made B read
+    """Review of ab2cf17: alert A's message, answered after alert B was raised in the same room, made B read
     "sent", and B's own message failing everywhere after left it so: the voice would then say staff had the message."""
 
     def after(self, a, b, then=(), b_first=False):
@@ -96,7 +96,7 @@ class AlertReceipts(unittest.TestCase):
         self.assertEqual(self.after([("ntfy", None)], [("ntfy", "refused")]), [("failed", ["ntfy"])])
 
     def test_an_earlier_alerts_receipt_coming_after_this_ones_failure_changes_nothing(self):
-        """Codex's review of 09ac4cd: B failed, then A's answer came: the page lost B's failure."""
+        """Review of 09ac4cd: B failed, then A's answer came: the page lost B's failure."""
         self.assertEqual(self.after([("ntfy", None)], [("ntfy", "refused")], b_first=True), [("failed", ["ntfy"])])
 
     def test_this_alerts_own_receipt_counts_whatever_came_of_the_one_before(self):
@@ -104,7 +104,7 @@ class AlertReceipts(unittest.TestCase):
         self.assertEqual(self.after([("ntfy", None)], [("ntfy", None), ("webhook", "timed out")]), [("sent", ["webhook"])])
 
     def test_a_wave_message_that_goes_through_is_not_the_alerts(self):
-        """Codex's review of 09ac4cd: a message only saying someone waved went, and B read "sent"."""
+        """Review of 09ac4cd: a message only saying someone waved went, and B read "sent"."""
         self.assertEqual(self.after([("ntfy", None)], [("ntfy", "refused")], then=[("wave", [("ntfy", None)])]),
                          [("failed", ["ntfy"]), ("failed", ["ntfy"])])
 
@@ -115,7 +115,7 @@ class AlertReceipts(unittest.TestCase):
 
 class Rehearsal(unittest.TestCase):
     """Review of 11/23 (B-038): a Fall drill in a real room went to staff as a real, urgent alert, to Memfault and Home
-    Assistant as one, and into the day's counts. Codex's reviews 8 to 10: a real call for help, someone else alone in
+    Assistant as one, and into the day's counts. Reviews 8 to 10: a real call for help, someone else alone in
     view, and a track cleared and back were taken for the rehearsal. A concern is the rehearsal's only where the person
     rehearsing is (the mat, at 1, 1 here) with nobody else in view."""
 
@@ -188,7 +188,7 @@ class Rehearsal(unittest.TestCase):
         self.assertTrue(helps)
 
     def test_a_call_for_help_out_loud_during_a_rehearsal_is_real(self):
-        """Codex's review 8: a voice call for help went out as "Rehearsal:", not urgent, and Home Assistant said OFF."""
+        """Review 8: a voice call for help went out as "Rehearsal:", not urgent, and Home Assistant said OFF."""
         sent, events, _, helps = self.told([(((2, 1.0, 1.0),), [("care.alert", {"track": 2, "voice": "help", "still_s": 0})])])
         self.assertEqual([(title, urgent) for title, _, urgent in sent], [("Please check on Demo room", True)])
         self.assertEqual(events, ["care.alert"])
@@ -209,7 +209,7 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(self.urgent(crowded), [True])
 
     def test_someone_alone_in_view_away_from_the_rehearsal_is_real(self):
-        """Codex's review 10: in a Posture rehearsal, track 2 alone in view, the person rehearsing out of it, fell for real."""
+        """Review 10: in a Posture rehearsal, track 2 alone in view, the person rehearsing out of it, fell for real."""
         elsewhere = [(((2, 3.5, 3.0),), [self.down(2, 3.5, 3.0, 30)])]
         self.assertEqual(self.urgent(elsewhere, kind="posture"), [True])
         self.assertEqual(self.urgent(elsewhere), [True])
@@ -220,7 +220,7 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(self.urgent(lost), [False])
 
     def test_a_new_track_or_someone_else_on_the_mat_is_real(self):
-        """Codex's review 11: the person rehearsing left, and another guest alone near the mat fell for real: it went
+        """Review 11: the person rehearsing left, and another guest alone near the mat fell for real: it went
         out as the rehearsal's. Nor is a new track where theirs was lost known to be them."""
         other = [((), []), (((2, 1.2, 1.1),), [self.down(2, 1.2, 1.1, 20)])]
         self.assertEqual(self.urgent(other, kind="posture"), [True])
@@ -228,7 +228,7 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(self.urgent(new_track), [True])
 
     def test_a_track_cleared_and_down_again_elsewhere_is_judged_afresh(self):
-        """Codex's review 9: once cleared, the same track's next alert kept the rehearsal's mark."""
+        """Review 9: once cleared, the same track's next alert kept the rehearsal's mark."""
         steps = self.fall() + [(((1, 1.0, 1.0),), [self.down(1, 1.0, 1.0, 0, "care.cleared")]),
                                (((1, 3.5, 3.0),), [self.down(1, 3.5, 3.0, 20)])]
         sent, events, _, helps = self.told(steps)

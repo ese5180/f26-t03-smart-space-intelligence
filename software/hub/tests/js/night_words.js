@@ -1,4 +1,4 @@
-// Runs app.js's own nightWords on night summaries, for tests/test_care_words.py (Codex's review 24A, B-094).
+// Runs app.js's own nightWords on night summaries, for tests/test_care_words.py (review 24A, B-094).
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8');

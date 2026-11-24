@@ -133,7 +133,7 @@ class LightDirector:
             return
         self.pending = None
         self.result = protocol.LIGHT_RESULTS[result] if result < len(protocol.LIGHT_RESULTS) else "unknown"
-        # what the page says the strip shows is only what the light node took, as it took it (Codex's review 11, B-092)
+        # what the page says the strip shows is only what the light node took, as it took it (review 11, B-092)
         self.confirmed = self.pending_layer if result == protocol.LIGHT_OK else None
         if result == protocol.LIGHT_BAD_LENGTH and not self.plain:
             # a light node from before effects: steady colours from now on, so the alarm shows red rather than
@@ -247,7 +247,7 @@ class LightDirector:
     def snapshot(self):
         """wanted: what the rules ask of the strip; showing and effect: what the light node last said it shows, None
         while that is not known (sent and not answered, refused, or no answer); plain: it takes steady colours only.
-        The page said the wanted, a blinking red the node had refused or showed steady (Codex's review 11, B-092)."""
+        The page said the wanted, a blinking red the node had refused or showed steady (review 11, B-092)."""
         layer, command = self.wanted()
         shown = self.confirmed if self.online else None
         return {"wanted": layer, "showing": shown and shown[0], "effect": shown and shown[1], "waiting": self.pending is not None,

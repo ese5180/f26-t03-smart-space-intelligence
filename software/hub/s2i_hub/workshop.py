@@ -205,7 +205,7 @@ def xiao_boards():
 def says_radar(port):
     """Whether the XIAO on this port is a radar node: its log, every 5 s, counts what it has read from the radar
     ("rx_bytes=... frames=... parse_err=..."), which no other node's does. Opened at the log's speed, never the 1200
-    baud that restarts it. A board that says nothing in RADAR_LISTEN_S is not taken for one (Codex's review of 3009a88:
+    baud that restarts it. A board that says nothing in RADAR_LISTEN_S is not taken for one (review of 3009a88:
     any XIAO with the right USB IDs was written)."""
     import serial
     try:
@@ -335,7 +335,7 @@ class Workshop:
         if job in ("damaged", "signature", "faulty") and not live:
             return NOT_LIVE
         if job in ("recover", "install", "radar") and gateway.kind != "gateway":
-            return NOT_LIVE   # practice writes no real board, the radar's XIAO included (Codex R1, CX-007; review of 3009a88)
+            return NOT_LIVE   # practice writes no real board, the radar's XIAO included (review R1, CX-007; review of 3009a88)
         expect = expect or {}
         if job == "install" and not whole and not expect.get("serial"):
             return ("The Hub does not know which board this gateway is yet. Connect it over Wi-Fi first, or tick New board "
@@ -574,7 +574,7 @@ class Workshop:
     def _ask_board(self, board):
         """What the board on this J-Link says it is over its USB shell, {"serial", "jlink"}, or None when nothing there
         answers. Only this J-Link's own ports are asked; with none, nothing is: asking any port found another board,
-        which answered for this one (Codex's review of 3009a88)."""
+        which answered for this one (review of 3009a88)."""
         failed = None
         for port in gateway_wifi.jlink_ports(board):
             shell = None
@@ -589,7 +589,7 @@ class Workshop:
                     shell.close()
         if failed is not None:
             # a port another program holds, or that would not open, is not a board that said nothing: it may be a
-            # running gateway (Codex's review of 34a9450)
+            # running gateway (review of 34a9450)
             raise ValueError(f"The Hub could not ask the board who it is: {failed}. Close any other program using it, then try again")
         return None
 
@@ -598,7 +598,7 @@ class Workshop:
         otherwise by asking the board itself over its own J-Link's shell, where both its device serial and that J-Link
         must be this gateway's. A New board install may go to a board that does not answer as an S²I gateway (it has
         never run S²I, or is not running now), never to one the Hub knows as another gateway's, and never to one that
-        answers as another gateway (review of 11/23, B-029; Codex's review of 3009a88)."""
+        answers as another gateway (review of 11/23, B-029; review of 3009a88)."""
         same = lambda a, b: bool(a) and bool(b) and str(a).lstrip("0") == str(b).lstrip("0")
         others = [b for b in self.known_jlinks() if not same(b.get("id"), expect.get("serial"))]
         if any(same(other.get("usb"), board) for other in others):
@@ -661,7 +661,7 @@ class Workshop:
         """Why this software must not go onto this board alone (its bootloader stays), or None. A bootloader starts only
         software signed with the key it holds: the team's, unless this Hub wrote its own bootloader to this very board
         with New board, which it records. Both ways are refused: this computer's own key onto a board with the team's
-        bootloader (fifth review, 11/21), and the team's onto a board this Hub gave its own (Codex's review of 3009a88).
+        bootloader (fifth review, 11/21), and the team's onto a board this Hub gave its own (review of 3009a88).
         Either way the board would stay dead until a New board install."""
         try:
             image = self._image(name)
@@ -685,8 +685,8 @@ class Workshop:
         """The key this board's bootloader holds: as this Hub wrote it with New board, else the one the board says its
         running software is signed with. running is that key's whole hash as the board reports it (BOOT_KEY, 0.3.21 on),
         read from the software's own signature TLVs: its bootloader started it, so holds that key. The build id said only
-        which code it runs, and one build may be signed with either key (Codex's review 8); three bytes of the hash only
-        which of this computer's keys it might be (Codex's review 9, B-029). It must be one of this computer's keys
+        which code it runs, and one build may be signed with either key (review 8); three bytes of the hash only
+        which of this computer's keys it might be (review 9, B-029). It must be one of this computer's keys
         exactly. None when nothing says."""
         record = self.results.get("boards", {}).get(str(jlink).lstrip("0")) if jlink else None
         if record:
@@ -698,7 +698,7 @@ class Workshop:
         """Every file this job will write, checked before any is written: they are all there, the signed image in each
         is the build chosen (ota.check_signed: version, code, signer, not withdrawn), and each matches the build's
         manifest where it has one. The list checked one file of a build and USB wrote another, and a New board install
-        found a file missing only after writing the first (Codex's review of 3009a88, B-027, B-029). Returns the paths
+        found a file missing only after writing the first (review of 3009a88, B-027, B-029). Returns the paths
         in the order they are written; raises ValueError saying what is wrong."""
         folder = Path(image["file"]).parent
         if (folder / ota.WITHDRAWN_MARK).exists():
@@ -722,7 +722,7 @@ class Workshop:
             except ValueError as error:
                 raise ValueError(f"{name} {error}. Nothing was written") from error
         # The build's own list of what it made, written when it was built: every file written must be on it, as it was
-        # made. Matching versions and lengths alone do not say two files are of one build (Codex's review of 34a9450).
+        # made. Matching versions and lengths alone do not say two files are of one build (review of 34a9450).
         manifest = folder / MANIFEST_FILE
         try:
             made = json.loads(manifest.read_text(encoding="utf-8"))
@@ -761,7 +761,7 @@ class Workshop:
 
         Only a XIAO that says it is a radar node is restarted (says_radar), and only the drive that appears as that very
         port goes away, with every other XIAO's port still there, is written: the light and speaker nodes are XIAOs with
-        the same USB IDs, and look the same in their bootloader (review of 11/23, B-071; Codex's review of 3009a88)."""
+        the same USB IDs, and look the same in their bootloader (review of 11/23, B-071; review of 3009a88)."""
         if uf2_drives():
             # A XIAO already waiting in its bootloader could be any node's: only a drive that appears after the radar's
             # own XIAO is told to restart is written
@@ -778,7 +778,7 @@ class Workshop:
         if len(radars) > 1:
             raise ValueError("More than one radar node is plugged in. Leave only the one to write")
         if len(xiao_boards()) > 1:
-            # nothing ties the drive that appears to one XIAO among several (Codex's review of 34a9450): the radar's
+            # nothing ties the drive that appears to one XIAO among several (review of 34a9450): the radar's
             # is to be the only one on USB
             raise ValueError("Another XIAO is plugged in beside the radar's (a light or speaker node). Unplug it, so the "
                              "drive that appears can only be the radar's")

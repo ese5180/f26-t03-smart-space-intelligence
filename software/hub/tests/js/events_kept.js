@@ -1,5 +1,5 @@
-// Runs app.js's own loadEvents and addEvent against a stand-in page and store, for tests/test_care_words.py (Codex's
-// review 19B, B-077): Show earlier five times from the first page, then events as they happen, then Show latest.
+// Runs app.js's own loadEvents and addEvent against a stand-in page and store, for tests/test_care_words.py (review
+// 19B, B-077): Show earlier five times from the first page, then events as they happen, then Show latest.
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8');
@@ -60,11 +60,11 @@ async function settle() {
   for (let n = 0; n < 1200; n++) addEvent({id: ${NEWEST} + 2 + n, kind: 'zone.entered', t_ms: 1});
   out.push({after_many_live: events.length, rows: $('event-rows').children.length});
   // Show latest with more than EVENTS_KEPT after its page: the newest kept, the oldest for Show earlier
-  // (Codex's review 28C). The stand-in store ends at ${NEWEST}; what came over the socket is not in it.
+  // (review 28C). The stand-in store ends at ${NEWEST}; what came over the socket is not in it.
   await loadEvents(false);
   const over_latest = {count: events.length, newest: events.at(-1).id, behind: eventsBehind,
                        earlier_shown: !$('events-earlier').hidden};
-  // Show earlier and then Show latest, the latest answered first (Codex's review 22C)
+  // Show earlier and then Show latest, the latest answered first (review 22C)
   for (let i = 0; i < 5; i++) await loadEvents(true);
   holding = true;
   const earlier = loadEvents(true);
@@ -75,7 +75,7 @@ async function settle() {
   await earlier;
   out.push({crossed: events.length, behind: eventsBehind, oldest: events[0].id, newest: events.at(-1).id, over_latest});
   // another group asked for: an alarm while its first page is coming goes in, and Show earlier then asks nothing
-  // (Codex's review 24C)
+  // (review 24C)
   holding = false;
   $('event-filter').value = 'all';
   await loadEvents(false);
@@ -92,7 +92,7 @@ async function settle() {
   await first;
   out.push({waiting: {asked_earlier, kept_alarm: events.some((e) => e.id === ${NEWEST} + 1), behind: eventsBehind,
                       newest: events.at(-1).id, count: events.length}});
-  // in one group, behind, then Show latest: an alarm while it comes goes in (Codex's review 25C)
+  // in one group, behind, then Show latest: an alarm while it comes goes in (review 25C)
   holding = false;
   await loadEvents(false);
   for (let i = 0; i < 5; i++) await loadEvents(true);
@@ -104,7 +104,7 @@ async function settle() {
   pending[0]();
   await latest_again;
   out.push({same_group: {behind_before, kept_alarm: events.some((e) => e.id === ${NEWEST} + 2), behind: eventsBehind}});
-  // behind, Show latest fails: still behind, and what came meanwhile is not put after the old page (Codex's 26C)
+  // behind, Show latest fails: still behind, and what came meanwhile is not put after the old page (review 26C)
   holding = false;
   await loadEvents(false);
   for (let i = 0; i < 5; i++) await loadEvents(true);
@@ -121,7 +121,7 @@ async function settle() {
   out.push({failed_latest: {behind: eventsBehind, latest_shown: !$('events-latest').hidden,
                             unchanged: events[0].id === oldest_before && events.at(-1).id === newest_before}});
   // behind in one room, Show latest asked, that room's alarm meanwhile, then another room, its page answered first:
-  // none of the last room's in its list (Codex's review 27C)
+  // none of the last room's in its list (review 27C)
   holding = false;
   await loadEvents(false);
   for (let i = 0; i < 5; i++) await loadEvents(true);
@@ -142,7 +142,7 @@ async function settle() {
                          newest: events.at(-1).id, count: events.length}});
   selected = 'gw-1';
   // behind, Show latest twice in the same room and group, an alarm not yet in the store between, the second answered
-  // first: the alarm stays (Codex's review 28C)
+  // first: the alarm stays (review 28C)
   holding = false;
   await loadEvents(false);
   for (let i = 0; i < 5; i++) await loadEvents(true);
@@ -171,7 +171,7 @@ async function settle() {
   await loadEvents(false);
   out.push({quiet: {behind_quiet, after_failing, kept_alarm: events.some((e) => e.id === 1302), newest: events.at(-1).id}});
   // the latest page and one alarm not yet in the store, 201; Show earlier four times, one over EVENTS_KEPT: that alarm
-  // is the one pushed off, and Show latest brings it back (Codex's review 29C)
+  // is the one pushed off, and Show latest brings it back (review 29C)
   $('event-filter').value = 'all';
   await loadEvents(false);
   $('event-filter').value = 'alert';
@@ -185,7 +185,7 @@ async function settle() {
   out.push({trimmed: {before_earlier, pushed_off, kept: [1311, 1312].filter((id) => events.some((e) => e.id === id)),
                       newest: events.at(-1).id, behind: eventsBehind}});
   // to another room: its alarm while the timeline is read, before its first page is asked for, and another while that
-  // page is coming; both stay, and nothing of the last room's (Codex's review 30C)
+  // page is coming; both stay, and nothing of the last room's (review 30C)
   let release;
   timelineHeld = new Promise((resolve) => { release = resolve; });
   addEvent({id: 1320, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});   // the last room's, before it goes
@@ -208,7 +208,7 @@ async function settle() {
   await selectSource('gw-1');
   await settle();
   // behind in gw-1, an alarm not yet in the store kept for Show latest; gw-1 chosen again: its list is kept, and the
-  // latest page with the alarm comes (Codex's review 31C)
+  // latest page with the alarm comes (review 31C)
   for (let i = 0; i < 5; i++) await loadEvents(true);
   const behind_again = eventsBehind;
   addEvent({id: 1351, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});
@@ -216,7 +216,7 @@ async function settle() {
   await settle();
   out.push({chosen_again: {behind_again, kept: events.some((e) => e.id === 1351), newest: events.at(-1).id, behind: eventsBehind}});
   // Show earlier in gw-1, its answer held; to gw-2 and back to gw-1, both still reading the timeline; then that old
-  // answer: not taken into the new list (Codex's review 31C)
+  // answer: not taken into the new list (review 31C)
   holding = true;
   pending.length = 0;
   const old_earlier = loadEvents(true);
@@ -240,7 +240,7 @@ async function settle() {
   out.push({back_again: {after_old, asked_after, newest: events.at(-1).id, oldest: events[0].id, count: events.length}});
   holding = false;
   $('event-filter').value = 'all';
-  // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (Codex's review 23C)
+  // Show earlier in Everything, then another group: its own list, and a new alarm still goes in (review 23C)
   holding = false;
   await loadEvents(false);
   for (let i = 0; i < 5; i++) await loadEvents(true);

@@ -19,8 +19,8 @@ enum radar_state {
 	RADAR_STREAMING = 2,
 	RADAR_ERROR = 3,
 	/* Not known to be stopped: from start until a stop has been seen to quiet the radar, and when a stop could not be
-	 * shown to. A XIAO that restarted with the radar still sending, or whose UART never started, said idle (Codex's
-	 * review 8, B-040). */
+	 * shown to. A XIAO that restarted with the radar still sending, or whose UART never started, said idle (review
+	 * 8, B-040). */
 	RADAR_UNKNOWN = 0xFF,
 };
 

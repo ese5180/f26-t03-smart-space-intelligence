@@ -113,7 +113,7 @@ class CareWatch:
         """Read on the floor, or stopped abruptly: what the floor rules protect. A gap, a lost track or a track number
         moving on only delays. Read on the floor, nothing but an acknowledgement or the person seen up where they were
         down ends it. Stopped abruptly and not read on the floor, it ends as well when they move on in view, and, not yet
-        asked about, when they are lost by a way out (Codex's review P2Q)."""
+        asked about, when they are lost by a way out (review P2Q)."""
         return watch.floor or watch.abrupt
 
     def no_data(self):
@@ -163,7 +163,7 @@ class CareWatch:
             watch.acked = True
             if watch.floor and reason != "off":
                 # still a floor watch: only them seen getting up, for RISE_MS, ends it; one frame misread as standing
-                # took the place of the concern, and nobody was asked again (Codex's review of 6a5bf7f)
+                # took the place of the concern, and nobody was asked again (review of 6a5bf7f)
                 watch.acked = False
                 watch.waved_off = False
                 watch.still_ms = (watch.seen_ms if t_ms is None else t_ms) + ACK_HOLD_MS
@@ -385,7 +385,7 @@ class CareWatch:
         if not watch.confirmed and up:
             # A track up where someone was down that has not shown them down since it took the concern, or since it was
             # lost: a new track, or the same number after a gap, may be someone else as well as them up while nobody
-            # watched (Codex's review of 3e7d73b). Either way the concern stays where they were.
+            # watched (review of 3e7d73b). Either way the concern stays where they were.
             return self._keep_apart(track, watch, x, y, t_ms), True
         watch.far_ms = (watch.far_ms or t_ms) if spot > SAME_PLACE_M else None
         if any(since is not None and t_ms - since >= HOLD_MS for since in (watch.jump_ms, watch.far_ms)):
@@ -396,9 +396,9 @@ class CareWatch:
             return [], True   # away, for now: it may come back, or hold and leave the concern behind
         if up:
             # Getting up is read without a break, near where they were down: a frame of no posture, a gap or a lost
-            # track starts it again (Codex's review of 3e7d73b: one frame up, then 1.7 s of nothing, ended an alert).
+            # track starts it again (review of 3e7d73b: one frame up, then 1.7 s of nothing, ended an alert).
             # So does a gap between this track's frames longer than RISE_GAP_MS, frames for nobody included: the time
-            # between is not seen, whatever was read either side (Codex's review of 09ac4cd).
+            # between is not seen, whatever was read either side (review of 09ac4cd).
             if watch.risen_ms is None or gap_ms > RISE_GAP_MS:
                 watch.risen_ms = t_ms
                 watch.up_ms = None
@@ -411,7 +411,7 @@ class CareWatch:
     @staticmethod
     def _unseen(watch):
         """Not in this frame: whatever it showed of getting up is over, and the same number coming back must show them
-        down again before it may show them up (Codex's review of 3e7d73b)."""
+        down again before it may show them up (review of 3e7d73b)."""
         if watch.floor:
             watch.risen_ms = watch.jump_ms = watch.far_ms = watch.up_ms = None
             watch.rose = False
@@ -492,9 +492,9 @@ class CareWatch:
             up = posture(track) in OFF_THE_FLOOR and heard(track)
             free = True   # not a concern about someone down that has yet to see them get up
             # Seen up for RISE_MS, it is still checked in every frame until the concern ends: a frame with no height, or
-            # a jump, before then starts getting up again (Codex's review of 3db1049: up 1.5 s, then nothing, then one
+            # a jump, before then starts getting up again (review of 3db1049: up 1.5 s, then nothing, then one
             # frame up ended the alert on the old time). Only up and at a person's pace may they walk off and end it,
-            # and only frame after frame: three frames up 1.7 s apart ended an alert (Codex's review of 09ac4cd).
+            # and only frame after frame: three frames up 1.7 s apart ended an alert (review of 09ac4cd).
             # Acknowledged: someone has looked.
             if watch.floor and not watch.acked and not (watch.rose and up and crossed <= JUMP_M_S and gap_ms <= RISE_GAP_MS):
                 more, done = self._still_down(track, watch, x, y, t_ms, crossed, low, up, gap_ms)
@@ -545,7 +545,7 @@ class CareWatch:
             passing = watch.stage == OK and not self._down(watch) and t_ms - watch.still_ms < self._limits(watch)[0] / 4
             # by a way out: walked out. Never someone read on the floor, nor someone stopped abruptly once asked about:
             # an alert about a stop by the door ended as 'left' with the track lost, when nothing said they had gone
-            # (Codex's review P2Q)
+            # (review P2Q)
             went_out = leaving(watch.x, watch.y) and not watch.floor and (watch.stage == OK or not watch.abrupt)
             if not watch.lost and (went_out or passing):
                 # Walked out, or a passing track that was never of concern. Never someone read on the floor or stopped

@@ -1,4 +1,4 @@
-// Takes app.js's remember() and roomChanged() alone, for tests/test_review15.py (Codex's review P2C, B-082): only
+// Takes app.js's remember() and roomChanged() alone, for tests/test_review15.py (review P2C, B-082): only
 // the last opening says whether the page was read, a stale one says nothing, and the room read again is registered.
 const fs = require('fs');
 const vm = require('vm');

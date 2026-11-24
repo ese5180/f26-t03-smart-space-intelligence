@@ -128,7 +128,7 @@ def main():
         say("stopped" if server.started else "did not start")
     if not server.started:
         # uvicorn returns from a failed startup as from a clean stop, and supervise took it for being closed and
-        # never tried again (Codex's review of aea101d, B-010)
+        # never tried again (review of aea101d, B-010)
         raise SystemExit(DID_NOT_START)
 
 

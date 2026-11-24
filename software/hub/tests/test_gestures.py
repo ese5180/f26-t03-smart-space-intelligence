@@ -543,7 +543,7 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(len(walk(0, sway_m=.45)), 1)
 
     def test_bursts_on_a_new_track_walking_up_slowly_are_not_a_wave(self):
-        """Codex's review P2P, B-097: a track new to the radar, walking up at 0.5 m/s, made a wave 1 s on, with 0.5 m
+        """Review P2P, B-097: a track new to the radar, walking up at 0.5 m/s, made a wave 1 s on, with 0.5 m
         gone; at 0.35 m/s, 0.875 m in 2.5 s."""
         def walk(speed_m_s, pattern="..-...-...-...-....-...-...-...."):
             detector, fired = WaveDetector(), []
@@ -558,7 +558,7 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(len(walk(0)), 1, "waving where they stand")
 
     def test_bursts_walking_up_slowly_with_the_track_jittering_are_not_a_wave(self):
-        """Codex's review P2Q, B-097: the track 2.5 cm to one side, then the other, frame after frame, made a straight
+        """Review P2Q, B-097: the track 2.5 cm to one side, then the other, frame after frame, made a straight
         walk at 0.5 m/s read crooked, and a wave."""
         def walk(speed_m_s, jitter_m, pattern="..-...-...-...-....-...-...-...."):
             detector, fired = WaveDetector(), []
@@ -575,7 +575,7 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(len(walk(0, .2)), 1, "or wandering 0.4 m from side to side")
 
     def test_bursts_walking_up_slowly_with_a_sway_or_at_66_ms_are_not_a_wave(self):
-        """Codex's review P2R, B-097: a sway of 5 cm every 600 ms made a walk at 0.35 m/s read crooked, and a wave at
+        """Review P2R, B-097: a sway of 5 cm every 600 ms made a walk at 0.35 m/s read crooked, and a wave at
         2.6 s; at 66 ms a frame, a straight one at 0.35 m/s made a wave at 660 ms, 0.23 m gone."""
         import math as m
 
@@ -595,7 +595,7 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(len(walk(0, FRAME_MS, sway_m=.05)), 1, "and swaying where they stand")
 
     def test_bursts_walking_up_slowly_however_wide_the_sway_are_not_a_wave(self):
-        """Codex's review P2S, B-097: the same walk at 0.35 m/s with a sway of 7.5 cm, not 5, made a wave at 1 s: the
+        """Review P2S, B-097: the same walk at 0.35 m/s with a sway of 7.5 cm, not 5, made a wave at 1 s: the
         sway was taken into the way gone. Only the going along the way is measured now, so no sway to the side counts.
         Waving where they stand, swaying as wide, or waving on the floor while the track wanders on, is still a wave."""
         import math as m
@@ -616,7 +616,7 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(len(walk(.35, .075, floor=True)), 1, "on the floor nobody walks: a wave is a wave")
 
     def test_bursts_walking_up_slowly_with_a_sway_at_any_phase_are_not_a_wave(self):
-        """Codex's review P2T, B-097: at 66 ms a frame, 0.35 m/s with a sway of 10 cm begun where it crosses the middle
+        """Review P2T, B-097: at 66 ms a frame, 0.35 m/s with a sway of 10 cm begun where it crosses the middle
         made a wave at 660 ms: the sway turned the fitted way, and along it the walk had gone 0.194 m. Every phase, both
         frame periods, and waving where they stand at every phase."""
         import math as m

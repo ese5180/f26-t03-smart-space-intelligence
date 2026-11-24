@@ -61,7 +61,7 @@ void ti_framer_feed(struct ti_framer *f, const uint8_t *data, size_t len, ti_fra
 /*
  * Bytes were lost here: the UART or the ring before the framer said so. Whole frames before it still go to cb; the frame
  * it cut does not, and what comes after is read from the next magic. Without it, bytes lost across the end of a frame
- * could leave one that reads as whole, its tracks from the wrong bytes (Codex's review 19A, B-036).
+ * could leave one that reads as whole, its tracks from the wrong bytes (review 19A, B-036).
  */
 void ti_framer_gap(struct ti_framer *f, ti_frame_cb cb, void *user);
 

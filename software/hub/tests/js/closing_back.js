@@ -1,4 +1,4 @@
-// Runs closing.js's Closing against a stand-in page, for tests/test_care_words.py (Codex's reviews 19B, 22C and 23C,
+// Runs closing.js's Closing against a stand-in page, for tests/test_care_words.py (reviews 19B, 22C and 23C,
 // B-076): looks for the Hub coming back, answered late, after Back, by another program, or never to the end.
 const fs = require('fs');
 const vm = require('vm');
@@ -49,7 +49,7 @@ async function settle() {
   for (const answer of answers.slice(1)) answer();
   await settle();
   out.push({after_back: screen.hidden ? 'hidden' : 'shown'});
-  // another program on the port, answering 200 with a page of its own (Codex's review 22C)
+  // another program on the port, answering 200 with a page of its own (review 22C)
   page = null;
   const other = new Closing(() => false, () => {});
   other.gone();
@@ -58,7 +58,7 @@ async function settle() {
   answers[before]();
   await settle();
   out.push({other_program: document.getElementById('closed-title').textContent});
-  // the first answer's body never ends (Codex's review 23C)
+  // the first answer's body never ends (review 23C)
   page = 'never';
   const stuck = new Closing(() => false, () => {});
   stuck.gone();

@@ -106,18 +106,18 @@ export class RoomPage {
 
   // Whether the room could be read: true, false (the room shown stays, drafts and all, it says so, and app.js opens
   // the page again once the Hub answers), or null for a read made stale by a later one or by leaving the page, which
-  // says nothing either way (Codex's review P2C: a stale failure had the page taken for not read). Only the last read
+  // says nothing either way (review P2C: a stale failure had the page taken for not read). Only the last read
   // asked for is taken.
   async open() {
     const asked = this.reads = (this.reads ?? 0) + 1;
     const numbered = this.numberRead?.();   // numbered with the app's own reads of the room, to tell the newest by
     // asked before a save here was sent, the room saved is the newer: this read, answered or failed, changes nothing
-    // (Codex's review P2I: an older read failing after a save put 'not read' over 'Saved.')
+    // (review P2I: an older read failing after a save put 'not read' over 'Saved.')
     const older = () => numbered != null && this.savedAs != null && numbered < this.savedAs;
     let answer;
     try {
       const response = await fetch(API);
-      // a refusal's error is no room: taken for none, the sample room stood in for the one saved (Codex's review
+      // a refusal's error is no room: taken for none, the sample room stood in for the one saved (review
       // P2B, B-082)
       if (!response.ok) throw new Error('not read');
       answer = await response.json();
@@ -129,15 +129,15 @@ export class RoomPage {
       return false;   // opened again once the Hub answers (review C5-13, B-082)
     }
     // read again since (the room saved twice, or the page opened again), or the page left: that read is the newer,
-    // and this older answer, come after it, put the old room back (Codex's review P2B, B-132)
+    // and this older answer, come after it, put the old room back (review P2B, B-132)
     if (asked !== this.reads) return null;
     const {shape, radar} = answer;
     // a read asked before a save here, come after it, put the room from before back in the editor, its draft taken
-    // for saved (Codex's review P2H, B-132)
+    // for saved (review P2H, B-132)
     if (older()) return this.holding();
     // the room as saved, told to the app, which shows it on leaving. Refused there, the app's own read, asked after
     // this one, was answered first: the page takes the room that read confirmed, not this older one, nor nothing
-    // (Codex's review P2I: Room opened first thing, its editor was left empty)
+    // (review P2I: Room opened first thing, its editor was left empty)
     if (this.confirmed?.(shape, radar, numbered) === false) {
       const latest = this.latest?.();
       if (latest) this.take(latest.shape, latest.radar, latest.previous ?? answer.previous);
@@ -162,13 +162,13 @@ export class RoomPage {
     const room = shape ?? this.sample();
     if (this.editor.shape && this.editor.matches(room)) {
       // the room in the editor already: taken as saved, its undo and redo kept. Loaded again, the read the save's own
-      // notice brought cleared the redo the save had kept (Codex's review P2N, B-132)
+      // notice brought cleared the redo the save had kept (review P2N, B-132)
       this.editor.markSaved(room);
       this.showSaved();
     } else if (!this.editor.shape || !this.editor.dirty) {
       this.editor.load(room);
       // and under the editor, the room taken: the app's read, refused for this one, sets nothing, and the room
-      // under it stayed the sample room (Codex's review P2J, B-132)
+      // under it stayed the sample room (review P2J, B-132)
       this.showSaved();
     } else {
       if (this.height != null && this.editor.shape.radar.height === this.draftHeight && this.height !== this.draftHeight) {
@@ -186,22 +186,22 @@ export class RoomPage {
 
   // Leaving with unsaved changes shows the saved room, and the draft waits here.
   close() {
-    // what is still being read is for the page left: come after, it showed the draft and its editor on Home (Codex's
-    // review P2C, B-132)
+    // what is still being read is for the page left: come after, it showed the draft and its editor on Home (review
+    // P2C, B-132)
     this.reads = (this.reads ?? 0) + 1;
     this.editor.hide();
-    // The stage is the app's to set again: the room saved as it last knew it, of either's reads (Codex's reviews P2D
+    // The stage is the app's to set again: the room saved as it last knew it, of either's reads (reviews P2D
     // to P2F: by this page's own, the room from an earlier visit was put over a newer one Home had read)
   }
 
   // The room as the Hub says it saved it, told to the app, numbered as it was sent: a read asked before cannot undo
   // it, and a room read since, newer, is not undone by it. Numbered when it was answered, a save answered late put
-  // its room over a newer one saved elsewhere and read since (Codex's review P2K, B-132); kept to this page, Home was
-  // shown the room from before when left at once (Codex's review P2G). A drawn room's radar is the one in use from
-  // now, its height the one entered; the sample room keeps the height entered, the one confirmed (Codex's P2H).
+  // its room over a newer one saved elsewhere and read since (review P2K, B-132); kept to this page, Home was
+  // shown the room from before when left at once (review P2G). A drawn room's radar is the one in use from
+  // now, its height the one entered; the sample room keeps the height entered, the one confirmed (review P2H).
   // Refused, which is the Hub's room now is read again; taken, it is under the editor if the page is open, and the
   // app shows it if not.
-  // Asked before anything here changes: refused, the page, its draft and its undo stay as they are (Codex's review P2L:
+  // Asked before anything here changes: refused, the page, its draft and its undo stay as they are (review P2L:
   // the editor took the late answer first, and the changes made since were gone).
   savedNow(shape, numbered, previous) {
     if (this.confirmed?.(shape, shape ? shape.radar : undefined, numbered, previous) === false) {
@@ -214,14 +214,14 @@ export class RoomPage {
   }
 
   // The room saved, taken here: in the editor, over what it held when the request was sent; changed since, the changes
-  // stay over it, still to save, their undo with them (Codex's review P2L, B-132). Under the editor, if the page is
-  // open, what it shows (Codex's review P2J); off the page, the app shows the room on Home.
+  // stay over it, still to save, their undo with them (review P2L, B-132). Under the editor, if the page is
+  // open, what it shows (review P2J); off the page, the app shows the room on Home.
   tookSaved(shape, previous, sent, edits) {
     this.custom = shape;
     this.previous = previous;
     const saved = shape ?? this.sample();
     // nothing done since it was sent, history included: changed and undone while it was out, the redo was lost
-    // (Codex's review P2M)
+    // (review P2M)
     if (this.editor.edits === edits && JSON.stringify(this.editor.shape) === sent) this.editor.load(saved);
     else this.editor.markSaved(saved);
     if (!this.editor.open) return;

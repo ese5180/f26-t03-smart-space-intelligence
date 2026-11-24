@@ -33,9 +33,9 @@ def port_holder(budget=3.0):
     """Who holds the port: "hub" (it said so), "other" (another program: it answered, and not as the Hub does),
     "busy" (something holds it and has not said what it is), or None. Another program on it was taken for the Hub, and
     the window opened on it (review of 11/23, B-105); one that dropped the connection was taken for the Hub too, and an
-    answer that was not HTTP stopped the launcher (Codex's review 19B). The Hub takes the port only once it has
+    answer that was not HTTP stopped the launcher (review 19B). The Hub takes the port only once it has
     started, so "hub" also says it is ready. budget: how long the look may take, its answer read to the end included:
-    a slow answer took a look past the time the launcher had (Codex's review 25C), so it is asked by hand, each wait
+    a slow answer took a look past the time the launcher had (review 25C), so it is asked by hand, each wait
     for more within what is left."""
     end = time.monotonic() + budget
     try:
@@ -70,7 +70,7 @@ def port_holder(budget=3.0):
             except ValueError:
                 return "other"
             if len(body) < length:
-                return "busy"   # closed short of what it said it would send: not an answer (Codex's review 26C)
+                return "busy"   # closed short of what it said it would send: not an answer (review 26C)
             body = body[:length]
     if len(status) < 2 or not status[0].startswith(b"HTTP/"):
         return "other"   # an answer, but not HTTP
@@ -123,7 +123,7 @@ def start_hub():
                                cwd=HERE, creationflags=NO_WINDOW | OWN_GROUP, stdin=subprocess.DEVNULL, stdout=log,
                                stderr=subprocess.STDOUT, close_fds=True)
     # waited for by main, within the one START_TIMEOUT_S: waited for here as well, it was 40 s before "within 20 s"
-    # (Codex's review 24C)
+    # (review 24C)
     return hub
 
 
@@ -149,7 +149,7 @@ def main():
     elif holder is None:
         start_hub()
         # until it says what it is, within the time: one look, between two of the Hub's own, found the port free for a
-        # moment and said it had not started (Codex's review 23C); looked at twice, "hub" then "busy" warned (22C)
+        # moment and said it had not started (review 23C); looked at twice, "hub" then "busy" warned (22C)
         holder = held_until_known(waiting=("busy", None))
         if holder is None:
             say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")

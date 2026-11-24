@@ -62,7 +62,7 @@ GOOD_FPS = 9
 AUTO = "auto"
 SKIP_NOTE_MS = 10 * 60_000   # a gateway found that is not this room's is noted in History this often at most
 HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gateway.went_back", "gateway.restart_done")
-# Once closing has begun nothing new may start writing to a gateway: closing then stopped it half way (Codex R2, CX-031)
+# Once closing has begun nothing new may start writing to a gateway: closing then stopped it half way (review R2, CX-031)
 CLOSING = "S²I Hub is closing. Open it again to do this"
 
 
@@ -113,7 +113,7 @@ BEFORE_OPEN = ".before-open"   # a copy of a -wal or -shm made before History is
 
 def not_sqlite(path):
     """Whether the file is there, has something in it, and does not start as every SQLite database does: such a file is
-    kept aside without being opened, since opening it let SQLite drop the -wal beside it (Codex's review 10, B-044)."""
+    kept aside without being opened, since opening it let SQLite drop the -wal beside it (review 10, B-044)."""
     try:
         with path.open("rb") as stream:
             head = stream.read(len(SQLITE_HEADER))
@@ -131,7 +131,7 @@ def copy_companions(path):
         part = path.with_name(path.name + suffix)
         if part.is_file():
             # a name of its own: one fixed name copied over a copy left from before, the only one of what it held
-            # (Codex's review 13, B-044)
+            # (review 13, B-044)
             for number in range(1000):
                 copy = part.with_name(f"{part.name}{BEFORE_OPEN}-{stamp}{f'-{number}' if number else ''}")
                 if not copy.exists():
@@ -154,7 +154,7 @@ def drop_copies(copies):
 def set_aside(path, copies=None):
     """Moves a damaged database and its -wal and -shm aside together, under a name no earlier one has, and returns where
     the database went. All or none: a -wal left behind would be read into the new database, so if any part cannot be
-    moved, those moved go back and OSError is raised, with nothing claimed (Codex's review 9, B-044). copies: the -wal
+    moved, those moved go back and OSError is raised, with nothing claimed (review 9, B-044). copies: the -wal
     and -shm as they were before opening (copy_companions), kept in place of any that opening took away."""
     copies = copies or {}
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -181,7 +181,7 @@ def set_aside(path, copies=None):
                 print(f"hub: {kept.name}{suffix} could not be put back: {back!r}", file=sys.stderr, flush=True)
         raise OSError(f"{path.name} could not be kept aside: {error}") from error
     # a copy unlike what opening left (cut short, or written over) is kept too, beside it: what it held before opening
-    # was lost when only the file as opening left it was kept (Codex's review 11, B-044)
+    # was lost when only the file as opening left it was kept (review 11, B-044)
     for suffix, copy in list(copies.items()):
         moved_to = kept.with_name(kept.name + suffix)
         try:
@@ -191,7 +191,7 @@ def set_aside(path, copies=None):
             if not same:
                 copies.pop(suffix)
         except OSError as unkept:
-            # the only copy of what it held before opening stays where it is, never deleted (Codex's review 12)
+            # the only copy of what it held before opening stays where it is, never deleted (review 12)
             copies.pop(suffix, None)
             print(f"hub: {copy} could not be moved beside the kept History, so it is left there: {unkept!r}",
                   file=sys.stderr, flush=True)
@@ -234,7 +234,7 @@ class Hub:
         self.running = None       # running.py: whether the last Hub stopped cleanly, and this one's heartbeat
         self.listening = lambda: True   # __main__ says once uvicorn has the port (server.started)
         # the settings' changes counted in this run, and the run's own name, said with the settings: what the page
-        # needs to tell which of two answers the Hub made later, when a read overtook a save (Codex's review 33C)
+        # needs to tell which of two answers the Hub made later, when a read overtook a save (review 33C)
         self.settings_version = 0
         self.run_token = os.urandom(4).hex()
         self.recorder = Recorder(config.data_dir / "records")
@@ -256,14 +256,14 @@ class Hub:
         self.radar_off_ms = 0     # when S²I was last switched off or sensing paused
         # the number each real room's latest frame came with, and the packets' number when S²I, watching for falls and
         # sensing were last all switched back on: until a room's frame has come since, it is not watched yet; and
-        # whether staff wait to hear that it is (Codex's review 20B, B-053). By when it came, not when it was taken up:
+        # whether staff wait to hear that it is (review 20B, B-053). By when it came, not when it was taken up:
         # a frame held for the gateway to say which board it is, let go after the switch, was told as watching again
-        # (Codex's review 22A). Numbered, not timed: a frame and the switch can share a millisecond
+        # (review 22A). Numbered, not timed: a frame and the switch can share a millisecond
         self.frame_came = {}
         self.watch_back_at = None
         self.watch_back_pending = False
         # counts the switches of S²I, watching for falls and sensing: what one of them is to tell staff of watching is
-        # told only while it is still the last (Codex's review 21A)
+        # told only while it is still the last (review 21A)
         self.watch_cycle = 0
         self.clock_said = 0       # the computer's clock's distance from the Hub's when last said (B-054)
         self.history_lost = None  # History's database that could not be read, kept aside (B-044)
@@ -272,7 +272,7 @@ class Hub:
         self.room_alerts = {}     # gateway id -> its alerts since someone last looked (B-102)
         self.stopping = False     # Hub.stop has begun: its tasks are cancelled for good (B-043)
         # gateway id -> {care.concern_key: whether the rehearsal raised it}, decided when the concern is first raised
-        # and kept to its end, so a real concern during a rehearsal stays real (Codex's review 8, B-038)
+        # and kept to its end, so a real concern during a rehearsal stays real (review 8, B-038)
         self.concern_owner = {}
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
@@ -321,7 +321,7 @@ class Hub:
         self.waived.pop(gateway_id, None)
         self.held.pop(gateway_id, None)
         self.held_handshake.pop(gateway_id, None)
-        self.gateway_ble.pop(gateway_id, None)   # its address too: the last link's board's (Codex's review 11, B-057)
+        self.gateway_ble.pop(gateway_id, None)   # its address too: the last link's board's (review 11, B-057)
         self.gateway_nodes.pop(gateway_id, None)   # and which nodes it has: the last link's may be another board's (B-154)
         self.unidentified.pop(gateway_id, None)
         if not connected:
@@ -338,7 +338,7 @@ class Hub:
 
     def _packet(self, gateway_id, packet, t_ms, held=None):
         """held: for a packet let go after its link was taken, when it came and what of it could be written down then
-        (None for nothing), so it is not recorded by what is agreed when it goes (Codex's review 14, B-106)."""
+        (None for nothing), so it is not recorded by what is agreed when it goes (review 14, B-106)."""
         state = self.states[gateway_id]
         now = wall_ms() if t_ms is None else t_ms
         if held is None:
@@ -362,7 +362,7 @@ class Hub:
         cloud, frame = state.cloud, state.frame
         # the tracks packet carries the number it came with into the state, and the frame made of it carries it out:
         # let go later (tracking.own_* holds tracks for their cloud, and the next tracks let the one before go), a
-        # frame was known by the packet that let it go, or by a frame number a repeated packet shared (Codex's 23A, 24A)
+        # frame was known by the packet that let it go, or by a frame number a repeated packet shared (review 23A, 24A)
         given = {**packet, "came": came} if packet.get("kind") == protocol.TARGETS else packet
         self._notes(state, state.packet(given, now), now)
         if state.cloud is not cloud and state.cloud:
@@ -425,15 +425,15 @@ class Hub:
             source = self.sources.get(state.id)
             if not asked and source is not None and (state.info_ms is None or state.info_ms < state.connected_ms):
                 # its answer to the first INFO_REQUEST lost: asked once more, so the link is not left without its
-                # version (Codex's review 12, B-028)
+                # version (review 12, B-028)
                 source.send(protocol.INFO_REQUEST)
             return "judged"
         old = (kind == protocol.GATEWAY_INFO and "invalid" not in packet
                and ota.version_key(ota.short_version(packet["version"])) < IDENTITY_FROM)
         # early only on this link's word that it is too old to say: a GATEWAY_INFO from before 0.3.16. Silence is no
-        # word (a modern gateway's INFO may come late): it waits IDENTITY_WAIT_MS, and is noted (Codex's review 11)
+        # word (a modern gateway's INFO may come late): it waits IDENTITY_WAIT_MS, and is noted (review 11)
         # a room with a board of its own takes nothing until it says it is that board: taken after the wait, another
-        # board's late IDENTITY came after its version and frames were this room's (Codex's review 12, B-028, B-062)
+        # board's late IDENTITY came after its version and frames were this room's (review 12, B-028, B-062)
         if not old and self.boards.slot_of(state.id) is not None:
             self._keep_held(state, packet, now)
             return None
@@ -448,10 +448,10 @@ class Hub:
 
     def _keep_held(self, state, packet, now):
         """Keeps a packet until the link is taken: what says which software it is apart from the frames, so 64 frames do
-        not push it out (Codex's review 12), each numbered as it came, so all go back in that order: handshake first,
-        a frame from between was taken for an old one (Codex's review 13, B-028)."""
+        not push it out (review 12), each numbered as it came, so all go back in that order: handshake first,
+        a frame from between was taken for an old one (review 13, B-028)."""
         # with when it came and what of it may be written down by what is agreed now: a refusal later still holds
-        # when it goes, and an agreement given while it waited is not taken back to it (Codex's review 14, B-106)
+        # when it goes, and an agreement given while it waited is not taken back to it (review 14, B-106)
         record = self._recordable(state, packet) if self._keeps(packet) else None
         kept = (self.arrivals, packet, now, record)
         if packet.get("kind") in HANDSHAKE:
@@ -519,8 +519,8 @@ class Hub:
         state = self.states.get(gateway_id)
         if state is None or state.kind != "gateway":
             return True
-        # only what this link has said: the last link's version let the next board's first frames through (Codex's
-        # review 10, B-154)
+        # only what this link has said: the last link's version let the next board's first frames through (review
+        # 10, B-154)
         this_link = state.info_ms is not None and state.info_ms >= state.connected_ms
         if this_link and state.version is not None and ota.version_key(ota.short_version(state.version)) < IDENTITY_FROM:
             return True
@@ -549,7 +549,7 @@ class Hub:
         that build if it is the very one this Hub sent it, or, with no update of this gateway under way, one of this
         computer's builds this Hub would install, known by its build id. Only once the link has said which board it is:
         an INFO came before the IDENTITY. Software the Hub does not know, has withdrawn, or knows only by its version is
-        not kept, and the gateway goes back to what it ran before (Codex's review 8, B-057). ota.same_build is the test
+        not kept, and the gateway goes back to what it ran before (review 8, B-057). ota.same_build is the test
         the update's own success uses."""
         source = self.sources.get(state.id)
         if source is None or self.identified.get(state.id) is None:
@@ -557,7 +557,7 @@ class Hub:
         target = self.update_target
         if target is not None and target[0] == state.id and target[2] is not None and self.identified.get(state.id) != target[2]:
             # another board on this link than the last update's: nothing of it is kept, during that update or after it
-            # failed for answering in its place (Codex's reviews 9 and 10)
+            # failed for answering in its place (reviews 9 and 10)
             return
         if target is not None and target[0] == state.id and self.updater.busy:
             candidates = [target[1]]
@@ -607,7 +607,7 @@ class Hub:
     def _radar_frames(self, state, packet, now):
         """What the radar node says of its radar, once a second: its own control thread's state, which is "idle" only once
         the radar's stream has gone quiet, is what says the radar has stopped. Not the gateway's letting go of its
-        targets, nor a frame count standing still, which a broken line does too (Codex's reviews of 9067454 and
+        targets, nor a frame count standing still, which a broken line does too (reviews of 9067454 and
         1196308, B-040)."""
         seen = self.radar_counts.setdefault(state.id, collections.deque(maxlen=12))
         seen.append((now, packet.get("node_boot_id"), packet.get("radar_state")))
@@ -624,7 +624,7 @@ class Hub:
             return "unknown"
         radar = said[-1][2]
         if radar is None or radar == "unknown":
-            # too old to say, or a radar node that has not yet seen its radar stop (Codex's review 8, B-040)
+            # too old to say, or a radar node that has not yet seen its radar stop (review 8, B-040)
             return "unconfirmed"
         if radar == "idle":
             return "stopped"
@@ -703,7 +703,7 @@ class Hub:
         if (state.kind == "gateway" and hasattr(link, "feed") and link.room() == state.id
                 and self.node_ok(state.id, "speaker")):
             # whose microphone: this room, this connection of its gateway, its speaker node; another is begun anew
-            # (Codex's review 15, B-103)
+            # (review 15, B-103)
             speaker = (self.gateway_nodes.get(state.id) or {}).get("speaker")
             link.feed(data, (state.id, state.connected_ms, speaker and speaker.get("address")))
 
@@ -834,9 +834,9 @@ class Hub:
         """Whether this care note is of a concern the rehearsal itself raised. That is decided when the concern is first
         raised (a check-in or an alert), kept while it is open, its reminders after the rehearsal included, and dropped
         when it ends, so the next concern of the same track is judged afresh. A call for help out loud makes it real from
-        then on. Told by the room, a real call for help during a rehearsal went out as a rehearsal (Codex's review 8);
-        judged by the time and the head count alone, someone out of view, or a track cleared and back, was too (Codex's
-        review 9, B-038)."""
+        then on. Told by the room, a real call for help during a rehearsal went out as a rehearsal (review 8);
+        judged by the time and the head count alone, someone out of view, or a track cleared and back, was too (review
+        9, B-038)."""
         owners = self.concern_owner.setdefault(state.id, {})
         key = concern_key(detail)
         if kind == "care.adopted" and key not in owners:   # a new track carries the concern on, and its owner
@@ -846,7 +846,7 @@ class Hub:
         if (kind == "care.adopted" and detail.get("was") is not None and detail.get("was") == self.drill_person
                 and state.id == self.drill_gateway and self._rehearsing(state)):
             # the person rehearsing, under the track the care watch gave them: in this room and this rehearsal only,
-            # another room's track of the same number was taken for them (Codex's review 12, B-038)
+            # another room's track of the same number was taken for them (review 12, B-038)
             self.drill_person = detail.get("track")
         if detail.get("voice") == "help":
             owners[key] = False
@@ -861,14 +861,14 @@ class Hub:
         """A concern just raised is the rehearsal's only when a rehearsal of a fall runs in this room, the concern began
         after it did, it is where the person rehearsing is (within drills.FALL_NEAR_M of where they stood, as the Fall
         drill finds them, or of where the only person in view was as the rehearsal began), and nobody else is in view
-        there. Anyone alone in view was taken for them, wherever they fell (Codex's review 10, B-038). No place to go by
+        there. Anyone alone in view was taken for them, wherever they fell (review 10, B-038). No place to go by
         (nobody, or more than one, in view as it began; a bed or sofa concern, which has no place): real."""
         if not self._rehearsing(state):
             return False
         if now - 1000 * (detail.get("still_s") or 0) < getattr(self.drill, "started_ms", now + 1):
             return False
         # the very person: the one alone in view as it began, by their track. Someone else near the mat after they
-        # left, or a new track where theirs was lost, is not known to be them (Codex's review 11)
+        # left, or a new track where theirs was lost, is not known to be them (review 11)
         if self.drill_person is None or detail.get("track") != self.drill_person:
             return False
         spot = self._rehearsal_spot()
@@ -889,7 +889,7 @@ class Hub:
 
     def _only_rehearsal_alerts(self, state):
         """Whether every alert open in this room now is a rehearsal's: what Home Assistant and the reminders go by. Any
-        real one open makes the room's real, and one that has ended counts no more (Codex's review 9, B-038)."""
+        real one open makes the room's real, and one that has ended counts no more (review 9, B-038)."""
         owners = self.concern_owner.get(state.id) or {}
         alerts = [key for key, stage in state.open_concerns().items() if stage == "alert"]
         return bool(alerts) and all(owners.get(key) for key in alerts)
@@ -917,7 +917,7 @@ class Hub:
         # Home Assistant is not a way of telling them: its state going out says nobody has seen it.
         alert = self._alert_state(state.id, "trying" if notify_set else "none")
         if state.id in self.told:
-            self.told[state.id]["alert"] = alert   # the reminders are this alert's (Codex's review of 09ac4cd)
+            self.told[state.id]["alert"] = alert   # the reminders are this alert's (review of 09ac4cd)
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Please check on {room}"
@@ -982,7 +982,7 @@ class Hub:
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
         room = self.settings["room_name"]
-        # not the alert's own message: whether it goes says nothing of whether staff have the alert (Codex's review of
+        # not the alert's own message: whether it goes says nothing of whether staff have the alert (review of
         # 09ac4cd), so it neither settles the alert's state nor the page's word on the last message to staff
         self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice, care=True)
 
@@ -1017,7 +1017,7 @@ class Hub:
             if went and care and alert is not None and current is not None and current["id"] == alert:
                 # Only the room's current alert's own messages (its first, its retries, its reminders), known by its id,
                 # say how telling staff of it went: an earlier alert's answer coming late, or a wave's message, was taken
-                # for it (Codex's reviews of ab2cf17 and 09ac4cd). The page shows the last of them.
+                # for it (reviews of ab2cf17 and 09ac4cd). The page shows the last of them.
                 self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
                                              "all_failed": all(error for error in went.values())}
                 if current["state"] != "sent":
@@ -1026,7 +1026,7 @@ class Hub:
                 return
             await asyncio.sleep(wait_s)
             if care and alert is not None and alert in self.looked:
-                return   # someone has said they looked at this one, whatever came after it (Codex's review 10, B-102)
+                return   # someone has said they looked at this one, whatever came after it (review 10, B-102)
 
     def _alert_state(self, gateway_id, value):
         """A new alert in this room, and what is known of its message to staff. Returns its id."""
@@ -1160,11 +1160,11 @@ class Hub:
         if state.kind == "replay" or not state.connected:
             return "The gateway must be connected first"
         if state.kind == "gateway" and (state.info_ms is None or state.info_ms < state.connected_ms):
-            # its version as this link says it: the last link's let an update start bound to nothing (Codex's review 11)
+            # its version as this link says it: the last link's let an update start bound to nothing (review 11)
             return "The gateway has not yet said which software it runs. Wait a few seconds and try again"
         if (state.kind == "gateway" and state.version and ota.version_key(ota.short_version(state.version)) >= IDENTITY_FROM
                 and self.identified.get(gateway_id) is None):
-            # it says which board it is: an update begun before it had was bound to no board (Codex's review 10, B-057)
+            # it says which board it is: an update begun before it had was bound to no board (review 10, B-057)
             return "The gateway has not yet said which board it is. Wait a few seconds and try again"
         image = next((i for i in self.images(gateway_id) if i["name"] == name), None)
         if image is None:
@@ -1192,7 +1192,7 @@ class Hub:
     def _ble_link(self, gateway_id, alone=False):
         """Bluetooth links for one job on this room's gateway, all to the same gateway (ota.BleLink): its own address
         when its IDENTITY says it, otherwise, once the person has said every other gateway is off (alone), the one
-        gateway on the air running what this one says it runs over Wi-Fi, kept from then on (Codex's reviews of 3009a88
+        gateway on the air running what this one says it runs over Wi-Fi, kept from then on (reviews of 3009a88
         and 34a9450, B-013)."""
         target = {"address": self.gateway_ble.get(gateway_id), "version": self.states[gateway_id].version, "alone": alone}
         return lambda: ota.BleLink(target)
@@ -1279,7 +1279,7 @@ class Hub:
               and self._loop_running()):
             # watching for falls switched on its own, or sensing paused, S2I staying on: staff hear of it as of S2I
             # switched, rather than only History (review of 11/23, B-053), and as it is: care switched on with sensing
-            # paused was told as watching again (Codex's review 18A)
+            # paused was told as watching again (review 18A)
             self._spawn(self._care_switched(now_safety["care"], now_safety["sensing"], kept["care"] and kept["sensing"],
                                             self.watch_cycle), "switching care")
         if (kept["system"] and kept["sensing"]) != (now_safety["system"] and now_safety["sensing"]):
@@ -1291,7 +1291,7 @@ class Hub:
 
     def _still_the_switch(self, cycle):
         """This switch is still the last: told after another, its "watching again" or "not watching yet" was out of date,
-        and set staff waiting for a frame with sensing paused again (Codex's review 21A)."""
+        and set staff waiting for a frame with sensing paused again (review 21A)."""
         return cycle is None or cycle == self.watch_cycle
 
     def _watching_on(self):
@@ -1317,7 +1317,7 @@ class Hub:
         if on and care and sensing and self._room_observed(wall_ms()):
             await self._tell_staff(f"S2I is watching {room} again", f"S2I was switched on, so it is watching {room} for falls again.")
         elif on and care and sensing:
-            # nothing from the room since: told so, and told again once it comes (Codex's review 20B)
+            # nothing from the room since: told so, and told again once it comes (review 20B)
             self.watch_back_pending = True
             await self._tell_staff(f"S2I is on, but not watching {room} yet",
                                    f"S2I was switched on, but nothing has come from the room's gateway and radar since, "
@@ -1345,7 +1345,7 @@ class Hub:
     def _room_observed(self, now):
         """Whether frames are coming from a real room's gateway now, and have since watching was last switched back
         on: a frame from just before a pause is still fresh for FRAME_EXPIRY_MS, and sensing paused and on again within
-        it was told as watching again on that frame (Codex's review 20B, B-053)."""
+        it was told as watching again on that frame (review 20B, B-053)."""
         since = self.watch_back_at
         return any(state.kind == "gateway" and state.reporting(now)
                    and (since is None or self.frame_came.get(state.id, 0) > since)
@@ -1353,8 +1353,8 @@ class Hub:
 
     async def _watching_again(self, cycle):
         """The first frame since watching came back on. Told only if it is still on, by the same switch, with this
-        round's frames: queued, then paused again before it went, it said watching with sensing paused (Codex's
-        review 21A)."""
+        round's frames: queued, then paused again before it went, it said watching with sensing paused (review
+        21A)."""
         if not (self._still_the_switch(cycle) and self._watching_on()):
             return
         if not self._room_observed(wall_ms()):
@@ -1374,7 +1374,7 @@ class Hub:
         observed = self._room_observed(wall_ms())
         if care and sensing and not observed:
             # switched on, and nothing yet comes from the room: not "watching again" with its gateway still away
-            # (Codex's review 19A), nor on a frame from before (20B); told again once it comes
+            # (review 19A), nor on a frame from before (20B); told again once it comes
             self.watch_back_pending = True
             await self._tell_staff(f"S2I is not watching {room} yet",
                                    f"Watching for falls and sensing are on in S2I Hub, but nothing is coming from the "
@@ -1425,7 +1425,7 @@ class Hub:
     async def close_once(self):
         """close_down once, however many ask (/api/quit, the page's Close, the app ending without either), within
         CLOSE_BUDGET_S and never raising: a step that raised returned 500 with closing set, the Hub's own quit never ran,
-        and it stayed up refusing every write (Codex's review 9, B-041)."""
+        and it stayed up refusing every write (review 9, B-041)."""
         if self.close_task is None:
             self.close_task = asyncio.create_task(self._close_safely())
         return await asyncio.shield(self.close_task)
@@ -1454,7 +1454,7 @@ class Hub:
                 self.voice.stop()   # quiet at once; raising, it skipped the assistant's shutdown and the lights (review 10)
         except Exception as exc:   # noqa: BLE001
             print(f"hub: the speaker could not be quietened: {exc!r}", file=sys.stderr, flush=True)
-        # each step on its own: one that fails or hangs leaves the others to be tried (Codex's review 9, B-041)
+        # each step on its own: one that fails or hangs leaves the others to be tried (review 9, B-041)
         loading = getattr(self.voice, "model_task", None)
         try:
             async with asyncio.timeout(CLOSE_VOICE_S):
@@ -1507,7 +1507,7 @@ class Hub:
     async def _when_listening(self):
         """Once this Hub has its port, and only then, it is the one running: its heartbeat starts, hub.started is kept,
         and the last Hub's not closing is told. A start that failed to take the port used up the last Hub's marker and
-        told staff it had started again (Codex's review of aea101d, B-018)."""
+        told staff it had started again (review of aea101d, B-018)."""
         while not self.listening():
             await asyncio.sleep(.1)
         now = wall_ms()
@@ -1600,7 +1600,7 @@ class Hub:
         now = self._clock(state, wall_ms())
         notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
         # every alert of the room since it was last looked at, which this ends: only the latest was, and an earlier one
-        # was tried again (Codex's review 11, B-102). One after this is new.
+        # was tried again (review 11, B-102). One after this is new.
         self.looked.extend(self.room_alerts.pop(gateway_id, []))
         if by:
             notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
@@ -1649,10 +1649,10 @@ class Hub:
                       "trace": lambda: drills.Trace(self.rooms.radar(), now), "places": lambda: drills.Places(now),
                       "strip": lambda: drills.Strip(self.rooms.walls(), now, self.rooms.shape.get("lights", []))}[kind]()
         self.drill_gateway = gateway_id
-        # where the person rehearsing is as it starts: the only one in view, or nobody to go by (Codex's review 10, B-038)
+        # where the person rehearsing is as it starts: the only one in view, or nobody to go by (review 10, B-038)
         seen = ((state.frame or {}).get("targets")) or ()
         self.drill_spot = (seen[0].get("x_mm", 0) / 1000, seen[0].get("y_mm", 0) / 1000) if len(seen) == 1 else None
-        self.drill_person = seen[0].get("id") if len(seen) == 1 else None   # their track (Codex's review 11, B-038)
+        self.drill_person = seen[0].get("id") if len(seen) == 1 else None   # their track (review 11, B-038)
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
@@ -1803,7 +1803,7 @@ class Hub:
         if not keep_days:
             return []
         # History by the clock its events are stamped with: by the computer's, a clock 30 days fast pruned what this
-        # Hub had just written (Codex's review 8, B-054). Recordings by their files' own times, which are the computer's.
+        # Hub had just written (review 8, B-054). Recordings by their files' own times, which are the computer's.
         if self.timeline is not None:
             self.timeline.prune(int(wall_ms() - keep_days * DAY_S * 1000))
         # the day's totals too, by their day (B-145)
@@ -2013,7 +2013,7 @@ class Hub:
         (review of 11/23, B-044). Staff hear of it once the Hub is running (_when_listening)."""
         if not_sqlite(path):
             return self._history_reset(path, "the file is not an SQLite database", {})
-        copies = copy_companions(path)   # opening may take a -wal SQLite cannot use away (Codex's review 10)
+        copies = copy_companions(path)   # opening may take a -wal SQLite cannot use away (review 10)
         try:
             timeline = Timeline(path)
         except sqlite3.DatabaseError as error:
@@ -2049,7 +2049,7 @@ class Hub:
             if error is not None:
                 print(f"hub: {name} failed: {error!r}", file=sys.stderr, flush=True)
             if again is not None and not done():
-                # cancelled by anything but the Hub closing is as ending: it stayed stopped (Codex's review 9, B-043)
+                # cancelled by anything but the Hub closing is as ending: it stayed stopped (review 9, B-043)
                 why = "was cancelled" if finished.cancelled() else "ended" if error is None else "failed"
                 if error is None:
                     print(f"hub: {name} {why}; starting it again", file=sys.stderr, flush=True)

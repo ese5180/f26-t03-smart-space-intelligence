@@ -68,7 +68,7 @@ class Images(unittest.TestCase):
         self.assertIsNone(self.check(signed())["problem"], "a plain image is told by its own hash, manifest or not")
 
     def test_a_manifest_of_the_wrong_shape_is_that_images_problem(self):
-        """Codex's review P2R, B-118: files as a list, a string or a number threw, and no image at all was listed; a
+        """Review P2R, B-118: files as a list, a string or a number threw, and no image at all was listed; a
         hash in capitals was taken for the file and its build id dropped."""
         with tempfile.TemporaryDirectory() as folder:
             good, odd = Path(folder, "0.3.1"), Path(folder, "0.3.2")

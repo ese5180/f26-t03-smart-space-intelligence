@@ -22,8 +22,8 @@ class RoomServices:
         self.light = {"on": False, "brightness": 0, "since_ms": None, "reason": None}
         self.light_off_ms = None
         # track: the bed it got out of, lighting the night path. Back in that bed it puts the light out early, once
-        # all are; anyone else into a bed put it out on someone still on their way (Codex's review 29A), and so did
-        # someone else under the same number, into another bed (Codex's review 34A); the time it is held does
+        # all are; anyone else into a bed put it out on someone still on their way (review 29A), and so did
+        # someone else under the same number, into another bed (review 34A); the time it is held does
         self.light_for = {}
         self.unknown_until = None   # lit for someone no longer known by a number (the radar started again): to then
         self.curtain = {"position": 0.0, "from": 0.0, "target": None, "moved_ms": None}
@@ -36,7 +36,7 @@ class RoomServices:
 
     def forget_tracks(self):
         """The radar's numbers start again: whoever lit the path is no longer known by one. The light stays on to its
-        time for them, whoever else lights it and goes back to bed meanwhile (Codex's review 31A)."""
+        time for them, whoever else lights it and goes back to bed meanwhile (review 31A)."""
         if self.light["on"] and self.light_for and self.light_off_ms is not None:
             self.unknown_until = max(self.unknown_until or 0, self.light_off_ms)
         self.light_for = {}
@@ -99,7 +99,7 @@ class RoomServices:
         notes = []
         if self.light["on"] and self.light_off_ms is not None and t_ms >= self.light_off_ms:
             if self.unknown_until is not None and t_ms < self.unknown_until:
-                # lit for someone no longer known: to their time, though a later one asked for less (Codex's 32A)
+                # lit for someone no longer known: to their time, though a later one asked for less (review 32A)
                 self.light_off_ms = self.unknown_until
             else:
                 notes += self._light_out(t_ms)

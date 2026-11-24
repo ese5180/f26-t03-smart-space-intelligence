@@ -33,7 +33,7 @@ const UPDATE_WAIT_MS = 3 * 60 * 1000;
 const HUB_PATIENCE_MS = 8000;
 // The Hub sends its state every second: none for this long, with the connection still open, and what is shown is no
 // longer what is going on (review of 11/23, B-014: stuck or failing, the figure still moved and new alerts never came)
-const FRESH_ASK_MS = 3000;   // for /api/state after a stall: a request that hangs is given up (Codex's review 8, B-014)
+const FRESH_ASK_MS = 3000;   // for /api/state after a stall: a request that hangs is given up (review 8, B-014)
 const MAX_AREAS = 20;
 const ROOM_API = '/api/rooms/default';
 const PAGES = ['home', 'areas', 'room', 'lights', 'voice', 'devices', 'software', 'history', 'settings'];
@@ -53,7 +53,7 @@ const ROUTINE_ENDED = {bathroom: 'Out of the bathroom', night: 'Back in bed', mo
 function nightWords(night) {
   const trips = {0: 'not up', 1: 'up once', 2: 'up twice'}[night.up] ?? `up ${night.up} times`;
   const visits = {0: 'no bathroom visits', 1: 'one bathroom visit'}[night.bathroom] ?? `${night.bathroom} bathroom visits`;
-  // gone from an empty room unseen is not still in bed (Codex's review 24A)
+  // gone from an empty room unseen is not still in bed (review 24A)
   const end = night.up_at ? ` to ${night.up_at}` : night.left_unseen ? ', left unseen' : ', still there';
   const bed = night.bed_at ? `in bed from ${night.bed_at}${end}${night.in_bed_min ? ` (${span(night.in_bed_min * 60)})` : ''}, ` : '';
   return `${bed}${trips}, ${visits}${night.longest_min ? `, longest ${night.longest_min} min` : ''}`;
@@ -297,7 +297,7 @@ let eventsOf = null;        // the room and the group the list holds: another, a
 let eventsPaged = false;    // its first page is here: until then there is no earlier one to ask for
 let eventsCaught = null;    // behind: {of, list} of the events that come meanwhile, of that room and group, for Show latest
 let selects = 0;            // each choice of a room numbered: only the last one's History is asked for
-// the build of this page, as the Hub said when it served it (Codex's review P2A: taken from the first state, one from
+// the build of this page, as the Hub said when it served it (review P2A: taken from the first state, one from
 // a Hub updated since was taken for its own)
 let webBuild = document.querySelector?.('meta[name="s2i-build"]')?.content || null;
 let failedPage = null;      // the page shown, if its reads were not answered
@@ -329,7 +329,7 @@ let hubLostMs = null;
 let liveSocket = null;
 let lastStateMs = null;   // when the Hub's state last came, by this page's own steady clock (performance.now)
 // No state to show as live: the Hub stalled on an open connection, or this connection has brought none yet. Frames and
-// points are not shown meanwhile, and the banner says so (B-014; Codex's review of fac9b7a)
+// points are not shown meanwhile, and the banner says so (B-014; review of fac9b7a)
 let stateStale = false;
 const gate = new LiveGate();      // which pushed states are live (live-state.js)
 let askingFresh = false;
@@ -391,16 +391,16 @@ async function selectSource(id) {
     events = [];
     eventsBehind = false;
     // this room's and group's from now, before anything is asked for: until its first page was asked for, the list
-    // was nobody's, and its alarm that came meanwhile went when the page was asked for (Codex's review 30C). The room
+    // was nobody's, and its alarm that came meanwhile went when the page was asked for (review 30C). The room
     // shown chosen again keeps its list, and what was kept for Show latest with it: cleared, an alarm not yet in the
-    // store was gone (Codex's review 31C).
+    // store was gone (review 31C).
     eventsOf = of;
     eventsPaged = false;
-    eventsCaught = null;   // the last room's: kept, its alarm was the first row of this one's (Codex's review 27C)
+    eventsCaught = null;   // the last room's: kept, its alarm was the first row of this one's (review 27C)
     $('events-earlier').hidden = $('events-latest').hidden = true;   // nothing earlier or later of this one yet
   }
   // what was asked of History before is for an earlier choice: back to the same room, an earlier page asked before
-  // went into the new list (Codex's review 31C)
+  // went into the new list (review 31C)
   eventsAsked += 1;
   rate = new Array(RATE_SECONDS).fill(null);
   render();
@@ -1050,7 +1050,7 @@ async function loadMorning() {
 }
 
 // What the light strip shows, as its light node said: not what the rules ask of it, which it may have refused or shown
-// as a steady colour (Codex's review 11, B-092).
+// as a steady colour (review 11, B-092).
 function stripShows(lights, off, scene) {
   const steady = lights.effect === 'static';
   const words = {off, scene, path: 'Lighting the way', asking: steady ? 'Steady amber: asking' : 'Breathing amber: asking',
@@ -1118,7 +1118,7 @@ async function acknowledge(gateway) {
   acknowledging = true;
   const buttons = [$('care-ok'), $('care-bar-ok')];
   for (const button of buttons) button.disabled = true;
-  // an answer that never comes is given up on too, and said as not known: the Hub may have taken it (Codex's review 11)
+  // an answer that never comes is given up on too, and said as not known: the Hub may have taken it (review 11)
   const giveUp = new AbortController();
   const timer = setTimeout(() => giveUp.abort(), ACK_WAIT_MS);
   try {
@@ -1140,13 +1140,13 @@ async function acknowledge(gateway) {
 }
 
 // What a recording or practice shows is said as theirs: on a narrow window the bar carries the selected one too, and a
-// replay said "Staff have been told. Please go and look." of a moment long past (Codex's review 14, B-034)
+// replay said "Staff have been told. Please go and look." of a moment long past (review 14, B-034)
 const SOURCE_LABEL = {replay: 'Recording', simulator: 'Practice'};
 
 // What a screen reader says of an alarm: one title at a time, once for each concern and each stage of it. The card and
 // the bar were alerts themselves, and their words, which count the seconds, were read out again every second (review
 // of 11/23, B-083); then both wrote theirs to the one place in turn, and an alarm begun with the same title as one just
-// ended went unsaid (Codex's review 19B). Said: the loudest on screen, the card's first among equals.
+// ended went unsaid (review 19B). Said: the loudest on screen, the card's first among equals.
 let announcedKey = null;
 
 function announceCare(g) {
@@ -1156,7 +1156,7 @@ function announceCare(g) {
     if (!shown.some((s) => s.g.id === c.g.id)) shown.push(c);
   }
   // a real room before practice or a recording of the same stage: on Practice, its card's alarm kept a real one from
-  // being said at all (Codex's review 22C); then the card before the bar
+  // being said at all (review 22C); then the card before the bar
   const real = (s) => (s.g.kind === 'gateway' ? 1 : 0);
   const best = shown.sort((a, b) => b.rank - a.rank || real(b) - real(a) || (b.card ? 1 : 0) - (a.card ? 1 : 0))[0];
   const region = $('care-announce');
@@ -1181,7 +1181,7 @@ function announceCare(g) {
 
 function careWords(care, g) {
   // With S²I Hub not updating the page, what a live room shows is how it was: said so first, as a recording's is
-  // (B-075). A recording or practice keeps saying what it is (Codex's review 18A).
+  // (B-075). A recording or practice keeps saying what it is (review 18A).
   const label = SOURCE_LABEL[g?.kind] ?? (hubLostMs !== null ? 'Last heard' : null);
   const words = roomCareWords(care, g);
   return label ? {...words, title: `${label}: ${words.title.charAt(0).toLowerCase()}${words.title.slice(1)}`} : words;
@@ -1256,7 +1256,7 @@ function renderCareBar() {
   const bar = $('care-bar');
   bar.hidden = !others.length;
   const worst = concerns[0];
-  const last = hubLostMs !== null ? 'Last heard: ' : '';   // the tab too says it is out of date (Codex's review 18A)
+  const last = hubLostMs !== null ? 'Last heard: ' : '';   // the tab too says it is out of date (review 18A)
   document.title = !worst ? 'S²I Hub' : worst.g.care.stage === 'alert' ? `${last}Someone may need help · S²I Hub` : `${last}Is everyone OK? · S²I Hub`;
   if (!others.length) return;
   const {g, name} = others[0];
@@ -1299,7 +1299,7 @@ function chime() {
 }
 
 // On the care card and on the bar every page shows: staff may be on any page when the browser keeps sound off
-// (Codex's review of 6a5bf7f)
+// (review of 6a5bf7f)
 function soundBlocked(blocked) {
   for (const id of ['sound-blocked', 'sound-blocked-bar']) {
     const note = $(id);
@@ -1537,17 +1537,17 @@ async function loadEvents(earlier = false) {
   const filter = $('event-filter').value;
   if (!asked) return;
   // the last asked for is what is shown: an earlier page answered after Show latest went into the latest page,
-  // 1000 ids missing between (Codex's review 22C)
+  // 1000 ids missing between (review 22C)
   const of = `${asked}|${filter}`;
   if (earlier && (of !== eventsOf || !eventsPaged)) return;   // nothing earlier of this group to show yet
   const ask = ++eventsAsked;
   // the latest asked for, behind: what comes meanwhile is kept apart and joined once its page is here. Behind until it
-  // came, an alarm of the wait was let go (Codex's review 25C); joined at once, a failed ask left it after an old page,
-  // 200 events missing between (Codex's review 26C)
+  // came, an alarm of the wait was let go (review 25C); joined at once, a failed ask left it after an old page,
+  // 200 events missing between (review 26C)
   if (of !== eventsOf) {
     // another group, or room, from now: its list starts empty, events of it that come meanwhile go in, and there is
     // nothing earlier to show until its first page is here. Changed when the answer came, the alarms of the wait
-    // were dropped and an earlier page of the last group was asked for in this one (Codex's reviews 23C and 24C)
+    // were dropped and an earlier page of the last group was asked for in this one (reviews 23C and 24C)
     events = [];
     eventsBehind = false;
     eventsOf = of;
@@ -1556,8 +1556,8 @@ async function loadEvents(earlier = false) {
     renderEvents();
   }
   // what came while behind is kept for this room and group, whichever ask of them brings the latest page: kept for
-  // whichever answer came next, another room's alarm was joined to this one's list (Codex's review 27C); kept for one
-  // ask alone, Show latest again let go an alarm not yet in the store (Codex's review 28C)
+  // whichever answer came next, another room's alarm was joined to this one's list (review 27C); kept for one
+  // ask alone, Show latest again let go an alarm not yet in the store (review 28C)
   if (eventsCaught?.of !== of) eventsCaught = null;
   const query = new URLSearchParams({gateway: asked, limit: EVENTS_PAGE, skip: 'zone.state'});
   if (filter !== 'all') query.set('group', filter);
@@ -1580,8 +1580,8 @@ async function loadEvents(earlier = false) {
   const over = events.length > EVENTS_KEPT;
   if (over && earlier) {
     // further back, the newest go: page after page of Show earlier grew the list and the table past EVENTS_KEPT
-    // (Codex's review 19B); Show latest brings them back, and those not yet in the store with it: let go, an alarm
-    // seen at the top of the list was gone after Show latest (Codex's review 29C)
+    // (review 19B); Show latest brings them back, and those not yet in the store with it: let go, an alarm
+    // seen at the top of the list was gone after Show latest (review 29C)
     keepForLatest(of, events.slice(EVENTS_KEPT));
     events = events.slice(0, EVENTS_KEPT);
     eventsBehind = true;
@@ -1918,7 +1918,7 @@ async function loadLayouts(note) {
     if (!response.ok) throw new Error('not read');
     versions = await response.json();
   } catch {
-    // the older layouts shown stay until the Hub answers: cleared, the one there went (Codex's review P2B, B-082)
+    // the older layouts shown stay until the Hub answers: cleared, the one there went (review P2B, B-082)
     zoneNote = note;
     renderZoneForm();
     return;
@@ -1951,8 +1951,8 @@ async function openEditor() {
     renderZoneForm();
     return false;
   }
-  // read again since: that read is the newer, and this answer, come after it, took a known clash for none (Codex's
-  // review P2E, B-080)
+  // read again since: that read is the newer, and this answer, come after it, took a known clash for none (review
+  // P2E, B-080)
   if (asked !== layoutReads) return null;
   latestLayout = layout.version;
   if (page !== 'areas') return true;
@@ -1960,7 +1960,7 @@ async function openEditor() {
     editor.load(layout.zones, pickedZone);
     draftFrom = layout.version;
   } else if (draftFrom == null) {
-    // a draft begun before any saved areas were read is from none of them: saving it asks first (Codex's review
+    // a draft begun before any saved areas were read is from none of them: saving it asks first (review
     // P2G, B-080: taken for one from this version, it was saved over it)
     draftFrom = BEGUN_UNREAD;
   }
@@ -1977,7 +1977,7 @@ async function openEditor() {
 // A page whose reads the Hub did not answer is opened again once it answers; one that opened is left as it is, its
 // drafts with it (review C5-13, B-082: opened while the Hub was away, a page stayed empty or "Checking..." for good).
 // Each opening numbered: only the last one's answer says whether the page shown was read, and one made stale (null)
-// says nothing: an older failure, come after the page was read, had it opened again (Codex's review P2C, B-082).
+// says nothing: an older failure, come after the page was read, had it opened again (review P2C, B-082).
 function remember(opening) {
   const at = page;
   const opened = ++openings;
@@ -2164,10 +2164,10 @@ async function runChecks() {
 // What the Hub said last is no longer known, so no area may keep showing it (SRS-03). stalled: the connection is open
 // but the Hub has stopped sending its state (B-014).
 // A concern shown while it is not live is the last known, not what is going on now; it stays (it may still be real) and
-// says so (Codex's review of fac9b7a)
+// says so (review of fac9b7a)
 function staleWords(g) {
   if (hubLostMs === null) return '';
-  // going to look is for a live room only: a recording's or practice's alarm is no one's (Codex's review 18A)
+  // going to look is for a live room only: a recording's or practice's alarm is no one's (review 18A)
   return g?.kind === 'gateway' ? ' This is the last the page heard before S²I Hub stopped updating it; '
     + 'if someone may need help, please still go and look.' : ' S²I Hub has stopped updating this page.';
 }
@@ -2196,7 +2196,7 @@ function hubGone(stalled = false) {
 setInterval(() => {
   if (closing.closing || liveSocket?.readyState !== WebSocket.OPEN || lastStateMs === null) return;
   if (performance.now() - lastStateMs >= STATE_STALE_MS) hubGone(true);
-  // the recovery goes on with nothing coming at all: a silent connection never asked or started again (Codex's review 10)
+  // the recovery goes on with nothing coming at all: a silent connection never asked or started again (review 10)
   const said = gate.tick(performance.now());
   if (said.ask) askFresh();
   if (said.restart) restartLink();
@@ -2220,7 +2220,7 @@ function restartLink() {
 }
 
 // Asked of this stall only, and given up after FRESH_ASK_MS: one request that hung kept the page out of date for good,
-// whatever the connection brought (Codex's review 8, B-014).
+// whatever the connection brought (review 8, B-014).
 function askFresh() {
   if (askingFresh) return;
   askingFresh = true;
@@ -2261,7 +2261,7 @@ async function loadShape(onlyKnown = false) {
     return;   // the room as drawn stays as it was until it can be read (sixth review, 11/21)
   }
   // read again since, here or by the Room page: that read is the newer, and this answer, come after it, put the old
-  // room back (Codex's review P2B, B-132)
+  // room back (review P2B, B-132)
   const {shape, radar} = answer;
   if (!roomConfirmed(shape, radar, asked, answer.previous)) return;
   if (onlyKnown) return;
@@ -2271,7 +2271,7 @@ async function loadShape(onlyKnown = false) {
   if (radar && stage.radar.height !== radar.height) stage.setRadar({...stage.radar, height: radar.height});
 }
 
-// The room as saved, read here or by the Room page: taken if no read asked for later has been (Codex's review P2F).
+// The room as saved, read here or by the Room page: taken if no read asked for later has been (review P2F).
 function roomConfirmed(shape, radar, asked, previous) {
   if (asked == null || asked <= shapeShown) return false;
   shapeShown = asked;
@@ -2283,7 +2283,7 @@ function roomConfirmed(shape, radar, asked, previous) {
 }
 
 // The room as the Room page has it, read there or saved there, confirmed. Off that page (a save answered after it was
-// left) Home shows it at once; refused, it changes nothing (Codex's review P2K, B-132: a save answered late put its
+// left) Home shows it at once; refused, it changes nothing (review P2K, B-132: a save answered late put its
 // room over a newer one Home showed).
 function roomPageConfirmed(shape, radar, asked, previous) {
   const taken = roomConfirmed(shape, radar, asked, previous);
@@ -2292,14 +2292,14 @@ function roomPageConfirmed(shape, radar, asked, previous) {
 }
 
 // The room last confirmed, for the Room page to take when a read of the app's own, asked after the page's, was
-// answered first (Codex's review P2I: Room opened first thing, its editor was left empty)
+// answered first (review P2I: Room opened first thing, its editor was left empty)
 function confirmedRoom() {
   return shapeKnown ? {shape: savedShape, radar: savedRadar, previous: savedPrevious ?? undefined} : null;
 }
 
 // Leaving Room: the stage shows the room as last confirmed saved, if one has been; the draft stays in its editor.
-// By the Room page's own, the room of an earlier visit went over a newer one Home had read (Codex's review P2F,
-// B-132), and with none read yet the sample room stood in (Codex's review P2E).
+// By the Room page's own, the room of an earlier visit went over a newer one Home had read (review P2F,
+// B-132), and with none read yet the sample room stood in (review P2E).
 function showConfirmedRoom() {
   if (!shapeKnown) return;
   stage.setShape(savedShape);
@@ -2307,10 +2307,10 @@ function showConfirmedRoom() {
 }
 
 // The room saved again (elsewhere, or while away): read, and on the Room page its editor takes it unless it holds a
-// draft, which stays over the room now saved (Codex's review P2A, B-132: it went on showing the old room).
+// draft, which stays over the room now saved (review P2A, B-132: it went on showing the old room).
 function roomChanged() {
   loadShape(page === 'room');
-  // registered like an opening: not read, it is tried again (Codex's review P2C, B-082)
+  // registered like an opening: not read, it is tried again (review P2C, B-082)
   if (page === 'room') remember(roomPage.open());
 }
 
@@ -2318,8 +2318,8 @@ function connect() {
   const socket = new WebSocket(`ws://${location.host}/ws/live`);
   liveSocket = socket;
   socket.addEventListener('open', () => {
-    // connected is not yet live: the banner and the stillness stay until this connection's first state (Codex's
-    // review of fac9b7a: open hid the warning and let frames through before any state came)
+    // connected is not yet live: the banner and the stillness stay until this connection's first state (review
+    // of fac9b7a: open hid the warning and let frames through before any state came)
     lastStateMs = performance.now();   // its first state is due within a second
     stateStale = true;
     gate.opened(performance.now());
@@ -2335,7 +2335,7 @@ function connect() {
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'state') {
-      // only a live state says the Hub is keeping up: one that comes far behind is no sign of life (Codex's review 9)
+      // only a live state says the Hub is keeping up: one that comes far behind is no sign of life (review 9)
       if (!liveState(message)) return;
       lastStateMs = performance.now();
       if (stateStale) {
@@ -2356,8 +2356,8 @@ function connect() {
       webBuild ??= message.web;
       layoutHeard(message.room?.version);
       // the page shown, if its reads were not answered, opened again while the Hub answers, at most every
-      // RETRY_OPEN_MS: tried only when the Hub came back, one failing after that was never tried again (Codex's
-      // review P2B, B-082)
+      // RETRY_OPEN_MS: tried only when the Hub came back, one failing after that was never tried again (review
+      // P2B, B-082)
       if (failedPage && failedPage === page && performance.now() >= retryOpenAt) {
         retryOpenAt = performance.now() + RETRY_OPEN_MS;
         failedPage = null;
@@ -2519,7 +2519,7 @@ async function submitZones() {
     $('zone-status').textContent = problem;
     return;
   }
-  let asks = 0;   // the first question counted with the rest, SAVE_ASKS in all (Codex's review P2G: four were put)
+  let asks = 0;   // the first question counted with the rest, SAVE_ASKS in all (review P2G: four were put)
   const replace = () => {
     asks += 1;
     return ask({title: 'Replace the areas saved elsewhere?', ok: 'Save mine', keep: 'Keep theirs',
@@ -2530,7 +2530,7 @@ async function submitZones() {
     renderZoneForm();
   };
   // nothing saved to go by yet (its first read not come, or failed): not saved, sent with no version, a draft of one
-  // area put over the saved ones unasked (Codex's review P2G, B-080)
+  // area put over the saved ones unasked (review P2G, B-080)
   if (draftFrom == null) {
     zoneNote = STILL_READING;
     renderZoneForm();
@@ -2538,7 +2538,7 @@ async function submitZones() {
     return;
   }
   // Saved over a version only as asked: the one the Hub had when the question was put. Sent over none, a layout saved
-  // while the question was open was saved over too, asked about once (Codex's review P2F, B-080).
+  // while the question was open was saved over too, asked about once (review P2F, B-080).
   let base = draftFrom;
   if (latestLayout != null && draftFrom != null && latestLayout !== draftFrom) {
     const asked = latestLayout;
@@ -2548,7 +2548,7 @@ async function submitZones() {
   const send = (over) => fetch(`${ROOM_API}/layout`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(over == null ? {zones: editor.zones} : {zones: editor.zones, base_version: over})});
   // and the Hub checks last, by that version: unheard of here (the page away when it was saved), a newer layout was
-  // saved over unasked (Codex's review P2E, B-080); refused, it says the version now, and that is asked about
+  // saved over unasked (review P2E, B-080); refused, it says the version now, and that is asked about
   for (;;) {
     const answer = await send(base).catch(() => null);
     if (answer?.status !== 409) {
@@ -2565,7 +2565,7 @@ async function submitZones() {
 }
 
 // The version of the saved layout the Hub states, in every state, or says it saved again: heard, a draft begun from an
-// older one says so, and with none the Areas page reads the newer (Codex's review P2E, B-080: away when it was saved,
+// older one says so, and with none the Areas page reads the newer (review P2E, B-080: away when it was saved,
 // the page went by its own and a draft was saved over it).
 function layoutHeard(version) {
   if (!Number.isInteger(version) || version === latestLayout) return;
@@ -2608,7 +2608,7 @@ setInterval(() => {
 
 buildRate();
 renderLater();
-loadShape();   // before the page opens: opened at Room, its read is the later, and the one taken (Codex's review P2I)
+loadShape();   // before the page opens: opened at Room, its read is the later, and the one taken (review P2I)
 setPage(location.hash.slice(1));
 connect();
 

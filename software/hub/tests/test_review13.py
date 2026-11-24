@@ -1,4 +1,4 @@
-"""Codex's review 13: what a link held goes back in the order it came (B-028), a copy kept from before is never
+"""Review 13: what a link held goes back in the order it came (B-028), a copy kept from before is never
 written over (B-044), and the voice's edges (B-031, B-067, B-069, B-074)."""
 import collections
 from pathlib import Path
@@ -33,7 +33,7 @@ class HeldInOrder(Room):
         self.assertEqual((self.state.version, self.state.boot_key), ("0.3.21", "ab" * 32))
 
     def test_a_bound_room_holding_its_info_does_not_say_it_never_came(self):
-        """Codex's review 13: with the INFO held for a room's own board, tick said "version unreported"."""
+        """Review 13: with the INFO held for a room's own board, tick said "version unreported"."""
         self.own("GW-A")
         self.hub.on_packet("gw-1", info(1))
         notes = self.state.tick(self.state.connected_ms + 4001)
@@ -61,7 +61,7 @@ class Sending(unittest.TestCase):
         return voice
 
     def test_a_reset_lets_go_of_the_sound_before_it_and_keeps_the_order(self):
-        """Codex's review 13: audio (old), reset, echo (new) went out reset, old audio, echo."""
+        """Review 13: audio (old), reset, echo (new) went out reset, old audio, echo."""
         voice = self.client()
         voice.send(("audio", b"old" * 10))
         voice.send(("reset",))
@@ -69,7 +69,7 @@ class Sending(unittest.TestCase):
         self.assertEqual([message[0] for message in voice.queue], ["reset", "echo"])
 
     def test_sound_waiting_is_kept_to_two_seconds(self):
-        """Codex's review 13: 100 messages of 100 ms each were 10 s."""
+        """Review 13: 100 messages of 100 ms each were 10 s."""
         voice = self.client()
         block = bytes(2 * 1600)   # 100 ms
         for _ in range(100):
@@ -82,7 +82,7 @@ class Sending(unittest.TestCase):
 
 class NeverReady(unittest.TestCase):
     def test_a_worker_that_connects_and_never_says_ready_is_ended(self):
-        """Codex's review 13: stuck while loading, it was never ended."""
+        """Review 13: stuck while loading, it was never ended."""
         from multiprocessing.connection import Client
         proc = FakeProc()
 
@@ -106,7 +106,7 @@ class NeverReady(unittest.TestCase):
 
 class AfterFine(unittest.TestCase):
     def test_a_denial_is_no_call_after_im_fine(self):
-        """Codex's review 13: "他不是没有反应" just after "I'm fine" told staff."""
+        """Review 13: "他不是没有反应" just after "I'm fine" told staff."""
         for said in ("他不是没有反应", "她不是叫不醒"):
             self.assertIsNone(Assistant._call_after_fine(said), said)
         for said in ("他叫不醒", "他没有反应了"):
@@ -136,7 +136,7 @@ class Gaps(unittest.TestCase):
         self.assertGreaterEqual(len(long) - 4 * frame_bytes, int(GAP_FILL_S * RATE) * 2, "more than the worker's pause")
 
     def test_a_frame_again_or_from_before_is_no_gap(self):
-        """Codex's review 13: a repeated or old number would have stood for a gap of 65535 frames."""
+        """Review 13: a repeated or old number would have stood for a gap of 65535 frames."""
         link = self.link()
         out = self.feed(link, [0, 1, 1, 0, 2])
         self.assertEqual(len(out), 3 * 2 * MIC_SAMPLES)

@@ -320,7 +320,7 @@ export const areaTexture = shadeTexture((ctx) => {
 function shade(parent, texture, opacity, w, d, x, y, turn = 0, height = .009) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d),
     new THREE.MeshBasicMaterial({map: texture, transparent: true, opacity, depthWrite: false, toneMapped: false}));
-  mesh.material.userData.built = true;   // its own paint, over a shared picture: let go with the room (Codex's P2F)
+  mesh.material.userData.built = true;   // its own paint, over a shared picture: let go with the room (review P2F)
   mesh.rotation.set(-Math.PI / 2, 0, turn);
   mesh.position.set(x, height, -y);
   parent.add(mesh);
@@ -540,7 +540,7 @@ function metreGrid() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
   const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color: 0x5b3a22, transparent: true, opacity: .32, toneMapped: false}));
-  lines.material.userData.built = true;   // made with each room: let go with it (Codex's review P2E, B-130)
+  lines.material.userData.built = true;   // made with each room: let go with it (review P2E, B-130)
   lines.visible = false;
   return lines;
 }

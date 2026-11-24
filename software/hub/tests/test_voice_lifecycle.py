@@ -134,7 +134,7 @@ class FollowsTheRoomThatIsThere(unittest.TestCase):
             with self.subTest(busy=busy):
                 self.hub.states.update({"gw-1": self.room(True), "gw-2": self.room(False)})
                 self.assertEqual(self.service.gateway(), "gw-1")
-                assistant = self.service.assistant   # each room has its own (Codex's review 22A)
+                assistant = self.service.assistant   # each room has its own (review 22A)
                 if busy == "awake":
                     assistant.awake_until = 10 ** 15
                 elif busy == "alarm":

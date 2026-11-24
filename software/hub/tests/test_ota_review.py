@@ -50,7 +50,7 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((made, target["address"]), (["AA:01"], "AA:01"))
 
     async def test_the_only_gateway_on_the_air_being_another_is_refused(self):
-        """Codex's review of 3009a88: the one candidate was another room's gateway, and was connected to."""
+        """Review of 3009a88: the one candidate was another room's gateway, and was connected to."""
         target = {"version": "0.3.20", "alone": True}
         made, error = await self.opened([("S2I-Gateway", "BB:02")], target, {"BB:02": "0.3.18"})
         self.assertIsInstance(error, ota.Refused)
@@ -62,7 +62,7 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(made, ["aa:01"])
 
     async def test_this_jobs_gateway_off_the_air_is_waited_for_and_no_other_used(self):
-        """Codex's review of 3009a88: the right gateway not advertising for now, or another turning up half way."""
+        """Review of 3009a88: the right gateway not advertising for now, or another turning up half way."""
         target = {"address": "AA:01", "version": "0.3.20"}
         made, error = await self.opened([("S2I-Gateway", "BB:02")], target, {"BB:02": "0.3.20"})
         self.assertIsInstance(error, ota.LinkLost)
@@ -187,7 +187,7 @@ class OwnJLink(Bench):
         self.assertIn("did not say which gateway", self.which("1050999999", expect, said={}))
 
     def test_a_board_whose_jlink_has_no_port_is_not_answered_for_by_another(self):
-        """Codex's review of 3009a88: with no port for the board's J-Link, any J-Link's shell was asked, and another
+        """Review of 3009a88: with no port for the board's J-Link, any J-Link's shell was asked, and another
         board answered for the one to be written."""
         self.assertIn("did not say which gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
                                                                said={"serial": "F4CE36001658"}, ports=()))
@@ -198,7 +198,7 @@ class OwnJLink(Bench):
                                                                       said={"serial": "F4CE36001658", "jlink": "1050222222"}))
 
     def test_new_board_is_not_for_a_board_running_as_another_gateway(self):
-        """Codex's review of 3009a88: an unregistered gateway, running, passed as a new board."""
+        """Review of 3009a88: an unregistered gateway, running, passed as a new board."""
         self.assertIsNone(self.which("1050999999", {"serial": None, "jlink": None}, whole=True))   # nothing answers: new
         self.assertIn("running S²I as another gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
                                                                    whole=True, said={"serial": "0000AAAA0000"}))
@@ -215,7 +215,7 @@ class OwnJLink(Bench):
 
 
 class Files(Bench):
-    """Codex's review of 3009a88: the list checked one file of a build, USB wrote another, and a New board install
+    """Review of 3009a88: the list checked one file of a build, USB wrote another, and a New board install
     found a file missing only after writing the first."""
 
     def refused(self, job="install", whole=False):
@@ -272,7 +272,7 @@ class Files(Bench):
 
 
 class Keys(Bench):
-    """Codex's review of 3009a88: the team's software was let onto a board this Hub had given its own bootloader."""
+    """Review of 3009a88: the team's software was let onto a board this Hub had given its own bootloader."""
 
     def test_the_teams_software_is_refused_on_a_board_with_this_computers_bootloader(self):
         self.image((0, 2, 7))
@@ -294,14 +294,14 @@ class Keys(Bench):
         self.assertIsNone(bench._wrong_key("0.2.7", "1050111111", own))
 
     def test_only_the_key_the_board_says_started_it_counts(self):
-        """Codex's review 8 (B-029): one build may be signed with either key, so the build a board runs said nothing of
+        """Review 8 (B-029): one build may be signed with either key, so the build a board runs said nothing of
         its bootloader's key. Only the key hash its running software carries, matching exactly one key here, does."""
         own = "ab" * 32
         (self.private / workshop.KEY_HASH_FILE).write_text(own)
         self.image((0, 2, 7), key=own)
         bench = self.workshop()
         self.assertIn("does not know which key", bench._wrong_key("0.2.7", "1050111111", "cd" * 32))   # no key of ours
-        # Codex's review 9: three bytes of the hash said only which of this computer's keys it might be
+        # Review 9: three bytes of the hash said only which of this computer's keys it might be
         self.assertIsNone(bench._held_key("1050111111", ota.TEAM_KEY_HASH[:6]))
         self.assertIsNone(bench._held_key("1050111111", own[:6]))
 
@@ -348,7 +348,7 @@ class Closing(unittest.TestCase):
 
 
 class Confirmed(unittest.TestCase):
-    """Codex's review of 34a9450: what only the person can say is asked on the page before going on."""
+    """Review of 34a9450: what only the person can say is asked on the page before going on."""
 
     def hub(self, folder, ble=None):
         hub = hub_in(folder)
@@ -452,7 +452,7 @@ BUILD_B = "bbbbbbbbbbbbbbbb" + "22" * 12   # another build of the same version
 
 class KeepTrial(unittest.TestCase):
     """B-057: a trial image keeps itself only once the Hub, having read which board it is and its very build, says to
-    keep it (Codex's review 8: the version alone kept another build of it)."""
+    keep it (review 8: the version alone kept another build of it)."""
 
     def keep(self, version, build, images, identified=True, target=None, board="board-1", busy=True):
         with tempfile.TemporaryDirectory() as folder:
@@ -498,13 +498,13 @@ class KeepTrial(unittest.TestCase):
                                                              "build_id": BUILD_A}]), [])
 
     def test_during_an_update_only_the_board_it_began_on_keeps_it(self):
-        """Codex's review 9: another board on the link, trying the very build, was told to keep it."""
+        """Review 9: another board on the link, trying the very build, was told to keep it."""
         sent = {"version": "0.3.21", "problem": None, "build_id": BUILD_A}
         self.assertEqual(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-2"), [])
         self.assertEqual(len(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-1")), 1)
 
     def test_an_update_waits_for_this_link_to_say_its_software(self):
-        """Codex's review 11: with no word on this link yet, the last link's version let an update start."""
+        """Review 11: with no word on this link yet, the last link's version let an update start."""
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
@@ -518,7 +518,7 @@ class KeepTrial(unittest.TestCase):
                 self.assertIn("which software", hub.start_update(state.id, "0.3.22", False))
 
     def test_after_an_update_that_failed_for_another_board_that_board_is_still_not_kept(self):
-        """Codex's review 10: once the update had ended, the wrong board was kept by the ordinary path."""
+        """Review 10: once the update had ended, the wrong board was kept by the ordinary path."""
         sent = {"version": "0.3.21", "problem": None, "build_id": BUILD_A}
         self.assertEqual(self.keep("0.3.21", BUILD_A[:16], [sent], target=sent, board="board-2", busy=False), [])
 
@@ -547,7 +547,7 @@ class KeepTrial(unittest.TestCase):
 
 class BootKeyAskedAgain(unittest.TestCase):
     def test_a_boot_key_that_did_not_come_is_asked_for_a_few_times(self):
-        """Codex's review 10: a confirmed 0.3.21 whose BOOT_KEY was lost was never asked again on that link."""
+        """Review 10: a confirmed 0.3.21 whose BOOT_KEY was lost was never asked again on that link."""
         from s2i_hub import protocol
         state = GatewayState("gw-1", "gateway", "x", [], DEFAULT_SETTINGS, {**DEFAULT_RADAR, "height": 1.63})
         state.connection(True, 1_000)
@@ -564,7 +564,7 @@ class BootKeyAskedAgain(unittest.TestCase):
 
 
 class SameBuild(unittest.TestCase):
-    """The one test for keeping a trial image and for an update's success (Codex's review 8, B-057)."""
+    """The one test for keeping a trial image and for an update's success (review 8, B-057)."""
 
     def test_the_version_and_the_build_where_it_is_known(self):
         image = {"version": "0.3.21", "build_id": BUILD_A}
@@ -617,7 +617,7 @@ class UpdateSucceeds(unittest.IsolatedAsyncioTestCase):
         self.assertIn("not the build sent", updater.state["error"])
 
     async def test_another_board_coming_back_is_not_the_update_done(self):
-        """Codex's review 9: the update was judged by whatever board answered on the link."""
+        """Review 9: the update was judged by whatever board answered on the link."""
         updater = ota.Updater()
         updater.state = {"stage": ota.RESTARTING, "before": "0.3.20", "board": "board-1"}
         gateway = SimpleNamespace(boot_id=1, build_id="cc" * 8, version="0.3.20", confirmed=True, connected=True, board="board-1")

@@ -194,7 +194,7 @@ class HistoryDamaged(unittest.TestCase):
 
 
 class Review9(unittest.TestCase):
-    """Codex's review 9 of the Hub's core."""
+    """Review 9 of the Hub's core."""
 
     def test_a_step_that_raises_does_not_keep_the_hub_from_quitting(self):
         """B-041: the assistant's shutdown raising returned 500, and the Hub's own quit never ran."""
@@ -226,7 +226,7 @@ class Review9(unittest.TestCase):
         self.assertEqual(len(told), 1)
 
     def test_a_quieting_that_raises_skips_nothing_else(self):
-        """Codex's review 10: voice.stop raising skipped the assistant's shutdown and the lights."""
+        """Review 10: voice.stop raising skipped the assistant's shutdown and the lights."""
         async def run():
             with tempfile.TemporaryDirectory() as folder:
                 hub = hub_in(folder)
@@ -349,7 +349,7 @@ class Review9(unittest.TestCase):
         return target / "hub.db", wal
 
     def test_a_database_that_is_not_one_is_kept_with_its_wal_unopened(self):
-        """Codex's review 10: opening the damaged database let SQLite drop a real -wal before it was kept."""
+        """Review 10: opening the damaged database let SQLite drop a real -wal before it was kept."""
         with tempfile.TemporaryDirectory() as folder:
             path, wal = self.real_wal(folder)
             path.write_bytes(b"not a database" * 300)
@@ -385,7 +385,7 @@ class Review9(unittest.TestCase):
             timeline.db.close()
 
     def test_a_wal_that_opening_cut_short_is_kept_as_it_was_before(self):
-        """Codex's review 11: opening left a 0-byte -wal, and only that was kept."""
+        """Review 11: opening left a 0-byte -wal, and only that was kept."""
         import sqlite3
         with tempfile.TemporaryDirectory() as folder:
             path, wal = self.real_wal(folder)
@@ -476,7 +476,7 @@ class KeptToTheLimit(unittest.TestCase):
             self.assertEqual(insights.waiting, {}, "one past the limit is not written back")
 
     def test_the_last_day_seen_is_no_shield_against_the_limit(self):
-        """Codex's review 11: a Hub that saw nothing after 1 November kept that day for good."""
+        """Review 11: a Hub that saw nothing after 1 November kept that day for good."""
         from s2i_hub.insights import Insights
         with tempfile.TemporaryDirectory() as folder:
             insights = Insights(Path(folder))

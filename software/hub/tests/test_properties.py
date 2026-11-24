@@ -568,7 +568,7 @@ class Gestures(unittest.TestCase):
 
 UP_THERE_M = 1.0   # someone down seen upright this near where they were...
 RISING_GAP_MS = 500   # ...frame after frame, none further apart than this, has got up: at once, when nobody was asked
-                      # about them yet, and after RISE_MS (care.py) once they were (Codex's review P2P)
+                      # about them yet, and after RISE_MS (care.py) once they were (review P2P)
 
 
 class CareMachine(RuleBasedStateMachine):
@@ -669,7 +669,7 @@ class CareMachine(RuleBasedStateMachine):
             # to B-006 all passed the tests before)
             down = [(track, watch, watch.stage) for track, watch in self.care.watches.items()
                     if self.care._down(watch) and not watch.waved_off]
-            # up frame after frame where they lay: a frame up elsewhere, or a gap, starts it again (Codex's P2Q:
+            # up frame after frame where they lay: a frame up elsewhere, or a gap, starts it again (review P2Q:
             # frames up 2 m off counted to getting up where they lay)
             lying = {track: watch for track, watch, _ in down}
             for track in list(self.rising):
@@ -736,7 +736,7 @@ class CareMachine(RuleBasedStateMachine):
         assert kinds(notes) == ["care.unknown"] * (len(self.stages) - len(kept)), "a concern ended without a word"
         self.take(notes)
         self.quiet.clear()
-        self.rising.clear()   # getting up is read without a break: a gap starts it again (Codex's review P2R)
+        self.rising.clear()   # getting up is read without a break: a gap starts it again (review P2R)
         assert set(self.stages) == kept, "a concern staff were told of, or a floor question, ended with the frames"
         assert (self.care.snapshot(self.now) is None) == (not kept)
 
@@ -766,7 +766,7 @@ CareRuns = CareMachine.TestCase
 
 class CareMachineCatches(unittest.TestCase):
     """The invariant above, on a CareWatch that ends an alert about someone on the floor at once, in a frame of its
-    own: one frame read standing where they lay may not end it; standing there for RISE_MS may (Codex's review P2P,
+    own: one frame read standing where they lay may not end it; standing there for RISE_MS may (review P2P,
     B-114: the first form of the invariant let it through)."""
 
     def ends_at_once(self, machine):
@@ -792,7 +792,7 @@ class CareMachineCatches(unittest.TestCase):
             machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
 
     def test_frames_up_elsewhere_do_not_count_to_getting_up_where_they_lay(self):
-        """Codex's review P2Q: two frames up 2 m off, then 1.3 s up where they lay, passed for RISE_MS."""
+        """Review P2Q: two frames up 2 m off, then 1.3 s up where they lay, passed for RISE_MS."""
         machine = self.down_until_the_alert()
         machine.frames(where={0: (3, 3)}, speed=0, posture=STAND, resting=False, frames=2, step=100, hand=False)
         machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=13, step=100, hand=False)
@@ -801,7 +801,7 @@ class CareMachineCatches(unittest.TestCase):
             machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
 
     def test_getting_up_is_timed_again_after_the_frames_stopped(self):
-        """Codex's review P2R: 1.4 s up where they lay, the frames stopped, and one frame after: the time before the
+        """Review P2R: 1.4 s up where they lay, the frames stopped, and one frame after: the time before the
         gap counted to RISE_MS."""
         machine = self.down_until_the_alert()
         machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=15, step=100, hand=False)
@@ -1000,7 +1000,7 @@ class Days(unittest.TestCase):
         self.assertEqual(kinds(routines.tick(START_MS, 10 * 60, {"state": "occupied", "since_ms": START_MS})), ["routine.raised"])
         at = START_MS + (later - 10 * 60) * 60_000
         notes = routines.note("zone.entered", {"kind": "path", "name": "Walkway"}, at, later)
-        # up at the next look, seen there outside every bed (B-095; a frame with nobody in it says nothing, Codex's 29A)
+        # up at the next look, seen there outside every bed (B-095; a frame with nobody in it says nothing, review 29A)
         notes += routines.tick(at + 1000, later, {"state": "occupied", "since_ms": START_MS, "outside_beds": True})
         self.assertEqual(kinds(notes), ["routine.cleared"])
         self.assertEqual(routines.open, {})
@@ -1378,7 +1378,7 @@ class Pipeline(RuleBasedStateMachine):
             # Only a concern staff were already told of outlasts a gap in frames (sixth review: a Wi-Fi blip ended the
             # siren with someone still on the floor); nothing new is raised without frames
             # a concern about someone down is kept, and comes to its alert, without frames (review of 11/23, B-003, B-004)
-            # a rest-rule concern (the night rule) has no floor or abrupt in its snapshot (Codex's review of 3db1049)
+            # a rest-rule concern (the night rule) has no floor or abrupt in its snapshot (review of 3db1049)
             # and a question about someone who went down suddenly in a bed or sofa area (B-022)
             assert (snapshot["care"] is None or snapshot["care"]["stage"] == "alert" or snapshot["care"].get("floor")
                     or snapshot["care"].get("abrupt") or snapshot["care"].get("rule") in ("sudden", "night")), "a concern without fresh frames"
@@ -1397,7 +1397,7 @@ Pipeline.TestCase.settings = settings(RUN_SETTINGS, stateful_step_count=30)
 
 
 class PipelineFound(unittest.TestCase):
-    """The two shortest cases Codex's review 10 found (B-155), run as they were: frames in the bathroom at 01:58, then
+    """The two shortest cases review 10 found (B-155), run as they were: frames in the bathroom at 01:58, then
     the link down with a second either side."""
 
     def run_steps(self, steps):

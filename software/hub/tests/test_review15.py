@@ -1,4 +1,4 @@
-"""Codex's review 15: each microphone stream is its own (B-103), a node begun again is a new stream (B-074)."""
+"""Review 15: each microphone stream is its own (B-103), a node begun again is a new stream (B-074)."""
 import asyncio
 from pathlib import Path
 import struct
@@ -43,7 +43,7 @@ def blocks(link):
 
 class Streams(unittest.TestCase):
     def test_another_rooms_frames_waiting_do_not_go_with_the_next_rooms(self):
-        """Codex's review 15: gw-1's 20-23 and gw-2's 24 went out as one block, four fifths of it gw-1's."""
+        """Review 15: gw-1's 20-23 and gw-2's 24 went out as one block, four fifths of it gw-1's."""
         mic = link()
         for frame in frames([20, 21, 22, 23]):
             mic.feed(frame, ("gw-1", 1, "A"))
@@ -56,7 +56,7 @@ class Streams(unittest.TestCase):
         self.assertEqual(stream, mic.stream_no)
 
     def test_the_next_rooms_numbering_is_its_own(self):
-        """Codex's review 15: gw-2 from 0, after gw-1's 1003, was taken for an old frame."""
+        """Review 15: gw-2 from 0, after gw-1's 1003, was taken for an old frame."""
         mic = link()
         for frame in frames([1000, 1001, 1002, 1003]):
             mic.feed(frame, ("gw-1", 1, "A"))
@@ -65,7 +65,7 @@ class Streams(unittest.TestCase):
         self.assertEqual((mic.heard_frames, mic.mic_seq), (7, 2))
 
     def test_a_new_stream_is_said_at_once_and_every_block_carries_its_number(self):
-        """Codex's review 16: said with its first block, the stream changed only once five frames had come, and
+        """Review 16: said with its first block, the stream changed only once five frames had come, and
         that block could be pushed out of a full queue."""
         began = []
         mic = GL.GatewayLink(mock.Mock(sources={}), lambda: "gw-1", on_status=lambda status: None,
@@ -108,7 +108,7 @@ class StreamsInTheService(unittest.TestCase):
         asyncio.run(run())
 
     def test_the_last_rooms_call_heard_late_is_told_for_that_room(self):
-        """Codex's review 16: gw-1's "救命", heard after gw-2's first frame and before its first block, was told as
+        """Review 16: gw-1's "救命", heard after gw-2's first frame and before its first block, was told as
         gw-2's."""
         self.assertEqual(self.service.gateway(), "gw-1")
         for frame in frames(range(5)):
@@ -123,7 +123,7 @@ class StreamsInTheService(unittest.TestCase):
         self.assertEqual(self.told, [("gw-1", "help")], "for the room it was heard in")
 
     def test_a_room_named_in_voice_begins_a_new_stream_too(self):
-        """Codex's review 17: from auto's gw-1 to gw-2 named in Voice, the stream stayed, and gw-1's "救命" heard late
+        """Review 17: from auto's gw-1 to gw-2 named in Voice, the stream stayed, and gw-1's "救命" heard late
         was told as gw-2's."""
         self.assertEqual(self.service.gateway(), "gw-1")
         for frame in frames(range(5)):
@@ -136,7 +136,7 @@ class StreamsInTheService(unittest.TestCase):
         self.assertEqual(self.told, [("gw-1", "help")])
 
     def test_a_call_to_be_asked_about_first_heard_late_is_written_down_not_raised(self):
-        """Codex's review 17: "快来看" heard late went straight to an alarm; heard in time it is asked about first."""
+        """Review 17: "快来看" heard late went straight to an alarm; heard in time it is asked about first."""
         notes = []
         self.hub.voice_note = lambda room, detail, text: notes.append((room, detail["meaning"], text))
         self.assertEqual(self.service.gateway(), "gw-1")
@@ -187,7 +187,7 @@ class StreamsInTheService(unittest.TestCase):
 
 class NodeBegunAgain(unittest.TestCase):
     def test_a_node_restarted_numbers_from_0_and_is_heard(self):
-        """Codex's review 15: after 10000, a restart's 0 (resumed) to 4 were all taken for old frames."""
+        """Review 15: after 10000, a restart's 0 (resumed) to 4 were all taken for old frames."""
         mic = link()
         for frame in frames([10000]):
             mic.feed(frame)
@@ -209,7 +209,7 @@ class NodeBegunAgain(unittest.TestCase):
         self.assertEqual(mic.mic_seq, 1)
 
     def test_its_status_coming_late_while_its_sound_comes_is_no_new_stream(self):
-        """Codex's review 16: a status 4.28 s after the last, with the sound coming all the while, let go of it."""
+        """Review 16: a status 4.28 s after the last, with the sound coming all the while, let go of it."""
         mic = link()
         mic.feed(status(100))
         for frame in frames(range(10, 20)):
@@ -220,7 +220,7 @@ class NodeBegunAgain(unittest.TestCase):
         self.assertEqual((mic.streams, mic.mic_seq, len(mic.parts)), (streams, 19, waiting))
 
     def test_another_nodes_first_status_is_not_taken_for_a_restart(self):
-        """Codex's review 17: gw-1's node at uptime 100, then gw-2's node's first status at 20 let go of gw-2's
+        """Review 17: gw-1's node at uptime 100, then gw-2's node's first status at 20 let go of gw-2's
         frames: the uptime is each node's own."""
         mic = link()
         mic.feed(status(100), ("gw-1", 1, "A"))
@@ -295,7 +295,7 @@ class HubSaysWhose(unittest.TestCase):
 
 class MarkerSaysItsPort(unittest.TestCase):
     def test_the_running_marker_names_the_port_and_the_folder(self):
-        """Codex's review 15 (B-104): one data folder can serve a Hub on another port, and stop.ps1 took that one."""
+        """Review 15 (B-104): one data folder can serve a Hub on another port, and stop.ps1 took that one."""
         import json
         from s2i_hub.running import Running
         with tempfile.TemporaryDirectory() as folder:
@@ -422,7 +422,7 @@ class ModelsThere(unittest.TestCase):
         return snapshot
 
     def test_empty_folders_are_not_models(self):
-        """Codex's review 19B: two empty folders passed, and the worker needs the files in them."""
+        """Review 19B: two empty folders passed, and the worker needs the files in them."""
         import os
         import sys as system
         from s2i_hub.voice.worker_client import missing
@@ -452,7 +452,7 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(missing(system.executable, models, "light", "0.6B"), [])
 
     def test_the_check_and_the_worker_choose_the_same_recogniser(self):
-        """Codex's review 22C: CUDA, no GPU model here and SenseVoice here: the check said SenseVoice would do, and the
+        """Review 22C: CUDA, no GPU model here and SenseVoice here: the check said SenseVoice would do, and the
         worker went to fetch the GPU model."""
         import os
         import sys as system
@@ -473,7 +473,7 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(WK.recogniser(models, "full", True), "cpu", "the CPU one whenever its folder is here")
 
     def test_the_gpu_model_by_the_driver_still_needs_sensevoice_for_a_torch_without_cuda(self):
-        """Codex's review 23C: the check finds CUDA by the driver, the worker by its own torch: told the GPU model would
+        """Review 23C: the check finds CUDA by the driver, the worker by its own torch: told the GPU model would
         do, a worker whose torch saw no CUDA took SenseVoice, which was not there."""
         import os
         import sys as system
@@ -492,7 +492,7 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(WK.recogniser(models, "full", False), "sensevoice", "what a torch without CUDA takes")
 
     def test_a_model_with_its_config_alone_is_not_here(self):
-        """Codex's review 24C: a GPU snapshot of config.json alone was taken for the model; the worker loaded it, failed,
+        """Review 24C: a GPU snapshot of config.json alone was taken for the model; the worker loaded it, failed,
         and never took the SenseVoice that was here."""
         import json
         import os
@@ -517,7 +517,7 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(WK.recogniser(models, "full", True), "gpu", "every part")
 
     def test_an_index_with_a_part_that_is_no_name_is_a_snapshot_not_whole(self):
-        """Codex's review 25C: a null among the parts raised in the check, and the voice never started."""
+        """Review 25C: a null among the parts raised in the check, and the voice never started."""
         import json
         import os
         import sys as system
@@ -535,7 +535,7 @@ class ModelsThere(unittest.TestCase):
                     self.assertEqual(worker_client.missing(system.executable, models, "full", "0.6B"), [], parts)
 
     def test_whole_weights_in_one_file_are_taken_whatever_index_is_left_beside(self):
-        """Codex's review 26C: model.safetensors whole, an index left beside it with a part that is no name: not here."""
+        """Review 26C: model.safetensors whole, an index left beside it with a part that is no name: not here."""
         import json
         with tempfile.TemporaryDirectory() as folder:
             snapshot = self.snapshot(Path(folder), WK.ASR_MODEL)   # config and model.safetensors
@@ -545,7 +545,7 @@ class ModelsThere(unittest.TestCase):
             self.assertFalse(WK.whole(snapshot), "the index alone, and bad")
 
     def test_pytorch_in_one_file_is_not_taken_when_the_loader_takes_safetensors_parts(self):
-        """Codex's review 27C: pytorch_model.bin whole and a safetensors index whose parts are missing: the loader takes
+        """Review 27C: pytorch_model.bin whole and a safetensors index whose parts are missing: the loader takes
         the index, and failed on the missing part, while the check had said the model was here."""
         import json
         with tempfile.TemporaryDirectory() as folder:
@@ -562,7 +562,7 @@ class ModelsThere(unittest.TestCase):
             self.assertTrue(WK.whole(snapshot), "PyTorch's one file, with no safetensors at all")
 
     def test_a_read_of_the_settings_after_a_save_has_it(self):
-        """The settings page reads the settings again after every save (Codex's reviews 26C to 31C): through the real
+        """The settings page reads the settings again after every save (reviews 26C to 31C): through the real
         interface, a read asked after a save's answer has what was saved."""
         from fastapi.testclient import TestClient
         from s2i_hub import api
@@ -577,7 +577,7 @@ class ModelsThere(unittest.TestCase):
             self.assertEqual(saved.status_code, 200)
             after = client.get("/api/settings")
             self.assertEqual(after.json()["room_name"], "East wing")
-            # each answer says which change it shows, counted in this run, and which run (Codex's review 33C)
+            # each answer says which change it shows, counted in this run, and which run (review 33C)
             version = lambda answer: int(answer.headers["X-Settings-Version"])
             self.assertEqual((version(saved), version(after)), (version(first) + 1, version(first) + 1))
             self.assertEqual({first.headers["X-Hub-Run"], saved.headers["X-Hub-Run"], after.headers["X-Hub-Run"]},
@@ -648,7 +648,7 @@ class DayCounts(unittest.TestCase):
             self.assertAlmostEqual(day["frames"] / day["due_frames"], 1.0, delta=.01)
 
     def test_a_day_written_before_due_frames_keeps_its_own(self):
-        """Codex's review 19B: a day file from before, 100 frames in 20 s at 10 a second (50%), and 10 more frames
+        """Review 19B: a day file from before, 100 frames in 20 s at 10 a second (50%), and 10 more frames
         after the update read 100%, all 110 set against the 9 come due since."""
         import json
         from datetime import datetime
@@ -694,7 +694,7 @@ class MeasuredStripFirst(unittest.TestCase):
 
 class OldSettingsKept(unittest.TestCase):
     def test_an_earlier_hubs_care_is_fitted_and_its_switch_kept(self):
-        """Codex's review 18A: care off, 110 and 400 s, 15 s: opened, it was on, 20, 60 and 0."""
+        """Review 18A: care off, 110 and 400 s, 15 s: opened, it was on, 20, 60 and 0."""
         import json
         from s2i_hub.api import checked_settings
         from s2i_hub.settings import Settings
@@ -714,7 +714,7 @@ class OldSettingsKept(unittest.TestCase):
 
 class StaffToldAsItIs(unittest.IsolatedAsyncioTestCase):
     async def test_what_staff_hear_says_whether_the_room_is_watched(self):
-        """Codex's review 18A: care switched on with sensing paused was told as watching again."""
+        """Review 18A: care switched on with sensing paused was told as watching again."""
         with tempfile.TemporaryDirectory() as folder:
             hub = Hub(Config(Path(folder)))
             told = []
@@ -737,7 +737,7 @@ class StaffToldAsItIs(unittest.IsolatedAsyncioTestCase):
 
 class NotWatchingYet(unittest.IsolatedAsyncioTestCase):
     async def test_switched_on_with_the_gateway_away_is_not_watching_again(self):
-        """Codex's review 19A: sensing back on with the gateway never connected was told as watching again."""
+        """Review 19A: sensing back on with the gateway never connected was told as watching again."""
         with tempfile.TemporaryDirectory() as folder:
             hub = Hub(Config(Path(folder)))
             told = []
@@ -758,7 +758,7 @@ class NotWatchingYet(unittest.IsolatedAsyncioTestCase):
 
 
 class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
-    """Codex's review 20B: a frame from just before sensing was paused was still fresh when it came back on, and staff
+    """Review 20B: a frame from just before sensing was paused was still fresh when it came back on, and staff
     heard it was watching again on it. Real GatewayState frames here."""
 
     async def asyncSetUp(self):
@@ -841,7 +841,7 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
 
     async def test_paused_again_after_the_new_frame_before_it_is_told(self):
-        """Codex's review 21A: the first frame queued "watching again", and paused before it went, it went all the same."""
+        """Review 21A: the first frame queued "watching again", and paused before it went, it went all the same."""
         self.frame()
         await self.switch({"privacy": {"paused": True}})
         await self.switch({"privacy": {"paused": False}})
@@ -870,7 +870,7 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.hub.watch_back_pending)
 
     async def test_a_frame_let_go_by_the_next_ones_tracks_is_from_before(self):
-        """Codex's review 23A: with own_summaries the tracks wait for their cloud; frame 2's came before the pause, and
+        """Review 23A: with own_summaries the tracks wait for their cloud; frame 2's came before the pause, and
         frame 3's tracks, after it, let frame 2 go: told as watching again on frame 2."""
         from s2i_hub import protocol
         self.hub.update_settings({"tracking": {"own_summaries": True}})
@@ -903,7 +903,7 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
 
     async def test_a_tracks_packet_sent_again_is_no_new_frame(self):
-        """Codex's review 24A: frame 2's tracks held before the pause, the same sent again after it: the frame let go
+        """Review 24A: frame 2's tracks held before the pause, the same sent again after it: the frame let go
         was taken for one that came after, by its frame number, and the one sent again was a repeat."""
         from s2i_hub import protocol
         self.hub.update_settings({"tracking": {"own_summaries": True}})
@@ -958,7 +958,7 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
 
 
 class HeldFramesAreFromBefore(unittest.IsolatedAsyncioTestCase):
-    """Codex's review 22A, B-053: a frame held while the gateway had not yet said which board it is, let go after sensing
+    """Review 22A, B-053: a frame held while the gateway had not yet said which board it is, let go after sensing
     came back on, was taken for this round's, and staff heard it was watching again with no frame since."""
 
     async def asyncSetUp(self):
@@ -1024,7 +1024,7 @@ def protocol_targets():
 
 
 class UpOutOfBedByWhereTheyAre(unittest.TestCase):
-    """Codex's review 19B, B-095: the first frame after a link came back, its bed still unknown, read someone lying in
+    """Review 19B, B-095: the first frame after a link came back, its bed still unknown, read someone lying in
     it as up, and nothing took that back once the bed said occupied."""
     BED = {"id": "bed", "name": "Bed", "kind": "bed", "x0": -1, "y0": 1.5, "x1": 1, "y1": 2.5}
 
@@ -1076,7 +1076,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertFalse(state._up_out_of_bed(1000 + 139 * 100))
 
     def test_out_of_the_only_bed_and_then_out_of_sight_is_up(self):
-        """Codex's review 24A: out of the bed at 09:59:52 and gone from sight; the bed read occupied 10 s longer, the
+        """Review 24A: out of the bed at 09:59:52 and gone from sight; the bed read occupied 10 s longer, the
         leaving was let go, and at 10:00 they were told not to be up."""
         from datetime import datetime
         from s2i_hub.settings import DEFAULTS, merged
@@ -1102,7 +1102,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertNotIn("morning", state.routines.open)
 
     def test_a_moment_unseen_in_the_larger_of_two_beds_is_not_being_up(self):
-        """Codex's review 25A: out of the smaller of two beds, still in the larger, unseen for a moment as the morning
+        """Review 25A: out of the smaller of two beds, still in the larger, unseen for a moment as the morning
         looked: up, and no reminder at 10:00."""
         from datetime import datetime
         from s2i_hub.settings import DEFAULTS, merged
@@ -1150,7 +1150,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         return state, frame
 
     def test_out_of_one_of_two_beds_at_night_is_still_in_bed(self):
-        """Codex's review 26A: in both at 22:00, then in the larger alone: the night's time in bed ended, 0 min, up
+        """Review 26A: in both at 22:00, then in the larger alone: the night's time in bed ended, 0 min, up
         at 22:00."""
         from datetime import datetime
         state, frame = self.two_beds({"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
@@ -1163,7 +1163,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNone(state.routines.night["up_at"])
 
     def test_a_new_track_in_the_larger_bed_is_not_being_up(self):
-        """Codex's review 26A: out of the smaller, the track handed over in the larger to a new one, not yet held by
+        """Review 26A: out of the smaller, the track handed over in the larger to a new one, not yet held by
         it when the morning looked: up, and no reminder."""
         from datetime import datetime
         state, frame = self.two_beds({"morning_on": True, "morning_by": "10:00"}, datetime(2026, 11, 24, 9, 59, 0))
@@ -1234,7 +1234,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         return state, left, lit
 
     def test_someone_else_out_of_another_bed_leaves_the_resident_in_theirs(self):
-        """Codex's review 27A: the resident in one bed all night, someone else into another at 22:05 and out at 22:10:
+        """Review 27A: the resident in one bed all night, someone else into another at 22:05 and out at 22:10:
         the room's night in bed ended then, 10 min."""
         from datetime import datetime
         other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
@@ -1251,7 +1251,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNone(state.routines.night["up_at"])
 
     def test_by_the_bed_held_by_a_walkway_first_is_not_being_up(self):
-        """Codex's review 27A: a walkway drawn over the bed's edge held someone at 09:59:59.6, the bed only at
+        """Review 27A: a walkway drawn over the bed's edge held someone at 09:59:59.6, the bed only at
         10:00:00.2: at 10:00 they were up, though in the bed's area, and no reminder."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
@@ -1264,7 +1264,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIn("morning", state.routines.open)
 
     def test_out_of_another_bed_in_the_frame_the_resident_is_lost_in_theirs_is_not_up(self):
-        """Codex's review 28A: at 22:10:06, in one frame, the resident lost in their bed and someone else out of the
+        """Review 28A: at 22:10:06, in one frame, the resident lost in their bed and someone else out of the
         other: the rules heard the second as the last one out, and the night in bed was 10 minutes, up at 22:10."""
         state, left, _ = self.night_of_two(lost_at=6007, other_out_at=6000)
         self.assertEqual(sorted(left.get(6017, [])), [(1, True), (2, False)], f"both out in one frame: {left}")
@@ -1294,7 +1294,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNotNone(state.routines.in_bed_ms, "and the resident's night in bed goes on")
 
     def test_into_the_far_end_of_a_bed_drawn_over_the_residents_is_not_the_resident_found(self):
-        """Codex's review 29A: the resident lost in their bed at x=-0.8 m; the visitor, in a third bed, into the far end
+        """Review 29A: the resident lost in their bed at x=-0.8 m; the visitor, in a third bed, into the far end
         of one drawn 20 cm over the resident's, at x=2.45 m, and out of both: the night in bed ended at 22:10."""
         from datetime import datetime
         far = {**self.BED, "id": "far", "name": "Far bed", "x0": 0.8, "x1": 2.6}   # 20 cm over the resident's
@@ -1319,7 +1319,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNone(state.routines.night["up_at"])
 
     def test_by_the_bed_held_by_a_walkway_first_and_then_unseen_is_not_up(self):
-        """Codex's review 29A: the walkway over the bed's edge held them first, the bed was still to; then 1.5 s of
+        """Review 29A: the walkway over the bed's edge held them first, the bed was still to; then 1.5 s of
         frames with nobody in them, and back where they were: up, and no reminder at 10:00."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
@@ -1335,7 +1335,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIn("morning", state.routines.open)
 
     def test_someone_else_into_bed_leaves_the_night_path_on_for_the_one_up(self):
-        """Codex's review 29A: the resident out of bed at 22:10, the path lit; someone else into another bed 4 s later
+        """Review 29A: the resident out of bed at 22:10, the path lit; someone else into another bed 4 s later
         put it out on them. Their own way back to bed puts it out."""
         from datetime import datetime
         other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
@@ -1362,7 +1362,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertGreater(switched[1][0], 6100)
 
     def test_a_new_track_held_in_bed_in_the_frame_the_old_one_is_lost_is_them_found(self):
-        """Codex's review 30A: in the only bed, track 1 lost and track 2, in the same place, held by the bed in the same
+        """Review 30A: in the only bed, track 1 lost and track 2, in the same place, held by the bed in the same
         frame; then track 2 out of bed for real at 22:10:12: taken for lost in bed, and no getting up."""
         from datetime import datetime
         state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
@@ -1386,7 +1386,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertFalse(state.routines.night["left_unseen"])
 
     def test_a_new_track_held_in_bed_a_frame_before_the_old_one_is_lost_is_them_found(self):
-        """Codex's review 32A: track 1 unseen from frame 6000, track 2 where they were from 6006, held by the bed at 6009,
+        """Review 32A: track 1 unseen from frame 6000, track 2 where they were from 6006, held by the bed at 6009,
         a frame before track 1's loss was said: taken for someone beside them, and its getting up for real was not."""
         from datetime import datetime
         state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
@@ -1409,7 +1409,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertFalse(state.routines.night["left_unseen"])
 
     def test_a_visitor_seen_by_the_bed_with_the_resident_and_then_in_it_is_not_them_found(self):
-        """Codex's review 33A: the resident in bed at x=-0.20 m, a visitor by it at x=0.24 m, y=2.80 m, seen with them
+        """Review 33A: the resident in bed at x=-0.20 m, a visitor by it at x=0.24 m, y=2.80 m, seen with them
         until the resident went unseen at 6000; the visitor into the bed at 6009, 0.44 m from where the resident was,
         and later up: taken for the resident found, and the night in bed ended at 22:10."""
         from datetime import datetime
@@ -1427,7 +1427,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNone(state.routines.night["up_at"])
 
     def test_a_visitor_missed_in_the_residents_last_frame_is_still_someone_else(self):
-        """Codex's review 34A: as above, but the visitor missed in frame 5999 alone, the resident's last: the two seen
+        """Review 34A: as above, but the visitor missed in frame 5999 alone, the resident's last: the two seen
         together until then were forgotten, and the visitor into the bed was taken for the resident found."""
         from datetime import datetime
         state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
@@ -1459,7 +1459,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNone(state.routines.night["up_at"])
 
     def test_two_in_one_bed_close_together_are_two(self):
-        """Codex's review 31A: the resident lost in the bed at x=-0.20 m, the other one in it at x=0.24 m, held all along:
+        """Review 31A: the resident lost in the bed at x=-0.20 m, the other one in it at x=0.24 m, held all along:
         0.44 m away, they were taken for the resident found, and their getting up ended the night in bed at 22:10."""
         from datetime import datetime
         state, frame = self.zoned([self.BED], {"night_on": True}, datetime(2026, 11, 24, 22, 0, 0))
@@ -1503,7 +1503,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         return state, notes
 
     def test_the_radar_started_again_its_track_far_off_is_not_the_one_by_the_bed_up(self):
-        """Codex's review 31A: track 1 by the bed, held by the walkway over its edge; the radar subscribed again, its
+        """Review 31A: track 1 by the bed, held by the walkway over its edge; the radar subscribed again, its
         board reset, both boot ids as they were; the new run's track 1 far across the room was taken for them up."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
@@ -1524,7 +1524,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertTrue(all(n > 60 for n in cleared), cleared)
 
     def test_the_radar_started_again_the_same_number_into_bed_is_someone_else(self):
-        """Codex's review 31A: the resident out of bed, the path lit for track 1; the radar subscribed again, both boot
+        """Review 31A: the resident out of bed, the path lit for track 1; the radar subscribed again, both boot
         ids as they were, and someone else into another bed as the new run's track 1 put it out."""
         from datetime import datetime
         other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
@@ -1545,7 +1545,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual(switched, [(6017, True)], "still lit, to its time")
 
     def test_the_radar_started_again_its_first_frames_lost_is_still_a_new_run(self):
-        """Codex's review 32A: the old run's last frame 49, the new run's first 44 frames never came, its first one 45:
+        """Review 32A: the old run's last frame 49, the new run's first 44 frames never came, its first one 45:
         not taken for a new run, and the new run's track 1 into another bed put the path out."""
         from datetime import datetime
         other = {**self.BED, "id": "other", "x0": 2.0, "x1": 3.5, "y0": 3.0, "y1": 4.0}
@@ -1612,11 +1612,11 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         return switched
 
     def test_a_new_link_said_while_the_last_frame_is_fresh_is_a_new_run(self):
-        """Codex's review 33A: the new link said 1.1 s after the last old frame, still fresh, subscribed both times."""
+        """Review 33A: the new link said 1.1 s after the last old frame, still fresh, subscribed both times."""
         self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6040: "subscribed"}, again_at=6040), [(6017, True)])
 
     def test_a_new_link_said_after_its_first_frame_is_a_new_run(self):
-        """Codex's review 33A: the new link said 100 ms after the new run's first frame."""
+        """Review 33A: the new link said 100 ms after the new run's first frame."""
         self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6051: "subscribed"}, again_at=6051), [(6017, True)])
 
     def test_the_link_gone_and_back_with_frames_fresh_is_a_new_run(self):
@@ -1625,18 +1625,18 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
                                                      again_at=10_000), [(6017, True)])
 
     def test_a_new_link_said_after_someone_got_into_bed_is_a_new_run_all_the_same(self):
-        """Codex's review 34A: the new link said after the new run's track 1 was held by another bed: the path was out
+        """Review 34A: the new link said after the new run's track 1 was held by another bed: the path was out
         by then. 2 s with no frame before the new run's first is a new run already."""
         self.assertEqual(self.lit_through_a_new_link({10: "subscribed", 6080: "subscribed"}, again_at=6080), [(6017, True)])
 
     @unittest.expectedFailure
     def test_a_new_run_first_seen_at_the_mornings_look_is_not_the_one_by_the_bed_up(self):
-        """Codex's review 34A: track 1 by the bed, held by the walkway over its edge; 2.2 s with no frame, then the new
+        """Review 34A: track 1 by the bed, held by the walkway over its edge; 2.2 s with no frame, then the new
         run's track 1 far off at the very look at 10:00, the new link said after it: taken for them up.
 
         Known to fail, and kept to say so: a new run whose first frames never came, numbered on from the last, and whose
         new link is said after its first frame, cannot be told from the frames the Hub has. Neither a gap nor the pace of
-        the numbers tells it (the gateway stamps a frame when it sends it: Codex's reviews 35A and 36A). Gateway 0.3.21 says
+        the numbers tells it (the gateway stamps a frame when it sends it: reviews 35A and 36A). Gateway 0.3.21 says
         the new link ahead of its first frame, and then it is told (the test after this)."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
@@ -1677,11 +1677,11 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual(raised, [60])
 
     def test_a_pair_of_the_last_run_does_not_hide_the_resident_up_under_a_new_number(self):
-        """Codex's review 37A, B-159: the last run's numbers 1 and 2 seen together; in the new run, said ahead of its
+        """Review 37A, B-159: the last run's numbers 1 and 2 seen together; in the new run, said ahead of its
         frames, the resident in bed went from number 1 to 2 where they lay, in plain sight, and walked out of bed: kept,
         the old pair made number 2 someone else, and their getting up went unseen (in bed 18.6 s, not 8.6). Said by
         gateway 0.3.21, which says a new link ahead of its frames, the old pairs go with the old run; from older
-        software, which can say it late, after pairs of the new run, they stay (Codex's review 35A)."""
+        software, which can say it late, after pairs of the new run, they stay (review 35A)."""
         from datetime import datetime
         other = {**self.BED, "id": "other", "name": "Bed B", "x0": 2.1, "x1": 3.5}
 
@@ -1707,7 +1707,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
             self.assertTrue(kept["left_unseen"], older)
 
     def test_a_pair_seen_before_the_gateway_started_again_does_not_hide_the_resident_up(self):
-        """Codex's review P2T, B-159: the same as above with the gateway itself started again, its first numbers ahead
+        """Review P2T, B-159: the same as above with the gateway itself started again, its first numbers ahead
         of its first frame: the new boot had no radar link to compare with, and the last boot's pair kept the
         resident's getting up unseen (in bed 18.6 s, not 8.6)."""
         from datetime import datetime
@@ -1753,7 +1753,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
             self.assertFalse(seen["left_unseen"], pair_before)
 
     def test_frames_missed_a_while_and_kept_pace_with_are_the_same_run(self):
-        """Codex's review 35A: by the bed's edge, held by the walkway at 09:59:57.8; 2.2 s with no frames, the link
+        """Review 35A: by the bed's edge, held by the walkway at 09:59:57.8; 2.2 s with no frames, the link
         subscribed all along; at 10:00 the same track 1, its frames numbered on as the time went by, further into the
         walkway: taken for a new run, and up was forgotten, and asked at 10:00."""
         from datetime import datetime
@@ -1773,7 +1773,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual([n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"], [])
 
     def test_a_new_link_said_after_its_frames_showed_the_run_keeps_what_was_seen_in_it(self):
-        """Codex's review 35A: the new run shown by its frames; the resident and a visitor by the bed seen together in
+        """Review 35A: the new run shown by its frames; the resident and a visitor by the bed seen together in
         it; then its new link said, late, forgot that; the visitor missed in the resident's last frame, into the bed
         where the resident was, and up: the night in bed ended."""
         from datetime import datetime
@@ -1798,7 +1798,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIsNone(state.routines.night["up_at"])
 
     def test_frames_sent_late_one_after_the_other_are_the_same_run(self):
-        """Codex's review 36A: frames 48 and 49, the second sent 1.2 s later (the gateway stamps a frame as it sends it,
+        """Review 36A: frames 48 and 49, the second sent 1.2 s later (the gateway stamps a frame as it sends it,
         and its sending waited): taken for a new run by their pace, and the one by the bed, up, was asked at 10:00."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
@@ -1816,7 +1816,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual([n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"], [])
 
     def test_a_second_new_link_soon_after_a_run_the_frames_showed_is_a_new_run_too(self):
-        """Codex's review 36A: the radar's board set going again in one link (its frames back to 1) at 09:59:42; by the
+        """Review 36A: the radar's board set going again in one link (its frames back to 1) at 09:59:42; by the
         bed's edge in that run; 1.5 s later a new link, said before any of its frames came; at 10:00 its track 1 far
         off: the new link was taken for the run the frames had shown, and the one by the bed for up."""
         from datetime import datetime
@@ -1838,7 +1838,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual([n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"], [180])
 
     def test_frames_stopped_the_same_number_into_the_same_bed_leaves_the_path_lit(self):
-        """Codex's review 37A: the resident out of bed A at 22:10:01.7, the path lit; no frames for 11.6 s; the new
+        """Review 37A: the resident out of bed A at 22:10:01.7, the path lit; no frames for 11.6 s; the new
         run's track 1, its first frames lost, numbered on, into bed A; its new link said after that: the path went out
         13 s after it was lit."""
         from datetime import datetime
@@ -1860,7 +1860,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual(switched, [(6017, True)], "lit to its time")
 
     def test_a_frame_or_two_out_of_order_is_not_a_new_run(self):
-        """Codex's review 32A: frame 20 and then 19, the link as it was: taken for the radar started again, and the one
+        """Review 32A: frame 20 and then 19, the link as it was: taken for the radar started again, and the one
         who lit the path back in bed did not put it out."""
         from datetime import datetime
         state, frame = self.zoned([self.BED], {}, datetime(2026, 11, 24, 22, 0, 0))
@@ -1876,7 +1876,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual(forgot, [True], "back by 4: a new run")
 
     def test_the_time_of_one_no_longer_known_holds_though_the_next_asks_for_less(self):
-        """Codex's review 32A: held 60 s for track 1, the numbers started again; the hold set to 5 s, track 2 up at 2 s
+        """Review 32A: held 60 s for track 1, the numbers started again; the hold set to 5 s, track 2 up at 2 s
         and back at 4 s: at 7 s the path went out, the first one's 61 s cut short."""
         from s2i_hub.services import RoomServices
         from s2i_hub.settings import DEFAULTS, merged
@@ -1894,7 +1894,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual([detail["on"] for _, detail in services.tick(61_000)], [False])
 
     def test_lit_for_someone_no_longer_known_stays_lit_to_its_time(self):
-        """Codex's review 31A: lit at 1 s for track 1, the numbers started again; track 2 of the new run up at 2 s and
+        """Review 31A: lit at 1 s for track 1, the numbers started again; track 2 of the new run up at 2 s and
         back in bed at 4 s put it out, the first one's 60 s cut short."""
         from s2i_hub.services import RoomServices
         from s2i_hub.settings import DEFAULTS, merged
@@ -1913,7 +1913,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertEqual([detail["on"] for _, detail in services.note("zone.entered", {**bed, "track": 3}, 72_000, night)], [False])
 
     def test_a_visitor_across_the_room_is_not_the_one_by_the_bed_up(self):
-        """Codex's review 30A: the walkway over the bed's edge held the one by the bed first, the bed was still to; a
+        """Review 30A: the walkway over the bed's edge held the one by the bed first, the bed was still to; a
         visitor across the room, outside every bed, was taken for them up, and no reminder at 10:00."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
@@ -1928,7 +1928,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertIn("morning", state.routines.open)
 
     def test_after_the_gateway_starts_again_the_same_number_into_bed_is_someone_else(self):
-        """Codex's review 30A: the resident out of bed, the path lit for track 1; the gateway started again, and someone
+        """Review 30A: the resident out of bed, the path lit for track 1; the gateway started again, and someone
         else into another bed as the new stream's track 1 put it out."""
         from datetime import datetime
         from s2i_hub.settings import DEFAULTS, merged
@@ -1962,7 +1962,7 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
         self.assertTrue(on_after, f"still lit, someone else into bed under the old number: {switched}")
 
     def test_one_frame_back_in_the_bed_after_getting_out_is_still_up(self):
-        """Codex's review 28A: out of the only bed at 09:59:51.9, its note at 09:59:52.9, and at the next look, 09:59:53.0,
+        """Review 28A: out of the only bed at 09:59:51.9, its note at 09:59:52.9, and at the next look, 09:59:53.0,
         one frame of them in the bed's area: up was let go, and at 10:00 they were said not to be up."""
         from datetime import datetime
         state, frame = self.zoned([self.BED], {"morning_on": True, "morning_by": "10:00"}, datetime(2026, 11, 24, 9, 59, 40))
@@ -1998,7 +1998,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.service.say, self.service.stop = mock.Mock(), mock.Mock()   # no speaker node here
 
     def test_with_help_at_any_time_off_a_late_call_is_told_only_if_it_was_listening(self):
-        """Codex's review 18A: with "Help!" at any time off, the same call heard late went straight to staff."""
+        """Review 18A: with "Help!" at any time off, the same call heard late went straight to staff."""
         self.hub.settings["voice"]["help_anytime"] = False
         self.assertEqual(self.service.gateway(), "gw-1")
         old = self.service.stream
@@ -2011,7 +2011,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.assertEqual(self.told, [("gw-1", "help")])
 
     def test_a_late_call_goes_by_the_setting_its_stream_had(self):
-        """Codex's review 19A: "Help!" at any time switched on after the stream ended let its late call through."""
+        """Review 19A: "Help!" at any time switched on after the stream ended let its late call through."""
         self.hub.settings["voice"]["help_anytime"] = False
         self.assertEqual(self.service.gateway(), "gw-1")
         old = self.service.stream
@@ -2021,7 +2021,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.assertEqual(self.told, [], "as it would have been then")
 
     def test_another_room_does_not_take_the_conversation_with_it(self):
-        """Codex's review 19A: woken in gw-1, moved to gw-2 by hand, and gw-2's "Help!" told staff unwoken."""
+        """Review 19A: woken in gw-1, moved to gw-2 by hand, and gw-2's "Help!" told staff unwoken."""
         self.hub.settings["voice"]["help_anytime"] = False
         self.assertEqual(self.service.gateway(), "gw-1")
         self.service.assistant.awake_until = 30_000   # woken in gw-1 (as wake() leaves it)
@@ -2033,7 +2033,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.assertEqual(assistant.state(1000), "idle")
 
     def test_another_room_does_not_take_the_check_in_with_it(self):
-        """Codex's review 20B: gw-1 asking after someone, Voice moved to gw-2, and until the next sync gw-2's "Help!"
+        """Review 20B: gw-1 asking after someone, Voice moved to gw-2, and until the next sync gw-2's "Help!"
         was gw-1's answer, told to staff with "Help!" at any time off."""
         from s2i_hub.clock import wall_ms
         self.hub.settings["voice"]["help_anytime"] = False
@@ -2072,7 +2072,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.assertEqual(assistant.state(now), "asking")
 
     def test_a_sentence_queued_before_a_change_of_room_is_heard_in_its_own(self):
-        """Codex's review 21A: "Help!" heard in gw-1, idle with "Help!" at any time off, queued; Voice moved to gw-2,
+        """Review 21A: "Help!" heard in gw-1, idle with "Help!" at any time off, queued; Voice moved to gw-2,
         asking after someone, before it was taken up: staff told for gw-1, and gw-2's question taken as answered."""
         from s2i_hub.clock import wall_ms
         self.hub.settings["voice"]["help_anytime"] = False
@@ -2095,7 +2095,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
                          ({("still", 1, None): "check"}, False, "asking"))
 
     def test_a_sentence_waiting_on_the_model_is_answered_in_its_own_room(self):
-        """Codex's review 21A: both rooms asking; gw-1's answer waited on the model while Voice moved to gw-2, and
+        """Review 21A: both rooms asking; gw-1's answer waited on the model while Voice moved to gw-2, and
         gw-2's question was taken as answered too."""
         from s2i_hub.clock import wall_ms
         from s2i_hub.voice import understand as U
@@ -2132,7 +2132,7 @@ class LateCallKeptToItsSetting(unittest.TestCase):
                          ({key: "check"}, False, "asking"), "gw-2's question its own")
 
     def test_an_answer_back_after_the_room_could_wait_no_longer_is_its_own_rooms_alone(self):
-        """Codex's review 22A: the model took longer than the change of room waits (20 s); its answer, back after the
+        """Review 22A: the model took longer than the change of room waits (20 s); its answer, back after the
         change, told staff for gw-1 and took gw-2's question as answered."""
         from s2i_hub.clock import wall_ms
         from s2i_hub.voice import service as S
@@ -2338,7 +2338,7 @@ class IncidentsOffTheLoop(unittest.TestCase):
         self.assertEqual(len(asyncio.run(self.listing(gateway="practice", days=7))), 1)
 
     def test_an_end_still_waiting_to_be_written_ends_the_alarm(self):
-        """Codex's review 19B: the alarm on the disk, its end waiting to be written, and the list had it still open."""
+        """Review 19B: the alarm on the disk, its end waiting to be written, and the list had it still open."""
         timeline = self.hub.timeline
         timeline.add("gw-1", "care.alert", {"track": 1, "still_s": 120}, self.now - 120_000, persist=True)
         with mock.patch.object(timeline, "_write"):   # the end does not reach the database yet
@@ -2349,7 +2349,7 @@ class IncidentsOffTheLoop(unittest.TestCase):
         self.assertEqual((listed[0]["end_ms"], listed[0]["reason"]), (self.now - 60_000, "up"))
 
     def test_an_end_written_while_the_disk_is_read_is_not_lost_between_the_two(self):
-        """Codex's review 22A: the end waiting to be written and gone from the recent entries; written after the disk
+        """Review 22A: the end waiting to be written and gone from the recent entries; written after the disk
         was read and before memory was, it was in neither, and the alarm read as open."""
         import threading as T
         timeline = self.hub.timeline
@@ -2413,7 +2413,7 @@ class PageBuild(unittest.TestCase):
             page.write_text("one", encoding="utf-8")
             first = api.web_build(folder)
             when = page.stat().st_mtime_ns
-            page.write_text("two", encoding="utf-8")   # the same length, put back to the same time (Codex's review P2A)
+            page.write_text("two", encoding="utf-8")   # the same length, put back to the same time (review P2A)
             os.utime(page, ns=(when, when))
             self.assertNotEqual(api.web_build(folder), first)
         folder = tempfile.TemporaryDirectory()
@@ -2423,7 +2423,7 @@ class PageBuild(unittest.TestCase):
             from fastapi.testclient import TestClient
             client = TestClient(api.create_app(hub))
             self.assertEqual(hub.snapshot()["web"], api.web_build())
-            # and the page itself says which build it is (Codex's review P2A)
+            # and the page itself says which build it is (review P2A)
             for path in ("/", "/index.html"):
                 served = client.get(path)
                 self.assertEqual(served.status_code, 200)
@@ -2473,7 +2473,7 @@ class PagesKeptRight(unittest.TestCase):
 
 class PageFilesFresh(unittest.TestCase):
     def test_the_room_page_keeps_its_room_and_takes_the_last_read(self):
-        """Codex's review P2B: a 503 with its error was taken for no room and the sample stood in; of two reads of the
+        """Review P2B: a 503 with its error was taken for no room and the sample stood in; of two reads of the
         room answered the other way round, the older put the old room back."""
         from tests.test_care_words import runtime
         if runtime() is None:
@@ -2482,43 +2482,43 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["refused"], {"read_it": False, "shown": "saved", "kept": "saved",
                                            "note": "The room could not be read from S²I Hub. Try again in a moment."})
         self.assertEqual(said["crossed"], {"shown": "new", "kept": "new"})
-        self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (Codex's P2C)")
+        self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (review P2C)")
         self.assertEqual(said["left"], {"read_it": None, "shown": 0, "staged": 0},
-                         "left, its read come after shows nothing on Home (Codex's review P2C, B-132)")
+                         "left, its read come after shows nothing on Home (review P2C, B-132)")
         self.assertEqual(said["left_clean"], {"told": [["B", 1]], "here": "B", "stage": "kept"},
-                         "the room read is told to the app, numbered; the stage is the app's (Codex's P2D to P2F)")
+                         "the room read is told to the app, numbered; the stage is the app's (review P2D to P2F)")
         self.assertEqual(said["left_unread"], {"read_it": None, "told": [], "stage": "A"},
-                         "left before its read came: nothing told (Codex's review P2E, B-132)")
-        self.assertEqual(said["saved"], [["mine", 3]], "what the Hub says it saved is told, numbered (Codex's P2G)")
+                         "left before its read came: nothing told (review P2E, B-132)")
+        self.assertEqual(said["saved"], [["mine", 3]], "what the Hub says it saved is told, numbered (review P2G)")
         self.assertEqual(said["heights"], {"told": [["tall", 2.35], [None, None], ["back", 2]], "entered": 2.35, "now": 2},
-                         "a drawn room saved tells its radar; the sample room keeps the height (Codex's P2H, B-132)")
+                         "a drawn room saved tells its radar; the sample room keeps the height (review P2H, B-132)")
         self.assertEqual(said["read_before_save"], {"read_it": True, "editor": "B", "kept": "B", "dirty": False,
                                                     "note": "Saved."},
-                         "a read asked before a save, come after it, changes nothing (Codex's review P2H, B-132)")
+                         "a read asked before a save, come after it, changes nothing (review P2H, B-132)")
         self.assertEqual(said["failed_after_save"], {"read_it": True, "editor": "C", "note": "Saved."},
-                         "and failing after it, 'Saved.' stays (Codex's review P2I)")
+                         "and failing after it, 'Saved.' stays (review P2I)")
         self.assertEqual(said["app_first"], {"read_it": True, "editor": "B", "kept": "B", "height": 2.2, "previous": True},
-                         "Room opened first thing, the app's read answered first: its room taken (Codex's P2I, B-132)")
+                         "Room opened first thing, the app's read answered first: its room taken (review P2I, B-132)")
         self.assertEqual(said["under_editor"], {
             "room_first": {"editor": "B", "under": "B", "height": 2.35},
             "app_first": {"editor": "B", "under": "B", "height": 2.35},
             "sample": {"editor": "sample", "under": "sample", "height": 2.1},
             "saved": {"under": "C", "height": 2.35},
-        }, "under the editor, the room in it, at the height read (Codex's review P2J, B-132)")
+        }, "under the editor, the room in it, at the height read (review P2J, B-132)")
         self.assertEqual(said["late_save"], {"rereads": 1, "under": "sample",
                                              "then": {"rereads": 1, "under": "sample", "confirmed": 3}},
-                         "a save answered late sets nothing and the room is read again (Codex's review P2K, B-132)")
+                         "a save answered late sets nothing and the room is read again (review P2K, B-132)")
         self.assertEqual(said["kept_edits"], {
             "refused": {"items": ["bed"], "undo": 2, "dirty": True, "kept": "A", "rereads": 1},
             "taken": {"items": ["chair"], "undo": 4, "dirty": True, "kept": "C", "under": "C", "clean_again": True},
             "sample_refused": {"kept": "C", "items": [], "rereads": 2},
-        }, "a late answer leaves the draft made since and its undo (Codex's review P2L, B-132)")
+        }, "a late answer leaves the draft made since and its undo (review P2L, B-132)")
         # and opened at Room, the app's first read is asked before the page's own
         source = (WEB_JS / "app.js").read_text(encoding="utf-8")
         self.assertLess(source.index("\nloadShape();"), source.index("\nsetPage(location.hash.slice(1));"))
 
     def test_a_room_saved_while_changed_keeps_the_history_made_meanwhile(self):
-        """Codex's review P2M, B-132: changed while the save was out and undone, the room the Hub sent back, its keys in
+        """Review P2M, B-132: changed while the save was out and undone, the room the Hub sent back, its keys in
         another order, was still taken for changed; changed and undone while it was out, the redo was lost."""
         from tests.test_care_words import runtime
         if runtime() is None:
@@ -2531,7 +2531,7 @@ class PageFilesFresh(unittest.TestCase):
         })
 
     def test_the_room_confirmed_is_of_the_read_asked_last(self):
-        """Codex's review P2F, B-132: Room entered again and left before its read came put the room of an earlier visit
+        """Review P2F, B-132: Room entered again and left before its read came put the room of an earlier visit
         over the newer one Home had read."""
         from tests.test_care_words import runtime
         if runtime() is None:
@@ -2558,21 +2558,21 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(said["save_asked"], {"asked": 1, "saved": 0})
         self.assertEqual(said["clean_taken"], {"zones": ["theirs"], "from": 4})
         self.assertEqual(said["crossed_reads"], {"older": None, "latest": 4, "note": True},
-                         "an older read come after a newer one changes nothing (Codex's review P2E)")
+                         "an older read come after a newer one changes nothing (review P2E)")
         self.assertEqual(said["stated"], {"latest": 5, "asked": 1, "posted": 0},
-                         "the version the Hub states is heard, and a save asks (Codex's review P2E)")
+                         "the version the Hub states is heard, and a save asks (review P2E)")
         self.assertEqual(said["refused"], {"sent_base": 5, "asked": 1, "posted": 1, "note": True},
-                         "the Hub refuses a save over a newer layout; asked, declined (Codex's review P2E)")
+                         "the Hub refuses a save over a newer layout; asked, declined (review P2E)")
         self.assertEqual(said["replaced"], {"asked": 1, "bases": [6]}, "saved over the version asked about, not over none")
         self.assertEqual(said["while_asked"], {"asked": 2, "bases": [6, 7]},
-                         "saved again while asked: asked again (Codex's review P2F, B-080)")
-        self.assertEqual(said["capped"], {"asked": 3, "posted": 3, "note": True}, "three questions in all (Codex's P2G)")
-        self.assertEqual(said["unread_save"], {"posted": 0, "note": True}, "nothing read yet: not saved (Codex's P2G)")
+                         "saved again while asked: asked again (review P2F, B-080)")
+        self.assertEqual(said["capped"], {"asked": 3, "posted": 3, "note": True}, "three questions in all (review P2G)")
+        self.assertEqual(said["unread_save"], {"posted": 0, "note": True}, "nothing read yet: not saved (review P2G)")
         self.assertEqual(said["begun_unread"], {"from": True, "zones": ["one"], "note": True, "asked": 1, "posted": 0},
-                         "a draft begun before the first read asks before it is saved (Codex's review P2G, B-080)")
+                         "a draft begun before the first read asks before it is saved (review P2G, B-080)")
 
     def test_a_layout_saved_over_a_newer_one_is_refused(self):
-        """Codex's review P2E, B-080: with no version to go by, a draft from v3 was saved over v4 unasked."""
+        """Review P2E, B-080: with no version to go by, a draft from v3 was saved over v4 unasked."""
         from fastapi.testclient import TestClient
         from s2i_hub import api
         from tests.test_notes_isolated import hub_in
@@ -2586,7 +2586,7 @@ class PageFilesFresh(unittest.TestCase):
             self.assertEqual(client.put("/api/rooms/default/layout", json={"zones": [zone], "base_version": now}).status_code, 200)
             stale = client.put("/api/rooms/default/layout", json={"zones": [], "base_version": now})
             self.assertEqual(stale.status_code, 409)
-            self.assertEqual(stale.json()["detail"]["version"], now + 1, "with the version saved now (Codex's P2F)")
+            self.assertEqual(stale.json()["detail"]["version"], now + 1, "with the version saved now (review P2F)")
             self.assertEqual(len(client.get("/api/rooms/default/layout").json()["zones"]), 1, "nothing saved over it")
             self.assertEqual(client.put("/api/rooms/default/layout", json={"zones": []}).status_code, 200, "left out: saved")
         finally:
@@ -2607,7 +2607,7 @@ class PageFilesFresh(unittest.TestCase):
         self.assertEqual(json.loads(done.stdout), {"geometry": 3, "material": 4, "instanced": 1, "texture": 0})
 
     def test_only_the_last_opening_says_whether_the_page_was_read(self):
-        """Codex's review P2C, B-082: the room read again was not registered for trying again; an older failure, come
+        """Review P2C, B-082: the room read again was not registered for trying again; an older failure, come
         after the page was read, had it opened again."""
         from tests.test_care_words import runtime
         if runtime() is None:
@@ -2616,7 +2616,7 @@ class PageFilesFresh(unittest.TestCase):
                          {"older_failure": None, "last_failure": "room", "stale": None, "room_read_again": "room"})
 
     def test_a_file_changed_in_the_same_length_at_the_same_time_is_sent_anew(self):
-        """Codex's review P2B, B-132: a script changed in the same length at the same time was answered 304 to a page
+        """Review P2B, B-132: a script changed in the same length at the same time was answered 304 to a page
         that had the old one, by its ETag."""
         import os
         from unittest import mock
@@ -2645,7 +2645,7 @@ class PageFilesFresh(unittest.TestCase):
 
 class CommandLine(unittest.TestCase):
     def test_one_live_hub_to_a_computer(self):
-        """Codex's review P2T, B-045: two Hubs with other data folders and ports both took the one gateway."""
+        """Review P2T, B-045: two Hubs with other data folders and ports both took the one gateway."""
         import os
         import subprocess
         from s2i_hub.single import AlreadyRunning, hold_live

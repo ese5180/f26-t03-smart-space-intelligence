@@ -17,8 +17,8 @@ $venv = Join-Path $env:USERPROFILE ".s2i\venvs\hub"
 # A Python 3.12 environment at $path: by the py launcher where there is one, else by the python on PATH. Without the
 # launcher the arguments were taken as "python python -m venv", and the error said Python 3.12 was missing when it was
 # not; with it, the version was never checked (review C1-13, B-047). The version is asked before anything is made, so a
-# wrong one leaves nothing to remove: removing what it made took a folder that was there before with it (Codex's
-# review P2O).
+# wrong one leaves nothing to remove: removing what it made took a folder that was there before with it (review
+# P2O).
 function New-HubVenv([string]$path) {
     if (Get-Command py -ErrorAction SilentlyContinue) { $python = "py"; $first = @("-3.12") }
     elseif (Get-Command python -ErrorAction SilentlyContinue) { $python = "python"; $first = @() }

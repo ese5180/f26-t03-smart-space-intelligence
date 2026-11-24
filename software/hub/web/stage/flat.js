@@ -2,7 +2,7 @@
 // driver). It keeps what the rest of the page reads of the room (the outline, the radar, the latest frame and whether it
 // is fresh) and draws the room from above, with the area editors' shapes and handles on it, so the headline, alerts and
 // their sound go on without 3D (review of 11/23, B-015). Without even a 2D canvas it draws nothing and still never
-// throws: the page connects and alerts whatever the graphics do (Codex's review of fac9b7a).
+// throws: the page connects and alerts whatever the graphics do (review of fac9b7a).
 import {bounds} from '../geometry.js';
 import {FRAME_EXPIRY_MS, SAMPLE_OUTLINE, SAMPLE_RADAR} from './stage.js';
 
@@ -31,7 +31,7 @@ export class FlatStage {
       for (const canvas of host.querySelectorAll('canvas:not(.zone-overlay)')) canvas.remove();   // a renderer made half way
       host.dataset.flat = 'true';
       if (!this.overlayContext) {
-        // nothing can be drawn, so nothing is to be drawn blind: areas are set in their forms (Codex's review of 6a5bf7f)
+        // nothing can be drawn, so nothing is to be drawn blind: areas are set in their forms (review of 6a5bf7f)
         overlayCanvas.style.pointerEvents = 'none';
         host.dataset.draw = 'off';
       }

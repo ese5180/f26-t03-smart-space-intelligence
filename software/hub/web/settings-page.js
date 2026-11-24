@@ -127,24 +127,24 @@ function withValue(values, path, value) {
 export class SettingsPage {
   constructor(onChange) {
     this.onChange = onChange;
-    // each save numbered: a field hears only of its own last save (Codex's review 23C)
+    // each save numbered: a field hears only of its own last save (review 23C)
     this.saves = 0;
     // Each read of the settings numbered: the last one asked for is what is shown, and the settings are read again
     // after every save. A read asked after a save has it, and is answered by the Hub running then. Ordering the
     // answers themselves (by the Hub's count of changes, then by its runs) took an older answer for the newer one
-    // way or another: an older read over a save, a Hub started again, a run's number had twice (Codex's reviews 23C
+    // way or another: an older read over a save, a Hub started again, a run's number had twice (reviews 23C
     // to 31C).
     this.reads = 0;
     this.applied = 0;    // the read shown last
     this.stamp = null;   // and which change of the settings it showed
     // path: {value, sent} a save's answer for its own field, kept over the reads shown that may not have had it (asked
     // before it was sent); a read asked after it was sent has it, or something newer. Written into the settings read, a
-    // late answer put back a value older than the one read since (Codex's review 32C).
+    // late answer put back a value older than the one read since (review 32C).
     this.confirmed = {};
     this.opens = 0;      // each open() numbered: only the last one's reads are shown
     this.lastSave = {};
     // and one save at a time for each field, the next sent once the last is answered, with what the field says
-    // then: two in the air could reach the Hub in the other order, and the older was what it kept (Codex's review 24C)
+    // then: two in the air could reach the Hub in the other order, and the older was what it kept (review 24C)
     this.queue = {};
     this.waiting = {};   // path: saves of it queued or in the air, whose field holds what is still to be saved
     for (const [id, path, type] of FIELDS) $(id).addEventListener('change', (event) => this.change(event.target, path, type));
@@ -267,7 +267,7 @@ export class SettingsPage {
   }
 
   // A read shown: the saves' answers it may not have had stay over it, the rest go. Of one run, by the Hub's
-  // count: a read asked after a save was sent could be answered before the Hub had it (Codex's review 33C).
+  // count: a read asked after a save was sent could be answered before the Hub had it (review 33C).
   // Otherwise by when it was asked: after the save was sent, it has it, or something newer.
   adopt(values, asked, stamp = null) {
     this.values = values;
@@ -315,16 +315,16 @@ export class SettingsPage {
       return false;
     }
     // opened again meanwhile (the page shown again, or the settings changed elsewhere): that one's reads are newer,
-    // the radar's height with them (Codex's review 29C)
+    // the radar's height with them (review 29C)
     if (opened !== this.opens) return true;
     this.radar = height;
     // the settings as read, unless read again since: a save meanwhile reads them again, and that read has it (an older
-    // read here put back what was saved, Codex's review 27C)
+    // read here put back what was saved, review 27C)
     if (asked === this.reads || this.values === undefined) this.adopt(values, asked, stampOf(settings));
     this.fill();
     this.showRadar();
     // not over a save the Hub started again for, with nothing read since: an older opening answered late, its settings
-    // not taken, took the warning away and left the old value under nothing (Codex's review P2O, B-160)
+    // not taken, took the warning away and left the old value under nothing (review P2O, B-160)
     if (!this.unsure) this.say('');
     return true;
   }
@@ -345,7 +345,7 @@ export class SettingsPage {
   }
 
   // A value the Hub refused, or a switch kept on, put back in its own field alone: filling every field put back what
-  // was being typed in another, when the refusal came after the cursor had moved on (Codex's review 19B).
+  // was being typed in another, when the refusal came after the cursor had moved on (review 19B).
   putBack(field, path, type) {
     const values = this.shownValues();
     if (values !== undefined) show(field, type, read(values, path));
@@ -360,7 +360,7 @@ export class SettingsPage {
 
   change(field, path, type) {
     // what it says now, when it changed: read when its turn came, a value still being typed was sent and not the one
-    // given (Codex's review 25C)
+    // given (review 25C)
     const value = take(field, type);
     this.waiting[path] = (this.waiting[path] ?? 0) + 1;
     const turn = (this.queue[path] ?? Promise.resolve()).then(() => this.save(field, path, type, value))
@@ -384,9 +384,9 @@ export class SettingsPage {
       const ours = path.startsWith('homeassistant.');
       const latest = this.lastSave[path] === save;   // this field's last save: else a later one speaks for it
       if (!response.ok) {
-        if (!latest) return;   // refused, but saved since: no error under what was saved (Codex's review 23C)
-        // put back only what was sent: typed in again while it was being refused, the new words stay (Codex's
-        // review 22C), and they are sent when that field changes
+        if (!latest) return;   // refused, but saved since: no error under what was saved (review 23C)
+        // put back only what was sent: typed in again while it was being refused, the new words stay (review
+        // 22C), and they are sent when that field changes
         if (take(field, type) === sent) this.putBack(field, path, type);
         this.say(this.reason(body?.detail), true);
         if (ours) this.note(this.reason(body?.detail), true);
@@ -394,12 +394,12 @@ export class SettingsPage {
         return;
       }
       // this field as the Hub kept it, and then the settings read again: the whole answer, taken for the newest by the
-      // order the saves were sent, put back the Hub's later change of another field (Codex's review 26C); a read
+      // order the saves were sent, put back the Hub's later change of another field (review 26C); a read
       // asked now has this save, and every one before it the Hub has answered. Kept for this field only while no read
-      // asked after it was sent is shown; with one shown, that read is newer, and the field shows it (Codex's review
+      // asked after it was sent is shown; with one shown, that read is newer, and the field shows it (review
       // 32C). Before the first read was in, it was written into nothing, and the save was said to have failed.
       // answered by another run of the Hub than the read shown: which is newer cannot be told, and with the read
-      // after failing too the field may show the value from before under 'Saved.' (Codex's review 34C, B-160)
+      // after failing too the field may show the value from before under 'Saved.' (review 34C, B-160)
       let unsure = false;
       if (latest && body && typeof body === 'object') {
         const stamp = stampOf(response);

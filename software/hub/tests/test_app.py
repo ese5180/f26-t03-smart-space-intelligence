@@ -52,7 +52,7 @@ class Launching(unittest.TestCase):
         self.assertIn("did not start", said.call_args.args[0])
 
     def test_a_port_held_and_not_known_starts_nothing_and_opens_no_window(self):
-        """Codex's review 19B: whatever held the port and dropped the connection was taken for the Hub."""
+        """Review 19B: whatever held the port and dropped the connection was taken for the Hub."""
         with mock.patch.object(app, "port_holder", return_value="busy"), mock.patch.object(app, "start_hub") as start, \
                 mock.patch.object(app, "open_window") as window, mock.patch.object(app, "say") as said, \
                 mock.patch.object(app.time, "sleep"), mock.patch.object(app, "START_TIMEOUT_S", 0):
@@ -62,7 +62,7 @@ class Launching(unittest.TestCase):
         self.assertIn("has not said it is S²I Hub", said.call_args.args[0])
 
     def test_started_here_the_port_is_looked_at_once_and_busy_is_waited_for(self):
-        """Codex's review 22C: after starting the Hub, "hub" then "busy" from two looks warned with no wait."""
+        """Review 22C: after starting the Hub, "hub" then "busy" from two looks warned with no wait."""
         with mock.patch.object(app, "port_holder", side_effect=[None, "hub", "busy"]), \
                 mock.patch.object(app, "start_hub"), mock.patch.object(app, "open_window") as window, \
                 mock.patch.object(app, "say") as said:
@@ -76,7 +76,7 @@ class Launching(unittest.TestCase):
         window.assert_called_once()
 
     def test_started_here_a_moment_with_the_port_free_is_waited_through(self):
-        """Codex's review 23C: after start_hub saw the Hub, a look with the port free for a moment said it had not
+        """Review 23C: after start_hub saw the Hub, a look with the port free for a moment said it had not
         started."""
         with mock.patch.object(app, "port_holder", side_effect=[None, None, None, "hub"]), \
                 mock.patch.object(app, "start_hub"), mock.patch.object(app, "open_window") as window, \
@@ -100,7 +100,7 @@ class Launching(unittest.TestCase):
         window.assert_called_once()
 
     def test_starting_and_waiting_share_the_one_time(self):
-        """Codex's review 24C: start_hub waited 20 s and main 20 s more; "within 20 s" was said at 40."""
+        """Review 24C: start_hub waited 20 s and main 20 s more; "within 20 s" was said at 40."""
         clock = [0.0]
         with mock.patch.object(app.subprocess, "Popen"), mock.patch.object(app, "LOG", Path(self.id()).with_suffix(".log")) as log, \
                 mock.patch.object(app, "port_holder", return_value=None), mock.patch.object(app, "open_window"), \
@@ -158,13 +158,13 @@ class FindingTheHub(unittest.TestCase):
         return listener.getsockname()[1]
 
     def test_a_connection_dropped_unanswered_is_not_the_hub(self):
-        """Codex's review 19B: a listener that closed the HTTP connection was taken for the Hub."""
+        """Review 19B: a listener that closed the HTTP connection was taken for the Hub."""
         port = self.serve(lambda connection: connection.recv(1024))   # reads the request, closes without a word
         with mock.patch.object(app, "PORT", port):
             self.assertEqual(app.port_holder(), "busy")
 
     def test_a_slow_answer_is_given_up_within_the_look_s_time(self):
-        """Codex's review 25C: an answer sent a piece at a time took a look of 0.2 s to 0.8 s."""
+        """Review 25C: an answer sent a piece at a time took a look of 0.2 s to 0.8 s."""
         import time as clock
 
         def slowly(connection):
@@ -198,7 +198,7 @@ class FindingTheHub(unittest.TestCase):
         self.assertTrue(all(budget <= 3 for budget in budgets))
 
     def test_an_answer_cut_short_of_its_length_is_not_the_hub(self):
-        """Codex's review 26C: 11 bytes of the 139 it said, then closed, and the window opened."""
+        """Review 26C: 11 bytes of the 139 it said, then closed, and the window opened."""
         def short(connection):
             connection.recv(1024)
             connection.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 139\r\n\r\n{\"open\": 0}")
@@ -214,7 +214,7 @@ class FindingTheHub(unittest.TestCase):
             self.assertEqual(app.port_holder(), "hub")
 
     def test_an_answer_that_is_not_http_is_another_program(self):
-        """Codex's review 19B: a status line that was not HTTP raised in the launcher."""
+        """Review 19B: a status line that was not HTTP raised in the launcher."""
         def garbage(connection):
             connection.recv(1024)
             connection.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")

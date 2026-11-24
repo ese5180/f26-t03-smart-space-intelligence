@@ -12,7 +12,7 @@ struct s2i_rx_stream {
 };
 
 /* The link as said where its events are made, with the count of connections made there: a count of its own, so an
- * event lost on the way to here loses no new link (Codex's review P2S, B-158). A new count is a new link. */
+ * event lost on the way to here loses no new link (review P2S, B-158). A new count is a new link. */
 static inline void s2i_rx_link_at(struct s2i_rx_stream *s, uint8_t link, uint16_t mtu, uint32_t epoch)
 {
 	if (epoch != s->epoch) {

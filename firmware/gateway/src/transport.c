@@ -69,7 +69,7 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define GATEWAY_INFO_BUILD_ID_LEN 8
 /* From 0.3.21, after each GATEWAY_INFO: format 1 and the whole hash of the key the running software is signed with, as
  * its own TLVs say. MCUboot started that software, so its bootloader holds that key: what the Hub needs to write a
- * signed application alone over USB (Codex's reviews 8 and 9, B-029). Hubs before it count it unknown and go on. */
+ * signed application alone over USB (reviews 8 and 9, B-029). Hubs before it count it unknown and go on. */
 #define BOOT_KEY 11
 #define IMAGE_MAGIC 0x96f3b83d
 #define TLV_INFO_MAGIC 0x6907
@@ -108,7 +108,7 @@ static size_t tcp_used;
 static atomic_t network_ready, network_epoch;
 /* A Hub has read this gateway's GATEWAY_INFO, version and all, on a session that works both ways, and said to keep
  * that version (KEEP_IMAGE): what a trial image waits for before it keeps itself (main.c). A HELLO alone, one packet in
- * one direction, kept a trial whose replies never reached the Hub (Codex's review of e72ad1a, B-057). */
+ * one direction, kept a trial whose replies never reached the Hub (review of e72ad1a, B-057). */
 static atomic_t keep_asked;
 static struct sockaddr_in peer;
 static int64_t peer_seen;
@@ -118,14 +118,14 @@ static atomic_t ble_oversized[S2I_ROLES];
 /*
  * A link's numbers, said again ahead of each of its frames until a batch with them has gone whole (B-158): sent once
  * when the link came up, they were dropped with the rest of a batch the stack could not take (EAGAIN), and the link's
- * next frames reached the Hub with the epoch before them (Codex's review P2R). The worker's own: the roles whose
+ * next frames reached the Hub with the epoch before them (review P2R). The worker's own: the roles whose
  * numbers are due, and those of them in the batch being made.
  */
 static uint8_t diag_due, diag_batched;
 /* Each link as the BLE side last said it, (link << 16) | mtu, and its count of connections, kept where its events are
  * made: a link event the queue had no room for loses neither, and every message of the link carries the count it was
  * sent under. Kept by the worker as the last state alone, three events dropped in a row, the connecting among them,
- * left the new link under the old count (Codex's reviews P2R, P2S). links_dropped: the roles with an event dropped. */
+ * left the new link under the old count (reviews P2R, P2S). links_dropped: the roles with an event dropped. */
 static atomic_t link_now[S2I_ROLES], link_count[S2I_ROLES], links_dropped;
 static uint8_t peer_identity[S2I_ROLES][IDENTITY_PEER];
 static struct k_spinlock identity_lock;
@@ -333,7 +333,7 @@ static uint8_t batch[TCP_BATCH];
 static size_t batch_len;
 /* Where each message in the batch ends: a message is counted as sent once all of it has gone, and as not sent if the
  * rest it is in is given up. Counting by batch called a message sent with the batch only part gone, and its whole
- * rest not sent when given up, the messages that had gone with it too (Codex's review of e72ad1a, B-115). */
+ * rest not sent when given up, the messages that had gone with it too (review of e72ad1a, B-115). */
 #define BATCH_MESSAGES (TCP_BATCH / LAN_HEADER)
 static uint16_t message_ends[BATCH_MESSAGES];
 static uint32_t batch_messages;
@@ -413,7 +413,7 @@ static void flush_tcp(void)
 	}
 	if (!timed_out(err)) {
 		/* The messages that went whole before the error count as sent, as on a timeout: counted with the rest as
-		 * not sent, a reset after two of three messages said 0 sent and 3 dropped (Codex's review 8, B-115). */
+		 * not sent, a reset after two of three messages said 0 sent and 3 dropped (review 8, B-115). */
 		batch_sent(sent);
 		end_session();
 		return;
@@ -482,8 +482,8 @@ static bool send_packet(uint8_t kind, const uint8_t *data, size_t len)
 
 /* The hash of the key the running image (slot 0) is signed with, from the TLVs after its code. -ENOENT when it carries
  * none, another error when slot 0 could not be read as an image. Every read is checked, and every length is kept
- * inside the slot and inside its TLV area: a failed read or a wrong magic went on to use what was never read (Codex's
- * review 9, B-029). */
+ * inside the slot and inside its TLV area: a failed read or a wrong magic went on to use what was never read (review
+ * 9, B-029). */
 static int running_key_hash(uint8_t hash[KEY_HASH_LEN])
 {
 	const struct flash_area *slot;
@@ -497,7 +497,7 @@ static int running_key_hash(uint8_t hash[KEY_HASH_LEN])
 	off_t at = 0, end = 0;
 
 	err = flash_area_read(slot, 0, &image, sizeof(image));
-	/* by subtraction, so a damaged size cannot wrap round past the slot (Codex's review 10) */
+	/* by subtraction, so a damaged size cannot wrap round past the slot (review 10) */
 	if (!err && (image.magic != IMAGE_MAGIC || image.header < sizeof(image) || image.size > room ||
 		     image.header > room - image.size || room - image.size - image.header < sizeof(info))) { err = -EINVAL; }
 	if (!err) {
@@ -658,7 +658,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		if (err == -EINVAL) { rejected++; }
 	} else if (packet[5] == KEEP_IMAGE && registered(sender) && len == LAN_HEADER + KEEP_IMAGE_LEN && packet[LAN_HEADER] == 1) {
 		/* only for the build running: one meant for another (an older answer, another build of the same version)
-		 * keeps nothing (Codex's review 8, B-057) */
+		 * keeps nothing (review 8, B-057) */
 		uint8_t id[GATEWAY_INFO_BUILD_ID_LEN];
 		if (packet[LAN_HEADER + 1] == APP_VERSION_MAJOR && packet[LAN_HEADER + 2] == APP_VERSION_MINOR &&
 		    packet[LAN_HEADER + 3] == APP_PATCHLEVEL && running_build_id(id) &&
@@ -670,7 +670,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 	} else if (packet[5] == RADAR_POWER && registered(sender) && len == LAN_HEADER + RADAR_POWER_LEN &&
 		   packet[LAN_HEADER] == 1 && packet[LAN_HEADER + 1] <= 1) {
 		/* Kept until a Hub switches it again: a session that has not sent it yet does not switch the radar on, so a
-		 * gateway switched off stays off however its next session begins (Codex's review of 1196308). A Hub too
+		 * gateway switched off stays off however its next session begins (review of 1196308). A Hub too
 		 * old to send it cannot switch it on: the shell's targets_on can. */
 		s2i_ble_radar_power(packet[LAN_HEADER + 1], true);
 		send_radar_state();
@@ -781,7 +781,7 @@ static void link_said(uint8_t role, uint8_t link, uint16_t mtu, uint32_t epoch)
 
 /* Links with an event the queue had no room for, as they are now, once nothing sent before it waits in the queue:
  * every message keeps the link it was sent on. Taken before then, the old link's frames still queued went to the Hub
- * under the new count (Codex's review P2S). A message of a link further on says it first (take_message). */
+ * under the new count (review P2S). A message of a link further on says it first (take_message). */
 static void dropped_links(void)
 {
 	atomic_val_t dropped = atomic_clear(&links_dropped);
@@ -856,7 +856,7 @@ static void take_message(const struct message *message)
 	if (message->kind == LINK_EVENT) {
 		/* and told the Hub at once, ahead of the link's first frame: said only with the once-a-second numbers, a new
 		 * link whose first frames were lost, numbered on from the last, could not be told from the old one until they
-		 * came (Codex's review 37A, B-158). In the queue's order, so before anything the link sent after it, and
+		 * came (review 37A, B-158). In the queue's order, so before anything the link sent after it, and
 		 * again ahead of its frames until they have gone whole */
 		if (message->origin) {
 			link_said(message->origin - 1, message->data[1], sys_get_le16(message->data + 2),

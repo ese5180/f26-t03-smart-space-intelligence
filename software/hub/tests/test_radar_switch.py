@@ -75,7 +75,7 @@ class Switch(unittest.TestCase):
             self.hub._radar_frames(self.state, {"node_boot_id": boot, "rx_frames": 17, "radar_state": radar}, self.clock[0])
 
     def test_switching_off_tells_the_gateway_and_the_page_says_stopped_only_once_the_radar_node_does(self):
-        """Codex's reviews of 9067454 and 1196308: the gateway letting go of the targets, then a frame count standing
+        """Reviews of 9067454 and 1196308: the gateway letting go of the targets, then a frame count standing
         still while UART errors rose, were both taken for the radar stopped."""
         self.switch(False)
         self.assertEqual(self.source.switches(), [0])

@@ -61,7 +61,7 @@ class RoomFiles(unittest.TestCase):
         with mock.patch("sys.stderr"):
             again = Rooms(self.path)
         self.assertEqual(again.shape["lights"], [good])
-        # Codex's review 11: one strip at NaN or Infinity lost the whole room, walls and radar too
+        # Review 11: one strip at NaN or Infinity lost the whole room, walls and radar too
         shape["lights"] = [good, {"wall": 0, "at": 0, "length": float("nan")}, {"wall": 0, "at": float("inf"), "length": 1}]
         (self.path / "default" / "shape.json").write_text(json.dumps(shape), encoding="utf-8")
         with mock.patch("sys.stderr"):

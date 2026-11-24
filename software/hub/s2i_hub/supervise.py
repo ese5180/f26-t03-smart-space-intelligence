@@ -61,14 +61,14 @@ def supervise(command, folder, sleep=time.sleep, clock=time.monotonic, runs=None
                     try:
                         say(log, f"the Hub ended with {code}; not starting it again")
                     except OSError:
-                        pass   # a closing decided is kept: the log failing does not start it again (Codex's review of 3db1049)
+                        pass   # a closing decided is kept: the log failing does not start it again (review of 3db1049)
                     return code
                 fails = 0 if lived >= SETTLED_S else fails + 1
                 wait = WAITS_S[min(fails, len(WAITS_S) - 1)]
                 say(log, f"the Hub ended with {code} after {lived:.0f} s without being closed; starting it again in {wait} s")
         except OSError as exc:
             # its log could not be opened, or the Hub not started at all: still tried again, never given up on
-            # (Codex's review of aea101d)
+            # (review of aea101d)
             code, fails = None, fails + 1
             wait = WAITS_S[min(fails, len(WAITS_S) - 1)]
             print(f"supervise: could not start the Hub: {exc!r}; trying again in {wait} s", file=sys.stderr, flush=True)

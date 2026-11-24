@@ -1,5 +1,5 @@
 """What is a call for help, said to nobody in particular or to the assistant, after the review of 11/23 (B-011, B-012,
-B-030) and Codex's review of 6f366f7, and what it says of telling staff (B-153)."""
+B-030) and review of 6f366f7, and what it says of telling staff (B-153)."""
 from pathlib import Path
 import sys
 import time
@@ -163,7 +163,7 @@ class EchoAndStatus(unittest.TestCase):
 
 
 class RealService(unittest.TestCase):
-    """Codex's review of ab2cf17: built as the Hub builds it, the echo canceller's report (self.echo) hid the echo check;
+    """Review of ab2cf17: built as the Hub builds it, the echo canceller's report (self.echo) hid the echo check;
     once one came in, every call for help failed with TypeError before it was understood."""
 
     def setUp(self):
@@ -216,7 +216,7 @@ class RealService(unittest.TestCase):
 
 
 class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
-    """Codex's review of ab2cf17."""
+    """Review of ab2cf17."""
 
     def test_a_weak_call_said_again_is_no_yes(self):
         a, act = assistant()
@@ -246,13 +246,13 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
             self.assertEqual(U.call_level(said), "tell", said)
 
     def test_a_denial_alone_asks_nothing(self):
-        """Codex's review 8: "My dad is not unresponsive" was asked about, and "他不是没呼吸" told at once."""
+        """Review 8: "My dad is not unresponsive" was asked about, and "他不是没呼吸" told at once."""
         for said in ("他没有失去意识", "My dad is not unresponsive", "他不是没呼吸", "她不是没反应", "He never lost consciousness",
                      "他没有晕倒", "My father never fainted.", "She didn't pass out"):
             self.assertIsNone(U.call_level(said), said)
 
     def test_one_person_being_fine_does_not_hide_anothers_emergency(self):
-        """Codex's review 8: "I'm fine" anywhere took everything back."""
+        """Review 8: "I'm fine" anywhere took everything back."""
         for said in ("I'm fine, but my dad isn't breathing", "我没事，但是他没有呼吸了", "I didn't fall, but my dad isn't breathing",
                      "I'm okay, he fell and can't get up"):
             self.assertEqual(U.call_level(said), "tell", said)
@@ -260,7 +260,7 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
             self.assertNotEqual(U.call_level(said), "tell", said)
 
     def test_two_other_people_are_kept_apart(self):
-        """Codex's review 9: "我妈妈没事" took back the dad's fall, and the dad's fall and the mom's not getting up were
+        """Review 9: "我妈妈没事" took back the dad's fall, and the dad's fall and the mom's not getting up were
         one emergency."""
         for said in ("我妈妈没事，我爸爸摔倒了起不来", "My mom is fine. My dad fell and can't get up.", "My dad fell. He can't get up.",
                      "我奶奶摔倒了，她起不来"):
@@ -269,7 +269,7 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
             self.assertNotEqual(U.call_level(said), "tell", said)
 
     def test_the_one_who_fell_is_the_subject_not_whoever_else_is_named(self):
-        """Codex's review 10: "I fell trying to help my dad" was taken for the dad's fall."""
+        """Review 10: "I fell trying to help my dad" was taken for the dad's fall."""
         for said in ("I fell trying to help my dad. I can't get up.", "我摔倒了想扶我爸爸，我自己起不来"):
             self.assertEqual(U.call_level(said), "tell", said)
         self.assertEqual(U.who("my dad fell", 7), "dad")
@@ -277,13 +277,13 @@ class WeakCallsAndWhatGoesWithThem(unittest.TestCase):
         self.assertEqual(U.who("i fell trying to help my dad", 2), "self")
 
     def test_one_clause_with_two_people_is_two_people(self):
-        """Codex's review 11: the subject nearest the verb, and two people in one clause kept apart."""
+        """Review 11: the subject nearest the verb, and two people in one clause kept apart."""
         self.assertEqual(U.call_level("My father was next to me when I fell. I can't get up."), "tell")
         for said in ("I fell and my father can't get up.", "我摔倒了但我爸爸起不来"):
             self.assertNotEqual(U.call_level(said), "tell", said)
 
     def test_someone_with_them_down_now_is_told_at_once(self):
-        """Codex's review of 09ac4cd: both waited for a yes."""
+        """Review of 09ac4cd: both waited for a yes."""
         for said in ("My dad fell and can't get up.", "My grandpa just fell and isn't responding.", "我爸爸摔倒了，起不来",
                      "我妈妈摔倒了，叫她没反应", "他晕倒了", "She's not breathing", "Someone collapsed and won't wake up"):
             self.assertEqual(U.call_level(said), "tell", said)

@@ -94,7 +94,7 @@ class Switching(unittest.IsolatedAsyncioTestCase):
             self.hub.update_settings({"system": {"on": True}})
             await wait_for(lambda: len(told) >= 2 and "watching Demo room" in told[-1][0] and "again" in told[-1][0])
         # watching again only on a frame since it was switched on: told at once if one has come, else not yet and then
-        # once one comes (Codex's review 20B)
+        # once one comes (review 20B)
         self.assertEqual(told[0], ("S2I stopped watching Demo room", False))
         self.assertIn(told[1:], ([("S2I is watching Demo room again", False)],
                                  [("S2I is on, but not watching Demo room yet", False),

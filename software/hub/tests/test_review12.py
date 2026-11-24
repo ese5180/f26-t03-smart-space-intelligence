@@ -1,4 +1,4 @@
-"""Codex's review 12: a room with its own board takes nothing before that board says it is it (B-028, B-062), Wi-Fi
+"""Review 12: a room with its own board takes nothing before that board says it is it (B-028, B-062), Wi-Fi
 changes check the board kept for the room (B-064), and the edges of B-038, B-044 and B-099."""
 import asyncio
 import json
@@ -79,7 +79,7 @@ class BoundRoom(Room):
 
 class Handshake(Room):
     def test_its_version_is_not_pushed_out_by_frames(self):
-        """Codex's review 12: 64 frames pushed the INFO out of the held packets, and the link never had its version."""
+        """Review 12: 64 frames pushed the INFO out of the held packets, and the link never had its version."""
         self.hub.on_packet("gw-1", info(1))
         for seq in range(2, 80):
             self.hub.on_packet("gw-1", packet(99, seq, unknown=True))
@@ -163,7 +163,7 @@ class KeptCopy(unittest.TestCase):
 
 class NullStrips(unittest.TestCase):
     def test_lights_null_is_no_strips(self):
-        """Codex's review 12: lights written as null stayed None, and the strip drill could not start."""
+        """Review 12: lights written as null stayed None, and the strip drill could not start."""
         with tempfile.TemporaryDirectory() as folder:
             rooms = Rooms(Path(folder))
             rooms.save_shape({"outline": [[0, 0], [4, 0], [4, 3], [0, 3]], "radar": {**DEFAULT_RADAR, "height": 1.7}})

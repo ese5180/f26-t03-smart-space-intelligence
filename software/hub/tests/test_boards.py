@@ -211,7 +211,7 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.hub.node_ok("gw-1", "radar"))
 
     async def test_the_last_links_version_does_not_let_the_next_boards_frames_through(self):
-        """Codex's review 10: a first link said 0.3.15, and the next board's first frames were used before it said anything."""
+        """Review 10: a first link said 0.3.15, and the next board's first frames were used before it said anything."""
         self.state.version, self.state.info_ms = "0.3.15", 0
         self.hub.on_connection("gw-1", False)
         self.hub.on_connection("gw-1", True)

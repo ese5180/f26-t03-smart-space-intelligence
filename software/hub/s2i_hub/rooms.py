@@ -133,7 +133,7 @@ def _strips_kept(shape):
         return shape
     strips = shape["lights"]
     if strips is None:
-        return {**shape, "lights": []}   # null, as an older Hub or a hand wrote it, is none (Codex's review 12)
+        return {**shape, "lights": []}   # null, as an older Hub or a hand wrote it, is none (review 12)
     walls = len(shape["outline"])
     kept = [strip for strip in strips if _good_strip(strip, walls)] if isinstance(strips, list) else []
     if not isinstance(strips, list) or len(kept) != len(strips):
@@ -152,8 +152,8 @@ class Rooms:
         self.layout = self._in_use()
         self.shape_path = self.directory / "shape.json"
         shape = _stored(self.shape_path) if self.shape_path.is_file() else None
-        # the strips first: one at NaN failed the whole room's check, and the walls and radar went with it (Codex's
-        # review 11, B-099)
+        # the strips first: one at NaN failed the whole room's check, and the walls and radar went with it (review
+        # 11, B-099)
         if isinstance(shape, dict) and isinstance(shape.get("outline"), list) and "lights" in shape:
             shape = _strips_kept(shape)
         self.shape = shape if _good_shape(shape) else None

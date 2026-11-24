@@ -142,14 +142,14 @@ class Bathroom(unittest.TestCase):
         self.assertEqual([(kind, detail.get("resumed")) for kind, detail in back if kind == "routine.raised"], [("routine.raised", None)])
 
     def test_nothing_is_counted_while_blind(self):
-        """Codex's review 10: 32 s into a gap, the visit was counted and the night's bathroom count went up."""
+        """Review 10: 32 s into a gap, the visit was counted and the night's bathroom count went up."""
         self.go_in()
         notes = [n for at in range(1, 40) for n in self.routines.tick(at * 1000, NIGHT, UNSURE, reporting=False)]
         self.assertNotIn("routine.bathroom_visit", kinds(notes))
         self.assertEqual(self.routines.snapshot()["night"]["bathroom"], 0)
 
     def test_another_visit_after_a_gap_is_told(self):
-        """Codex's review 10: a visit to Bathroom B after one told of in A came back marked resumed, and staff were not told."""
+        """Review 10: a visit to Bathroom B after one told of in A came back marked resumed, and staff were not told."""
         self.go_in()
         run(self.routines, 31, occupancy=lambda t: empty(0))
         self.routines.blind()
@@ -273,7 +273,7 @@ class NightSummary(unittest.TestCase):
         self.assertEqual((summary["bed_at"], summary["up_at"], summary["in_bed_min"]), ("20:50", "06:50", 600))
 
     def test_up_in_the_day_is_not_in_bed_when_the_night_begins(self):
-        """Codex's review 19B: in bed at 11:00, seen up at 12:00, and at 21:00 an empty room was in bed from 11:00."""
+        """Review 19B: in bed at 11:00, seen up at 12:00, and at 21:00 an empty room was in bed from 11:00."""
         self.routines.note(*entered("bed"), 0, 11 * 60)
         up = lambda t: {"state": "occupied", "since_ms": t, "up_out_of_bed": True}
         run(self.routines, 1, start_min=60, minute=12 * 60, occupancy=up)
@@ -288,7 +288,7 @@ class NightSummary(unittest.TestCase):
         self.assertEqual((self.routines.in_bed_ms, self.routines.night["bed_at"]), (None, None))
 
     def test_a_room_known_empty_then_not_sure_has_nobody_in_bed(self):
-        """Codex's review 22A: empty at 21:00 was not counted, but at 21:01, not sure, 20:00 in bed came back."""
+        """Review 22A: empty at 21:00 was not counted, but at 21:01, not sure, 20:00 in bed came back."""
         self.routines.note(*entered("bed"), 0, 20 * 60)
         self.routines.note(*left("bed", lost=True), 10 * MIN_MS, 20 * 60 + 10)
         run(self.routines, 1, start_min=60, minute=21 * 60, occupancy=lambda t: empty(30 * MIN_MS))
@@ -296,7 +296,7 @@ class NightSummary(unittest.TestCase):
         self.assertEqual((self.routines.in_bed_ms, self.routines.night["bed_at"]), (None, None))
 
     def test_in_bed_is_counted_only_to_when_the_room_went_quiet_once_known_empty(self):
-        """Codex's review 23A: in bed at 20:00, the room known empty at 21:15, and the summary said 630 min in bed."""
+        """Review 23A: in bed at 20:00, the room known empty at 21:15, and the summary said 630 min in bed."""
         run(self.routines, 1, minute=NIGHT)
         self.routines.note(*entered("bed"), 0, 22 * 60)
         self.routines.note(*left("bed", lost=True), 10 * MIN_MS, 22 * 60 + 10)
@@ -306,7 +306,7 @@ class NightSummary(unittest.TestCase):
         self.assertEqual((summary["in_bed_min"], summary["up_at"]), (15, None), "to when it went quiet; up unknown")
 
     def test_a_room_found_empty_leaves_when_they_got_up_unknown(self):
-        """Codex's review 24A: found empty, the night said "still there", or the time they got up the first time."""
+        """Review 24A: found empty, the night said "still there", or the time they got up the first time."""
         def summary(steps):
             routines = Routines(settings(night_on=True))
             run(routines, 1, minute=NIGHT)
@@ -322,7 +322,7 @@ class NightSummary(unittest.TestCase):
                          "not 22:10, the first time up")
 
     def test_lost_in_bed_and_then_seen_out_of_every_bed_is_out_by_then(self):
-        """Codex's review 25A: lost in bed at 22:00, seen out of it 12 s later and about the room all night: in bed
+        """Review 25A: lost in bed at 22:00, seen out of it 12 s later and about the room all night: in bed
         510 min, "still there"."""
         run(self.routines, 1, minute=NIGHT)
         self.routines.note(*entered("bed"), 0, 22 * 60)
@@ -382,7 +382,7 @@ class Morning(unittest.TestCase):
         self.assertEqual(run(self.routines, 5, start_min=2, minute=10 * 60, occupancy=outside), [])
 
     def test_into_another_area_and_then_nobody_seen_is_not_yet_up(self):
-        """Codex's review 29A: a walkway drawn over the bed's edge, then a frame with nobody in it: taken for up."""
+        """Review 29A: a walkway drawn over the bed's edge, then a frame with nobody in it: taken for up."""
         self.routines.note(*entered("path"), MIN_MS, MORNING)
         self.assertEqual(kinds(run(self.routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
         self.assertIsNotNone(self.routines.elsewhere_ms, "still waiting for someone seen outside every bed")
@@ -398,7 +398,7 @@ class Morning(unittest.TestCase):
         self.assertEqual(kinds(run(self.routines, 5, start_min=10, minute=10 * 60)), [])
 
     def test_a_walkway_drawn_over_the_bed_is_not_being_up(self):
-        """Codex's review 22A, B-095: lying in bed under a walkway drawn over it, the walkway's note made them up."""
+        """Review 22A, B-095: lying in bed under a walkway drawn over it, the walkway's note made them up."""
         for first in ("bed", "path"):
             with self.subTest(first=first):
                 routines = Routines(settings(morning_on=True, morning_by="10:00"))
@@ -407,7 +407,7 @@ class Morning(unittest.TestCase):
                 self.assertEqual(kinds(run(routines, 5, start_min=2, minute=10 * 60)), ["routine.raised"])
 
     def test_out_of_one_of_two_beds_drawn_over_each_other_is_not_being_up(self):
-        """Codex's review 23A: two bed areas over each other; out of the smaller, still in the larger, and up."""
+        """Review 23A: two bed areas over each other; out of the smaller, still in the larger, and up."""
         routines = Routines(settings(morning_on=True, morning_by="10:00"))
         routines.note(*entered("bed", name="Bed"), MIN_MS, 6 * 60)
         routines.note(*entered("bed", name="Inner"), MIN_MS, 6 * 60)

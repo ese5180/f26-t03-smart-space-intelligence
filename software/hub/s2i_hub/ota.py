@@ -136,7 +136,7 @@ def manifest_listing(path):
     """What the build's manifest says of this file, read once: (the SHA-256 it lists for it, the build's id, whether
     the manifest is there and unreadable). Hashes and ids lowercase, each None when not given. A manifest of the wrong
     shape is this image's problem, not the whole list's: files as a list or a number threw, and no image was listed
-    (Codex's review P2R, B-118); and a hash in capitals was taken in one place and not the other."""
+    (review P2R, B-118); and a hash in capitals was taken in one place and not the other."""
     where = Path(path).parent / MANIFEST_FILE
     if not where.exists():
         return None, None, False
@@ -168,7 +168,7 @@ def manifest_build_id(path, sha256):
 def same_build(image, version, build_id):
     """Whether a gateway that says this version and build id runs this very image: the version, and the build wherever
     the image's is known. Two builds of one version are told apart by their build id alone: kept, or called a success,
-    by the version, another build of it was too (Codex's review 8, B-057)."""
+    by the version, another build of it was too (review 8, B-057)."""
     if short_version(version) != image.get("version"):
         return False
     known = image.get("build_id")
@@ -235,7 +235,7 @@ def same_address(a, b):
 def check_signed(data, image, keys=(TEAM_KEY_HASH,), plain=False):
     """That these bytes, about to be written, are the build chosen: a signed image of the same version and the same
     code as the listed one, signed with a key this computer trusts, and not withdrawn. The list checked one file of a
-    build and USB wrote another (Codex's review of 3009a88, B-027). The hash an image carries covers its header, so
+    build and USB wrote another (review of 3009a88, B-027). The hash an image carries covers its header, so
     the build's unencrypted file (plain, for the bootloader) carries another than the encrypted one listed: it must
     then be unencrypted, and of the same code length. Raises ValueError."""
     try:
@@ -375,7 +375,7 @@ class BleLink:
         whoever else is on the air. One that does not (0.3.20 and before) is reached only when it is the one gateway
         advertising, and only if it runs what the room's gateway says it runs over Wi-Fi; its address is then kept for
         every later attempt and restart of the same job, so a different gateway turning up half way is never used
-        (Codex's review of 3009a88). Two gateways on the same version, one of them off the air, cannot be told apart
+        (review of 3009a88). Two gateways on the same version, one of them off the air, cannot be told apart
         this way: the page says to switch the others off."""
         from bleak import BleakScanner
         try:
@@ -385,7 +385,7 @@ class BleLink:
         address = self.target.get("address")
         if not address and not self.target.get("alone"):
             # nothing says which gateway is this room's: only the person can, by switching the others off and saying so
-            # on the page (Codex's review of 34a9450)
+            # on the page (review of 34a9450)
             raise Refused("This gateway's software cannot say which gateway it is over Bluetooth. Switch off every other "
                           "S²I gateway near this computer and confirm, or update it over USB")
         if address:
@@ -541,7 +541,7 @@ class Updater:
         self.state = {**self.state, "stage": stage, **fields}
 
     def start(self, image, data, gateway, link_factory, allow_older=False):
-        # the board it starts on, by its IDENTITY: the one that must come back with the build (Codex's review 9, B-057)
+        # the board it starts on, by its IDENTITY: the one that must come back with the build (review 9, B-057)
         self.state = {"stage": CHECKING, "name": image["name"], "version": image["version"], "total": len(data), "sent": 0,
                       "error": None, "before": gateway.version, "board": getattr(gateway, "board", None)}
         self.task = asyncio.create_task(self._run(image, data, gateway, link_factory, allow_older))
@@ -681,7 +681,7 @@ class Updater:
                 self._set(FAILED, error=f"The gateway runs {gateway.version}, but not the build sent: it went back to the one it had.")
                 return
             if gateway.confirmed:
-                # a build with no build id is known only by its version: said so, not called checked (Codex's review 9)
+                # a build with no build id is known only by its version: said so, not called checked (review 9)
                 self._set(DONE, unchecked=None if image.get("build_id") else
                           f"The gateway runs {gateway.version}. This build has no build id, so which build it runs could not be checked.")
                 return

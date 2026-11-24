@@ -452,7 +452,7 @@ ZTEST(ti_frame, test_bytes_lost_in_a_frame_lose_only_that_frame)
 
 ZTEST(ti_frame, test_a_whole_frame_whose_points_look_like_a_magic_is_read)
 {
-	/* Codex's review 16: the point's bytes were taken for the next frame, and frame 10 was lost */
+	/* Review 16: the point's bytes were taken for the next frame, and frame 10 was lost */
 	for (size_t chunk = 1; chunk <= 256; chunk *= 4) {
 		size_t len = put_extra_frame(0, 10, 0, 0, MAGIC_POINT);
 
@@ -467,7 +467,7 @@ ZTEST(ti_frame, test_a_whole_frame_whose_points_look_like_a_magic_is_read)
 
 ZTEST(ti_frame, test_the_longest_frame_short_of_a_few_bytes_loses_only_itself)
 {
-	/* Codex's review 16: full, the framer waited for bytes it had no room for, for ever */
+	/* Review 16: full, the framer waited for bytes it had no room for, for ever */
 	for (size_t lost = 1; lost <= 8; lost++) {
 		size_t len = put_extra_frame(0, 1, TI_FRAME_MAX_LEN - lost, lost, LONGEST);
 
@@ -513,7 +513,7 @@ static void feed_parsed(size_t len, size_t chunk)
 
 ZTEST(ti_frame, test_a_byte_lost_from_a_frames_header_loses_only_that_frame)
 {
-	/* Codex's review 17: one byte lost at the start of frame 10's platform field read it as an empty frame, and
+	/* Review 17: one byte lost at the start of frame 10's platform field read it as an empty frame, and
 	 * frame 11 was lost with it; any field of its header, after the magic */
 	for (size_t pos = 8; pos < TI_FRAME_HEADER_LEN; pos++) {
 		for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
@@ -534,7 +534,7 @@ ZTEST(ti_frame, test_a_byte_lost_from_a_frames_header_loses_only_that_frame)
 
 ZTEST(ti_frame, test_a_byte_lost_from_a_short_frames_header_loses_only_that_frame)
 {
-	/* Codex's review 18: the same, with frames of 64 bytes (no TLVs), read the frame as a valid empty one and lost
+	/* Review 18: the same, with frames of 64 bytes (no TLVs), read the frame as a valid empty one and lost
 	 * the next */
 	for (size_t pos = 8; pos < TI_FRAME_HEADER_LEN; pos++) {
 		for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
@@ -552,7 +552,7 @@ ZTEST(ti_frame, test_a_byte_lost_from_a_short_frames_header_loses_only_that_fram
 
 ZTEST(ti_frame, test_a_block_lost_the_length_of_the_next_frame_loses_only_that_frame)
 {
-	/* Codex's review 18B: 64 bytes lost from frame 10's body, frames 11 and 12 of 64 bytes: frame 12 began where 10
+	/* Review 18B: 64 bytes lost from frame 10's body, frames 11 and 12 of 64 bytes: frame 12 began where 10
 	 * said it ended, and 11 was taken for 10's body */
 	for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
 		size_t len = put_frame(0, 10, TI_FRAME_HEADER_LEN + 8, 64);
@@ -603,7 +603,7 @@ static size_t put_random_frame(size_t at, uint32_t number, size_t size)
 ZTEST(ti_frame, test_a_block_lost_anywhere_never_loses_a_frame_it_did_not_reach)
 {
 	/* Random streams: frames of 64 to 544 bytes, one block of up to 400 lost from one of them on, the stream going on
-	 * after as the radar's does. Every frame the block did not reach is read once (Codex's reviews 16 to 18B). */
+	 * after as the radar's does. Every frame the block did not reach is read once (reviews 16 to 18B). */
 	seed = 1;
 	for (int trial = 0; trial < 500; trial++) {
 		size_t at = 0, starts[10], sizes[10];
@@ -659,7 +659,7 @@ static void feed_with_gap(size_t len, size_t gap_at, size_t chunk)
 
 ZTEST(ti_frame, test_a_gap_the_uart_saw_drops_the_frame_it_cut_and_nothing_else)
 {
-	/* Codex's review 19A: bytes lost across the end of a frame left one that read as whole, its track from the next
+	/* Review 19A: bytes lost across the end of a frame left one that read as whole, its track from the next
 	 * frame's bytes. Told where bytes were lost, the frame cut there goes, whatever the bytes after it make */
 	for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
 		for (size_t lost = 1; lost <= 200; lost += 13) {
@@ -723,7 +723,7 @@ ZTEST(ti_frame, test_a_frame_ending_like_a_magic_waits_for_the_next_and_both_are
 
 /*
  * The UART's side (rx_gaps.c), as radar_ctrl.c uses it: the stream here is what went into the ring, positions are
- * counts of it, and the radar thread takes bytes as pump_stream does (Codex's review 20C).
+ * counts of it, and the radar thread takes bytes as pump_stream does (review 20C).
  */
 static struct rx_gaps gaps;
 static struct ti_framer gap_framer;
@@ -783,7 +783,7 @@ ZTEST(ti_frame, test_the_ring_full_again_and_again_at_one_place_is_one_gap)
 
 ZTEST(ti_frame, test_a_loss_with_no_room_left_is_not_passed_by)
 {
-	/* Codex's review 20C: eight gaps waiting, the ninth was not kept, and the frame it cut went on as whole */
+	/* Review 20C: eight gaps waiting, the ninth was not kept, and the frame it cut went on as whole */
 	gaps_start();
 	size_t len = put_frame(0, 0, 0, 0);
 	size_t cuts[9];
@@ -846,7 +846,7 @@ ZTEST(ti_frame, test_what_a_stopped_reception_still_hands_over_is_let_go)
 
 ZTEST(ti_frame, test_a_stop_the_driver_leaves_open_lets_nothing_through_until_it_ends)
 {
-	/* Codex's review 21B: ended for it after 200 ms, the last of that reception, coming at 201 ms, went to the framer.
+	/* Review 21B: ended for it after 200 ms, the last of that reception, coming at 201 ms, went to the framer.
 	 * Now the time only has the radar thread end the reception (radar_ctrl.c); until it has ended nothing is read */
 	gaps_start();
 	size_t len = put_frame(0, 10, 0, 0);
@@ -873,7 +873,7 @@ ZTEST(ti_frame, test_a_stop_the_driver_leaves_open_lets_nothing_through_until_it
 
 ZTEST(ti_frame, test_the_ring_full_in_what_a_stopped_reception_hands_over_keeps_the_stop)
 {
-	/* Codex's review 21B: the ring full in the tail put a gap there first, and the stop's stretch merged into it kept
+	/* Review 21B: the ring full in the tail put a gap there first, and the stop's stretch merged into it kept
 	 * only its later start: frame 12 of the stopped reception went to the framer */
 	gaps_start();
 	size_t len = put_frame(0, 10, 0, 0);
@@ -898,7 +898,7 @@ ZTEST(ti_frame, test_the_ring_full_in_what_a_stopped_reception_hands_over_keeps_
 
 ZTEST(ti_frame, test_a_stop_reported_between_the_look_and_the_take_lets_nothing_through)
 {
-	/* Codex's review 21B: told 256 bytes could be taken, then the stop and its tail came, and they were taken */
+	/* Review 21B: told 256 bytes could be taken, then the stop and its tail came, and they were taken */
 	gaps_start();
 	size_t len = put_frame(0, 10, 0, 0);
 	uint32_t stopped = len + 100;
@@ -923,7 +923,7 @@ ZTEST(ti_frame, test_a_stop_reported_between_the_look_and_the_take_lets_nothing_
 
 ZTEST(ti_frame, test_a_reception_ended_with_no_stop_is_a_boundary)
 {
-	/* Codex's review 22B: its last buffer full and no next one, the driver ends the reception with UART_RX_DISABLED
+	/* Review 22B: its last buffer full and no next one, the driver ends the reception with UART_RX_DISABLED
 	 * alone; what came after it was read on from it, and frame 11, half from each reception, went to the framer */
 	for (size_t chunk = 1; chunk <= 64; chunk *= 8) {
 		gaps_start();

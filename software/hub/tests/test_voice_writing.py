@@ -167,7 +167,7 @@ class WritingTests(unittest.TestCase):
         self.assertIn("one let go", self.conn.first("error")[1])
 
     def test_earlier_streams_waiting_are_kept_to_a_limit_and_the_new_one_gets_its_turn(self):
-        """Codex's review 22A: sixteen earlier streams of eight each left 128 sentences ahead of the new one's first."""
+        """Review 22A: sixteen earlier streams of eight each left 128 sentences ahead of the new one's first."""
         from unittest import mock
         for stream in range(16):
             self.w.stream = stream
@@ -189,7 +189,7 @@ class WritingTests(unittest.TestCase):
         self.assertEqual(self.w.to_write, {})
 
     def test_the_last_streams_sentences_leave_room_for_the_next_and_do_not_hold_it_heard(self):
-        """Codex's review 19B: stream 3's eight waiting took every place, and stream 4's first sentence was let go,
+        """Review 19B: stream 3's eight waiting took every place, and stream 4's first sentence was let go,
         with the room still told someone was speaking."""
         self.w.stream = 3
         self.w.tell_hearing(speaking=True)

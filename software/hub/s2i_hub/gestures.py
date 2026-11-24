@@ -139,7 +139,7 @@ WALKED_M_S = .3          # ...going at this speed or more, fitted to every place
 WALKED_M = .2            # ...this far on that way within SUPPORT_MS, by that fitted speed...
 WALKED_ONWARD = .8       # ...and onward that steadily (net over the way gone, both along it) are their legs walking...
 WALKED_EVERY_MS = 250    # ...the way gone taken from where the body was this far apart: frame by frame, a track's
-                         # jitter of 2.5 cm made a straight walk at 0.5 m/s read 0.71 of the way (Codex's review P2Q)
+                         # jitter of 2.5 cm made a straight walk at 0.5 m/s read 0.71 of the way (review P2Q)
 NEAR_BURST = (12, 2000)  # close up, raised points as thick as this are a hand beside the head... (7 until 11/9, when an hour
                          # of class gave 58 waves nobody made, 39 of them this way; 12 took them to 32 and kept 5 of 8 coached waves)
 NEAR_MOVING = 5          # ...waving, with fast points in this many of the frames it is up in. Without, it is held up
@@ -302,7 +302,7 @@ class WaveDetector:
         every place, WALKED_M on by that speed, and onward that steadily along the fitted way. Only the going along it is
         measured: taken over the whole way gone, a 5 cm sway, then 7.5, made a walk read crooked and a wave; and the
         distance is the fitted one, not the start and end along the way: in the first 0.66 s a sway of 10 cm turned the
-        way enough to take a walk at 0.35 m/s for 0.19 m (Codex's reviews P2R to P2T). Every phase of a sway of up to
+        way enough to take a walk at 0.35 m/s for 0.19 m (reviews P2R to P2T). Every phase of a sway of up to
         10 cm either side every 0.6 s, at 66 or 100 ms a frame. Wider, the body goes sideways faster than it walks, and
         at 66 ms its first 0.66 s cannot tell which way it is going. Never on the floor, where nobody walks and a wave
         is passed on to staff. The 44 waves of the recordings' wave steps: two fitted 0.3 m/s or more, one on the floor
@@ -402,7 +402,7 @@ class WaveDetector:
         # top: a real wave there, both hands beside the head, was up only by that
         bursts = self.strong >= BURSTS and (not self.seated or range_m >= SEATED_FROM_M or bool(self.seen_up))
         # and not by someone walking up slowly: at 0.35 to 0.5 m/s, under WALK_M_S, the legs' swing made bursts enough,
-        # a track new or not (review C7-10, B-097; Codex's reviews P2P to P2S). Walking goes on one way, steadily
+        # a track new or not (review C7-10, B-097; reviews P2P to P2S). Walking goes on one way, steadily
         # (_walking), whatever its sway to the side. Not by how far the track wanders (DRIFT_M): someone waving on the
         # floor wandered 0.93 m on 11/4 and was lost. Nor by the fast points all going one way: a wave the radar catches
         # only going one way is still a wave

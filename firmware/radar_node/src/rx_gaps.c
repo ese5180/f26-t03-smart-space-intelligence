@@ -51,7 +51,7 @@ void rx_gaps_lost(struct rx_gaps *g, uint32_t from, uint32_t to)
 	k_spinlock_key_t key = k_spin_lock(&g->lock);
 
 	/* in what a stopped reception still hands over: let go with all of it when it ends, from where it stopped. Kept
-	 * apart, its later start was all the stop's stretch kept (Codex's review 21B) */
+	 * apart, its later start was all the stop's stretch kept (review 21B) */
 	if (!(g->stopping && at_or_after(from, g->stop_from))) {
 		add(g, from, to);
 	}
@@ -86,7 +86,7 @@ void rx_gaps_disabled(struct rx_gaps *g, uint32_t at)
 		end_stop(g, at);
 	} else {
 		/* a reception ended with no error: its last buffer full and no next one, or asked to. What the radar sends
-		 * until the next begins is lost, so what comes then does not run on from this (Codex's review 22B) */
+		 * until the next begins is lost, so what comes then does not run on from this (review 22B) */
 		add(g, at, at);
 	}
 	k_spin_unlock(&g->lock, key);
@@ -97,7 +97,7 @@ uint32_t rx_gaps_readable(struct rx_gaps *g, uint32_t out, uint32_t want, uint32
 	k_spinlock_key_t key = k_spin_lock(&g->lock);
 
 	/* only what was in the ring when in was read: a stop reported after it, and what followed it, may be in there by
-	 * the time the bytes are taken (Codex's review 21B) */
+	 * the time the bytes are taken (review 21B) */
 	want = MIN(want, at_or_after(in, out) ? in - out : 0);
 	if (g->stopping) {
 		uint32_t room = at_or_after(g->stop_from, out) ? g->stop_from - out : 0;

@@ -465,8 +465,8 @@ class Assistant:
     def another_room(self, open_now, now):
         """The speaker serves another room now: a conversation, or an answer being waited for, was the last room's.
         Kept, the next room was in the middle of it without its name said, and a "Help!" there told staff with "Help!"
-        at any time off (Codex's review 19A, B-103). So were its concerns, its question and its alarm: until the Hub's
-        next sync, a "Help!" in the new room was taken as the answer to the last room's check-in (Codex's review 20B).
+        at any time off (review 19A, B-103). So were its concerns, its question and its alarm: until the Hub's
+        next sync, a "Help!" in the new room was taken as the answer to the last room's check-in (review 20B).
         They go, what is being said for them stops, and open_now, the new room's own concerns, are taken up at once.
         The last room's events stay open in the Hub, which tells its staff itself."""
         self.awake_until = self.keyword_ms = None
@@ -545,7 +545,7 @@ class Assistant:
         heard_back = getattr(self.act, "heard_back", None)
         if callable(heard_back) and heard_back(said) is True:
             # Its own words heard back: "要不要我现在就叫工作人员过来？" read as a call, and while it asks after someone
-            # "要不要我叫人来帮你呀" would be read as an answer (Codex's reviews of 6f366f7 and ab2cf17)
+            # "要不要我叫人来帮你呀" would be read as an answer (reviews of 6f366f7 and ab2cf17)
             self._note(U.Meaning(U.NONE, source="echo"), text, lang, woke)
             return U.Meaning(U.NONE, source="echo")
         if looped:
@@ -575,7 +575,7 @@ class Assistant:
         awake = (self.awake_until is not None and now < self.awake_until) or woke
         if U.call_level(said) == "tell" and (awake or confirming or self.voice["help_anytime"]):
             # A clear call counts the same whatever is going on: waiting for yes or no, in a conversation or not
-            # ("Call 112" after "有人吗？" was no answer, and awake it was not understood: Codex's review of 6f366f7)
+            # ("Call 112" after "有人吗？" was no answer, and awake it was not understood: review of 6f366f7)
             self._note(U.Meaning(U.HELP), text, lang, woke)
             self.goodbyes += 1      # answers still being thought out are let go, as for any call (third review)
             self.thinking = None
@@ -613,7 +613,7 @@ class Assistant:
             # Said to nobody in particular, anything that may be a call ("快来，吃饭了", "救命，太好笑了", "有人吗", "I fell")
             # is asked about first: a clear one has told staff above. Only a yes, or a clear call, then tells them; two
             # sentences that may be calls are not one alarm, and after a no it is not asked again for 2 minutes
-            # (review of 11/23, B-011, B-030; Codex's review of 6f366f7)
+            # (review of 11/23, B-011, B-030; review of 6f366f7)
             call = U.call_level(said) if self.voice["help_anytime"] else None
             waiting = confirming or (self.confirm_pending and self.unprompted_ms is not None and now - self.unprompted_ms < CONFIRM_MS)
             refused = self.refused_ms is not None and now - self.refused_ms < REFUSED_MS
@@ -653,7 +653,7 @@ class Assistant:
                     pieces = [] if self.alarm else [("help", None)]
                     break
                 if rules.kind == U.HELP and self.interrupts == epoch:
-                    # words said for any favour are asked about here too (Codex's review of 6f366f7)
+                    # words said for any favour are asked about here too (review of 6f366f7)
                     self.confirm_pending = True
                     first = U.Meaning(U.HELP, source="generic")
                     pieces = [("confirm_help", None)]
@@ -668,7 +668,7 @@ class Assistant:
                 continue
             if confirming and n == 0:
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
-                # a help word in it is no answer (Codex's review of 6f366f7)
+                # a help word in it is no answer (review of 6f366f7)
                 answer = self._yes_or_no(clause)
                 if answer.kind == U.HELP:
                     self.confirming_ms = self.confirm_pending = None
@@ -779,7 +779,7 @@ class Assistant:
     def _yes_or_no(said):
         """The answer to "shall I call the staff?": yes, or nothing but distress, is HELP; fine or no is FINE; anything
         else is no answer, and it still waits. Ordinary talk with a help word in it was a yes ("快来，吃饭了" after
-        "有人吗？", and after "不需要" too: Codex's review of 6f366f7)."""
+        "有人吗？", and after "不需要" too: review of 6f366f7)."""
         if U.CONFIRM_YES.match(U.clean(said)) or U.distress_only(said):
             return U.Meaning(U.HELP)
         if U.by_rules(said, asking=True).kind == U.FINE or U.denies(U.clean(said)):
@@ -991,7 +991,7 @@ class Assistant:
         clean = U.clean(said)
         if U.RETRACT.search(clean):
             return U.Meaning(U.HELP)
-        # what each clause says did not happen taken out first: "他不是没有反应" told staff (Codex's review 13)
+        # what each clause says did not happen taken out first: "他不是没有反应" told staff (review 13)
         said_now = " ".join(U.unsaid(part) for part in U.CLAUSE_BREAK.split(said) if part.strip())
         # "come here" alone is the television's as often as theirs: with nothing of them in it, what may be a call is
         # asked about as any is, not told (review of 11/23, B-069: "快来看" told staff at once)

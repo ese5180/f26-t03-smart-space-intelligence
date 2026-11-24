@@ -1,5 +1,5 @@
 // Runs settings-page.js's SettingsPage against stand-in fields and a stand-in Hub that answers each save when told,
-// for tests/test_care_words.py (Codex's reviews 19B, 22C and 23C, B-081).
+// for tests/test_care_words.py (reviews 19B, 22C and 23C, B-081).
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8')
@@ -78,7 +78,7 @@ async function settle() {
   out.same_field = from.value;
 
   // two saves of one field: the second goes once the first is answered, so the Hub has them in that order
-  // (Codex's reviews 23C and 24C)
+  // (reviews 23C and 24C)
   page = fresh();
   from.value = '22:00';
   const first = page.change(from, 'rest.night_from', 'text');
@@ -111,7 +111,7 @@ async function settle() {
   out.refused_then_saved = {shown: from.value, error: page.errorNow['set-rest-from'] ?? ''};
 
   // what a queued save sends is what the field said when it changed, not what is being typed when its turn comes
-  // (Codex's review 25C)
+  // (review 25C)
   page = fresh();
   from.value = '22:00';
   const one = page.change(from, 'rest.night_from', 'text');
@@ -128,7 +128,7 @@ async function settle() {
   await two;
   out.queued_value = {sent: calls.map((c) => c.sent.rest.night_from), shown: from.value};
 
-  // two fields saved at once, kept by the Hub the other way round, each answer numbered by it (Codex's review 26C)
+  // two fields saved at once, kept by the Hub the other way round, each answer numbered by it (review 26C)
   page = fresh();
   page.version = 0;
   document.activeElement = null;
@@ -150,7 +150,7 @@ async function settle() {
   out.two_fields = {each, room: page.shownValues().room_name, from: page.shownValues().rest.night_from};
 
   // opened again: the settings read (v0), then a save answered (v1) while the radar's height is still to come, then
-  // the height: the older read is not put back over the save (Codex's review 27C)
+  // the height: the older read is not put back over the save (review 27C)
   page = fresh();
   gets.length = 0;
   const opening = page.open();
@@ -176,7 +176,7 @@ async function settle() {
   out.reopened_quiet = {room: page.shownValues().room_name, field: room.value};
 
   // the Hub started again, its clock put back: its numbers below the last run's, its answers newer all the same, and a
-  // late answer of the last run older whatever its number (Codex's review 28C)
+  // late answer of the last run older whatever its number (review 28C)
   page = fresh();
   gets.length = 0;
   const first_run = page.open();
@@ -200,7 +200,7 @@ async function settle() {
   await settle();
   out.restarted = {after_late, room: page.shownValues().room_name, from: page.shownValues().rest.night_from};
 
-  // with no numbers: a save shown while the settings were being read keeps them off (Codex's review 28C)
+  // with no numbers: a save shown while the settings were being read keeps them off (review 28C)
   page = fresh();
   gets.length = 0;
   room.value = 'East wing';
@@ -217,7 +217,7 @@ async function settle() {
   out.unnumbered = {room: page.shownValues().room_name, field: room.value};
 
   // opened, the Hub started again before the radar's height came, opened again and shown; then the first one's
-  // height, late; then a save on the running Hub (Codex's review 29C)
+  // height, late; then a save on the running Hub (review 29C)
   page = fresh();
   gets.length = 0;
   const opened_first = page.open();
@@ -241,7 +241,7 @@ async function settle() {
 
   // the run's number could not be kept: run B and then run C both numbered 2, each with its own name. B's settings
   // shown at v4; a save to B still to be answered; C started, a save on it (v1), then B's late answer, then opened
-  // again (Codex's review 30C)
+  // again (review 30C)
   page = fresh();
   gets.length = 0;
   const b_open = page.open();
@@ -267,7 +267,7 @@ async function settle() {
   out.same_number = {room: page.shownValues().room_name, field: room.value};
 
   // a save sent first and kept by the Hub running now; a read sent after it, answered by the one before (as one
-  // under the same number did), the radar's height still to come; the save's answer, then the height (Codex's 31C)
+  // under the same number did), the radar's height still to come; the save's answer, then the height (review 31C)
   page = fresh();
   room.value = 'C saved value';
   const c_first = page.change(room, 'room_name', 'text');
@@ -286,7 +286,7 @@ async function settle() {
   out.interleaved = {before_read, room: page.shownValues().room_name, field: room.value};
 
   // the first time the page is shown: the settings read (21:00), the radar's height still to come; the night's start
-  // saved as 23:00 meanwhile; then the height, then the read after the save fails (Codex's review 32C)
+  // saved as 23:00 meanwhile; then the height, then the read after the save fails (review 32C)
   page = fresh();
   page.values = undefined;
   const first_open = page.open();
@@ -306,7 +306,7 @@ async function settle() {
   out.first_load = {said: said_then, field: from.value, shown: page.shownValues().rest.night_from};
 
   // another tab saved the room's name after this one's save was sent; this one read it (the other tab's), then its
-  // own save's answer came, late; then the read after it fails, or brings what the Hub has (Codex's review 32C)
+  // own save's answer came, late; then the read after it fails, or brings what the Hub has (review 32C)
   for (const reread of ['fails', 'answers']) {
     page = fresh();
     room.value = 'Value from first tab';
@@ -326,7 +326,7 @@ async function settle() {
 
   // the night's start saved first, its request held at the Hub; the room's name saved and read again, the read
   // answered before the first save was had (still 21:00); then that save, then the read after it fails. The same with
-  // the other way round: a save's answer older, by the Hub's count, than a read shown (Codex's reviews 33C and 32C).
+  // the other way round: a save's answer older, by the Hub's count, than a read shown (reviews 33C and 32C).
   page = fresh();
   from.value = '23:00';
   const held_from = page.change(from, 'rest.night_from', 'text');
@@ -360,7 +360,7 @@ async function settle() {
   out.counted_late = {shown: page.shownValues().room_name, field: room.value};
 
   // the Hub started again while a save was out, a read the old run answered shown, and the read after the save
-  // failing: 'Saved.' says the field may not show it, and the reload that does (Codex's review 34C, B-160)
+  // failing: 'Saved.' says the field may not show it, and the reload that does (review 34C, B-160)
   page = fresh();
   gets.length = 0;
   const run_one = page.open();
@@ -382,7 +382,7 @@ async function settle() {
   await settle();
   out.across_runs = {said: document.getElementById('set-status').textContent};
   // an opening by the old run answered late, its radar's height last: the warning stays, until a read is taken
-  // (Codex's review P2O, B-160)
+  // (review P2O, B-160)
   page = fresh();
   gets.length = 0;
   const opened_by_one = page.open();

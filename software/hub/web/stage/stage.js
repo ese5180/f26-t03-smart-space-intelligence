@@ -204,7 +204,7 @@ export class RoomStage {
     host.prepend(renderer.domElement);
     this.renderer = renderer;
     // The graphics process can restart while the page runs: the room stops drawing until it is back, and says so; the
-    // page, its alerts and sound go on (Codex's review of fac9b7a)
+    // page, its alerts and sound go on (review of fac9b7a)
     renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();   // so the browser gives it back
       this.showLost(true);

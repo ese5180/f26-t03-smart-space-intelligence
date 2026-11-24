@@ -1,4 +1,4 @@
-// Runs app.js's own announceCare against a stand-in page, for tests/test_care_words.py (Codex's review 19B, B-083):
+// Runs app.js's own announceCare against a stand-in page, for tests/test_care_words.py (review 19B, B-083):
 // what the screen reader's region is given, write by write.
 const fs = require('fs');
 const vm = require('vm');
@@ -46,7 +46,7 @@ step('its check, then its alarm', [room('gw-1', 'check', 20000)], 'gw-1');
 step('its alarm', [room('gw-1', 'alert', 20000)], 'gw-1');
 // two rooms: a check on the card, another room's alarm on the bar
 step('two rooms', [room('gw-1', 'check', 30000), {...room('gw-2', 'alert', 31000), board: {name: 'Room 12'}}], 'gw-1');
-// on Practice, its alarm on the card, and then a real room's (Codex's review 22C)
+// on Practice, its alarm on the card, and then a real room's (review 22C)
 const practice = {...room('sim', 'alert', 40000), kind: 'simulator'};
 step('practice', [practice], 'sim');
 step('practice, then a real alarm', [practice, room('gw-1', 'alert', 41000)], 'sim');

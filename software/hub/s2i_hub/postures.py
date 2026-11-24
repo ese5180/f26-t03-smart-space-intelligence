@@ -335,7 +335,7 @@ class Postures:
         self.t_ms = 0
         # track: (a time the caller's walked said before the clock went back, how far back it went since). The caller's
         # own times do not move with it: said again, that time was ahead of the new clock, and held the track standing
-        # as just after a walk for as long as the clock went back (Codex's review 21A)
+        # as just after a walk for as long as the clock went back (review 21A)
         self.hints = {}
         self.said = {}   # track: what walked last said of it, before this frame, on the clock as it was then
 
@@ -822,7 +822,7 @@ class Postures:
         if self.t_ms and t_ms < self.t_ms - BACK_MS:
             by = self.t_ms - t_ms
             # what it said in the last frame, not now: a walk it first finds in this frame is on the new clock already,
-            # and put back too it sat them down 6 s early (Codex's review 22A)
+            # and put back too it sat them down 6 s early (review 22A)
             for track, said in self.said.items():
                 if said is not None:
                     hint = self.hints.get(track)

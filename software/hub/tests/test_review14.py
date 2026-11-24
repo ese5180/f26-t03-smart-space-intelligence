@@ -1,4 +1,4 @@
-"""Codex's review 14: what a link held is written down by what was agreed when it came and when it goes (B-106)."""
+"""Review 14: what a link held is written down by what was agreed when it came and when it goes (B-106)."""
 from multiprocessing.connection import Client
 import os
 from pathlib import Path
@@ -68,7 +68,7 @@ class HeldRecorded(Room):
         return lambda: self.settings["routines"].update(bathroom_on=on)
 
     def test_not_agreed_when_it_came_is_not_written_once_agreed(self):
-        """Codex's review 14: held with visits not agreed, it was written in full once they were, at 7000."""
+        """Review 14: held with visits not agreed, it was written in full once they were, at 7000."""
         records = self.held_then_taken(self.agree(False), self.agree(True))
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["targets"], [])
@@ -118,7 +118,7 @@ class HeldRecorded(Room):
 
 class RefusedCall(unittest.TestCase):
     def after_fine(self, said, lang="en"):
-        """As Codex's review 14 ran it: a check-in, "我没事" at 5 s ending it, then what is said at 10 s."""
+        """As review 14 ran it: a check-in, "我没事" at 5 s ending it, then what is said at 10 s."""
         act = Act()
         a = Assistant(settings(), act)
         a.care("care.check", CHECK, 0)
@@ -128,7 +128,7 @@ class RefusedCall(unittest.TestCase):
         return act.done.count(("spoken", "help"))
 
     def test_a_call_refused_is_no_call(self):
-        """Codex's review 14: "I don't need you to call anyone" just after "I'm fine" told staff."""
+        """Review 14: "I don't need you to call anyone" just after "I'm fine" told staff."""
         for said in ("I don't need you to call anyone", "Please don't call anyone", "No need to call anyone",
                      "Don't call the staff"):
             self.assertEqual(self.after_fine(said), 0, said)
@@ -154,7 +154,7 @@ class ResumedAgain(unittest.TestCase):
             link.feed(frame)
 
     def test_a_frame_after_a_quiet_spell_come_again_is_dropped(self):
-        """Codex's review 14: 0, 1 (resumed), 2, 1 (resumed, again), 3 took 5 frames, a gap, and put the number back."""
+        """Review 14: 0, 1 (resumed), 2, 1 (resumed, again), 3 took 5 frames, a gap, and put the number back."""
         link = GL.GatewayLink(mock.Mock(), lambda: "gw-1")
         R = GL.MIC_RESUMED
         self.feed(link, [(0, 0), (1, R), (2, 0)])
@@ -190,7 +190,7 @@ class Alive(FakeProc):
 @unittest.skipUnless(os.name == "nt", "taskkill is Windows'")
 class EndingOnWindows(unittest.TestCase):
     def test_a_taskkill_that_fails_or_hangs_is_no_end_and_the_launcher_is_left(self):
-        """Codex's review 14: a failed taskkill was taken for an end, and a hung one killed the launcher alone."""
+        """Review 14: a failed taskkill was taken for an end, and a hung one killed the launcher alone."""
         for result in (subprocess.CompletedProcess([], 1), subprocess.TimeoutExpired("taskkill", 15), OSError("no taskkill")):
             with self.subTest(result=type(result).__name__):
                 proc = Alive()
@@ -209,7 +209,7 @@ class EndingOnWindows(unittest.TestCase):
             self.assertTrue(W.end_tree(proc))
 
     def test_with_the_launcher_gone_its_child_is_still_looked_for(self):
-        """Codex's review 15: with the launcher gone, "ended" was said while its child was still there."""
+        """Review 15: with the launcher gone, "ended" was said while its child was still there."""
         proc = Alive()
         proc.ended.set()   # the launcher has gone
         left = [[4321], [4321]]   # its child, found by the port on its command line, still there after taskkill
@@ -221,7 +221,7 @@ class EndingOnWindows(unittest.TestCase):
             self.assertTrue(W.end_tree(proc, 5000), "gone once it is not found")
 
     def test_a_second_look_that_fails_is_no_end(self):
-        """Codex's review 16: the child seen, taskkill failing, and the look after it failing, was taken for an end."""
+        """Review 16: the child seen, taskkill failing, and the look after it failing, was taken for an end."""
         proc = Alive()
         proc.ended.set()
         looks = [[4321], None]
@@ -230,7 +230,7 @@ class EndingOnWindows(unittest.TestCase):
             self.assertFalse(W.end_tree(proc, 5000))
 
     def test_what_was_seen_is_remembered_from_one_try_to_the_next(self):
-        """Codex's review 17: seen at the first try, the looks failing at the second, the launcher gone was taken for
+        """Review 17: seen at the first try, the looks failing at the second, the launcher gone was taken for
         an end."""
         proc = Alive()
         proc.ended.set()
@@ -253,7 +253,7 @@ class EndingOnWindows(unittest.TestCase):
 
 class TriedAgain(unittest.TestCase):
     def test_one_that_will_not_end_is_held_and_tried_again_until_it_has(self):
-        """Codex's review 15: after three tries the launcher was killed and another started, its ready taking the
+        """Review 15: after three tries the launcher was killed and another started, its ready taking the
         warning off."""
         voice = W.WorkerClient("python", ".", "full", lambda message: None, popen=None)
         voice.running = True
@@ -284,7 +284,7 @@ class TriedAgain(unittest.TestCase):
             self.assertFalse(voice._end(Alive()))
 
     def test_a_stuck_worker_is_let_go_by_its_reader_and_none_starts_until_it_has_ended(self):
-        """Codex's review 14: the watchdog returned, and the reader stayed in recv() with the worker still there."""
+        """Review 14: the watchdog returned, and the reader stayed in recv() with the worker still there."""
         procs = []
 
         def popen(args, env, **_):

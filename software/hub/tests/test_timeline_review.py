@@ -57,7 +57,7 @@ class Alerts(unittest.TestCase):
 
 class DaysKept(unittest.TestCase):
     def test_a_day_that_could_not_be_written_at_midnight_is_written_later(self):
-        """Codex's review of aea101d: the day before was dropped for the new one when it could not be written."""
+        """Review of aea101d: the day before was dropped for the new one when it could not be written."""
         from unittest import mock
         from datetime import datetime
         from s2i_hub.insights import Insights
@@ -76,7 +76,7 @@ class DaysKept(unittest.TestCase):
             self.assertIsNone(insights.problem)
 
     def test_the_clock_going_back_to_a_day_that_waits_keeps_what_waited(self):
-        """Codex's review of 3db1049: writes failing over midnight, then a note on the day before: [2, 1], not [3, 1]."""
+        """Review of 3db1049: writes failing over midnight, then a note on the day before: [2, 1], not [3, 1]."""
         from unittest import mock
         from datetime import datetime
         import json

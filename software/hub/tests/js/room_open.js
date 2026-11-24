@@ -1,5 +1,5 @@
-// Runs room-page.js's RoomPage open() alone, on a stand-in editor and stage, for tests/test_review15.py (Codex's
-// review P2B, B-082 and B-132): a refusal keeps the room shown; of two reads, the last asked is the one taken.
+// Runs room-page.js's RoomPage open() alone, on a stand-in editor and stage, for tests/test_review15.py (review
+// P2B, B-082 and B-132): a refusal keeps the room shown; of two reads, the last asked is the one taken.
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8')
@@ -47,7 +47,7 @@ async function settle() {
   one(ok(room('old')));
   await first;
   out.crossed = {shown: page.editor.shape.name, kept: page.custom.name};
-  // an older read failing after a later one was taken: stale, it says nothing (Codex's review P2C)
+  // an older read failing after a later one was taken: stale, it says nothing (review P2C)
   page = made(room('old'));
   const failing = page.open();
   const taken = page.open();
@@ -69,7 +69,7 @@ async function settle() {
   answers.shift()(ok(room('saved')));
   out.left = {read_it: await leaving, shown, staged};
   // the room read is told to the app, with the number the app gave the read; leaving leaves the stage to the app,
-  // which shows the room it last confirmed (Codex's reviews P2D to P2F, B-132)
+  // which shows the room it last confirmed (reviews P2D to P2F, B-132)
   page = made(room('A'));
   page.editor.hide = () => {};
   let onStage = 'A', numbered = 0;
@@ -80,18 +80,18 @@ async function settle() {
   const newer = page.open();
   answers.shift()(ok(room('B')));
   await newer;
-  const here = onStage;   // taken here, it is under the editor (Codex's review P2J)
+  const here = onStage;   // taken here, it is under the editor (review P2J)
   onStage = 'kept';
   page.close();
   out.left_clean = {told: told.slice(), here, stage: onStage};
   onStage = 'A';
-  // left before its read came: nothing told, the stage as it was (Codex's review P2E)
+  // left before its read came: nothing told, the stage as it was (review P2E)
   told.length = 0;
   const unread = page.open();
   page.close();
   answers.shift()(ok(room('C')));
   out.left_unread = {read_it: await unread, told: told.slice(), stage: onStage};
-  // saved here: what the Hub says it saved is told to the app, numbered as it says so (Codex's review P2G)
+  // saved here: what the Hub says it saved is told to the app, numbered as it says so (review P2G)
   told.length = 0;
   page.editor.shape = room('mine');
   const saving = page.save();
@@ -99,7 +99,7 @@ async function settle() {
   await saving;
   out.saved = told.slice();
   // what is told with it: a drawn room's radar, its height the one entered from now; the sample room none, the height
-  // confirmed kept (Codex's review P2H, B-132)
+  // confirmed kept (review P2H, B-132)
   const heights = [];
   page.confirmed = (shape, radar, asked) => heights.push([shape?.name ?? null, radar?.height ?? null]);
   page.stage.setRadar = () => {};
@@ -118,7 +118,7 @@ async function settle() {
   answers.shift()({ok: true, json: async () => ({shape: {name: 'back', radar: {height: 2}}})});
   await back;
   out.heights = {told: heights, entered, now: page.height};
-  // a read asked before a save, come after it: refused by the app, it changes nothing here (Codex's review P2H)
+  // a read asked before a save, come after it: refused by the app, it changes nothing here (review P2H)
   page = made(room('A'));
   page.editor.load = function (shape) { this.shape = shape; this.dirty = false; };
   let confirmedUpTo = 0;
@@ -139,7 +139,7 @@ async function settle() {
   answers.length = 0;
   out.read_before_save = {read_it: await before, editor: page.editor.shape.name, kept: page.custom.name,
                           dirty: page.editor.dirty, note: page.note};
-  // and failing after it: 'Saved.' stays, and it was read (Codex's review P2I)
+  // and failing after it: 'Saved.' stays, and it was read (review P2I)
   const failing_late = page.open();
   page.editor.shape = room('C');
   page.editor.dirty = true;
@@ -150,7 +150,7 @@ async function settle() {
   answers.length = 0;
   out.failed_after_save = {read_it: await failing_late, editor: page.editor.shape.name, note: page.note};
   // opened first thing, the app's own read, asked after, answered first: the page takes the room it confirmed, its
-  // editor not left empty (Codex's review P2I, B-132)
+  // editor not left empty (review P2I, B-132)
   page = made(null);
   page.custom = undefined;
   confirmedUpTo = 0;
@@ -168,7 +168,7 @@ async function settle() {
   out.app_first = {read_it: await first_thing, editor: page.editor.shape?.name ?? null, kept: page.custom?.name ?? null,
                    height: page.height, previous: page.previous};
   // opened first thing, either answered first: the room under the editor is the room in it, at the height read
-  // (Codex's review P2J, B-132: the Room page's read first, the sample room stayed under the editor)
+  // (review P2J, B-132: the Room page's read first, the sample room stayed under the editor)
   const scene = () => ({
     radar: {height: 1.63}, shown: 'sample',
     setShape(shape) { this.shown = shape ? shape.name : 'sample'; this.radar = shape?.radar ?? {height: 1.63}; },
@@ -211,7 +211,7 @@ async function settle() {
   orders.saved = {under: page.stage.shown, height: page.stage.radar.height};
   out.under_editor = orders;
   // a save answered late, a newer room confirmed since (Home left for, saved elsewhere, read there): refused, it sets
-  // nothing, and the room is read again to tell which is the Hub's (Codex's review P2K, B-132)
+  // nothing, and the room is read again to tell which is the Hub's (review P2K, B-132)
   page = made(room('A'));
   page.stage = scene();
   let upToHere = 0, counted = 0, rereads = 0;
@@ -237,7 +237,7 @@ async function settle() {
   await inOrder;
   out.late_save = {...lateOut, then: {rereads, under: page.stage.shown, confirmed: upToHere}};
   // staying on Room: a save answered late, refused, leaves the draft made since and its undo; one taken keeps the
-  // changes made since it was sent over it, still to save (Codex's review P2L, B-132)
+  // changes made since it was sent over it, still to save (review P2L, B-132)
   const drafting = (shape) => ({
     shape, saved: JSON.stringify(shape), past: [], open: true,
     get dirty() { return JSON.stringify(this.shape) !== this.saved; },

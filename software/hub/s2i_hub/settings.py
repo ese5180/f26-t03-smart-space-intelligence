@@ -123,7 +123,7 @@ def care_fitted(care):
     """A care section an earlier Hub let be, fitted to this one's limits on its own: each wait after a sudden stop
     brought within its limit, and a pair whose question came no earlier than its alert put back to the defaults as a
     pair. Nothing else is touched: left to the general repair, the whole section went back to its defaults, and care a
-    user had switched off came back on (Codex's review 18A, B-053)."""
+    user had switched off came back on (review 18A, B-053)."""
     if not isinstance(care, dict):
         return care
     care = dict(care)
@@ -204,7 +204,7 @@ class Settings:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Whole or not at all, with the last good settings kept: a cut-short file read as all defaults and lost the
         # staff message address (backend review, 11/21). The copy is of the values in use, which were read and checked,
-        # never of the file: a damaged file copied over a good copy, and a failed save, lost both (Codex's review 9).
+        # never of the file: a damaged file copied over a good copy, and a failed save, lost both (review 9).
         self._write(self.backup, self.values)
         self._write(self.path, values)
         self.values = values

@@ -29,7 +29,7 @@ def _group_sql(group):
 
 def stored_detail(text):
     """A row's detail as written, or {"unreadable": True} for one that is not JSON: one row cut short kept the
-    Hub from starting, and then History and the incident list from opening (Codex's review 9, B-044)."""
+    Hub from starting, and then History and the incident list from opening (review 9, B-044)."""
     try:
         detail = json.loads(text)
     except (TypeError, ValueError):
@@ -146,7 +146,7 @@ class Timeline:
     @staticmethod
     def together(stored, kept, limit):
         """What SQLite has and what memory has, each once by its id, newest first: a room with History on the disk had
-        its events still waiting to be written left out, an alarm's end among them (Codex's review 19B, B-107)."""
+        its events still waiting to be written left out, an alarm's end among them (review 19B, B-107)."""
         found = {e["id"]: e for e in stored}
         found.update((e["id"], e) for e in kept if e["id"] not in found)
         return sorted(found.values(), key=lambda e: e["id"], reverse=True)[:limit]
@@ -156,7 +156,7 @@ class Timeline:
         the recordings had a limit (the user, 11/21: "记录期限改成90天"). Practice and replays keep theirs, which carry a
         recording's own times. Never raises, like _write. Those still waiting to be written go too, whether or not the
         database could be changed now (one past the limit came back with the next write, B-150); a delete the database
-        refused is tried again after the next write that goes in (Codex's review of aea101d)."""
+        refused is tried again after the next write that goes in (review of aea101d)."""
         self.unsaved = deque(((e, text) for e, text in self.unsaved if e["t_ms"] >= before_ms), maxlen=KEEP)
         self.entries = deque((e for e in self.entries if e["gateway"] not in self.stored or e["t_ms"] >= before_ms),
                              maxlen=KEEP)

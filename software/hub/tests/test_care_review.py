@@ -181,7 +181,7 @@ class Run:
 
 
 class Beside(unittest.TestCase):
-    """Codex's review of b724da2: whoever is beside someone down is never them."""
+    """Review of b724da2: whoever is beside someone down is never them."""
 
     def test_someone_standing_where_a_lost_track_was_does_not_take_the_concern_after_a_gap(self):
         run = Run().until(12, {1: (1.0, 2.0, "floor")}).until(15, None).until(160, {2: (1.3, 2.0, "stand")})
@@ -228,7 +228,7 @@ class NumberMovesOn(unittest.TestCase):
         self.assertIsNone(run.care.snapshot(run.t))
 
     def test_getting_up_is_read_without_a_break(self):
-        """Codex's review of 3e7d73b: one frame up, then 1.7 s with no posture, then up again, ended an alert after 1.2 s."""
+        """Review of 3e7d73b: one frame up, then 1.7 s with no posture, then up again, ended an alert after 1.2 s."""
         run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(130.1, {1: (1.0, 2.0, "stand")})
         run.until(131.8, {1: (1.0, 2.0, None)}).until(133.0, {1: (1.0, 2.0, "stand")})
         self.assertNotIn("care.cleared", run.kinds())
@@ -248,14 +248,14 @@ class NumberMovesOn(unittest.TestCase):
         self.assertEqual(run.kinds()[-1], "care.cleared")
 
     def test_walking_off_while_getting_up_is_not_getting_up(self):
-        """Codex: up from the spot, then 0.8 m/s sideways: 1.2 m away at 1.5 s, yet read as up and ended as "moving"."""
+        """Review: up from the spot, then 0.8 m/s sideways: 1.2 m away at 1.5 s, yet read as up and ended as "moving"."""
         run = Run().until(130, {1: (1.0, 2.0, "floor")})
         for i in range(30):
             run.until(130 + (i + 1) / 10, {1: (1.0 + 0.08 * (i + 1), 2.0, "stand")})
         self.assertNotIn("care.cleared", run.kinds())
 
     def test_up_long_enough_then_no_height_starts_getting_up_again(self):
-        """Codex's review of 3db1049: up 130.0-131.5 s, no posture to 133.0 s, then the first frame up ended the alert."""
+        """Review of 3db1049: up 130.0-131.5 s, no posture to 133.0 s, then the first frame up ended the alert."""
         run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(131.6, {1: (1.0, 2.0, "stand")})
         run.until(133.1, {1: (1.0, 2.0, None)}).until(133.2, {1: (1.0, 2.0, "stand")})
         self.assertNotIn("care.cleared", run.kinds())
@@ -264,7 +264,7 @@ class NumberMovesOn(unittest.TestCase):
         self.assertGreaterEqual(run.when("care.cleared"), 134.6)   # 1.5 s up again, from 133.1 s
 
     def test_up_long_enough_then_moving_off_with_no_height_does_not_end_it(self):
-        """Codex's review of 3db1049: up 1.5 s, then no height and 1 m sideways: ended as "moving" at 133.1 s."""
+        """Review of 3db1049: up 1.5 s, then no height and 1 m sideways: ended as "moving" at 133.1 s."""
         run = Run().until(130, {1: (1.0, 2.0, "floor")}).until(131.6, {1: (1.0, 2.0, "stand")})
         for i in range(15):
             run.until(131.6 + (i + 1) / 10, {1: (1.0 + 0.07 * (i + 1), 2.0, None)})
@@ -286,7 +286,7 @@ class NumberMovesOn(unittest.TestCase):
         return run
 
     def test_up_in_sparse_frames_does_not_end_it(self):
-        """Codex's review of 09ac4cd: up at 130.0, 131.7 and 133.4 s with nothing between was cleared as upright."""
+        """Review of 09ac4cd: up at 130.0, 131.7 and 133.4 s with nothing between was cleared as upright."""
         run = Run().until(130, {1: (1.0, 2.0, "floor")})
         self.frames_at(run, [130_000, 131_700, 133_400, 135_100, 136_800, 138_500], {1: (1.0, 2.0, "stand")})
         self.assertNotIn("care.cleared", run.kinds())
@@ -351,7 +351,7 @@ class AfterSomeoneLooked(unittest.TestCase):
         self.assertEqual(run.kinds().count("care.check"), 1)
 
     def test_one_frame_up_and_then_lost_after_someone_looked_is_asked_about_again(self):
-        """Codex's review of 6a5bf7f: alert at 120 s, They are OK at 131 s, one frame read standing, then no track: by
+        """Review of 6a5bf7f: alert at 120 s, They are OK at 131 s, one frame read standing, then no track: by
         490 s the concern was gone and nobody was asked again."""
         from s2i_hub.care import ACK_HOLD_MS
         run = Run().until(131, {1: (1.0, 2.0, "floor")})
@@ -398,7 +398,7 @@ if __name__ == "__main__":
     unittest.main()
 
 class StoppedByTheDoor(unittest.TestCase):
-    """Codex's review P2Q: an alert about someone who stopped abruptly by a way out ended as 'left' once their track was
+    """Review P2Q: an alert about someone who stopped abruptly by a way out ended as 'left' once their track was
     lost, with nothing to say they had gone. Not yet asked about, a stop there and the track lost is someone gone out."""
 
     def stop_there(self, still_s):

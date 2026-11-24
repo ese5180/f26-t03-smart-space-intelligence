@@ -664,7 +664,7 @@ class RadarNode(Bench):
         self.assertEqual(self.touched, [])
 
     async def test_the_radar_beside_another_xiao_is_not_written(self):
-        """Codex's review of 34a9450: nothing ties the drive that appears to one XIAO among several."""
+        """Review of 34a9450: nothing ties the drive that appears to one XIAO among several."""
         self.plugged(["COM23", "COM8"], radars=["COM8"])
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertIn("Another XIAO", result["words"])
@@ -679,7 +679,7 @@ class RadarNode(Bench):
         self.assertIn("does not say it is a radar node", result["words"])
 
     async def test_a_xiao_that_does_not_say_it_is_a_radar_is_not_written(self):
-        """Codex's review of 3009a88: a XIAO with the right USB IDs and no description was taken for the radar."""
+        """Review of 3009a88: a XIAO with the right USB IDs and no description was taken for the radar."""
         self.plugged(["COM23"], radars=[])
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertIn("says it is a radar node", result["words"])

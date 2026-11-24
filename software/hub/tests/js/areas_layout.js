@@ -106,7 +106,7 @@ vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHE
   posted.length = 0;
   await submitZones();
   out.replaced = {asked: asked.length, bases: posted.map((p) => p.base_version ?? null)};
-  // asked over v6, and v7 saved while the question was open: refused again, asked again, saved over v7 (Codex's P2F)
+  // asked over v6, and v7 saved while the question was open: refused again, asked again, saved over v7 (review P2F)
   latestLayout = 6;
   draftFrom = 5;
   statuses = [409, 200];
@@ -115,7 +115,7 @@ vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHE
   posted.length = 0;
   await submitZones();
   out.while_asked = {asked: asked.length, bases: posted.map((p) => p.base_version ?? null)};
-  // saved again elsewhere at every turn: three questions in all, the first counted, and no fourth (Codex's P2G)
+  // saved again elsewhere at every turn: three questions in all, the first counted, and no fourth (review P2G)
   latestLayout = 8;
   draftFrom = 5;
   statuses = [409, 409, 409];
@@ -125,7 +125,7 @@ vm.runInContext(`${['draftFrom', 'latestLayout', 'layoutReads', 'CHANGED_ELSEWHE
   posted.length = 0;
   await submitZones();
   out.capped = {asked: asked.length, posted: posted.length, note: zoneNote === CHANGED_ELSEWHERE};
-  // nothing read yet: not saved, said so, read again (Codex's review P2G)
+  // nothing read yet: not saved, said so, read again (review P2G)
   draftFrom = null;
   statuses = [];
   asked.length = 0;

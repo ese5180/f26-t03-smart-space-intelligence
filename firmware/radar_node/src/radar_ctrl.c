@@ -76,7 +76,7 @@ bool radar_ctrl_alive(void)
 	uint32_t now = k_uptime_get_32();
 
 	if (atomic_get(&waiting_for_wish)) {
-		/* waiting is going on, unless the radar was wanted and the thread never woke (Codex's review 18) */
+		/* waiting is going on, unless the radar was wanted and the thread never woke (review 18) */
 		return !(atomic_get(&want_running) && now - (uint32_t)atomic_get(&wished_ms) >= RADAR_HUNG_MS);
 	}
 	return now - (uint32_t)atomic_get(&beat_ms) < RADAR_HUNG_MS;
@@ -152,7 +152,7 @@ static void uart_cb(const struct device *dev, struct uart_event *evt, void *user
 		rx_next ^= 1;
 		break;
 	case UART_RX_STOPPED:
-		/* an error on the line, somewhere in what this reception still hands over (Codex's review 20C) */
+		/* an error on the line, somewhere in what this reception still hands over (review 20C) */
 		rx_gaps_stopped(&rx_gaps, (uint32_t)atomic_get(&ring_in), k_uptime_get());
 		atomic_inc(&rx_events);   /* bytes at another rate come as errors: not silence */
 		if (atomic_get(&count_errors)) {
@@ -363,7 +363,7 @@ static bool rx_stop_sure(void)
 static void radar_hw_reset(void)
 {
 	/* The TX line is read on the receive pin, only while reception has ended: read with it still on, the pin's
-	 * configuration and pull were changed under the UART (Codex's review P2Q, B-088). Not ended, the reset goes on
+	 * configuration and pull were changed under the UART (review P2Q, B-088). Not ended, the reset goes on
 	 * and the line is not read. */
 	bool ended = rx_stop_sure();
 
@@ -475,7 +475,7 @@ static int radar_configure_and_start(void)
  * True only if the UART, receiving at the stream's rate the whole window, hears nothing: no bytes and no receive errors.
  * A radar the reset reached is quiet at either rate; one it did not reach still streams at 500000. It listened with
  * reception off (radar_hw_reset stops it), so the count could not move and a radar still sending was called stopped
- * (Codex's review 8, B-040).
+ * (review 8, B-040).
  */
 static bool stream_silent(k_timeout_t window)
 {
@@ -497,7 +497,7 @@ static bool stream_silent(k_timeout_t window)
 /*
  * Stopped only on the radar's own word: its CLI answering sensorStop (radar_sync: the prompt back, no error) at either
  * rate, and then quiet at the stream's rate. Quiet alone also comes from a broken or idle receive line, and the radar
- * may still be measuring with its reset wire off: that was called stopped (Codex's review 9, B-040). With no answer
+ * may still be measuring with its reset wire off: that was called stopped (review 9, B-040). With no answer
  * the state stays error or unknown, and the Hub says it cannot confirm the radar has stopped.
  */
 static int radar_stop(void)
@@ -512,7 +512,7 @@ static int radar_stop(void)
 		if (err == 0 && stream_silent(K_MSEC(500))) {
 			/* The radar is stopped: it said so and has gone quiet. Reception asked to end too, and its end is the
 			 * next start's to wait for (set_baud): not ended, it is said and counted, not taken for the radar still
-			 * going (Codex's review P2Q, B-088) */
+			 * going (review P2Q, B-088) */
 			if (!rx_stop_sure()) {
 				atomic_inc(&uart_errors);
 				LOG_WRN("radar stopped, but reception would not end");
@@ -580,7 +580,7 @@ static void pump_stream(void)
 		stop_ended_here = false;
 	} else if (!stop_ended_here) {
 		/* stopped on an error and not ended by the driver: ended here, and only its end lets the framer read on
-		 * (Codex's review 21B). Not receiving at all, nothing more of it can come */
+		 * (review 21B). Not receiving at all, nothing more of it can come */
 		stop_ended_here = true;
 		if (uart_rx_disable(uart) == -EFAULT) {
 			rx_gaps_disabled(&rx_gaps, (uint32_t)atomic_get(&ring_in));
@@ -588,7 +588,7 @@ static void pump_stream(void)
 		}
 	}
 	while (true) {
-		/* none past where a reception stopped on an error until what it hands over has ended (Codex's review 20C) */
+		/* none past where a reception stopped on an error until what it hands over has ended (review 20C) */
 		uint32_t want = rx_gaps_readable(&rx_gaps, ring_out, sizeof(chunk), (uint32_t)atomic_get(&ring_in));
 
 		if (want == 0 || (n = ring_take(chunk, want)) == 0) {
@@ -624,7 +624,7 @@ static void radar_thread(void *a, void *b, void *c)
 			if (!want && (state == RADAR_ERROR || !stopped_seen)) {
 				/* A radar that stalled or failed to start may still be sending, and so may one this XIAO restarted
 				 * away from: idle is said only once it is quiet, as from streaming, since the Hub takes idle for the
-				 * radar stopped (review of 11/23 and Codex's review 8, B-040). Until then: error, or unknown. */
+				 * radar stopped (review of 11/23 and review 8, B-040). Until then: error, or unknown. */
 				if (radar_stop() != 0) {
 					LOG_ERR("radar stop not confirmed, retrying");
 					k_sem_take(&wake_sem, RETRY_DELAY);

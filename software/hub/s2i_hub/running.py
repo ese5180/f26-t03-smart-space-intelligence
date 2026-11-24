@@ -30,7 +30,7 @@ class Running:
 
     def start(self, now_ms, port=None):
         """port: the one this Hub holds, so stop.ps1 closes a Hub by its port's marker only: one data folder can serve
-        a Hub on another port, and that one was stopped (Codex's review 15, B-104)."""
+        a Hub on another port, and that one was stopped (review 15, B-104)."""
         self.started_ms, self.port = now_ms, port
         self.beat(now_ms, force=True)
 

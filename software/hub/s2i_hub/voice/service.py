@@ -75,7 +75,7 @@ CHIME = chime()
 
 class Retired:
     """What an assistant whose room the speaker no longer serves may still do: a call heard there, or an answer to
-    its question, goes to that room by the rules its stream had when it ended (Codex's review 22A); the model is still
+    its question, goes to that room by the rules its stream had when it ended (review 22A); the model is still
     asked; nothing is said, sounded or scheduled on the speaker, which serves another room now."""
 
     def __init__(self, service, room, stream):
@@ -114,7 +114,7 @@ class VoiceService:
         self.worker = worker
         self.assistant = Assistant(hub.settings, self)
         # the microphone stream the worker is hearing, and each one's room, so what it heard of an earlier one is not
-        # taken for the room's now (Codex's reviews 15 and 16, B-103)
+        # taken for the room's now (reviews 15 and 16, B-103)
         self.stream = 0
         self.stream_rooms = {}
         self.stream_open = {}    # each stream past: whether a clear call in it would have told staff then (B-103)
@@ -156,7 +156,7 @@ class VoiceService:
         wanted = self.settings["gateway"]
         current = getattr(self, "_voice_room", None)
         if wanted != "auto" and wanted in self.hub.states:
-            # named in Voice: that room, and the same change of stream as on auto when it is another (Codex's review 17)
+            # named in Voice: that room, and the same change of stream as on auto when it is another (review 17)
             choice = wanted
         elif current in self.hub.states and self._busy():
             # On auto, the room with the speaker node, and the same room for as long as a conversation, a question or
@@ -172,23 +172,23 @@ class VoiceService:
                       or (connected or real or list(self.hub.states) or [None])[0])
         if current is not None and choice != current and self._in_hand():
             # a sentence heard here is worked on here first: queued, or waiting on the model, and taken up after the
-            # change, it was answered with the next room's question, and told staff by its rules (Codex's review 21A)
+            # change, it was answered with the next room's question, and told staff by its rules (review 21A)
             return current
         if current is not None and choice != current:
             self.stream_rooms.setdefault(self.stream, current)   # the stream ending was the last room's
         self._voice_room = choice
         if current is not None and choice != current:
             ended = self.stream
-            self.new_stream()   # another room: what was heard is the last room's (Codex's review 16)
+            self.new_stream()   # another room: what was heard is the last room's (review 16)
             if getattr(self, "assistant", None) is not None:
                 self._another_assistant(current, ended, choice)
         return choice
 
     def _another_assistant(self, room, stream, choice):
         """The next room gets an assistant of its own, with that room's check-in or alarm taken up before anything is
-        heard there (Codex's review 20B). The last room's stops what it says and is left with what it still has in hand,
+        heard there (review 20B). The last room's stops what it says and is left with what it still has in hand,
         whose word reaches only its own room, by its stream's rules: one shared, an answer still waiting on the model
-        when the change could wait no longer took the next room's question as answered (Codex's review 22A)."""
+        when the change could wait no longer took the next room's question as answered (review 22A)."""
         old = self.assistant
         old.another_room({}, wall_ms())   # stopped while it can still stop the speaker
         old.act = Retired(self, room, stream)
@@ -209,7 +209,7 @@ class VoiceService:
         """A new microphone stream: another room, or the same one connected or begun again. The worker lets go of
         what it was hearing, and what it says it heard before this is the last stream's. Returns its number."""
         # whether a clear call in the stream ending would have told staff then: in a conversation or waiting for an
-        # answer, or "Help!" at any time on then, whatever it is changed to after (Codex's review 19A)
+        # answer, or "Help!" at any time on then, whatever it is changed to after (review 19A)
         listening = self._listening() or bool(self.settings["help_anytime"])
         with self.stream_lock:
             self.stream_open[self.stream] = listening   # the stream ending, as it was
@@ -226,9 +226,9 @@ class VoiceService:
 
     def _heard_before(self, stream, info, now):
         """What the worker heard in an earlier stream: of the room it was heard in, not the room now, and answered
-        there no more (another room's "我没事" ended the check-in of the room now: third review, Codex's review 16). A
+        there no more (another room's "我没事" ended the check-in of the room now: third review, review 16). A
         call that tells staff at once is told for that room. One that is asked about first ("快来看") cannot be asked
-        about there now, the speaker having moved on, and is not raised to an alarm for it (Codex's review 17): it is
+        about there now, the speaker having moved on, and is not raised to an alarm for it (review 17): it is
         written in that room's History, for whoever looks."""
         room = self.stream_rooms.get(stream)
         text = info.get("text") or ""
@@ -237,7 +237,7 @@ class VoiceService:
             return
         if level == "tell" and self.stream_open.get(stream):
             # as it would have been told then: with "Help!" at any time switched off, only in a conversation or an
-            # answer being waited for (Codex's review 18A)
+            # answer being waited for (review 18A)
             self.hub.spoken(room, "help")
             self.hub.voice_note(room, {"meaning": "help", "earlier_stream": True}, text)
         else:
@@ -307,7 +307,7 @@ class VoiceService:
         if not self.worker:
             return
         if stream is not None and stream != self.stream:
-            return   # a block of a stream before this one, still on its way (Codex's review 16, B-103)
+            return   # a block of a stream before this one, still on its way (review 16, B-103)
         if flags & MIC_PLAYING or not self.settings["enabled"]:
             if not self.muted:
                 self.worker.send(("reset",))   # what the node said itself: start again after it
@@ -354,7 +354,7 @@ class VoiceService:
             info = message[1]
             self.heard_count += 1
             # what it wrote going round in a loop, by the words: stopping at its limit alone says nothing of noise, and
-            # a clear call cut short there is still a call (Codex's review 13, B-032)
+            # a clear call cut short there is still a call (review 13, B-032)
             looped = U.looped(info["text"])
             self.in_hand.append(now)
             self.loop.create_task(self._hear(info.get("stream", self.stream), info["text"], info["lang"], now,
@@ -457,7 +457,7 @@ class VoiceService:
     # What the assistant asks of the room (act)
 
     # What it says of telling staff, by what is known of this alert's message (hub.alert_state): never that they are on
-    # their way, which nothing here can know (review of 11/23, B-153; Codex's review of 6f366f7)
+    # their way, which nothing here can know (review of 11/23, B-153; review of 6f366f7)
     SAYS = {"none": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"},
             "failed": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"},
             "sent": {"help": "help_trying", "told": "told_sent", "fine_told": "fine_noted"},
@@ -467,7 +467,7 @@ class VoiceService:
 
     def heard_back(self, text):
         """Whether what was heard is its own words come back through the microphone: most of one thing it said in the
-        last seconds. "要不要我现在就叫工作人员过来？" heard back was a call for help (Codex's review of 6f366f7). A
+        last seconds. "要不要我现在就叫工作人员过来？" heard back was a call for help (review of 6f366f7). A
         short answer inside it ("叫工作人员") is not most of it, so it is still heard."""
         said = U.clean(text)
         if len(said) < 4:
@@ -627,7 +627,7 @@ class VoiceService:
 
     async def _hear(self, stream, text, lang, now, **kwargs):
         """The assistant hears it as heard in this stream: what it does with it goes to that stream's room. One taken up
-        after its stream ended all the same is a late sentence of that room's, as _heard_before says (Codex's review
+        after its stream ended all the same is a late sentence of that room's, as _heard_before says (review
         21A): the assistant, which serves the next room now, does not hear it."""
         HEARD_IN.set(stream)
         try:
@@ -645,7 +645,7 @@ class VoiceService:
         heard_in = HEARD_IN.get()
         if heard_in is not None and heard_in != self.stream:
             # heard before the stream changed (the model took its time): a call goes to the room it was heard in, by the
-            # rules its stream had then, and nothing else to any room (Codex's reviews 16 and 21A, B-103)
+            # rules its stream had then, and nothing else to any room (reviews 16 and 21A, B-103)
             room = self.stream_rooms.get(heard_in)
             if answer != "help" or room not in self.hub.states or not self.stream_open.get(heard_in):
                 return []

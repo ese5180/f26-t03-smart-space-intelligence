@@ -1,4 +1,4 @@
-// Runs room-page.js's RoomPage save() with room-editor.js's own RoomEditor, for tests/test_review15.py (Codex's review
+// Runs room-page.js's RoomPage save() with room-editor.js's own RoomEditor, for tests/test_review15.py (review
 // P2M, B-132): a room saved while it was being changed keeps the history made meanwhile, and the room the Hub sends back
 // is the same room in another key order.
 const fs = require('fs');
@@ -62,7 +62,7 @@ function made() {
   answers.shift()({ok: true, json: async () => ({shape: {...back(), radar: {height: 2.2, heading: 0, x: 0, y: 0}}})});
   await again;
   const after_save = page.editor.future.length;
-  // and the read the save's own notice brings, the same room in the Hub's order: the redo still stays (Codex's P2N)
+  // and the read the save's own notice brings, the same room in the Hub's order: the redo still stays (review P2N)
   page.custom = page.editor.shape;
   const notice = page.open();
   answers.shift()({ok: true, json: async () => ({shape: {...back(), radar: {height: 2.2, heading: 0, x: 0, y: 0}},

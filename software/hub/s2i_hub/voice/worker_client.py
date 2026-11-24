@@ -46,11 +46,11 @@ def worker_processes(port):
 def end_tree(proc, port=None, seen=None):
     """Ends the worker and what it started, and says whether all of it has ended: on Windows a venv's python.exe is a
     launcher with the real interpreter as its child, and killing the launcher alone left the worker running, holding the
-    GPU and the speaker (11/19). A taskkill that fails or hangs is no end (Codex's review 14), and with the launcher gone
+    GPU and the speaker (11/19). A taskkill that fails or hangs is no end (review 14), and with the launcher gone
     its child is still looked for, by the port on its command line: "ended" was said of a launcher that had gone with
-    its child still there (Codex's review 15, B-067). Where they cannot be looked for, the launcher's end is taken,
+    its child still there (review 15, B-067). Where they cannot be looked for, the launcher's end is taken,
     unless they were seen before (seen, kept across tries): once seen, only a look that finds none is their end
-    (Codex's review 17)."""
+    (review 17)."""
     if os.name != "nt":
         if proc is None or proc.poll() is not None:
             return True
@@ -80,7 +80,7 @@ def end_tree(proc, port=None, seen=None):
     if left is None and not seen:
         return True   # nothing more can be known than the launcher's end, and nothing of it was ever seen
     # gone only when looked for and not found: a second look that failed is no end, with them seen a moment ago
-    # (Codex's review 16)
+    # (review 16)
     gone = worker_processes(port) == []
     if gone and seen is not None:
         seen.clear()
@@ -90,7 +90,7 @@ def end_tree(proc, port=None, seen=None):
 def cut(conn):
     """Ends a connection from another thread, so the reader blocked in recv() is let go, as if the worker had gone.
     Closed: on Windows a shutdown of the socket left recv() waiting until the worker closed its end, which a stuck worker
-    never does (Codex's review 14, B-067; tried 11/23)."""
+    never does (review 14, B-067; tried 11/23)."""
     try:
         conn.close()
     except OSError:
@@ -137,7 +137,7 @@ def missing(python, models, mode="full", tts="0.6B"):
     in the order it chooses: the wake word's model, one to write down what is said (the CPU one if its folder is there,
     the GPU one in full with CUDA, else SenseVoice), and in full the voice it speaks with, already here (with no
     internet it waited on Hugging Face and failed). Only two were looked for, and a worker without its speech model
-    started, and stopped (review of 11/23, B-073); then folders only, and empty ones passed (Codex's review 19B).
+    started, and stopped (review of 11/23, B-073); then folders only, and empty ones passed (review 19B).
     Telling voices apart is a model it can do without."""
     from . import worker as W   # its names only: it imports nothing heavy until it runs
     models = Path(models)
@@ -157,7 +157,7 @@ def missing(python, models, mode="full", tts="0.6B"):
                         f"({', '.join(lacking(W.ASR_CPU_DIR, W.ASR_CPU_FILES))}); run install.ps1 -Voice")
     elif lacking(W.SENSEVOICE_DIR, W.SENSEVOICE_FILES):
         # SenseVoice, or the GPU one by the driver here: the worker asks its own torch, and with no CUDA there it
-        # takes SenseVoice, which must then be here too (Codex's review 23C)
+        # takes SenseVoice, which must then be here too (review 23C)
         gaps.append(f"a model to write down speech on this computer ({W.ASR_CPU_DIR} or {W.SENSEVOICE_DIR}) in "
                     f"{models}; run install.ps1 -Voice")
     voice = W.TTS_MODELS.get(tts, W.TTS_MODELS["0.6B"])
@@ -185,7 +185,7 @@ class WorkerClient:
         # What goes to the worker, in the order it was sent, written by a thread of its own: written on the Hub's loop,
         # a worker busy loading its models stopped reading, the pipe filled, and the whole Hub (radar, care timers)
         # waited on it (review of 11/23, B-031). Sound waiting is kept to SOUND_KEPT_S, oldest let go first; a reset
-        # lets go of the sound before it, which the worker would only throw away (Codex's review 13). Nothing else is.
+        # lets go of the sound before it, which the worker would only throw away (review 13). Nothing else is.
         self.queue = collections.deque()
         self.sound_bytes = 0
         self.waiting = threading.Condition()
@@ -287,7 +287,7 @@ class WorkerClient:
             time.sleep(1)
             if self.info is None:
                 # connected and loading: allowed READY_S, then ended too, or a load that hung held it for good
-                # (Codex's review 13)
+                # (review 13)
                 if self.connected_at is not None and time.monotonic() - self.connected_at > READY_S:
                     self.error = f"The voice worker did not finish loading in {READY_S} s, so it was started again"
                     cut(conn)   # the reader then ends it, and makes sure of it before starting another
@@ -302,9 +302,9 @@ class WorkerClient:
 
     def _end(self, proc):
         """Ends the last worker before another is started, trying again while it will not end: one left running held
-        the graphics card beside the next (Codex's review 14, B-067). None starts until it has ended: after END_TRIES
+        the graphics card beside the next (review 14, B-067). None starts until it has ended: after END_TRIES
         it is tried every HELD_RETRY_S, and the page says so all that time; started anyway, the next one's ready took
-        the warning off (Codex's review 15). Returns whether it ended (False only once the Hub is stopping)."""
+        the warning off (review 15). Returns whether it ended (False only once the Hub is stopping)."""
         port, seen = self.port, set()   # what was seen of it, carried from one try to the next
         for attempt in range(END_TRIES):
             if end_tree(proc, port, seen):

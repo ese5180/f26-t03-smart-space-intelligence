@@ -1,5 +1,5 @@
-// Takes app.js's loadShape(), roomConfirmed() and showConfirmedRoom() alone, for tests/test_review15.py (Codex's
-// review P2F, B-132): the room confirmed is the one of the read asked last, here or by the Room page.
+// Takes app.js's loadShape(), roomConfirmed() and showConfirmedRoom() alone, for tests/test_review15.py (review
+// P2F, B-132): the room confirmed is the one of the read asked last, here or by the Room page.
 const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8');
@@ -46,7 +46,7 @@ async function settle() {
   await older;
   out.crossed = savedShape.name;
   // saved on the Room page (the Hub says D), a read asked before the save was answered coming after it: D stays, and
-  // Home shows D on leaving at once (Codex's review P2G)
+  // Home shows D on leaving at once (review P2G)
   const before = loadShape();
   roomConfirmed(room('D'), undefined, ++shapeReads);
   showConfirmedRoom();
@@ -55,20 +55,20 @@ async function settle() {
   await before;
   out.saved_then_left = {at_once, saved: savedShape.name, radar: savedRadar.height};
   // saved with the radar higher: left at once, Home has the new height; back to the sample room, the height stays
-  // (Codex's review P2H, B-132)
+  // (review P2H, B-132)
   roomConfirmed(room('E'), {height: 2.35}, ++shapeReads);
   showConfirmedRoom();
   const higher = stage.radar.height;
   roomConfirmed(null, undefined, ++shapeReads);
   showConfirmedRoom();
   out.new_height = {higher, sample: [stage.shown, stage.radar.height]};
-  // what the Room page is given to take, when the app's own read was answered first (Codex's review P2I)
+  // what the Room page is given to take, when the app's own read was answered first (review P2I)
   const read = loadShape();
   held.shift()({ok: true, json: async () => ({shape: room('F'), radar: {height: 2.2}, previous: true})});
   await read;
   out.latest = confirmedRoom();
   // a save on the Room page answered after it was left: Home shows it at once; one numbered before a read taken
-  // since, it is refused and Home keeps its room (Codex's review P2K, B-132)
+  // since, it is refused and Home keeps its room (review P2K, B-132)
   page = 'home';
   stage.shown = 'C';
   const late = roomPageConfirmed(room('B'), {height: 2.35}, 1, false);

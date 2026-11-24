@@ -60,7 +60,7 @@ class Insights:
                 day_kept = {**blank, **{key: value for key, value in stored.items() if key in blank and key != "day" and _fits(value, blank[key])}}
                 if "due_frames" not in stored:
                     # written before due_frames was: what was due then by the old reckoning, so the frames counted
-                    # then are not set against what comes due from now only (Codex's review 19B, B-109)
+                    # then are not set against what comes due from now only (review 19B, B-109)
                     day_kept["due_frames"] = day_kept["watched_s"] * day_kept["expected_fps"]
                 return day_kept
         return blank
@@ -71,10 +71,10 @@ class Insights:
             self.flush()
             if self.problem is not None and self.today is not None:
                 # the day before could not be written: it waits to be, rather than being dropped for the new one
-                # (Codex's review of aea101d)
+                # (review of aea101d)
                 self.waiting[self.today["day"]] = self.today
             # a day still waiting to be written is the one taken up again: loaded from the disk, it was older, and its
-            # flush wrote over what waited (Codex's review of 3db1049)
+            # flush wrote over what waited (review of 3db1049)
             self.today = self.waiting.pop(day, None) or self._load(day)
         return self.today
 
@@ -166,7 +166,7 @@ class Insights:
     def prune(self, before_day):
         """Deletes the days before before_day (YYYY-MM-DD), and returns them. A day held in memory (the last one written
         to, or one waiting to be written) that is past the limit goes too, so it is not written back: the last day with
-        anything in it was kept for good by a Hub that saw nothing since (Codex's review 11, B-145). Never raises."""
+        anything in it was kept for good by a Hub that saw nothing since (review 11, B-145). Never raises."""
         if self.today is not None and self.today["day"] < before_day:
             self.today = None
         for day in [day for day in self.waiting if day < before_day]:
