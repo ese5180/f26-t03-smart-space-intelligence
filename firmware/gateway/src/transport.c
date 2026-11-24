@@ -113,6 +113,16 @@ static int64_t peer_seen;
 static struct s2i_rx_stream streams[S2I_ROLES] = {{.source = 255}, {.source = 255}, {.source = 255}};
 static atomic_t ble_queue_drops[S2I_ROLES];
 static atomic_t ble_oversized[S2I_ROLES];
+/*
+ * A link's numbers, said again ahead of each of its frames until a batch with them has gone whole (B-158): sent once
+ * when the link came up, they were dropped with the rest of a batch the stack could not take (EAGAIN), and the link's
+ * next frames reached the Hub with the epoch before them (Codex's review P2R). The worker's own: the roles whose
+ * numbers are due, and those of them in the batch being made.
+ */
+static uint8_t diag_due, diag_batched;
+/* A link event the queue had no room for, kept for the worker as (1 << 24) | (link << 16) | mtu: dropped, the link's
+ * new epoch was never counted (Codex's review P2R). */
+static atomic_t link_missed[S2I_ROLES];
 static uint8_t peer_identity[S2I_ROLES][IDENTITY_PEER];
 static struct k_spinlock identity_lock;
 static atomic_t identity_changed;
@@ -163,7 +173,12 @@ int s2i_transport_ble_link(uint8_t role, uint8_t link, uint16_t mtu)
 	if (role >= S2I_ROLES || link > 2) { return -EINVAL; }
 	uint8_t data[4] = {role, link};
 	sys_put_le16(mtu, data + 2);
-	return enqueue_from(LINK_EVENT, role + 1, data, sizeof(data));
+	int err = enqueue_from(LINK_EVENT, role + 1, data, sizeof(data));
+
+	if (err == -ENOSPC) {
+		atomic_set(&link_missed[role], (atomic_val_t)((1u << 24) | ((uint32_t)link << 16) | mtu));
+	}
+	return err;
 }
 
 int s2i_transport_ble_targets(const uint8_t *data, size_t len)
@@ -373,8 +388,11 @@ static void flush_tcp(void)
 	if (sent == batch_len) {
 		batch_sent(sent);
 		tail_waiting = false;
+		diag_due &= ~diag_batched;   /* the links' numbers went, whole and ahead of their frames */
+		diag_batched = 0;
 		return;
 	}
+	diag_batched = 0;   /* not gone whole: said again ahead of the next frames (a tail still waiting has them first) */
 	if (client < 0) {
 		batch_sent(sent);
 		batch_dropped();
@@ -399,21 +417,23 @@ static void flush_tcp(void)
 		tail_since = k_uptime_get();
 		tcp_tails++;
 	}
+	/* the rest waits at the front with whatever numbers it holds: they go first, whole, before anything joins it */
 	batch_sent(sent);   /* the messages that went whole count now; the rest waits at the front */
 	if (k_uptime_get() - tail_since > TAIL_GIVE_UP_MS) {
 		end_session();
 	}
 }
 
-static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
+/* Whether it took the message: into the batch, or sent over UDP. */
+static bool send_packet(uint8_t kind, const uint8_t *data, size_t len)
 {
 	if (!(client >= 0 && tcp_registered) && (!peer_seen || k_uptime_get() - peer_seen > 30000)) {
-		return;
+		return false;
 	}
 	bool via_tcp = client >= 0 && tcp_registered;
 	if (via_tcp && tail_waiting) {
 		tally(true, false, 1);   /* the rest of a batch is still going: this waits for nobody */
-		return;
+		return false;
 	}
 	if (via_tcp && batch_len + LAN_HEADER + len > sizeof(batch)) {
 		flush_tcp();
@@ -423,7 +443,7 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 		 * rest goes first, and a message that does not fit is counted as not sent. */
 		if (via_tcp && (tail_waiting || batch_len + LAN_HEADER + len > sizeof(batch))) {
 			tally(true, false, 1);
-			return;
+			return false;
 		}
 	}
 	uint8_t single[LAN_HEADER + MESSAGE_MAX];
@@ -441,10 +461,11 @@ static void send_packet(uint8_t kind, const uint8_t *data, size_t len)
 	if (via_tcp) {
 		batch_len += LAN_HEADER + len;
 		message_ends[batch_messages++] = batch_len;
-		return;
+		return true;
 	}
 	int result = zsock_sendto(fd, packet, LAN_HEADER + len, 0, (struct sockaddr *)&peer, sizeof(peer));
 	tally(false, result == LAN_HEADER + len, 1);
+	return true;
 }
 
 /* The hash of the key the running image (slot 0) is signed with, from the TLVs after its code. -ENOENT when it carries
@@ -695,10 +716,13 @@ static int64_t client_heard_ms;   /* when the receiver last sent anything, or co
 
 /* One link's numbers for the Hub: its state, the node's boot, the link's count of connections (epoch) and its
  * packets. */
-static void send_diag(uint8_t role)
+#define DIAG_LEN 40
+BUILD_ASSERT(2 * LAN_HEADER + DIAG_LEN + MESSAGE_MAX <= TCP_BATCH, "a link's numbers and its frame fit an empty batch");
+
+static bool send_diag(uint8_t role)
 {
 	const struct s2i_rx_stream *s = &streams[role];
-	uint8_t diag[40] = {1, role, s->link, s->source};
+	uint8_t diag[DIAG_LEN] = {1, role, s->link, s->source};
 
 	sys_put_be16(s->mtu, diag + 4);
 	sys_put_be32(s->boot_id, diag + 8);
@@ -709,7 +733,26 @@ static void send_diag(uint8_t role)
 	sys_put_be32(s->old_packets, diag + 28);
 	sys_put_be32(s->malformed + atomic_get(&ble_oversized[role]), diag + 32);
 	sys_put_be32(atomic_get(&ble_queue_drops[role]), diag + 36);
-	send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
+	return send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
+}
+
+/* A link's numbers ahead of its frame in the batch being made, once a batch. Over UDP, for the old monitor, there is
+ * no batch to go whole or not: said once. */
+static void due_ahead(uint8_t role, size_t then)
+{
+	if (diag_batched & BIT(role)) { return; }
+	/* room in the batch for both first: a batch sent between them, and lost, left the frame in the next without them */
+	if (client >= 0 && tcp_registered && batch_len + 2 * LAN_HEADER + DIAG_LEN + then > sizeof(batch)) {
+		flush_tcp();
+	}
+	if (!send_diag(role)) {
+		return;   /* not taken: nor is the frame after it */
+	}
+	if (client >= 0 && tcp_registered) {
+		diag_batched |= BIT(role);
+	} else {
+		diag_due &= ~BIT(role);
+	}
 }
 
 static void accept_client(void)
@@ -797,6 +840,15 @@ static void worker(void *a, void *b, void *c)
 				zsock_close(listener); listener = -1;
 			}
 		}
+		for (uint8_t role = 0; role < S2I_ROLES; ++role) {
+			atomic_val_t missed = atomic_clear(&link_missed[role]);
+
+			if (missed) {   /* a link event the queue had no room for: counted now, said ahead of what comes next */
+				s2i_rx_link(&streams[role], (uint8_t)(missed >> 16), (uint16_t)missed);
+				diag_due |= BIT(role);
+				diag_batched &= ~BIT(role);
+			}
+		}
 		struct message message;
 		/* While the rest of a batch is still going nothing new can join it: frames were taken off the queue 16 a
 		 * round and dropped, up to 2 s of radar (review of 11/23, B-060). They wait in the queue instead, behind the
@@ -813,8 +865,11 @@ static void worker(void *a, void *b, void *c)
 				/* and told the Hub at once, ahead of the link's first frame: said only with the once-a-second
 				 * numbers, a new link whose first frames were lost, numbered on from the last, could not be told
 				 * from the old one until they came (Codex's review 37A, B-158). In the queue's order, so before
-				 * anything the link sent after it */
-				if (message.origin) { send_diag(message.origin - 1); }
+				 * anything the link sent after it, and again ahead of its frames until they have gone whole */
+				if (message.origin) {
+					diag_due |= BIT(message.origin - 1);
+					diag_batched &= ~BIT(message.origin - 1);
+				}
 				continue;
 			}
 			if (message.origin && atomic_get(&audit_enabled)) {
@@ -849,6 +904,9 @@ static void worker(void *a, void *b, void *c)
 					received++;
 					MEMFAULT_METRIC_ADD(gateway_frames_rx, 1);
 					note_tracks(message.data, message.len);
+				}
+				if (message.origin && (diag_due & BIT(message.origin - 1))) {
+					due_ahead(message.origin - 1, message.len);
 				}
 				send_packet(message.kind, message.data, message.len);
 			} else {
