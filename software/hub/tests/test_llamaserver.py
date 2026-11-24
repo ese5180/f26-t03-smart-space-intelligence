@@ -17,6 +17,9 @@ from s2i_hub.voice import llamaserver
 from s2i_hub.voice.llamaserver import LlamaServer, choose_device
 
 HERE = Path(__file__).resolve().parents[1]
+# the stand-in run by the base Python: a virtual environment's python.exe on Windows starts it as a child of its own,
+# and the process listening would not be the one started, as llama-server.exe is
+PYTHON = getattr(sys, "_base_executable", sys.executable)
 LISTING = """Available devices:
   Vulkan0: Intel(R) Arc(TM) 140T GPU (16GB) (18347 MiB, 17579 MiB free)
   Vulkan1: NVIDIA GeForce RTX 5080 Laptop GPU (16003 MiB, 15235 MiB free)
@@ -33,6 +36,9 @@ FAKE = textwrap.dedent("""
         sys.exit(5)   # a card found, and not loaded on
     port = int(args[args.index("--port") + 1])
     alias = args[args.index("--alias") + 1]
+    if "--slow" in args:
+        import time
+        time.sleep(2)   # loading, before it listens
 
     class Answer(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -78,12 +84,16 @@ class Server(unittest.TestCase):
         self.model.write_bytes(b"GGUF")
         self.record = self.folder / "args.json"
         self.port = free_port()
+        self.launched = []   # every start, recorded or not: one let go at once may not have written its own
 
-    def server(self, listing=LISTING, fail=False, fail_on_device=False, port="fixed"):
+    def server(self, listing=LISTING, fail=False, fail_on_device=False, port="fixed", slow=False, **more):
         def run(args, **kw):
+            self.launched.append(args)
             extra = ["--record", str(self.record)] + (["--fail"] if fail else []) + (["--fail-on-device"] if fail_on_device else [])
-            return subprocess.Popen([sys.executable, str(self.fake), *args[1:], *extra], **kw)
-        made = LlamaServer(self.fake, self.model, port=self.port if port == "fixed" else port, run=run, list_devices=lambda: listing)
+            extra += ["--slow"] if slow else []
+            return subprocess.Popen([PYTHON, str(self.fake), *args[1:], *extra], **kw)
+        made = LlamaServer(self.fake, self.model, port=self.port if port == "fixed" else port, run=run,
+                           list_devices=lambda: listing, **more)
         self.addCleanup(made.release)
         return made
 
@@ -156,6 +166,59 @@ class Server(unittest.TestCase):
             problem = self.server().ensure(None, "qwen3.5-4b")
         self.assertIn("could not be held to the Hub", problem)
 
+    def test_a_release_while_it_starts_has_the_start_give_way(self):
+        """Review P2X: released from another thread in the middle of a start, the start read a process that was gone
+        and raised AttributeError."""
+        import threading
+        server = self.server(slow=True)
+        said = {}
+        starting = threading.Thread(target=lambda: said.update(problem=server.ensure(None, "qwen3.5-4b")))
+        starting.start()
+        deadline = time.monotonic() + 10
+        while not self.record.exists() and time.monotonic() < deadline:
+            time.sleep(.05)
+        process = server.process
+        self.assertIsNotNone(process, "under way")
+        server.release()
+        starting.join(30)
+        self.assertFalse(starting.is_alive())
+        self.assertIn("was let go as it started", said["problem"])
+        self.assertIsNotNone(process.poll(), "its process gone")
+        self.assertIsNone(server.process)
+        self.assertIsNone(server.job)
+        self.assertIsNone(server.ensure(None, "qwen3.5-4b"), "a start after the release goes ahead")
+
+    def test_a_free_port_taken_before_the_server_listens_is_given_up_for_another(self):
+        """Review P2X: the port was found free, let go, and only then given to the server."""
+        from unittest import mock
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            ports = iter([taken.getsockname()[1], free_port()])
+            with mock.patch.object(llamaserver, "free_port", lambda: next(ports)):
+                server = self.server(port=None)
+                self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
+            self.assertEqual(len(self.launched), 2)
+            self.assertEqual(self.launched[0][self.launched[0].index("--port") + 1], str(taken.getsockname()[1]))
+            self.assertNotEqual(server.port, taken.getsockname()[1])
+            self.assertEqual(self.launched[1][self.launched[1].index("--port") + 1], str(server.port))
+            self.assertIn("--device", self.launched[1], "the same card: the port was the trouble, not the card")
+            self.assertEqual(llamaserver.listeners(server.port), {server.process.pid})
+
+    def test_another_program_answering_on_its_port_is_not_taken_for_it(self):
+        """Review P2X: health and the model's name alone did not show that what answered was this server."""
+        server = self.server(port=None, listening=lambda port: {os.getpid()})   # someone else listening, by the table
+        problem = server.ensure(None, "qwen3.5-4b")
+        self.assertIn("taken by another program", problem)
+        self.assertEqual(len(self.launched), llamaserver.PORT_TRIES)
+        self.assertIsNone(server.process)
+
+    @unittest.skipUnless(os.name == "nt", "the listening table is Windows'")
+    def test_its_own_process_is_the_one_listening(self):
+        server = self.server()
+        self.assertIsNone(server.ensure(None, "qwen3.5-4b"))
+        self.assertEqual(llamaserver.listeners(server.port), {server.process.pid})
+
     @unittest.skipUnless(os.name == "nt", "a Windows job")
     def test_its_job_is_let_go_every_time(self):
         """Review P2W: five starts and releases left seven handles open."""
@@ -184,7 +247,7 @@ class Server(unittest.TestCase):
             import os, subprocess, sys
             sys.path.insert(0, {str(HERE)!r})
             from s2i_hub.voice.llamaserver import LlamaServer
-            run = lambda args, **kw: subprocess.Popen([sys.executable, {str(self.fake)!r}, *args[1:], "--record", {str(self.record)!r}], **kw)
+            run = lambda args, **kw: subprocess.Popen([{PYTHON!r}, {str(self.fake)!r}, *args[1:], "--record", {str(self.record)!r}], **kw)
             server = LlamaServer({str(self.fake)!r}, {str(self.model)!r}, port={self.port}, run=run, list_devices=lambda: "")
             print(server.ensure(None, "qwen3.5-4b"), flush=True)
             os._exit(9)   # ended outright, nothing let go

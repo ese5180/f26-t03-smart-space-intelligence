@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import subprocess
+import threading
 import time
 
 import httpx
@@ -17,6 +18,7 @@ import httpx
 PORT = 8786
 CONTEXT = 4096     # one sentence and the prompt fit in a fraction of this, as with LM Studio
 START_S = 90       # loading 2.7 GB from a slow disk
+PORT_TRIES = 3     # a free port another program took first is given up for another this many times
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DEVICE = re.compile(r"^\s*(?P<id>\w+?\d+): (?P<name>.+?) \((?P<total>\d+) MiB, (?P<free>\d+) MiB free\)", re.M)
 DISCRETE = ("NVIDIA", "GeForce", "Radeon", "AMD")
@@ -104,17 +106,55 @@ def port_taken(port):
     return False
 
 
+def listeners(port):
+    """The processes listening on port on this computer's loopback or every address, by process id; None where it
+    cannot be told (off Windows, or the table not read)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Row(ctypes.Structure):   # MIB_TCPROW_OWNER_PID
+        _fields_ = [("state", wintypes.DWORD), ("local_addr", wintypes.DWORD), ("local_port", wintypes.DWORD),
+                    ("remote_addr", wintypes.DWORD), ("remote_port", wintypes.DWORD), ("pid", wintypes.DWORD)]
+    iphlpapi = ctypes.WinDLL("iphlpapi")
+    size = wintypes.DWORD(0)
+    listener_table, af_inet = 3, 2   # TCP_TABLE_OWNER_PID_LISTENER, AF_INET
+    for _ in range(3):   # the table can grow between asking its size and reading it
+        table = ctypes.create_string_buffer(size.value or 4)
+        done = iphlpapi.GetExtendedTcpTable(table, ctypes.byref(size), False, af_inet, listener_table, 0)
+        if done == 0:
+            break
+        if done != 122:   # ERROR_INSUFFICIENT_BUFFER
+            return None
+    else:
+        return None
+    count = ctypes.cast(table, ctypes.POINTER(wintypes.DWORD))[0]
+    rows = (Row * count).from_buffer(table, ctypes.sizeof(wintypes.DWORD))
+    loopback, everywhere = socket.htonl(0x7F000001), 0
+    return {row.pid for row in rows
+            if socket.ntohs(row.local_port & 0xFFFF) == port and row.local_addr in (loopback, everywhere)}
+
+
 class LlamaServer:
-    def __init__(self, exe, model_file, port=None, run=subprocess.Popen, list_devices=None):
+    """One server at a time, its process, port, model name and job held together: a start and a release never run at
+    once, and a release asked while a start is under way has the start give way (review P2X: a release in the middle
+    of a start left it reading a process that was gone)."""
+
+    def __init__(self, exe, model_file, port=None, run=subprocess.Popen, list_devices=None, listening=listeners):
         """port: one to run on, for tests; by default a free one each start."""
         self.exe, self.model_file = str(exe), str(model_file)
         self.fixed_port, self.port = port, port or PORT
         self.run = run
         self.list_devices = list_devices or self._list_devices
+        self.listening = listening
         self.process = None
         self.job = None
         self.alias = None    # the model name it was started with: the settings' name, which can change
         self.device = None   # what it runs on, once started: a device id, or None for the processor
+        self._life = threading.Lock()    # one start or release at a time
+        self._asked = threading.Lock()
+        self._releases = 0               # releases asked for: a start under way that sees one more gives way
 
     def url_for(self, settings_url):
         """The address to ask: this server's own, whatever the settings name for LM Studio."""
@@ -128,76 +168,111 @@ class LlamaServer:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
-    def _answers(self):
-        """This server, with its model: its own process alive, ready on its port, and naming the model it was given
-        (review P2W: health alone on a fixed port could be another program's)."""
-        if self.process is None or self.process.poll() is not None:
+    def _answers(self, process, port, alias):
+        """This server, with its model: its own process alive, the one listening on its port where that can be told,
+        ready, and naming the model it was given (reviews P2W, P2X)."""
+        if process is None or process.poll() is not None:
+            return False
+        owners = self.listening(port)
+        if owners is not None and owners != {process.pid}:
             return False
         try:
-            if httpx.get(f"http://127.0.0.1:{self.port}/health", timeout=2).json().get("status") != "ok":
+            if httpx.get(f"http://127.0.0.1:{port}/health", timeout=2).json().get("status") != "ok":
                 return False
-            models = httpx.get(f"http://127.0.0.1:{self.port}/v1/models", timeout=2).json().get("data", [])
-            return any(m.get("id") == self.alias for m in models)
+            models = httpx.get(f"http://127.0.0.1:{port}/v1/models", timeout=2).json().get("data", [])
+            return any(m.get("id") == alias for m in models)
         except (httpx.HTTPError, ValueError, AttributeError, TypeError):
             return False
 
     def loaded(self, url=None, model=None):
-        return self._answers() and (model is None or model == self.alias)
+        process, port, alias = self.process, self.port, self.alias
+        return self._answers(process, port, alias) and (model is None or model == alias)
 
     def ensure(self, url, model):
         """Starts the server with the model if it is not running as that model: one started under a name since
         changed is started again (review P2W). Returns None, or what went wrong."""
-        if self.loaded(url, model):
-            return None
-        self.release(url, model)
-        if not os.path.exists(self.exe) or not os.path.exists(self.model_file):
-            return f"the language model is not in this install ({self.exe if not os.path.exists(self.exe) else self.model_file})"
-        device = choose_device(self.list_devices())
-        problem = self._start(model, device)
-        if problem and device and problem.startswith("stopped"):
-            # a card it found but could not load on (a driver too old, too little memory): the processor, once
-            problem = self._start(model, None)
-        return None if problem is None else f"the language model {problem}"
+        with self._asked:
+            releases = self._releases
+        with self._life:
+            if self.loaded(url, model):
+                return None
+            self._stop()
+            if not os.path.exists(self.exe) or not os.path.exists(self.model_file):
+                return f"the language model is not in this install ({self.exe if not os.path.exists(self.exe) else self.model_file})"
+            device = choose_device(self.list_devices())
+            kind, problem = self._start_on(model, device, releases)
+            if kind == "stopped" and device:
+                # a card it found but could not load on (a driver too old, too little memory): the processor, once
+                kind, problem = self._start_on(model, None, releases)
+            return None if problem is None else f"the language model {problem}"
 
-    def _start(self, model, device):
-        self.port = self.fixed_port or free_port()
+    def _start_on(self, model, device, releases):
+        """A start, on a port of its own: one another program took between finding it free and the server taking it
+        is given up for another, PORT_TRIES times (review P2X)."""
+        for _ in range(1 if self.fixed_port else PORT_TRIES):
+            kind, problem = self._start(model, device, releases)
+            if kind != "port":
+                break
+        return kind, problem
+
+    def _start(self, model, device, releases):
+        """(None, None) when it answers; else what kind of failure ("port", "stopped", "let go", "start") and its words."""
+        port = self.fixed_port or free_port()
         if self.fixed_port:
             # a port it has just let go of is free again a moment later
             deadline = time.monotonic() + 3
-            while port_taken(self.fixed_port) and time.monotonic() < deadline:
+            while port_taken(port) and time.monotonic() < deadline:
                 time.sleep(.1)
-            if port_taken(self.fixed_port):
-                return f"cannot start: port {self.fixed_port} is taken by another program"
-        self.alias, self.device = model, device
-        args = [self.exe, "-m", self.model_file, "--host", "127.0.0.1", "--port", str(self.port), "-c", str(CONTEXT),
+            if port_taken(port):
+                return "port", f"cannot start: port {port} is taken by another program"
+        args = [self.exe, "-m", self.model_file, "--host", "127.0.0.1", "--port", str(port), "-c", str(CONTEXT),
                 "--alias", model, "--reasoning-budget", "0", "--jinja", "-np", "1"]
         args += ["--device", device, "-ngl", "99"] if device else ["-ngl", "0"]
         try:
-            self.process = self.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    creationflags=NO_WINDOW)
+            process = self.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=NO_WINDOW)
         except OSError as exc:
-            self.process = None
-            return f"did not start: {exc}"
-        self.job = _Job()
-        if not self.job.add(self.process):
+            return "start", f"did not start: {exc}"
+        job = _Job()
+        self.process, self.job, self.port, self.alias, self.device = process, job, port, model, device
+        if not job.add(process):
             # not held to the Hub, it would outlive it with the graphics memory: not started at all
-            self.release()
-            return "could not be held to the Hub (a Windows job), so it was not started"
+            self._stop()
+            return "start", "could not be held to the Hub (a Windows job), so it was not started"
         deadline = time.monotonic() + START_S
         while time.monotonic() < deadline:
-            if self.process.poll() is not None:
-                code = self.process.returncode
-                self.release()
-                return f"stopped as it started (exit {code}{', on ' + device if device else ''})"
-            if self._answers():
-                return None
+            with self._asked:
+                let_go = self._releases != releases
+            if let_go:
+                self._stop()
+                return "let go", "was let go as it started"
+            if process.poll() is not None:
+                code = process.returncode
+                taken = not self.fixed_port and port_taken(port)
+                self._stop()
+                if taken:
+                    return "port", f"found port {port} taken as it started"
+                return "stopped", f"stopped as it started (exit {code}{', on ' + device if device else ''})"
+            if self._answers(process, port, model):
+                return None, None
+            owners = self.listening(port)
+            if owners and owners - {process.pid}:
+                # another program answers on the port it was given: this one is let go, and another port tried
+                self._stop()
+                return "port", f"found port {port} taken by another program as it started"
             time.sleep(.25)
-        self.release()
-        return f"did not answer within {START_S} s"
+        self._stop()
+        return "timeout", f"did not answer within {START_S} s"
 
     def release(self, url=None, model=None):
-        """Stops the server, giving its graphics memory back, and lets go of its job. Whether it was running and is not
-        now."""
+        """Stops the server, giving its graphics memory back, and lets go of its job; a start under way gives way first.
+        Whether it was running and is not now."""
+        with self._asked:
+            self._releases += 1
+        with self._life:
+            return self._stop()
+
+    def _stop(self):
         process, self.process = self.process, None
         job, self.job = self.job, None
         was_running = process is not None and process.poll() is None
