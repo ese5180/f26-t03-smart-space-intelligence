@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import queue
 import os
 from pathlib import Path
 import re
@@ -215,6 +216,7 @@ class Timeline:
 FREE_FLOOR_BYTES = 1024 ** 3   # recording stops before the disk is this full
 FREE_CHECK_EVERY = 1000         # packets between looks at the free space, about 80 s of frames
 PAUSE_S = 60                    # after a write fails, recording is tried again this much later
+QUEUE_MAX = 4000                # packets waiting for the recording thread: some three minutes of frames
 # A file being written is closed at this share of the recordings' room, and never past SEGMENT_MAX_BYTES: one file a day
 # grew past the room before anything could be tidied (review P2V, B-111)
 SEGMENT_SHARE = 1 / 16
@@ -295,15 +297,19 @@ def _parse_registry(text):
 
 
 def read_registry(directory):
-    """The list, or None when there is none. One there that cannot be read, or read as text, or is not as the Hub
-    writes it raises RegistryUnreadable (review P2Y: bytes that are not UTF-8 raised past it and stopped the Hub)."""
+    """The list, or None when there is none. One there whose bytes are not text, or not as the Hub writes it, raises
+    RegistryUnreadable, and is set aside by the next change (review P2Y: bytes that are not UTF-8 raised past it and
+    stopped the Hub). One that cannot be opened or read just now (a permission, a program holding it) raises OSError:
+    nothing is set aside for that, and the next try may read it (review P3B)."""
     path = Path(directory) / REGISTRY
     try:
-        text = path.read_text(encoding="utf-8")
+        data = path.read_bytes()
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:   # UnicodeDecodeError is a ValueError
-        raise RegistryUnreadable(f"the list of this Hub's recordings cannot be read: {exc}") from exc
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RegistryUnreadable(f"the list of this Hub's recordings is not text: {exc}") from exc
     try:
         return _parse_registry(text)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -501,7 +507,7 @@ def recordings_in(directory):
     found = {"own": {}, "earlier": {}, "own_bytes": 0, "earlier_bytes": 0, "others_bytes": 0, "problem": None}
     try:
         listed = read_registry(directory) or {"files": {}, "earlier": {}}
-    except RegistryUnreadable as exc:
+    except OSError as exc:   # RegistryUnreadable among them: nothing is the Hub's this time
         listed, found["problem"] = {"files": {}, "earlier": {}}, str(exc)
     try:
         entries = list(directory.iterdir())
@@ -653,6 +659,9 @@ def settle_left_open(directory, keep):
     return moved
 
 
+BEHIND = "Recording has fallen behind, so some frames were not recorded"
+
+
 class Recorder:
     """Raw JSONL files in the format replay reads back, one per gateway and day (UTC) and per Hub run. A new file each
     day lets the privacy limit (keep_days) reach a Hub that runs for weeks: one file per run was never finished, never
@@ -665,7 +674,11 @@ class Recorder:
 
     What it holds is changed by one thread at a time (lock), and the lock is never held through the list of recordings
     being written (review P3A: a tidy closing files held it through that, and the Hub's thread waited): files are taken
-    off under the lock and entered after it."""
+    off under the lock and entered after it.
+
+    Once the Hub runs (threaded), its thread only hands packets over (submit): a thread of the recorder's own writes
+    them, opens and closes the files and keeps the list, so nothing on the disk is ever waited for where the care rules
+    run (review P3B: opening a file waited on the list while a tidy wrote it)."""
 
     def __init__(self, directory: Path, free_floor=FREE_FLOOR_BYTES, disk_usage=shutil.disk_usage):
         self.directory = directory
@@ -682,6 +695,9 @@ class Recorder:
         self.opened = set()    # names entered as being written by this recorder and not yet entered closed
         self.to_enter = []     # (path, closed, size written) taken off and not yet entered: tried again till they are
         self.last_write = {}   # gateway -> when its file was last written (time.monotonic)
+        self.threaded = False  # set by the Hub when it runs: packets handed to the recording thread (submit)
+        self.queue = queue.Queue(QUEUE_MAX)
+        self.worker = None
         self.free_floor = free_floor
         self.disk_usage = disk_usage
         self.problem = None
@@ -711,6 +727,65 @@ class Recorder:
         """What the recordings take is looked at again before the next is written (after a tidy, or the limits applied
         to recordings from before). Safe from any thread: it only sets a flag."""
         self.stale = True
+
+    def submit(self, gateway, packet):
+        """From the Hub's thread: the packet handed to the recording thread, never waited on and never raised from.
+        Whether it was taken. Not threaded (a Hub that is not running), it is written here and now."""
+        try:
+            if not self.threaded:
+                return self.write(gateway, packet)
+            if time.monotonic() < self.paused_until:
+                return False
+            self._start_worker()
+            self.queue.put_nowait(("write", gateway, packet))
+            return True
+        except queue.Full:
+            if self.problem != BEHIND:
+                log.warning("Recording paused: %s", BEHIND)
+            self.problem = BEHIND
+            return False
+        except Exception as exc:   # recording never stops the room being watched
+            log.warning("A packet could not be handed to recording: %r", exc)
+            return False
+
+    def submit_close_idle(self, idle_s):
+        """The files of gateways gone quiet closed, by the recording thread when there is one."""
+        if not self.threaded:
+            self.close_idle(idle_s)
+            return
+        try:
+            self._start_worker()
+            self.queue.put_nowait(("idle", idle_s, None))
+        except queue.Full:
+            pass   # the recording thread is behind: the next tidy asks again
+
+    def _start_worker(self):
+        if self.worker is None or not self.worker.is_alive():
+            self.worker = threading.Thread(target=self._run, name="recording", daemon=True)
+            self.worker.start()
+
+    def _run(self):
+        while True:
+            item = self.queue.get()
+            try:
+                if item is None:
+                    return
+                kind, first, second = item
+                if kind == "write":
+                    self.write(first, second)
+                elif kind == "idle":
+                    self.close_idle(first)
+            except Exception as exc:   # the thread goes on, whatever one packet met
+                log.warning("Recording failed: %r", exc)
+            finally:
+                self.queue.task_done()
+
+    def drain(self, timeout=10.0):
+        """Waits until every packet handed over is written (for tests, and before closing). Whether it was."""
+        deadline = time.monotonic() + timeout
+        while self.queue.unfinished_tasks and time.monotonic() < deadline:
+            time.sleep(.01)
+        return not self.queue.unfinished_tasks
 
     def write(self, gateway, packet):
         """Whether it was written. Never raises."""
@@ -749,7 +824,13 @@ class Recorder:
                     self.tidy(room - segment)   # the segment just closed may be one to go
                     self.invalidate()           # and looked at again
             if stream is None:
-                stream = self.files[gateway] = self._new_file(gateway).open("ab")
+                path = self._new_file(gateway)
+                try:
+                    stream = path.open("ab")
+                except OSError:
+                    self._unbegun(path)
+                    raise
+                self.files[gateway] = stream
                 self.days[gateway] = day
                 self.sizes[gateway] = 0
                 self.digests[gateway] = hashlib.sha256()
@@ -779,8 +860,24 @@ class Recorder:
             n += 1
         with self._names:
             self.opened.add(path.name)   # before it is on the list: a settle that sees it on the list sees it here
-        change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, {}))   # entered before it is begun
+        try:
+            change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, {}))   # entered before it is begun
+        except Exception:
+            with self._names:
+                self.opened.discard(path.name)   # not begun: nothing for this recorder to answer for
+            raise
         return path
+
+    def _unbegun(self, path):
+        """A file entered as being written that could not be opened: off the list and no longer this recorder's, so that
+        nothing is left that no one answers for (review P3B). If the list cannot be written now, the entry is settled
+        as one no one writes (settle_left_open)."""
+        with self._names:
+            self.opened.discard(path.name)
+        try:
+            change_registry(self.directory, lambda listed: listed["files"].pop(path.name, None))
+        except OSError:
+            pass
 
     def open_names(self):
         """The names this recorder has entered as being written and not yet entered closed."""
@@ -807,21 +904,12 @@ class Recorder:
             waiting, self.to_enter = self.to_enter, []
         left = []
         for path, digest, size in waiting:
+            # each on its own: one that fails, however, stays to be entered, and the rest are still tried (review P3B:
+            # a failure in one branch let the whole queue go)
             try:
-                seen = _seen(os.lstat(path))
-                if digest is not None and seen["bytes"] == size:
-                    closed = {**seen, "sha256": digest}
-                    change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, closed))
-                else:
-                    def found(listed):
-                        listed["files"].pop(path.name, None)
-                        listed["earlier"][path.name] = seen
-                    change_registry(self.directory, found)
-                    log.warning("A recording is not as it was written: %s is kept, found from before", path.name)
-            except FileNotFoundError:
-                change_registry(self.directory, lambda listed: listed["files"].pop(path.name, None))
-            except OSError as exc:
-                log.warning("A recording could not be entered as closed (%s): %s is tried again", exc, path.name)
+                self._enter_one(path, digest, size)
+            except Exception as exc:
+                log.warning("A recording could not be entered as closed (%r): %s is tried again", exc, path.name)
                 left.append((path, digest, size))
                 continue
             with self._names:
@@ -830,6 +918,23 @@ class Recorder:
             with self.lock:
                 self.to_enter[:0] = left
         self.invalidate()
+
+    def _enter_one(self, path, digest, size):
+        try:
+            seen = _seen(os.lstat(path))
+        except FileNotFoundError:
+            change_registry(self.directory, lambda listed: listed["files"].pop(path.name, None))
+            return
+        if digest is not None and seen["bytes"] == size:
+            closed = {**seen, "sha256": digest}
+            change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, closed))
+            return
+
+        def found(listed):
+            listed["files"].pop(path.name, None)
+            listed["earlier"][path.name] = seen
+        change_registry(self.directory, found)
+        log.warning("A recording is not as it was written: %s is kept, found from before", path.name)
 
     def close_all(self):
         """Every file being written closed and entered: a new one begins with each gateway's next packet."""
@@ -889,4 +994,13 @@ class Recorder:
         self.enter_closed()
 
     def close(self):
+        """What was handed over written, the recording thread stopped, every file closed and entered."""
+        if self.worker is not None and self.worker.is_alive():
+            self.drain()
+            try:
+                self.queue.put(None, timeout=5)
+            except queue.Full:
+                pass
+            self.worker.join(10)
+        self.worker = None
         self.close_all()

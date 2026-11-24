@@ -95,6 +95,7 @@ class ThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.heard[0][2]), 2 * 5 * MIC_SAMPLES, "100 ms of 16 kHz, as over USB")
         # B-074: silence where frame 7 was lost, not the words either side run together
         self.assertEqual(self.heard[1][2][2 * 2 * MIC_SAMPLES:3 * 2 * MIC_SAMPLES], bytes(2 * MIC_SAMPLES))
+        self.assertTrue(self.hub.recorder.drain())   # written by the recording thread (review P3B)
         for stream in self.hub.recorder.files.values():
             stream.flush()
         kept = "".join(path.read_text(encoding="utf-8") for path in Path(self.folder.name, "records").glob("*.jsonl"))

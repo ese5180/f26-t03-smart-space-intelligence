@@ -56,6 +56,7 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.source, "synthetic")
         self.assertIn("link.connected", self.kinds())
         await wait_for(lambda: self.state.radar.link == "subscribed")
+        self.assertTrue(self.hub.recorder.drain())   # written by the recording thread (review P3B)
         line = next(Path(self.folder.name, "records").glob("gw-1-*.jsonl")).read_text(encoding="utf-8").splitlines()[0]
         self.assertIn("received_unix_ms", json.loads(line))
 

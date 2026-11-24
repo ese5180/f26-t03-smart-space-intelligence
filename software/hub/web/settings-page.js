@@ -468,8 +468,9 @@ export class SettingsPage {
     }
     if (room.others_bytes) parts.push(`Other files in the folder take ${size(room.others_bytes)}, and stay.`);
     if (room.busy_files) {
-      parts.push(`${room.busy_files} of the Hub's recordings could not be deleted because another program has `
-        + `${room.busy_files === 1 ? 'it' : 'them'} open; ${room.busy_files === 1 ? 'it goes' : 'they go'} once closed.`);
+      // open in another program, or not to be read this time (review P3B): tried again at the next tidy
+      parts.push(`${room.busy_files} of the Hub's recordings could not be `
+        + 'deleted at the last tidy (open in another program, or not to be read); the next tidy tries again.');
     }
     if (room.problem) parts.push(room.problem);
     line.textContent = parts.join(' ');

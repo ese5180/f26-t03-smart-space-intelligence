@@ -685,6 +685,120 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertEqual(store.delete_if_same(path, known, directory=elsewhere), "changed")
             self.assertTrue(path.exists())
 
+    def test_a_closing_that_fails_in_any_branch_stays_to_be_entered_with_the_rest(self):
+        """Review P3B: a file gone before it was entered, and the list not to be written just then, let the whole queue
+        go; the others were left as being written for good, and held the room."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(5):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+                hub.recorder.write("gw-2", {"kind": 1, "seq": n})
+            first, second = (next(hub.recorder.directory.glob(f"{gw}-*.jsonl")) for gw in ("gw-1", "gw-2"))
+            with mock.patch.object(store, "change_registry", side_effect=PermissionError("read-only")):
+                hub.recorder.close()
+            self.assertEqual(len(hub.recorder.to_enter), 2)
+            first.unlink()   # gone before it could be entered
+            real, calls = store.change_registry, []
+
+            def once(*args):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise PermissionError("read-only once more")
+                return real(*args)
+            with mock.patch.object(store, "change_registry", once):
+                hub.recorder.enter_closed()
+            self.assertEqual(len(hub.recorder.to_enter), 1, "the one that failed stays; the other was entered")
+            hub.recorder.enter_closed()
+            self.assertEqual(hub.recorder.to_enter, [])
+            listed = self.listed(hub.recorder.directory)["files"]
+            self.assertNotIn(first.name, listed)
+            self.assertIn("sha256", listed[second.name])
+            hub.settings.values["privacy"]["max_gb"] = 1 / 1024 ** 3
+            self.assertEqual(hub.tidy_records(), [second.name])
+
+    def test_a_new_file_that_cannot_be_opened_is_taken_back_off_the_list(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            real = Path.open
+
+            def recording_denied(path, *args, **kwargs):
+                if path.suffix == ".jsonl":
+                    raise PermissionError("denied")
+                return real(path, *args, **kwargs)
+            # the recording's file cannot be opened, the list can be written
+            with mock.patch.object(Path, "open", autospec=True, side_effect=recording_denied):
+                self.assertFalse(hub.recorder.write("gw-1", {"kind": 1}))
+            self.assertEqual(hub.recorder.open_names(), set())
+            self.assertEqual(self.listed(hub.recorder.directory)["files"], {})
+            # nothing can be opened, the list neither: a passing refusal, and the list is not set aside for it
+            hub.recorder.paused_until = 0
+            denied = PermissionError("denied")
+            with mock.patch.object(Path, "open", side_effect=denied), mock.patch.object(Path, "read_bytes", side_effect=denied):
+                self.assertFalse(hub.recorder.write("gw-1", {"kind": 1}))
+            self.assertEqual(hub.recorder.open_names(), set())
+            self.assertEqual(self.listed(hub.recorder.directory)["files"], {})
+            self.assertEqual(list(hub.recorder.directory.glob(store.REGISTRY + ".unreadable-*")), [])
+
+    def test_the_hubs_thread_only_hands_packets_over_once_it_runs(self):
+        """Review P3B: opening a file waited on the list while a tidy wrote it, on the Hub's thread."""
+        import threading
+        import time as clock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            held, go = threading.Event(), threading.Event()
+
+            def slow_list():
+                with store._LOCK:   # a tidy writing the list, slowly
+                    held.set()
+                    go.wait(5)
+            other = threading.Thread(target=slow_list)
+            other.start()
+            held.wait(5)
+            began = clock.monotonic()
+            self.assertTrue(hub.recorder.submit("gw-9", {"kind": 1, "seq": 1}))   # a new gateway: a new file
+            self.assertLess(clock.monotonic() - began, .05)
+            go.set()
+            other.join()
+            self.assertTrue(hub.recorder.drain())
+            self.assertEqual(len(list(hub.recorder.directory.glob("gw-9-*.jsonl"))), 1)
+            hub.recorder.close()
+            self.assertFalse(hub.recorder.worker)
+
+    def test_a_recording_thread_far_behind_is_said_and_the_hub_goes_on(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            hub.recorder.queue = store.queue.Queue(1)
+            with mock.patch.object(hub.recorder, "_start_worker"):   # a thread that never takes anything
+                self.assertTrue(hub.recorder.submit("gw-1", {"kind": 1}))
+                self.assertFalse(hub.recorder.submit("gw-1", {"kind": 1}))
+            self.assertEqual(hub.recorder.problem, store.BEHIND)
+
+    def test_whatever_recording_meets_the_packet_goes_on_to_the_care_rules(self):
+        """Review P3B: recording comes before the care rules in a packet's way, and a failure there kept the frame from
+        them."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            with mock.patch.object(hub.recorder, "submit", side_effect=RuntimeError("anything")):
+                hub._keep_packet("gw-1", {"kind": 1})   # does not raise
+
+    @unittest.skipUnless(__import__("os").name == "nt", "Windows' handles")
+    def test_a_recording_that_could_not_be_deleted_is_counted_once(self):
+        """Review P3B: past its days and over the room, one file kept open was counted twice."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            path = self.closed_one(hub)
+            self.aged(path)
+            hub.settings.values["privacy"].update(keep_days=7, max_gb=1 / 1024 ** 3)
+            with open(path, "ab"):
+                self.assertEqual(hub.tidy_records(), [])
+            self.assertEqual(hub.recordings_status()["busy_files"], 1)
+
     def test_with_no_room_at_all_recording_pauses_and_says_why(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder, 10)

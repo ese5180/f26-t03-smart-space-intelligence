@@ -252,7 +252,7 @@ class Hub:
         self.recorder.room = self.recordings_room   # kept to as they are written (B-111)
         self.recorder.tidy = self._tidy_for_recorder
         self._tidying = threading.Lock()   # one tidy of the recordings at a time
-        self._busy = []                    # recordings the last tidy could not delete: open elsewhere (review P3A)
+        self._busy = set()                 # recordings the last tidy could not delete (review P3A), each once (P3B)
         self._tidy_task = None             # the tidy running off the Hub's thread (review P2Z)
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
@@ -372,9 +372,9 @@ class Hub:
         if held is not None:
             arrived, record, _ = held
             if record is not None and self._keeps(record):   # agreed when it came, and still: what both allow
-                self.recorder.write(gateway_id, {**self._recordable(state, record), "received_unix_ms": arrived})
+                self._keep_packet(gateway_id, {**self._recordable(state, record), "received_unix_ms": arrived})
         elif state.kind == "gateway" and self._keeps(packet):
-            self.recorder.write(gateway_id, {**self._recordable(state, packet), "received_unix_ms": now})
+            self._keep_packet(gateway_id, {**self._recordable(state, packet), "received_unix_ms": now})
         cloud, frame = state.cloud, state.frame
         # the tracks packet carries the number it came with into the state, and the frame made of it carries it out:
         # let go later (tracking.own_* holds tracks for their cloud, and the next tracks let the one before go), a
@@ -482,6 +482,14 @@ class Hub:
         for came, packet, arrived, record in sorted([*self.held_handshake.pop(state.id, ()), *self.held.pop(state.id, ())],
                                                     key=lambda kept: kept[0]):
             self._packet(state.id, packet, None, held=(arrived, record, came))
+
+    def _keep_packet(self, gateway_id, record):
+        """Handed to the recorder, which writes it on its own thread once the Hub runs: whatever recording meets, the
+        packet goes on to the care rules (review P3B: a failure there kept a frame from them)."""
+        try:
+            self.recorder.submit(gateway_id, record)
+        except Exception as exc:
+            print(f"hub: a packet could not be recorded: {exc!r}", file=sys.stderr, flush=True)
 
     def _identity(self, state, packet, now, live=True):
         """Which board this gateway is and which nodes it has: each is named, a new node joins a gateway that has none of
@@ -1814,13 +1822,19 @@ class Hub:
         take more than their room (recordings_room), whatever the limit. The recording being written is never touched.
         Returns the recordings deleted. All of it here and now: the Hub itself tidies its recordings off its thread
         (_tidy_soon), as each is read whole before it goes."""
+        self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet has its file closed, whatever the limit (B-149)
         self._tidy_history()
         return self._tidy_recordings()
 
+    def _tidy_now_and_then(self):
+        """What the Hub tidies as it runs: the files of gateways gone quiet closed by the recording thread (B-149),
+        History here, where SQLite stays, and the recordings off this thread."""
+        self.recorder.submit_close_idle(RECORD_IDLE_S)
+        self._guarded("tidy", self._tidy_history)
+        self._tidy_soon()
+
     def _tidy_history(self):
-        """History and the day's totals past the days kept, and the files of gateways gone quiet closed: on the Hub's
-        thread, where SQLite stays."""
-        self.recorder.close_idle(RECORD_IDLE_S)   # a gateway gone quiet has its file closed, whatever the limit (B-149)
+        """History and the day's totals past the days kept: on the Hub's thread, where SQLite stays."""
         keep_days = self.settings["privacy"]["keep_days"]
         if not keep_days:
             return
@@ -1833,7 +1847,7 @@ class Hub:
 
     def _tidy_recordings(self, room=None):
         with self._tidying:
-            self._busy = []
+            self._busy = set()
             # closings not yet entered, tried again; entries for files no one here is writing, found from before (P3A)
             self.recorder.enter_closed()
             try:
@@ -1924,7 +1938,7 @@ class Hub:
                     total -= known["bytes"]
                     gone.append(path.name)
                 else:   # busy: open elsewhere, it goes next time; tidying must never stop the Hub
-                    self._busy.append(path.name)
+                    self._busy.add(path.name)
             if total <= room:
                 break
         self._forget(gone, changed)
@@ -1997,7 +2011,7 @@ class Hub:
             elif done == "deleted":
                 gone.append(path.name)
             else:   # busy: open elsewhere, it goes next time; tidying must never stop the Hub
-                self._busy.append(path.name)
+                self._busy.add(path.name)
         self._forget(gone, changed)
         return gone
 
@@ -2046,8 +2060,7 @@ class Hub:
                 self._guarded("voice", self.voice.tick, now)
 
             if ticks % TIDY_EVERY_S == 0:
-                self._guarded("tidy", self._tidy_history)
-                self._tidy_soon()
+                self._tidy_now_and_then()
             self._guarded("page", lambda: self._publish({"type": "state", **self.snapshot()}))
             self._guarded("clock", self._watch_clock)
 
@@ -2179,8 +2192,8 @@ class Hub:
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
         self._spawn(self._when_listening(), "starting")
-        self._tidy_history()
-        self._tidy_soon()   # the recordings off the Hub's thread: each is read whole before it goes
+        self.recorder.threaded = True   # from now on its thread writes, and the Hub's only hands packets over (P3B)
+        self._tidy_now_and_then()
         self.loopwatch = LoopWatch()
         self._spawn(self.loopwatch.run(), "the stall watch", again=self.loopwatch.run)
         self._spawn(self._ticker(), "the once-a-second work", again=self._ticker)
