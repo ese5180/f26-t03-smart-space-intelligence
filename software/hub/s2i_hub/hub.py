@@ -2255,6 +2255,8 @@ class Hub:
         self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings,
                                              self.rooms.radar(), self.rooms.walls())
         self.replay_hidden = False
+        # an open page keeps what it was sent: told, it lets go of the replay's events and figures too (review of P3O)
+        self._publish({"type": "replay_reset"})
         if not running or name not in self.recordings():
             return
         self.start_replay(name, source.speed, None if source.at_ms is None else source.at_ms + REPLAY_LEAD_MS)

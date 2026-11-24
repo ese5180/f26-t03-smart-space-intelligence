@@ -551,6 +551,15 @@ function renderReplayControls() {
   $('replay-time').textContent = `${time(at)} of ${time(replay.first_ms).slice(0, 5)}–${time(replay.last_ms).slice(0, 5)}`;
 }
 
+// Agreement withdrawn with a recording played: the Hub has let go of what it showed under what was agreed before, and
+// this page lets go too, of the figures, Recent and History's list, and asks again (review of P3O: Recent still said
+// someone entered the bed). Choosing the replay again starts every list of it afresh and drops answers still to come.
+function replayReset() {
+  if (selected !== REPLAY_TAB) return;
+  eventsOf = null;
+  selectSource(REPLAY_TAB);
+}
+
 async function seekReplay() {
   seeking = false;
   const replay = hub?.replay;
@@ -2366,6 +2375,8 @@ function connect() {
       }
       chooseDefault();
       render();
+    } else if (message.type === 'replay_reset') {
+      replayReset();
     } else if (message.type === 'voice') {
       voicePage.heard(message);
     } else if (message.type === 'shape') {

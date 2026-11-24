@@ -429,6 +429,24 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([z["tracks"] for z in self.hub.states["replay"].snapshot(10**12)["zones"]], [[]])
         self.assertFalse(self.hub.replay_running(), "ended, it stays ended")
 
+    async def test_agreement_withdrawn_tells_open_pages_to_let_go_of_the_replay(self):
+        """Review of P3O: the Hub cleared the replay, and an open page still showed its bed events in Recent."""
+        target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
+        await self.play([self.frame(i, 1000 + i * 100, [target]) for i in range(10)])
+        page = self.hub.subscribe()
+        self.hub.update_settings({"routines": {"night_on": False}})
+        told = []
+        while not page.empty():
+            told.append(page.get_nowait().get("type"))
+        self.assertIn("replay_reset", told)
+
+    def test_an_open_page_told_of_a_reset_lets_go_of_the_replay(self):
+        from tests.test_care_words import runtime
+        from tests.test_review15 import run_js
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        self.assertEqual(run_js("replay_reset.js", "app.js"), {"replay": [["replay", None]], "gw-1": []})
+
     async def test_agreement_withdrawn_with_the_recording_gone_still_takes_the_people_out(self):
         """Review of P3N: paused, its recording no longer to be found, the old replay stayed with the bed occupied."""
         target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
