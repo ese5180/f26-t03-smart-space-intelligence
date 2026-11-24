@@ -685,11 +685,23 @@ static int open_listener(void)
 	return sock;
 }
 
+/*
+ * The Hub says HELLO every 10 s. A receiver that has sent nothing for CLIENT_IDLE_MS is gone: a computer that changed
+ * networks may never send its RST, and until Zephyr's retransmissions ran out every new connection from the Hub was
+ * turned away, the room unwatched all that time (review C3-10, B-061). It is let go, and a new one may take its place.
+ */
+#define CLIENT_IDLE_MS 30000
+static int64_t client_heard_ms;   /* when the receiver last sent anything, or connected */
+
 static void accept_client(void)
 {
 	int accepted = zsock_accept(listener, NULL, NULL);
 	if (accepted < 0) { return; }
-	/* One active receiver. A second connection does not evict its session. */
+	/* One active receiver: a second connection does not evict a session that is alive */
+	if (client >= 0 && k_uptime_get() - client_heard_ms > CLIENT_IDLE_MS) {
+		LOG_WRN("TCP receiver silent %lld ms: let go for a new one", k_uptime_get() - client_heard_ms);
+		close_client();
+	}
 	if (client >= 0) { zsock_close(accepted); return; }
 	/* 50 ms cut the session on the hotspot about every 100 s; a frame is 100 ms apart anyway. */
 	struct timeval timeout = {.tv_sec = 0, .tv_usec = 200000};
@@ -701,6 +713,7 @@ static void accept_client(void)
 		return;
 	}
 	client = accepted;
+	client_heard_ms = k_uptime_get();
 	tcp_used = 0;
 	tcp_registered = false;
 	batch_dropped();
@@ -712,6 +725,7 @@ static void tcp_incoming(void)
 {
 	int n = zsock_recv(client, tcp_input + tcp_used, sizeof(tcp_input) - tcp_used, 0);
 	if (n <= 0) { close_client(); return; }
+	client_heard_ms = k_uptime_get();
 	tcp_used += n;
 	while (tcp_used >= LAN_HEADER) {
 		size_t payload = sys_get_be16(tcp_input + 18);
@@ -768,6 +782,10 @@ static void worker(void *a, void *b, void *c)
 		/* While the rest of a batch is still going nothing new can join it: frames were taken off the queue 16 a
 		 * round and dropped, up to 2 s of radar (review of 11/23, B-060). They wait in the queue instead, behind the
 		 * rest, which is tried again first. */
+		if (client >= 0 && k_uptime_get() - client_heard_ms > CLIENT_IDLE_MS) {
+			LOG_WRN("TCP receiver silent %lld ms: let go", k_uptime_get() - client_heard_ms);
+			close_client();
+		}
 		if (tail_waiting) { flush_tcp(); }
 		for (int i = 0; i < 16 && !tail_waiting && k_msgq_get(&frames, &message, K_NO_WAIT) == 0; ++i) {
 			struct s2i_rx_stream *stream = message.origin ? &streams[message.origin - 1] : NULL;

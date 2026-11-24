@@ -194,6 +194,52 @@ struct binding {
 };
 static struct binding bindings[S2I_ROLES];
 static struct k_spinlock bind_lock;
+/* Kept in flash, like the radar switch: in memory only, a gateway restarted took any node until the Hub said again,
+ * and two rooms' gateways restarted together could each take the other's radar (review C3-15, B-066). A save that
+ * failed is tried again each round. */
+static atomic_t bind_unsaved;   /* a bit for each role whose binding is still to be kept */
+
+#ifdef CONFIG_SETTINGS
+static int bind_setting(const char *name, size_t len, settings_read_cb read, void *arg)
+{
+	struct binding b;
+	int role = name != NULL && name[0] >= '0' && name[0] < '0' + S2I_ROLES && name[1] == '\0' ? name[0] - '0' : -1;
+
+	if (role < 0) { return -ENOENT; }
+	if (len != sizeof(b) || read(arg, &b, sizeof(b)) != sizeof(b) || b.mode > S2I_BIND_EXCEPT || b.count > S2I_BIND_MAX ||
+	    (b.mode == S2I_BIND_ONLY && b.count == 0)) {
+		LOG_WRN("role=%d binding in flash not readable: any node until the Hub says", role);
+		return -EINVAL;
+	}
+	k_spinlock_key_t key = k_spin_lock(&bind_lock);
+	bindings[role] = b;
+	k_spin_unlock(&bind_lock, key);
+	LOG_INF("role=%d binding from flash: mode=%u count=%u", role, b.mode, b.count);
+	return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(s2i_bind, "s2i_bind", NULL, bind_setting, NULL, NULL);
+#endif
+
+static void save_bindings(void)
+{
+#ifdef CONFIG_SETTINGS
+	for (int role = 0; role < S2I_ROLES; ++role) {
+		if (!(atomic_get(&bind_unsaved) & BIT(role))) { continue; }
+		atomic_and(&bind_unsaved, ~BIT(role));   /* a bind meanwhile sets it again */
+		k_spinlock_key_t key = k_spin_lock(&bind_lock);
+		struct binding b = bindings[role];
+		k_spin_unlock(&bind_lock, key);
+		char name[] = "s2i_bind/0";
+		name[sizeof(name) - 2] = (char)('0' + role);
+		int err = settings_save_one(name, &b, sizeof(b));
+		if (err) {
+			atomic_or(&bind_unsaved, BIT(role));
+			static int64_t said;
+			if (k_uptime_get() - said > 60000) { LOG_WRN("role=%d binding not kept in flash: %d; trying again", role, err); said = k_uptime_get(); }
+		}
+	}
+#endif
+}
 
 static bool allowed(int role, const bt_addr_le_t *addr)
 {
@@ -828,6 +874,7 @@ static void control(void *a, void *b, void *c)
 		}
 		save_radar_switch();
 		save_receiver_stop();
+		save_bindings();
 		/* The radar's link as the switch says, whatever events were lost or came in quick turn (B-040) */
 		struct peer *r = &peers[S2I_ROLE_RADAR];
 		bool want = atomic_get(&radar_wanted);
@@ -993,6 +1040,7 @@ int s2i_ble_bind(uint8_t role, uint8_t mode, const uint8_t *addrs, uint8_t count
 	k_spinlock_key_t key = k_spin_lock(&bind_lock);
 	bindings[role] = b;
 	k_spin_unlock(&bind_lock, key);
+	atomic_or(&bind_unsaved, BIT(role));   /* kept by the control thread's next round */
 	LOG_INF("role=%u binding mode=%u count=%u", role, mode, count);
 	struct event e = {.type = EV_BIND, .role = role};
 	/* Not post(), as for a light command: a full queue must not close the links */
