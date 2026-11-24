@@ -22,6 +22,12 @@ const BAD = '#b3261e';
 
 const snap = (value) => Number((Math.round(value / SNAP_M) * SNAP_M).toFixed(2));
 const copy = (value) => JSON.parse(JSON.stringify(value));
+// A room as text with each object's keys in one order, its lists in theirs: the room the Hub sends back saved has the
+// same values in another order, and was taken for changed (Codex's review P2M, B-132)
+const sameOrder = (value) => Array.isArray(value) ? value.map(sameOrder)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sameOrder(value[key])]))
+  : value;
+const asSaved = (shape) => JSON.stringify(sameOrder(shape));
 
 function lineCross(a, da, b, db) {
   const det = da[0] * db[1] - da[1] * db[0];
@@ -41,6 +47,7 @@ export class RoomEditor {
     this.gesture = null;
     this.past = [];
     this.future = [];
+    this.edits = 0;   // each change, undo and redo counted: a save answered after one keeps the history it made
     this.problem = '';
     canvas.addEventListener('pointerdown', (e) => this.down(e));
     canvas.addEventListener('pointermove', (e) => this.move(e));
@@ -54,7 +61,7 @@ export class RoomEditor {
   }
 
   get dirty() {
-    return JSON.stringify(this.shape) !== this.saved;
+    return asSaved(this.shape) !== this.saved;
   }
 
   get walls() {
@@ -64,13 +71,13 @@ export class RoomEditor {
   // The room saved, with the draft over it kept as it is, its undo too: changed since it was sent, the changes are
   // still to save (Codex's review P2L, B-132)
   markSaved(shape) {
-    this.saved = JSON.stringify({...copy(shape), lights: copy(shape.lights ?? [])});
+    this.saved = asSaved({...copy(shape), lights: copy(shape.lights ?? [])});
     this.onChange();
   }
 
   load(shape) {
     this.shape = {...copy(shape), lights: copy(shape.lights ?? [])};
-    this.saved = JSON.stringify(this.shape);
+    this.saved = asSaved(this.shape);
     this.selected = null;
     this.past = [];
     this.future = [];
@@ -89,6 +96,7 @@ export class RoomEditor {
   }
 
   remember() {
+    this.edits += 1;
     this.past.push(JSON.stringify(this.shape));
     if (this.past.length > UNDO_LIMIT) this.past.shift();
     this.future = [];
@@ -96,6 +104,7 @@ export class RoomEditor {
 
   restore(from, to) {
     if (!from.length) return;
+    this.edits += 1;
     to.push(JSON.stringify(this.shape));
     this.shape = JSON.parse(from.pop());
     this.selected = null;
@@ -464,6 +473,7 @@ export class RoomEditor {
       return;
     }
     if (walls) this.fitToWalls();
+    this.edits += 1;
     this.past.push(gesture.before);
     if (this.past.length > UNDO_LIMIT) this.past.shift();
     this.future = [];

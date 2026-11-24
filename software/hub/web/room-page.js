@@ -210,11 +210,13 @@ export class RoomPage {
   // The room saved, taken here: in the editor, over what it held when the request was sent; changed since, the changes
   // stay over it, still to save, their undo with them (Codex's review P2L, B-132). Under the editor, if the page is
   // open, what it shows (Codex's review P2J); off the page, the app shows the room on Home.
-  tookSaved(shape, previous, sent) {
+  tookSaved(shape, previous, sent, edits) {
     this.custom = shape;
     this.previous = previous;
     const saved = shape ?? this.sample();
-    if (JSON.stringify(this.editor.shape) === sent) this.editor.load(saved);
+    // nothing done since it was sent, history included: changed and undone while it was out, the redo was lost
+    // (Codex's review P2M)
+    if (this.editor.edits === edits && JSON.stringify(this.editor.shape) === sent) this.editor.load(saved);
     else this.editor.markSaved(saved);
     if (!this.editor.open) return;
     if (this.editor.dirty) this.stage.setShape(this.editor.shape);
@@ -224,6 +226,7 @@ export class RoomPage {
   async save() {
     const numbered = this.numberRead?.();   // as it is sent
     const sent = JSON.stringify(this.editor.shape);
+    const edits = this.editor.edits;
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: sent});
       const body = await response.json().catch(() => null);
@@ -233,7 +236,7 @@ export class RoomPage {
         return;
       }
       if (!this.savedNow(body.shape, numbered, this.previous)) return;
-      this.tookSaved(body.shape, this.previous, sent);
+      this.tookSaved(body.shape, this.previous, sent, edits);
       this.note = 'Saved.';
       this.render();
     } catch {
@@ -254,6 +257,7 @@ export class RoomPage {
       body: 'The room you drew is set aside, and Bring back the room I drew puts it back.'}))) return;
     const numbered = this.numberRead?.();
     const sent = JSON.stringify(this.editor.shape);
+    const edits = this.editor.edits;
     const response = await fetch(API, {method: 'DELETE'});
     if (!response.ok) {
       this.note = 'That did not work. Your room is still in use.';
@@ -261,7 +265,7 @@ export class RoomPage {
       return;
     }
     if (!this.savedNow(null, numbered, true)) return;
-    this.tookSaved(null, true, sent);
+    this.tookSaved(null, true, sent, edits);
     this.note = 'Back to the sample room.';
     this.render();
   }
@@ -269,6 +273,7 @@ export class RoomPage {
   async bringBack() {
     const numbered = this.numberRead?.();
     const sent = JSON.stringify(this.editor.shape);
+    const edits = this.editor.edits;
     const response = await fetch(`${API}/previous`, {method: 'POST'});
     if (!response.ok) {
       this.note = 'There is no room set aside.';
@@ -277,7 +282,7 @@ export class RoomPage {
     }
     const back = (await response.json()).shape;
     if (!this.savedNow(back, numbered, false)) return;
-    this.tookSaved(back, false, sent);
+    this.tookSaved(back, false, sent, edits);
     this.note = 'Your room is back.';
     this.render();
   }

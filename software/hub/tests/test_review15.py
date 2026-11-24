@@ -2419,6 +2419,18 @@ class PageFilesFresh(unittest.TestCase):
         source = (WEB_JS / "app.js").read_text(encoding="utf-8")
         self.assertLess(source.index("\nloadShape();"), source.index("\nsetPage(location.hash.slice(1));"))
 
+    def test_a_room_saved_while_changed_keeps_the_history_made_meanwhile(self):
+        """Codex's review P2M, B-132: changed while the save was out and undone, the room the Hub sent back, its keys in
+        another order, was still taken for changed; changed and undone while it was out, the redo was lost."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        self.assertEqual(run_js("room_saved.js", "room-page.js"), {
+            "order": {"with_chair": {"dirty": True, "undo": 2}, "undone_clean": True},
+            "redo": {"redo": 1, "dirty": False},
+            "plain": {"undo": 0, "dirty": False, "height": 2.1},
+        })
+
     def test_the_room_confirmed_is_of_the_read_asked_last(self):
         """Codex's review P2F, B-132: Room entered again and left before its read came put the room of an earlier visit
         over the newer one Home had read."""
