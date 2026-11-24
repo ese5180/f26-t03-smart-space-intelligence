@@ -16,17 +16,19 @@ $venv = Join-Path $env:USERPROFILE ".s2i\venvs\hub"
 
 # A Python 3.12 environment at $path: by the py launcher where there is one, else by the python on PATH. Without the
 # launcher the arguments were taken as "python python -m venv", and the error said Python 3.12 was missing when it was
-# not; with it, the version was never checked (review C1-13, B-047).
+# not; with it, the version was never checked (review C1-13, B-047). The version is asked before anything is made, so a
+# wrong one leaves nothing to remove: removing what it made took a folder that was there before with it (Codex's
+# review P2O).
 function New-HubVenv([string]$path) {
-    if (Get-Command py -ErrorAction SilentlyContinue) { & py -3.12 -m venv $path }
-    elseif (Get-Command python -ErrorAction SilentlyContinue) { & python -m venv $path }
+    if (Get-Command py -ErrorAction SilentlyContinue) { $python = "py"; $first = @("-3.12") }
+    elseif (Get-Command python -ErrorAction SilentlyContinue) { $python = "python"; $first = @() }
     else { throw "Python 3.12 is needed. Install it from python.org, then run this again." }
-    $made = Join-Path $path "Scripts\python.exe"
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $made)) { throw "Python 3.12 is needed. Install it from python.org, then run this again." }
-    $version = & $made -c "import sys; print('%d.%d' % sys.version_info[:2])"
-    if ($version -ne "3.12") {
-        Remove-Item -LiteralPath $path -Recurse -Force
-        throw "Python 3.12 is needed, and this Python is $version. Install 3.12 from python.org, then run this again."
+    $version = & $python @first -c "import sys; print('%d.%d' % sys.version_info[:2])"
+    if ($LASTEXITCODE -ne 0) { throw "Python 3.12 is needed. Install it from python.org, then run this again." }
+    if ($version -ne "3.12") { throw "Python 3.12 is needed, and the Python found is $version. Install 3.12 from python.org, then run this again." }
+    & $python @first -m venv $path
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $path "Scripts\python.exe"))) {
+        throw "The Python environment could not be made in $path."
     }
 }
 
