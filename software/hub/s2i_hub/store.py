@@ -706,6 +706,8 @@ class Recorder:
         self.closed_ok = False                  # and every file entered closed
         self._reopen_asked = False              # a Hub started again while a closing was under way (reopen)
         self._live = None                       # the recording thread taking work now; None once it has ended
+        self._writing_here = 0                  # writes under way on callers' threads, not threaded (submit)
+        self._written_here = threading.Condition(self._closing)   # said when the last of them is done
         self.free_floor = free_floor
         self.disk_usage = disk_usage
         self.problem = None
@@ -741,12 +743,20 @@ class Recorder:
         Whether it was taken. Not threaded (a Hub that is not running), it is written here and now."""
         try:
             if not self.threaded:
-                # written here and now, under the closing's lock: not once a closing was asked, and no closing begins
-                # while it is written (review P3F: a recorder not threaded opened a new file after it was closed)
+                # written here and now: not once a closing was asked (review P3F: a recorder not threaded opened a new
+                # file after it was closed), and entered as under way, which the closing waits for on its own thread,
+                # not under its lock (review P3G: close(0.05) waited 325 ms on a write)
                 with self._closing:
                     if self._close_asked.is_set():
                         return False
+                    self._writing_here += 1
+                try:
                     return self.write(gateway, packet)
+                finally:
+                    with self._closing:
+                        self._writing_here -= 1
+                        if not self._writing_here:
+                            self._written_here.notify_all()
             if time.monotonic() < self.paused_until:
                 return False
             # whether it is closing, and handing over, one step under the closing's lock: nothing slips in after a closing
@@ -854,6 +864,9 @@ class Recorder:
         """On the recording thread: every file closed and entered, and closed said. Whether the thread ends: it goes on,
         taking work again, when the Hub was started again meanwhile."""
         ok = False
+        with self._closing:   # writes begun here and now before the closing was asked, done first
+            while self._writing_here:
+                self._written_here.wait()
         try:
             with self.lock:
                 for gateway in list(self.files):

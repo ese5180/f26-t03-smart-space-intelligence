@@ -994,6 +994,35 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertEqual(hub.recorder.files, {}, "none open")
             self.assertTrue(hub.recorder.closed.is_set())
 
+    def test_a_recorder_not_threaded_keeps_to_its_closing_time_while_it_writes(self):
+        """Review P3G: a write here and now held the closing's lock, and close(0.05) waited 325 ms for it. The closing
+        waits for it on its own thread, and closes the file it wrote once it is done."""
+        import threading
+        import time as clock
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            self.assertTrue(hub.recorder.submit("gw-1", {"kind": 1, "seq": 0}))
+            real = hub.recorder._write
+
+            def slow(gateway, packet):
+                clock.sleep(.3)
+                return real(gateway, packet)
+            with mock.patch.object(hub.recorder, "_write", slow):
+                writer = threading.Thread(target=hub.recorder.submit, args=("gw-1", {"kind": 1, "seq": 1}))
+                writer.start()
+                clock.sleep(.05)   # the write under way
+                began = clock.monotonic()
+                self.assertFalse(hub.recorder.close(.05), "not done in its time")
+                self.assertLess(clock.monotonic() - began, .2)
+                writer.join(5)
+                self.assertTrue(hub.recorder.closed.wait(5))
+            self.assertTrue(hub.recorder.closed_ok)
+            self.assertEqual(hub.recorder.files, {}, "the file it wrote closed")
+            lines = [json.loads(line) for path in hub.recorder.directory.glob("gw-1-*.jsonl") for line in path.read_bytes().splitlines()]
+            self.assertEqual(sorted(line["seq"] for line in lines), [0, 1])
+            self.assertFalse(hub.recorder.submit("gw-1", {"kind": 1}))
+
     def test_closed_again_after_a_reopen_stays_closed(self):
         """The last asked of the two stands: reopen() and then a closing, both while a slow closing is entering."""
         import time as clock
