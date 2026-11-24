@@ -12,7 +12,9 @@ python -m venv ~/.s2i/venvs/hub
 
 On Windows, `software/hub/install.ps1` does all of this and puts an icon on the desktop.
 
-`app.py` starts the Hub, with practice mode beside the real room, under `s2i_hub/supervise.py`, which starts it again if it stops without being closed, and opens it in a window of its own. Closing the window leaves the Hub running and watching the room; **Close S²I Hub**, in Settings or on the desktop (`stop.ps1`), closes it. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
+For another Windows computer, `packaging/build.ps1` builds a package with everything the Hub runs: its own Python, the voice models, a language model with llama.cpp's `llama-server` to run it, and the signed gateway and radar builds. It needs no Python, Git, LM Studio or nRF Connect SDK there, nor administrator rights. `packaging/make-setup.ps1` makes it into `S2I-Hub-Setup.exe` with its parts. Installing checks every file against the package's manifest, and removing it (Uninstall S2I Hub in the Start menu) leaves the Hub's data and anything that is not its own.
+
+`app.py` starts the Hub, with practice mode beside the real room, under `s2i_hub/supervise.py`, which starts it again if it stops without being closed, and opens it in a window of its own. Closing the window leaves the Hub running and watching the room; **Close S²I Hub**, in Settings or on the desktop (`stop.ps1`), closes it. `app.py --background` starts the Hub without opening its window, as an install does at sign-in. It has no console, so the Hub's output goes to `~/.s2i/hub/hub.log`. `icon.ico` is its desktop icon. `run.py` starts the Hub alone, for **http://127.0.0.1:8785/** in a browser. The gateway accepts one TCP receiver, so stop `software/monitor` first. Other tools should read from the Hub rather than from the gateway.
 
 With no options the Hub searches the computer's own networks for a gateway. It tries TCP 7402 on the /24 around each private address and accepts only a reply in LAN v1, so it finds the gateway again on a new hotspot without a configured address. If a found gateway stops answering, it searches again.
 
@@ -25,6 +27,8 @@ With no options the Hub searches the computer's own networks for a gateway. It t
 | `--images DIR` | Folder of signed gateway images, one folder per release. Default `~/.s2i/private/releases` |
 | `--test-images DIR` | Folder of images that must fail, for the safety tests. Default `~/.s2i/private/releases-test` |
 | `--private DIR` | Where this computer keeps its signing key. Default `~/.s2i/private`. Keep it outside Git |
+| `--radar-images DIR` | The radar node's builds (`radar*.uf2`) the Hub can write to it. Default `releases-xiao` in `--private` |
+| `--llm-server EXE` `--llm-model-file GGUF` | Run this `llama-server` with this model for the sentences the rules cannot place, instead of LM Studio. It runs on the discrete graphics card, or the processor, and ends with the Hub |
 
 ## The room
 
