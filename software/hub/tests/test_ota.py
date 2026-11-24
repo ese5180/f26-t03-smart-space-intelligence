@@ -67,6 +67,31 @@ class Images(unittest.TestCase):
                          "This encrypted image cannot be checked: its build's manifest does not list it")
         self.assertIsNone(self.check(signed())["problem"], "a plain image is told by its own hash, manifest or not")
 
+    def test_a_manifest_of_the_wrong_shape_is_that_images_problem(self):
+        """Codex's review P2R, B-118: files as a list, a string or a number threw, and no image at all was listed; a
+        hash in capitals was taken for the file and its build id dropped."""
+        with tempfile.TemporaryDirectory() as folder:
+            good, odd = Path(folder, "0.3.1"), Path(folder, "0.3.2")
+            good.mkdir()
+            odd.mkdir()
+            data = signed((0, 3, 1), encrypted=True)
+            Path(good, "zephyr.signed.encrypted.bin").write_bytes(data)
+            Path(good, ota.MANIFEST_FILE).write_text(json.dumps({"build_id": "AB" * 10, "files": {
+                "zephyr.signed.encrypted.bin": hashlib.sha256(data).hexdigest().upper()}}), encoding="utf-8")
+            Path(odd, "zephyr.signed.encrypted.bin").write_bytes(signed((0, 3, 2), encrypted=True))
+            Path(odd, "zephyr.signed.bin").write_bytes(signed((0, 3, 2)))
+            for files in (["zephyr.signed.encrypted.bin"], "x", 3):
+                Path(odd, ota.MANIFEST_FILE).write_text(json.dumps({"files": files}), encoding="utf-8")
+                ota._READ.clear()
+                found = {image["version"]: image for image in list_images([folder])}
+                self.assertEqual(found["0.3.1"]["problem"], None, files)
+                self.assertEqual(found["0.3.1"]["build_id"], "ab" * 10, "its build id, the hash in capitals")
+                self.assertEqual(found["0.3.2"]["problem"],
+                                 "This encrypted image cannot be checked: its build's manifest cannot be read", files)
+            plain = read_image(Path(odd, "zephyr.signed.bin"))
+            self.assertIsNone(plain["problem"], "a plain image does not need the manifest")
+            self.assertIsNone(plain["build_id"])
+
     def test_an_image_for_the_layout_before_0_3_0_is_refused(self):
         self.assertEqual(self.check(signed(load=0x20000))["problem"], "This image is not for this gateway")
 

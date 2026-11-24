@@ -109,7 +109,8 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
         if not flags & FLAG_ENCRYPTED and hashlib.sha256(data[:end]).hexdigest() != image["hash"]:
             raise ValueError("The file is damaged")
         image["key_hash"] = tlvs.get(TLV_KEY_HASH, b"").hex()
-        image["build_id"] = manifest_build_id(path, image["sha256"])
+        listed, build_id, unreadable = manifest_listing(path)
+        image["build_id"] = build_id if listed == image["sha256"] else None
         if image["key_hash"] not in keys:
             raise ValueError("This image was not signed with the team's key")
         if image["version"] in WITHDRAWN:
@@ -120,7 +121,8 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
         # by its build's manifest, which lists it as it was made. Unchecked, a damaged one was offered as sound, and
         # the gateway only rolled back (review C3-19, B-118).
         if flags & FLAG_ENCRYPTED:
-            listed = manifest_sha256(path)
+            if unreadable:
+                raise ValueError("This encrypted image cannot be checked: its build's manifest cannot be read")
             if listed is None:
                 raise ValueError("This encrypted image cannot be checked: its build's manifest does not list it")
             if listed != image["sha256"]:
@@ -130,27 +132,37 @@ def read_image(path, keys=(TEAM_KEY_HASH,)):
     return image
 
 
+def manifest_listing(path):
+    """What the build's manifest says of this file, read once: (the SHA-256 it lists for it, the build's id, whether
+    the manifest is there and unreadable). Hashes and ids lowercase, each None when not given. A manifest of the wrong
+    shape is this image's problem, not the whole list's: files as a list or a number threw, and no image was listed
+    (Codex's review P2R, B-118); and a hash in capitals was taken in one place and not the other."""
+    where = Path(path).parent / MANIFEST_FILE
+    if not where.exists():
+        return None, None, False
+    try:
+        made = json.loads(where.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None, True
+    files = made.get("files") if isinstance(made, dict) else None
+    if not isinstance(files, dict):
+        return None, None, True
+    listed = files.get(Path(path).name)
+    found = made.get("build_id")
+    return (listed.lower() if isinstance(listed, str) else None,
+            found.lower() if isinstance(found, str) and len(found) >= 16 else None, False)
+
+
 def manifest_sha256(path):
     """The SHA-256 the build's manifest lists for this file, or None."""
-    try:
-        made = json.loads((Path(path).parent / MANIFEST_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    listed = (made.get("files") or {}).get(Path(path).name) if isinstance(made, dict) else None
-    return listed.lower() if isinstance(listed, str) else None
+    return manifest_listing(path)[0]
 
 
 def manifest_build_id(path, sha256):
     """The build id the build's manifest keeps (the GNU build id of its ELF), only where the manifest lists this very
     file: a manifest beside another file says nothing of it. None when unknown."""
-    try:
-        made = json.loads((Path(path).parent / MANIFEST_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(made, dict) or (made.get("files") or {}).get(Path(path).name) != sha256:
-        return None
-    found = made.get("build_id")
-    return found.lower() if isinstance(found, str) and len(found) >= 16 else None
+    listed, build_id, _ = manifest_listing(path)
+    return build_id if listed is not None and listed == str(sha256).lower() else None
 
 
 def same_build(image, version, build_id):
