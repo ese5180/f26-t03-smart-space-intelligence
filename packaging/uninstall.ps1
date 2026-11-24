@@ -162,6 +162,20 @@ if ($record.menu_made -and (Test-Path -LiteralPath $menu) -and -not (Is-Link $me
     Remove-Item -LiteralPath $menu   # only the folder the install made, and only empty
 }
 
+function Is-Staged($entry, $listed, [string]$listingSha, $staged) {
+    # A copy into .incoming that an install began and did not finish, as the install record says (review P3D: the
+    # suffix alone took anyone's file of that name for the install's): the manifest the install began with, or a file
+    # that very manifest lists, each under its name and ".s2i-partial", and no larger than it is to be
+    if (-not $staged) { return $false }
+    $match = [regex]::Match($entry.name, '^(.+)\.s2i-partial$')
+    if (-not $match.Success) { return $false }
+    $name = $match.Groups[1].Value
+    if ($name -eq "manifest.json") { return [bool]($entry.bytes -le [long]$staged.manifest_bytes) }
+    if (-not $listed -or $listingSha -ne [string]$staged.manifest_sha256) { return $false }
+    $item = $listed[$name]
+    return [bool]($item -and $entry.bytes -le $item.bytes)
+}
+
 # ---- each program copy: the files as its manifest lists them, and what the program made there ----
 foreach ($copy in $copies) {
     $listed = @{}
@@ -174,11 +188,13 @@ foreach ($copy in $copies) {
             }
         } catch { }
     }
+    $staged = if ($copy.name -eq ".incoming") { $record.staging } else { $null }
+    $listingSha = if ($staged -and $listed.Count) { Sha256-Of $listing } else { "" }
     foreach ($entry in $copy.entries | Where-Object { -not $_.dir }) {
         $item = $listed[$entry.name]
         $ours = ($item -and $item.bytes -eq $entry.bytes -and (Sha256-Of $entry.path) -eq $item.sha256) -or (Is-Made $entry) -or
                 ($entry.name -eq "manifest.json" -and $listed.Count) -or
-                ($copy.name -eq ".incoming" -and $entry.name -match '\.s2i-partial$')   # a copy an install began (review P3C)
+                (Is-Staged $entry $(if ($listed.Count) { $listed } else { $null }) $listingSha $staged)   # a copy an install began (P3C, P3D)
         if ($ours -and $entry.name -ne "manifest.json") {
             [IO.File]::Delete($entry.path)
         } elseif (-not $ours) {

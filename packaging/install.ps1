@@ -161,7 +161,28 @@ function Copy-Listing([string]$folder) {
     return $entries
 }
 
-function Sort-Copy([string]$folder, [switch]$Staging) {
+function Is-Staged($entry, $listed, [string]$listingSha, $staged) {
+    # A copy into .incoming that an install began and did not finish, as the install record says (review P3D: the
+    # suffix alone took anyone's file of that name for the install's): the manifest the install began with, or a file
+    # that very manifest lists, each under its name and ".s2i-partial", and no larger than it is to be
+    if (-not $staged) { return $false }
+    $match = [regex]::Match($entry.name, '^(.+)\.s2i-partial$')
+    if (-not $match.Success) { return $false }
+    $name = $match.Groups[1].Value
+    if ($name -eq "manifest.json") { return [bool]($entry.bytes -le [long]$staged.manifest_bytes) }
+    if (-not $listed -or $listingSha -ne [string]$staged.manifest_sha256) { return $false }
+    $item = $listed[$name]
+    return [bool]($item -and $entry.bytes -le $item.bytes)
+}
+
+function Write-Record($record) {
+    # whole or not at all: written beside it, then put in its place
+    $tmp = "$recordPath.tmp"
+    [IO.File]::WriteAllText($tmp, ($record | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath $tmp -Destination $recordPath -Force
+}
+
+function Sort-Copy([string]$folder, $Staged) {
     # What in an old copy is the install's: each file as its own manifest lists it, by size and SHA-256, or one the
     # program made. Anything else, a file someone put there or one changed since, is theirs (review P2V).
     $result = @{ ours = @(); theirs = @(); links = @() }
@@ -172,13 +193,15 @@ function Sort-Copy([string]$folder, [switch]$Staging) {
     $result.links = @($entries | Where-Object { $_.link } | ForEach-Object { $_.name })
     if ($result.links) { return $result }
     $listed = Copy-Listing $folder
+    $listing = Join-Path $folder "manifest.json"
+    $listingSha = if ($Staged -and $listed) { Sha256-Of $listing } else { "" }
     foreach ($entry in $entries) {
         if ($entry.dir) { continue }
         if ($entry.name -eq "manifest.json" -and $listed) { $result.ours += $entry; continue }
         $item = if ($listed) { $listed[$entry.name] } else { $null }
         if ($item -and $item.bytes -eq $entry.bytes -and (Sha256-Of $entry.path) -eq $item.sha256) { $result.ours += $entry }
         elseif (Is-Made $entry) { $result.ours += $entry }
-        elseif ($Staging -and $entry.name -match '\.s2i-partial$') { $result.ours += $entry }   # a copy this install began
+        elseif (Is-Staged $entry $listed $listingSha $Staged) { $result.ours += $entry }   # a copy an install began
         else { $result.theirs += $(if ($item) { "$($entry.name) (changed since it was installed)" } else { $entry.name }) }
     }
     if (-not $listed -and $result.theirs) { $result.unlisted = $true }
@@ -300,7 +323,7 @@ Check-Whole $here $package.files "This copy of S2I Hub"
 # ---- the copies already there: anything in them that is not S2I Hub's stops the install before it changes anything ----
 Say "Checking the copies already there"
 $previousSorted = Sort-Copy $previous
-$incomingSorted = Sort-Copy $incoming -Staging
+$incomingSorted = Sort-Copy $incoming $(if ($record) { $record.staging } else { $null })
 $kept = @($previousSorted.theirs | ForEach-Object { "app.previous\$($_ -replace '/', '\')" }) +
         @($previousSorted.links | ForEach-Object { "app.previous\$($_ -replace '/', '\') (a link)" }) +
         @($incomingSorted.theirs | ForEach-Object { ".incoming\$($_ -replace '/', '\')" }) +
@@ -319,9 +342,15 @@ New-Item -ItemType Directory -Force -Path $Target | Out-Null
 if (-not $record) {
     # the folder is the install's from now on
     $record = [pscustomobject]@{ product = $Product; format = $Format; commit = $null; shortcuts = @() }
-    [IO.File]::WriteAllText($recordPath, ($record | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
+    Write-Record $record
 }
 Remove-Ours $incoming $incomingSorted
+# what is copied, said in the record before the first file: a copy that stops part way is known for the install's by
+# it, and by nothing else (review P3D)
+$listingHere = Join-Path $here "manifest.json"
+$record | Add-Member -Force -NotePropertyName staging -NotePropertyValue ([pscustomobject]@{
+    manifest_sha256 = (Sha256-Of $listingHere); manifest_bytes = (Get-Item -LiteralPath $listingHere).Length; began = (Get-Date).ToString("s") })
+Write-Record $record
 Say "Copying to $incoming"
 foreach ($name in @("manifest.json") + @($package.files.Keys)) {
     # each under a name of its own till it is whole, then given its name: a copy that stops part way leaves no half
@@ -405,9 +434,7 @@ $record = [pscustomobject]@{
     previous = $(if (Test-Path -LiteralPath $previous) { [IO.File]::ReadAllText((Join-Path $previous "manifest.json")) | ConvertFrom-Json | ForEach-Object commit } else { $null })
     shortcuts = @($links + $keptLinks); menu_made = $menuMade
 }
-$tmp = "$recordPath.tmp"
-[IO.File]::WriteAllText($tmp, ($record | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
-Move-Item -LiteralPath $tmp -Destination $recordPath -Force
+Write-Record $record   # and with it the copy is no longer one under way
 
 if ($NoShortcuts) { Say "S2I Hub is installed in $app, with no shortcuts." }
 else { Say "S2I Hub is installed. Open it from the desktop." }
