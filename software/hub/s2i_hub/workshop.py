@@ -142,6 +142,7 @@ def run_tool(command, env, cwd, line):
     finally:
         limit.cancel()
         RUNNING.discard(process)
+        process.stdout.close()   # read to its end, or the tool stopped: a pipe left to the collector (B-112)
 
 
 def source_version(source):

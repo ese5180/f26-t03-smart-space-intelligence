@@ -22,6 +22,7 @@ class OneHubToAFolder(unittest.TestCase):
             finally:
                 first.stdin.close()
                 first.wait(10)
+                first.stdout.close()   # the pipe it printed on (B-112)
             hold(Path(folder)).close()   # free again once it has gone, however it ended
 
 

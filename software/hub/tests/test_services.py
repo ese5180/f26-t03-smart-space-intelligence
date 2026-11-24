@@ -849,6 +849,7 @@ class NotifyTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.server.server_close()   # shutdown stops serving; only this closes the listening socket (B-112)
 
     def setUp(self):
         Receiver.seen.clear()
