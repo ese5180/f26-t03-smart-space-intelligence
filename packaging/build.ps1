@@ -1,39 +1,54 @@
 # Builds the S2I Hub package: a folder that installs the Hub with everything it runs, on a Windows 10/11 x64 computer
 # that has no Python, Git, LM Studio or nRF Connect SDK. Run it on the computer the Hub was developed on:
 #
-#   powershell -ExecutionPolicy Bypass -File packaging\build.ps1 [-Out <folder>] [-NoVoice] [-NoHash]
+#   powershell -ExecutionPolicy Bypass -File packaging\build.ps1 [-Out <folder>] [-NoVoice] [-Commit <commit>]
 #
-# What goes in (packaging plan, sections 2 and 4):
+# What goes in (packaging plan, sections 2 and 4), all of it from one commit and this computer's tools:
 #   runtime\hub     Python 3.12, copied from this computer's install, with the Hub's packages from its environment
 #   runtime\voice   the same Python with the voice assistant's packages (torch with CUDA among them)
-#   software\hub    the Hub from this commit (git archive), without its tests and the developers' body page
-#   models\voice    the voice models: wake word, speech to text, the voice it speaks with, the phrases said ahead
-#   firmware\releases  the signed gateway builds, each only with the files its manifest lists, and not one withdrawn
-#   manifest.json   every file's size and SHA-256, for install.ps1 to check the copy against
-#   install.ps1, uninstall.ps1, Install S2I Hub.cmd
-# What never goes in: signing and encryption keys (only manifest-listed build files are taken from the releases
-# folder), memfault.conf, this computer's rooms, settings, learning and recordings, and 0.3.19.
+#   software\hub    the Hub at the commit (git archive), without its tests and the developers' body page
+#   models\voice    the voice models the voice assistant loads, by name, and nothing else in that folder
+#   firmware\releases  for each signed gateway build not withdrawn: its manifest and its one update image
+#   firmware\radar  the radar node's builds (radar*.uf2), for the Hub's radar update
+#   install.ps1, uninstall.ps1, Install S2I Hub.cmd, from packaging\ at the same commit
+#   manifest.json   every other file's size and SHA-256, which install.ps1 holds the package and the copy to
+# What never goes in: signing and encryption keys, memfault.conf, debug symbols and whole-board images (ELF, HEX), this
+# computer's rooms, settings, learning and recordings, 0.3.19, and the packages' own tests and install records that
+# name this computer's folders.
+#
+# Each build is made in a new folder and named for its commit when it is whole; one already there is never replaced.
 param(
     [string]$Out = (Join-Path (Split-Path (Split-Path $PSScriptRoot)) "build-installer"),
+    [string]$Commit = "HEAD",
     [string]$Python = (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312"),
     [string]$HubVenv = (Join-Path $env:USERPROFILE ".s2i\venvs\hub"),
     [string]$VoiceVenv = (Join-Path $env:USERPROFILE ".s2i\venvs\voice"),
     [string]$VoiceModels = (Join-Path $env:USERPROFILE ".s2i\voice-models"),
     [string]$Releases = (Join-Path $env:USERPROFILE ".s2i\private\releases"),
+    [string]$RadarImages = (Join-Path $env:USERPROFILE ".s2i\private\releases-xiao"),
+    [string[]]$RadarBuilds = @(),   # which of them go in, by file name: a release names them; a preview takes them all
     [switch]$NoVoice,   # a package without the voice assistant: a few hundred MB instead of about 11 GB
-    [switch]$NoHash     # sizes only in the manifest, for a quick look at the layout
+    [switch]$Preview    # a package to try out with something missing: marked so, and install.ps1 takes it only with -Preview
 )
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot
-$stage = Join-Path $Out "S2I Hub"
+$gaps = @()   # what a preview lacks
 $withdrawn = @("0.3.19")   # as s2i_hub/ota.py WITHDRAWN: never installed, never shipped
+# The voice models by the names the voice worker loads (s2i_hub/voice/worker.py): the wake word, both ways of writing
+# down what is said, telling voices apart, the phrases said ahead, the keyword lists and the two Hugging Face models
+$voiceNames = @("sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20", "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
+    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09", "speaker", "phrases", "wake-keywords.txt",
+    "stop-keywords.txt", "hf\models--Qwen--Qwen3-ASR-0.6B-hf", "hf\models--Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice")
+# The one file of a gateway build that the Hub sends: the encrypted image where the build made one
+$imageNames = @("zephyr.signed.encrypted.bin", "zephyr.signed.bin")
 
 function Step([string]$text) { Write-Output ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $text) }
+function Long([string]$path) { if ($path.StartsWith('\\?\')) { return $path } return '\\?\' + $path }
 
 function Copy-Tree([string]$from, [string]$to, [string[]]$skipDirs = @(), [string[]]$skipFiles = @()) {
-    # robocopy: exit codes below 8 are success
-    $rcArgs = @($from, $to, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/R:1", "/W:1")
+    # robocopy: exit codes below 8 are success. /XJ: no junction or link is followed
+    $rcArgs = @($from, $to, "/E", "/XJ", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/R:1", "/W:1")
     if ($skipDirs.Count) { $rcArgs += "/XD"; $rcArgs += $skipDirs }
     if ($skipFiles.Count) { $rcArgs += "/XF"; $rcArgs += $skipFiles }
     & robocopy @rcArgs | Out-Null
@@ -52,11 +67,23 @@ function Runtime([string]$venv, [string]$to) {
         (Join-Path $Python "Tools"), (Join-Path $Python "Doc"), (Join-Path $Python "Scripts"),
         (Join-Path $Python "include"), (Join-Path $Python "libs"), "__pycache__") @("*.pyc")
     # not the packages' own tests, nor torch's C++ headers (for building extensions): nothing runs them, and they held
-    # the longest paths; their licences stay
+    # the longest paths; their licences stay. Not direct_url.json either: it says where pip took a package from on this
+    # computer (review P2S)
     $packages = Join-Path $venv "Lib\site-packages"
-    Copy-Tree $packages (Join-Path $to "Lib\site-packages") @("__pycache__", "tests", (Join-Path $packages "torch\include")) @("*.pyc")
+    Copy-Tree $packages (Join-Path $to "Lib\site-packages") @("__pycache__", "tests", (Join-Path $packages "torch\include")) @("*.pyc", "direct_url.json")
     $made = & (Join-Path $to "python.exe") -E -s -c "import sys; print('%d.%d.%d' % sys.version_info[:3])"
     if ($LASTEXITCODE -ne 0 -or $made -ne (Version-Of $venv)) { throw "the Python in $to does not run as $(Version-Of $venv)" }
+}
+
+function Imports([string]$python, [string[]]$modules) {
+    # the package's own Python, isolated from this computer's: what the Hub needs must import from the package alone
+    $code = "import importlib, sys`nbad = []`nfor m in sys.argv[1:]:`n    try: importlib.import_module(m)`n    except Exception as e: bad.append(m + ': ' + repr(e))`nprint('\n'.join(bad))"
+    $bad = & $python -E -s -I -c $code @modules
+    if ($LASTEXITCODE -ne 0 -or $bad) {
+        if (-not $Preview) { throw "the package's Python at $python cannot import: $bad" }
+        Write-Warning "a preview: the package's Python cannot import: $bad"
+        $script:gaps += "$bad"
+    }
 }
 
 if (-not (Test-Path (Join-Path $Python "python.exe"))) { throw "no Python at $Python" }
@@ -64,35 +91,58 @@ foreach ($venv in @($HubVenv) + $(if ($NoVoice) { @() } else { @($VoiceVenv) }))
     $base = (Get-Content -LiteralPath (Join-Path $venv "pyvenv.cfg") | Where-Object { $_ -match '^home\s*=' }) -replace '^home\s*=\s*', ''
     if ((Resolve-Path $base).Path -ne (Resolve-Path $Python).Path) { throw "$venv was made from $base, not $Python" }
 }
-$commit = (& git -C $repo rev-parse --short HEAD).Trim()
-if ($LASTEXITCODE -ne 0) { throw "not a Git checkout: $repo" }
+$full = (& git -C $repo rev-parse --verify "$Commit^{commit}").Trim()
+if ($LASTEXITCODE -ne 0 -or $full -notmatch '^[0-9a-f]{40}$') { throw "no commit $Commit in $repo" }
+$short = $full.Substring(0, 8)
 $dirty = & git -C $repo status --porcelain -- software/hub packaging
-if ($dirty) { Write-Warning "software/hub or packaging has changes not committed; the package takes the commit $commit" }
+if ($dirty -and $Commit -eq "HEAD") { Write-Warning "software/hub or packaging has changes not committed; the package takes the commit $short" }
 
-if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$final = Join-Path $Out "S2I Hub $short"
+if (Test-Path -LiteralPath $final) { throw "$final is already there: move it away first, nothing of it is replaced" }
+$stage = Join-Path $Out (".building-{0}-{1}" -f $short, (Get-Date -Format "yyyyMMddHHmmss"))
+New-Item -ItemType Directory -Path $stage | Out-Null
 
-Step "the Hub, from $commit"
-$archive = Join-Path $Out "hub-$commit.tar"
-& git -C $repo archive --format=tar -o $archive HEAD software/hub
+Step "the Hub and the installer, from $full"
+$archive = Join-Path $stage "source.tar"
+& git -C $repo archive --format=tar -o $archive $full software/hub packaging
 if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
-& tar -x -f $archive -C $stage
-if ($LASTEXITCODE -ne 0) { throw "unpacking the Hub failed" }
+$source = Join-Path $stage ".source"
+New-Item -ItemType Directory -Path $source | Out-Null
+& tar -x -f $archive -C $source
+if ($LASTEXITCODE -ne 0) { throw "unpacking the commit failed" }
 Remove-Item -LiteralPath $archive
+New-Item -ItemType Directory -Path (Join-Path $stage "software") | Out-Null
+Move-Item -LiteralPath (Join-Path $source "software\hub") -Destination (Join-Path $stage "software\hub")
 $hub = Join-Path $stage "software\hub"
 foreach ($dev in @("tests", ".vscode", "web\body.html", "web\body.js", "install.ps1")) {
     # the developers' body page is no part of the product (review C5-16, C5-17); install.ps1 is for a checkout
     $path = Join-Path $hub $dev
-    if (Test-Path $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
+foreach ($name in @("install.ps1", "uninstall.ps1", "Install S2I Hub.cmd")) {
+    Move-Item -LiteralPath (Join-Path $source "packaging\$name") -Destination $stage
+}
+Remove-Item -LiteralPath $source -Recurse -Force
 
 Step "Python for the Hub"
 Runtime $HubVenv (Join-Path $stage "runtime\hub")
+# software/hub/requirements.txt, and the Home Assistant link's paho-mqtt, optional there but part of the product
+Imports (Join-Path $stage "runtime\hub\python.exe") @("fastapi", "uvicorn", "websockets", "httpx", "smpclient", "serial",
+    "bleak", "pydantic", "paho.mqtt.client")
 if (-not $NoVoice) {
     Step "Python for the voice assistant"
     Runtime $VoiceVenv (Join-Path $stage "runtime\voice")
     Step "the voice models"
-    Copy-Tree $VoiceModels (Join-Path $stage "models\voice") @((Join-Path $VoiceModels "_download"))
+    foreach ($name in $voiceNames) {
+        $from = Join-Path $VoiceModels $name
+        $to = Join-Path $stage "models\voice\$name"
+        if (Test-Path -LiteralPath $from -PathType Container) { Copy-Tree $from $to }
+        elseif (Test-Path -LiteralPath $from -PathType Leaf) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
+            Copy-Item -LiteralPath $from -Destination $to
+        } else { throw "the voice model $name is not in $VoiceModels" }
+    }
 }
 
 Step "the signed gateway builds"
@@ -102,39 +152,74 @@ foreach ($folder in Get-ChildItem -LiteralPath $Releases -Directory | Sort-Objec
     if (-not (Test-Path $listing) -or (Test-Path (Join-Path $folder.FullName "WITHDRAWN"))) { continue }
     $made = Get-Content -LiteralPath $listing -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($withdrawn -contains $made.version) { continue }
+    $listed = @{}
+    foreach ($entry in $made.files.PSObject.Properties) { $listed[$entry.Name] = ([string]$entry.Value).ToLower() }
+    $image = $imageNames | Where-Object { $listed.ContainsKey($_) } | Select-Object -First 1
+    if (-not $image) { throw "$listing lists no update image" }
+    # only the image the Hub sends, checked against its build's manifest as it is copied
+    $from = Join-Path $folder.FullName $image
+    if ((Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash.ToLower() -ne $listed[$image]) { throw "$from is not the file its manifest lists" }
     $to = Join-Path $stage ("firmware\releases\" + $folder.Name)
     New-Item -ItemType Directory -Force -Path $to | Out-Null
-    foreach ($entry in $made.files.PSObject.Properties) {
-        # only what the build's manifest lists, checked as it is copied: nothing else in the folder goes
-        $from = Join-Path $folder.FullName $entry.Name
-        $hash = (Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash.ToLower()
-        if ($hash -ne ([string]$entry.Value).ToLower()) { throw "$from is not the file its manifest lists" }
-        Copy-Item -LiteralPath $from -Destination $to
-    }
+    Copy-Item -LiteralPath $from -Destination $to
     Copy-Item -LiteralPath $listing -Destination $to
     $shipped += $made.version
 }
 Step ("builds: " + ($shipped -join ", "))
 
-Step "the installer's own files"
-foreach ($name in @("install.ps1", "uninstall.ps1", "Install S2I Hub.cmd")) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage
+Step "the radar node's builds"
+$radar = @(Get-ChildItem -LiteralPath $RadarImages -File -Filter "radar*.uf2" | Sort-Object Name)
+if (-not $radar) { throw "no radar*.uf2 in $RadarImages" }
+if ($RadarBuilds) {
+    $unknown = @($RadarBuilds | Where-Object { $_ -notin ($radar | ForEach-Object Name) })
+    if ($unknown) { throw "not in ${RadarImages}: $($unknown -join ', ')" }
+    $radar = @($radar | Where-Object { $_.Name -in $RadarBuilds })
+} elseif (-not $Preview) {
+    # the folder holds the experiments of weeks: which of them a user is offered is a choice to make, not a default
+    throw "say which radar builds go in: -RadarBuilds <file names from $RadarImages>"
+} else {
+    $script:gaps += "a choice of radar builds (all $($radar.Count) taken)"
 }
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "firmware\radar") | Out-Null
+foreach ($file in $radar) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $stage "firmware\radar") }
+Step ("radar: " + (($radar | ForEach-Object Name) -join ", "))
+
+Step "checking what is in it"
+$root = (Resolve-Path $stage).Path
+$all = @(Get-ChildItem -LiteralPath (Long $root) -Recurse -Force)
+$links = @($all | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+if ($links) { throw ("links in the package: " + (($links | Select-Object -First 5 | ForEach-Object FullName) -join ", ")) }
+$secret = @($all | Where-Object { -not $_.PSIsContainer -and ($_.Name -match '\.(pem|key|elf|hex)$' -or $_.Name -eq "memfault.conf" -or $_.Name -like "gateway-*") } |
+    Where-Object { $_.FullName -notmatch '\\certifi\\cacert\.pem$' })
+if ($secret) { throw ("not for the package: " + (($secret | Select-Object -First 5 | ForEach-Object FullName) -join ", ")) }
+# no record of this computer's folders in what is read as text: install records, path files and the Hub's own
+$here_ = @($env:USERPROFILE, (Split-Path (Split-Path $repo))) | Select-Object -Unique
+$named = @($all | Where-Object { -not $_.PSIsContainer -and $_.Extension -in @(".pth", ".json", ".cfg", ".txt", ".py", ".ps1", ".cmd", ".js", ".html") -and $_.Length -lt 4MB } |
+    Where-Object { $text = [IO.File]::ReadAllText($_.FullName); [bool]($here_ | Where-Object { $text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 }) })
+if ($named) { throw ("files that name this computer's folders: " + (($named | Select-Object -First 5 | ForEach-Object FullName) -join ", ")) }
 
 Step "the manifest"
 $files = [ordered]@{}
 $total = 0
-$root = (Resolve-Path $stage).Path
-foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName) {
-    $name = $file.FullName.Substring($root.Length + 1) -replace '\\', '/'
-    $entry = [ordered]@{ bytes = $file.Length }
-    if (-not $NoHash) { $entry.sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLower() }
-    $files[$name] = $entry
+foreach ($file in $all | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName) {
+    $name = $file.FullName.Substring((Long $root).Length + 1) -replace '\\', '/'
+    $stream = [IO.File]::OpenRead((Long $file.FullName))
+    try { $hash = (([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) | ForEach-Object { $_.ToString("x2") }) -join "" }
+    finally { $stream.Dispose() }
+    $files[$name] = [ordered]@{ bytes = $file.Length; sha256 = $hash }
     $total += $file.Length
 }
 $manifest = [ordered]@{
-    product = "S2I Hub"; commit = $commit; built = (Get-Date).ToString("s"); voice = -not $NoVoice
-    python = (Version-Of $HubVenv); gateway_builds = $shipped; bytes = $total; files = $files
+    product = "S2I Hub"; format = 2; commit = $full; built = (Get-Date).ToString("s"); voice = -not $NoVoice
+    preview = [bool]$Preview; lacks = $gaps
+    python = (Version-Of $HubVenv); gateway_builds = $shipped; radar_builds = @($radar | ForEach-Object Name)
+    bytes = $total; files = $files
 }
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage "manifest.json") -Encoding UTF8
-Step ("done: {0} files, {1:N2} GB in {2}" -f $files.Count, ($total / 1GB), $stage)
+$text = $manifest | ConvertTo-Json -Depth 5
+[IO.File]::WriteAllText((Join-Path $stage "manifest.json"), $text, (New-Object Text.UTF8Encoding $false))
+$digest = (Get-FileHash -LiteralPath (Join-Path $stage "manifest.json") -Algorithm SHA256).Hash.ToLower()
+
+Rename-Item -LiteralPath $stage -NewName (Split-Path $final -Leaf)
+# published beside the download, apart from it, for install.ps1 -ManifestSha256
+[IO.File]::WriteAllText("$final.manifest.sha256", "$digest  manifest.json`n", (New-Object Text.UTF8Encoding $false))
+Step ("done: {0} files, {1:N2} GB in {2}; manifest SHA-256 {3}" -f $files.Count, ($total / 1GB), $final, $digest)
