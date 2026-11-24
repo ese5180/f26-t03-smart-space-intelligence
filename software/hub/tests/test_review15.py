@@ -1706,6 +1706,52 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
             self.assertIsNone(kept["up_at"], older)
             self.assertTrue(kept["left_unseen"], older)
 
+    def test_a_pair_seen_before_the_gateway_started_again_does_not_hide_the_resident_up(self):
+        """Codex's review P2T, B-159: the same as above with the gateway itself started again, its first numbers ahead
+        of its first frame: the new boot had no radar link to compare with, and the last boot's pair kept the
+        resident's getting up unseen (in bed 18.6 s, not 8.6)."""
+        from datetime import datetime
+        from s2i_hub import protocol
+        from s2i_hub.settings import DEFAULTS, merged
+        from s2i_hub.state import GatewayState
+        from tests.test_state import diag, packet, targets
+        other = {**self.BED, "id": "other", "name": "Bed B", "x0": 2.1, "x1": 3.5}
+
+        def night(pair_before):
+            state = GatewayState("gw-1", "gateway", "x", [self.BED, other], merged(DEFAULTS, {"routines": {"night_on": True}}))
+            t0 = int(datetime(2026, 11, 24, 22).timestamp() * 1000)
+            state.connection(True, t0)
+            seq = 0
+
+            def put(n, payload):
+                nonlocal seq
+                seq += 1
+                boot, up = (1, 50_000) if n < 88 else (2, 1000 - 8800)   # started again at frame 88
+                return state.packet({**payload, "gateway_boot_id": boot, "gateway_seq": seq, "gateway_uptime_ms": up + n * 100},
+                                    t0 + n * 100)
+            for n in range(0, 611):
+                if n in (0, 88):
+                    props = dict.fromkeys(protocol.STATUS_FIELDS, 0)
+                    props.update(node_boot_id=81, node_uptime_ms=1000 + n * 100, frame_ms=100)
+                    put(n, {**diag("subscribed"), "link_epoch": 1})
+                    put(n, packet(protocol.NODE_STATUS, source="live_radar", **props))
+                if n <= 35:
+                    people = [{"id": 1, "x_mm": -400, "y_mm": 3300}]
+                    if pair_before:
+                        people.append({"id": 2, "x_mm": 1600, "y_mm": max(3100, 4100 - n * 45)})
+                    put(n, {**targets(seq=seq + 1, frame=100 + n), "targets": people})
+                if n >= 91:
+                    people = [{"id": 1 if n < 105 else 2, "x_mm": -200, "y_mm": min(4050, 2200 + max(0, n - 165) * 100)},
+                              {"id": 3, "x_mm": 2900, "y_mm": min(4050, 2200 + max(0, n - 130) * 100)}]
+                    put(n, {**targets(seq=seq + 1, frame=n - 90), "targets": people})
+                if n % 10 == 0:
+                    state.tick(t0 + n * 100 + 10)
+            return state.routines.night
+        for pair_before in (False, True):
+            seen = night(pair_before)
+            self.assertIsNotNone(seen["up_at"], pair_before)
+            self.assertFalse(seen["left_unseen"], pair_before)
+
     def test_frames_missed_a_while_and_kept_pace_with_are_the_same_run(self):
         """Codex's review 35A: by the bed's edge, held by the walkway at 09:59:57.8; 2.2 s with no frames, the link
         subscribed all along; at 10:00 the same track 1, its frames numbered on as the time went by, further into the

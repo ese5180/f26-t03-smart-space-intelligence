@@ -783,6 +783,10 @@ class GatewayState:
         self.facing = Facing()
         self._reset_info()
         self._new_tracks()
+        # Told by the boot id every packet carries, before this one is used: every pair seen together is of the last
+        # boot, whatever the gateway's software. Kept, a pair of its numbers kept the resident's new number, out of bed
+        # in plain sight, from being taken for them found (Codex's review P2T, B-159).
+        self.together.clear()
         self.awaiting_frame = True
         return [("gateway.rebooted", {"boot_id": p["gateway_boot_id"], "uptime_ms": p["gateway_uptime_ms"]})]
 
