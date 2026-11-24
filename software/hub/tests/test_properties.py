@@ -21,7 +21,7 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
-from s2i_hub.care import ACK_HOLD_MS, ALERT, CHECK, OK, RETURN_MS as KEPT_MS, STILL_M, CareWatch
+from s2i_hub.care import ACK_HOLD_MS, ALERT, CHECK, OK, RETURN_MS as KEPT_MS, RISE_MS, STILL_M, CareWatch, Watch
 from s2i_hub.gestures import BURSTS, COOLDOWN_MS, SETTLE_MS, WALK_M_S, WaveDetector
 from s2i_hub.hub import Config, Hub
 from s2i_hub.insights import Insights, blank_day
@@ -566,7 +566,9 @@ class Gestures(unittest.TestCase):
 
 # Care
 
-UP_THERE_M = 1.0   # someone down seen upright this near where they were has got up (review C2-24)
+UP_THERE_M = 1.0   # someone down seen upright this near where they were...
+RISING_GAP_MS = 500   # ...frame after frame, none further apart than this, has got up: at once, when nobody was asked
+                      # about them yet, and after RISE_MS (care.py) once they were (Codex's review P2P)
 
 
 class CareMachine(RuleBasedStateMachine):
@@ -584,6 +586,7 @@ class CareMachine(RuleBasedStateMachine):
         self.steady = True       # the clock has not gone back
         self.in_view = set()
         self.renamed = []        # a new track taking over from a lost one keeps its concern
+        self.rising = {}         # tracks read upright frame after frame: since when, and their last such frame
         adopt = self.care._adopt
 
         def adopting(track, x, y):
@@ -664,14 +667,25 @@ class CareMachine(RuleBasedStateMachine):
             # someone down stays watched through any frame: lost from sight, carried to another track or key, reset
             # where they moved, but never dropped, unless seen getting up where they were (review C2-24, B-114: B-002
             # to B-006 all passed the tests before)
-            down = [(track, watch) for track, watch in self.care.watches.items()
+            down = [(track, watch, watch.stage) for track, watch in self.care.watches.items()
                     if self.care._down(watch) and not watch.waved_off]
+            for track in list(self.rising):
+                if track not in where or posture not in UPRIGHT or self.now - self.rising[track][1] > RISING_GAP_MS:
+                    del self.rising[track]
+            for track in where:
+                if posture in UPRIGHT:
+                    since = self.rising.get(track, (self.now, self.now))[0]
+                    self.rising[track] = (min(since, self.now), self.now)
             self.take(self.care.frame(targets, motion, lambda track: resting, self.now, lambda x, y: x > 3, lambda track: posture))
             kept = {id(watch) for watch in self.care.watches.values()}
-            for track, watch in down:
+            for track, watch, stage in down:
                 up_there = (track in where and posture in UPRIGHT
-                            and math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) <= UP_THERE_M)
-                assert id(watch) in kept or up_there, "someone down dropped from the watches"
+                            and math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) <= UP_THERE_M
+                            and (stage == OK or self.now - self.rising[track][0] >= RISE_MS))
+                # an abrupt stop, not read on the floor: in view, they moved on, and by a way out with the track gone, they
+                # went out (care.py: only someone read on the floor is kept until seen getting up where they were)
+                moved_on = not watch.floor and (track in where or watch.x > 3)
+                assert id(watch) in kept or up_there or moved_on, "someone down dropped from the watches"
             for track in where:
                 assert not self.care.watches[track].lost, "a track in view called lost"
             self.in_view = set(where)
@@ -737,6 +751,43 @@ class CareMachine(RuleBasedStateMachine):
 
 CareMachine.TestCase.settings = RUN_SETTINGS
 CareRuns = CareMachine.TestCase
+
+
+class CareMachineCatches(unittest.TestCase):
+    """The invariant above, on a CareWatch that ends an alert about someone on the floor at once, in a frame of its
+    own: one frame read standing where they lay may not end it; standing there for RISE_MS may (Codex's review P2P,
+    B-114: the first form of the invariant let it through)."""
+
+    def ends_at_once(self, machine):
+        def frame(*args, **kwargs):
+            notes = []
+            for track, watch in list(machine.care.watches.items()):
+                if watch.stage != OK:   # ended, and a new watch begun for the track, as the real rules do
+                    notes.append(("care.cleared", {**machine.care._detail(track, watch), "reason": "upright"}))
+                    machine.care.watches[track] = Watch(watch.x, watch.y, machine.now)
+            return notes
+        machine.care.frame = frame
+
+    def down_until_the_alert(self):
+        machine = CareMachine()
+        machine.frames(where={0: (1, 2)}, speed=0, posture=FLOOR, resting=False, frames=40, step=2000, hand=False)
+        self.assertEqual(machine.stages, {0: ALERT})
+        return machine
+
+    def test_one_frame_up_where_they_lay_may_not_end_it(self):
+        machine = self.down_until_the_alert()
+        self.ends_at_once(machine)
+        with self.assertRaisesRegex(AssertionError, "someone down dropped"):
+            machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
+
+    def test_up_where_they_lay_for_long_enough_may(self):
+        machine = self.down_until_the_alert()
+        frames = RISE_MS // 100 + 1
+        machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=frames, step=100, hand=False)
+        if machine.stages:   # the real rules may still wait: then they end it now
+            self.ends_at_once(machine)
+            machine.frames(where={0: (1, 2)}, speed=0, posture=STAND, resting=False, frames=1, step=100, hand=False)
+        self.assertEqual(machine.stages, {})
 
 
 class CareTiming(unittest.TestCase):
