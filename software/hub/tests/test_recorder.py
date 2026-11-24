@@ -537,6 +537,154 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertTrue(threads)
             self.assertNotIn(threading.get_ident(), threads)
 
+    def test_a_total_looked_at_again_from_another_thread_never_stops_a_write(self):
+        """Review P3A: a tidy on another thread cleared the total as a write added to it, and the write raised."""
+        import threading
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            stop = threading.Event()
+
+            def again():
+                while not stop.is_set():
+                    hub.recorder.invalidate()
+            other = threading.Thread(target=again)
+            other.start()
+            try:
+                written = [hub.recorder.write("gw-1", {"kind": 1, "seq": n}) for n in range(120)]
+            finally:
+                stop.set()
+                other.join()
+            self.assertTrue(all(written))
+            hub.recorder.close()
+
+    def test_whatever_recording_meets_it_never_raises(self):
+        """The frame is handed to the care rules after it is recorded: nothing may be raised past write (review P3A)."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            with mock.patch.object(hub.recorder, "_keep_to", side_effect=TypeError("unsupported operand")):
+                self.assertFalse(hub.recorder.write("gw-1", {"kind": 1}))
+            self.assertIn("Recording failed", hub.recorder.problem)
+            hub.recorder.close()
+
+    def test_a_tidy_closing_files_does_not_hold_the_hubs_thread_through_the_list(self):
+        """Review P3A: closing files for a smaller room held the recorder's lock through writing the list."""
+        import threading
+        import time as clock
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(5):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+                hub.recorder.write("gw-2", {"kind": 1, "seq": n})
+            real = store.write_registry
+
+            def slow(*args):
+                clock.sleep(.3)
+                return real(*args)
+            with mock.patch.object(store, "write_registry", slow):
+                closing = threading.Thread(target=hub.recorder.close_all)
+                closing.start()
+                clock.sleep(.05)
+                began = clock.monotonic()
+                with hub.recorder.lock:
+                    waited = clock.monotonic() - began
+                closing.join()
+            self.assertLess(waited, .1)
+            self.assertEqual(len([k for k in self.listed(hub.recorder.directory)["files"].values() if k]), 2)
+
+    def test_a_closing_that_could_not_be_entered_is_entered_later_and_goes(self):
+        """Review P3A: the list could not be written as a file was closed; its entry stayed as being written and held
+        the room for good."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(20):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+            path = next(hub.recorder.directory.glob("gw-1-*.jsonl"))
+            with mock.patch.object(store, "change_registry", side_effect=PermissionError("read-only for a moment")):
+                hub.recorder.close()
+            self.assertEqual(self.listed(hub.recorder.directory)["files"][path.name], {})
+            self.assertEqual(len(hub.recorder.to_enter), 1, "kept to be entered")
+            hub.settings.values["privacy"]["max_gb"] = 1 / 1024 ** 3
+            self.assertEqual(hub.tidy_records(), [path.name], "entered, then gone by room")
+
+    def test_an_entry_left_open_that_no_one_here_writes_is_found_from_before(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.directory.mkdir(parents=True, exist_ok=True)
+            stray = hub.recorder.directory / "gw-7-20261101T000000Z.jsonl"
+            stray.write_text("{}\n", encoding="utf-8")
+            store.change_registry(hub.recorder.directory, lambda listed: listed["files"].__setitem__(stray.name, {}))
+            hub.tidy_records()
+            listed = self.listed(hub.recorder.directory)
+            self.assertNotIn(stray.name, listed["files"])
+            self.assertIn(stray.name, listed["earlier"])
+
+    def test_the_page_and_the_hub_take_the_same_recordings_from_before(self):
+        """Review P3A: one found from before then changed was left out of the page's token and kept in the Hub's, and
+        every token the page brought was refused."""
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            records.mkdir()
+            same, changed = records / "gw-1-20261001T000000Z.jsonl", records / "gw-1-20261002T000000Z.jsonl"
+            for path in (same, changed):
+                path.write_text("{}\n", encoding="utf-8")
+            hub = self.hub(folder, 10 ** 9)
+            changed.write_text("{}\n{}\n", encoding="utf-8")
+            status = hub.recordings_status()
+            self.assertEqual(status["earlier_files"], 1)
+            self.assertEqual(hub.adopt_earlier_recordings(status["earlier_token"]), [same.name])
+
+    def test_a_link_in_place_of_a_recording_is_not_followed(self):
+        """Review P3A: the handle was opened on what a link led to, and that was compared and deleted."""
+        import os
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as elsewhere:
+            hub = self.hub(folder, 10 ** 9)
+            path = self.closed_one(hub)
+            known = self.listed(hub.recorder.directory)["files"][path.name]
+            target = Path(elsewhere) / "kept.jsonl"
+            target.write_bytes(path.read_bytes())   # every byte the recording's
+            path.unlink()
+            try:
+                os.symlink(target, path)
+            except OSError as exc:
+                self.skipTest(f"no symbolic links here: {exc}")
+            self.assertEqual(store.delete_if_same(path, known), "changed")
+            self.assertTrue(target.exists())
+            self.assertNotIn(path, store.recordings_in(hub.recorder.directory)["own"])
+
+    @unittest.skipUnless(__import__("os").name == "nt", "a Windows junction")
+    def test_a_junction_in_place_of_a_recording_is_not_followed(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as elsewhere:
+            hub = self.hub(folder, 10 ** 9)
+            path = self.closed_one(hub)
+            known = self.listed(hub.recorder.directory)["files"][path.name]
+            kept = Path(elsewhere) / "kept.txt"
+            kept.write_text("someone else's", encoding="utf-8")
+            path.unlink()
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(path), elsewhere], check=True, capture_output=True)
+            try:
+                self.assertIn(store.delete_if_same(path, known), ("changed", "busy"))
+                self.assertTrue(kept.exists())
+                self.assertNotIn(path, store.recordings_in(hub.recorder.directory)["own"])
+                hub.settings.values["privacy"]["max_gb"] = 1 / 1024 ** 3   # a room it would have to go for
+                self.assertEqual(hub.tidy_records(), [])
+                self.assertTrue(kept.exists())
+            finally:
+                subprocess.run(["cmd", "/c", "rmdir", str(path)], check=True)   # the junction only, never /s
+
+    def test_a_recording_reached_another_way_is_not_deleted_there(self):
+        """The handle's own file must be in the recordings' folder: one named through another folder is not."""
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as elsewhere:
+            hub = self.hub(folder, 10 ** 9)
+            path = self.closed_one(hub)
+            known = self.listed(hub.recorder.directory)["files"][path.name]
+            self.assertEqual(store.delete_if_same(path, known, directory=elsewhere), "changed")
+            self.assertTrue(path.exists())
+
     def test_with_no_room_at_all_recording_pauses_and_says_why(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder, 10)

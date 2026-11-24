@@ -467,6 +467,10 @@ export class SettingsPage {
         + `${one ? 'is' : 'are'} kept, and not counted against the limits, until you apply them to ${one ? 'it' : 'them'}.`);
     }
     if (room.others_bytes) parts.push(`Other files in the folder take ${size(room.others_bytes)}, and stay.`);
+    if (room.busy_files) {
+      parts.push(`${room.busy_files} of the Hub's recordings could not be deleted because another program has `
+        + `${room.busy_files === 1 ? 'it' : 'them'} open; ${room.busy_files === 1 ? 'it goes' : 'they go'} once closed.`);
+    }
     if (room.problem) parts.push(room.problem);
     line.textContent = parts.join(' ');
     button.textContent = `Apply retention limits to earlier recordings (${room.earlier_files})`;

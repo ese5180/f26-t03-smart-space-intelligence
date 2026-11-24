@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import threading
 import time
@@ -375,26 +376,36 @@ def _read_whole(stream):
     return digest.hexdigest()
 
 
-def delete_if_same(path, known):
-    """Deletes the recording at path only while every byte of it is the closed recording known: read whole and deleted
-    through one handle that no one else can write, rename or delete it by meanwhile (review P2Z). Returns "deleted",
-    "changed" (kept: not as the Hub closed it) or "busy" (kept for now: open elsewhere, or not to be read or deleted).
-    It reads the whole file: run it off the Hub's thread."""
+def _plain(seen):
+    """A plain file, not a link or any other reparse point (a junction, a symbolic link)."""
+    return stat.S_ISREG(seen.st_mode) and not getattr(seen, "st_file_attributes", 0) & 0x400
+
+
+def delete_if_same(path, known, directory=None):
+    """Deletes the recording at path only while it is a plain file in directory (by default the one it is named in) and
+    every byte of it is the closed recording known: read whole and deleted through one handle that no one else can
+    write, rename or delete it by meanwhile (review P2Z), opened on the file itself, never through a link to another
+    (review P3A). Returns "deleted", "changed" (kept: not as the Hub closed it, or not a plain file there) or "busy"
+    (kept for now: open elsewhere, or not to be read or deleted). It reads the whole file: run it off the Hub's thread."""
+    path = Path(path)
+    home = os.path.normcase(os.path.realpath(directory if directory is not None else path.parent))
     if not _closed_ok(known):
         return "changed"
     if os.name == "nt":
-        return _delete_if_same_windows(path, known)
-    # elsewhere: read through one descriptor, and deleted only if the name still leads to that file
+        return _delete_if_same_windows(path, known, home)
+    # elsewhere: read through one descriptor opened on the name itself, and deleted only if the name still leads to it
     try:
-        fd = os.open(path, os.O_RDONLY)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError:
         return "busy"
     try:
         with os.fdopen(fd, "rb") as stream:
             held = os.fstat(stream.fileno())
+            if not _plain(held) or os.path.normcase(os.path.realpath(path.parent)) != home:
+                return "changed"
             if held.st_size != known["bytes"] or _read_whole(stream) != known["sha256"]:
                 return "changed"
-            now = os.stat(path)
+            now = os.lstat(path)
             if (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) != (held.st_dev, held.st_ino, held.st_size, held.st_mtime_ns):
                 return "changed"
             os.unlink(path)
@@ -403,7 +414,7 @@ def delete_if_same(path, known):
         return "busy"
 
 
-def _delete_if_same_windows(path, known):
+def _delete_if_same_windows(path, known, home):
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -412,9 +423,13 @@ def _delete_if_same_windows(path, known):
     kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
                                      wintypes.DWORD, wintypes.HANDLE]
     kernel32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-    generic_read, delete, share_read, open_existing, sequential = 0x80000000, 0x00010000, 0x1, 3, 0x08000000
-    # others may read it while it is checked, never write, rename or delete it
-    handle = kernel32.CreateFileW(str(path), generic_read | delete, share_read, None, open_existing, sequential, None)
+    kernel32.GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.GetFinalPathNameByHandleW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    generic_read, delete, share_read, open_existing = 0x80000000, 0x00010000, 0x1, 3
+    sequential, open_reparse_point = 0x08000000, 0x00200000
+    # the name itself, not what a link leads to; others may read it while it is checked, never write, rename or delete it
+    handle = kernel32.CreateFileW(str(path), generic_read | delete, share_read, None, open_existing,
+                                  sequential | open_reparse_point, None)
     if handle is None or handle == ctypes.c_void_p(-1).value:
         return "busy"
     try:
@@ -423,6 +438,23 @@ def _delete_if_same_windows(path, known):
         kernel32.CloseHandle(handle)
         return "busy"
     with os.fdopen(fd, "rb") as stream:   # closing it closes the handle, and deletes the file if it was marked so
+
+        class Info(ctypes.Structure):   # BY_HANDLE_FILE_INFORMATION, as far as its attributes
+            _fields_ = [("attributes", wintypes.DWORD), ("rest", ctypes.c_byte * 48)]
+        info = Info()
+        if not kernel32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+            return "busy"
+        if info.attributes & (0x400 | 0x10):   # a reparse point (a link) or a folder: not a recording the Hub wrote
+            return "changed"
+        # and the file the handle is on is in the recordings' own folder
+        final = ctypes.create_unicode_buffer(32768)
+        if not kernel32.GetFinalPathNameByHandleW(handle, final, len(final), 0):
+            return "busy"
+        name = final.value
+        prefix, unc = "\\\\?\\", "\\\\?\\UNC\\"
+        name = "\\\\" + name[len(unc):] if name.startswith(unc) else name[len(prefix):] if name.startswith(prefix) else name
+        if os.path.normcase(os.path.dirname(name)) != home:
+            return "changed"
         try:
             if os.fstat(stream.fileno()).st_size != known["bytes"] or _read_whole(stream) != known["sha256"]:
                 return "changed"
@@ -461,9 +493,10 @@ def forget_recordings(directory, names):
 
 def recordings_in(directory):
     """What is in the folder: this Hub's recordings (path -> what is known of it: {} while it is written), those found
-    from before (the same), and the bytes of each part. A recording no longer the size it was closed at is not taken
-    for the Hub's; the whole check is made before anything is deleted (same_file). With a list that cannot be read,
-    nothing is the Hub's."""
+    from before that are still as they were found (the same; the ones the user is asked about, review P3A), and the
+    bytes of each part. Only plain files are recordings: a link is not (review P3A). A closed recording no longer the
+    size it was closed at is not taken for the Hub's; every byte is checked before anything is deleted
+    (delete_if_same). With a list that cannot be read, nothing is the Hub's."""
     directory = Path(directory)
     found = {"own": {}, "earlier": {}, "own_bytes": 0, "earlier_bytes": 0, "others_bytes": 0, "problem": None}
     try:
@@ -475,20 +508,23 @@ def recordings_in(directory):
     except OSError:
         return found
     for path in entries:
+        if path.name in (REGISTRY, REGISTRY + ".tmp"):
+            continue
         try:
-            if not path.is_file() or path.name in (REGISTRY, REGISTRY + ".tmp"):
-                continue
-            size = path.stat().st_size
+            seen = os.lstat(path)
         except OSError:
             continue
-        for part in ("own", "earlier"):
-            known = listed["files" if part == "own" else "earlier"].get(path.name)
-            if known is not None and (not known or known.get("bytes") == size):
-                found[part][path] = known
-                found[part + "_bytes"] += size
-                break
+        if stat.S_ISDIR(seen.st_mode):
+            continue
+        own, earlier = listed["files"].get(path.name), listed["earlier"].get(path.name)
+        if _plain(seen) and own is not None and (not own or own.get("bytes") == seen.st_size):
+            found["own"][path] = own
+            found["own_bytes"] += seen.st_size
+        elif _plain(seen) and earlier is not None and _seen(seen) == earlier:
+            found["earlier"][path] = earlier
+            found["earlier_bytes"] += seen.st_size
         else:
-            found["others_bytes"] += size
+            found["others_bytes"] += seen.st_size
     return found
 
 
@@ -551,17 +587,23 @@ def begin_registry(directory):
         change_registry(directory, close_up)
 
 
+def earlier_shown(directory):
+    """The recordings from before the page shows and the limits are applied to: those still as they were found."""
+    return {path.name: known for path, known in recordings_in(directory)["earlier"].items()}
+
+
 def adopt_earlier(directory, token=None):
-    """The recordings found from before, still as they were found, taken for this Hub's: each read whole, and from the
-    next tidy on deleted by age and by room like its own. Those changed since are left as anybody's. With token, only
-    while they are those the user was shown (earlier_token), else EarlierChanged and nothing taken. Reads every byte of
+    """The recordings found from before that are still as they were found (earlier_shown), taken for this Hub's: each
+    read whole, and from the next tidy on deleted by age and by room like its own. Those on the list no longer as they
+    were found are left as anybody's. With token, only while those are the ones the user was shown (earlier_token),
+    else EarlierChanged and nothing taken: the page and this take them the same way (review P3A). Reads every byte of
     them: run it off the Hub's thread. Returns the names taken."""
     directory = Path(directory)
-    listed = read_registry(directory) or {"earlier": {}}
-    if token is not None and earlier_token(listed["earlier"]) != token:
+    shown = earlier_shown(directory)
+    if token is not None and earlier_token(shown) != token:
         raise EarlierChanged("the recordings from before have changed since they were shown")
     read = {}
-    for name, known in listed["earlier"].items():
+    for name, known in shown.items():
         try:
             now = file_identity(directory / name)
         except OSError:
@@ -570,17 +612,45 @@ def adopt_earlier(directory, token=None):
     taken = []
 
     def adopt(new):
-        if token is not None and earlier_token(new["earlier"]) != token:
+        if token is not None and earlier_token(earlier_shown(directory)) != token:
             raise EarlierChanged("the recordings from before have changed since they were shown")
         for name, now in read.items():
-            if new["earlier"].get(name) != listed["earlier"][name]:
-                continue   # changed on the list meanwhile: left for the next time
+            if new["earlier"].get(name) != shown[name] or now is None:
+                continue   # changed meanwhile: left as it is
             del new["earlier"][name]
-            if now is not None:
-                new["files"][name] = now
-                taken.append(name)
+            new["files"][name] = now
+            taken.append(name)
+        # those no longer as they were found were not shown: off the list, plain files that are anybody's
+        for name in [name for name in new["earlier"] if name not in shown]:
+            del new["earlier"][name]
     change_registry(directory, adopt)
     return taken
+
+
+def settle_left_open(directory, keep):
+    """Entries for files being written that no recorder here is writing or still to enter (keep(), asked while the
+    list is held): found from before, as they are now, or off the list when gone. A closing that could not be entered
+    held the room for good (review P3A)."""
+    directory = Path(directory)
+    moved = []
+
+    def settle(listed):
+        held = keep()
+        for name, known in list(listed["files"].items()):
+            if known or name in held:
+                continue
+            del listed["files"][name]
+            try:
+                seen = os.lstat(directory / name)
+            except OSError:
+                continue
+            if _plain(seen):
+                listed["earlier"][name] = _seen(seen)
+                moved.append(name)
+    listed = read_registry(directory)
+    if listed and any(not known for known in listed["files"].values()):
+        change_registry(directory, settle)
+    return moved
 
 
 class Recorder:
@@ -589,7 +659,13 @@ class Recorder:
     tidied, and grew by up to 1.4 GB a day (fifth review, 11/21).
 
     Recording never stops the room being watched. A full disk, or a file that cannot be written, pauses recording for
-    PAUSE_S and says why in problem; before, the write raised before the frame reached the care rules."""
+    PAUSE_S and says why in problem; before, the write raised before the frame reached the care rules. Nothing it
+    meets is raised past write (review P3A: a total cleared from another thread raised TypeError, and the frame never
+    reached the care rules).
+
+    What it holds is changed by one thread at a time (lock), and the lock is never held through the list of recordings
+    being written (review P3A: a tidy closing files held it through that, and the Hub's thread waited): files are taken
+    off under the lock and entered after it."""
 
     def __init__(self, directory: Path, free_floor=FREE_FLOOR_BYTES, disk_usage=shutil.disk_usage):
         self.directory = directory
@@ -598,9 +674,13 @@ class Recorder:
         self.sizes = {}        # gateway -> the bytes in its file being written
         self.digests = {}      # gateway -> the SHA-256 of what is in it, worked out as it is written
         self.total = None      # the bytes of this Hub's recordings, looked at again every FREE_CHECK_EVERY packets
+        self.stale = False     # set from any thread: the total is looked at again before the next recording (invalidate)
         self.room = None       # () -> the bytes the recordings may take, or None for no limit (hub.py)
         self.tidy = None       # (bytes) -> tidies the oldest till they take no more; True when done before it returns (hub.py)
-        self.lock = threading.RLock()   # the files being written, for a tidy off the Hub's thread (review P2Z)
+        self.lock = threading.RLock()   # the files being written
+        self._names = threading.Lock()  # opened: never held while another lock is taken
+        self.opened = set()    # names entered as being written by this recorder and not yet entered closed
+        self.to_enter = []     # (path, closed, size written) taken off and not yet entered: tried again till they are
         self.last_write = {}   # gateway -> when its file was last written (time.monotonic)
         self.free_floor = free_floor
         self.disk_usage = disk_usage
@@ -627,12 +707,24 @@ class Recorder:
         self.paused_until = time.monotonic() + PAUSE_S
         self.written = 0
 
+    def invalidate(self):
+        """What the recordings take is looked at again before the next is written (after a tidy, or the limits applied
+        to recordings from before). Safe from any thread: it only sets a flag."""
+        self.stale = True
+
     def write(self, gateway, packet):
-        """Whether it was written."""
+        """Whether it was written. Never raises."""
         if time.monotonic() < self.paused_until:
             return False
-        with self.lock:
-            return self._write(gateway, packet)
+        try:
+            with self.lock:
+                done = self._write(gateway, packet)
+        except Exception as exc:   # recording never stops the room being watched
+            self._pause(OSError(f"Recording failed ({exc!r}), so it has paused"))
+            done = False
+        if self.to_enter:
+            self.enter_closed()
+        return done
 
     def _write(self, gateway, packet):
         try:
@@ -649,11 +741,13 @@ class Recorder:
             day = datetime.now(timezone.utc).strftime("%Y%m%d")
             stream = self.files.get(gateway)
             if stream is not None and (self.days.get(gateway) != day or (segment and self.sizes.get(gateway, 0) >= segment)):
-                self._close(gateway)
+                self._take_off(gateway)
+                self.enter_closed()   # on the Hub's thread, as it was written: the segment just closed may be one to go
                 stream = None
-                if self.tidy and segment and self.total is not None and self.total > room - segment:
+                total = self.total
+                if self.tidy and segment and total is not None and total > room - segment:
                     self.tidy(room - segment)   # the segment just closed may be one to go
-                    self.total = None           # and looked at again
+                    self.invalidate()           # and looked at again
             if stream is None:
                 stream = self.files[gateway] = self._new_file(gateway).open("ab")
                 self.days[gateway] = day
@@ -663,13 +757,14 @@ class Recorder:
             stream.flush()
             self.digests[gateway].update(line)
             self.sizes[gateway] = self.sizes.get(gateway, 0) + size
-            if self.total is not None:
-                self.total += size
+            total = self.total
+            if total is not None:
+                self.total = total + size
             self.last_write[gateway] = time.monotonic()
         except OSError as exc:
             self._pause(exc)
             if gateway in self.files:
-                self._close(gateway)
+                self._take_off(gateway)
             return False
         self.problem = None
         self.written += 1
@@ -682,40 +777,66 @@ class Recorder:
         while path.exists():   # a segment closed within the second it began
             path = self.directory / f"{gateway}-{stamp}-{n}.jsonl"
             n += 1
+        with self._names:
+            self.opened.add(path.name)   # before it is on the list: a settle that sees it on the list sees it here
         change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, {}))   # entered before it is begun
         return path
 
-    def _close(self, gateway):
-        """Closes a gateway's file and enters it as it was closed, by what was written to it: only then can it be tidied.
-        One whose size on the disk is not what was written (a write that failed part way) is entered as found from
-        before; one that cannot be entered at all stays as one being written, never deleted, and found from before at
-        the next start."""
+    def open_names(self):
+        """The names this recorder has entered as being written and not yet entered closed."""
+        with self._names:
+            return set(self.opened)
+
+    def _take_off(self, gateway):
+        """Closes a gateway's file and puts it to be entered (enter_closed), by what was written to it. Under the lock."""
         stream = self.files.pop(gateway)
         digest = self.digests.pop(gateway, None)
-        path = Path(stream.name)
+        size = self.sizes.get(gateway)
         try:
             stream.close()
         except OSError:
             pass
-        try:
-            seen = _seen(os.stat(path))
-            if digest is not None and seen["bytes"] == self.sizes.get(gateway):
-                closed = {**seen, "sha256": digest.hexdigest()}
-                change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, closed))
-            else:
-                def found(listed):
-                    listed["files"].pop(path.name, None)
-                    listed["earlier"][path.name] = seen
-                change_registry(self.directory, found)
-                log.warning("A recording is not as it was written: %s is kept, found from before", path.name)
-        except OSError as exc:
-            log.warning("A recording could not be entered as closed (%s): %s is kept", exc, path.name)
+        self.to_enter.append((Path(stream.name), None if digest is None else digest.hexdigest(), size))
+
+    def enter_closed(self):
+        """The files taken off, entered as closed: by the SHA-256 worked out as each was written, when its size on the
+        disk is what was written; otherwise (a write that failed part way) as found from before. Not under the lock.
+        One that cannot be entered now stays to be entered, tried again with the next recording and the next tidy, and
+        is counted as being written meanwhile."""
+        with self.lock:
+            waiting, self.to_enter = self.to_enter, []
+        left = []
+        for path, digest, size in waiting:
+            try:
+                seen = _seen(os.lstat(path))
+                if digest is not None and seen["bytes"] == size:
+                    closed = {**seen, "sha256": digest}
+                    change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, closed))
+                else:
+                    def found(listed):
+                        listed["files"].pop(path.name, None)
+                        listed["earlier"][path.name] = seen
+                    change_registry(self.directory, found)
+                    log.warning("A recording is not as it was written: %s is kept, found from before", path.name)
+            except FileNotFoundError:
+                change_registry(self.directory, lambda listed: listed["files"].pop(path.name, None))
+            except OSError as exc:
+                log.warning("A recording could not be entered as closed (%s): %s is tried again", exc, path.name)
+                left.append((path, digest, size))
+                continue
+            with self._names:
+                self.opened.discard(path.name)
+        if left:
+            with self.lock:
+                self.to_enter[:0] = left
+        self.invalidate()
 
     def close_all(self):
         """Every file being written closed and entered: a new one begins with each gateway's next packet."""
         with self.lock:
             for gateway in list(self.files):
-                self._close(gateway)
+                self._take_off(gateway)
+        self.enter_closed()
 
     def writing(self):
         """The files being written now."""
@@ -733,25 +854,28 @@ class Recorder:
         return total
 
     def _keep_to(self, room, segment, adding):
-        """Keeps this Hub's recordings within room as they are written: looked at every FREE_CHECK_EVERY packets, and
-        tidied when over; with nothing closed left to delete, recording pauses and says why. The room is watched all the
-        same: recording never stops the care rules."""
-        if self.total is None or self.written % FREE_CHECK_EVERY == 0:
-            self.total = self._own_total()
-        if self.total + adding <= room - segment:
+        """Keeps this Hub's recordings within room as they are written: looked at every FREE_CHECK_EVERY packets and
+        whenever invalidated, and tidied ahead of the room; with nothing left to delete, recording pauses and says why.
+        The room is watched all the same: recording never stops the care rules."""
+        total = self.total
+        if total is None or self.stale or self.written % FREE_CHECK_EVERY == 0:
+            self.stale = False
+            total = self.total = self._own_total()
+        if total + adding <= room - segment:
             return
         # within a segment of the room: tidied ahead of it, off the Hub's thread where the Hub runs (each file read whole
         # before it goes, review P2Z), here and now where it does not (tidy returns True)
         if self.tidy and self.tidy(max(0, room - 2 * segment - adding)):
-            self.total = self._own_total()
+            self.enter_closed()
+            total = self.total = self._own_total()
             written = sum(os.path.getsize(stream.name) for stream in self.files.values() if os.path.exists(stream.name))
-            if self.total + adding > room and written and self.total - written + adding <= room:
+            if total + adding > room and written and total - written + adding <= room:
                 # the room made smaller than what is being written (review P2X): those files are closed and go as the
                 # oldest do, and recording goes on in new ones; it pauses when even then there is no room
                 self.close_all()
                 self.tidy(max(0, room - segment - adding))
-                self.total = self._own_total()
-        if self.total + adding > room:
+                total = self.total = self._own_total()
+        if total + adding > room:
             self.total = None
             raise OSError(f"The recordings have reached their limit of {room / 1024 ** 3:.1f} GB, so recording has paused")
 
@@ -761,7 +885,8 @@ class Recorder:
         now = time.monotonic()
         with self.lock:
             for gateway in [g for g in self.files if now - self.last_write.get(g, now) >= idle_s]:
-                self._close(gateway)
+                self._take_off(gateway)
+        self.enter_closed()
 
     def close(self):
         self.close_all()

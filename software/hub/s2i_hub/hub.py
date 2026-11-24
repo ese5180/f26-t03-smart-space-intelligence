@@ -28,7 +28,7 @@ from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
 from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
 from .store import (Recorder, Timeline, adopt_earlier, delete_if_same, earlier_token, forget_recordings,
-                    recordings_in)
+                    recordings_in, settle_left_open)
 from .workshop import Workshop
 from .zones import contains
 
@@ -252,6 +252,7 @@ class Hub:
         self.recorder.room = self.recordings_room   # kept to as they are written (B-111)
         self.recorder.tidy = self._tidy_for_recorder
         self._tidying = threading.Lock()   # one tidy of the recordings at a time
+        self._busy = []                    # recordings the last tidy could not delete: open elsewhere (review P3A)
         self._tidy_task = None             # the tidy running off the Hub's thread (review P2Z)
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
@@ -1832,8 +1833,19 @@ class Hub:
 
     def _tidy_recordings(self, room=None):
         with self._tidying:
+            self._busy = []
+            # closings not yet entered, tried again; entries for files no one here is writing, found from before (P3A)
+            self.recorder.enter_closed()
+            try:
+                moved = settle_left_open(self.recorder.directory, self.recorder.open_names)
+            except OSError as exc:
+                moved = []
+                print(f"hub: the list of recordings could not be written: {exc}", file=sys.stderr, flush=True)
+            if moved:
+                print(f"hub: {len(moved)} recording{'s' if len(moved) != 1 else ''} left open and never entered as closed: "
+                      "kept, found from before", file=sys.stderr, flush=True)
             gone = self._recordings_past_days() + self._recordings_past_room(room)
-        self.recorder.total = None   # looked at again before the next recording
+        self.recorder.invalidate()   # looked at again before the next recording
         return gone
 
     def _tidy_soon(self, room=None):
@@ -1911,7 +1923,8 @@ class Hub:
                 elif done == "deleted":
                     total -= known["bytes"]
                     gone.append(path.name)
-                # busy: open elsewhere, it goes next time; tidying must never stop the Hub
+                else:   # busy: open elsewhere, it goes next time; tidying must never stop the Hub
+                    self._busy.append(path.name)
             if total <= room:
                 break
         self._forget(gone, changed)
@@ -1948,7 +1961,8 @@ class Hub:
                 "earlier_files": len(found["earlier"]), "earlier_bytes": found["earlier_bytes"], "earlier_older": older,
                 "earlier_token": earlier_token({path.name: known for path, known in found["earlier"].items()})
                 if found["earlier"] else None,
-                "others_bytes": found["others_bytes"], "problem": self.recorder.problem or found["problem"]}
+                "others_bytes": found["others_bytes"], "busy_files": len(getattr(self, "_busy", [])),
+                "problem": self.recorder.problem or found["problem"]}
 
     def adopt_earlier_recordings(self, token=None):
         """The user lets the Hub apply its limits to the recordings found from before, those that were shown (token):
@@ -1956,7 +1970,7 @@ class Hub:
         room like the rest. What its recordings take is looked at again before the next is written (review P2Z: it was
         not, and one more went past the room). Reads every byte of them: the page runs it off the Hub's thread."""
         taken = adopt_earlier(self.recorder.directory, token)
-        self.recorder.total = None
+        self.recorder.invalidate()
         if taken:
             print(f"hub: {len(taken)} recording{'s' if len(taken) != 1 else ''} from before now kept to this Hub's limits",
                   file=sys.stderr, flush=True)
@@ -1982,7 +1996,8 @@ class Hub:
                 changed.append(path.name)   # kept, as anybody's (review P2Y)
             elif done == "deleted":
                 gone.append(path.name)
-            # busy: open elsewhere, it goes next time; tidying must never stop the Hub
+            else:   # busy: open elsewhere, it goes next time; tidying must never stop the Hub
+                self._busy.append(path.name)
         self._forget(gone, changed)
         return gone
 
