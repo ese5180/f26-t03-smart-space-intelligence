@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import sys
 import time
 
 log = logging.getLogger(__name__)
@@ -237,14 +238,26 @@ def read_registry(directory):
 
 
 def write_registry(directory, names, migrated=None):
+    """The list written whole. One there that cannot be read is set aside, not written over: what it said stays to be
+    looked at, and the recordings it named are kept as anybody's."""
     path = Path(directory) / REGISTRY
     data = {"version": 1, "files": sorted(names)}
     try:
         before = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(before, dict) and "migrated" in before:
+        if not isinstance(before, dict) or not isinstance(before.get("files"), list):
+            raise ValueError("not a list of recordings")
+        if "migrated" in before:
             data["migrated"] = before["migrated"]
-    except (OSError, ValueError):
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError):
+        aside = path.with_name(f"{REGISTRY}.unreadable-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
+        try:
+            os.replace(path, aside)
+            print(f"hub: the list of this Hub's recordings could not be read: kept as {aside.name}, and a new one begun",
+                  file=sys.stderr, flush=True)
+        except OSError:
+            pass
     if migrated is not None:
         data["migrated"] = migrated
     tmp = path.with_name(REGISTRY + ".tmp")

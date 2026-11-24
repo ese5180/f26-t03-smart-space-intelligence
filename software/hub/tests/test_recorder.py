@@ -140,6 +140,32 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertEqual(hub.tidy_records(), [earlier.name])
             self.assertEqual(json.loads((records / store.REGISTRY).read_text(encoding="utf-8"))["files"], [])
 
+    def test_a_list_that_cannot_be_read_is_set_aside_and_nothing_it_named_is_deleted(self):
+        import json
+        import os
+        import time
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            records.mkdir()
+            earlier = records / "gw-1-20261001T000000Z.jsonl"
+            earlier.write_text('{"kind": 1}\n' * 50, encoding="utf-8")
+            os.utime(earlier, (time.time() - 30 * 86400, time.time() - 30 * 86400))
+            (records / store.REGISTRY).write_text('{"files": ["gw-1-2026', encoding="utf-8")   # cut short
+            hub = self.hub(folder, 1024)
+            for n in range(60):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+            hub.settings.values["privacy"]["keep_days"] = 7
+            hub.tidy_records()
+            self.assertTrue(earlier.exists(), "named only on the list that could not be read")
+            aside = list(records.glob(store.REGISTRY + ".unreadable-*"))
+            self.assertEqual(len(aside), 1)
+            self.assertEqual(aside[0].read_text(encoding="utf-8"), '{"files": ["gw-1-2026')
+            listed = json.loads((records / store.REGISTRY).read_text(encoding="utf-8"))["files"]
+            self.assertNotIn(earlier.name, listed)
+            self.assertTrue(listed, "a new list, of what this Hub made since")
+            self.assertLessEqual(self.own_bytes(hub), 1024)
+            hub.recorder.close()
+
     def test_with_no_room_at_all_recording_pauses_and_says_why(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder, 10)
