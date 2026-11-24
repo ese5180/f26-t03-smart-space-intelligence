@@ -58,7 +58,10 @@ RADAR_STATUS_STALE_MS = 5000 # the radar node reports once a second: nothing for
 SUBSCRIBER_QUEUE = 128
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
-RECORDER_CLOSE_S = 10   # the recording thread's time to write what it was handed when the Hub closes
+# the recording thread's time to write what it was handed, close its files and enter them when the Hub closes: well
+# within the budget the server gives all of Hub.stop (api.STOP_BUDGET_S, 8 s), which a longer wait was cut short by
+# (review P3D)
+RECORDER_CLOSE_S = 4
 DAY_S = 86_400
 MIN_FREE_BYTES = 2 * 1024 ** 3
 # What the recordings may take with privacy.max_gb at 0: a share of their disk, and never more than this. 90 days were
@@ -2222,6 +2225,7 @@ class Hub:
             await self.fake.start()
             self._add_gateway("sim", "simulator", "127.0.0.1", self.fake.port)
         self._spawn(self._when_listening(), "starting")
+        self.recorder.reopen()          # a Hub started again after a stop records again
         self.recorder.threaded = True   # from now on its thread writes, and the Hub's only hands packets over (P3B)
         self._tidy_now_and_then()
         self.loopwatch = LoopWatch()
@@ -2328,12 +2332,16 @@ class Hub:
         return self.light_seq
 
     async def _close_recorder(self):
-        """Off the event loop, and not for ever: the recording thread writes what it was handed and stops (review P3C:
-        closing it on the loop held the loop up). Whether it did in time."""
-        try:
-            closed = await asyncio.wait_for(asyncio.to_thread(self.recorder.close, RECORDER_CLOSE_S), RECORDER_CLOSE_S + 5)
-        except asyncio.TimeoutError:
-            closed = False
+        """The recording thread writes what it was handed, closes its files and enters them; this only waits, on the
+        loop and for RECORDER_CLOSE_S at most, for it to say it has. No thread of the loop's own does any of it (review
+        P3C: closing on the loop held the loop up; P3D: closing on the loop's executor went on after the wait gave up,
+        and the server's end waited on the executor). Whether it was done in time."""
+        self.recorder.ask_close()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + RECORDER_CLOSE_S
+        while not self.recorder.closed.is_set() and loop.time() < deadline:
+            await asyncio.sleep(.05)
+        closed = self.recorder.closed.is_set() and self.recorder.closed_ok
         if not closed:
             print("hub: recording did not stop in time: its last files are left as they are, and found from before "
                   "at the next start", file=sys.stderr, flush=True)

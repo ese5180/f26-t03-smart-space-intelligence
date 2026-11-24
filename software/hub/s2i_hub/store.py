@@ -699,6 +699,11 @@ class Recorder:
         self.queue = queue.Queue(QUEUE_MAX)
         self.worker = None
         self._starting = threading.Lock()
+        # closing (review P3D): asked from any thread, done by the recording thread once what was handed over is written
+        self._closing = threading.Lock()        # asking to close, and the thread seeing it was asked, one at a time
+        self._close_asked = threading.Event()   # nothing more is handed over once it is set
+        self.closed = threading.Event()         # every file closed and the closing done, as far as it went
+        self.closed_ok = False                  # and every file entered closed
         self.free_floor = free_floor
         self.disk_usage = disk_usage
         self.problem = None
@@ -735,8 +740,8 @@ class Recorder:
         try:
             if not self.threaded:
                 return self.write(gateway, packet)
-            if time.monotonic() < self.paused_until:
-                return False
+            if time.monotonic() < self.paused_until or self._close_asked.is_set():
+                return False   # paused, or closing: nothing begun that no one would close
             self._start_worker()
             self.queue.put_nowait(("write", gateway, packet))
             return True
@@ -754,6 +759,8 @@ class Recorder:
         if not self.threaded:
             self.close_idle(idle_s)
             return
+        if self._close_asked.is_set():
+            return
         try:
             self._start_worker()
             self.queue.put_nowait(("idle", idle_s, None))
@@ -762,6 +769,8 @@ class Recorder:
 
     def submit_task(self, work):
         """Work on the recordings done on the recording thread, in turn with what it writes (a tidy). Whether taken."""
+        if self._close_asked.is_set():
+            return False
         try:
             self._start_worker()
             self.queue.put_nowait(("task", work, None))
@@ -777,21 +786,65 @@ class Recorder:
 
     def _run(self):
         while True:
-            item = self.queue.get()
+            kind, first, second = self.queue.get()
             try:
-                if item is None:
-                    return
-                kind, first, second = item
                 if kind == "write":
                     self.write(first, second)
                 elif kind == "idle":
                     self.close_idle(first)
                 elif kind == "task":
                     first()
+                # "wake": asked to close, with nothing else waiting
             except Exception as exc:   # the thread goes on, whatever one packet met
                 log.warning("Recording failed: %r", exc)
             finally:
                 self.queue.task_done()
+            with self._closing:
+                closing = self._close_asked.is_set() and not self.closed.is_set() and self.queue.empty()
+            if closing:
+                self._finish_closing()
+                return
+
+    def ask_close(self):
+        """Asks for every file to be closed and entered once what was handed over is written, by the recording thread
+        itself; nothing is handed over after it. Returns at once, from any thread: whether it is done is closed, and
+        whether every file was entered closed_ok. Review P3D: the last closing and entering, done by the thread that
+        closed the Hub after it waited for the recording thread, held the Hub's exit past its budget."""
+        with self._closing:
+            if self._close_asked.is_set() and not self.closed.is_set():
+                return   # a closing under way
+            self.closed.clear()
+            self.closed_ok = False
+            self._close_asked.set()
+            with self._starting:
+                if self.worker is None or not self.worker.is_alive():
+                    # no recording thread (a Hub not running): one to close, so that no caller waits on the disk
+                    self.worker = threading.Thread(target=self._run, name="recording", daemon=True)
+                    self.worker.start()
+            try:
+                self.queue.put_nowait(("wake", None, None))
+            except queue.Full:
+                pass   # the thread is busy with what was handed over, and closes once that is written
+
+    def reopen(self):
+        """After a closing that is done, packets are taken again (a Hub started again after it was stopped)."""
+        with self._closing:
+            if self.closed.is_set():
+                self._close_asked.clear()
+
+    def _finish_closing(self):
+        ok = False
+        try:
+            with self.lock:
+                for gateway in list(self.files):
+                    self._take_off(gateway)
+            self.enter_closed()
+            ok = not self.to_enter
+        except Exception as exc:   # whatever it met, closed is said: what is left is found from before at the next start
+            log.warning("Recording could not be closed: %r", exc)
+        finally:
+            self.closed_ok = ok
+            self.closed.set()
 
     def drain(self, timeout=10.0):
         """Waits until every packet handed over is written (for tests, and before closing). Whether it was."""
@@ -1016,28 +1069,12 @@ class Recorder:
         self.enter_closed()
 
     def close(self, timeout=10.0):
-        """What was handed over written, the recording thread stopped, every file closed and entered, within timeout.
-        Whether it all was. A thread that does not stop in time is left with its files as they are (their entries are
-        settled as found from before at the next start), never waited on for ever (review P3C)."""
-        deadline = time.monotonic() + timeout
-        worker = self.worker
-        if worker is not None and worker.is_alive():
-            self.drain(max(.1, deadline - time.monotonic()))
-            try:
-                self.queue.put(None, timeout=max(.1, deadline - time.monotonic()))
-            except queue.Full:
-                pass
-            worker.join(max(.1, deadline - time.monotonic()))
-            if worker.is_alive():
-                log.warning("The recording thread did not stop in time: its files are left as they are")
-                return False
-        self.worker = None
-        if not self.lock.acquire(timeout=max(.1, deadline - time.monotonic())):
+        """What was handed over written, every file closed and entered, by the recording thread, waited on for timeout
+        at most. Whether it all was. Not done in time, it goes on on its own thread (a daemon: the process ends without
+        it) and what it leaves is found from before at the next start (settle_left_open); never waited on for ever
+        (review P3C, P3D)."""
+        self.ask_close()
+        if not self.closed.wait(timeout):
+            log.warning("Recording did not close in time: its last files are left as they are")
             return False
-        try:
-            for gateway in list(self.files):
-                self._take_off(gateway)
-        finally:
-            self.lock.release()
-        self.enter_closed()
-        return not self.to_enter
+        return self.closed_ok

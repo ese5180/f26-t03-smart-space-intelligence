@@ -764,8 +764,9 @@ class KeptToTheirRoom(unittest.TestCase):
             other.join()
             self.assertTrue(hub.recorder.drain())
             self.assertEqual(len(list(hub.recorder.directory.glob("gw-9-*.jsonl"))), 1)
-            hub.recorder.close()
-            self.assertFalse(hub.recorder.worker)
+            self.assertTrue(hub.recorder.close())
+            hub.recorder.worker.join(1)
+            self.assertFalse(hub.recorder.worker.is_alive(), "the recording thread stops once it has closed")
 
     def test_a_recording_thread_far_behind_is_said_and_the_hub_goes_on(self):
         from unittest import mock
@@ -855,28 +856,101 @@ class KeptToTheirRoom(unittest.TestCase):
             stuck.set()
             self.assertTrue(hub.recorder.close())
 
-    def test_the_hub_closes_recording_off_its_loop(self):
-        """Review P3C: Hub.stop closed the recorder on the event loop, and the loop waited on the recording thread."""
+    def test_the_hub_closes_recording_off_its_loop_and_within_its_time(self):
+        """Review P3C: Hub.stop closed the recorder on the event loop, and the loop waited on the recording thread.
+        Review P3D: the last entering, on the loop's executor, went on after the wait gave up, and asyncio.run's end
+        waited on the executor: with that entering slowed to 400 ms, the run took 415 ms to end."""
         import asyncio
         import time as clock
         from unittest import mock
+        from s2i_hub import hub as hub_module
         with tempfile.TemporaryDirectory() as folder:
             hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            for n in range(20):
+                hub.recorder.submit("gw-1", {"kind": 1, "seq": n})
+            self.assertTrue(hub.recorder.drain(5))
+            real = store.write_registry
 
-            def slow_close(timeout=10.0):
-                clock.sleep(.3)
-                return True
+            def slow(directory, listed):
+                clock.sleep(.4)
+                real(directory, listed)
 
             async def run():
                 late = []
                 loop = asyncio.get_running_loop()
                 asked = loop.time()
                 loop.call_later(.02, lambda: late.append(loop.time() - asked))
-                with mock.patch.object(hub.recorder, "close", slow_close):
-                    self.assertTrue(await hub._close_recorder())
-                return late
-            late = asyncio.run(run())
-            self.assertTrue(late and late[0] < .15, late)
+                closed = await hub._close_recorder()
+                return closed, late
+            with mock.patch.object(store, "write_registry", slow), mock.patch.object(hub_module, "RECORDER_CLOSE_S", .1):
+                began = clock.monotonic()
+                closed, late = asyncio.run(run())
+                ended = clock.monotonic() - began
+                self.assertFalse(closed, "not entered in time, and said so")
+                self.assertLess(ended, .3, "the loop's end waits on nothing of recording's")
+                self.assertTrue(late and late[0] < .15, late)
+                self.assertTrue(hub.recorder.closed.wait(5), "the recording thread goes on and closes")
+            self.assertTrue(hub.recorder.closed_ok)
+            listed = store.read_registry(hub.recorder.directory)
+            self.assertTrue(listed["files"] and all(entry.get("sha256") for entry in listed["files"].values()))
+
+    def test_the_recorder_closes_what_it_was_handed_and_says_so(self):
+        """Closing after many packets: every one written, every file entered, before closed is said."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.threaded = True
+            for n in range(500):
+                self.assertTrue(hub.recorder.submit(f"gw-{n % 3}", {"kind": 1, "seq": n}))
+            self.assertTrue(hub.recorder.close(10))
+            self.assertFalse(hub.recorder.submit("gw-1", {"kind": 1}), "nothing taken once it is closing")
+            lines = sum(len(path.read_bytes().splitlines()) for path in hub.recorder.directory.glob("gw-*.jsonl"))
+            self.assertEqual(lines, 500)
+            listed = store.read_registry(hub.recorder.directory)
+            self.assertEqual(len(listed["files"]), 3)
+            self.assertTrue(all(entry.get("sha256") for entry in listed["files"].values()))
+            hub.recorder.reopen()
+            self.assertTrue(hub.recorder.submit("gw-1", {"kind": 1}), "a Hub started again records again")
+            self.assertTrue(hub.recorder.close(10))
+
+    def test_a_hub_whose_last_entering_is_stuck_still_ends_in_time_and_is_found_from_before_at_the_next_start(self):
+        """Review P3D, in a process of its own: the list's last write stuck for 30 s, the process ends within the
+        recorder's time and not after it; the next start finds the file it left open as one from before, not lost."""
+        import subprocess
+        import sys
+        import textwrap
+        import time as clock
+        here = Path(__file__).resolve().parents[1]
+        script = textwrap.dedent(f"""
+            import asyncio, sys, time
+            from types import SimpleNamespace
+            sys.path.insert(0, {str(here)!r})
+            from s2i_hub import hub as hub_module, store
+            recorder = store.Recorder(store.Path(sys.argv[1]))
+            recorder.threaded = True
+            for n in range(20):
+                recorder.submit("gw-1", {{"kind": 1, "seq": n}})
+            assert recorder.drain(5)
+            store.write_registry = lambda directory, listed: time.sleep(30)   # the last entering stuck
+            hub_module.RECORDER_CLOSE_S = .3
+            print("closed", asyncio.run(hub_module.Hub._close_recorder(SimpleNamespace(recorder=recorder))), flush=True)
+        """)
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            began = clock.monotonic()
+            done = subprocess.run([sys.executable, "-X", "utf8", "-c", script, str(records)], capture_output=True,
+                                  text=True, timeout=25)
+            took = clock.monotonic() - began
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("closed False", done.stdout)
+            self.assertLess(took, 10, "ended within its time, not after the stuck write")
+            listed = store.read_registry(records)
+            self.assertEqual(list(listed["files"].values()), [{}], "left entered as being written")
+            moved = store.settle_left_open(records, set)   # the next start's tidy
+            self.assertEqual(len(moved), 1)
+            found = store.recordings_in(records)
+            self.assertEqual(len(found["earlier"]), 1, found)
+            self.assertFalse(found["own"])
 
     def test_a_list_not_read_just_now_is_not_taken_for_no_recordings(self):
         """Review P3C: with the list not read, what the recordings take was counted as nothing, and recording went on
