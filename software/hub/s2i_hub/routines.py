@@ -51,6 +51,7 @@ class Routines:
         self.bed_area = None     # {"zone", "name"}: the bed the bed times above are of, the last one entered or left
         self.up_lost = False     # who was up at night no longer followed, and not known to be back in bed (rest.py)
         self.up_from = None      # {"zone", "name", "track", "seen_ms"}: the bed someone got up from at night, their track
+        self.back_ms = None      # when the one up was last seen back in a bed for certain, under their own track (rest.py)
         self.elsewhere_ms = None  # when someone last came into an area other than a bed, for the morning's next look
         self.out_of_bed = False   # and whether it was getting out of a bed, not only coming into another area
         self.elsewhere_tracks = set()   # the tracks that came into another area: up once one of them is seen outside every bed
@@ -265,6 +266,8 @@ class Routines:
                 # P3F, P3G: it ended the question about them, and staff were never told)
                 return notes
             lost = self.up_lost or (self.up_ms is not None and how != "theirs")
+            if arriving and how == "theirs" and self.up_ms is not None:
+                self.back_ms = t_ms   # the one rest.py's question is about, back for certain
             self.bed_area = {"zone": detail.get("zone"), "name": detail.get("name")}
             self._bed_times(t_ms, minute, arriving, detail.get("lost"))
             notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail)
