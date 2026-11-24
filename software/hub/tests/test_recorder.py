@@ -54,9 +54,6 @@ class WholeFiles(unittest.TestCase):
             self.assertEqual([p.name for p in Path(folder).iterdir()], ["day.json"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class KeptToTheirRoom(unittest.TestCase):
     """Review P2V, B-111: the file being written went on past the room, and tidying took a file the Hub never made."""
 
@@ -149,3 +146,7 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertFalse(hub.recorder.write("gw-1", {"kind": 1, "seq": 1}))
             self.assertIn("limit", hub.recorder.problem)
             hub.recorder.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

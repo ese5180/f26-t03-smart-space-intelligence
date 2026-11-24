@@ -4,6 +4,10 @@
 ; checks every file against the manifest by SHA-256 (a part of the download that came damaged is caught there) and does
 ; the install as it always does. Removing S2I Hub stays with its own uninstall.ps1 (Start menu), so this setup leaves no
 ; uninstaller of its own. No administrator rights.
+;
+; Its exit code: 0 installed; 10 install.ps1 ran and failed (what happened is in the log); 11 install.ps1 could not be
+; run at all. Inno Setup's own codes (1 to 8) are for the setup program itself (review P2W: a silent install that failed
+; ended with 0).
 
 #ifndef Package
   #error Package must be given: /DPackage="<the package folder>"
@@ -15,12 +19,26 @@
   #define OutDir "."
 #endif
 #ifndef InstallArgs
-  ; for a preview, -Preview; for a try-out, a -Target of its own and -NoShortcuts. A release passes none
+  ; for a preview, -Preview. A release passes none
   #define InstallArgs ""
+#endif
+#ifndef TryTarget
+  ; a setup to try out installs into a folder of its own, spaces and all, with no shortcuts
+  #define TryTarget ""
+#endif
+; for trying the setup program out on small packages, apart from a real install: its own id, log folder and runner
+#ifndef AppId
+  #define AppId "S2IHub"
+#endif
+#ifndef LogDir
+  #define LogDir "{localappdata}\S2I Hub"
+#endif
+#ifndef Runner
+  #define Runner "{cmd}"
 #endif
 
 [Setup]
-AppId=S2IHub
+AppId={#AppId}
 AppName=S2I Hub
 AppVersion={#Commit}
 AppPublisher=ESE 5180 T03
@@ -53,6 +71,7 @@ Source: "{#Package}\*"; DestDir: "{tmp}\p"; Flags: recursesubdirs createallsubdi
 [Code]
 var
   LogFile: String;
+  Failed: Integer;   // 0, or the exit code to end with: 10 install.ps1 failed, 11 it could not be run
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
@@ -61,21 +80,45 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    LogFile := ExpandConstant('{localappdata}\S2I Hub\install.log');
+    LogFile := ExpandConstant('{#LogDir}\install.log');
     ForceDirectories(ExtractFileDir(LogFile));
     WizardForm.StatusLabel.Caption := 'Checking every file and installing S2I Hub. This takes several minutes...';
     Params := '/c powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\p\install.ps1') +
-              '" {#InstallArgs} > "' + LogFile + '" 2>&1';
-    // suppressible, so that a silent install (/VERYSILENT /SUPPRESSMSGBOXES) is not left waiting on a message
-    if not Exec(ExpandConstant('{cmd}'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+              '" {#InstallArgs}';
+    if '{#TryTarget}' <> '' then
+      Params := Params + ' -Target "{#TryTarget}" -NoShortcuts';
+    Params := Params + ' > "' + LogFile + '" 2>&1';
+    if not Exec(ExpandConstant('{#Runner}'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
+      Failed := 11;
+      Log('install.ps1 could not be run: ' + SysErrorMessage(ResultCode));
+    end
+    else if ResultCode <> 0 then
+    begin
+      Failed := 10;
       Log('install.ps1 failed (' + IntToStr(ResultCode) + '): ' + LogFile);
-      SuppressibleMsgBox('S2I Hub could not be installed. What happened is in ' + LogFile + '.', mbError, MB_OK, IDOK);
     end
     else
-    begin
       Log('install.ps1 finished');
+    // suppressible, so that a silent install (/VERYSILENT /SUPPRESSMSGBOXES) is not left waiting on a message
+    if Failed <> 0 then
+      SuppressibleMsgBox('S2I Hub could not be installed. What happened is in ' + LogFile + '.', mbError, MB_OK, IDOK)
+    else
       SuppressibleMsgBox('S2I Hub is installed. Open it from the desktop.', mbInformation, MB_OK, IDOK);
-    end;
   end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  // the last page says what happened, not the wizard's own "has finished installing"
+  if (CurPageID = wpFinished) and (Failed <> 0) then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'S2I Hub was not installed';
+    WizardForm.FinishedLabel.Caption := 'What happened is in ' + LogFile + '.';
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := Failed;
 end;

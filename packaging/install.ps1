@@ -166,9 +166,13 @@ function Sort-Copy([string]$folder) {
     # program made. Anything else, a file someone put there or one changed since, is theirs (review P2V).
     $result = @{ ours = @(); theirs = @(); links = @() }
     if (-not (Test-Path -LiteralPath $folder)) { return $result }
+    if (Is-Link $folder) { $result.links += "(the folder itself)"; return $result }
+    # its links first, before anything in it is read: a manifest read through a link is another's (review P2W)
+    $entries = @(Walk $folder)
+    $result.links = @($entries | Where-Object { $_.link } | ForEach-Object { $_.name })
+    if ($result.links) { return $result }
     $listed = Copy-Listing $folder
-    foreach ($entry in Walk $folder) {
-        if ($entry.link) { $result.links += $entry.name; continue }
+    foreach ($entry in $entries) {
         if ($entry.dir) { continue }
         if ($entry.name -eq "manifest.json" -and $listed) { $result.ours += $entry; continue }
         $item = if ($listed) { $listed[$entry.name] } else { $null }
@@ -216,7 +220,11 @@ function Stop-Ours([string]$folder) {
         $line = $hubs[0].CommandLine
         $data = if ($line -match '--data-dir[= ]+"([^"]+)"') { $Matches[1] } elseif ($line -match '--data-dir[= ]+(\S+)') { $Matches[1] } else { Join-Path $env:USERPROFILE ".s2i\hub" }
     }
-    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not (Test-Path -LiteralPath $stop) -or -not [IO.Path]::IsPathRooted($data)) {
+    # its stop script only as the copy's manifest lists it: one changed since is not run (review P2W)
+    $listed = Copy-Listing $folder
+    $asMade = $listed -and $listed["software/hub/stop.ps1"] -and (Test-Path -LiteralPath $stop) -and
+              (Sha256-Of $stop) -eq $listed["software/hub/stop.ps1"].sha256
+    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not $asMade -or -not [IO.Path]::IsPathRooted($data)) {
         throw "S2I Hub is running from $folder and which one it is cannot be told for sure. Close it (Close S2I Hub), then install again."
     }
     Say "Closing the S2I Hub that is running from $folder (port $($ports[0]))"
@@ -296,6 +304,7 @@ if ($kept) {
     throw ("These files in $Target are not part of S2I Hub as it installed them$why, and installing would remove the folder they are in. " +
            "Move them elsewhere, then install again; nothing was changed:`n" + (($kept | Select-Object -First 10) -join "`n"))
 }
+if ((Test-Path -LiteralPath $app) -and (Is-Link $app)) { throw "$app is a link (junction or symbolic link): nothing was changed." }
 $appLinks = if (Test-Path -LiteralPath $app) { @(Walk $app | Where-Object { $_.link }) } else { @() }
 if ($appLinks) { throw "$app holds a link ($($appLinks[0].name)): nothing was changed." }
 

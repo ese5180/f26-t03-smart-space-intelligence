@@ -11,7 +11,8 @@
 #                   speech on the processor where there is no NVIDIA card
 #   llm\llama-server, models\llm  llama.cpp's llama-server (Vulkan, with the processor's own) and the GGUF it runs, so
 #                   that understanding needs no LM Studio
-#   THIRD-PARTY.txt what of others' is in the package, under which licence, from where
+#   THIRD-PARTY.txt what of others' is in the package, under which licence, from where; licenses\ the licence texts
+#                   that come with no part's own files
 #   firmware\releases  for each signed gateway build not withdrawn: its manifest and its one update image
 #   firmware\radar  the radar node's builds (radar*.uf2), for the Hub's radar update
 #   install.ps1, uninstall.ps1, Install S2I Hub.cmd, from packaging\ at the same commit
@@ -35,6 +36,8 @@ param(
     [string]$LlamaServer = (Join-Path $env:USERPROFILE ".s2i\llm\llama-b12211\vulkan"),
     [string]$LlamaBuild = "b12211",
     [string]$LlmModel = (Join-Path $env:USERPROFILE ".lmstudio\models\lmstudio-community\Qwen3.5-4B-GGUF\Qwen3.5-4B-Q4_K_M.gguf"),
+    # the licence texts that come with no part's own files: llama.cpp's for its build, FunASR's model licence, eSpeak NG's
+    [string]$Licenses = (Join-Path $env:USERPROFILE ".s2i\downloads\licenses"),
     [switch]$NoVoice,   # a package without the voice assistant: a few hundred MB instead of about 11 GB
     [switch]$Preview    # a package to try out with something missing: marked so, and install.ps1 takes it only with -Preview
 )
@@ -157,7 +160,14 @@ if (-not $NoVoice) {
         } else { throw "the voice model $name is not in $VoiceModels" }
     }
     # Kokoro, for speech on the processor (s2i_hub/voice/worker.py KOKORO_DIR), from where it was downloaded
-    if (-not (Test-Path -LiteralPath (Join-Path $Kokoro "model.onnx"))) { throw "no Kokoro in $Kokoro" }
+    # every file worker.py cpu_speech opens, not the model alone (review P2W): a Kokoro without its voices, lexicons,
+    # rules or espeak-ng data loads and cannot speak
+    $kokoroFiles = @("model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt", "phone-zh.fst",
+        "date-zh.fst", "number-zh.fst", "LICENSE", "dict\jieba.dict.utf8", "dict\hmm_model.utf8", "dict\user.dict.utf8",
+        "dict\idf.utf8", "dict\stop_words.utf8", "espeak-ng-data\phontab", "espeak-ng-data\phonindex",
+        "espeak-ng-data\phondata", "espeak-ng-data\intonations", "espeak-ng-data\en_dict", "espeak-ng-data\cmn_dict")
+    $missing = @($kokoroFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Kokoro $_) -PathType Leaf) })
+    if ($missing) { throw "Kokoro in $Kokoro lacks: $($missing -join ', ')" }
     Copy-Tree $Kokoro (Join-Path $stage "models\voice\kokoro-multi-lang-v1_1")
     Imports (Join-Path $stage "runtime\voice\python.exe") @("torch", "transformers", "sherpa_onnx", "silero_vad", "soxr", "numpy")
 }
@@ -212,23 +222,70 @@ foreach ($file in $radar) { Copy-Item -LiteralPath $file.FullName -Destination (
 Step ("radar: " + (($radar | ForEach-Object Name) -join ", "))
 
 Step "what of others' is in it"
-# each part with the licence its own page declares (checked 11/23 on Hugging Face and GitHub); the Python packages' own
-# licence files are in runtime\*\Lib\site-packages, each with its package
+# the licence texts no part brings with it (review P2W), each checked for what it is
+$licenceFiles = [ordered]@{
+    "llama.cpp-$LlamaBuild-LICENSE.txt" = "MIT License"
+    "FunASR-MODEL_LICENSE.txt" = "FunASR Model Open Source License Agreement"
+    "espeak-ng-COPYING.txt" = "GNU GENERAL PUBLIC LICENSE"
+    "cppjieba-LICENSE.txt" = "The MIT License"
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "licenses") | Out-Null
+foreach ($entry in $licenceFiles.GetEnumerator()) {
+    $from = Join-Path $Licenses $entry.Key
+    if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { throw "no licence text $($entry.Key) in $Licenses" }
+    if ((Get-Content -LiteralPath $from -Raw -Encoding UTF8).IndexOf($entry.Value) -lt 0) { throw "$from is not the $($entry.Value)" }
+    Copy-Item -LiteralPath $from -Destination (Join-Path $stage "licenses")
+}
+# the Apache License 2.0 text, for the parts under it that bring no copy of their own: Kokoro's is that text
+$apache = Join-Path $Kokoro "LICENSE"
+$apacheText = if (Test-Path -LiteralPath $apache -PathType Leaf) { Get-Content -LiteralPath $apache -Raw -Encoding UTF8 } else { "" }
+if ($apacheText.IndexOf("Apache License") -lt 0 -or $apacheText.IndexOf("Version 2.0, January 2004") -lt 0) { throw "$apache is not the Apache License 2.0" }
+Copy-Item -LiteralPath $apache -Destination (Join-Path $stage "licenses\Apache-2.0.txt")
+foreach ($own in @("runtime\hub\LICENSE.txt", "llm\llama-server\LICENSE-LLVM-OpenMP")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $stage $own) -PathType Leaf)) { throw "the package lacks $own" }
+}
+if (-not $NoVoice -and -not (Test-Path -LiteralPath (Join-Path $stage "models\voice\kokoro-multi-lang-v1_1\LICENSE") -PathType Leaf)) {
+    throw "the package lacks Kokoro's LICENSE"
+}
+# each part with the licence its own page declares (checked 11/23 and 11/24 on Hugging Face and GitHub)
 $notice = @"
 S2I Hub: what of others' is in this package
 ===========================================
 
-Python 3.12 (runtime\hub, runtime\voice)          PSF License 2.0       https://www.python.org/
-Python packages (runtime\*\Lib\site-packages)     each its own; its licence file is beside it
-llama.cpp $LlamaBuild, llama-server (llm\)          MIT                   https://github.com/ggml-org/llama.cpp
-Qwen3.5-4B, GGUF Q4_K_M (models\llm\)             Apache-2.0            https://huggingface.co/Qwen/Qwen3.5-4B
-Qwen3-TTS-12Hz-1.7B-CustomVoice (models\voice\hf) Apache-2.0            https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
-Qwen3-ASR-0.6B (models\voice\hf, and int8)        Apache-2.0            https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf
-Kokoro v1.1-zh (models\voice\kokoro-*)            Apache-2.0            https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
-sherpa-onnx and its model conversions             Apache-2.0            https://github.com/k2-fsa/sherpa-onnx
-SenseVoice Small int8 (models\voice\sherpa-onnx-sense-voice-*)
-                                                  FunASR model licence ("other"): read it before passing this package on
-                                                                        https://huggingface.co/FunAudioLLM/SenseVoiceSmall
+Each part, the licence it is under, where its licence text is in this package, and where it comes from. The Python
+packages' own licence files are beside each package in runtime\*\Lib\site-packages.
+
+Python 3.12 (runtime\hub, runtime\voice)
+    PSF License 2.0, runtime\hub\LICENSE.txt                         https://www.python.org/
+Python packages (runtime\*\Lib\site-packages)
+    each its own, beside it
+llama.cpp $LlamaBuild, llama-server and the ggml libraries (llm\llama-server)
+    MIT, Copyright (c) 2023-2026 The ggml authors, licenses\llama.cpp-$LlamaBuild-LICENSE.txt
+                                                                      https://github.com/ggml-org/llama.cpp
+    libomp.dll: LLVM OpenMP, llm\llama-server\LICENSE-LLVM-OpenMP
+Qwen3.5-4B by the Qwen team, Alibaba Cloud; GGUF Q4_K_M by lmstudio-community (models\llm)
+    Apache-2.0, licenses\Apache-2.0.txt                               https://huggingface.co/Qwen/Qwen3.5-4B
+Qwen3-TTS-12Hz-1.7B-CustomVoice by the Qwen team (models\voice\hf)
+    Apache-2.0, licenses\Apache-2.0.txt                               https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+Qwen3-ASR-0.6B by the Qwen team (models\voice\hf, and sherpa-onnx's int8 conversion)
+    Apache-2.0, licenses\Apache-2.0.txt                               https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf
+Kokoro-82M v1.1-zh by hexgrad, as converted by sherpa-onnx (models\voice\kokoro-multi-lang-v1_1)
+    Apache-2.0, models\voice\kokoro-multi-lang-v1_1\LICENSE           https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
+    its espeak-ng-data: eSpeak NG's data, GPL-3.0, licenses\espeak-ng-COPYING.txt
+                                                                      source: https://github.com/espeak-ng/espeak-ng
+    its dict: CppJieba's dictionaries, MIT, licenses\cppjieba-LICENSE.txt
+                                                                      https://github.com/yanyiwu/cppjieba
+sherpa-onnx, its keyword spotter and model conversions (models\voice\sherpa-onnx-*)
+    Apache-2.0, licenses\Apache-2.0.txt                               https://github.com/k2-fsa/sherpa-onnx
+3D-Speaker CAM++ speaker model, as converted by sherpa-onnx (models\voice\speaker)
+    Apache-2.0, licenses\Apache-2.0.txt                               https://github.com/modelscope/3D-Speaker
+SenseVoice Small, Cantonese fine-tune sensevoice_small_yue (WSYue-ASR, ASLP-lab), int8 by sherpa-onnx
+(models\voice\sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09)
+    model name SenseVoiceSmall, by FunAudioLLM, Alibaba Group; fine-tuned by ASLP-lab
+    FunASR Model Open Source License Agreement 1.1, licenses\FunASR-MODEL_LICENSE.txt: keep the model name and say
+    where it is from and who made it when passing it on
+                                                                      https://huggingface.co/FunAudioLLM/SenseVoiceSmall
+                                                                      https://huggingface.co/ASLP-lab/WSYue-ASR
 "@
 [IO.File]::WriteAllText((Join-Path $stage "THIRD-PARTY.txt"), $notice, (New-Object Text.UTF8Encoding $false))
 

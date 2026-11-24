@@ -88,7 +88,14 @@ function Stop-Ours([string]$folder) {
         $line = $hubs[0].CommandLine
         $data = if ($line -match '--data-dir[= ]+"([^"]+)"') { $Matches[1] } elseif ($line -match '--data-dir[= ]+(\S+)') { $Matches[1] } else { Join-Path $env:USERPROFILE ".s2i\hub" }
     }
-    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not (Test-Path -LiteralPath $stop) -or -not [IO.Path]::IsPathRooted($data)) {
+    # its stop script only as the copy's manifest lists it: one changed since is not run (review P2W)
+    $asMade = $false
+    try {
+        $made = [IO.File]::ReadAllText((Join-Path $folder "manifest.json")) | ConvertFrom-Json
+        $entry = $made.files.'software/hub/stop.ps1'
+        $asMade = $made.product -eq $Product -and $entry -and (Test-Path -LiteralPath $stop) -and (Sha256-Of $stop) -eq [string]$entry.sha256
+    } catch { $asMade = $false }
+    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not $asMade -or -not [IO.Path]::IsPathRooted($data)) {
         throw "S2I Hub is running from $folder and which one it is cannot be told for sure. Close it (Close S2I Hub), then remove it again: nothing removed."
     }
     & powershell -NoProfile -ExecutionPolicy Bypass -File $stop -Quiet -Port $ports[0] -DataDir $data
@@ -107,19 +114,24 @@ if ($record.product -ne $Product) { throw "$recordPath is not an S2I Hub install
 # ---- before anything is stopped, read or removed: which copies hold a link, and are left whole (review P2V) ----
 $kept = @()
 $copies = @()
+$whole = @()   # the copies left whole for a link: nothing in them is run, read or removed
 foreach ($copy in @("app", "app.previous", ".incoming")) {
     $folder = Join-Path $Target $copy
     if (-not (Test-Path -LiteralPath $folder)) { continue }
-    if (Is-Link $folder) { $kept += "$folder (a link: not followed)"; continue }
+    if (Is-Link $folder) { $kept += "$folder (a link: not followed)"; $whole += $folder; continue }
     $entries = @(Walk $folder)
     $linked = @($entries | Where-Object { $_.link })
-    if ($linked) { $kept += "$folder (holds a link, $($linked[0].name): nothing in it removed)"; continue }
-    $copies += [pscustomobject]@{ folder = $folder; entries = $entries }
+    if ($linked) { $kept += "$folder (holds a link, $($linked[0].name): nothing in it removed)"; $whole += $folder; continue }
+    $copies += [pscustomobject]@{ name = $copy; folder = $folder; entries = $entries }
 }
 
-# ---- closed first ----
-Stop-Ours (Join-Path $Target "app")
-Stop-Ours (Join-Path $Target "app.previous")
+# ---- closed first: a copy found whole by its own stop script; one left whole for a link is not run (review P2W) ----
+foreach ($folder in $whole) {
+    if (Runs-From $folder) {
+        throw "S2I Hub is running from $folder, which holds a link and is left whole, so its stop script is not run. Close it yourself (Close S2I Hub), then remove S2I Hub again: nothing removed."
+    }
+}
+foreach ($copy in @($copies | Where-Object { $_.name -ne ".incoming" })) { Stop-Ours $copy.folder }
 if (Runs-From $Target) { throw "Something is still running from $Target. Close it, then remove S2I Hub again: nothing removed." }
 
 # ---- the shortcuts it made, while they are as it made them ----

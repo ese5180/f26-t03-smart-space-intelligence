@@ -27,12 +27,13 @@ New-Item -ItemType Directory -Path $to | Out-Null
 
 $args_ = @()
 if ($made.preview) { $args_ += "-Preview" }
+$defines = @("/DPackage=$Package", "/DCommit=$short", "/DOutDir=$to", "/DInstallArgs=$($args_ -join ' ')")
 if ($TryTarget) {
-    # passed on unquoted, through ISCC and the setup's own command line: a try-out folder has no spaces
-    if ($TryTarget -match '\s|"') { throw "a try-out folder with no spaces in its path, please" }
-    $args_ += @("-Target", $TryTarget, "-NoShortcuts")
+    # the setup quotes it, so spaces are fine (review P2W); a quote of either kind would end the setup's own string
+    if ($TryTarget -match "[`"']") { throw "a try-out folder with no quote in its path, please" }
+    $defines += "/DTryTarget=$([IO.Path]::GetFullPath($TryTarget))"
 }
-& $Iscc "/DPackage=$Package" "/DCommit=$short" "/DOutDir=$to" "/DInstallArgs=$($args_ -join ' ')" (Join-Path $PSScriptRoot "S2I-Hub.iss")
+& $Iscc @defines (Join-Path $PSScriptRoot "S2I-Hub.iss")
 if ($LASTEXITCODE -ne 0) { throw "the setup was not made (ISCC $LASTEXITCODE)" }
 
 $lines = foreach ($file in Get-ChildItem -LiteralPath $to -File | Sort-Object Name) {
