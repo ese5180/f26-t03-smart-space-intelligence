@@ -86,6 +86,10 @@ export function toMetres(value, unit) {
 
 const read = (values, path) => path.split('.').reduce((value, key) => value[key], values);
 
+// a size as the page says it: GB from 1 GB, MB below
+const size = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  : `${Math.max(bytes / 1024 ** 2, bytes ? 0.1 : 0).toFixed(1)} MB`);
+
 function patch(path, value) {
   const keys = path.split('.');
   return keys.reverse().reduce((inner, key) => ({[key]: inner}), value);
@@ -455,28 +459,41 @@ export class SettingsPage {
       button.hidden = true;
       return;
     }
-    const gb = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
-      : `${Math.max(bytes / 1024 ** 2, bytes ? 0.1 : 0).toFixed(1)} MB`);
-    const parts = [`The Hub's recordings take ${gb(room.own_bytes)} of ${gb(room.room_bytes)}.`];
+    this.room = room;
+    const parts = [`The Hub's recordings take ${size(room.own_bytes)} of ${size(room.room_bytes)}.`];
     if (room.earlier_files) {
       const one = room.earlier_files === 1;
-      parts.push(`${room.earlier_files} ${one ? 'recording' : 'recordings'} from before (${gb(room.earlier_bytes)}) `
-        + `${one ? 'is' : 'are'} kept until you let the Hub tidy ${one ? 'it' : 'them'}.`);
+      parts.push(`${room.earlier_files} ${one ? 'recording' : 'recordings'} from before (${size(room.earlier_bytes)}) `
+        + `${one ? 'is' : 'are'} kept, and not counted against the limits, until you apply them to ${one ? 'it' : 'them'}.`);
     }
-    if (room.others_bytes) parts.push(`Other files in the folder take ${gb(room.others_bytes)}, and stay.`);
+    if (room.others_bytes) parts.push(`Other files in the folder take ${size(room.others_bytes)}, and stay.`);
     if (room.problem) parts.push(room.problem);
     line.textContent = parts.join(' ');
+    button.textContent = `Apply retention limits to earlier recordings (${room.earlier_files})`;
     button.hidden = !room.earlier_files;
   }
 
+  // What applying the limits does, said before it is done (review P2Y): from the next tidy, within the hour, the
+  // earlier recordings go like the Hub's own, those older than the days kept first.
   async adoptEarlier() {
+    const room = this.room;
+    if (!room?.earlier_files) return;
+    const one = room.earlier_files === 1;
+    const older = room.keep_days && room.earlier_older
+      ? ` ${room.earlier_older} of them ${room.earlier_older === 1 ? 'is' : 'are'} older than ${room.keep_days} days and will be deleted then.`
+      : '';
+    const asked = `Apply the retention limits to ${room.earlier_files} earlier ${one ? 'recording' : 'recordings'} `
+      + `(${size(room.earlier_bytes)})?\n\nFrom the next tidy, within the hour, ${one ? 'it' : 'they'} can be deleted like the Hub's `
+      + `own: when older than the days kept, or the oldest first when the recordings take more than their limit.${older}`
+      + `\n\nThis cannot be undone.`;
+    if (!window.confirm(asked)) return;
     const button = $('set-adopt-earlier');
     button.disabled = true;
     try {
       const response = await fetch('/api/recordings/earlier/adopt', {method: 'POST'});
       if (!response.ok) throw new Error('not taken');
       const {taken} = await response.json();
-      this.say(`${taken} ${taken === 1 ? 'recording' : 'recordings'} from before will be tidied with the Hub's own.`);
+      this.say(`The retention limits now apply to ${taken} earlier ${taken === 1 ? 'recording' : 'recordings'}, from the next tidy.`);
     } catch {
       this.say('S²I Hub is not responding. Try again in a moment.', true);
     } finally {

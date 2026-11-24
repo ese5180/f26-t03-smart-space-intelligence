@@ -10,6 +10,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 
 log = logging.getLogger(__name__)
@@ -221,52 +222,86 @@ LINE_END_EXTRA = len(os.linesep) - 1   # a text file's line ends as the system w
 # How this Hub names its recordings (gateway, UTC time, a number when two begin in one second)
 OWN_RECORDING = re.compile(r"^.+-\d{8}T\d{6}Z(?:-\d+)?\.jsonl$")
 # The recordings this Hub made, kept beside them (B-111): only these are ever deleted, by age or by room, and each only
-# while it is still the file the Hub closed, by its size and its first and last ENDS_BYTES. By their names alone,
-# another Hub's recordings copied in as they were named were taken for its own and deleted (reviews P2W, P2X), and so
-# was a file put in place of one it had closed. Those named as the Hub names them that are there when the list is
-# begun are found from before: kept, and deleted only once the user lets the Hub tidy them (adopt_earlier).
+# while it is still the file the Hub closed. Reviews P2W to P2Y: by their names alone, another Hub's recordings copied in
+# as they were named were taken for its own and deleted; so was a file put in place of one it closed, and one changed in
+# the middle when only its ends were compared. A closed recording is known by its size, the SHA-256 of all of it (worked
+# out as it is written, so closing it reads nothing), its last write and its file id: while the last three are as they
+# were it is the same file; when the file system says otherwise, every byte is read again and compared. (A file changed
+# and then given back its old time by hand would pass for the same: nothing the Hub does or a copy does sets that.)
+# Recordings found from before (there when the list was begun, left open by a Hub that ended, named on a list of an
+# earlier form) are kept and deleted only once the user lets the Hub apply its limits to them (adopt_earlier).
 REGISTRY = "hub-recordings.json"
-REGISTRY_VERSION = 2
-ENDS_BYTES = 64 * 1024
+REGISTRY_VERSION = 3
+HASH_CHUNK = 1024 * 1024
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_LOCK = threading.RLock()   # the list changed from the Hub's thread and from a page's request at once (adopt_earlier)
+_FOUND = ("bytes", "mtime_ns", "file_id")
 
 
 class RegistryUnreadable(OSError):
     """The list is there and cannot be read: nothing is taken for the Hub's, and it is never written over."""
 
 
+def _count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _seen(stat):
+    """What the file system says of a file: its size, its last write and its file id."""
+    return {"bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns, "file_id": stat.st_ino}
+
+
+def _seen_ok(known):
+    # a file's time may be any whole number (one set before 1970 is below zero); its size and id are counts
+    return (_count(known["bytes"]) and _count(known["file_id"]) and isinstance(known["mtime_ns"], int)
+            and not isinstance(known["mtime_ns"], bool))
+
+
+def _found_ok(known):
+    return isinstance(known, dict) and set(known) == set(_FOUND) and _seen_ok(known)
+
+
+def _closed_ok(known):
+    return (isinstance(known, dict) and set(known) == set(_FOUND) | {"sha256"} and _seen_ok(known)
+            and isinstance(known["sha256"], str) and bool(_SHA256.match(known["sha256"])))
+
+
 def _parse_registry(text):
-    """A list as write_registry writes it (version 2), or as the Hub wrote it before (version 1: names, and those it
-    took for an earlier Hub's by their names, which are now found from before). Anything else is unreadable: the one
-    check for reading and for writing (review P2X)."""
+    """A list as write_registry writes it, every entry checked: in files, {} for one being written or a closed one in
+    full; in earlier, one as it was found. A list of an earlier form (version 1: names; version 2: sizes and ends) is
+    read with all it named found from before, to be let go by the user (review P2Y). Anything else is unreadable: the
+    one check for reading and for writing."""
     data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("not a list of recordings")
-    files = data.get("files")
-    if data.get("version", 1) == 1 and isinstance(files, list):
-        migrated = data.get("migrated", {})
-        migrated = migrated.get("files", []) if isinstance(migrated, dict) else None
-        if not isinstance(migrated, list) or not all(isinstance(n, str) for n in files + migrated):
+    version, files, earlier = data.get("version", 1), data.get("files"), data.get("earlier", {})
+    if version in (1, 2):
+        names = files if isinstance(files, list) else list(files) if isinstance(files, dict) else None
+        names = None if names is None or not isinstance(earlier, dict) else names + list(earlier)
+        if names is None or not all(isinstance(n, str) for n in names):
             raise ValueError("not a list of recordings")
-        return {"files": {n: {} for n in files if n not in migrated},
-                "earlier": {n: {} for n in files if n in migrated}, "earlier_found": None}
-    earlier = data.get("earlier", {})
-    if data.get("version") != REGISTRY_VERSION or not isinstance(files, dict) or not isinstance(earlier, dict):
+        return {"files": {}, "earlier": {n: {} for n in names}, "earlier_found": None}
+    if version != REGISTRY_VERSION or not isinstance(files, dict) or not isinstance(earlier, dict):
         raise ValueError("not a list of recordings")
-    for entries in (files, earlier):
-        for name, known in entries.items():
-            if not isinstance(name, str) or not isinstance(known, dict):
-                raise ValueError("not a list of recordings")
-    return {"files": files, "earlier": earlier, "earlier_found": data.get("earlier_found")}
+    for name, known in files.items():
+        if not isinstance(name, str) or not (known == {} or _closed_ok(known)):
+            raise ValueError(f"not a list of recordings ({name!r})")
+    for name, known in earlier.items():
+        if not isinstance(name, str) or not _found_ok(known):
+            raise ValueError(f"not a list of recordings ({name!r})")
+    found = data.get("earlier_found")
+    return {"files": files, "earlier": earlier, "earlier_found": found if isinstance(found, str) else None}
 
 
 def read_registry(directory):
-    """The list, or None when there is none. One there that cannot be read raises RegistryUnreadable."""
+    """The list, or None when there is none. One there that cannot be read, or read as text, or is not as the Hub
+    writes it raises RegistryUnreadable (review P2Y: bytes that are not UTF-8 raised past it and stopped the Hub)."""
     path = Path(directory) / REGISTRY
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as exc:
+    except (OSError, ValueError) as exc:   # UnicodeDecodeError is a ValueError
         raise RegistryUnreadable(f"the list of this Hub's recordings cannot be read: {exc}") from exc
     try:
         return _parse_registry(text)
@@ -304,48 +339,62 @@ def write_registry(directory, listed):
 
 
 def change_registry(directory, change):
-    """Reads the list, changes it and writes it whole. An unreadable list is set aside first, and when it cannot be,
-    OSError is raised and nothing is written (review P2X). A missing list begins empty. Returns the list as written."""
-    try:
-        listed = read_registry(directory)
-    except RegistryUnreadable:
-        set_aside_registry(directory)
-        listed = None
-    if listed is None:
-        listed = {"files": {}, "earlier": {}, "earlier_found": None}
-    change(listed)
-    write_registry(directory, listed)
-    return listed
+    """Reads the list, changes it and writes it whole, one change at a time. An unreadable list is set aside first, and
+    when it cannot be, OSError is raised and nothing is written (review P2X). A missing list begins empty."""
+    with _LOCK:
+        try:
+            listed = read_registry(directory)
+        except RegistryUnreadable:
+            set_aside_registry(directory)
+            listed = None
+        if listed is None:
+            listed = {"files": {}, "earlier": {}, "earlier_found": None}
+        change(listed)
+        write_registry(directory, listed)
+        return listed
 
 
-def identity(path):
-    """What a closed recording is known by: its size and the SHA-256 of its first and last ENDS_BYTES."""
+def file_identity(path):
+    """A recording as the Hub knows it when closed: its size, last write and file id, and the SHA-256 of all of it, read
+    here. A file that changed as it was read raises OSError."""
+    digest = hashlib.sha256()
     with open(path, "rb") as stream:
-        size = os.fstat(stream.fileno()).st_size
-        digest = hashlib.sha256(stream.read(ENDS_BYTES))
-        if size > ENDS_BYTES:
-            stream.seek(max(ENDS_BYTES, size - ENDS_BYTES))
-            digest.update(stream.read(ENDS_BYTES))
-    return {"bytes": size, "ends": digest.hexdigest()}
+        before = os.fstat(stream.fileno())
+        for chunk in iter(lambda: stream.read(HASH_CHUNK), b""):
+            digest.update(chunk)
+        after = os.fstat(stream.fileno())
+    if _seen(before) != _seen(after):
+        raise OSError(f"{Path(path).name} changed as it was read")
+    return {**_seen(after), "sha256": digest.hexdigest()}
 
 
 def same_file(path, known):
-    """Whether path is still the recording known: only a closed one is known, and only as it was closed."""
-    if not known or "ends" not in known:
+    """Whether path is still the closed recording known: by the file system while it says nothing has changed, and by
+    every byte when it does (a file touched, or copied back, is the same only if all of it is)."""
+    if not _closed_ok(known):
         return False
     try:
-        return identity(path) == {"bytes": known["bytes"], "ends": known["ends"]}
+        seen = os.stat(path)
+    except OSError:
+        return False
+    if seen.st_size != known["bytes"]:
+        return False
+    if _seen(seen) == {k: known[k] for k in _FOUND}:
+        return True
+    try:
+        return file_identity(path)["sha256"] == known["sha256"]
     except OSError:
         return False
 
 
 def enter_closed(directory, paths):
-    """Recordings this Hub has closed, entered as they are now."""
-    found = {Path(path).name: identity(path) for path in paths}
+    """Recordings this Hub has closed, entered as they are now, read whole."""
+    found = {Path(path).name: file_identity(path) for path in paths}
     change_registry(directory, lambda listed: listed["files"].update(found))
 
 
 def forget_recordings(directory, names):
+    """Recordings no longer the Hub's: deleted, or changed since it closed them (then kept, as anybody's)."""
     if names:
         change_registry(directory, lambda listed: [listed["files"].pop(name, None) for name in names])
 
@@ -353,8 +402,8 @@ def forget_recordings(directory, names):
 def recordings_in(directory):
     """What is in the folder: this Hub's recordings (path -> what is known of it: {} while it is written), those found
     from before (the same), and the bytes of each part. A recording no longer the size it was closed at is not taken
-    for the Hub's (the whole check, its ends, is made before anything is deleted: same_file). With a list that cannot
-    be read, nothing is the Hub's."""
+    for the Hub's; the whole check is made before anything is deleted (same_file). With a list that cannot be read,
+    nothing is the Hub's."""
     directory = Path(directory)
     found = {"own": {}, "earlier": {}, "own_bytes": 0, "earlier_bytes": 0, "others_bytes": 0, "problem": None}
     try:
@@ -391,10 +440,11 @@ def own_recordings(directory):
 
 
 def begin_registry(directory):
-    """Once, as the Hub starts, before anything is recorded: with no list yet, the recordings named as the Hub names
-    them are found from before, each as it is now, and kept till the user lets the Hub tidy them (review P2X: taken for
-    the Hub's own, another Hub's copied in as they were named were deleted). With a list, those a Hub that ended left
-    open are entered as they are now. A folder not there yet holds nothing from before."""
+    """Once, as the Hub starts, before anything is recorded, and reading no recording through. With no list yet, the
+    recordings named as the Hub names them are found from before (review P2X). With a list, those left open by a Hub
+    that ended, and those an earlier form of the list named, are found from before too: nothing shows they are still
+    what that Hub wrote (review P2Y). Entries for files no longer there go. A folder not there yet holds nothing from
+    before."""
     directory = Path(directory)
     if not directory.is_dir():
         return
@@ -405,14 +455,15 @@ def begin_registry(directory):
         # then found from before, like anything named as the Hub names its recordings
         set_aside_registry(directory)
         listed = None
+
+    def seen(name):
+        try:
+            return _seen(os.stat(directory / name))
+        except OSError:
+            return None
     if listed is None:
-        found = {}
-        for path in sorted(directory.iterdir()):
-            if path.is_file() and OWN_RECORDING.match(path.name):
-                try:
-                    found[path.name] = identity(path)
-                except OSError:
-                    pass
+        found = {path.name: _seen(path.stat()) for path in sorted(directory.iterdir())
+                 if path.is_file() and OWN_RECORDING.match(path.name)}
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
         def begin(new):
@@ -420,34 +471,49 @@ def begin_registry(directory):
             new["earlier_found"] = stamp
         change_registry(directory, begin)
         if found:
-            print(f"hub: {len(found)} recording{'s' if len(found) != 1 else ''} from before kept in {directory} until you let the Hub tidy them "
-                  "(Settings, Privacy)", file=sys.stderr, flush=True)
+            print(f"hub: {len(found)} recording{'s' if len(found) != 1 else ''} from before kept in {directory} until you "
+                  "let the Hub apply its limits to them (Settings, Privacy)", file=sys.stderr, flush=True)
         return
-    # entered as they are now: those a Hub that ended left open, and those an earlier list named without their ends
-    later = {part: {name: identity(directory / name) for name, known in listed[part].items()
-                    if not known and (directory / name).is_file()} for part in ("files", "earlier")}
-    gone = {part: [name for name, known in listed[part].items() if not known and not (directory / name).is_file()]
-            for part in ("files", "earlier")}
-    if any(later.values()) or any(gone.values()):
+    left_open = {name: seen(name) for name, known in listed["files"].items() if not known}
+    unseen = {name: seen(name) for name, known in listed["earlier"].items() if not known}
+    gone = [(part, name) for part in ("files", "earlier") for name, known in listed[part].items()
+            if known and seen(name) is None]
+    if left_open or unseen or gone:
         def close_up(new):
-            for part in ("files", "earlier"):
-                new[part].update(later[part])
-                for name in gone[part]:
-                    new[part].pop(name, None)
+            for name, now in {**left_open, **unseen}.items():
+                new["files"].pop(name, None)
+                if now is None:
+                    new["earlier"].pop(name, None)
+                else:
+                    new["earlier"][name] = now
+            for part, name in gone:
+                new[part].pop(name, None)
         change_registry(directory, close_up)
 
 
 def adopt_earlier(directory):
-    """The recordings found from before, still as they were found, taken for this Hub's: from now on they are tidied
-    like its own. Those changed since are left as anybody's. Returns the names taken."""
+    """The recordings found from before, still as they were found, taken for this Hub's: each read whole, and from the
+    next tidy on deleted by age and by room like its own. Those changed since are left as anybody's. Reads every byte
+    of them: run it off the Hub's thread. Returns the names taken."""
+    directory = Path(directory)
+    listed = read_registry(directory) or {"earlier": {}}
+    read = {}
+    for name, known in listed["earlier"].items():
+        try:
+            now = file_identity(directory / name)
+        except OSError:
+            now = None
+        read[name] = now if now is not None and {k: now[k] for k in _FOUND} == known else None
     taken = []
 
-    def adopt(listed):
-        for name, known in list(listed["earlier"].items()):
-            if same_file(Path(directory) / name, known):
-                listed["files"][name] = known
+    def adopt(new):
+        for name, now in read.items():
+            if new["earlier"].get(name) != listed["earlier"][name]:
+                continue   # changed on the list meanwhile: left for the next time
+            del new["earlier"][name]
+            if now is not None:
+                new["files"][name] = now
                 taken.append(name)
-            del listed["earlier"][name]
     change_registry(directory, adopt)
     return taken
 
@@ -465,6 +531,7 @@ class Recorder:
         self.files = {}
         self.days = {}
         self.sizes = {}        # gateway -> the bytes in its file being written
+        self.digests = {}      # gateway -> the SHA-256 of what is in it, worked out as it is written
         self.total = None      # the bytes of this Hub's recordings, looked at again every FREE_CHECK_EVERY packets
         self.room = None       # () -> the bytes the recordings may take, or None for no limit (hub.py)
         self.tidy = None       # (bytes) -> deletes the oldest closed recordings till they take no more (hub.py)
@@ -503,9 +570,9 @@ class Recorder:
             self.directory.mkdir(parents=True, exist_ok=True)
             if self.written % FREE_CHECK_EVERY == 0 and self.disk_usage(self.directory).free < self.free_floor:
                 raise OSError("The disk is nearly full, so recording has paused")
-            line = json.dumps(packet, separators=(",", ":")) + "\n"
+            line = (json.dumps(packet, separators=(",", ":")) + os.linesep).encode("utf-8")   # as it is on the disk
             room = self.room() if self.room else None
-            size = len(line.encode("utf-8")) + LINE_END_EXTRA
+            size = len(line)
             segment = None if room is None else max(1, min(SEGMENT_MAX_BYTES, int(room * SEGMENT_SHARE)))
             if room is not None:
                 self._keep_to(room, segment, size)
@@ -518,11 +585,13 @@ class Recorder:
                     self.tidy(room - segment)   # the segment just closed may be one to go
                     self.total = None           # and looked at again
             if stream is None:
-                stream = self.files[gateway] = self._new_file(gateway).open("a", encoding="utf-8")
+                stream = self.files[gateway] = self._new_file(gateway).open("ab")
                 self.days[gateway] = day
                 self.sizes[gateway] = 0
+                self.digests[gateway] = hashlib.sha256()
             stream.write(line)
             stream.flush()
+            self.digests[gateway].update(line)
             self.sizes[gateway] = self.sizes.get(gateway, 0) + size
             if self.total is not None:
                 self.total += size
@@ -547,16 +616,28 @@ class Recorder:
         return path
 
     def _close(self, gateway):
-        """Closes a gateway's file and enters it as it was closed: only then can it be tidied. When it cannot be entered,
-        it stays as one being written, and is never deleted."""
+        """Closes a gateway's file and enters it as it was closed, by what was written to it: only then can it be tidied.
+        One whose size on the disk is not what was written (a write that failed part way) is entered as found from
+        before; one that cannot be entered at all stays as one being written, never deleted, and found from before at
+        the next start."""
         stream = self.files.pop(gateway)
+        digest = self.digests.pop(gateway, None)
         path = Path(stream.name)
         try:
             stream.close()
         except OSError:
             pass
         try:
-            enter_closed(self.directory, [path])
+            seen = _seen(os.stat(path))
+            if digest is not None and seen["bytes"] == self.sizes.get(gateway):
+                closed = {**seen, "sha256": digest.hexdigest()}
+                change_registry(self.directory, lambda listed: listed["files"].__setitem__(path.name, closed))
+            else:
+                def found(listed):
+                    listed["files"].pop(path.name, None)
+                    listed["earlier"][path.name] = seen
+                change_registry(self.directory, found)
+                log.warning("A recording is not as it was written: %s is kept, found from before", path.name)
         except OSError as exc:
             log.warning("A recording could not be entered as closed (%s): %s is kept", exc, path.name)
 

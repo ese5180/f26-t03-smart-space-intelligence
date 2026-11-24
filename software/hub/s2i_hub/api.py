@@ -1043,9 +1043,10 @@ def create_app(hub):
 
     @app.post("/api/recordings/earlier/adopt")
     async def adopt_earlier_recordings():
-        """The user lets the Hub tidy the recordings found from before, by age and by room like its own (review P2X)."""
+        """The user lets the Hub apply its limits to the recordings found from before, by age and by room like its own
+        (reviews P2X, P2Y)."""
         try:
-            taken = hub.adopt_earlier_recordings()
+            taken = await asyncio.to_thread(hub.adopt_earlier_recordings)   # each read whole: off the Hub's thread
         except OSError as exc:
             raise HTTPException(503, f"The list of recordings could not be written: {exc}")
         return {"taken": len(taken)}

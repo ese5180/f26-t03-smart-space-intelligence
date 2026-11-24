@@ -284,21 +284,144 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertLessEqual(self.own_bytes(hub), 512)
             hub.recorder.close()
 
-    def test_a_list_as_the_hub_wrote_it_before_is_read(self):
-        """Version 1 (c6c0448): names, and those taken for an earlier Hub's, which are now found from before."""
+    def test_a_list_as_the_hub_wrote_it_before_names_only_recordings_found_from_before(self):
+        """Versions 1 and 2 named files by name, or by their ends: nothing on them shows a file is still what the Hub
+        wrote, so all they named is found from before (review P2Y)."""
         import json
+        for listed_before in ({"version": 1, "files": ["gw-1-20261120T000000Z.jsonl", "gw-1-20261001T000000Z.jsonl"],
+                               "migrated": {"at": "x", "files": ["gw-1-20261001T000000Z.jsonl"]}},
+                              {"version": 2, "files": {"gw-1-20261120T000000Z.jsonl": {"bytes": 12, "ends": "0" * 64}},
+                               "earlier": {"gw-1-20261001T000000Z.jsonl": {}}}):
+            with tempfile.TemporaryDirectory() as folder:
+                records = Path(folder) / "records"
+                records.mkdir()
+                for name in ("gw-1-20261120T000000Z.jsonl", "gw-1-20261001T000000Z.jsonl"):
+                    (records / name).write_text('{"kind": 1}\n', encoding="utf-8")
+                (records / store.REGISTRY).write_text(json.dumps(listed_before), encoding="utf-8")
+                self.hub(folder, 10 ** 9)
+                listed = self.listed(records)
+                self.assertEqual(listed["version"], store.REGISTRY_VERSION)
+                self.assertEqual(listed["files"], {})
+                self.assertEqual(sorted(listed["earlier"]), ["gw-1-20261001T000000Z.jsonl", "gw-1-20261120T000000Z.jsonl"])
+
+    def test_a_list_that_is_not_text_is_set_aside_and_the_hub_starts(self):
+        """Review P2Y: bytes that are not UTF-8 raised past the list's check and stopped the Hub being made."""
         with tempfile.TemporaryDirectory() as folder:
             records = Path(folder) / "records"
             records.mkdir()
-            mine, before = records / "gw-1-20261120T000000Z.jsonl", records / "gw-1-20261001T000000Z.jsonl"
-            for path in (mine, before):
+            (records / store.REGISTRY).write_bytes(b'{"version": 3, "files": {"\xff\xfe": {}}}')
+            hub = self.hub(folder, 10 ** 9)
+            self.assertTrue(hub.recorder.write("gw-1", {"kind": 1}))
+            aside = list(records.glob(store.REGISTRY + ".unreadable-*"))
+            self.assertEqual(len(aside), 1)
+            self.assertEqual(aside[0].read_bytes(), b'{"version": 3, "files": {"\xff\xfe": {}}}')
+            hub.recorder.close()
+
+    def test_an_entry_not_as_the_hub_writes_it_makes_the_list_unreadable(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            for known in ({"bytes": 1}, {"bytes": 1, "mtime_ns": 1, "file_id": 1, "sha256": "x"},
+                          {"bytes": -1, "mtime_ns": 1, "file_id": 1, "sha256": "0" * 64}, "gw-1"):
+                (Path(folder) / store.REGISTRY).write_text(json.dumps({"version": 3, "files": {"a.jsonl": known}}), encoding="utf-8")
+                with self.assertRaises(store.RegistryUnreadable, msg=known):
+                    store.read_registry(folder)
+
+    def test_a_recording_is_known_by_all_of_it_as_written(self):
+        """Its SHA-256 worked out as it is written, of the bytes on the disk: closing it reads nothing."""
+        import hashlib
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(30):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+            hub.recorder.close()
+            path = next(hub.recorder.directory.glob("gw-1-*.jsonl"))
+            known = self.listed(hub.recorder.directory)["files"][path.name]
+            self.assertEqual(known["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(known["bytes"], path.stat().st_size)
+            self.assertTrue(path.read_bytes().endswith(os.linesep.encode()))
+
+    def test_a_long_recording_changed_in_the_middle_is_kept_and_no_longer_counted(self):
+        """Review P2Y: only its first and last 64 KiB were compared, and a change between them was deleted. Kept, it
+        held the Hub's room too, and recording stayed paused."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(400):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n, "pad": "x" * 480})
+            hub.recorder.close()
+            path = next(hub.recorder.directory.glob("gw-1-*.jsonl"))
+            size = path.stat().st_size
+            self.assertGreater(size, 3 * store.HASH_CHUNK // 16)
+            data = bytearray(path.read_bytes())
+            middle = size // 2
+            data[middle] = ord("y") if data[middle] != ord("y") else ord("z")
+            path.write_bytes(bytes(data))   # the same size, a later time
+            hub.settings.values["privacy"]["max_gb"] = 1024 / 1024 ** 3
+            self.assertEqual(hub.tidy_records(), [])
+            self.assertTrue(path.exists())
+            self.assertNotIn(path.name, self.listed(hub.recorder.directory)["files"])
+            status = hub.recordings_status()
+            self.assertEqual(status["own_bytes"], 0)
+            self.assertEqual(status["others_bytes"], size)
+            self.assertTrue(hub.recorder.write("gw-1", {"kind": 1, "seq": 1}), "recording goes on")
+            hub.recorder.close()
+
+    def test_a_file_touched_but_unchanged_is_still_the_hubs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            for n in range(5):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+            hub.recorder.close()
+            path = next(hub.recorder.directory.glob("gw-1-*.jsonl"))
+            self.aged(path)
+            hub.settings.values["privacy"]["keep_days"] = 7
+            self.assertEqual(hub.tidy_records(), [path.name])
+
+    def test_one_left_open_by_a_hub_that_ended_is_found_from_before(self):
+        """Review P2Y: a file put in its place after the Hub ended was entered as it was then, and deleted at 7 days."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            hub.recorder.write("gw-1", {"kind": 1})
+            path = next(hub.recorder.directory.glob("gw-1-*.jsonl"))
+            self.assertEqual(self.listed(hub.recorder.directory)["files"][path.name], {})
+            hub.recorder.files.pop("gw-1").close()   # the Hub ended without closing it
+            path.write_text('{"restored": true}\n' * 5, encoding="utf-8")
+            self.aged(path)
+            again = self.hub(folder, 10 ** 9)
+            listed = self.listed(again.recorder.directory)
+            self.assertNotIn(path.name, listed["files"])
+            self.assertIn(path.name, listed["earlier"])
+            again.settings.values["privacy"]["keep_days"] = 7
+            self.assertEqual(again.tidy_records(), [])
+            self.assertTrue(path.exists())
+
+    def test_one_changed_after_it_was_found_is_not_taken_when_the_user_applies_the_limits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            records.mkdir()
+            kept, changed = records / "gw-1-20261001T000000Z.jsonl", records / "gw-1-20261002T000000Z.jsonl"
+            for path in (kept, changed):
                 path.write_text('{"kind": 1}\n', encoding="utf-8")
-            (records / store.REGISTRY).write_text(json.dumps({"version": 1, "files": [mine.name, before.name],
-                                                              "migrated": {"at": "x", "files": [before.name]}}), encoding="utf-8")
-            self.hub(folder, 10 ** 9)
+            hub = self.hub(folder, 10 ** 9)
+            changed.write_text('{"kind": 2}\n{"kind": 2}\n', encoding="utf-8")
+            self.assertEqual(hub.adopt_earlier_recordings(), [kept.name])
             listed = self.listed(records)
-            self.assertEqual(listed["files"][mine.name]["bytes"], mine.stat().st_size)
-            self.assertEqual(listed["earlier"][before.name]["bytes"], before.stat().st_size)
+            self.assertEqual(list(listed["files"]), [kept.name])
+            self.assertEqual(listed["earlier"], {})
+            self.assertEqual(hub.recordings_status()["others_bytes"], changed.stat().st_size)
+
+    def test_the_page_is_told_how_many_from_before_are_past_the_days_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "records"
+            records.mkdir()
+            for day, age in (("01", 30), ("02", 1)):
+                path = records / f"gw-1-202610{day}T000000Z.jsonl"
+                path.write_text("{}\n", encoding="utf-8")
+                self.aged(path, age)
+            hub = self.hub(folder, 10 ** 9)
+            hub.settings.values["privacy"]["keep_days"] = 7
+            status = hub.recordings_status()
+            self.assertEqual((status["earlier_files"], status["earlier_older"], status["keep_days"]), (2, 1, 7))
 
     def test_with_no_room_at_all_recording_pauses_and_says_why(self):
         with tempfile.TemporaryDirectory() as folder:
