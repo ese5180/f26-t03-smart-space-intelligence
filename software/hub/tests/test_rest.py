@@ -375,6 +375,28 @@ class UpAtNight(unittest.TestCase):
     def tick(self, watch, start_ms, end_ms, up_ms, back=None):
         return [note for t in range(start_ms, end_ms, MIN_MS) for note in watch.tick(t, minute_of(t), up_ms, back=back)]
 
+    def test_a_getting_up_is_known_by_its_number_not_its_moment(self):
+        """Review of P3K: a replay's clock went back, and someone else got up at the very moment the first one had: back
+        for certain, they ended the question about the first."""
+        watch = RestWatch(settings())
+        notes = [n for t in range(at(2), at(2, 31), MIN_MS) for n in watch.tick(t, minute_of(t), at(2), up_id=1)]
+        self.assertEqual(rules(notes), [("care.check", "night")])
+        notes = watch.tick(at(2, 31), minute_of(at(2, 31)), at(2), back=(2, at(2, 31)), up_id=2)
+        self.assertNotIn("care.cleared", kinds(notes), "the second, at the same moment, back")
+        notes = watch.tick(at(2, 32), minute_of(at(2, 32)), None, back=(1, at(2, 32)), up_id=None)
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "back_in_bed")])
+
+    def test_routines_number_each_getting_up_even_at_the_same_moment(self):
+        from s2i_hub.routines import Routines
+        routines = Routines(settings())
+        ids = []
+        for _ in range(2):   # the clock gone back between them
+            routines.note(*entered(BED), at(1), minute_of(at(1)))
+            routines.note(*left(BED), at(2), minute_of(at(2)))
+            ids.append(routines.up_id)
+        self.assertEqual(len(set(ids)), 2, ids)
+        self.assertNotIn(None, ids)
+
     def test_up_and_not_back_is_asked_and_staff_told_ten_minutes_later(self):
         watch = RestWatch(settings())
         notes = self.tick(watch, at(2), at(2, 45), at(2))
@@ -491,7 +513,7 @@ class UpAtNight(unittest.TestCase):
         notes = []
         for t in range(start_ms, end_ms, step_ms):
             notes += routines.tick(t, minute_of(t), {"state": "occupied", "since_ms": t})
-            back = {"back": routines.back} if hasattr(routines, "back") else {}
+            back = {"back": routines.back, "up_id": routines.up_id} if hasattr(routines, "up_id") else {}
             notes += watch.tick(t, minute_of(t), routines.up_ms, True, **back)
         return notes
 
@@ -749,7 +771,7 @@ class TwoBedsInTheHub(unittest.TestCase):
         self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)], "told at 02:05, as first asked")
         back, up = self.state.routines.back, self.state.rest.up
         self.assertIsNotNone(back, "Routines saw them back for certain")
-        self.assertGreater(back[0], up["since_ms"], "from their own getting up, after the first")
+        self.assertGreater(back[0], up["id"], "from their own getting up, numbered after the first")
 
     def test_the_one_up_into_the_other_bed_ends_it(self):
         self.asked()

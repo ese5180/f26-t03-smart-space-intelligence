@@ -1186,7 +1186,7 @@ class GatewayState:
                      "outside_tracks": self._outside_tracks(now_ms)}
         notes = self._serve(notes, now_ms) + self.routines.tick(now_ms, self._minute(now_ms), occupancy, reporting)
         return notes + self.rest.tick(now_ms, self._minute(now_ms), self.routines.up_ms if reporting else None, reporting,
-                                      back=self.routines.back)
+                                      back=self.routines.back, up_id=self.routines.up_id if reporting else None)
 
     def concern(self, now_ms):
         """What most needs someone to look: the care watch's, or a bed's or sofa's (rest.py). The floor wins a tie."""

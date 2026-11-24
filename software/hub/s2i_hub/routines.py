@@ -58,10 +58,13 @@ class Routines:
         self.bed_area = None     # {"zone", "name"}: the bed the bed times above are of, the last one entered or left
         self.up_lost = False     # who was up at night no longer followed, and not known to be back in bed (rest.py)
         self.up_from = None      # {"zone", "name", "track", "seen_ms"}: the bed someone got up from at night, their track
-        # (up_ms, t_ms): the one up last seen back in a bed for certain, under their own track: which getting up it ends,
-        # by its up_ms, and when (rest.py). With only the time, someone else's getting up after it, back for certain,
-        # ended the question about the first (review P3J)
+        # (up_id, t_ms): the one up last seen back in a bed for certain, under their own track: which getting up it ends,
+        # and when (rest.py). With only the time, someone else's getting up after it, back for certain, ended the
+        # question about the first (review P3J); by its up_ms, one in a replay whose clock went back to the same
+        # moment did (review of P3K)
         self.back = None
+        self.up_id = None        # the getting up now counted (up_ms), by its own number in this room
+        self.ups = 0             # getting ups numbered so far
         self.elsewhere_ms = None  # when someone last came into an area other than a bed, for the morning's next look
         self.out_of_bed = False   # and whether it was getting out of a bed, not only coming into another area
         self.elsewhere_tracks = set()   # the tracks that came into another area: up once one of them is seen outside every bed
@@ -219,6 +222,8 @@ class Routines:
         settled = self.bed_ms is not None and t_ms - self.bed_ms >= SETTLED_MS / self.shorten
         self.bed_ms = None
         if self._up_hours(minute) and settled and self._on("night_on"):
+            self.ups += 1
+            self.up_id = self.ups
             self.up_ms = t_ms
             self.up_lost = False
             self.up_from = {"zone": detail.get("zone"), "name": detail.get("name"), "track": detail.get("track"), "seen_ms": t_ms}
@@ -282,7 +287,7 @@ class Routines:
                 return notes
             lost = self.up_lost or (self.up_ms is not None and how != "theirs")
             if arriving and how == "theirs" and self.up_ms is not None:
-                self.back = (self.up_ms, t_ms)   # the one up from then, back for certain
+                self.back = (self.up_id, t_ms)   # the one up from then, back for certain
             self.bed_area = {"zone": detail.get("zone"), "name": detail.get("name")}
             self._bed_times(t_ms, minute, arriving, detail.get("lost"))
             notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail)

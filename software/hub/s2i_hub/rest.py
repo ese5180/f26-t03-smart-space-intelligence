@@ -338,11 +338,12 @@ class RestWatch:
 
     # Up at night, from Routines' record of it
 
-    def tick(self, t_ms, minute, up_ms, reporting=True, back=None):
-        """up_ms: when someone settled in bed got up at night, as Routines counts it now (Routines.up_ms), or None.
-        back: (up_ms, t_ms), the one up at up_ms last seen back in a bed for certain, under their own track
-        (Routines.back)."""
-        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting, back)
+    def tick(self, t_ms, minute, up_ms, reporting=True, back=None, up_id=None):
+        """up_ms: when someone settled in bed got up at night, as Routines counts it now (Routines.up_ms), or None;
+        up_id: that getting up's own number (Routines.up_id), or None to know it by up_ms. back: (up_id, t_ms), the one
+        up then last seen back in a bed for certain, under their own track (Routines.back)."""
+        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting, back,
+                                                                 up_ms if up_id is None else up_id)
 
     def _tick_stays(self, t_ms, reporting):
         """While frames are away, a question kept through the gap (no_data) still comes to its alert on time."""
@@ -355,7 +356,7 @@ class RestWatch:
                 notes.append(("care.alert", self._detail(stay, t_ms)))
         return notes
 
-    def _tick_up(self, t_ms, minute, up_ms, reporting=True, back=None):
+    def _tick_up(self, t_ms, minute, up_ms, reporting=True, back=None, up_id=None):
         """The question about someone up at night is timed from when they got up, and kept here, whatever Routines counts
         meanwhile, until they are back in bed for certain (back, of this getting up), someone says they are OK, morning
         comes, or it is
@@ -365,12 +366,13 @@ class RestWatch:
         night = up_hours(self.settings, minute)   # to the wake-up time (B-039)
         if not self.on or not self._sleep_agreed() or not night:
             return self._up_ended("back_in_bed" if night else "morning")
-        if self.up and back is not None and back[0] == self.up["since_ms"]:
-            # back for certain from this getting up, not another one after it (review P3J)
+        if self.up and back is not None and back[0] == self.up["id"]:
+            # back for certain from this getting up, not another one after it (review P3J), known by its number and not
+            # by when it began: a replay's clock going back gave another the same moment (review of P3K)
             return self._up_ended("back_in_bed")
-        if up_ms is not None and (self.up is None or (self.up["stage"] == "answered" and self.up["since_ms"] != up_ms)):
+        if up_ms is not None and (self.up is None or (self.up["stage"] == "answered" and self.up["id"] != up_id)):
             # one question at a time: a getting up after one not done is not timed over it (review P3I)
-            self.up = {"since_ms": up_ms, "stage": OK, "asked_ms": None}
+            self.up = {"since_ms": up_ms, "id": up_id, "stage": OK, "asked_ms": None}
         if self.up is None:
             return []
         notes = []
