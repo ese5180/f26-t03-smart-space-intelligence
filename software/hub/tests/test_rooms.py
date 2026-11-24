@@ -391,6 +391,33 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(states, ["occupied", "unknown"])
         self.assertIn("zone.entered", [e["kind"] for e in entries])
 
+    async def test_agreement_withdrawn_while_paused_takes_the_people_out_at_once(self):
+        """Review of P3M: a raw recording played with nights and bathroom visits agreed, paused, then nights withdrawn:
+        the page still had the bed occupied and track 1, and nothing said they were hidden."""
+        target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}   # in the bed
+        lines = [self.frame(i, 1000 + i * 100, [target]) for i in range(600)]
+        (self.records / "r.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+        self.hub.start_replay("r.jsonl", 1)
+        for _ in range(50):
+            await asyncio.sleep(0.1)
+            zones = self.hub.states["replay"].snapshot(self.hub.replay_source.at_ms or 0)["zones"]
+            if zones and zones[0]["state"] == "occupied":
+                break
+        self.hub.replay_source.pause(True)
+        self.assertEqual(zones[0]["tracks"], [1], "shown while both are agreed")
+        self.hub.update_settings({"routines": {"night_on": False}})
+        for _ in range(50):
+            await asyncio.sleep(0.1)
+            if self.hub.replay_hidden:
+                break
+        at = self.hub.replay_source.at_ms
+        zones = self.hub.states["replay"].snapshot(at)["zones"]
+        self.assertTrue(self.hub.replay_hidden, "the page is told they are hidden")
+        self.assertEqual(zones[0]["tracks"], [], "nobody in the bed any more")
+        self.assertNotEqual(zones[0]["state"], "occupied")
+        self.assertTrue(self.hub.snapshot()["replay"]["paused"], "still paused")
+        self.hub.stop_replay()
+
     async def test_silence_mid_recording_never_reads_empty(self):
         lines = [self.frame(i, 1000 + i * 100, []) for i in range(5)]
         lines += [self.line(5 + i, 2000 + i * 1000) for i in range(30)]

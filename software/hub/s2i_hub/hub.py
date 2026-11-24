@@ -25,7 +25,7 @@ from .loopwatch import LoopWatch
 from .settings import Settings, sensing_off, system_on
 from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
-from .sources.replay import ReplaySource
+from .sources.replay import LEAD_MS as REPLAY_LEAD_MS, ReplaySource
 from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
 from .store import (Recorder, Timeline, adopt_earlier, delete_if_same, earlier_token, forget_recordings,
                     recordings_in, settle_left_open)
@@ -1302,7 +1302,10 @@ class Hub:
     def update_settings(self, change):
         was = {**self.settings["voice"], "enabled": self.voice_on()}
         kept = self.safety()
+        agreed = {kind: self._agreed(kind) for kind in ("bed", "bathroom")}
         values = self.settings.update(change)
+        if any(on and not self._agreed(kind) for kind, on in agreed.items()) and self.replay_running():
+            self._replay_again()
         self.settings_version = getattr(self, "settings_version", 0) + 1   # once it is changed
         self._voice_settings(was, {**values["voice"], "enabled": self.voice_on()})
         now_safety = self.safety()
@@ -2229,6 +2232,17 @@ class Hub:
             if began <= t_ms <= path.stat().st_mtime * 1000 and (best is None or began > best[0]):
                 best = (began, name)
         return best and best[1]
+
+    def _replay_again(self):
+        """Agreement withdrawn while a recording plays or stands paused: what is on the page was let through under what
+        was agreed then, and paused, nothing came to change it (review of P3M: the bed area occupied and the track
+        still there). The recording is started again where it was, the ten minutes before run through at once under
+        what is agreed now, and left paused if it was."""
+        source = self.replay_source
+        paused = not source.going.is_set()
+        self.start_replay(self.replay_name, source.speed, None if source.at_ms is None else source.at_ms + REPLAY_LEAD_MS)
+        if paused:
+            self.replay_source.pause(True)
 
     def stop_replay(self):
         if self.replay_running():
