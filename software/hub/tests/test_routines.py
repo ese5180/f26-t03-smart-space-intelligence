@@ -154,6 +154,29 @@ class Bathroom(unittest.TestCase):
         notes = self.routines.tick(int(30.5 * MIN_MS), DAY, empty(0))
         self.assertIn("routine.raised", kinds(notes))
 
+    def test_another_area_known_again_first_is_not_the_bathroom_known_again(self):
+        """Review P3C: the hall was seen again first, the bathroom still unknown, and the old visit's half hour was
+        raised of a bathroom nobody could see."""
+        self.go_in()
+        run(self.routines, 29, occupancy=lambda t: empty(0))
+        for name in ("Bathroom", "Hall"):
+            self.routines.note("zone.state", {"name": name, "kind": name.lower(), "state": "unknown"}, int(29.8 * MIN_MS), DAY)
+        self.routines.note("zone.state", {"name": "Hall", "kind": "hall", "state": "occupied"}, int(30.2 * MIN_MS), DAY)
+        notes = []
+        for at in (30.5, 30.7, 31, 32):
+            notes += self.routines.tick(int(at * MIN_MS), DAY, {"state": "occupied", "since_ms": int(30.2 * MIN_MS)})
+        self.assertNotIn("routine.raised", kinds(notes))
+        self.assertIsNone(self.routines.visit, "the bathroom unknown for a minute: who was there forgotten")
+
+    def test_the_bathroom_known_again_picks_its_visit_up(self):
+        """Seen again as it was (the radar does not see through its door), the bathroom has its visit go on."""
+        self.go_in()
+        run(self.routines, 29, occupancy=lambda t: empty(0))
+        self.routines.note("zone.state", {"name": "Bathroom", "kind": "bathroom", "state": "unknown"}, int(29.8 * MIN_MS), DAY)
+        self.routines.note("zone.state", {"name": "Bathroom", "kind": "bathroom", "state": "empty"}, int(30.2 * MIN_MS), DAY)
+        notes = self.routines.tick(int(30.5 * MIN_MS), DAY, empty(0))
+        self.assertIn("routine.raised", kinds(notes))
+
     def test_a_gap_in_frames_raises_nothing_and_the_visit_picks_up_after(self):
         """B-155: with the link down for a moment as the half hour came, "a long time in the bathroom" was raised of a
         room nobody could see, and stayed open."""

@@ -66,7 +66,7 @@ class Routines:
         self.in_since_ms = None  # how long someone other than housekeeping has been in
         self.silent_ms = None
         self.door_ms = None      # when someone was last at the door at night
-        self.unsure_ms = None    # since when the areas have been unknown (frames stopped, or a new layout)
+        self.unknown = {}        # area name ("*" for all) -> since when it has been unknown (frames stopped, a new layout)
         self.set_aside = {}      # what -> which one (_instance) was raised and told, then set aside in a gap in frames (B-155)
 
     @property
@@ -162,12 +162,16 @@ class Routines:
         """Called for each timeline note of this source. Areas going unknown forget who is where only once they have
         been unknown for GAP_KEEP_MS: forgotten at once, a 3 s gap (a BLE drop, the 4 s reconnect, saving the areas)
         lost someone up at night in the bathroom, and nothing ever asked after them (fourth review, 11/21)."""
+        # each area unknown on its own: another area known again is not the bathroom known again (review P3C, B-161)
+        area = detail.get("name") or "*"
         if kind == "zone.state" and detail.get("state") == "unknown":
-            if self.unsure_ms is None:
-                self.unsure_ms = t_ms
+            self.unknown.setdefault(area, t_ms)
             return []
         if kind.startswith("zone."):
-            self.unsure_ms = None
+            self.unknown.pop(area, None)   # known again: its state, or someone seen entering or leaving it
+            self.unknown.pop("*", None)    # and frames are coming
+            if area == "*":
+                self.unknown.clear()
         if kind not in ("zone.entered", "zone.left"):
             return []
         place, arriving = detail.get("kind"), kind == "zone.entered"
@@ -422,17 +426,19 @@ class Routines:
         """occupancy is the state's own: occupied, vacant or unknown, and since when. reporting is False once frames have
         stopped coming: an unknown room can also be one the radar is watching but has not yet had long enough to call."""
         forgotten = []
-        if self.unsure_ms is not None and t_ms < self.unsure_ms:
-            # the clock put back since the areas went unknown: the gap counts from now, not from a time still to come
-            # (property tests, 11/24: unknown "since" an hour ahead, who was where was not forgotten for an hour)
-            self.unsure_ms = t_ms
-        if self.unsure_ms is not None and t_ms - self.unsure_ms >= GAP_KEEP_MS:
-            self.unsure_ms = None
+        for area, since in list(self.unknown.items()):
+            if t_ms < since:
+                # the clock put back since the area went unknown: the gap counts from now, not from a time still to
+                # come (property tests, 11/24, B-161: unknown "since" an hour ahead, who was where was kept for an hour)
+                self.unknown[area] = t_ms
+        if self.unknown and t_ms - min(self.unknown.values()) >= GAP_KEEP_MS:
+            self.unknown.clear()
             forgotten = self._forget()
-        if self.unsure_ms is not None:
-            # the areas unknown and who is where not yet forgotten: kept, so that a short gap picks up the same visit,
-            # but nothing new is said of where anyone is meanwhile (property tests, 11/24: a long bathroom visit was
-            # raised with nothing known). It is said once the areas are known again, at most GAP_KEEP_MS later.
+        if self.unknown:
+            # an area unknown and who is where not yet forgotten: kept, so that a short gap picks up the same visit,
+            # but nothing new is said of where anyone is meanwhile (B-161: a long bathroom visit was raised with nothing
+            # known; review P3C: and with the hall seen again first, the bathroom still unknown). Said once every area
+            # is known again; an area unknown for GAP_KEEP_MS has everyone forgotten.
             return (forgotten + self._service(t_ms) + self._morning(t_ms, minute, occupancy) + self._long_dnd(t_ms, occupancy)
                     + self._silent(t_ms, reporting))
         if not reporting:
