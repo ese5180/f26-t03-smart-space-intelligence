@@ -857,13 +857,15 @@ class GatewayState:
         zone = self.zones.holding(track)
         return zone is not None and zone["kind"] in REST_KINDS
 
-    def _lying_area(self, track):
-        """The bed or sofa area someone is in ("bed" or "sofa"), or None. Someone low in one is lying there, not on the
-        floor: only the bed and sofa rules apply (rest.py), and with those rules off, none. The user's decision of 11/24,
-        answering B-023 and B-151: "如果我在沙发和床上倒下，说明我是躺下了，而不是倒地"; "床区域不读成地上，默认按照
-        正常处理". Sofas alone since 11/21; with the rules off the floor rule had stayed there (review of 11/23)."""
-        zone = self.zones.holding(track)
-        return zone["kind"] if zone is not None and zone["kind"] in ("bed", "sofa") else None
+    def _lying_area(self, x, y):
+        """The kind of drawn bed or sofa area this point is in ("bed" or "sofa"; a sofa first where both are drawn), or
+        None. Someone low in one is lying there, not on the floor: only the bed and sofa rules apply (rest.py), and with
+        those rules off, none. The user's decision of 11/24, answering B-023 and B-151: "如果我在沙发和床上倒下，说明我是
+        躺下了，而不是倒地"; "床区域不读成地上，默认按照正常处理". By the point itself and the line drawn, with no margin:
+        the area someone was last confirmed in (ZoneEngine.holding) keeps them 0.15 m past its line, and someone down
+        0.1 m outside a bed was never asked about (review of P3K)."""
+        kinds = {zone["kind"] for zone in self.zones.zones if zone["kind"] in ("bed", "sofa") and contains(zone, x, y)}
+        return "sofa" if "sofa" in kinds else "bed" if kinds else None
 
     def _parts(self, people, cloud, radar):
         """Each person's points as head, torso, arms and legs, and what the posture rules read, for the body view."""

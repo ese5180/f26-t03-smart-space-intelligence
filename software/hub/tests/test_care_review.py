@@ -93,6 +93,25 @@ class LyingInABedOrSofaArea(unittest.TestCase):
     def test_low_with_no_area_is_asked_about(self):
         self.assertEqual(self.floor_notes([], True)[:2], ["care.check", "care.alert"])
 
+    def edge(self, zone, rest_on, low_y_mm):
+        """Standing in the area 4 s, then low at low_y_mm (its line is at y 3.3 m) for 305 s: the floor rule's notes."""
+        room = Room([zone], merged(DEFAULTS, {"rest": {"enabled": rest_on}}), start_ms=self.NOON)
+        t = room.run(self.NOON + 4000, [{"id": 1, "x_mm": 100, "y_mm": 2900, "z_mm": STANDING["z_mm"]}], self.NOON)
+        room.run(t + 305_000, [{"id": 1, "x_mm": 100, "y_mm": low_y_mm, "z_mm": ON_FLOOR["z_mm"]}], t, step=500)
+        return [kind for _, kind, detail in room.notes if kind.startswith("care.") and detail.get("rule") != "still"
+                and detail.get("place") not in ("bed", "sofa")]
+
+    def test_down_just_outside_the_line_after_being_in_the_area_is_asked_about(self):
+        """Review of P3K: in the area, then down 0.1 m outside its line: the area someone was confirmed in keeps them
+        0.15 m past it, and they were never asked about. The floor rule goes by the point and the line, no margin."""
+        for zone in (BED, SOFA):
+            for rest_on in (True, False):
+                self.assertEqual(self.edge(zone, rest_on, 3400)[:2], ["care.check", "care.alert"], (zone["kind"], rest_on))
+
+    def test_down_just_inside_the_line_is_lying_there(self):
+        for zone in (BED, SOFA):
+            self.assertEqual(self.edge(zone, False, 3200), [], zone["kind"])
+
 
 def target(x, y, vx=0.0, track=1):
     return {"id": track, "x_mm": int(x * 1000), "y_mm": int(y * 1000), "vx_mm_s": int(vx * 1000), "vy_mm_s": 0}
@@ -406,7 +425,7 @@ class SofaEdge(unittest.TestCase):
         for i in range(10, 1270):
             t, inside = i * 100, i >= 30
             notes += care.frame([{"id": 1, "x_mm": 1000, "y_mm": 2100 if inside else 2000}], None, lambda _: False, t,
-                                posture=lambda _: "floor", dropped=lambda _: i < 30, lying_area=lambda _: inside)
+                                posture=lambda _: "floor", dropped=lambda _: i < 30, lying_area=lambda x, y: inside)
         self.assertEqual([kind for kind, _ in notes][:2], ["care.check", "care.alert"])
 
 

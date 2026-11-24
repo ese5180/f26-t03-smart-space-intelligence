@@ -41,6 +41,10 @@ JUMP_M_S = 1.5           # a floor track crossing this fast before it reads up i
                          # else (11/21 20:56: 0.6 m in 0.35 s onto a person standing beside them), not them getting up
 SPEED_OVER_MS = 250      # that speed is measured over at least this long
 SOFA_GRACE_MS = 5000     # on the floor this long outside a sofa area, the floor rules stay when the track drifts into it
+# In a drawn bed or sofa area this long without a break, by this frame's point and no margin, before lying there is not
+# the floor: as an area's entry (zones.ENTER_MS), and none of its way out, whose 0.15 m kept someone down 0.1 m outside
+# the line in the area, and never asked about (review of P3K)
+AREA_ENTER_MS = 300
 ABRUPT_CARRY_MS = 6000   # an abrupt stop seen while the posture still read upright counts if the floor follows this soon
 SOMEONE_THERE_MS = 2 * UP_MS   # someone else up beside a lost track this long ends a question about it (not about the floor)
 RISE_MS = 1500           # read up, near where they were down, this long before the track is theirs on their feet
@@ -103,6 +107,7 @@ class CareWatch:
         self.took = {}           # track -> the spare key of the concern whose number it took: never "someone there" for it
         self.spiked = {}         # track -> (spare key, when) of a concern it left behind with a jump, which it may take back
         self.called_ms = None    # someone asked for help out loud with nobody of concern on the radar; staff were told
+        self.in_area = {}        # track -> since when its point has been inside a drawn bed or sofa area, without a break
 
     def configure(self, check_s, alert_s, abrupt_check_s, abrupt_alert_s):
         self.check_ms, self.alert_ms = check_s * 1000, alert_s * 1000
@@ -123,6 +128,7 @@ class CareWatch:
         any concern about someone down, with its timer, asked about yet or not: ended by a 3 s gap before the first
         question, it was never asked again and staff were never told (review of 11/23, B-003)."""
         notes = []
+        self.in_area.clear()
         for track, watch in list(self.watches.items()):
             if watch.stage == ALERT or self._down(watch):
                 watch.lost = True
@@ -435,13 +441,15 @@ class CareWatch:
         return [("care.adopted", {**self._detail(track, kept), "was": key})] if kept.stage != OK else []
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
-              dropped=lambda track: False, heard=lambda track: True, lying_area=lambda track: None):
+              dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None):
         """targets are this frame's tracks. resting(track id) says if a track is somewhere people rest,
         leaving(x, y) says if a place is next to a way out of the room, posture(track id) gives a track's posture if it
         is known, dropped(track id) says if it was seen going down, heard(track id) if its height can be believed, and
-        lying_area(track id) the drawn bed or sofa area it is in ("bed", "sofa"), or None."""
+        lying_area(x, y) the kind of drawn bed or sofa area that point is in ("bed", "sofa"), with no margin, or None."""
         notes = []
         seen = {target["id"] for target in targets}
+        for track in set(self.in_area) - seen:
+            del self.in_area[track]   # unseen is a break: back in view it is inside anew
         for target in targets:
             # The radar reuses its few track numbers: a lost watch's number coming back far from where it was lost is
             # someone else, and found again it was ended by their moving or standing (fourth review, 11/21: a floor
@@ -476,8 +484,12 @@ class CareWatch:
             notes += self._rejoin(track, x, y, t_ms)
             watch = self.watches[track]
             kept_down = watch.floor and (watch.stage != OK or watch.dropped or watch.abrupt or t_ms - watch.floor_ms >= SOFA_GRACE_MS)
-            area = lying_area(track)
-            if area and not kept_down:
+            area = lying_area(x, y)
+            if area:
+                inside_since = self.in_area.setdefault(track, t_ms)
+            else:
+                self.in_area.pop(track, None)
+            if area and t_ms - inside_since >= AREA_ENTER_MS and not kept_down:
                 # On a drawn bed or sofa only their own rules apply (rest.py: reminders, a sudden drop by day, long
                 # stillness), however low the radar reads it: lying on a sofa read 0.59 m, under the floor line, and was
                 # asked about as a fall. The user's choices, told that a fall inside the area then gets only those:

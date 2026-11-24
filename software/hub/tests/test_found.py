@@ -98,7 +98,8 @@ class State(unittest.TestCase):
             state = self.state(zones)
             for i in range(10):
                 state.packet(frame(i + 1, person()), NOON + i * 100)
-            self.assertEqual(state._lying_area(1), area, zones)
+            where = person()
+            self.assertEqual(state._lying_area(where["x_mm"] / 1000, where["y_mm"] / 1000), area, zones)
 
     def test_a_restart_with_no_version_heard_yet_is_not_an_update(self):
         state = self.state()
@@ -127,7 +128,7 @@ class Care(unittest.TestCase):
         notes = []
         for i in range(400):
             notes += self.care.frame([person()], None, lambda track: True, NOON + i * 100, posture=lambda track: "floor",
-                                     lying_area=lambda track: True)
+                                     lying_area=lambda x, y: True)
         self.assertEqual(kinds(notes), [])
 
     def test_a_floor_concern_from_outside_the_sofa_is_not_ended_by_drifting_onto_it(self):
@@ -138,7 +139,7 @@ class Care(unittest.TestCase):
         notes = []
         for i in range(100):
             notes += self.care.frame([person()], None, lambda track: True, NOON + 12_100 + i * 100, posture=lambda track: "floor",
-                                     lying_area=lambda track: True)
+                                     lying_area=lambda x, y: True)
         self.assertNotIn("care.cleared", kinds(notes))
         self.assertEqual(self.care.snapshot(NOON + 22_000)["stage"], "alert")
 
@@ -148,7 +149,7 @@ class Care(unittest.TestCase):
         notes = []
         for i in range(600):
             notes += self.care.frame([person()], None, lambda track: True, NOON + 2000 + i * 100, posture=lambda track: "floor",
-                                     lying_area=lambda track: True)
+                                     lying_area=lambda x, y: True)
         self.assertEqual(kinds(notes), [])
 
     def test_off_the_sofa_the_floor_rule_still_applies(self):
