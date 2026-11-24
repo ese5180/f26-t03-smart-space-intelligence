@@ -243,7 +243,6 @@ class Hub:
         self.replay_task = None
         self.replay_name = None
         self.replay_source = None
-        self.replay_layout = None   # the room layout version named for a replay, or None: the room's own (B-157)
         self.replay_hidden = False  # people in a raw recording were left out of its replay (B-157)
         self.fake = None
         self.update_task = None
@@ -791,14 +790,14 @@ class Hub:
         to (its lines say KEPT_PRIVATE): shown as the room's areas and what is agreed now allow, as one made now would
         be. One written raw, by a Hub before that (all of them until 4a2e354, and every Hub run from before it), was
         made with areas this Hub cannot know: those drawn then, since moved or taken away, or a radar placed
-        elsewhere. Kept to the room's areas now, someone in a bed taken away since was shown (review of P3K). Its people
-        and points are left out, unless nothing is withheld now (beds and bathrooms both agreed to), or the person
-        named the room layout it was made with for this replay. The file is left as it is: the models are trained on
-        it (the user, 11/24, B-157: "早期录像可以过滤……但是要保证剩下来的可以成功的训练我们的模型"). The room live is
-        never filtered."""
+        elsewhere. Kept to the room's areas now, someone in a bed taken away since was shown (review of P3K); kept to a
+        layout named for it, the radar's place and any change to the room meanwhile still were not that recording's
+        (review of P3L). Its people and points are left out, unless nothing is withheld now (beds and bathrooms both
+        agreed to). The file is left as it is: the models are trained on it (the user, 11/24, B-157: "早期录像可以过滤……
+        但是要保证剩下来的可以成功的训练我们的模型"). The room live is never filtered."""
         if packet.get("kind") not in (protocol.TARGETS, protocol.POINTS):
             return packet
-        if packet.get(KEPT_PRIVATE) or self.replay_layout is not None or (self._agreed("bed") and self._agreed("bathroom")):
+        if packet.get(KEPT_PRIVATE) or (self._agreed("bed") and self._agreed("bathroom")):
             return self._recordable(state, packet)
         self.replay_hidden = True
         if packet["kind"] == protocol.POINTS:
@@ -1135,8 +1134,7 @@ class Hub:
                                            # the card shows the worst; They are OK answers them all (UI review, 11/21)
                                            "open": len(s.open_concerns()), **self.board_names(s.id)}
                                           for s in self.states.values()],
-                "replay": {"running": self.replay_running(), "recording": self.replay_name, "layout": self.replay_layout,
-                           "hidden": self.replay_hidden,
+                "replay": {"running": self.replay_running(), "recording": self.replay_name, "hidden": self.replay_hidden,
                            **(self.replay_source.snapshot() if self.replay_source else {})},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
@@ -2206,15 +2204,12 @@ class Hub:
     def replay_running(self):
         return self.replay_task is not None and not self.replay_task.done()
 
-    def start_replay(self, name, speed, from_ms=None, layout=None):
-        """layout: the version of the room's layout the recording was made with, named by the person for a recording
-        written raw (_replayed), or None for the room's own."""
+    def start_replay(self, name, speed, from_ms=None):
         path = self.recordings()[name]
         self.stop_replay()
         self.timeline.clear("replay")
-        zones = self.rooms.get(layout)["zones"] if layout is not None else self.rooms.current()["zones"]
-        self.states["replay"] = GatewayState("replay", "replay", name, zones, self.settings, self.rooms.radar(), self.rooms.walls())
-        self.replay_layout, self.replay_hidden = layout, False
+        self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings, self.rooms.radar(), self.rooms.walls())
+        self.replay_hidden = False
         self.replay_name = name
         self.replay_source = ReplaySource(path, speed, self, from_ms)
         self.replay_task = asyncio.create_task(self.replay_source.run())

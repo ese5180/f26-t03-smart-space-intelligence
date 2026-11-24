@@ -246,34 +246,28 @@ class PrivateAreas(unittest.TestCase):
                 hub.on_packet("replay", points, t_ms=2_000)
             self.assertEqual(given.call_args.args[0]["points"], [])
 
-    def test_a_raw_recording_is_replayed_by_the_layout_named_or_whole_with_nothing_withheld(self):
+    def test_a_raw_recording_is_replayed_whole_only_with_nothing_withheld(self):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
-            hub.settings.values["routines"]["night_on"] = False
-            hub.replay_layout = 3   # the person named the layout it was made with: the replay's areas are that layout's
-            self.assertEqual(self.given(hub, self.replaying(hub, [self.BED]), self.FRAME), [2])
-            hub.replay_layout = None
             hub.settings.values["routines"].update(night_on=True, bathroom_on=True)
             self.assertEqual(self.given(hub, self.replaying(hub, []), self.FRAME), [1, 2])
             self.assertFalse(hub.replay_hidden)
 
-    def test_naming_a_layout_replays_with_its_areas(self):
+    def test_no_layout_can_be_named_for_a_raw_recording(self):
+        """Review of P3L: a layout named for it still went with the radar's place now and any change to the room
+        meanwhile. A raw recording's people stay hidden; the replay request takes no layout."""
         from fastapi.testclient import TestClient
         from s2i_hub.api import create_app
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
-            old = hub.rooms.save([self.BED], 1_000)["version"]
-            hub.rooms.save([], 2_000)
             Path(folder, "rec").mkdir()
             (Path(folder, "rec") / "r.jsonl").write_text(json.dumps({**self.FRAME, "received_unix_ms": 1_500}) + "\n", encoding="utf-8")
             hub.config.recordings.append(Path(folder, "rec"))
             started = []
             with mock.patch.object(hub, "start_replay", lambda *a: started.append(a)):
-                client = TestClient(create_app(hub))
-                self.assertEqual(client.post("/api/replay", json={"recording": "r.jsonl", "layout": 99}).status_code, 404)
-                self.assertEqual(client.post("/api/replay", json={"recording": "r.jsonl", "layout": old}).status_code, 202)
-            self.assertEqual(started[-1][3], old)
-
+                TestClient(create_app(hub)).post("/api/replay", json={"recording": "r.jsonl", "layout": 3})
+            self.assertEqual(len(started[-1]), 3, "name, speed and moment only")
+            self.assertFalse(hasattr(hub, "replay_layout"))
 
 if __name__ == "__main__":
     unittest.main()
