@@ -200,7 +200,7 @@ class RestWatch:
                 continue
             if kind == "zone.entered":
                 if (detail.get("kind") == "bed" and self.up and self.up.get("kept")
-                        and Routines.back_from(self.up.get("from"), detail)):
+                        and Routines.back_from(self.up.get("from"), detail, {target["id"] for target in targets})):
                     # someone up at night, kept through a gap, is in bed again: they, not someone else into another bed
                     # (review P3F: anyone into any bed ended it, and staff were never told)
                     out += self._up_ended("back_in_bed")
@@ -386,6 +386,11 @@ class RestWatch:
             self.up["stage"] = ALERT
             notes.append(("care.alert", self._up_detail(t_ms)))
         return notes
+
+    def forget_tracks(self):
+        """The radar's numbers start again: the one up at night can no longer be told by number (Routines.back_from)."""
+        if self.up and self.up.get("from"):
+            self.up["from"] = {**self.up["from"], "track": None, "renumbered": True}
 
     def _up_detail(self, t_ms):
         return {"rule": "night", "place": "bed", "zone": None, "name": None, "track": None, "still_s": round((t_ms - self.up["since_ms"]) / 1000)}

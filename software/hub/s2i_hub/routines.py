@@ -219,7 +219,7 @@ class Routines:
             self.bed_ms = self.in_bed_ms = self.bed_since = None
         return notes
 
-    def note(self, kind, detail, t_ms, minute):
+    def note(self, kind, detail, t_ms, minute, seen=None):
         """Called for each timeline note of this source. Areas going unknown forget who is where only once they have
         been unknown for GAP_KEEP_MS: forgotten at once, a 3 s gap (a BLE drop, the 4 s reconnect, saving the areas)
         lost someone up at night in the bathroom, and nothing ever asked after them (fourth review, 11/21)."""
@@ -258,7 +258,7 @@ class Routines:
                     self.elsewhere_tracks.add(detail.get("track"))
                 self.elsewhere_ms = t_ms
         if place == "bed":
-            if arriving and self.up_ms is not None and not self.back_from(self.up_from, detail):
+            if arriving and self.up_ms is not None and not self.back_from(self.up_from, detail, seen):
                 # someone else into another bed: who is up from theirs is not back (review P3F: it ended the question
                 # about them, and staff were never told)
                 return notes
@@ -268,15 +268,23 @@ class Routines:
         return notes
 
     @classmethod
-    def back_from(cls, up_from, detail):
-        """Whether going into this bed is someone up from up_from back in bed: into that same bed, under any track (the
-        radar may start a new one), or into any bed under the track that left it. None known of where they got up from,
-        any bed (rest.py uses this too)."""
+    def back_from(cls, up_from, detail, seen=None):
+        """Whether going into this bed is someone up from up_from back in bed (rest.py uses this too). Into any bed under
+        the track that left it, yes. Into that same bed under another track (the radar may give them a new one), only
+        while theirs is seen nowhere now (seen: the tracks in this frame; None, not known). Once the radar's numbers have
+        started again, no one: their number is someone else's, and staff are told on time (review P3G: someone else into
+        that bed with them still up, and the same number after the gateway started again, both ended the question). None
+        known of where they got up from, any bed."""
         if not up_from:
             return True
-        if cls._in({"zone": detail.get("zone"), "name": detail.get("name")}, up_from):
+        if up_from.get("renumbered"):
+            return False
+        track = up_from.get("track")
+        if track is not None and detail.get("track") == track:
             return True
-        return detail.get("track") is not None and detail.get("track") == up_from.get("track")
+        if not cls._in({"zone": detail.get("zone"), "name": detail.get("name")}, up_from):
+            return False
+        return seen is None or track is None or track not in seen
 
     def _bed_times(self, t_ms, minute, arriving, lost):
         """When they went to bed at night and got up, for the morning summary (user, 11/10). A track lost in bed is
@@ -380,10 +388,12 @@ class Routines:
 
     def forget_tracks(self):
         """The radar's numbers start again: coming into another area under a number says nothing of whose it is now.
-        Getting out of a bed stays."""
+        Getting out of a bed stays; who got up can no longer be told by number (back_from)."""
         if self.elsewhere_ms is not None and not self.out_of_bed:
             self.elsewhere_ms = None
         self.elsewhere_tracks = set()
+        if self.up_from:
+            self.up_from = {**self.up_from, "track": None, "renumbered": True}
 
     def _morning(self, t_ms, minute, occupancy):
         by = clock_minutes(self.settings["routines"]["morning_by"])

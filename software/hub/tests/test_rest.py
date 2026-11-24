@@ -591,6 +591,7 @@ class TwoBedsInTheHub(unittest.TestCase):
         self.state = GatewayState("gw-1", "gateway", zones=[self.BED_A, self.BED_B],
                                   settings=merged(DEFAULTS, {"routines": {"night_on": True}}))
         self.frame = 0
+        self.boot = 1
         self.notes = []
 
     def run_for(self, start_min, end_min, people, gap=()):
@@ -600,7 +601,7 @@ class TwoBedsInTheHub(unittest.TestCase):
                 self.frame += 1
                 targets = [{"id": track, **where} for track, where in people(t)]
                 # as the gateway hands a frame over (GatewayState.packet), the rules served from it
-                self.notes += self.state.packet({"kind": protocol.TARGETS, "gateway_boot_id": 1, "gateway_seq": self.frame,
+                self.notes += self.state.packet({"kind": protocol.TARGETS, "gateway_boot_id": self.boot, "gateway_seq": self.frame,
                                                  "gateway_uptime_ms": self.frame, "source": "live_radar", "seq": 0,
                                                  "frame": self.frame, "targets": targets}, t)
             self.notes += self.state.tick(t)
@@ -628,6 +629,26 @@ class TwoBedsInTheHub(unittest.TestCase):
         self.asked()
         self.run_for(46, 50, lambda t: [(3, self.IN_A)])         # the radar starts a new track on them
         self.assertEqual(self.night(), [("care.check", None), ("care.cleared", "back_in_bed")])
+
+    def test_someone_else_into_their_bed_with_them_still_seen_does_not_end_it(self):
+        """Review P3G: after a short gap, track 1 still outside and track 2 into Bed A ended the question."""
+        self.asked()
+        self.run_for(46, 57, lambda t: [(1, self.OUT), (2, self.IN_A)], gap=((46, 46.1),))
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)])
+
+    def test_once_the_numbers_start_again_the_same_number_into_a_bed_does_not_end_it(self):
+        """Review P3G: the gateway started again (a new boot id), and a new track 1 into Bed B was taken for the one up."""
+        self.asked()
+        self.boot = 2
+        self.run_for(46, 57, lambda t: [(1, self.IN_B)], gap=((46, 46.1),))
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)], "staff told on time")
+
+    def test_once_the_numbers_start_again_nobody_into_their_bed_is_told_for_them(self):
+        """With the numbers started again, someone into Bed A may be anyone: the question goes on to staff, who look."""
+        self.asked()
+        self.boot = 2
+        self.run_for(46, 57, lambda t: [(5, self.IN_A)], gap=((46, 46.1),))
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)])
 
     def test_the_one_up_into_the_other_bed_ends_it(self):
         self.asked()

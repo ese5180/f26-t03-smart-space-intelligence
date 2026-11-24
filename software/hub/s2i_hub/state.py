@@ -575,8 +575,11 @@ class GatewayState:
         held = self._bed_held()
         each = self._for_each(notes, self.bed_tracks, held)
         room = self._for_rules(notes, held)
+        # the tracks in the frame these notes came with, if they did: going into a bed is whoever was up only while they
+        # are seen nowhere else (Routines.back_from)
+        seen = ({target["id"] for target in self.frame["targets"]} if self.frame and self.frame["t_ms"] == now_ms else None)
         return (notes + [note for kind, detail in each for note in self.services.note(kind, detail, now_ms, minute)]
-                + [note for kind, detail in room for note in self.routines.note(kind, detail, now_ms, minute)])
+                + [note for kind, detail in room for note in self.routines.note(kind, detail, now_ms, minute, seen)])
 
     def _bed_held(self):
         beds = {zone["id"] for zone in self.zones.zones if zone.get("kind") == "bed"}
@@ -801,6 +804,7 @@ class GatewayState:
         else into bed under the same number put it out (review 30A)."""
         self.services.forget_tracks()
         self.routines.forget_tracks()
+        self.rest.forget_tracks()
         # Who was seen together stays, to go by its own time: a pair of numbers seen together before only keeps one lost
         # in bed from being taken for found, the safe side for the night in bed. Cleared here, a new link said late
         # cleared what was seen in the new run, and the resident was taken for up (review 35A).
