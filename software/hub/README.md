@@ -60,7 +60,7 @@ What the radar can see is its sector, cut off at the side limit of the tracker's
 
 Live radar, recordings and practice data use the same pipeline and never share a label. A recording stays `replay` even if it was live when recorded. The label at the top right names the frames on screen as Live, Recording or Practice, and it reads **Not connected** when there are none. A position older than 2 seconds is not drawn.
 
-Recordings leave out anyone in a bed area while nights are not agreed to, and anyone in a bathroom area while visits are not (Up at night and A long time in the bathroom in Settings). A recording made before the Hub did this is played back without people or points, unless both are agreed to or the room layout it was made with is chosen on the replay bar. The recording files are not changed.
+Recordings leave out anyone in a bed area while nights are not agreed to, and anyone in a bathroom area while visits are not (Up at night and A long time in the bathroom in Settings). A recording made before the Hub did this is played back without people or points, unless both are agreed to. The recording files are not changed.
 
 ## Following a firmware update
 
@@ -80,7 +80,7 @@ Devices lists the signed images it finds. Each is checked before it is offered: 
 
 | Step | What happens |
 | --- | --- |
-| Reach | Connect to the gateway at the Bluetooth address it reports over Wi-Fi, never by its name, and read both slots. Gateway software before 0.3.21 reports no address and is updated over USB on the Software page. An image already running, or a gateway still on trial, is refused |
+| Reach | Connect to the gateway at the Bluetooth address it reports over Wi-Fi, never by its name, and read both slots. Gateway software before 0.3.21 reports no address: it needs 0.3.21 or later installed over USB on the Software page first, which needs the gateway's build files, and an installed Hub brings only the encrypted update images. An image already running, or a gateway still on trial, is refused |
 | Send | Upload to the second slot. The old software keeps running; a dropped link resumes, four times at most |
 | Try | Mark the image for a trial and restart. The Hub never confirms it, because that would remove the way back |
 | Prove | Done only when the gateway returns with the new version and has confirmed itself |
@@ -317,7 +317,7 @@ python software/hub/s2i.py check
 | `POST /api/rooms/default/template` | Makes the demo room zones current |
 | `GET /api/timeline?gateway=&after_id=&limit=` | Connections, restarts, versions, alerts and zone events |
 | `GET /api/recordings` | Recordings available to replay |
-| `POST /api/replay` | `{"recording": "name.jsonl", "speed": 1}`, and `"layout": 11` for the room layout an older recording was made with |
+| `POST /api/replay` | `{"recording": "name.jsonl", "speed": 1}` |
 | `DELETE /api/replay` | Stop the replay |
 | `POST /api/sim/update` | Rehearse an update on the built-in gateway |
 | `POST /api/sim/act` | `{"action": "wave"}`, `fall`, `bathroom` or `get_up`, for the built-in gateway's person |

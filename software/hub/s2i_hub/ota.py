@@ -341,8 +341,9 @@ def hex_image(path):
 
 # Why a gateway that does not say its Bluetooth address is not reached over Bluetooth (B-013)
 NO_ADDRESS_WORDS = ("This gateway's software ({version}) does not say its Bluetooth address, and the Hub reaches a gateway "
-                    "over Bluetooth only at the address it says, never by its name. Use USB on the Software page instead. "
-                    "From 0.3.21 a gateway says its address.")
+                    "over Bluetooth only at the address it says, never by its name. It needs 0.3.21 or later installed "
+                    "over USB first (Software page, with the gateway's build files, which an installed Hub does not bring); "
+                    "from then on it is updated over Bluetooth.")
 
 
 class BleLink:
