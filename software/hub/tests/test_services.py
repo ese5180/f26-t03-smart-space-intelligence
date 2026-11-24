@@ -788,9 +788,9 @@ class RecordKeeping(unittest.TestCase):
         self.hub = Hub(Config(Path(self.folder.name)))
         self.records = self.hub.recorder.directory
         self.records.mkdir(parents=True)
-        self.old = self.records / "old.jsonl"
+        self.old = self.records / "gw-1-20261101T000000Z.jsonl"   # named as the Hub names its own (store.OWN_RECORDING)
         self.old.write_text("{}", encoding="utf-8")
-        self.new = self.records / "new.jsonl"
+        self.new = self.records / "gw-1-20261123T000000Z.jsonl"
         self.new.write_text("{}", encoding="utf-8")
         os.utime(self.old, (time.time() - 10 * 86400, time.time() - 10 * 86400))
 
@@ -798,7 +798,7 @@ class RecordKeeping(unittest.TestCase):
         self.hub.settings.update({"privacy": {"keep_days": 7}})
         with mock.patch.object(Path, "unlink", side_effect=PermissionError):
             self.assertEqual(self.hub.tidy_records(), [])
-        self.assertEqual(self.hub.tidy_records(), ["old.jsonl"])
+        self.assertEqual(self.hub.tidy_records(), ["gw-1-20261101T000000Z.jsonl"])
         self.assertFalse(self.old.exists())
         self.assertTrue(self.new.exists())
 
@@ -812,7 +812,7 @@ class RecordKeeping(unittest.TestCase):
         self.assertEqual(self.hub.settings["privacy"]["keep_days"], 90)
         self.assertEqual(self.hub.tidy_records(), [])
         os.utime(self.old, (time.time() - 91 * 86400, time.time() - 91 * 86400))
-        self.assertEqual(self.hub.tidy_records(), ["old.jsonl"])
+        self.assertEqual(self.hub.tidy_records(), ["gw-1-20261101T000000Z.jsonl"])
 
     def test_history_past_the_limit_is_deleted_too(self):
         self.hub.timeline = Timeline(Path(self.folder.name, "hub.db"))
