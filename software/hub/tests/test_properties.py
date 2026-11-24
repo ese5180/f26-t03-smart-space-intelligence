@@ -566,6 +566,9 @@ class Gestures(unittest.TestCase):
 
 # Care
 
+UP_THERE_M = 1.0   # someone down seen upright this near where they were has got up (review C2-24)
+
+
 class CareMachine(RuleBasedStateMachine):
     """Every concern has to be told: raised, raised further or ended, with the reason in a note."""
     TRACKS = st.integers(0, 3)
@@ -659,11 +662,16 @@ class CareMachine(RuleBasedStateMachine):
             for track in [track for track, held in self.quiet.items() if track not in where and self.now - held[2] > KEPT_MS]:
                 del self.quiet[track]  # long enough gone not to be the same person
             # someone down stays watched through any frame: lost from sight, carried to another track or key, reset
-            # where they moved, but never dropped (review C2-24, B-114: B-002 to B-006 all passed the tests before)
-            down = [watch for watch in self.care.watches.values() if self.care._down(watch) and not watch.waved_off]
+            # where they moved, but never dropped, unless seen getting up where they were (review C2-24, B-114: B-002
+            # to B-006 all passed the tests before)
+            down = [(track, watch) for track, watch in self.care.watches.items()
+                    if self.care._down(watch) and not watch.waved_off]
             self.take(self.care.frame(targets, motion, lambda track: resting, self.now, lambda x, y: x > 3, lambda track: posture))
             kept = {id(watch) for watch in self.care.watches.values()}
-            assert all(id(watch) in kept for watch in down), "someone down dropped from the watches"
+            for track, watch in down:
+                up_there = (track in where and posture in UPRIGHT
+                            and math.hypot(where[track][0] - watch.x, where[track][1] - watch.y) <= UP_THERE_M)
+                assert id(watch) in kept or up_there, "someone down dropped from the watches"
             for track in where:
                 assert not self.care.watches[track].lost, "a track in view called lost"
             self.in_view = set(where)
