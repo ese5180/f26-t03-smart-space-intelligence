@@ -693,6 +693,25 @@ static int open_listener(void)
 #define CLIENT_IDLE_MS 30000
 static int64_t client_heard_ms;   /* when the receiver last sent anything, or connected */
 
+/* One link's numbers for the Hub: its state, the node's boot, the link's count of connections (epoch) and its
+ * packets. */
+static void send_diag(uint8_t role)
+{
+	const struct s2i_rx_stream *s = &streams[role];
+	uint8_t diag[40] = {1, role, s->link, s->source};
+
+	sys_put_be16(s->mtu, diag + 4);
+	sys_put_be32(s->boot_id, diag + 8);
+	sys_put_be32(s->epoch, diag + 12);
+	sys_put_be32(s->packets, diag + 16);
+	sys_put_be32(s->gaps, diag + 20);
+	sys_put_be32(s->duplicates, diag + 24);
+	sys_put_be32(s->old_packets, diag + 28);
+	sys_put_be32(s->malformed + atomic_get(&ble_oversized[role]), diag + 32);
+	sys_put_be32(atomic_get(&ble_queue_drops[role]), diag + 36);
+	send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
+}
+
 static void accept_client(void)
 {
 	int accepted = zsock_accept(listener, NULL, NULL);
@@ -791,6 +810,11 @@ static void worker(void *a, void *b, void *c)
 			struct s2i_rx_stream *stream = message.origin ? &streams[message.origin - 1] : NULL;
 			if (message.kind == LINK_EVENT) {
 				s2i_rx_link(stream, message.data[1], sys_get_le16(message.data + 2));
+				/* and told the Hub at once, ahead of the link's first frame: said only with the once-a-second
+				 * numbers, a new link whose first frames were lost, numbered on from the last, could not be told
+				 * from the old one until they came (Codex's review 37A, B-158). In the queue's order, so before
+				 * anything the link sent after it */
+				if (message.origin) { send_diag(message.origin - 1); }
 				continue;
 			}
 			if (message.origin && atomic_get(&audit_enabled)) {
@@ -842,18 +866,7 @@ static void worker(void *a, void *b, void *c)
 			sys_put_be32(wifi_errors, health + 16);
 			send_packet(HEALTH, health, sizeof(health));
 			for (uint8_t role = 0; role < S2I_ROLES; ++role) {
-				const struct s2i_rx_stream *s = &streams[role];
-				uint8_t diag[40] = {1, role, s->link, s->source};
-				sys_put_be16(s->mtu, diag + 4);
-				sys_put_be32(s->boot_id, diag + 8);
-				sys_put_be32(s->epoch, diag + 12);
-				sys_put_be32(s->packets, diag + 16);
-				sys_put_be32(s->gaps, diag + 20);
-				sys_put_be32(s->duplicates, diag + 24);
-				sys_put_be32(s->old_packets, diag + 28);
-				sys_put_be32(s->malformed + atomic_get(&ble_oversized[role]), diag + 32);
-				sys_put_be32(atomic_get(&ble_queue_drops[role]), diag + 36);
-				send_packet(BLE_DIAGNOSTICS, diag, sizeof(diag));
+				send_diag(role);
 			}
 			next_health = k_uptime_get() + 1000;
 		}

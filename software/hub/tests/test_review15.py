@@ -1635,8 +1635,8 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
 
         Known to fail, and kept to say so: a new run whose first frames never came, numbered on from the last, and whose
         new link is said after its first frame, cannot be told from the frames the Hub has. Neither a gap nor the pace of
-        the numbers tells it (the gateway stamps a frame when it sends it: Codex's reviews 35A and 36A). It wants the run
-        said in the frames themselves, from gateway 0.3.21."""
+        the numbers tells it (the gateway stamps a frame when it sends it: Codex's reviews 35A and 36A). Gateway 0.3.21 says
+        the new link ahead of its first frame, and then it is told (the test after this)."""
         from datetime import datetime
         path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
 
@@ -1650,6 +1650,27 @@ class UpOutOfBedByWhereTheyAre(unittest.TestCase):
                                         datetime(2026, 11, 24, 9, 59, 54), people_at, again_at=61,
                                         number_at=lambda n: n if n < 39 else 39 + (n - 60),   # its first frames lost
                                         diagnostics={10: "subscribed", 61: "subscribed"})
+        self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
+        raised = [n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"]
+        self.assertEqual(raised, [60])
+
+    def test_a_new_run_said_ahead_of_its_first_frame_as_gateway_0_3_21_does_is_not_the_one_by_the_bed_up(self):
+        """The case above with gateway 0.3.21: it sends a link's numbers when the link comes up, in order ahead of the
+        link's first frame (firmware/gateway/src/transport.c, B-158). The new run is known before its first frame, and
+        nobody is taken for up: asked at 10:00."""
+        from datetime import datetime
+        path = {"id": "path", "name": "Walkway", "kind": "path", "x0": 0.8, "x1": 3.0, "y0": 1.5, "y1": 2.5}
+
+        def people_at(n):
+            if n < 39:
+                return [{"id": 1, "x_mm": 1100, "y_mm": 2000 + max(0, 40 - n) * 100}] if n >= 20 else []
+            if n < 60:
+                return None
+            return [{"id": 1, "x_mm": 3800, "y_mm": 2000}]
+        state, notes = self.radar_again([self.BED, path], {"morning_on": True, "morning_by": "10:00"},
+                                        datetime(2026, 11, 24, 9, 59, 54), people_at, again_at=60,
+                                        number_at=lambda n: n if n < 39 else 39 + (n - 60),
+                                        diagnostics={10: "subscribed", 60: "subscribed"})
         self.assertTrue(any(kind == "zone.entered" and detail.get("zone") == "path" for _, kind, detail in notes))
         raised = [n for n, kind, detail in notes if kind == "routine.raised" and detail.get("what") == "morning"]
         self.assertEqual(raised, [60])
