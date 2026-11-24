@@ -24,7 +24,7 @@ K_MSGQ_DEFINE(writes_q, sizeof(struct light_write), QUEUE_DEPTH, 4);
 
 static void advertise_work_handler(struct k_work *work);
 static void busy_work_handler(struct k_work *work);
-static K_WORK_DEFINE(advertise_work, advertise_work_handler);
+static K_WORK_DELAYABLE_DEFINE(advertise_work, advertise_work_handler);
 static K_WORK_DEFINE(busy_work, busy_work_handler);
 
 static void ack_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
@@ -131,13 +131,27 @@ static const struct bt_data sd[] = {
 	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
 
+/*
+ * Advertising that will not start (-ENOMEM, -EIO now and then) is tried again ADV_RETRY_MS on, until it does or a
+ * central has connected: only the connection's recycling started it again, and the node went unseen until it was
+ * restarted (review C6-06, B-086).
+ */
+#define ADV_RETRY_MS 1000
+
 static void advertise_work_handler(struct k_work *work)
 {
-	ARG_UNUSED(work);
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	bool connected_now = current_conn != NULL;
+
+	k_spin_unlock(&conn_lock, key);
+	if (connected_now) {
+		return;   /* advertised again when this connection is recycled */
+	}
 	int err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 
 	if (err && err != -EALREADY) {
-		LOG_ERR("advertising failed: %d", err);
+		LOG_ERR("advertising failed: %d, trying again in %d ms", err, ADV_RETRY_MS);
+		k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(ADV_RETRY_MS));
 	}
 }
 
@@ -203,7 +217,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 static void recycled(void)
 {
-	k_work_submit(&advertise_work);
+	k_work_reschedule(&advertise_work, K_NO_WAIT);
 }
 
 BT_CONN_CB_DEFINE(conn_callbacks) = {
@@ -219,7 +233,7 @@ int ble_svc_init(void)
 	if (err) {
 		return err;
 	}
-	k_work_submit(&advertise_work);
+	k_work_reschedule(&advertise_work, K_NO_WAIT);
 	LOG_INF("advertising as %s", CONFIG_BT_DEVICE_NAME);
 	return 0;
 }

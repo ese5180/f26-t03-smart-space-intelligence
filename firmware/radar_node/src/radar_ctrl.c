@@ -703,13 +703,13 @@ void radar_ctrl_get_stats(struct radar_stats *out)
 	out->baud_reg = NRF_UARTE0->BAUDRATE;
 }
 
-uint16_t radar_ctrl_take_points_peak(void)
+uint16_t radar_ctrl_take_points_peak(bool start_again)
 {
-	return (uint16_t)atomic_clear(&points_peak);
+	return (uint16_t)(start_again ? atomic_clear(&points_peak) : atomic_get(&points_peak));
 }
 
-void radar_ctrl_take_timing(uint32_t *processing_us, uint32_t *sending_us)
+void radar_ctrl_take_timing(uint32_t *processing_us, uint32_t *sending_us, bool start_again)
 {
-	*processing_us = (uint32_t)atomic_clear(&processing_peak);
-	*sending_us = (uint32_t)atomic_clear(&sending_peak);
+	*processing_us = (uint32_t)(start_again ? atomic_clear(&processing_peak) : atomic_get(&processing_peak));
+	*sending_us = (uint32_t)(start_again ? atomic_clear(&sending_peak) : atomic_get(&sending_peak));
 }

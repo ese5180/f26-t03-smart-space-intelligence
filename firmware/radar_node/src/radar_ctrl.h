@@ -53,11 +53,12 @@ void radar_ctrl_get_stats(struct radar_stats *stats);
  * watchdog is fed only then (B-016). */
 bool radar_ctrl_alive(void);
 
-/* The most points in one frame since the last call, which starts the count again. */
-uint16_t radar_ctrl_take_points_peak(void);
+/* The most points in one frame since the count last started, which start_again starts again: the once-a-second
+ * status does, a read of the characteristic does not (review C6-20, B-142: a read left the next second's peak short). */
+uint16_t radar_ctrl_take_points_peak(bool start_again);
 
-/* The radar's own longest processing between frames and sending of a frame since the last call, in us. */
-void radar_ctrl_take_timing(uint32_t *processing_us, uint32_t *sending_us);
+/* The radar's own longest processing between frames and sending of a frame since they last started, in us. */
+void radar_ctrl_take_timing(uint32_t *processing_us, uint32_t *sending_us, bool start_again);
 
 #define RADAR_PROFILE (IS_ENABLED(CONFIG_S2I_RADAR_NEAR) ? S2I_PROFILE_NEAR_TALL : \
 		       IS_ENABLED(CONFIG_S2I_RADAR_TALL) ? S2I_PROFILE_FINE_TALL : \

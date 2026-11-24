@@ -29,10 +29,11 @@ static atomic_t point_drops;
 
 static void advertise_work_handler(struct k_work *work);
 static void status_work_handler(struct k_work *work);
-static K_WORK_DEFINE(advertise_work, advertise_work_handler);
+static K_WORK_DELAYABLE_DEFINE(advertise_work, advertise_work_handler);
 static K_WORK_DELAYABLE_DEFINE(status_work, status_work_handler);
 
-static void fill_status(uint8_t *buf)
+/* start_again: the once-a-second status starts the peaks again; a read of the characteristic only looks */
+static void fill_status(uint8_t *buf, bool start_again)
 {
 	struct radar_stats rs;
 	struct s2i_radar_status st;
@@ -49,8 +50,8 @@ static void fill_status(uint8_t *buf)
 	st.range_errors = rs.range_errors;
 	st.resync_bytes = rs.resync_bytes;
 	st.profile = RADAR_PROFILE;
-	st.points_peak = radar_ctrl_take_points_peak();
-	radar_ctrl_take_timing(&st.processing_us, &st.sending_us);
+	st.points_peak = radar_ctrl_take_points_peak(start_again);
+	radar_ctrl_take_timing(&st.processing_us, &st.sending_us, start_again);
 	st.frame_ms = CONFIG_S2I_RADAR_FRAME_MS;
 	st.radar_state = rs.state;   /* enum radar_state has the same numbers as S2I_RADAR_* */
 	s2i_status_encode(&st, buf, S2I_STATUS_LEN);
@@ -86,7 +87,7 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
 {
 	uint8_t data[S2I_STATUS_LEN];
 
-	fill_status(data);
+	fill_status(data, false);
 	return bt_gatt_attr_read(conn, attr, buf, len, offset, data, sizeof(data));
 }
 
@@ -243,7 +244,7 @@ static void status_work_handler(struct k_work *work)
 	if (conn != NULL && status_on) {
 		uint8_t data[S2I_STATUS_LEN];
 
-		fill_status(data);
+		fill_status(data, true);
 		bt_gatt_notify(conn, &radar_svc.attrs[STATUS_ATTR_IDX], data, sizeof(data));
 	}
 	if (conn) {
@@ -261,13 +262,27 @@ static const struct bt_data sd[] = {
 	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
 
+/*
+ * Advertising that will not start (-ENOMEM, -EIO now and then) is tried again ADV_RETRY_MS on, until it does or a
+ * central has connected: only the connection's recycling started it again, and the node went unseen until it was
+ * restarted (review C6-06, B-086).
+ */
+#define ADV_RETRY_MS 1000
+
 static void advertise_work_handler(struct k_work *work)
 {
-	ARG_UNUSED(work);
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	bool connected_now = current_conn != NULL;
+
+	k_spin_unlock(&conn_lock, key);
+	if (connected_now) {
+		return;   /* advertised again when this connection is recycled */
+	}
 	int err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 
 	if (err && err != -EALREADY) {
-		LOG_ERR("advertising failed: %d", err);
+		LOG_ERR("advertising failed: %d, trying again in %d ms", err, ADV_RETRY_MS);
+		k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(ADV_RETRY_MS));
 	}
 }
 
@@ -337,7 +352,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 static void recycled(void)
 {
-	k_work_submit(&advertise_work);
+	k_work_reschedule(&advertise_work, K_NO_WAIT);
 }
 
 BT_CONN_CB_DEFINE(conn_callbacks) = {
@@ -354,7 +369,7 @@ int ble_svc_init(void)
 		return err;
 	}
 	boot_id = sys_rand32_get();
-	k_work_submit(&advertise_work);
+	k_work_reschedule(&advertise_work, K_NO_WAIT);
 	k_work_schedule(&status_work, K_SECONDS(1));
 	LOG_INF("advertising as %s, boot_id 0x%08x", CONFIG_BT_DEVICE_NAME, boot_id);
 	return 0;
