@@ -1025,7 +1025,8 @@ class GatewayState:
             if seated and math.hypot(*where) < SEATED_FROM_M:
                 motion = self._top_near(motion, target, p["frame"])
             heard_wave = detector.frame(motion, speed, now_ms, target.get("z_mm", 0) / 1000, where, self._rules_m(), seated,
-                                        None if head is None else head + self._rules_m())
+                                        None if head is None else head + self._rules_m(),
+                                        self.postures.of(motion["track"]) == FLOOR)
             if heard_wave and not self.postures.just_swapped(motion["track"], now_ms, WAVE_AFTER_SWAP_MS):
                 zone = self.zones.holding(motion["track"])
                 notes.append(("gesture.wave", {"track": motion["track"], "zone": zone and zone["id"], "name": zone and zone["name"],

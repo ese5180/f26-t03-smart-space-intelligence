@@ -134,12 +134,12 @@ FAR_M = 2.0              # beyond this the turns are too sparse to count, so rai
 SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
-WALKED_SEEN_MS = 500     # bursts by someone seen this long at least...
-WALKED_M = .2            # ...gone this far from where they were within SUPPORT_MS...
-WALKED_M_S = .3          # ...at this speed or more, fitted to every place seen (least squares)...
-WALKED_STRAIGHT = .65    # ...and that straight (start to end over the way gone) are their legs walking...
+WALKED_SEEN_MS = 500     # bursts by someone seen this long at least, off the floor...
+WALKED_M_S = .3          # ...going at this speed or more, fitted to every place seen (least squares)...
+WALKED_M = .2            # ...this far on that way within SUPPORT_MS...
+WALKED_ONWARD = .8       # ...and onward that steadily (net over the way gone, both along it) are their legs walking...
 WALKED_EVERY_MS = 250    # ...the way gone taken from where the body was this far apart: frame by frame, a track's
-                         # jitter of 2.5 cm a side made a straight walk at 0.5 m/s read 0.71 (Codex's review P2Q)
+                         # jitter of 2.5 cm made a straight walk at 0.5 m/s read 0.71 of the way (Codex's review P2Q)
 NEAR_BURST = (12, 2000)  # close up, raised points as thick as this are a hand beside the head... (7 until 11/9, when an hour
                          # of class gave 58 waves nobody made, 39 of them this way; 12 took them to 32 and kept 5 of 8 coached waves)
 NEAR_MOVING = 5          # ...waving, with fast points in this many of the frames it is up in. Without, it is held up
@@ -218,6 +218,7 @@ class WaveDetector:
         self.t_ms = 0
         self.radar_m = RADAR_M
         self.seated = False
+        self.floor = False
 
     def _clear(self):
         self.bursts = []
@@ -278,35 +279,37 @@ class WaveDetector:
         the person staying where they are, because reaching and leaning raise points too."""
         return self.fast and not self._one_way() and self._to_and_fro() and self._drift() < DRIFT_M
 
-    def _fitted_speed(self):
-        """The body's speed fitted to every place within SUPPORT_MS (least squares on x and y against time), in m/s."""
+    def _fitted_velocity(self):
+        """The body's velocity fitted to every place within SUPPORT_MS (least squares on x and y against time), m/s."""
         t0 = self.body[0][0]
         times = [(row[0] - t0) / 1000 for row in self.body]
         mean_t = sum(times) / len(times)
         spread = sum((t - mean_t) ** 2 for t in times)
         if spread <= 0:
-            return 0.0
+            return 0.0, 0.0
         slopes = []
         for axis in (1, 2):
             mean_p = sum(row[axis] for row in self.body) / len(self.body)
             slopes.append(sum((t - mean_t) * (row[axis] - mean_p) for t, row in zip(times, self.body)) / spread)
-        return math.hypot(*slopes)
+        return slopes[0], slopes[1]
 
     def _drift(self):
         """How far apart the body has been within SUPPORT_MS."""
         return max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
 
     def _walking(self):
-        """Whether the body has been going one way within SUPPORT_MS, as walking does: WALKED_M, at WALKED_M_S or
-        more fitted to every place, and that straight. The speed is fitted, not taken start to end, and a frame period
-        of 66 ms is no different from 100: start to end, a walk with a 5 cm sway read too crooked, and one on a new
-        track at 66 ms made a wave before it had gone 0.3 m (Codex's review P2R). The 44 waves of the recordings' wave
-        steps: two fitted 0.3 m/s or more, one on the floor at 0.52 straight and one in class not by bursts."""
-        if len(self.body) < 3:
+        """Whether the body has been going one way within SUPPORT_MS, as walking does: at WALKED_M_S or more fitted to
+        every place, WALKED_M on along that way, and onward that steadily. Only the going along the fitted way is
+        measured, so a sway to the side, however wide, changes nothing: taken over the whole way gone, a 5 cm sway, then
+        7.5, made a walk read crooked and a wave (Codex's reviews P2R, P2S). Fitted, not start to end, and taken 250 ms
+        apart, a frame period of 66 ms is no different from 100. Never on the floor, where nobody walks and a wave is
+        passed on to staff. The 44 waves of the recordings' wave steps: two fitted 0.3 m/s or more, one on the floor
+        and one in class not by bursts."""
+        if self.floor or len(self.body) < 3 or self.body[-1][0] - self.body[0][0] < WALKED_SEEN_MS:
             return False
-        span_s = (self.body[-1][0] - self.body[0][0]) / 1000
-        net = math.dist(self.body[0][1:], self.body[-1][1:])
-        if span_s * 1000 < WALKED_SEEN_MS or net < WALKED_M or self._fitted_speed() < WALKED_M_S:
+        vx, vy = self._fitted_velocity()
+        speed = math.hypot(vx, vy)
+        if speed < WALKED_M_S:
             return False
         kept = [self.body[0]]
         for row in itertools.islice(self.body, 1, None):
@@ -314,8 +317,10 @@ class WaveDetector:
                 kept.append(row)
         if kept[-1] is not self.body[-1]:
             kept.append(self.body[-1])
-        way = sum(math.dist(a[1:], b[1:]) for a, b in zip(kept, kept[1:]))
-        return net >= WALKED_STRAIGHT * way
+        along = [(row[1] * vx + row[2] * vy) / speed for row in kept]
+        steps = [later - earlier for earlier, later in zip(along, along[1:])]
+        net, way = sum(steps), sum(abs(step) for step in steps)
+        return net >= WALKED_M and net >= WALKED_ONWARD * way
 
     def _to_and_fro(self):
         """Fast frames going both ways. Lowering a hand that was held up goes one way, and the raised frames the hand
@@ -394,11 +399,10 @@ class WaveDetector:
         # top: a real wave there, both hands beside the head, was up only by that
         bursts = self.strong >= BURSTS and (not self.seated or range_m >= SEATED_FROM_M or bool(self.seen_up))
         # and not by someone walking up slowly: at 0.35 to 0.5 m/s, under WALK_M_S, the legs' swing made bursts enough,
-        # a track new or not (review C7-10, B-097; Codex's review P2P). Walking goes one way, steadily: the 44 waves in
-        # the recordings' wave steps went at most 0.53 of the way they wandered start to end, but for two in class, 0.88
-        # at 0.25 m/s and 0.69. Not by how far the track wanders (DRIFT_M): someone waving on the floor wandered
-        # 0.93 m on 11/4 and was lost. Nor by the fast points all going one way: a wave the radar catches only going
-        # one way is still a wave
+        # a track new or not (review C7-10, B-097; Codex's reviews P2P to P2S). Walking goes on one way, steadily
+        # (_walking), whatever its sway to the side. Not by how far the track wanders (DRIFT_M): someone waving on the
+        # floor wandered 0.93 m on 11/4 and was lost. Nor by the fast points all going one way: a wave the radar catches
+        # only going one way is still a wave
         bursts = bursts and not self._walking()
         if bursts or (self.flips >= FLIPS and self._big_enough(range_m)) or self._seated_waving(range_m):
             return True
@@ -425,15 +429,18 @@ class WaveDetector:
         self.bursts = [burst for burst in self.bursts if t_ms - burst.end_ms <= WINDOW_MS]
         self.runs = [run for run in self.runs if t_ms - run.end_ms <= FLIP_WINDOW_MS]
 
-    def frame(self, motion, track_speed, t_ms, track_z_m=0, where=(0, 0), radar_m=RADAR_M, seated=False, head_m=None):
+    def frame(self, motion, track_speed, t_ms, track_z_m=0, where=(0, 0), radar_m=RADAR_M, seated=False, head_m=None,
+              floor=False):
         """motion comes from the radar node, or None without a track, track_z_m is the track's height from the radar,
-        where is its position from the radar, radar_m how high the radar is and seated whether they are read sitting.
+        where is its position from the radar, radar_m how high the radar is, seated whether they are read sitting and
+        floor whether on the floor.
         head_m is how high this person's head reads, sitting or standing as they are now, off the floor as radar_m takes it,
         or None while it is not known.
         Returns True on the frame a wave is recognised."""
         self.t_ms = t_ms
         self.radar_m = radar_m
         self.seated = seated
+        self.floor = floor
         if motion is None:
             self.reset()
             return False
