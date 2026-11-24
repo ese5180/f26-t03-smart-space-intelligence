@@ -111,9 +111,9 @@ export class RoomPage {
   async open() {
     const asked = this.reads = (this.reads ?? 0) + 1;
     const numbered = this.numberRead?.();   // numbered with the app's own reads of the room, to tell the newest by
-    // saved here since it was asked, the room saved is the newer: this read, answered or failed, changes nothing
+    // asked before a save here was sent, the room saved is the newer: this read, answered or failed, changes nothing
     // (Codex's review P2I: an older read failing after a save put 'not read' over 'Saved.')
-    const saves = this.saves ?? 0;
+    const older = () => numbered != null && this.savedAs != null && numbered < this.savedAs;
     let answer;
     try {
       const response = await fetch(API);
@@ -123,7 +123,7 @@ export class RoomPage {
       answer = await response.json();
     } catch {
       if (asked !== this.reads) return null;
-      if ((this.saves ?? 0) !== saves) return this.holding();
+      if (older()) return this.holding();
       this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
       this.render();
       return false;   // opened again once the Hub answers (review C5-13, B-082)
@@ -134,7 +134,7 @@ export class RoomPage {
     const {shape, radar} = answer;
     // a read asked before a save here, come after it, put the room from before back in the editor, its draft taken
     // for saved (Codex's review P2H, B-132)
-    if ((this.saves ?? 0) !== saves) return this.holding();
+    if (older()) return this.holding();
     // the room as saved, told to the app, which shows it on leaving. Refused there, the app's own read, asked after
     // this one, was answered first: the page takes the room that read confirmed, not this older one, nor nothing
     // (Codex's review P2I: Room opened first thing, its editor was left empty)
@@ -187,17 +187,23 @@ export class RoomPage {
     // to P2F: by this page's own, the room from an earlier visit was put over a newer one Home had read)
   }
 
-  // The room as the Hub says it saved it, told to the app, numbered as it says so: a read asked before cannot undo it.
-  // Kept to this page, Home was shown the room from before when left at once (Codex's review P2G, B-132). A drawn
-  // room's radar is the one in use from now, its height the one entered; the sample room keeps the height entered, the
-  // one confirmed (Codex's review P2H: Home went on with the height from before).
-  savedNow(shape) {
-    this.saves = (this.saves ?? 0) + 1;
+  // The room as the Hub says it saved it, told to the app, numbered as it was sent: a read asked before cannot undo
+  // it, and a room read since, newer, is not undone by it. Numbered when it was answered, a save answered late put
+  // its room over a newer one saved elsewhere and read since (Codex's review P2K, B-132); kept to this page, Home was
+  // shown the room from before when left at once (Codex's review P2G). A drawn room's radar is the one in use from
+  // now, its height the one entered; the sample room keeps the height entered, the one confirmed (Codex's P2H).
+  // Refused, which is the Hub's room now is read again; taken, it is under the editor if the page is open, and the
+  // app shows it if not.
+  savedNow(shape, numbered) {
+    if (numbered != null) this.savedAs = Math.max(this.savedAs ?? 0, numbered);
     if (shape) this.height = this.draftHeight = shape.radar.height;
-    this.confirmed?.(shape, shape ? shape.radar : undefined, this.numberRead?.(), this.previous);
+    const taken = this.confirmed?.(shape, shape ? shape.radar : undefined, numbered, this.previous);
+    if (taken === false) this.reread?.();
+    else if (this.editor.open) this.showSaved();
   }
 
   async save() {
+    const numbered = this.numberRead?.();   // as it is sent
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(this.editor.shape)});
       const body = await response.json().catch(() => null);
@@ -207,9 +213,8 @@ export class RoomPage {
         return;
       }
       this.custom = body.shape;
-      this.savedNow(body.shape);
       this.editor.load(body.shape);
-      this.showSaved();   // under the editor too, not left to the next read (Codex's review P2J)
+      this.savedNow(body.shape, numbered);   // under the editor too, not left to the next read (Codex's review P2J)
       this.note = 'Saved.';
       this.render();
     } catch {
@@ -228,6 +233,7 @@ export class RoomPage {
   async useSample() {
     if (!(await ask({title: 'Go back to the sample room?', ok: 'Use the sample room', keep: 'Keep my room',
       body: 'The room you drew is set aside, and Bring back the room I drew puts it back.'}))) return;
+    const numbered = this.numberRead?.();
     const response = await fetch(API, {method: 'DELETE'});
     if (!response.ok) {
       this.note = 'That did not work. Your room is still in use.';
@@ -236,14 +242,14 @@ export class RoomPage {
     }
     this.custom = null;
     this.previous = true;
-    this.savedNow(null);
     this.editor.load(this.sample());
-    this.showSaved();
+    this.savedNow(null, numbered);
     this.note = 'Back to the sample room.';
     this.render();
   }
 
   async bringBack() {
+    const numbered = this.numberRead?.();
     const response = await fetch(`${API}/previous`, {method: 'POST'});
     if (!response.ok) {
       this.note = 'There is no room set aside.';
@@ -252,9 +258,8 @@ export class RoomPage {
     }
     this.custom = (await response.json()).shape;
     this.previous = false;
-    this.savedNow(this.custom);
     this.editor.load(this.custom);
-    this.showSaved();
+    this.savedNow(this.custom, numbered);
     this.note = 'Your room is back.';
     this.render();
   }

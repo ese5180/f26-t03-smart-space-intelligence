@@ -16,12 +16,12 @@ const room = (name) => ({name});
 const ctx = {
   console, JSON, Promise, Error, room, ROOM_API: '/api/rooms/default',
   stage: {shown: null, radar: {height: 2}, outline: null, sampleOutline: 's', setShape(shape) { this.shown = shape ? shape.name : 'sample'; this.radar = {height: 2}; }, setRadar(radar) { this.radar = radar; }},
-  held: [], fetch: () => new Promise((resolve) => ctx.held.push(resolve)),
+  held: [], fetch: () => new Promise((resolve) => ctx.held.push(resolve)), page: 'home',
   out: {},
 };
 vm.createContext(ctx);
 vm.runInContext(`${['shapeReads', 'savedShape', 'savedRadar', 'shapeKnown', 'shapeShown', 'savedPrevious', 'loadShape',
-  'roomConfirmed', 'showConfirmedRoom', 'confirmedRoom'].map(take).join('\n')}
+  'roomConfirmed', 'showConfirmedRoom', 'confirmedRoom', 'roomPageConfirmed'].map(take).join('\n')}
 const answer = (shape) => ({ok: true, json: async () => ({shape, radar: {height: 2}})});
 async function settle() {
   for (let i = 0; i < 10; i++) await null;
@@ -67,5 +67,16 @@ async function settle() {
   held.shift()({ok: true, json: async () => ({shape: room('F'), radar: {height: 2.2}, previous: true})});
   await read;
   out.latest = confirmedRoom();
+  // a save on the Room page answered after it was left: Home shows it at once; one numbered before a read taken
+  // since, it is refused and Home keeps its room (Codex's review P2K, B-132)
+  page = 'home';
+  stage.shown = 'C';
+  const late = roomPageConfirmed(room('B'), {height: 2.35}, 1, false);
+  const kept = stage.shown;
+  const fresh = roomPageConfirmed(room('G'), {height: 2.2}, ++shapeReads, false);
+  out.from_room_page = {late, kept, fresh, shown: stage.shown, height: stage.radar.height};
+  page = 'room';
+  roomPageConfirmed(room('H'), {height: 2.2}, ++shapeReads, false);
+  out.from_room_page.on_room = stage.shown;   // there, the Room page sets the room under its editor
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

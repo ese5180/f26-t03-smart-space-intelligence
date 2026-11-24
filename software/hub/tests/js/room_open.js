@@ -202,11 +202,38 @@ async function settle() {
   await sample_read;
   orders.sample = {editor: page.editor.shape.name, under: page.stage.shown, height: page.stage.radar.height};
   // saved here: under the editor at once, not left to the next read
+  page.editor.open = true;
   page.editor.shape = high('C');
   const saving_here = page.save();
   answers.shift()({ok: true, json: async () => ({shape: high('C')})});
   await saving_here;
   orders.saved = {under: page.stage.shown, height: page.stage.radar.height};
   out.under_editor = orders;
+  // a save answered late, a newer room confirmed since (Home left for, saved elsewhere, read there): refused, it sets
+  // nothing, and the room is read again to tell which is the Hub's (Codex's review P2K, B-132)
+  page = made(room('A'));
+  page.stage = scene();
+  let upToHere = 0, counted = 0, rereads = 0;
+  page.numberRead = () => ++counted;
+  page.confirmed = (shape, radar, asked) => {
+    if (asked <= upToHere) return false;
+    upToHere = asked;
+    return true;
+  };
+  page.reread = () => { rereads += 1; };
+  page.editor.open = true;
+  page.editor.shape = high('B');
+  const answeredLate = page.save();                    // numbered 1, as sent
+  page.editor.open = false;                            // left for Home
+  page.confirmed(high('C'), {height: 2.1}, ++counted);  // C saved elsewhere, read on Home: 2
+  answers.shift()({ok: true, json: async () => ({shape: high('B')})});
+  await answeredLate;
+  const lateOut = {rereads, under: page.stage.shown};
+  // answered in order, the page left: taken (the app shows it on Home), not under an editor not shown, not read again
+  page.editor.shape = high('D');
+  const inOrder = page.save();
+  answers.shift()({ok: true, json: async () => ({shape: high('D')})});
+  await inOrder;
+  out.late_save = {...lateOut, then: {rereads, under: page.stage.shown, confirmed: upToHere}};
 })().then(() => console.log(JSON.stringify(out)));
 `, ctx);

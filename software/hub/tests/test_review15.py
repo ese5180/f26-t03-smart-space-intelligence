@@ -2407,6 +2407,9 @@ class PageFilesFresh(unittest.TestCase):
             "sample": {"editor": "sample", "under": "sample", "height": 2.1},
             "saved": {"under": "C", "height": 2.35},
         }, "under the editor, the room in it, at the height read (Codex's review P2J, B-132)")
+        self.assertEqual(said["late_save"], {"rereads": 1, "under": "sample",
+                                             "then": {"rereads": 1, "under": "sample", "confirmed": 3}},
+                         "a save answered late sets nothing and the room is read again (Codex's review P2K, B-132)")
         # and opened at Room, the app's first read is asked before the page's own
         source = (WEB_JS / "app.js").read_text(encoding="utf-8")
         self.assertLess(source.index("\nloadShape();"), source.index("\nsetPage(location.hash.slice(1));"))
@@ -2421,7 +2424,9 @@ class PageFilesFresh(unittest.TestCase):
                          {"none_read": "A", "left_again": {"stage": "B", "saved": "B"}, "crossed": "C",
                           "saved_then_left": {"at_once": "D", "saved": "D", "radar": 2},
                           "new_height": {"higher": 2.35, "sample": ["sample", 2.35]},
-                          "latest": {"shape": {"name": "F"}, "radar": {"height": 2.2}, "previous": True}})
+                          "latest": {"shape": {"name": "F"}, "radar": {"height": 2.2}, "previous": True},
+                          "from_room_page": {"late": False, "kept": "C", "fresh": True, "shown": "G", "height": 2.2,
+                                             "on_room": "G"}})
 
     def test_the_areas_drafted_are_kept_and_asked_about_when_saved_over(self):
         """Review C5-11, B-080: the walls traced asked only about the Room page's draft, and an Areas draft saved after

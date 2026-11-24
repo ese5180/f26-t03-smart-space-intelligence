@@ -260,8 +260,9 @@ const beads = new DeviceString($('beads'), selectDevice);
 const branch = new DeviceString($('beads-branch'), selectDevice, BRANCH);
 const roomPage = new RoomPage(stage, $('zone-overlay'), () => current()?.zones ?? [], () => startDrill('strip'));
 roomPage.numberRead = () => ++shapeReads;   // the Room page's reads numbered with the app's
-roomPage.confirmed = (shape, radar, asked, previous) => roomConfirmed(shape, radar, asked, previous);
+roomPage.confirmed = (shape, radar, asked, previous) => roomPageConfirmed(shape, radar, asked, previous);
 roomPage.latest = () => confirmedRoom();
+roomPage.reread = () => roomChanged();   // a save refused for a newer room: which is the Hub's now is read again
 const activity = new Activity(() => ({outline: stage.outline, zones: current()?.zones ?? []}));
 const settingsPage = new SettingsPage((values) => { $('room-name').textContent = values.room_name; });
 const wifiPanel = new WifiPanel(() => current());
@@ -2279,6 +2280,15 @@ function roomConfirmed(shape, radar, asked, previous) {
   if (previous !== undefined) savedPrevious = Boolean(previous);
   shapeKnown = true;
   return true;
+}
+
+// The room as the Room page has it, read there or saved there, confirmed. Off that page (a save answered after it was
+// left) Home shows it at once; refused, it changes nothing (Codex's review P2K, B-132: a save answered late put its
+// room over a newer one Home showed).
+function roomPageConfirmed(shape, radar, asked, previous) {
+  const taken = roomConfirmed(shape, radar, asked, previous);
+  if (taken && page !== 'room') showConfirmedRoom();
+  return taken;
 }
 
 // The room last confirmed, for the Room page to take when a read of the app's own, asked after the page's, was
