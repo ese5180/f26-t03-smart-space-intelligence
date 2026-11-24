@@ -219,6 +219,9 @@ foreach ($folder in Get-ChildItem -LiteralPath $Releases -Directory | Sort-Objec
     foreach ($entry in $made.files.PSObject.Properties) { $listed[$entry.Name] = ([string]$entry.Value).ToLower() }
     $image = $imageNames | Where-Object { $listed.ContainsKey($_) } | Select-Object -First 1
     if (-not $image) { throw "$listing lists no update image" }
+    # Only the encrypted image goes out: the plain one holds the Memfault project key memfault.conf builds in, and the
+    # package was said to bring none (review of P3M)
+    if ($image -ne "zephyr.signed.encrypted.bin") { throw "$listing lists no encrypted update image, and a package brings no plain one" }
     # only the image the Hub sends, checked against its build's manifest as it is copied
     $from = Join-Path $folder.FullName $image
     if ((Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash.ToLower() -ne $listed[$image]) { throw "$from is not the file its manifest lists" }
