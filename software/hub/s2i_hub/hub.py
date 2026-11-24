@@ -26,7 +26,7 @@ from .sources.fake_gateway import FakeGateway
 from .sources.gateway import PORT, GatewaySource
 from .sources.replay import ReplaySource
 from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
-from .store import Recorder, Timeline
+from .store import Recorder, Timeline, own_recordings
 from .workshop import Workshop
 from .zones import contains
 
@@ -242,6 +242,8 @@ class Hub:
         self.settings_version = 0
         self.run_token = os.urandom(4).hex()
         self.recorder = Recorder(config.data_dir / "records")
+        self.recorder.room = self.recordings_room   # kept to as they are written (B-111)
+        self.recorder.tidy = self._recordings_past_room
         self.boards = Boards(config.data_dir / "boards.json")   # every board by its own identity, with its name
         self.gateway_boards = {}  # gateway id -> the board on the other end of its link, from its IDENTITY
         self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
@@ -1818,19 +1820,26 @@ class Hub:
             total = RECORDINGS_MAX_GB * 1024 ** 3
         return int(min(total * RECORDINGS_SHARE, RECORDINGS_MAX_GB * 1024 ** 3))
 
-    def _recordings_past_room(self):
+    def _recordings_past_room(self, room=None):
+        """This Hub's own recordings only, the oldest first, till they take no more than room (by default their room):
+        anything else in the folder stays where it is, and the room it takes is said (review P2V)."""
         if not self.recorder.directory.is_dir():
             return []
         writing = {Path(stream.name) for stream in self.recorder.files.values()}
+        own, others = own_recordings(self.recorder.directory)
         files = []
-        for path in self.recorder.directory.glob("*.jsonl"):
+        for path in own:
             try:
                 seen = path.stat()
             except OSError:
                 continue
             files.append((seen.st_mtime, seen.st_size, path))
-        room = self.recordings_room()
+        room = self.recordings_room() if room is None else room
         total = sum(size for _, size, _ in files)
+        if others and others != getattr(self, "_others_said", None):
+            self._others_said = others
+            print(f"hub: {others / 1024 ** 2:.0f} MB of files in {self.recorder.directory} are not this Hub's recordings: "
+                  "they are left where they are", file=sys.stderr, flush=True)
         gone = []
         for _, size, path in sorted(files, key=lambda row: row[0]):
             if total <= room:
@@ -1862,7 +1871,7 @@ class Hub:
             return []
         writing = {Path(stream.name) for stream in self.recorder.files.values()}
         gone = []
-        for path in self.recorder.directory.glob("*.jsonl"):
+        for path in own_recordings(self.recorder.directory)[0]:   # this Hub's alone (review P2V)
             try:
                 if path not in writing and path.stat().st_mtime < oldest:
                     path.unlink()

@@ -38,7 +38,8 @@ DEFAULTS = {
                  "silent_on": True, "silent_s": 300, "mismatch_on": True, "left_on": False, "left_s": 180},
     "notify": {"ntfy_url": "", "webhook_url": "", "practice": True},
     "homeassistant": {"enabled": False, "host": "", "port": 1883, "username": "", "posture": False, "device": ""},
-    # keep_days: History and the recordings are deleted after this many days, 0 keeps them (the user, 11/21: 90 days).
+    # keep_days: History and the recordings are deleted after this many days, 0 sets no limit by days (the user, 11/21:
+    # 90 days).
     # max_gb: the recordings take at most this much, the oldest going first; 0 is a share of the disk (hub.py)
     "privacy": {"paused": False, "record": True, "keep_days": 90, "max_gb": 0},
     "demo_timer": False,

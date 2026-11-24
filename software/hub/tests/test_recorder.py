@@ -56,3 +56,53 @@ class WholeFiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class KeptToTheirRoom(unittest.TestCase):
+    """Review P2V, B-111: the file being written went on past the room, and tidying took a file the Hub never made."""
+
+    def hub(self, folder, room_bytes):
+        from tests.test_notes_isolated import hub_in
+        hub = hub_in(folder)
+        hub.settings.values["privacy"].update(keep_days=0, max_gb=room_bytes / 1024 ** 3)
+        hub.recorder.free_floor = 0
+        self.addCleanup(hub.recorder.close)
+        return hub
+
+    def own_bytes(self, hub):
+        own, _ = store.own_recordings(hub.recorder.directory)
+        return sum(path.stat().st_size for path in own)
+
+    def test_the_file_being_written_keeps_to_the_room(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 1024)
+            for n in range(200):
+                self.assertTrue(hub.recorder.write("gw-1", {"kind": 1, "seq": n}), n)
+                self.assertLessEqual(self.own_bytes(hub), 1024, n)
+            own, _ = store.own_recordings(hub.recorder.directory)
+            self.assertGreater(len(own), 1, "closed in segments, the oldest gone")
+            hub.recorder.close()
+
+    def test_a_file_the_hub_did_not_make_is_never_deleted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 1024)
+            hub.recorder.directory.mkdir(parents=True, exist_ok=True)
+            imported = hub.recorder.directory / "archived-review.jsonl"
+            imported.write_text('{"kind": 1}\n' * 400, encoding="utf-8")
+            import os
+            import time
+            os.utime(imported, (time.time() - 30 * 86400, time.time() - 30 * 86400))
+            for n in range(100):
+                hub.recorder.write("gw-1", {"kind": 1, "seq": n})
+            hub.settings.values["privacy"]["keep_days"] = 7
+            hub.tidy_records()
+            self.assertTrue(imported.exists(), "by room or by age")
+            self.assertLessEqual(self.own_bytes(hub), 1024)
+            hub.recorder.close()
+
+    def test_with_no_room_at_all_recording_pauses_and_says_why(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10)
+            self.assertFalse(hub.recorder.write("gw-1", {"kind": 1, "seq": 1}))
+            self.assertIn("limit", hub.recorder.problem)
+            hub.recorder.close()
+

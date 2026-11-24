@@ -3,7 +3,9 @@ from collections import deque
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import time
@@ -209,6 +211,35 @@ class Timeline:
 FREE_FLOOR_BYTES = 1024 ** 3   # recording stops before the disk is this full
 FREE_CHECK_EVERY = 1000         # packets between looks at the free space, about 80 s of frames
 PAUSE_S = 60                    # after a write fails, recording is tried again this much later
+# A file being written is closed at this share of the recordings' room, and never past SEGMENT_MAX_BYTES: one file a day
+# grew past the room before anything could be tidied (review P2V, B-111)
+SEGMENT_SHARE = 1 / 16
+SEGMENT_MAX_BYTES = 256 * 1024 ** 2
+LINE_END_EXTRA = len(os.linesep) - 1   # a text file's line ends as the system writes them: two bytes on Windows
+# The recordings this Hub makes, by their names (gateway, UTC time, a number when two begin in one second): only these
+# are ever deleted, by age or by room. Anything else in the folder is somebody's, and stays (review P2V, B-111).
+OWN_RECORDING = re.compile(r"^.+-\d{8}T\d{6}Z(?:-\d+)?\.jsonl$")
+
+
+def own_recordings(directory):
+    """The recordings in directory that this Hub made, and the bytes the other files there take."""
+    own, others = [], 0
+    try:
+        entries = list(Path(directory).iterdir())
+    except OSError:
+        return own, others
+    for path in entries:
+        try:
+            if not path.is_file():
+                continue
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if OWN_RECORDING.match(path.name):
+            own.append(path)
+        else:
+            others += size
+    return own, others
 
 
 class Recorder:
@@ -223,6 +254,10 @@ class Recorder:
         self.directory = directory
         self.files = {}
         self.days = {}
+        self.sizes = {}        # gateway -> the bytes in its file being written
+        self.total = None      # the bytes of this Hub's recordings, looked at again every FREE_CHECK_EVERY packets
+        self.room = None       # () -> the bytes the recordings may take, or None for no limit (hub.py)
+        self.tidy = None       # (bytes) -> deletes the oldest closed recordings till they take no more (hub.py)
         self.last_write = {}   # gateway -> when its file was last written (time.monotonic)
         self.free_floor = free_floor
         self.disk_usage = disk_usage
@@ -238,17 +273,30 @@ class Recorder:
             self.directory.mkdir(parents=True, exist_ok=True)
             if self.written % FREE_CHECK_EVERY == 0 and self.disk_usage(self.directory).free < self.free_floor:
                 raise OSError("The disk is nearly full, so recording has paused")
+            line = json.dumps(packet, separators=(",", ":")) + "\n"
+            room = self.room() if self.room else None
+            size = len(line.encode("utf-8")) + LINE_END_EXTRA
+            segment = None if room is None else max(1, min(SEGMENT_MAX_BYTES, int(room * SEGMENT_SHARE)))
+            if room is not None:
+                self._keep_to(room, segment, size)
             day = datetime.now(timezone.utc).strftime("%Y%m%d")
             stream = self.files.get(gateway)
-            if stream is not None and self.days.get(gateway) != day:
+            if stream is not None and (self.days.get(gateway) != day or (segment and self.sizes.get(gateway, 0) >= segment)):
                 stream.close()
+                del self.files[gateway]
                 stream = None
+                if self.tidy and segment and self.total is not None and self.total > room - segment:
+                    self.tidy(room - segment)   # the segment just closed may be one to go
+                    self.total = None           # and looked at again
             if stream is None:
-                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                stream = self.files[gateway] = (self.directory / f"{gateway}-{stamp}.jsonl").open("a", encoding="utf-8")
+                stream = self.files[gateway] = self._new_file(gateway).open("a", encoding="utf-8")
                 self.days[gateway] = day
-            stream.write(json.dumps(packet, separators=(",", ":")) + "\n")
+                self.sizes[gateway] = 0
+            stream.write(line)
             stream.flush()
+            self.sizes[gateway] = self.sizes.get(gateway, 0) + size
+            if self.total is not None:
+                self.total += size
             self.last_write[gateway] = time.monotonic()
         except OSError as exc:
             if self.problem != str(exc):
@@ -266,6 +314,32 @@ class Recorder:
         self.problem = None
         self.written += 1
         return True
+
+    def _new_file(self, gateway):
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        path = self.directory / f"{gateway}-{stamp}.jsonl"
+        n = 2
+        while path.exists():   # a segment closed within the second it began
+            path = self.directory / f"{gateway}-{stamp}-{n}.jsonl"
+            n += 1
+        return path
+
+    def _keep_to(self, room, segment, adding):
+        """Keeps this Hub's recordings within room as they are written: looked at every FREE_CHECK_EVERY packets, and
+        tidied when over; with nothing closed left to delete, recording pauses and says why. The room is watched all the
+        same: recording never stops the care rules."""
+        if self.total is None or self.written % FREE_CHECK_EVERY == 0:
+            own, _ = own_recordings(self.directory)
+            self.total = sum(path.stat().st_size for path in own if path.exists())
+        if self.total + adding <= room:
+            return
+        if self.tidy:
+            self.tidy(max(0, room - segment - adding))   # a segment's headroom, so as not to tidy at every packet
+            own, _ = own_recordings(self.directory)
+            self.total = sum(path.stat().st_size for path in own if path.exists())
+        if self.total + adding > room:
+            self.total = None
+            raise OSError(f"The recordings have reached their limit of {room / 1024 ** 3:.1f} GB, so recording has paused")
 
     def close_idle(self, idle_s):
         """Closes the files of gateways that have sent nothing for idle_s: a gateway that stopped kept its last file open

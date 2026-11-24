@@ -789,8 +789,9 @@
           <p class="hint">Sensing uses radar, not cameras. Room positions stay on this computer.</p>
           <label class="switch"><input type="checkbox" id="set-paused"> Pause sensing</label>
           <label class="switch"><input type="checkbox" id="set-record"> Keep recordings</label>
-          <label class="field">Delete History and recordings after, days (0 keeps them) <input id="set-keep" type="number" min="0" max="3650"></label>
+          <label class="field">Delete History and recordings after, days (0: no limit by days) <input id="set-keep" type="number" min="0" max="3650"></label>
           <label class="field">Recordings take at most, GB (0: 15% of the disk, up to 100) <input id="set-max-gb" type="number" min="0" step="1"></label>
+          <p class="hint">Recordings go when they are older than the days above or when they take more than this, the oldest first, whichever comes first. Only the Hub's own recordings are ever deleted.</p>
         </section>
         <section class="card">
           <h3>This computer</h3>
