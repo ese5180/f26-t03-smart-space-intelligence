@@ -338,10 +338,11 @@ class RestWatch:
 
     # Up at night, from Routines' record of it
 
-    def tick(self, t_ms, minute, up_ms, reporting=True, back_ms=None):
+    def tick(self, t_ms, minute, up_ms, reporting=True, back=None):
         """up_ms: when someone settled in bed got up at night, as Routines counts it now (Routines.up_ms), or None.
-        back_ms: when Routines last saw the one up back in a bed for certain, under their own track (Routines.back_ms)."""
-        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting, back_ms)
+        back: (up_ms, t_ms), the one up at up_ms last seen back in a bed for certain, under their own track
+        (Routines.back)."""
+        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting, back)
 
     def _tick_stays(self, t_ms, reporting):
         """While frames are away, a question kept through the gap (no_data) still comes to its alert on time."""
@@ -354,16 +355,18 @@ class RestWatch:
                 notes.append(("care.alert", self._detail(stay, t_ms)))
         return notes
 
-    def _tick_up(self, t_ms, minute, up_ms, reporting=True, back_ms=None):
+    def _tick_up(self, t_ms, minute, up_ms, reporting=True, back=None):
         """The question about someone up at night is timed from when they got up, and kept here, whatever Routines counts
-        meanwhile, until they are back in bed for certain (back_ms), someone says they are OK, morning comes, or it is
+        meanwhile, until they are back in bed for certain (back, of this getting up), someone says they are OK, morning
+        comes, or it is
         turned off: forgotten through a gap in frames, out of sight, taken back in bed when it was not certain, or
         another getting up after it, it went, or began again, and was never asked or never told (reviews 8, 9, P3E-P3I).
         Asked only with frames coming; staff told on time with or without them."""
         night = up_hours(self.settings, minute)   # to the wake-up time (B-039)
         if not self.on or not self._sleep_agreed() or not night:
             return self._up_ended("back_in_bed" if night else "morning")
-        if self.up and back_ms is not None and back_ms >= self.up["since_ms"]:
+        if self.up and back is not None and back[0] == self.up["since_ms"]:
+            # back for certain from this getting up, not another one after it (review P3J)
             return self._up_ended("back_in_bed")
         if up_ms is not None and (self.up is None or (self.up["stage"] == "answered" and self.up["since_ms"] != up_ms)):
             # one question at a time: a getting up after one not done is not timed over it (review P3I)

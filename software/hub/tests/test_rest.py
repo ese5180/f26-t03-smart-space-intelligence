@@ -372,8 +372,8 @@ class Answers(unittest.TestCase):
 
 
 class UpAtNight(unittest.TestCase):
-    def tick(self, watch, start_ms, end_ms, up_ms, back_ms=None):
-        return [note for t in range(start_ms, end_ms, MIN_MS) for note in watch.tick(t, minute_of(t), up_ms, back_ms=back_ms)]
+    def tick(self, watch, start_ms, end_ms, up_ms, back=None):
+        return [note for t in range(start_ms, end_ms, MIN_MS) for note in watch.tick(t, minute_of(t), up_ms, back=back)]
 
     def test_up_and_not_back_is_asked_and_staff_told_ten_minutes_later(self):
         watch = RestWatch(settings())
@@ -384,7 +384,16 @@ class UpAtNight(unittest.TestCase):
     def test_back_in_bed_ends_it(self):
         watch = RestWatch(settings())
         self.tick(watch, at(2), at(2, 35), at(2))
-        notes = watch.tick(at(2, 35), minute_of(at(2, 35)), None, back_ms=at(2, 35))   # Routines: back for certain
+        notes = watch.tick(at(2, 35), minute_of(at(2, 35)), None, back=(at(2), at(2, 35)))   # Routines: back for certain
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "back_in_bed")])
+
+    def test_back_for_certain_from_another_getting_up_does_not_end_it(self):
+        """Review P3J: someone else up after the first, back in bed for certain, ended the question about the first."""
+        watch = RestWatch(settings())
+        self.assertEqual(rules(self.tick(watch, at(2), at(2, 31), at(2))), [("care.check", "night")])
+        notes = self.tick(watch, at(2, 31), at(2, 45), None, back=(at(2, 20), at(2, 31)))
+        self.assertEqual(rules(notes), [("care.alert", "night")])
+        notes = watch.tick(at(2, 45), minute_of(at(2, 45)), None, back=(at(2), at(2, 45)))
         self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "back_in_bed")])
 
     def test_not_counted_up_any_more_is_not_back_in_bed(self):
@@ -420,7 +429,7 @@ class UpAtNight(unittest.TestCase):
         self.assertEqual(watch.snapshot(at(2, 42))["stage"], "alert")
         self.assertEqual(watch.frame([person()], {}, [entered(BED)], at(2, 45), minute_of(at(2, 45))), [],
                          "anyone into the bed is not them back: Routines says when it is (review P3H)")
-        notes = watch.tick(at(2, 50), minute_of(at(2, 50)), None, back_ms=at(2, 50))   # Routines: back under their own track
+        notes = watch.tick(at(2, 50), minute_of(at(2, 50)), None, back=(at(2), at(2, 50)))   # Routines: back under their own track
         self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "back_in_bed")])
 
     def test_the_question_outlasts_a_gap_and_staff_are_told_on_time(self):
@@ -482,7 +491,7 @@ class UpAtNight(unittest.TestCase):
         notes = []
         for t in range(start_ms, end_ms, step_ms):
             notes += routines.tick(t, minute_of(t), {"state": "occupied", "since_ms": t})
-            back = {"back_ms": routines.back_ms} if hasattr(routines, "back_ms") else {}
+            back = {"back": routines.back} if hasattr(routines, "back") else {}
             notes += watch.tick(t, minute_of(t), routines.up_ms, True, **back)
         return notes
 
@@ -728,6 +737,19 @@ class TwoBedsInTheHub(unittest.TestCase):
         self.run_for(46, 57, lambda t: [(2, self.IN_A)])          # someone else into Bed A, the first not seen
         self.run_for(57, 67, lambda t: [(2, self.OUT)])           # and up from it at 01:57
         self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)], "told at 02:05, as first asked")
+
+    def test_someone_else_up_after_and_back_for_certain_does_not_end_the_first_question(self):
+        """Review P3J, staff told 20 minutes after asking: someone else in and out of Bed A after the question, and back
+        into it under their own track, was taken for the first one back, and the alert never came."""
+        self.setUp(night_tell_s=1200)
+        self.asked()                                              # asked at 01:45
+        self.run_for(46, 57, lambda t: [(2, self.IN_A)])          # someone else into Bed A, the first not seen
+        self.run_for(57, 58, lambda t: [(2, self.OUT)])           # up from it at 01:57
+        self.run_for(58, 67, lambda t: [(2, self.IN_A)])          # and back for certain at 01:58
+        self.assertEqual(self.night(), [("care.check", None), ("care.alert", None)], "told at 02:05, as first asked")
+        back, up = self.state.routines.back, self.state.rest.up
+        self.assertIsNotNone(back, "Routines saw them back for certain")
+        self.assertGreater(back[0], up["since_ms"], "from their own getting up, after the first")
 
     def test_the_one_up_into_the_other_bed_ends_it(self):
         self.asked()
