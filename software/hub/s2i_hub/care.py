@@ -191,7 +191,11 @@ class CareWatch:
         for track, watch in list(self.watches.items()):
             if watch.renumbered:
                 # kept over new numbers, so nothing after could end it: looked at, it ends. Someone still down is a new
-                # track's own concern from its first frame low (renumbered)
+                # track's own concern from its first frame low (renumbered). One not yet asked about was not looked at:
+                # it waits for its question, as any other does (B-050); looking at another alarm took it away unasked,
+                # unsaid (review of P3O). Switched off, it goes.
+                if watch.stage == OK and reason != "off":
+                    continue
                 if watch.stage != OK:
                     notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
                 del self.watches[track]

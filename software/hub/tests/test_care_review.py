@@ -202,6 +202,17 @@ class NumbersStartAgain(unittest.TestCase):
         self.assertEqual([kind for kind, _ in cleared], ["care.cleared"])
         self.assertEqual([w for w in room.state.care.watches.values() if w.renumbered], [])
 
+    def test_looking_at_another_alarm_leaves_one_not_yet_asked_about(self):
+        """Review of P3O: down 15 s, new numbers, then staff looked at another alarm: the concern from before the new
+        numbers, not yet asked about, went with it, and was never asked about or told of (B-050)."""
+        room = Room()
+        t = room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+        room.state._new_tracks()
+        room.notes += [(t, kind, d) for kind, d in room.state.tick(t)]
+        self.assertEqual(room.state.care.acknowledge("acknowledged", t_ms=t), [])
+        t = room.run(t + 120_000, [], t, step=1000)
+        self.assertEqual([kind for _, kind, _ in room.notes if kind in ("care.check", "care.alert")], ["care.check", "care.alert"])
+
     def test_told_of_before_the_numbers_start_again_it_stays(self):
         room, notes = self.renumbered_after(130)
         self.assertEqual([kind for _, kind in notes if kind != "care.adopted"], ["care.check", "care.alert"])
