@@ -6,8 +6,12 @@
 ; uninstaller of its own. No administrator rights.
 ;
 ; Its exit code: 0 installed; 10 install.ps1 ran and failed (what happened is in the log); 11 install.ps1 could not be
-; run at all (cmd not started, or no PowerShell for it to run install.ps1 with). Inno Setup's own codes (1 to 8) are
-; for the setup program itself (review P2W: a silent install that failed ended with 0).
+; run at all (no PowerShell, or one that would not start). Inno Setup's own codes (1 to 8) are for the setup program
+; itself (review P2W: a silent install that failed ended with 0).
+;
+; PowerShell is started by itself, not through cmd, and writes the log itself: cmd /c expanded a %NAME% in the paths it
+; was given (the user's temp folder, the log's), and an install into a folder with one in it failed (review P3D, B-162).
+; Every path is handed over in single quotes, a quote in it doubled: nothing in it is read as PowerShell.
 
 #ifndef Package
   #error Package must be given: /DPackage="<the package folder>"
@@ -26,15 +30,12 @@
   ; a setup to try out installs into a folder of its own, spaces and all, with no shortcuts
   #define TryTarget ""
 #endif
-; for trying the setup program out on small packages, apart from a real install: its own id, log folder and runner
+; for trying the setup program out on small packages, apart from a real install: its own id and log folder
 #ifndef AppId
   #define AppId "S2IHub"
 #endif
 #ifndef LogDir
   #define LogDir "{localappdata}\S2I Hub"
-#endif
-#ifndef Runner
-  #define Runner "{cmd}"
 #endif
 #ifndef Shell
   ; Windows PowerShell by its own path, not by the PATH: one that is not there is told before anything is run
@@ -77,10 +78,18 @@ var
   LogFile: String;
   Failed: Integer;   // 0, or the exit code to end with: 10 install.ps1 failed, 11 it could not be run
 
+function PsQuoted(Text: String): String;
+begin
+  // a PowerShell string that is only ever text: in single quotes, a single quote in it doubled
+  StringChangeEx(Text, #39, #39#39, True);
+  Result := #39 + Text + #39;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
   Params: String;
+  Script: String;
   Shell: String;
 begin
   if CurStep = ssPostInstall then
@@ -89,19 +98,24 @@ begin
     ForceDirectories(ExtractFileDir(LogFile));
     WizardForm.StatusLabel.Caption := 'Checking every file and installing S2I Hub. This takes several minutes...';
     Shell := ExpandConstant('{#Shell}');
-    // the whole command in one more pair of quotes: cmd /c takes off the first and the last (review P2X)
-    Params := '/c ""' + Shell + '" -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\p\install.ps1') +
-              '" {#InstallArgs}';
+    // install.ps1 run in this PowerShell, everything it says into the log as text, and its exit code passed on; one
+    // that stops on an error says it in the log and ends with 1
+    Script := '$global:LASTEXITCODE = 0; try { & ' + PsQuoted(ExpandConstant('{tmp}\p\install.ps1')) + ' {#InstallArgs}';
     if '{#TryTarget}' <> '' then
-      Params := Params + ' -Target "{#TryTarget}" -NoShortcuts';
-    Params := Params + ' > "' + LogFile + '" 2>&1"';
+      Script := Script + ' -Target ' + PsQuoted('{#TryTarget}') + ' -NoShortcuts';
+    Script := Script + ' *>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { ($_ | Out-String).TrimEnd() } else { [string]$_ } }' +
+              ' | Out-File -LiteralPath ' + PsQuoted(LogFile) + ' -Encoding utf8 -Width 4096; $code = $LASTEXITCODE }' +
+              ' catch { ($_ | Out-String) | Out-File -LiteralPath ' + PsQuoted(LogFile) + ' -Append -Encoding utf8 -Width 4096; $code = 1 };' +
+              ' exit $code';
+    // no double quote is in it (none can be in a Windows path), so the whole of it is one argument
+    Params := '-NoProfile -ExecutionPolicy Bypass -Command "' + Script + '"';
     if not FileExists(Shell) then
     begin
       // no PowerShell to run install.ps1 with: cmd would only have said 1 (review P2X)
       Failed := 11;
       Log('install.ps1 could not be run: there is no PowerShell at ' + Shell);
     end
-    else if not Exec(ExpandConstant('{#Runner}'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    else if not Exec(Shell, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
       Failed := 11;
       Log('install.ps1 could not be run: ' + SysErrorMessage(ResultCode));

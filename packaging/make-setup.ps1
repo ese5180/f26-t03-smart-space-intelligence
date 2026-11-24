@@ -24,9 +24,8 @@ if ($TryTarget) {
     # checked before anything is made: the setup quotes it, so spaces are fine (review P2W); a quote of either kind
     # would end the setup's own string
     if ($TryTarget -match "[`"']") { throw "a try-out folder with no quote in its path, please" }
-    # the setup runs install.ps1 through cmd /c, which would expand a %NAME% in it: "%TEMP%\x" became a path with a
-    # second drive in it, and the try-out failed (exit 10)
-    if ($TryTarget -match "%") { throw "a try-out folder with no % in its path, please: give the folder itself" }
+    # a % in it is kept as it is: the setup no longer runs install.ps1 through cmd (review P3D, B-162)
+    $TryTarget = [IO.Path]::GetFullPath($TryTarget)   # and a path Windows takes, before anything is made (review P3D)
 }
 $short = $made.commit.Substring(0, 8)
 $to = Join-Path $Out ("S2I Hub setup $short" + $(if ($TryTarget) { " (try-out)" } else { "" }))
@@ -36,7 +35,7 @@ New-Item -ItemType Directory -Path $to | Out-Null
 $args_ = @()
 if ($made.preview) { $args_ += "-Preview" }
 $defines = @("/DPackage=$Package", "/DCommit=$short", "/DOutDir=$to", "/DInstallArgs=$($args_ -join ' ')")
-if ($TryTarget) { $defines += "/DTryTarget=$([IO.Path]::GetFullPath($TryTarget))" }
+if ($TryTarget) { $defines += "/DTryTarget=$TryTarget" }
 & $Iscc @defines (Join-Path $PSScriptRoot "S2I-Hub.iss")
 if ($LASTEXITCODE -ne 0) { throw "the setup was not made (ISCC $LASTEXITCODE)" }
 
