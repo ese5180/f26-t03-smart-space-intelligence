@@ -2,7 +2,9 @@
 import argparse
 from datetime import datetime
 import faulthandler
+import os
 from pathlib import Path
+import socket
 import sys
 
 import uvicorn
@@ -67,6 +69,22 @@ def arguments(argv=None):
     return args
 
 
+def take_port(port):
+    """The Hub's port, bound before anything of the Hub starts, or None if another program has it. Bound by uvicorn
+    itself, it was taken only after the Hub had started: a second Hub took the gateway's one receiver and the speaker
+    first, and only then found the port taken and stopped (review C1-11, B-045). Exclusive on Windows, where a socket
+    can otherwise be bound over another's."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name == "nt":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError:
+        sock.close()
+        return None
+    return sock
+
+
 def main():
     args = arguments()
     config = Config(args.data_dir, args.gateway, args.recordings, args.simulate, args.images, args.test_images, args.private,
@@ -82,6 +100,10 @@ def main():
     faults.flush()
     faulthandler.enable(faults, all_threads=True)
     closing = watch_windows_closing()   # noqa: F841 - kept for as long as the Hub runs
+    listening = take_port(args.port)
+    if listening is None:
+        say(f"did not start: port {args.port} is taken by another program, and nothing of the Hub was begun")
+        raise SystemExit(DID_NOT_START)
     say(f"http://127.0.0.1:{args.port}/  data: {args.data_dir}")
     hub = Hub(config)
     hub.port = args.port
@@ -91,7 +113,7 @@ def main():
     hub.on_quit = lambda: setattr(server, "should_exit", True)   # POST /api/quit
     hub.listening = lambda: server.started
     try:
-        server.run()
+        server.run(sockets=[listening])
     finally:
         say("stopped" if server.started else "did not start")
     if not server.started:

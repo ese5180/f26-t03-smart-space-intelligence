@@ -2567,6 +2567,30 @@ class PageFilesFresh(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_a_port_taken_starts_nothing(self):
+        """Review C1-11, B-045: the Hub took its port only once it had started, a second Hub taking the gateway's one
+        receiver and the speaker first."""
+        import socket
+        import subprocess
+        import tempfile
+        import time
+        taken = socket.socket()
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        with tempfile.TemporaryDirectory() as data:
+            began = time.monotonic()
+            done = subprocess.run([sys.executable, "-X", "utf8", "-m", "s2i_hub", "--port", str(port), "--data-dir", data,
+                                   "--gateway", "127.0.0.1:9", "--no-voice"], cwd=Path(__file__).resolve().parents[1],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60)
+            took = time.monotonic() - began
+        taken.close()
+        self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
+        self.assertIn("did not start: port", done.stdout)
+        self.assertNotIn("http://127.0.0.1", done.stdout, "the Hub was not begun")
+        self.assertLess(took, 30)
+
+
     def test_images_given_leave_the_default_out(self):
         """Review C1-19, B-110: --images was appended to the default, which could not be left out."""
         from s2i_hub.__main__ import PRIVATE, arguments
