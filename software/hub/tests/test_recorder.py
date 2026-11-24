@@ -981,6 +981,19 @@ class KeptToTheirRoom(unittest.TestCase):
                      for line in path.read_bytes().splitlines()]
             self.assertEqual(sorted(line.get("seq") for line in lines), [0, 1])   # two files begun in one second
 
+    def test_a_recorder_not_threaded_takes_nothing_once_closed(self):
+        """Review P3F: not threaded, submit() wrote on after close(), opening a new file with closed still set."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.hub(folder, 10 ** 9)
+            self.assertFalse(hub.recorder.threaded)
+            self.assertTrue(hub.recorder.submit("gw-1", {"kind": 1}))
+            self.assertTrue(hub.recorder.close(5))
+            files = sorted(hub.recorder.directory.glob("gw-*.jsonl"))
+            self.assertFalse(hub.recorder.submit("gw-2", {"kind": 1}))
+            self.assertEqual(sorted(hub.recorder.directory.glob("gw-*.jsonl")), files, "no new file")
+            self.assertEqual(hub.recorder.files, {}, "none open")
+            self.assertTrue(hub.recorder.closed.is_set())
+
     def test_closed_again_after_a_reopen_stays_closed(self):
         """The last asked of the two stands: reopen() and then a closing, both while a slow closing is entering."""
         import time as clock

@@ -700,7 +700,7 @@ class Recorder:
         self.worker = None
         self._starting = threading.Lock()
         # closing (review P3D): asked from any thread, done by the recording thread once what was handed over is written
-        self._closing = threading.Lock()        # asking to close, and the thread seeing it was asked, one at a time
+        self._closing = threading.RLock()       # asking to close, and the thread seeing it was asked, one at a time
         self._close_asked = threading.Event()   # nothing more is handed over once it is set
         self.closed = threading.Event()         # every file closed and the closing done, as far as it went
         self.closed_ok = False                  # and every file entered closed
@@ -741,7 +741,12 @@ class Recorder:
         Whether it was taken. Not threaded (a Hub that is not running), it is written here and now."""
         try:
             if not self.threaded:
-                return self.write(gateway, packet)
+                # written here and now, under the closing's lock: not once a closing was asked, and no closing begins
+                # while it is written (review P3F: a recorder not threaded opened a new file after it was closed)
+                with self._closing:
+                    if self._close_asked.is_set():
+                        return False
+                    return self.write(gateway, packet)
             if time.monotonic() < self.paused_until:
                 return False
             # whether it is closing, and handing over, one step under the closing's lock: nothing slips in after a closing
