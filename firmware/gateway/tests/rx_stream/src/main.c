@@ -55,4 +55,36 @@ ZTEST(rx_stream, test_half_range_and_empty_initialization)
 	zassert_equal(s.old_packets, 1);
 	zassert_equal(s.last_seq, 1);
 }
+ZTEST(rx_stream, test_a_link_counted_where_it_is_made)
+{
+	/* Codex's review P2S, B-158: disconnected, connecting and subscribed all lost on the way; the count said with the
+	 * next is a new link, and the same count again is not */
+	struct s2i_rx_stream s = {0};
+	s2i_rx_link(&s, 1, 23); s2i_rx_link(&s, 2, 247);
+	s2i_rx_boot(&s, 100, 0);
+	zassert_true(s2i_rx_sequence(&s, 0, 500));
+	zassert_equal(s.epoch, 1);
+	s2i_rx_link_at(&s, 2, 247, 1);
+	zassert_true(s2i_rx_sequence(&s, 0, 501));
+	zassert_equal(s.gaps, 0);
+	s2i_rx_link_at(&s, 2, 247, 3);
+	zassert_equal(s.epoch, 3);
+	zassert_false(s.boot_known);
+	zassert_true(s2i_rx_sequence(&s, 0, 7));   /* the new link's first frame, numbered anew */
+	zassert_equal(s.old_packets, 0);
+}
+ZTEST(rx_stream, test_a_message_of_a_link_further_on)
+{
+	struct s2i_rx_stream s = {.epoch = 2};
+	uint32_t epoch = 0;
+	zassert_false(s2i_rx_further(&s, 2, &epoch), "its own link");
+	zassert_false(s2i_rx_further(&s, 1, &epoch), "an older one is not further on");
+	zassert_true(s2i_rx_further(&s, 3, &epoch));
+	zassert_equal(epoch, 3);
+	s.epoch = 255;
+	zassert_true(s2i_rx_further(&s, 1, &epoch), "the byte wraps");
+	zassert_equal(epoch, 257);
+	s.epoch = 256;
+	zassert_false(s2i_rx_further(&s, 255, &epoch));
+}
 ZTEST_SUITE(rx_stream, NULL, NULL, NULL, NULL, NULL);

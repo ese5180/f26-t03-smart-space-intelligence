@@ -85,9 +85,11 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 struct message {
 	uint8_t kind;
 	uint8_t origin;
-	uint16_t len;
+	uint8_t len;
+	uint8_t epoch;   /* the low byte of its link's count of connections when it was sent (B-158) */
 	uint8_t data[MESSAGE_MAX];
 };
+BUILD_ASSERT(MESSAGE_MAX <= UINT8_MAX, "a message's length fits its byte");
 K_MSGQ_DEFINE(frames, sizeof(struct message), QUEUE_CAP, 4);
 K_THREAD_STACK_DEFINE(transport_stack, 4096);
 static struct k_thread transport_thread;
@@ -120,9 +122,11 @@ static atomic_t ble_oversized[S2I_ROLES];
  * numbers are due, and those of them in the batch being made.
  */
 static uint8_t diag_due, diag_batched;
-/* A link event the queue had no room for, kept for the worker as (1 << 24) | (link << 16) | mtu: dropped, the link's
- * new epoch was never counted (Codex's review P2R). */
-static atomic_t link_missed[S2I_ROLES];
+/* Each link as the BLE side last said it, (link << 16) | mtu, and its count of connections, kept where its events are
+ * made: a link event the queue had no room for loses neither, and every message of the link carries the count it was
+ * sent under. Kept by the worker as the last state alone, three events dropped in a row, the connecting among them,
+ * left the new link under the old count (Codex's reviews P2R, P2S). links_dropped: the roles with an event dropped. */
+static atomic_t link_now[S2I_ROLES], link_count[S2I_ROLES], links_dropped;
 static uint8_t peer_identity[S2I_ROLES][IDENTITY_PEER];
 static struct k_spinlock identity_lock;
 static atomic_t identity_changed;
@@ -143,7 +147,10 @@ static int enqueue_from(uint8_t kind, uint8_t origin, const uint8_t *data, size_
 		if (origin > 0 && origin <= S2I_ROLES) { atomic_inc(&ble_oversized[origin - 1]); }
 		return -EMSGSIZE;
 	}
-	struct message message = {.kind = kind, .origin = origin, .len = len};
+	struct message message = {.kind = kind, .origin = origin, .len = (uint8_t)len};
+	if (origin > 0 && origin <= S2I_ROLES) {
+		message.epoch = (uint8_t)atomic_get(&link_count[origin - 1]);
+	}
 	memcpy(message.data, data, len);
 	if (k_msgq_put(&frames, &message, K_NO_WAIT) != 0) {
 		atomic_inc(&queue_drops);
@@ -171,12 +178,17 @@ int s2i_transport_status(const uint8_t *data, size_t len)
 int s2i_transport_ble_link(uint8_t role, uint8_t link, uint16_t mtu)
 {
 	if (role >= S2I_ROLES || link > 2) { return -EINVAL; }
-	uint8_t data[4] = {role, link};
+	atomic_val_t was = atomic_set(&link_now[role], (atomic_val_t)(((uint32_t)link << 16) | mtu));
+	if (link == 1 && (was >> 16) != 1) {
+		atomic_inc(&link_count[role]);   /* connecting again: a new link, counted before anything it sends */
+	}
+	uint8_t data[8] = {role, link};
 	sys_put_le16(mtu, data + 2);
+	sys_put_le32((uint32_t)atomic_get(&link_count[role]), data + 4);
 	int err = enqueue_from(LINK_EVENT, role + 1, data, sizeof(data));
 
 	if (err == -ENOSPC) {
-		atomic_set(&link_missed[role], (atomic_val_t)((1u << 24) | ((uint32_t)link << 16) | mtu));
+		atomic_or(&links_dropped, BIT(role));
 	}
 	return err;
 }
@@ -755,6 +767,32 @@ static void due_ahead(uint8_t role, size_t then)
 	}
 }
 
+/* A link's numbers as they are now, said ahead of what it sends next. */
+static void link_said(uint8_t role, uint8_t link, uint16_t mtu, uint32_t epoch)
+{
+	s2i_rx_link_at(&streams[role], link, mtu, epoch);
+	diag_due |= BIT(role);
+	diag_batched &= ~BIT(role);
+}
+
+/* Links with an event the queue had no room for, as they are now, once nothing sent before it waits in the queue:
+ * every message keeps the link it was sent on. Taken before then, the old link's frames still queued went to the Hub
+ * under the new count (Codex's review P2S). A message of a link further on says it first (take_message). */
+static void dropped_links(void)
+{
+	atomic_val_t dropped = atomic_clear(&links_dropped);
+
+	for (uint8_t role = 0; role < S2I_ROLES; ++role) {
+		if (!(dropped & BIT(role))) { continue; }
+		if (k_msgq_num_used_get(&frames) > 0) {
+			atomic_or(&links_dropped, BIT(role));   /* some of it may be from before: next round */
+			continue;
+		}
+		atomic_val_t now = atomic_get(&link_now[role]);
+		link_said(role, (uint8_t)(now >> 16), (uint16_t)now, (uint32_t)atomic_get(&link_count[role]));
+	}
+}
+
 static void accept_client(void)
 {
 	int accepted = zsock_accept(listener, NULL, NULL);
@@ -805,6 +843,87 @@ static void tcp_incoming(void)
 	}
 }
 
+/* One message off the queue: a link's event, or what a link or this gateway sent, to go to the Hub. */
+static void take_message(const struct message *message)
+{
+	struct s2i_rx_stream *stream = message->origin ? &streams[message->origin - 1] : NULL;
+	uint32_t epoch;
+
+	if (message->kind == LINK_EVENT) {
+		/* and told the Hub at once, ahead of the link's first frame: said only with the once-a-second numbers, a new
+		 * link whose first frames were lost, numbered on from the last, could not be told from the old one until they
+		 * came (Codex's review 37A, B-158). In the queue's order, so before anything the link sent after it, and
+		 * again ahead of its frames until they have gone whole */
+		if (message->origin) {
+			link_said(message->origin - 1, message->data[1], sys_get_le16(message->data + 2),
+				  sys_get_le32(message->data + 4));
+		}
+		return;
+	}
+	if (stream && s2i_rx_further(stream, message->epoch, &epoch)) {
+		/* sent on a link whose events the queue had no room for: the first sign of it, said ahead of it. Only a
+		 * subscribed link sends. */
+		atomic_val_t now = atomic_get(&link_now[message->origin - 1]);
+		link_said(message->origin - 1, 2, (now >> 16) == 2 ? (uint16_t)now : stream->mtu, epoch);
+	}
+	if (message->origin && atomic_get(&audit_enabled)) {
+		char hex[2 * MESSAGE_MAX + 1];
+		bin2hex(message->data, message->len, hex, sizeof(hex));
+		LOG_INF("AUDIT origin=%u kind=%u len=%u raw=%s", message->origin, message->kind, message->len, hex);
+	}
+	bool valid;
+	if (message->kind == TARGETS) {
+		valid = valid_targets(message->data, message->len);
+		if (valid && stream) {
+			struct s2i_targets decoded;
+			s2i_targets_decode(message->data, message->len, &decoded);
+			if (!s2i_rx_sequence(stream, decoded.source, decoded.seq)) { return; }
+		}
+	} else if (message->kind == NODE_STATUS) {
+		struct s2i_radar_status status;
+		valid = s2i_status_decode(message->data, message->len, &status);
+		if (valid && stream) { s2i_rx_boot(stream, status.boot_id, status.source); }
+	} else if (message->kind == POINTS) {
+		struct s2i_points points;
+		valid = s2i_points_decode(message->data, message->len, &points);
+	} else if (message->kind == AUDIO) {
+		valid = message->len >= 1 && (message->data[0] == S2I_AUDIO_UP_MIC || message->data[0] == S2I_AUDIO_UP_STATUS);
+		if (valid && stream) { stream->packets++; }
+	} else {
+		valid = message->kind == LIGHT_ACK && message->len == 3 && message->data[2] <= 3;
+		if (valid && stream) { stream->packets++; }
+	}
+	if (valid) {
+		if (message->kind == TARGETS) {
+			received++;
+			MEMFAULT_METRIC_ADD(gateway_frames_rx, 1);
+			note_tracks(message->data, message->len);
+		}
+		if (message->origin && (diag_due & BIT(message->origin - 1))) {
+			due_ahead(message->origin - 1, message->len);
+		}
+		send_packet(message->kind, message->data, message->len);
+	} else {
+		if (stream) { stream->malformed++; }
+		rejected++;
+		MEMFAULT_METRIC_ADD(gateway_frames_rejected, 1);
+	}
+}
+
+/* A round's worth of the queue. While the rest of a batch is still going nothing new can join it: frames were taken
+ * off the queue 16 a round and dropped, up to 2 s of radar (review of 11/23, B-060). They wait in the queue instead,
+ * behind the rest, which is tried again first. */
+static void take_queued(void)
+{
+	struct message message;
+
+	if (tail_waiting) { flush_tcp(); }
+	for (int i = 0; i < 16 && !tail_waiting && k_msgq_get(&frames, &message, K_NO_WAIT) == 0; ++i) {
+		take_message(&message);
+	}
+	dropped_links();
+}
+
 static void worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
@@ -840,81 +959,11 @@ static void worker(void *a, void *b, void *c)
 				zsock_close(listener); listener = -1;
 			}
 		}
-		for (uint8_t role = 0; role < S2I_ROLES; ++role) {
-			atomic_val_t missed = atomic_clear(&link_missed[role]);
-
-			if (missed) {   /* a link event the queue had no room for: counted now, said ahead of what comes next */
-				s2i_rx_link(&streams[role], (uint8_t)(missed >> 16), (uint16_t)missed);
-				diag_due |= BIT(role);
-				diag_batched &= ~BIT(role);
-			}
-		}
-		struct message message;
-		/* While the rest of a batch is still going nothing new can join it: frames were taken off the queue 16 a
-		 * round and dropped, up to 2 s of radar (review of 11/23, B-060). They wait in the queue instead, behind the
-		 * rest, which is tried again first. */
 		if (client >= 0 && k_uptime_get() - client_heard_ms > CLIENT_IDLE_MS) {
 			LOG_WRN("TCP receiver silent %lld ms: let go", k_uptime_get() - client_heard_ms);
 			close_client();
 		}
-		if (tail_waiting) { flush_tcp(); }
-		for (int i = 0; i < 16 && !tail_waiting && k_msgq_get(&frames, &message, K_NO_WAIT) == 0; ++i) {
-			struct s2i_rx_stream *stream = message.origin ? &streams[message.origin - 1] : NULL;
-			if (message.kind == LINK_EVENT) {
-				s2i_rx_link(stream, message.data[1], sys_get_le16(message.data + 2));
-				/* and told the Hub at once, ahead of the link's first frame: said only with the once-a-second
-				 * numbers, a new link whose first frames were lost, numbered on from the last, could not be told
-				 * from the old one until they came (Codex's review 37A, B-158). In the queue's order, so before
-				 * anything the link sent after it, and again ahead of its frames until they have gone whole */
-				if (message.origin) {
-					diag_due |= BIT(message.origin - 1);
-					diag_batched &= ~BIT(message.origin - 1);
-				}
-				continue;
-			}
-			if (message.origin && atomic_get(&audit_enabled)) {
-				char hex[2 * MESSAGE_MAX + 1];
-				bin2hex(message.data, message.len, hex, sizeof(hex));
-				LOG_INF("AUDIT origin=%u kind=%u len=%u raw=%s", message.origin, message.kind, message.len, hex);
-			}
-			bool valid;
-			if (message.kind == TARGETS) {
-				valid = valid_targets(message.data, message.len);
-				if (valid && stream) {
-					struct s2i_targets decoded;
-					s2i_targets_decode(message.data, message.len, &decoded);
-					if (!s2i_rx_sequence(stream, decoded.source, decoded.seq)) { continue; }
-				}
-			} else if (message.kind == NODE_STATUS) {
-				struct s2i_radar_status status;
-				valid = s2i_status_decode(message.data, message.len, &status);
-				if (valid && stream) { s2i_rx_boot(stream, status.boot_id, status.source); }
-			} else if (message.kind == POINTS) {
-				struct s2i_points points;
-				valid = s2i_points_decode(message.data, message.len, &points);
-			} else if (message.kind == AUDIO) {
-				valid = message.len >= 1 && (message.data[0] == S2I_AUDIO_UP_MIC || message.data[0] == S2I_AUDIO_UP_STATUS);
-				if (valid && stream) { stream->packets++; }
-			} else {
-				valid = message.kind == LIGHT_ACK && message.len == 3 && message.data[2] <= 3;
-				if (valid && stream) { stream->packets++; }
-			}
-			if (valid) {
-				if (message.kind == TARGETS) {
-					received++;
-					MEMFAULT_METRIC_ADD(gateway_frames_rx, 1);
-					note_tracks(message.data, message.len);
-				}
-				if (message.origin && (diag_due & BIT(message.origin - 1))) {
-					due_ahead(message.origin - 1, message.len);
-				}
-				send_packet(message.kind, message.data, message.len);
-			} else {
-				if (stream) { stream->malformed++; }
-				rejected++;
-				MEMFAULT_METRIC_ADD(gateway_frames_rejected, 1);
-			}
-		}
+		take_queued();
 		if (k_uptime_get() >= next_health) {
 			uint8_t health[20];
 			sys_put_be32(received, health);

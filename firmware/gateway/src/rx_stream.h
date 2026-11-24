@@ -11,10 +11,12 @@ struct s2i_rx_stream {
 	bool boot_known, seq_known;
 };
 
-static inline void s2i_rx_link(struct s2i_rx_stream *s, uint8_t link, uint16_t mtu)
+/* The link as said where its events are made, with the count of connections made there: a count of its own, so an
+ * event lost on the way to here loses no new link (Codex's review P2S, B-158). A new count is a new link. */
+static inline void s2i_rx_link_at(struct s2i_rx_stream *s, uint8_t link, uint16_t mtu, uint32_t epoch)
 {
-	if (link == 1 && s->link != 1) {
-		s->epoch++;
+	if (epoch != s->epoch) {
+		s->epoch = epoch;
 		s->boot_known = false;
 		s->seq_known = false;
 		s->source = 255;
@@ -24,6 +26,25 @@ static inline void s2i_rx_link(struct s2i_rx_stream *s, uint8_t link, uint16_t m
 	}
 	s->link = link;
 	s->mtu = mtu;
+}
+
+/* The same, counted here: connecting again is a new link. */
+static inline void s2i_rx_link(struct s2i_rx_stream *s, uint8_t link, uint16_t mtu)
+{
+	s2i_rx_link_at(s, link, mtu, link == 1 && s->link != 1 ? s->epoch + 1 : s->epoch);
+}
+
+/* Whether a message sent under the count tag (its low byte, as it waits in the queue) is of a link further on than
+ * this stream's, and which: the first sign of a new link whose events were lost on the way. */
+static inline bool s2i_rx_further(const struct s2i_rx_stream *s, uint8_t tag, uint32_t *epoch)
+{
+	int8_t ahead = (int8_t)(uint8_t)(tag - (uint8_t)s->epoch);
+
+	if (ahead <= 0) {
+		return false;
+	}
+	*epoch = s->epoch + (uint32_t)ahead;
+	return true;
 }
 
 static inline void s2i_rx_boot(struct s2i_rx_stream *s, uint32_t boot, uint8_t source)
