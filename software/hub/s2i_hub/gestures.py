@@ -134,9 +134,10 @@ FAR_M = 2.0              # beyond this the turns are too sparse to count, so rai
 SUPPORT_MS = 2500        # those raised points need a fast frame this recent...
 ONE_WAY = 6              # ...not this many all one way, which is reaching or leaning...
 DRIFT_M = .4             # ...and a body that has not moved this far
-WALKED_M = .3            # bursts by someone gone this far from where they were within SUPPORT_MS...
-WALKED_M_S = .3          # ...at this speed or more, start to end...
-WALKED_STRAIGHT = .75    # ...and that straight (start to end over the way gone) are their legs walking...
+WALKED_SEEN_MS = 500     # bursts by someone seen this long at least...
+WALKED_M = .2            # ...gone this far from where they were within SUPPORT_MS...
+WALKED_M_S = .3          # ...at this speed or more, fitted to every place seen (least squares)...
+WALKED_STRAIGHT = .65    # ...and that straight (start to end over the way gone) are their legs walking...
 WALKED_EVERY_MS = 250    # ...the way gone taken from where the body was this far apart: frame by frame, a track's
                          # jitter of 2.5 cm a side made a straight walk at 0.5 m/s read 0.71 (Codex's review P2Q)
 NEAR_BURST = (12, 2000)  # close up, raised points as thick as this are a hand beside the head... (7 until 11/9, when an hour
@@ -277,18 +278,35 @@ class WaveDetector:
         the person staying where they are, because reaching and leaning raise points too."""
         return self.fast and not self._one_way() and self._to_and_fro() and self._drift() < DRIFT_M
 
+    def _fitted_speed(self):
+        """The body's speed fitted to every place within SUPPORT_MS (least squares on x and y against time), in m/s."""
+        t0 = self.body[0][0]
+        times = [(row[0] - t0) / 1000 for row in self.body]
+        mean_t = sum(times) / len(times)
+        spread = sum((t - mean_t) ** 2 for t in times)
+        if spread <= 0:
+            return 0.0
+        slopes = []
+        for axis in (1, 2):
+            mean_p = sum(row[axis] for row in self.body) / len(self.body)
+            slopes.append(sum((t - mean_t) * (row[axis] - mean_p) for t, row in zip(times, self.body)) / spread)
+        return math.hypot(*slopes)
+
     def _drift(self):
         """How far apart the body has been within SUPPORT_MS."""
         return max((math.dist(a[1:], b[1:]) for a in self.body for b in self.body), default=0)
 
     def _walking(self):
-        """Whether the body has been going one way within SUPPORT_MS, as walking does: WALKED_M at WALKED_M_S or more,
-        and that straight."""
+        """Whether the body has been going one way within SUPPORT_MS, as walking does: WALKED_M, at WALKED_M_S or
+        more fitted to every place, and that straight. The speed is fitted, not taken start to end, and a frame period
+        of 66 ms is no different from 100: start to end, a walk with a 5 cm sway read too crooked, and one on a new
+        track at 66 ms made a wave before it had gone 0.3 m (Codex's review P2R). The 44 waves of the recordings' wave
+        steps: two fitted 0.3 m/s or more, one on the floor at 0.52 straight and one in class not by bursts."""
         if len(self.body) < 3:
             return False
         span_s = (self.body[-1][0] - self.body[0][0]) / 1000
         net = math.dist(self.body[0][1:], self.body[-1][1:])
-        if span_s <= 0 or net < WALKED_M or net / span_s < WALKED_M_S:
+        if span_s * 1000 < WALKED_SEEN_MS or net < WALKED_M or self._fitted_speed() < WALKED_M_S:
             return False
         kept = [self.body[0]]
         for row in itertools.islice(self.body, 1, None):
