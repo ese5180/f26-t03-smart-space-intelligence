@@ -199,6 +199,11 @@ function Remove-Ours([string]$folder, $sorted) {
     [IO.Directory]::Delete((Long $folder))
 }
 
+function Is-Full([string]$path) {
+    # a whole path, as Windows takes it whatever the current folder and drive: C:\..., or \\server\share\... (review
+    # P2X: IsPathRooted takes C:relative and \relative too, which depend on where the Hub was started)
+    return [bool]($path -match '^[A-Za-z]:[\\/]' -or $path -match '^[\\/]{2}[^\\/?.][^\\/]*[\\/][^\\/]+')
+}
 function Runs-From([string]$folder) {
     @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder + '\', [StringComparison]::OrdinalIgnoreCase) })
 }
@@ -224,7 +229,7 @@ function Stop-Ours([string]$folder) {
     $listed = Copy-Listing $folder
     $asMade = $listed -and $listed["software/hub/stop.ps1"] -and (Test-Path -LiteralPath $stop) -and
               (Sha256-Of $stop) -eq $listed["software/hub/stop.ps1"].sha256
-    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not $asMade -or -not [IO.Path]::IsPathRooted($data)) {
+    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not $asMade -or -not (Is-Full $data)) {
         throw "S2I Hub is running from $folder and which one it is cannot be told for sure. Close it (Close S2I Hub), then install again."
     }
     Say "Closing the S2I Hub that is running from $folder (port $($ports[0]))"

@@ -71,6 +71,11 @@ function Is-Made($entry) {
     return $entry.bytes -eq 0 -and ($entry.name -match '^models/voice/hf/\.locks/.+\.lock$' -or
                                     $entry.name -match '^models/voice/hf/models--[^/]+/\.no_exist/')
 }
+function Is-Full([string]$path) {
+    # a whole path, as Windows takes it whatever the current folder and drive: C:\..., or \\server\share\... (review
+    # P2X: IsPathRooted takes C:relative and \relative too, which depend on where the Hub was started)
+    return [bool]($path -match '^[A-Za-z]:[\\/]' -or $path -match '^[\\/]{2}[^\\/?.][^\\/]*[\\/][^\\/]+')
+}
 function Runs-From([string]$folder) {
     @(Get-Process | Where-Object { Inside $_.Path $folder })
 }
@@ -95,7 +100,7 @@ function Stop-Ours([string]$folder) {
         $entry = $made.files.'software/hub/stop.ps1'
         $asMade = $made.product -eq $Product -and $entry -and (Test-Path -LiteralPath $stop) -and (Sha256-Of $stop) -eq [string]$entry.sha256
     } catch { $asMade = $false }
-    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not $asMade -or -not [IO.Path]::IsPathRooted($data)) {
+    if ($hubs.Count -ne 1 -or $ports.Count -ne 1 -or -not $asMade -or -not (Is-Full $data)) {
         throw "S2I Hub is running from $folder and which one it is cannot be told for sure. Close it (Close S2I Hub), then remove it again: nothing removed."
     }
     & powershell -NoProfile -ExecutionPolicy Bypass -File $stop -Quiet -Port $ports[0] -DataDir $data

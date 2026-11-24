@@ -38,6 +38,9 @@ param(
     [string]$LlmModel = (Join-Path $env:USERPROFILE ".lmstudio\models\lmstudio-community\Qwen3.5-4B-GGUF\Qwen3.5-4B-Q4_K_M.gguf"),
     # the licence texts that come with no part's own files: llama.cpp's for its build, FunASR's model licence, eSpeak NG's
     [string]$Licenses = (Join-Path $env:USERPROFILE ".s2i\downloads\licenses"),
+    # eSpeak NG's source at the commit sherpa-onnx builds with (cmake/espeak-ng-for-piper.cmake, v1.10.46 to v1.12.0)
+    [string]$EspeakSource = (Join-Path $env:USERPROFILE ".s2i\downloads\espeak-ng-source\espeak-ng-f6fed6c58b5e0998b8e68c6610125e2d07d595a7.zip"),
+    [string]$EspeakSourceSha256 = "70cbf4050e7a014aae19140b05e57249da4720f56128459fbe3a93beaf971ae6",
     [switch]$NoVoice,   # a package without the voice assistant: a few hundred MB instead of about 11 GB
     [switch]$Preview    # a package to try out with something missing: marked so, and install.ps1 takes it only with -Preview
 )
@@ -242,6 +245,28 @@ $apache = Join-Path $Kokoro "LICENSE"
 $apacheText = if (Test-Path -LiteralPath $apache -PathType Leaf) { Get-Content -LiteralPath $apache -Raw -Encoding UTF8 } else { "" }
 if ($apacheText.IndexOf("Apache License") -lt 0 -or $apacheText.IndexOf("Version 2.0, January 2004") -lt 0) { throw "$apache is not the Apache License 2.0" }
 Copy-Item -LiteralPath $apache -Destination (Join-Path $stage "licenses\Apache-2.0.txt")
+# the code llama.cpp builds into llama-server from its vendor folder, whose notices its Windows build leaves out
+# (review P2X): fetched from the same tag; the rest of that folder is public domain or Unlicense (THIRD-PARTY.txt)
+$vendor = [ordered]@{
+    "cpp-httplib-LICENSE.txt" = "Copyright (c) 2017 yhirose"; "nlohmann-json-LICENSE.txt" = "Niels Lohmann"
+    "xxhash-LICENSE.txt" = "Yann Collet"; "rotate-bits-LICENSE.md" = "William Casarin"; "sha256-LICENSE.txt" = "Public domain"
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "licenses\llama.cpp-$LlamaBuild-vendor") | Out-Null
+foreach ($entry in $vendor.GetEnumerator()) {
+    $from = Join-Path $Licenses "llama.cpp-$LlamaBuild-vendor\$($entry.Key)"
+    if (-not (Test-Path -LiteralPath $from -PathType Leaf) -or (Get-Content -LiteralPath $from -Raw -Encoding UTF8).IndexOf($entry.Value) -lt 0) {
+        throw "no licence text $($entry.Key) of llama.cpp $LlamaBuild's vendor folder in $Licenses"
+    }
+    Copy-Item -LiteralPath $from -Destination (Join-Path $stage "licenses\llama.cpp-$LlamaBuild-vendor")
+}
+# eSpeak NG's source for the espeak-ng-data Kokoro brings, GPL-3.0 section 6 (review P2X): the source of the eSpeak NG
+# sherpa-onnx builds with, by the SHA-256 its cmake pins
+if (-not $NoVoice) {
+    if ((Get-FileHash -LiteralPath $EspeakSource -Algorithm SHA256).Hash.ToLower() -ne $EspeakSourceSha256) { throw "$EspeakSource is not the eSpeak NG source sherpa-onnx pins" }
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage "licenses\sources") | Out-Null
+    Copy-Item -LiteralPath $EspeakSource -Destination (Join-Path $stage "licenses\sources")
+}
+$espeakZip = Split-Path $EspeakSource -Leaf
 foreach ($own in @("runtime\hub\LICENSE.txt", "llm\llama-server\LICENSE-LLVM-OpenMP")) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $own) -PathType Leaf)) { throw "the package lacks $own" }
 }
@@ -256,14 +281,23 @@ S2I Hub: what of others' is in this package
 Each part, the licence it is under, where its licence text is in this package, and where it comes from. The Python
 packages' own licence files are beside each package in runtime\*\Lib\site-packages.
 
+Nothing of others' is changed in this package: each part is as it was downloaded from where it is named below, and
+where a part is a conversion or quantization of a model, it is the converter's, as they published it. None of the
+upstream repositories below has a NOTICE file (looked for on 11/24).
+
 Python 3.12 (runtime\hub, runtime\voice)
     PSF License 2.0, runtime\hub\LICENSE.txt                         https://www.python.org/
 Python packages (runtime\*\Lib\site-packages)
     each its own, beside it
-llama.cpp $LlamaBuild, llama-server and the ggml libraries (llm\llama-server)
+llama.cpp $LlamaBuild, llama-server and the ggml libraries (llm\llama-server), its Windows Vulkan build as released
     MIT, Copyright (c) 2023-2026 The ggml authors, licenses\llama.cpp-$LlamaBuild-LICENSE.txt
                                                                       https://github.com/ggml-org/llama.cpp
     libomp.dll: LLVM OpenMP, llm\llama-server\LICENSE-LLVM-OpenMP
+    what it builds in from its vendor folder, at the same tag (licenses\llama.cpp-$LlamaBuild-vendor):
+      cpp-httplib (MIT, yhirose), nlohmann json (MIT, Niels Lohmann), xxHash (BSD-2-Clause, Yann Collet),
+      rotate-bits (MIT, William Casarin), sha256 (public domain, Igor Pavlov); sha1 (public domain, Steve Reid),
+      miniaudio, stb_image and sheredom's subprocess.h are public domain (Unlicense) or MIT at the user's choice,
+      taken here as public domain
 Qwen3.5-4B by the Qwen team, Alibaba Cloud; GGUF Q4_K_M by lmstudio-community (models\llm)
     Apache-2.0, licenses\Apache-2.0.txt                               https://huggingface.co/Qwen/Qwen3.5-4B
 Qwen3-TTS-12Hz-1.7B-CustomVoice by the Qwen team (models\voice\hf)
@@ -272,8 +306,15 @@ Qwen3-ASR-0.6B by the Qwen team (models\voice\hf, and sherpa-onnx's int8 convers
     Apache-2.0, licenses\Apache-2.0.txt                               https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf
 Kokoro-82M v1.1-zh by hexgrad, as converted by sherpa-onnx (models\voice\kokoro-multi-lang-v1_1)
     Apache-2.0, models\voice\kokoro-multi-lang-v1_1\LICENSE           https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
-    its espeak-ng-data: eSpeak NG's data, GPL-3.0, licenses\espeak-ng-COPYING.txt
-                                                                      source: https://github.com/espeak-ng/espeak-ng
+    its espeak-ng-data: eSpeak NG's compiled data, GPL-3.0, licenses\espeak-ng-COPYING.txt
+      its source: licenses\sources\$espeakZip, the source of the eSpeak NG that
+      sherpa-onnx builds with (csukuangfj/espeak-ng, a fork of rhasspy/espeak-ng, eSpeak NG 1.52-dev, at the commit
+      and SHA-256 pinned in sherpa-onnx's cmake/espeak-ng-for-piper.cmake, v1.10.46 to v1.12.0). The data is as
+      sherpa-onnx ships it in kokoro-multi-lang-v1_1 and was not rebuilt here; its format (phondata 0x014801) is that
+      source's, and each of its 113 dictionaries has its source there. The source's own licence files (COPYING,
+      COPYING.APACHE, COPYING.BSD2, COPYING.UCD) are in it.
+                                                                      https://github.com/csukuangfj/espeak-ng
+                                                                      https://github.com/espeak-ng/espeak-ng
     its dict: CppJieba's dictionaries, MIT, licenses\cppjieba-LICENSE.txt
                                                                       https://github.com/yanyiwu/cppjieba
 sherpa-onnx, its keyword spotter and model conversions (models\voice\sherpa-onnx-*)

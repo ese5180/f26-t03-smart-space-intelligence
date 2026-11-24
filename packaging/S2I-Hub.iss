@@ -6,8 +6,8 @@
 ; uninstaller of its own. No administrator rights.
 ;
 ; Its exit code: 0 installed; 10 install.ps1 ran and failed (what happened is in the log); 11 install.ps1 could not be
-; run at all. Inno Setup's own codes (1 to 8) are for the setup program itself (review P2W: a silent install that failed
-; ended with 0).
+; run at all (cmd not started, or no PowerShell for it to run install.ps1 with). Inno Setup's own codes (1 to 8) are
+; for the setup program itself (review P2W: a silent install that failed ended with 0).
 
 #ifndef Package
   #error Package must be given: /DPackage="<the package folder>"
@@ -35,6 +35,10 @@
 #endif
 #ifndef Runner
   #define Runner "{cmd}"
+#endif
+#ifndef Shell
+  ; Windows PowerShell by its own path, not by the PATH: one that is not there is told before anything is run
+  #define Shell "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #endif
 
 [Setup]
@@ -77,18 +81,27 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
   Params: String;
+  Shell: String;
 begin
   if CurStep = ssPostInstall then
   begin
     LogFile := ExpandConstant('{#LogDir}\install.log');
     ForceDirectories(ExtractFileDir(LogFile));
     WizardForm.StatusLabel.Caption := 'Checking every file and installing S2I Hub. This takes several minutes...';
-    Params := '/c powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\p\install.ps1') +
+    Shell := ExpandConstant('{#Shell}');
+    // the whole command in one more pair of quotes: cmd /c takes off the first and the last (review P2X)
+    Params := '/c ""' + Shell + '" -NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\p\install.ps1') +
               '" {#InstallArgs}';
     if '{#TryTarget}' <> '' then
       Params := Params + ' -Target "{#TryTarget}" -NoShortcuts';
-    Params := Params + ' > "' + LogFile + '" 2>&1';
-    if not Exec(ExpandConstant('{#Runner}'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Params := Params + ' > "' + LogFile + '" 2>&1"';
+    if not FileExists(Shell) then
+    begin
+      // no PowerShell to run install.ps1 with: cmd would only have said 1 (review P2X)
+      Failed := 11;
+      Log('install.ps1 could not be run: there is no PowerShell at ' + Shell);
+    end
+    else if not Exec(ExpandConstant('{#Runner}'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
       Failed := 11;
       Log('install.ps1 could not be run: ' + SysErrorMessage(ResultCode));
