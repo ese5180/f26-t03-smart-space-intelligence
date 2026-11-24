@@ -130,6 +130,30 @@ class Bathroom(unittest.TestCase):
         self.routines.note("zone.state", {"zone": "bathroom", "state": "unknown"}, MIN_MS, DAY)
         self.assertEqual(run(self.routines, 60, start_min=2, occupancy=UNSURE), [])
 
+    def test_a_clock_put_back_while_the_radar_is_down_claims_nothing(self):
+        """Found by the property tests, 11/24: in the bathroom, the clock two hours on, the radar down, the clock put an
+        hour back. Unknown "since" an hour ahead, who was where was not forgotten, and a long visit was raised of a room
+        nobody could see."""
+        self.go_in()
+        down = 120 * MIN_MS
+        self.routines.note("zone.state", {"state": "unknown"}, down, DAY)
+        notes = self.routines.tick(down - 60 * MIN_MS + MIN_MS, DAY, UNSURE)   # an hour back, a minute on
+        notes += self.routines.tick(down - 60 * MIN_MS + 2 * MIN_MS, DAY, UNSURE)
+        self.assertNotIn("routine.raised", kinds(notes))
+        self.assertIsNone(self.routines.visit, "forgotten once unknown for a minute, counted from the clock put back")
+
+    def test_with_the_areas_unknown_for_a_moment_the_visit_is_said_once_they_are_known_again(self):
+        """Nothing new is said while the areas are unknown; kept, the visit is raised once they are known again, within
+        the minute."""
+        self.go_in()
+        run(self.routines, 29, occupancy=lambda t: empty(0))
+        self.routines.note("zone.state", {"state": "unknown"}, int(29.8 * MIN_MS), DAY)
+        notes = self.routines.tick(30 * MIN_MS, DAY, UNSURE)
+        self.assertNotIn("routine.raised", kinds(notes))
+        self.routines.note("zone.state", {"state": "occupied"}, int(30.3 * MIN_MS), DAY)
+        notes = self.routines.tick(int(30.5 * MIN_MS), DAY, empty(0))
+        self.assertIn("routine.raised", kinds(notes))
+
     def test_a_gap_in_frames_raises_nothing_and_the_visit_picks_up_after(self):
         """B-155: with the link down for a moment as the half hour came, "a long time in the bathroom" was raised of a
         room nobody could see, and stayed open."""

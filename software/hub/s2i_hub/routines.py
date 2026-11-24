@@ -422,9 +422,19 @@ class Routines:
         """occupancy is the state's own: occupied, vacant or unknown, and since when. reporting is False once frames have
         stopped coming: an unknown room can also be one the radar is watching but has not yet had long enough to call."""
         forgotten = []
+        if self.unsure_ms is not None and t_ms < self.unsure_ms:
+            # the clock put back since the areas went unknown: the gap counts from now, not from a time still to come
+            # (property tests, 11/24: unknown "since" an hour ahead, who was where was not forgotten for an hour)
+            self.unsure_ms = t_ms
         if self.unsure_ms is not None and t_ms - self.unsure_ms >= GAP_KEEP_MS:
             self.unsure_ms = None
             forgotten = self._forget()
+        if self.unsure_ms is not None:
+            # the areas unknown and who is where not yet forgotten: kept, so that a short gap picks up the same visit,
+            # but nothing new is said of where anyone is meanwhile (property tests, 11/24: a long bathroom visit was
+            # raised with nothing known). It is said once the areas are known again, at most GAP_KEEP_MS later.
+            return (forgotten + self._service(t_ms) + self._morning(t_ms, minute, occupancy) + self._long_dnd(t_ms, occupancy)
+                    + self._silent(t_ms, reporting))
         if not reporting:
             # Without frames nothing is said or counted of where anyone is: the guest's own switches, the morning and
             # the radar's silence only (B-155). Who is where is kept meanwhile, so the same visit picks up again.
