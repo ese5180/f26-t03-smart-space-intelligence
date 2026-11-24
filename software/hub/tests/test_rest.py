@@ -426,6 +426,54 @@ class UpAtNight(unittest.TestCase):
     def test_without_their_agreement_nothing(self):
         self.assertEqual(self.tick(RestWatch(settings(night_on=False)), at(2), at(3), at(2)), [])
 
+    BED_A = {"zone": "bed-a", "name": "Bed A", "kind": "bed"}
+    BED_B = {"zone": "bed-b", "name": "Bed B", "kind": "bed"}
+
+    def up_from_bed_a(self):
+        """Someone settled in Bed A gets up at 02:00 and is asked at 02:30, as Routines and RestWatch go in the Hub."""
+        from s2i_hub.routines import Routines
+        values = settings()
+        routines, watch = Routines(values), RestWatch(values)
+        routines.note(*entered(self.BED_A), at(1), minute_of(at(1)))
+        routines.note(*left(self.BED_A), at(2), minute_of(at(2)))
+        self.assertEqual(routines.up_ms, at(2))
+        notes = self.both(routines, watch, at(2), at(2, 31))
+        self.assertEqual(rules(notes), [("care.check", "night")])
+        return routines, watch
+
+    def both(self, routines, watch, start_ms, end_ms, step_ms=10_000):
+        notes = []
+        for t in range(start_ms, end_ms, step_ms):
+            notes += routines.tick(t, minute_of(t), {"state": "occupied", "since_ms": t})
+            lost = {"up_lost": routines.up_lost} if hasattr(routines, "up_lost") else {}
+            notes += watch.tick(t, minute_of(t), routines.up_ms, True, **lost)
+        return notes
+
+    def test_another_bed_out_of_sight_does_not_end_the_question(self):
+        """Review P3E: Bed B unknown for a minute, frames coming, forgot who was up from Bed A: the question was ended
+        as "back_in_bed", and staff were never told."""
+        routines, watch = self.up_from_bed_a()
+        routines.note("zone.state", {**self.BED_B, "state": "unknown"}, at(2, 31), minute_of(at(2, 31)))
+        notes = self.both(routines, watch, at(2, 31), at(2, 45))
+        self.assertNotIn("care.cleared", kinds(notes))
+        self.assertIn(("care.alert", "night"), rules(notes), "staff told on time")
+        self.assertEqual(routines.up_ms, at(2), "Bed B said nothing of who was up from Bed A")
+
+    def test_their_own_bed_out_of_sight_is_not_them_back_in_it(self):
+        """Bed A itself unknown for a minute, frames coming: who was up is forgotten, and that is not back in bed. The
+        question goes on to its alert, and ends when someone is seen in the bed."""
+        routines, watch = self.up_from_bed_a()
+        routines.note("zone.state", {**self.BED_A, "state": "unknown"}, at(2, 31), minute_of(at(2, 31)))
+        notes = self.both(routines, watch, at(2, 31), at(2, 45))
+        self.assertIsNone(routines.up_ms, "forgotten after the minute")
+        self.assertNotIn("care.cleared", kinds(notes))
+        self.assertIn(("care.alert", "night"), rules(notes))
+        routines.note(*entered(self.BED_A), at(2, 50), minute_of(at(2, 50)))
+        self.assertFalse(routines.up_lost, "seen back in bed")
+        notes = watch.frame([person()], {}, [entered(self.BED_A)], at(2, 50), minute_of(at(2, 50)))
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes if kind == "care.cleared"],
+                         [("care.cleared", "back_in_bed")])
+
 
 class Learning(unittest.TestCase):
     def test_after_seven_of_them_the_wait_is_their_own(self):

@@ -339,8 +339,9 @@ class RestWatch:
 
     # Up at night, from Routines' record of it
 
-    def tick(self, t_ms, minute, up_ms, reporting=True):
-        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting)
+    def tick(self, t_ms, minute, up_ms, reporting=True, up_lost=False):
+        """up_lost: who was up was forgotten with an area out of sight (Routines.up_lost), not seen back in bed."""
+        return self._tick_stays(t_ms, reporting) + self._tick_up(t_ms, minute, up_ms, reporting, up_lost)
 
     def _tick_stays(self, t_ms, reporting):
         """While frames are away, a question kept through the gap (no_data) still comes to its alert on time."""
@@ -353,12 +354,14 @@ class RestWatch:
                 notes.append(("care.alert", self._detail(stay, t_ms)))
         return notes
 
-    def _tick_up(self, t_ms, minute, up_ms, reporting=True):
+    def _tick_up(self, t_ms, minute, up_ms, reporting=True, up_lost=False):
         """up_ms is when someone settled in bed got up at night, while they are not back, or None. reporting is False
         while frames are missing: Routines then forgets who is up, and staff told of someone up at night were told it
         had ended ("back_in_bed") after 2 s of Wi-Fi trouble (eighth review). Such an alert stays until someone says they
         are OK, morning comes, or someone is seen in bed."""
-        if (up_ms is None and self.up and self.up["stage"] in (CHECK, ALERT) and (not reporting or self.up.get("kept"))
+        # forgotten with an area out of sight, frames or not, is not back in bed either (review P3E: the bed unknown for a
+        # minute, frames coming, ended the question as "back_in_bed", and the alert never came)
+        if (up_ms is None and self.up and self.up["stage"] in (CHECK, ALERT) and (not reporting or up_lost or self.up.get("kept"))
                 and self.on and self._sleep_agreed() and self._night(minute)):
             # The question too: Routines would never raise it again, and staff were never told (ninth review)
             self.up["kept"] = True

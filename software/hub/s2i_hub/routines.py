@@ -47,6 +47,8 @@ class Routines:
         self.bed_ms = None       # when someone settled in the bed area
         self.in_bed_ms = None    # when someone got into bed at night, until seen getting out, for the night's summary
         self.bed_since = None    # when someone last got into bed, at any hour, until seen getting out (B-094)
+        self.bed_area = None     # {"zone", "name"}: the bed the bed times above are of, the last one entered or left
+        self.up_lost = False     # who was up at night forgotten with an area unknown, not seen back in bed (rest.py)
         self.elsewhere_ms = None  # when someone last came into an area other than a bed, for the morning's next look
         self.out_of_bed = False   # and whether it was getting out of a bed, not only coming into another area
         self.elsewhere_tracks = set()   # the tracks that came into another area: up once one of them is seen outside every bed
@@ -112,6 +114,8 @@ class Routines:
 
     def _forget(self):
         """Without frames, nothing is known about who is where."""
+        self.up_lost = self.up_lost or self.up_ms is not None   # forgotten, not back in bed (review P3E)
+        self.bed_area = None
         self.set_aside = {}
         self.visit = None
         self.up_ms = None
@@ -130,8 +134,9 @@ class Routines:
             self.visit = None
             self.set_aside.pop("bathroom", None)
             notes += self._clear("bathroom", "unknown")
-        if kind == "bed":
-            # the beds are kept together: what any bed held from before goes (a night in it, and getting up from it)
+        if kind == "bed" and (self.bed_area is None or self._in(entry, self.bed_area)):
+            # only the bed the times are of: another bed out of sight said nothing of this one (review P3E: Bed B unknown
+            # for a minute ended the question about someone up from Bed A, as if they were back in bed)
             if self.bed_ms is not None and self.bed_ms < since:
                 self.bed_ms = None
             if self.in_bed_ms is not None and self.in_bed_ms < since:
@@ -140,6 +145,7 @@ class Routines:
                 self.bed_since = None
             if self.up_ms is not None and self.up_ms < since:
                 self.up_ms = None
+                self.up_lost = True   # forgotten, not seen back in bed: rest.py keeps its question to its alert
                 self.set_aside.pop("night", None)
                 notes += self._clear("night", "unknown")
         if kind == "door" and self.door_ms is not None and self.door_ms < since:
@@ -164,6 +170,13 @@ class Routines:
         """Whether an area of this kind, or the whole room, is unknown now and not yet forgotten."""
         return any(self._whole(area, entry) or entry["kind"] == kind for area, entry in self.unknown.items())
 
+    def _bed_unsure(self):
+        """Whether the bed the bed times are of is unknown now (any bed, while they are of none)."""
+        if self.bed_area is None:
+            return self._unsure("bed")
+        return any(self._whole(area, entry) or (entry["kind"] == "bed" and self._in(entry, self.bed_area))
+                   for area, entry in self.unknown.items())
+
     def _is_night(self, minute):
         """Night is the beds-and-sofas night (rest.py), 21:00 to 09:00 unless set otherwise, not the night light's."""
         rest = self.settings["rest"]
@@ -178,6 +191,7 @@ class Routines:
             # counted as settled and the night-up rule never asked (fourth review, 11/21).
             self.bed_ms = t_ms
         self.up_ms, self.up_counted = None, False
+        self.up_lost = False   # seen back in bed
         return self._clear("night")
 
     def _out_of_bed(self, t_ms, minute, lost):
@@ -187,6 +201,7 @@ class Routines:
         self.bed_ms = None
         if self._is_night(minute) and settled and self._on("night_on"):
             self.up_ms = t_ms
+            self.up_lost = False
         return []
 
     def layout(self, zones):
@@ -240,6 +255,7 @@ class Routines:
                     self.elsewhere_tracks.add(detail.get("track"))
                 self.elsewhere_ms = t_ms
         if place == "bed":
+            self.bed_area = {"zone": detail.get("zone"), "name": detail.get("name")}
             self._bed_times(t_ms, minute, arriving, detail.get("lost"))
             notes += self._back_in_bed(t_ms) if arriving else self._out_of_bed(t_ms, minute, detail.get("lost"))
         return notes
@@ -499,7 +515,7 @@ class Routines:
         # again; P3D: and a hall still unknown held back a bathroom that was seen)
         bathroom = [] if self.visit and any(self._in(entry, self.visit) for entry in self.unknown.values()) \
             else self._bathroom(t_ms, minute, occupancy)
-        night = [] if self._unsure("bed") else self._night(t_ms, minute, occupancy)
+        night = [] if self._bed_unsure() else self._night(t_ms, minute, occupancy)
         left = [] if self._unsure("door") else self._left(t_ms, occupancy)
         return forgotten + (self._service(t_ms) + bathroom + night + self._morning(t_ms, minute, occupancy)
                             + self._away(t_ms, occupancy) + self._housekeeping(t_ms, occupancy) + self._long_dnd(t_ms, occupancy)
