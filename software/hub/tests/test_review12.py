@@ -558,6 +558,64 @@ class PrivateAreas(unittest.TestCase):
         self.assertEqual(a.began_ms, began)
         self.assertNotEqual(getattr(a, "person", who), who, "who it is about is no longer known")
 
+    def test_someone_once_beside_them_back_under_their_own_number_is_nobody_known(self):
+        """Review of P3U: A (1) down, B (2) beside them; A lost, B alone a while and gone; a track back down where A was
+        under A's own number 1 skipped the check, and B's real fall went to staff as the rehearsal's."""
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR, STAND
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        posture = {1: FLOOR, 2: STAND}
+        at = lambda track: posture.get(track)
+        for t in range(0, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1), target(3.0, 3.5, track=2)], None, lambda _: False, t, posture=at)
+        a = care.watches[1]
+        who, mine, began = a.person, a.id, a.began_ms
+        for t in range(5_000, 9_000, 200):
+            care.frame([target(3.0, 3.5, track=2)], None, lambda _: False, t, posture=at)
+        for t in range(9_000, 11_000, 200):
+            care.frame([], None, lambda _: False, t, posture=at)
+        self.assertTrue(a.lost)
+        for t in range(11_000, 13_000, 200):
+            care.frame([target(1.0, 2.05, track=1)], None, lambda _: False, t, posture=at)
+        self.assertIs(care.watches.get(1), a, "the concern goes on, timers and all")
+        self.assertEqual(a.began_ms, began)
+        self.assertNotEqual(a.person, who, "who it is about is no longer known")
+        self.assertNotEqual(a.id, mine, "nor whose it was")
+
+    def test_alone_and_back_under_their_own_number_they_are_still_them(self):
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        for t in range(0, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR)
+        a = care.watches[1]
+        who, mine = a.person, a.id
+        for t in range(5_000, 6_000, 200):
+            care.frame([], None, lambda _: False, t, posture=lambda _: FLOOR)
+        self.assertTrue(a.lost)
+        for t in range(6_000, 7_000, 200):
+            care.frame([target(1.0, 2.05, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR)
+        self.assertIs(care.watches.get(1), a)
+        self.assertEqual((a.person, a.id), (who, mine))
+
+    def test_back_after_a_jump_someone_once_beside_them_is_nobody_known(self):
+        """The same for a concern left behind with a jump and taken back (_rejoin)."""
+        from s2i_hub.care import CareWatch, Watch
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        kept = Watch(1.0, 2.0, 0)
+        kept.floor, kept.lost = True, True
+        who, mine = kept.person, kept.id
+        care.crowded.add(who)
+        care.watches[-1001] = kept
+        care.spiked[1] = (-1001, 1_000)
+        care.watches[1] = Watch(1.0, 2.0, 1_000)
+        care._rejoin(1, 1.0, 2.0, 1_200)
+        self.assertIs(care.watches.get(1), kept)
+        self.assertNotEqual((kept.person, kept.id), (who, mine))
+        self.assertFalse(kept.lost)
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch

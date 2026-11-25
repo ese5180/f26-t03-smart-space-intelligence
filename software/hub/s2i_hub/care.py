@@ -427,14 +427,7 @@ class CareWatch:
         for old, watch in self.watches.items():
             if watch.lost and math.hypot(x - watch.x, y - watch.y) <= SAME_PLACE_M:
                 del self.watches[old]
-                if watch.person in self.crowded:
-                    # someone else has been in view beside them, however long ago: any track found near may be the
-                    # other. The concern goes on, with its timers; who it is about, and so whose it is, is no longer
-                    # known. Taken for them, someone else's real fall went to staff as the rehearsal's (reviews of P3S,
-                    # P3T: within 10 s, and after)
-                    watch.id = next(WATCH_IDS)
-                    watch.person = watch.id
-                watch.lost = False
+                self._found(watch)
                 watch.adopted = True
                 watch.confirmed = not watch.floor   # it must show them down before it may show them getting up
                 watch.trail = []   # a new track's speed starts with it, not from where the old one was last seen
@@ -501,6 +494,17 @@ class CareWatch:
             watch.rose = False
             watch.confirmed = False
 
+    def _found(self, watch):
+        """A lost watch seen again: under its own number where it was lost, under another number near (_adopt), or back
+        after a jump (_rejoin). Someone else who has been in view beside them, however long ago, may be the one found:
+        the concern goes on, with its timers, but who it is about, and so whose it is, is no longer known. Taken for them,
+        someone else's real fall went to staff as the rehearsal's: under another number (reviews of P3S, P3T), and under
+        theirs, which skipped the question (review of P3U)."""
+        if watch.lost and watch.person in self.crowded:
+            watch.id = next(WATCH_IDS)
+            watch.person = watch.id
+        watch.lost = False
+
     def _rejoin(self, track, x, y, t_ms):
         """A track that left a concern behind with a jump, back where it was: it was a spike, and the concern is its own
         again (review of 11/23: one 0.55 m spike split an alert off for good, the person getting up there never ended it)."""
@@ -511,7 +515,7 @@ class CareWatch:
             return []
         del self.watches[key], self.spiked[track]
         self.took.pop(track, None)
-        kept.lost = False
+        self._found(kept)
         kept.trail = now.trail
         kept.risen_ms = kept.up_ms = None   # back, it shows getting up again from the start
         kept.rose = False
@@ -545,7 +549,7 @@ class CareWatch:
                 if watch.stage != OK:
                     notes.append(self._carried(self.spare, watch, target["id"]))
         for track in seen & self.watches.keys():
-            self.watches[track].lost = False
+            self._found(self.watches[track])
         for target in targets:
             track = target["id"]
             x, y = target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000
@@ -672,7 +676,7 @@ class CareWatch:
             notes += self._escalate(track, watch, t_ms)
         if len(seen) > 1:   # who has been in view beside anyone else (_adopt)
             self.crowded.update(self.watches[track].person for track in seen if track in self.watches)
-        if len(self.crowded) > 256:   # only someone still watched can be found again
+        if len(self.crowded) > 64 + 2 * len(self.watches):   # only someone still watched can be found again
             self.crowded &= {watch.person for watch in self.watches.values()}
         return notes
 
