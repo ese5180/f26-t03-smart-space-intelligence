@@ -70,7 +70,6 @@ def concern_key(detail):
 
 
 WATCH_IDS = itertools.count(1)   # every watch its own, never given again: the person's, whatever track they are under
-SEEN_TOGETHER_MS = 10_000        # a track seen beside someone this lately is someone else, not them found again
 
 
 class Watch:
@@ -81,7 +80,6 @@ class Watch:
         # (_keep_apart) or a new track starts another. The person rehearsing stood as the rehearsal began, and their
         # watch was made afresh at every frame up (review of P3R)
         self.person = self.id if person is None else person
-        self.together = {}       # track -> when last seen in the same frame as this watch's track
         self.x, self.y = x, y
         self.still_ms = self.seen_ms = t_ms
         # when this stretch of keeping still began. still_ms is the clock the questions go by, which someone looking moves
@@ -126,6 +124,8 @@ class CareWatch:
         self.spiked = {}         # track -> (spare key, when) of a concern it left behind with a jump, which it may take back
         self.called_ms = None    # someone asked for help out loud with nobody of concern on the radar; staff were told
         self.in_area = {}        # track -> since when its point has been inside a drawn bed or sofa area, without a break
+        # who has been in view beside anyone else: found again, any track near may be them or the other (_adopt)
+        self.crowded = set()
 
     def renumbered(self):
         """The radar's track numbers start again: a number heard before is someone else's now. Returns the notes.
@@ -148,6 +148,13 @@ class CareWatch:
                 self.spare -= 1
                 self.watches[self.spare] = watch
                 notes.append(self._carried(self.spare, watch, track))
+                # after new numbers nothing says who is who: the concern, and whose it was judged as it moved, go on;
+                # who it is about is known no more (review of P3T: by whether a new number met the old ones, a
+                # rehearsal went to staff as real, or a real fall as the rehearsal's)
+                again = next(WATCH_IDS)
+                if watch.person in self.crowded:
+                    self.crowded.add(again)
+                watch.person = again
         self.took.clear()
         self.spiked.clear()
         self.recent.clear()
@@ -420,10 +427,11 @@ class CareWatch:
         for old, watch in self.watches.items():
             if watch.lost and math.hypot(x - watch.x, y - watch.y) <= SAME_PLACE_M:
                 del self.watches[old]
-                if t_ms - watch.together.get(track, -SEEN_TOGETHER_MS - 1) <= SEEN_TOGETHER_MS:
-                    # this track was in view beside them: the concern goes on, with its timers, but who it is about, and
-                    # so whose it is, is no longer known. Taken for them, someone else's real fall went to staff as the
-                    # rehearsal's (review of P3S)
+                if watch.person in self.crowded:
+                    # someone else has been in view beside them, however long ago: any track found near may be the
+                    # other. The concern goes on, with its timers; who it is about, and so whose it is, is no longer
+                    # known. Taken for them, someone else's real fall went to staff as the rehearsal's (reviews of P3S,
+                    # P3T: within 10 s, and after)
                     watch.id = next(WATCH_IDS)
                     watch.person = watch.id
                 watch.lost = False
@@ -662,11 +670,10 @@ class CareWatch:
                 continue
             watch.up_ms = None
             notes += self._escalate(track, watch, t_ms)
-        for track in seen:   # who was in view beside whom (_adopt)
-            watch = self.watches.get(track)
-            if watch is not None:
-                for other in seen - {track}:
-                    watch.together[other] = t_ms
+        if len(seen) > 1:   # who has been in view beside anyone else (_adopt)
+            self.crowded.update(self.watches[track].person for track in seen if track in self.watches)
+        if len(self.crowded) > 256:   # only someone still watched can be found again
+            self.crowded &= {watch.person for watch in self.watches.values()}
         return notes
 
     def snapshot(self, t_ms):

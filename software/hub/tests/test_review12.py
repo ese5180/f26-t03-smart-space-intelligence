@@ -285,6 +285,7 @@ class PrivateAreas(unittest.TestCase):
             hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
             hub.drill_gateway, hub.drill_person = room.state.id, 1
             room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            hub.drill_who = getattr(room.state.care.watches[1], "person", None)   # as start_drill knows them
             room.state._new_tracks()
             moved = [d for kind, d in room.state.tick(15_000) if kind == "care.adopted"]
             for detail in moved:
@@ -378,6 +379,7 @@ class PrivateAreas(unittest.TestCase):
             hub.drill_gateway, hub.drill_person = room.state.id, 1
             room.notes = []
             t = room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            hub.drill_who = getattr(room.state.care.watches[1], "person", None)   # as start_drill knows them
             room.state._new_tracks()
             room.notes += [(t, kind, d) for kind, d in room.state.tick(t)]
             for _, kind, detail in room.notes:
@@ -515,6 +517,61 @@ class PrivateAreas(unittest.TestCase):
             asked = [(at, kind, d) for at, kind, d in room.notes if kind == "care.check"]
             self.assertTrue(asked and asked[0][2]["track"] == 2, room.notes)
             self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked[0][2], asked[0][0]), "theirs")
+
+    def test_nobody_known_as_the_rehearsal_began_makes_nothing_the_rehearsals(self):
+        """Review of P3T: care off as the rehearsal began, so no watch, no one known; care on, new numbers, B under the
+        old number 1, down: by the number, their alarm went to staff as the rehearsal's."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person, hub.drill_who = room.state.id, 1, None
+            t = room.run(60_000, [{"id": 1, **ON_FLOOR}], 0, step=1000)
+            asked = [(at, kind, d) for at, kind, d in room.notes if kind == "care.check"]
+            self.assertTrue(asked and asked[0][2]["track"] == 1, room.notes)
+            self.assertFalse(hub._judge_rehearsal(room.state, "care.check", asked[0][2], asked[0][0]), "real")
+
+    def test_someone_once_beside_them_found_again_however_late_is_nobody_known(self):
+        """Review of P3T: A (1) down, B (2) beside them, then B alone a while and gone; B back down where A was 10.8 s
+        after they were last seen together took A's watch and who it was about."""
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR, STAND
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        posture = {1: FLOOR, 2: STAND, 3: FLOOR}
+        at = lambda track: posture.get(track)
+        for t in range(0, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1), target(3.0, 3.5, track=2)], None, lambda _: False, t, posture=at)
+        a = care.watches[1]
+        who, began = a.person, a.began_ms
+        for t in range(5_000, 14_000, 200):
+            care.frame([target(3.0, 3.5, track=2)], None, lambda _: False, t, posture=at)   # B alone, A not seen
+        for t in range(14_000, 16_000, 200):
+            care.frame([], None, lambda _: False, t, posture=at)
+        posture[2] = FLOOR
+        for t in range(16_000, 18_000, 200):
+            care.frame([target(1.0, 2.05, track=2)], None, lambda _: False, t, posture=at)
+        self.assertIs(care.watches.get(2), a, "the concern goes on, timers and all")
+        self.assertEqual(a.began_ms, began)
+        self.assertNotEqual(getattr(a, "person", who), who, "who it is about is no longer known")
+
+    def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
+        """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        for t in range(0, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR)
+        a = care.watches[1]
+        who, mine = a.person, a.id
+        moved = care.renumbered()
+        self.assertEqual(moved[0][1].get("person"), who, "the note as it moves says who it was")
+        self.assertNotEqual(getattr(a, "person", who), who, "after it, nobody known")
+        self.assertEqual(a.id, mine, "whose it was judged as it moved goes on with it")
 
     def test_a_moved_concern_not_saying_when_it_began_is_real(self):
         from types import SimpleNamespace

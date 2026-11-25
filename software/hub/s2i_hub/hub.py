@@ -970,10 +970,11 @@ class Hub:
     def _theirs(self, detail):
         """Whether a care note is of the person rehearsing: by who its watch is about, which their track found again
         (renumbered, lost and back) carries on without a word (review of P3R), and which someone else given their old
-        track number does not have: by the number, a real fall went to staff as the rehearsal's (review of P3S). By their
-        track only for a note that does not say who."""
-        if self.drill_who is not None and detail.get("person") is not None:
-            return detail["person"] == self.drill_who
+        track number does not have: by the number, a real fall went to staff as the rehearsal's (review of P3S). Nobody
+        known as the rehearsal began (care was off, so no watch), nothing that says who is theirs: by the number then, it
+        was too (review of P3T). By their track only for a note that does not say who at all."""
+        if detail.get("person") is not None:
+            return self.drill_who is not None and detail["person"] == self.drill_who
         return self.drill_person is not None and detail.get("track") == self.drill_person
 
     def _rehearsal_spot(self):
