@@ -1060,6 +1060,74 @@ class PrivateAreas(unittest.TestCase):
                 hub._notes(state, [("care.alert", {"track": 1})], 143_400)
             self.assertEqual(hub.told["gw-1"]["last_ms"], 17_000, "the reminder still goes 5 min after the real one")
 
+    def _two_down(self, hub, real):
+        """A (1) alarmed, its alarm real or the rehearsal's; B (2), the person rehearsing, down and asked about, alone in
+        the frame where the rehearsal is. Returns B's detail as asked."""
+        from s2i_hub.care import ALERT, CHECK, Watch
+        from s2i_hub.hub import owner_key
+        from tests.test_care_gaps import ON_FLOOR, Room
+        room = Room()
+        t = room.run(125_000, [{"id": 1, **ON_FLOOR}], 0, step=1000)
+        a = room.state.care.watches[1]
+        self.assertEqual(a.stage, ALERT)
+        a.lost = True
+        b = Watch(2.0, 3.0, 126_000)
+        b.floor, b.stage = True, CHECK
+        room.state.care.watches[2] = b
+        room.state.frame = {**room.state.frame, "targets": [{"id": 2, "x_mm": 2000, "y_mm": 3000, "z_mm": -1040}]}
+        from types import SimpleNamespace
+        hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: (2.0, 3.0),
+                                    care=lambda kind, now: None)
+        hub.drill_gateway, hub.drill_person, hub.drill_who = room.state.id, 2, b.person
+        hub.drill_broken, hub.drill_gaps = False, room.state.care.gaps
+        hub.drill_crowd = getattr(room.state.care, "crowd_frames", 0)
+        hub.concern_owner[room.state.id] = {owner_key(room.state.care._detail(1, a)): not real}
+        return room, {**room.state.care._detail(2, b), "still_s": 40}, t
+
+    def test_a_real_alarm_open_makes_the_next_fall_in_the_room_real(self):
+        """Review of P3AB: A's real alarm open, A out of view; B, the only one in view, rehearsing, down: the rehearsal's."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room, asked, t = self._two_down(hub, real=True)
+            self.assertFalse(hub._rehearsals_own(room.state, asked, t + 40_000), "real: a real alarm is open")
+
+    def test_only_the_rehearsals_alarm_open_leaves_the_next_its_own(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room, asked, t = self._two_down(hub, real=False)
+            self.assertTrue(hub._rehearsals_own(room.state, asked, t + 40_000))
+
+    def test_a_call_for_help_told_again_holds_until_someone_looks(self):
+        """Review of P3AB: "help" with an alarm open was care.called_again, which left no mark: the fall after went out as
+        the rehearsal's."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room, asked, t = self._two_down(hub, real=False)
+            hub._judge_rehearsal(room.state, "care.called_again", room.state.care._voice_detail(), t)
+            hub.concern_owner[room.state.id] = {}   # whatever came of the alarm open then
+            room.state.care.watches.pop(1)
+            self.assertFalse(hub._rehearsals_own(room.state, asked, t + 40_000), "real while nobody has looked")
+            hub.states[room.state.id] = room.state
+            hub.acknowledge_care(room.state.id)
+            self.assertNotIn(room.state.id, hub.help_open, "answered by someone looking")
+
+    def test_a_rehearsals_message_leaves_a_real_alarms_state_its_own(self):
+        """Review of P3AB: the real alarm's messages failed; the rehearsal's went, and the room said staff were told."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            sent = []
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append((title, urgent, alert))
+            hub.told["gw-1"] = {"since_ms": 0, "last_ms": 0, "times": 1}
+            hub._send_alert(state, {"track": 1, "floor": True, "still_s": 120}, rehearsal=False)
+            real = hub.alert_states["gw-1"]["id"]
+            hub.alert_states["gw-1"]["state"] = "failed"
+            hub._send_alert(state, {"track": 2, "floor": True, "still_s": 120}, rehearsal=True)
+            self.assertEqual(hub.alert_states["gw-1"]["id"], real, "the room's alert is still the real one")
+            self.assertEqual(hub.alert_states["gw-1"]["state"], "failed")
+            self.assertEqual(hub.told["gw-1"]["alert"], real, "the reminders are still the real one's")
+            self.assertEqual([alert for _, _, alert in sent], [real, None], "the rehearsal's message settles nothing")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch

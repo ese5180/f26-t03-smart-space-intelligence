@@ -315,6 +315,8 @@ class Hub:
         # gateway id -> {(lineage, began_ms)}: concerns made real for good, to their end, by a call for help out loud or a
         # real alarm sent: nothing after judges them the rehearsal's again (review of P3Z)
         self.made_real = {}
+        self.help_open = set()    # rooms where a call for help out loud was heard and nobody has said they looked since
+        self.alert_real = {}      # gateway id -> whether the room's current alert (alert_states) is a real one
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
         self.called_again_told = {}   # gateway id -> when staff were last told someone is still calling (B-068)
@@ -957,6 +959,7 @@ class Hub:
             # to the end of their concern; it said nothing of whom. Told again, the rehearsal's alarm stayed the
             # rehearsal's, and its reminder went out as one (review of P3Z)
             self._make_real(state)
+            self.help_open.add(state.id)
             owners[key] = False
         mark = (detail.get("lineage"), detail.get("began_ms"))
         if mark[0] is not None and mark in self.made_real.get(state.id, ()):
@@ -968,7 +971,21 @@ class Hub:
         owned = owners.get(key, False)
         if kind in ("care.cleared", "care.unknown"):
             owners.pop(key, None)
+        if kind == "care.cleared" and detail.get("reason") in ("acknowledged", "off"):
+            self.help_open.discard(state.id)   # someone looked: a call for help is answered
         return owned
+
+    def _room_real(self, state, detail):
+        """Whether another concern open in this room now is real (its own alarm or question not the rehearsal's): then a
+        new one is too. With a real alarm open and its person out of view, the next fall went out as the rehearsal's
+        (review of P3AB)."""
+        owners = self.concern_owner.get(state.id) or {}
+        mine = owner_key(detail)
+        for key in state.open_concerns():
+            theirs = self._owner_of(state, key)
+            if theirs != mine and owners.get(theirs) is not True:
+                return True
+        return False
 
     def _make_real(self, state):
         """Every concern in this room now, asked about, told of, or someone down, real to its end (made_real)."""
@@ -988,9 +1005,12 @@ class Hub:
         (nobody, or more than one, in view as it began; a bed or sofa concern, which has no place): real."""
         if not self._rehearsing(state):
             return False
-        if getattr(state.care, "called_ms", None) is not None:
-            # a call for help out loud, nobody of concern then, nobody has said they looked: whoever goes down after is
-            # real. Standing, they asked for help, then fell, and it went out as the rehearsal's (review of P3AA)
+        if getattr(state.care, "called_ms", None) is not None or state.id in self.help_open:
+            # a call for help out loud, of whatever kind (nobody of concern then, someone's concern, told again), and
+            # nobody has said they looked: whoever goes down after is real. Standing, they asked for help, then fell,
+            # and it went out as the rehearsal's (reviews of P3AA, P3AB)
+            return False
+        if self._room_real(state, detail):
             return False
         # only while the room has shown nobody but them since it began, and never stopped showing: whoever is found
         # after may be anyone (review of P3V). A concern moved as new numbers came goes by how it was before them
@@ -1139,9 +1159,16 @@ class Hub:
             return
         # What the voice may say of this alert: staff told, being tried, or nobody to tell (review of 11/23, B-153).
         # Home Assistant is not a way of telling them: its state going out says nobody has seen it.
-        alert = self._alert_state(state.id, "trying" if notify_set else "none")
-        if state.id in self.told:
-            self.told[state.id]["alert"] = alert   # the reminders are this alert's (review of 09ac4cd)
+        if rehearsal and self.alert_real.get(state.id) and state.id in self.told:
+            # a real alarm open, nobody has said they looked: what the voice says, the page shows and the reminders go
+            # by stay its own. The rehearsal's message is sent, settling nothing: its going out said the real one, which
+            # had failed, had gone (review of P3AB)
+            alert = None
+        else:
+            alert = self._alert_state(state.id, "trying" if notify_set else "none")
+            self.alert_real[state.id] = not rehearsal
+            if state.id in self.told:
+                self.told[state.id]["alert"] = alert   # the reminders are this alert's (review of 09ac4cd)
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Please check on {room}"
@@ -1827,6 +1854,7 @@ class Hub:
         # every alert of the room since it was last looked at, which this ends: only the latest was, and an earlier one
         # was tried again (review 11, B-102). One after this is new.
         self.looked.extend(self.room_alerts.pop(gateway_id, []))
+        self.help_open.discard(gateway_id)   # a call for help is answered by someone looking
         if by:
             notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
         self._notes(state, notes, now)
