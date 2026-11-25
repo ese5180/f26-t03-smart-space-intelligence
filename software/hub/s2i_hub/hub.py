@@ -1195,6 +1195,7 @@ class Hub:
         else:
             alert = self._alert_state(state.id, "trying" if notify_set else "none")
             self.alert_real[state.id] = not rehearsal
+            self.alert_by_id[alert]["real"] = not rehearsal   # what going back to it (_rebind) goes by
             if state.id in self.told:
                 self.told[state.id]["alert"] = alert   # the reminders are this alert's (review of 09ac4cd)
             # kept with it (the timeline writes this very note after), and with its concern, whose end says it too
@@ -1289,9 +1290,18 @@ class Hub:
         if state.id in self.help_open and self.help_raised.get(state.id) is not None:
             left.append(self.help_raised[state.id])
         left = [alert for alert in left if alert in self.alert_by_id and alert != ended]
-        if not left:
+        real = [alert for alert in left if self.alert_by_id[alert].get("real")]
+        if not real:
+            # nothing real left open: whatever is (a rehearsal's), the room has no real alarm open, and a call for help
+            # after is one of its own. Going back to a rehearsal's alarm made it real, and a call was told under it
+            # (review of P3AK)
+            self.alert_real[state.id] = False
+            if left:
+                back = max(left)
+                told["alert"] = back
+                self.alert_states[state.id] = self.alert_by_id[back]
             return
-        back = max(left)
+        back = max(real)
         told["alert"] = back
         self.alert_states[state.id] = self.alert_by_id[back]
         self.alert_real[state.id] = True
@@ -1314,6 +1324,7 @@ class Hub:
         notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
         alert = self._alert_state(state.id, "trying" if notify_set else "none")
         self.alert_real[state.id] = True
+        self.alert_by_id[alert]["real"] = True
         when = wall_ms() if now is None else now
         told = self.told.setdefault(state.id, {"since_ms": when, "last_ms": when, "times": 0})
         told["alert"], told["last_ms"] = alert, when
@@ -1365,15 +1376,18 @@ class Hub:
                 kind = "notify.failed" if error else "notify.sent"
                 self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
             current = self.alert_states.get(state.id)
-            if went and care and settles and alert is not None and current is not None and current["id"] == alert:
-                # Only the room's current alert's own messages (its first, its retries, its reminders), known by its id,
-                # say how telling staff of it went: an earlier alert's answer coming late, or a wave's message, was taken
-                # for it (reviews of ab2cf17 and 09ac4cd). The page shows the last of them.
-                self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
-                                             "all_failed": all(error for error in went.values())}
-                current["staff_last"] = self.staff_last[state.id]   # kept with it, for going back to it (_rebind)
-                if current["state"] != "sent":
-                    current["state"] = "sent" if any(error is None for error in went.values()) else "failed"
+            mine = self.alert_by_id.get(alert) if alert is not None else None
+            if went and care and settles and mine is not None:
+                # An alert's own messages (its first, its retries, its reminders), known by its id, say how telling
+                # staff of it went: an earlier alert's answer coming late, or a wave's message, was taken for it
+                # (reviews of ab2cf17 and 09ac4cd). Kept with it even while another is the room's: gone back to, it
+                # said its retry that went had failed (review of P3AK). The page shows the room's current one's.
+                mine["staff_last"] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
+                                      "all_failed": all(error for error in went.values())}
+                if mine["state"] != "sent":
+                    mine["state"] = "sent" if any(error is None for error in went.values()) else "failed"
+                if current is mine:
+                    self.staff_last[state.id] = mine["staff_last"]
             if not urgent or wait_s is None or not any(error for error in went.values()):
                 return
             await asyncio.sleep(wait_s)
@@ -1383,9 +1397,13 @@ class Hub:
         self.alert_count += 1
         self.alert_states[gateway_id] = {"id": self.alert_count, "state": value, "since_ms": wall_ms()}
         self.alert_by_id[self.alert_count] = self.alert_states[gateway_id]
-        if len(self.alert_by_id) > 512:   # those long over
+        if len(self.alert_by_id) > 512:   # those long over; never one a concern, a call or a reminder still has
+            kept = {alert for room in self.alert_of.values() for alert in room.values()}
+            kept |= set(self.help_raised.values()) | {told.get("alert") for told in self.told.values()}
+            kept |= {state["id"] for state in self.alert_states.values()}
             for old in sorted(self.alert_by_id)[:-256]:
-                del self.alert_by_id[old]
+                if old not in kept:
+                    del self.alert_by_id[old]
         self.room_alerts.setdefault(gateway_id, []).append(self.alert_count)
         self.staff_last.pop(gateway_id, None)   # nothing is known yet of this one's messages
         return self.alert_count

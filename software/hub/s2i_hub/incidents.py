@@ -84,8 +84,12 @@ def incidents(entries, restarts=()):
                 concern["asked_ms"] = t_ms
             if kind == "care.alert" and concern["alarm_ms"] is None:
                 concern["alarm_ms"], concern["told"] = t_ms, max(concern["told"], 1)
-            if kind == "care.alert" and concern.get("alert") is None:
-                concern["alert"] = detail.get("alert")
+            elif kind == "care.alert" and detail.get("again"):
+                concern["told"] += 1   # told again, as real, nobody known any more (Hub._whose_lost)
+            if kind == "care.alert" and detail.get("alert") is not None:
+                # its latest alert: told again as real under a new one, its reminders, calls and end were that one's,
+                # and the row kept the rehearsal's (review of P3AK)
+                concern["alert"] = detail["alert"]
         elif concern is None:
             continue
         elif kind == "care.said_fine":

@@ -1518,6 +1518,75 @@ class PrivateAreas(unittest.TestCase):
             self.assertEqual(hub.told["gw-1"]["alert"], call, "the reminders are the call's again")
             self.assertEqual(hub.alert_states["gw-1"]["id"], call, "and what the page and the voice say")
 
+    def test_with_only_a_rehearsals_alarm_left_nothing_real_is_open(self):
+        """Review of P3AK: the real fall (2) got up, the rehearsal's (1) still open; going back to it made the room's
+        alarm real, and a call for help after was told under the rehearsal's."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}
+            hub._record = lambda *args: None
+            hub._kept = lambda *args: False
+            sent = []
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None, **rest: sent.append(alert)
+            hub.told["gw-1"] = {"since_ms": 0, "last_ms": 0, "times": 0}
+            drill = {"track": 1, "floor": True, "still_s": 120, "watch_id": 11, "lineage": 10, "began_ms": 0}
+            hub._send_alert(state, dict(drill), rehearsal=True)
+            practice = hub.alert_states["gw-1"]["id"]
+            fall = {"track": 5, "floor": True, "still_s": 120, "watch_id": 51, "lineage": 50, "began_ms": 60_000}
+            hub._send_alert(state, dict(fall), rehearsal=False)
+            hub._notes(state, [("care.cleared", {**fall, "reason": "upright"})], 250_000)
+            self.assertFalse(hub._real_open(state), "only the rehearsal's left")
+            hub._send_spoken(state, "They are still calling for help.", True, 260_000)
+            self.assertNotIn(sent[-1], (practice, None), "the call is a real alarm of its own")
+
+    def test_told_again_as_real_the_row_goes_by_the_new_alert(self):
+        """Review of P3AK: the rehearsal's alert 1, then nobody known and told again as real (2): the row kept 1, and
+        the call, the reminder under 2 were counted to nothing."""
+        from s2i_hub.incidents import incidents
+        mine = {"track": 1, "floor": True, "lineage": 10, "began_ms": 0}
+        entries = [
+            {"id": 1, "kind": "care.alert", "t_ms": 143_400, "detail": {**mine, "still_s": 120, "alert": 1}},
+            {"id": 2, "kind": "care.alert", "t_ms": 148_000, "detail": {**mine, "still_s": 125, "again": "who", "alert": 2}},
+            {"id": 3, "kind": "care.called_again", "t_ms": 211_000, "detail": {"track": None, "alert": 2}},
+            {"id": 4, "kind": "alert.told_again", "t_ms": 448_000, "detail": {"times": 3, "alert": 2}},
+            {"id": 5, "kind": "care.cleared", "t_ms": 449_000, "detail": {**mine, "reason": "acknowledged", "alert": 2}},
+        ]
+        rows = incidents(entries)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["alert"], rows[0]["told"], rows[0]["called_again"]), (2, 3, 1))
+
+    def test_an_alerts_retry_that_went_while_another_was_the_rooms_is_kept(self):
+        """Review of P3AK: 1's retry went while 2 was the room's; back to 1, the page still said it had failed."""
+        import asyncio as aio
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            hub._alert_state("gw-1", "failed")
+            first = hub.alert_states["gw-1"]["id"]
+            hub._alert_state("gw-1", "trying")   # another is the room's now
+
+            async def send(settings, title, message, urgent=False, **kwargs):
+                return [("ntfy", None)]
+
+            async def run():
+                with mock.patch("s2i_hub.hub.notify.send", send):
+                    await hub._send(state, "Please check", "words", True, care=True, alert=first)
+            aio.run(run())
+            self.assertEqual(hub.alert_by_id[first]["state"], "sent")
+            self.assertFalse(hub.alert_by_id[first]["staff_last"]["all_failed"])
+            self.assertNotEqual(hub.alert_states["gw-1"]["id"], first)
+
+    def test_the_cache_keeps_an_alert_a_concern_still_has(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            kept = hub._alert_state("gw-a", "failed")
+            hub.alert_of["gw-a"] = {("watch", 1, 0): kept}
+            hub.alert_states.pop("gw-a")   # another took the room's place since
+            for _ in range(600):
+                hub._alert_state("gw-b", "sent")
+            self.assertIn(kept, hub.alert_by_id, "a concern still open has it")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch
