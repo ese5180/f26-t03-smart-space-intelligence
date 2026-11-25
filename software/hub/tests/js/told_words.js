@@ -27,7 +27,12 @@ vm.runInContext(`${take('span')}\n${take('toldWords')}\nresult = {
   practice: toldWords({kind: 'simulator', told: ${JSON.stringify(told(1))}, alert_state: 'sent'}),
 };
 hub = {staff: {ways: [], practice: true}};
-result.nothing_set = toldWords({kind: 'gateway', told: ${JSON.stringify(told(1))}, alert_state: 'sent'});
+result.sent_then_removed = toldWords({kind: 'gateway', told: ${JSON.stringify(told(1))}, alert_state: 'sent', staff_last: {failed: [], all_failed: false}});
+result.trying_then_removed = toldWords({kind: 'gateway', told: ${JSON.stringify(told(1))}, alert_state: 'trying', staff_last: null});
+result.never_set = toldWords({kind: 'gateway', told: ${JSON.stringify(told(1))}, alert_state: 'none', staff_last: null});
+result.unknown_unset = toldWords({kind: 'gateway', told: ${JSON.stringify(told(1))}});
+hub = {staff: {ways: ['ntfy'], practice: true}};
+result.none_then_added = toldWords({kind: 'gateway', told: ${JSON.stringify(told(1))}, alert_state: 'none', staff_last: null});
 hub = null;
 result.not_loaded = toldWords({kind: 'gateway', told: ${JSON.stringify(told(1))}, alert_state: 'trying'});`, ctx);
 console.log(JSON.stringify(ctx.result));

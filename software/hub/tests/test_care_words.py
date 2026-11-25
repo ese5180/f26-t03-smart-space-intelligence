@@ -53,11 +53,25 @@ class ToldWords(unittest.TestCase):
         self.assertTrue(said["sent"].startswith("Staff have been told."), said["sent"])
         self.assertNotIn("times", said["sent_again"])
         self.assertIn("Alarms and reminders in this room so far: 3.", said["sent_again"])
-        self.assertIn("though not by webhook", said["partly"])
-        self.assertIn("latest message did not go through (ntfy, webhook)", said["latest_lost"])
+        # the latest message's ways only, not taken as never having gone by them (review of P3AN)
+        self.assertTrue(said["partly"].startswith("Staff have been told. The latest message did not go by webhook."))
+        self.assertNotIn("not by", said["partly"])
+        self.assertTrue(said["latest_lost"].startswith(
+            "Staff have been told. The latest message did not go through (ntfy, webhook)."))
         self.assertTrue(said["failed"].startswith("The message to staff did not go through (ntfy, webhook)."))
-        self.assertTrue(said["none"].startswith("No message to staff is set up"))
-        self.assertTrue(said["nothing_set"].startswith("No message to staff is set up"))
+        self.assertIn("No message went to staff when this began", said["none"])
+        self.assertIn("Set up now: ntfy, webhook.", said["none"])
+        for key in ("never_set", "unknown_unset"):
+            self.assertTrue(said[key].startswith("No message to staff is set up"), (key, said[key]))
+        # what became of this alarm's message apart from what is set up now (review of P3AN)
+        self.assertTrue(said["sent_then_removed"].startswith(
+            "Staff have been told. Nothing is set up to tell staff now (Settings)."), said["sent_then_removed"])
+        self.assertTrue(said["trying_then_removed"].startswith("Telling staff now;"))
+        self.assertIn("Nothing is set up to tell staff now", said["trying_then_removed"])
+        self.assertTrue(said["none_then_added"].startswith(
+            "No message went to staff when this began: no way of telling them was set up then. Set up now: ntfy."),
+            said["none_then_added"])
+        self.assertNotIn("have been told", said["none_then_added"])
         self.assertEqual(said["practice"], "Practice: no message goes to staff.")
         for key, words in said.items():
             if key != "practice":

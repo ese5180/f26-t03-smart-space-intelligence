@@ -452,6 +452,34 @@ class ApiTests(unittest.TestCase):
                 shown = self.client.get("/api/state").json()["gateways"][0]
                 self.assertEqual((shown["alert_state"], shown["staff_last"]), ("trying", None))
 
+    def test_ways_set_up_or_taken_away_during_an_alarm_leave_what_became_of_its_message(self):
+        """Review of P3AN: the page took the ways set up now for what became of the alarm's message. The API keeps the
+        two apart: the alarm's state and last result stay as they were, the ways are as set up now."""
+        sim = self.hub.states["sim"]
+        now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 600_000
+        self.hub._deliver = lambda *args, **kwargs: None
+        went = {"t_ms": now - 50_000, "failed": [], "all_failed": False}
+        for set_first, then in ((True, ""), (False, "https://ntfy.sh/s2i-test")):
+            with self.subTest(set_first=set_first):
+                self.client.put("/api/settings", json={"notify": {"ntfy_url": "https://ntfy.sh/s2i-test" if set_first else ""}})
+                self.hub.told.pop("sim", None)
+                with mock.patch.object(sim, "kind", "gateway"), \
+                        mock.patch.object(self.hub, "_judge_rehearsal", return_value=False):
+                    self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 120, "lineage": 20,
+                                                          "began_ms": now - 300_000})], now - 60_000)
+                alert = self.hub.told["sim"]["alert"]
+                if set_first:
+                    self.hub.alert_by_id[alert].update(state="sent", staff_last=went)
+                    self.hub.staff_last["sim"] = went
+                self.client.put("/api/settings", json={"notify": {"ntfy_url": then}})
+                state = self.client.get("/api/state").json()
+                shown = state["gateways"][0]
+                if set_first:
+                    self.assertEqual((shown["alert_state"], shown["staff_last"], state["staff"]["ways"]), ("sent", went, []))
+                else:
+                    self.assertEqual((shown["alert_state"], shown["staff_last"], state["staff"]["ways"]), ("none", None, ["ntfy"]))
+                self.assertEqual(self.hub.alert_state("sim"), shown["alert_state"], "what the voice reads")
+
     def _back_to_rehearsal(self, practice_went, first_rehearsal=True):
         sim = self.hub.states["sim"]
         now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 600_000

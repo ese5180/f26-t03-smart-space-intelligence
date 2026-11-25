@@ -1136,24 +1136,32 @@ function renderSoon(g) {
 // Who was told, said as it is: with no way of telling staff set up only this screen, the speaker and the light know
 // (UI review, 11/21: the card said "Staff have been told" with nothing set up). By what is known of the room's current
 // alarm's message (alert_state), as the voice says it: with no answer yet, the page said staff had been told while the
-// voice said it was trying, and it counted the room's alarms and reminders as that one's (review of P3AM).
+// voice said it was trying, and it counted the room's alarms and reminders as that one's (review of P3AM). What
+// became of this alarm's message and what is set up now are said apart: ways taken away after it went, the page said
+// nothing had been set up; one added after it began, that one was set up now and so nobody had been left untold
+// (review of P3AN).
 function toldWords(g) {
   const staff = hub?.staff;
   const told = g?.told;
   const open = told ? ` Open ${span(Math.round((Date.now() - told.since_ms) / 1000))}.` : '';
-  const known = ['sent', 'failed', 'none'].includes(g?.alert_state) ? g.alert_state : 'trying';   // unknown: only that it is trying
+  if (g?.kind === 'simulator' && staff && !staff.practice) return 'Practice: no message goes to staff.';
+  const unset = Boolean(staff && !staff.ways.length);   // no way of telling staff set up now
+  // unknown: only that it is trying, or with nothing set up, that nothing went (as the voice, VoiceService._honest)
+  const known = ['sent', 'failed', 'none', 'trying'].includes(g?.alert_state) ? g.alert_state : unset ? 'none' : 'trying';
   const failed = g?.staff_last?.failed || [];
   const ways = failed.length ? ` (${failed.join(', ')})` : '';
-  if (g?.kind === 'simulator' && staff && !staff.practice) return 'Practice: no message goes to staff.';
-  if (staff && !staff.ways.length || known === 'none') {
-    return `No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.${open}`;
+  if (known === 'none') {
+    return unset ? `No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.${open}`
+      : `No message went to staff when this began: no way of telling them was set up then. Set up now: ${staff ? staff.ways.join(', ') : 'not known'}.${open}`;
   }
-  if (known === 'trying') return `Telling staff now; it is not known yet that the message went through.${open}`;
-  if (known === 'failed') return `The message to staff did not go through${ways}.${open}`;
+  const now = unset ? ' Nothing is set up to tell staff now (Settings).' : '';
+  if (known === 'trying') return `Telling staff now; it is not known yet that the message went through.${now}${open}`;
+  if (known === 'failed') return `The message to staff did not go through${ways}.${now}${open}`;
   const count = told?.times > 1 ? ` Alarms and reminders in this room so far: ${told.times}.` : '';
-  if (g.staff_last?.all_failed) return `Staff were told, but the latest message did not go through${ways}.${count}${open}`;
-  return failed.length ? `Staff have been told, though not by ${failed.join(', ')}.${count}${open}`
-    : `Staff have been told.${count}${open}`;
+  // the latest message's ways only: one that went before is not taken back (review of P3AN)
+  const latest = g.staff_last?.all_failed ? ` The latest message did not go through${ways}.`
+    : failed.length ? ` The latest message did not go by ${failed.join(', ')}.` : '';
+  return `Staff have been told.${latest}${count}${now}${open}`;
 }
 
 // Who said they are OK, remembered on this computer so that one click still does it (SEC-03: every acknowledgement logged)
