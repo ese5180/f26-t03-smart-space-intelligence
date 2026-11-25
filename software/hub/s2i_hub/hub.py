@@ -1297,14 +1297,16 @@ class Hub:
             # (review of P3AK)
             self.alert_real[state.id] = False
             if left:
-                back = max(left)
-                told["alert"] = back
-                self.alert_states[state.id] = self.alert_by_id[back]
+                self._go_back(state, told, max(left))
             return
-        back = max(real)
+        self._go_back(state, told, max(real))
+        self.alert_real[state.id] = True
+
+    def _go_back(self, state, told, back):
+        """The room's reminders, its alert, and what is known of that alert's messages, the page's and the voice's
+        alike, are back's: back to a rehearsal's, the page said the real one's that had ended (review of P3AL)."""
         told["alert"] = back
         self.alert_states[state.id] = self.alert_by_id[back]
-        self.alert_real[state.id] = True
         if self.alert_by_id[back].get("staff_last") is not None:
             self.staff_last[state.id] = self.alert_by_id[back]["staff_last"]
         else:

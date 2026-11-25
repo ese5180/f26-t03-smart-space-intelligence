@@ -430,6 +430,46 @@ class ApiTests(unittest.TestCase):
         rows = self.client.get("/api/incidents?gateway=sim&days=1").json()
         self.assertEqual([(r["told"], r["end_ms"]) for r in rows if r["voice"]], [(2, None)], rows)
 
+    def test_back_to_a_rehearsals_alarm_the_page_and_the_voice_read_the_same(self):
+        """Review of P3AL: back to the rehearsal's alarm (1), the page read the ended real one's (2) messages."""
+        self._back_to_rehearsal(practice_went=True)
+
+    def test_back_to_a_rehearsals_alarm_that_failed_the_page_says_it_failed(self):
+        self._back_to_rehearsal(practice_went=False)
+
+    def test_back_to_a_rehearsals_alarm_with_no_answer_yet_the_page_shows_none(self):
+        self._back_to_rehearsal(practice_went=None)
+
+    def _back_to_rehearsal(self, practice_went):
+        sim = self.hub.states["sim"]
+        now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 600_000
+        self.hub._deliver = lambda *args, **kwargs: None
+        with mock.patch.object(sim, "kind", "gateway"):
+            with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=[True, False, False]):
+                self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 120, "lineage": 20,
+                                                      "began_ms": now - 300_000})], now - 180_000)
+                practice = self.hub.told["sim"]["alert"]
+                fall = {"track": 5, "floor": True, "still_s": 120, "lineage": 50, "began_ms": now - 240_000}
+                self.hub._notes(sim, [("care.alert", dict(fall))], now - 120_000)
+                real = self.hub.told["sim"]["alert"]
+                went = {"t_ms": now - 179_000, "failed": [], "all_failed": False}
+                lost = {"t_ms": now - 119_000, "failed": ["ntfy"], "all_failed": True}
+                if practice_went is None:
+                    mine, theirs, voice = None, (went, "sent"), self.hub.alert_by_id[practice]["state"]
+                elif practice_went:
+                    mine, theirs, voice = went, (lost, "failed"), "sent"
+                else:
+                    mine, theirs, voice = lost, (went, "sent"), "failed"
+                if mine is not None:
+                    self.hub.alert_by_id[practice].update(state=voice, staff_last=mine)
+                self.hub.alert_by_id[real].update(state=theirs[1], staff_last=theirs[0])
+                self.hub.staff_last["sim"] = theirs[0]
+                self.hub._notes(sim, [("care.cleared", {**fall, "reason": "upright"})], now)
+        shown = self.client.get("/api/state").json()["gateways"][0]
+        self.assertEqual(self.hub.told["sim"]["alert"], practice)
+        self.assertEqual(shown.get("staff_last"), mine, "the rehearsal's own messages, or none yet")
+        self.assertEqual(self.hub.alert_state("sim"), voice, "what the voice reads, the same alarm's")
+
     def test_the_page_hears_how_many_concerns_are_open(self):
         sim = self.hub.states["sim"]
         self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["open"], 0)
