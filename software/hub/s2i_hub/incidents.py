@@ -22,7 +22,7 @@ def _row(entry, key, detail, t_ms):
     return {"id": entry["id"], "rule": "voice" if voice else key, "place": detail.get("place"), "name": detail.get("name"),
             "floor": False, "voice": voice, "since_ms": t_ms - detail.get("still_s", 0) * 1000,
             "asked_ms": None, "alarm_ms": None, "told": 0, "said_fine": False, "waved": False, "called_again": 0,
-            "end_ms": None, "reason": None, "by": None}
+            "end_ms": None, "reason": None, "by": None, "alert": None}
 
 
 def incidents(entries, restarts=()):
@@ -47,17 +47,29 @@ def incidents(entries, restarts=()):
                 done.append(concern)
             continue
         if kind == "alert.told_again":
+            alert = detail.get("alert")
             for concern in open_.values():
-                if concern["alarm_ms"] is not None:
+                if concern["alarm_ms"] is None:
+                    continue
+                if alert is None:   # kept before reminders said whose they were: the room's count, as it was
                     concern["told"] = max(concern["told"], detail.get("times", concern["told"] + 1))
+                elif concern.get("alert") == alert:
+                    # the reminder is that alarm's alone: it was counted to every alarm open (review of P3AI)
+                    concern["told"] += 1
             continue
+        if kind == "care.called_again" and detail.get("alert") is not None and not detail.get("raised"):
+            # told again under a real alarm open: counted to that alarm's row (review of P3AI)
+            mine = next((concern for concern in open_.values() if concern.get("alert") == detail["alert"]), None)
+            if mine is not None:
+                mine["called_again"] += 1
+                continue
         key = _key(detail)
         concern = open_.get(key)
         if kind == "care.called_again" and concern is None and detail.get("raised"):
             # told again with no real alarm open, it was the room's real alarm of its own (Hub._send_spoken): a row of its
             # own, which its answer ends. It was nowhere in Alerts (review of P3AG)
             concern = open_[key] = _row(entry, key, detail, t_ms)
-            concern["alarm_ms"], concern["told"] = t_ms, 1
+            concern["alarm_ms"], concern["told"], concern["alert"] = t_ms, 1, detail.get("alert")
             continue
         if kind in ("care.check", "care.alert"):
             if concern is None:
@@ -67,6 +79,8 @@ def incidents(entries, restarts=()):
                 concern["asked_ms"] = t_ms
             if kind == "care.alert" and concern["alarm_ms"] is None:
                 concern["alarm_ms"], concern["told"] = t_ms, max(concern["told"], 1)
+            if kind == "care.alert" and concern.get("alert") is None:
+                concern["alert"] = detail.get("alert")
         elif concern is None:
             continue
         elif kind == "care.said_fine":

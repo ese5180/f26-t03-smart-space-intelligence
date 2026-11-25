@@ -318,6 +318,8 @@ class Hub:
         self.help_open = set()    # rooms where a call for help out loud was heard and nobody has said they looked since
         # of those, where it was told again with no real alarm open, a real alarm of its own: gateway id -> its alert id
         self.help_raised = {}
+        # gateway id -> {concern (alert_key): the id of the alert sent for it}: its end says which alert it ended
+        self.alert_of = {}
         self.alert_real = {}      # gateway id -> whether the room's current alert (alert_states) is a real one
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
@@ -867,6 +869,12 @@ class Hub:
         alert, nor told again (review of 11/23, B-009)."""
         director = self.directors.get(state.id)
         for kind, detail in notes:
+            if kind == "care.cleared" and detail.get("alert") is None:
+                # the end of a concern an alert was sent for says which alert it ended: looked at, a later fall's had
+                # none (review of P3AI)
+                ended = (self.alert_of.get(state.id) or {}).pop(self._alert_key(detail), None)
+                if ended is not None:
+                    detail = {**detail, "alert": ended}
             rehearsal = kind.startswith("care.") and self._judge_rehearsal(state, kind, detail, now)
             calling = kind == "care.called_again" and self._call_again_due(state.id, now)
             raised = None
@@ -877,6 +885,10 @@ class Hub:
                 raised = self._raise_call(state, now)
                 detail = {**detail, "raised": True, "alert": raised}
                 self.help_raised[state.id] = raised
+            elif calling and self._real_open(state):
+                # told again under the room's real alarm open (_send_spoken): so said where it is kept, counted to
+                # that alarm's row (review of P3AI)
+                detail = {**detail, "alert": (self.alert_states.get(state.id) or {}).get("id")}
             if kind == "care.alert" and state.kind != "replay":
                 told = self.told.get(state.id)
                 if told is None:
@@ -1183,6 +1195,10 @@ class Hub:
             self.alert_real[state.id] = not rehearsal
             if state.id in self.told:
                 self.told[state.id]["alert"] = alert   # the reminders are this alert's (review of 09ac4cd)
+            # kept with it (the timeline writes this very note after), and with its concern, whose end says it too
+            # (review of P3AI)
+            detail["alert"] = alert
+            self.alert_of.setdefault(state.id, {})[self._alert_key(detail)] = alert
         minutes = max(1, round(detail["still_s"] / 60))
         room = self.settings["room_name"]
         title = f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Please check on {room}"
@@ -1258,6 +1274,14 @@ class Hub:
         told = self.told.get(state.id) or {}
         return (bool(self.alert_real.get(state.id)) and current is not None and told.get("alert") == current
                 and current not in self.looked)
+
+    @staticmethod
+    def _alert_key(detail):
+        """Which concern an alert was sent for: a care watch's by the concern it is (its lineage and when it began), a
+        bed's, a sofa's or a call's as care.concern_key keys it."""
+        if detail.get("lineage") is not None:
+            return "watch", detail["lineage"], detail.get("began_ms")
+        return concern_key(detail)
 
     def _raise_call(self, state, now=None):
         """A call for help told again with no real alarm open: the room's real alarm now, with a state of its own and the
@@ -2449,7 +2473,8 @@ class Hub:
             return
         told["last_ms"], told["times"] = now, told["times"] + 1
         minutes = max(1, round((now - told["since_ms"]) / 60_000))
-        self._notes(state, [("alert.told_again", {"times": told["times"], "open_min": minutes})], now)
+        # whose reminder it is: counted to that alarm's row in History's Alerts, not to every one open (review of P3AI)
+        self._notes(state, [("alert.told_again", {"times": told["times"], "open_min": minutes, "alert": told.get("alert")})], now)
         practice = state.kind == "simulator"
         if practice and not self.settings["notify"]["practice"]:
             return

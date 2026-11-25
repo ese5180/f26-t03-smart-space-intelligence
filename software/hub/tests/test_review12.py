@@ -1432,6 +1432,53 @@ class PrivateAreas(unittest.TestCase):
             self.assertEqual([(kind, d.get("raised"), d.get("alert")) for kind, d in kept], [("care.called_again", True, raised)])
             self.assertEqual(sent, [raised], "its message under its own id")
 
+    def test_reminders_and_calls_told_again_count_to_their_own_alarms_row(self):
+        """Review of P3AI: the raised call (2) and a later fall (3) open, a reminder of 3 at 630.4 s: both rows said
+        raised 3 times; a call told again under 2 was counted to no row."""
+        from s2i_hub.incidents import incidents
+        entries = [
+            {"id": 1, "kind": "care.called_again", "t_ms": 145_000, "detail": {"track": None, "raised": True, "alert": 2}},
+            {"id": 2, "kind": "care.called_again", "t_ms": 210_000, "detail": {"track": None, "alert": 2}},
+            {"id": 3, "kind": "care.alert", "t_ms": 330_400, "detail": {"track": 5, "floor": True, "still_s": 120, "alert": 3}},
+            {"id": 4, "kind": "alert.told_again", "t_ms": 630_400, "detail": {"times": 3, "open_min": 5, "alert": 3}},
+        ]
+        rows = {row["alert"]: row for row in incidents(entries)}
+        self.assertEqual((rows[2]["told"], rows[3]["told"]), (1, 2))
+        self.assertEqual((rows[2]["called_again"], rows[3]["called_again"]), (1, 0))
+        legacy = incidents([entries[2], {**entries[3], "detail": {"times": 3, "open_min": 5}}])
+        self.assertEqual(legacy[0]["told"], 3, "a reminder kept before saying whose: as it was")
+
+    def test_a_falls_end_says_which_alert_it_ended(self):
+        """Review of P3AI: looked at, the later fall's end had its track, watch and who, but no alert id."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}
+            hub._deliver = lambda *args, **kwargs: None
+            alarm = {"track": 5, "floor": True, "still_s": 120, "watch_id": 31, "lineage": 30, "began_ms": 210_400}
+            hub._send_alert(state, alarm, rehearsal=False)
+            sent = hub.alert_states["gw-1"]["id"]
+            self.assertEqual(alarm.get("alert"), sent, "the alarm itself says its id where it is kept")
+            kept = []
+            hub._record = lambda st, kind, detail, now: kept.append((kind, detail))
+            hub._kept = lambda *args: True
+            hub._notes(state, [("care.cleared", {"track": 5, "watch_id": 33, "lineage": 30, "began_ms": 210_400,
+                                                 "reason": "acknowledged", "by": "Night staff"})], 352_000)
+            self.assertEqual([(kind, d.get("alert")) for kind, d in kept], [("care.cleared", sent)])
+
+    def test_a_reminder_says_whose_it_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.concern = lambda now: {"stage": "alert", "track": 5}
+            hub._deliver = lambda *args, **kwargs: None
+            hub._only_rehearsal_alerts = lambda st: False
+            hub.told["gw-1"] = {"since_ms": 330_400, "last_ms": 330_400, "times": 2, "alert": 3}
+            noted = []
+            hub._notes = lambda st, notes, now: noted.extend(notes)
+            hub._tell_again(state, 630_400)
+            self.assertEqual([(kind, d.get("alert")) for kind, d in noted], [("alert.told_again", 3)])
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch
