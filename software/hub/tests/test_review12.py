@@ -1117,7 +1117,7 @@ class PrivateAreas(unittest.TestCase):
             hub = hub_in(folder)
             state = mock.Mock(kind="gateway", id="gw-1")
             sent = []
-            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append((title, urgent, alert))
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None, **rest: sent.append((title, urgent, alert))
             hub.told["gw-1"] = {"since_ms": 0, "last_ms": 0, "times": 1}
             hub._send_alert(state, {"track": 1, "floor": True, "still_s": 120}, rehearsal=False)
             real = hub.alert_states["gw-1"]["id"]
@@ -1149,7 +1149,7 @@ class PrivateAreas(unittest.TestCase):
             state = mock.Mock(kind="gateway", id="gw-1")
             state.care.watches = {}
             sent = []
-            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append((urgent, alert))
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None, **rest: sent.append((urgent, alert))
             hub._kept = lambda *args: False
             hub.alert_states["gw-1"] = {"id": 7, "state": "sent", "since_ms": 0}
             hub.alert_real["gw-1"] = False
@@ -1167,7 +1167,7 @@ class PrivateAreas(unittest.TestCase):
             hub = hub_in(folder)
             state = mock.Mock(kind="gateway", id="gw-1")
             sent = []
-            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append(alert)
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None, **rest: sent.append(alert)
             hub.told["gw-1"] = {"since_ms": 0, "last_ms": 0, "times": 1}
             hub._send_alert(state, {"track": 1, "floor": True, "still_s": 120}, rehearsal=False)
             real = hub.alert_states["gw-1"]["id"]
@@ -1186,7 +1186,7 @@ class PrivateAreas(unittest.TestCase):
             state = mock.Mock(kind="gateway", id="gw-1")
             state.concern = lambda now: None   # up: no concern open
             sent = []
-            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append((title, urgent, alert))
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None, **rest: sent.append((title, urgent, alert))
             hub._kept = lambda *args: False
             hub.alert_states["gw-1"] = {"id": 2, "state": "failed", "since_ms": 145_000}
             hub.alert_real["gw-1"] = True
@@ -1250,6 +1250,71 @@ class PrivateAreas(unittest.TestCase):
                     await aio.gather(*list(hub.sending))
             aio.run(run())
             self.assertEqual(tried, [], "looked at: not sent")
+
+    def test_a_call_for_help_comes_before_a_sofa_reminder_on_the_page(self):
+        """Review of P3AF: a sofa's "time to move about" took the call for help's place on the page."""
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(2_000, [{"id": 1, **ON_FLOOR, "z_mm": -170}], 0, step=200)
+            hub.told[room.state.id] = {"since_ms": 145_000, "last_ms": 145_000, "times": 1, "alert": 2}
+            hub.help_open = getattr(hub, "help_open", set())
+            hub.help_open.add(room.state.id)
+            shows = getattr(hub, "_room_snapshot", None) or (
+                lambda s, now: {**s.snapshot(now), "open": len(s.open_concerns())})
+            room.state.concern = lambda now: {"rule": "sofa", "stage": "remind", "track": None}
+            shown = shows(room.state, 185_000)
+            self.assertEqual((shown["care"].get("voice"), shown["care"]["stage"], shown["open"]), ("help", "alert", 1))
+            room.state.concern = lambda now: {"track": 3, "stage": "alert", "floor": True}
+            self.assertEqual(shows(room.state, 185_000)["care"]["track"], 3, "an alarm open stays what is shown")
+
+    def test_a_call_told_again_with_a_real_alarm_open_is_not_sent_once_looked_at(self):
+        """Review of P3AF: with a real alarm open, "help" told again went out after someone had looked."""
+        import asyncio as aio
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            tried = []
+
+            async def send(settings, title, message, urgent=False, **kwargs):
+                tried.append(message)
+                return [("ntfy", None)]
+
+            async def run():
+                hub.alert_states["gw-1"] = {"id": 5, "state": "failed", "since_ms": 0}
+                hub.alert_real["gw-1"] = True
+                hub.told["gw-1"] = {"since_ms": 0, "last_ms": 0, "times": 1, "alert": 5}
+                with mock.patch("s2i_hub.hub.notify.send", send):
+                    hub._send_spoken(state, "They are still calling for help.", True, 1_000)
+                    hub.looked.append(5)   # someone looked before it had its turn
+                    await aio.gather(*list(hub.sending))
+                    self.assertEqual(tried, [], "looked at: not sent")
+                    hub.looked.clear()
+                    hub._send_spoken(state, "They are still calling for help.", True, 2_000)
+                    await aio.gather(*list(hub.sending))
+                    self.assertEqual(len(tried), 1, "not looked at: sent")
+                    self.assertEqual(hub.alert_states["gw-1"]["state"], "failed", "the alarm's own message's state stays")
+            aio.run(run())
+
+    def test_looked_at_with_only_a_call_for_help_open_it_is_written_down(self):
+        """Review of P3AF: They are OK answered a call for help on its own, and nothing kept who or when."""
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(2_000, [{"id": 1, **ON_FLOOR, "z_mm": -170}], 0, step=200)
+            hub.states[room.state.id] = room.state
+            hub.told[room.state.id] = {"since_ms": 145_000, "last_ms": 145_000, "times": 1, "alert": 2}
+            hub.help_open = getattr(hub, "help_open", set())
+            hub.help_open.add(room.state.id)
+            noted = []
+            hub._notes = lambda st, notes, now: noted.extend(notes)
+            hub.acknowledge_care(room.state.id, by="Ann")
+            cleared = [d for kind, d in noted if kind == "care.cleared"]
+            self.assertEqual(len(cleared), 1, noted)
+            self.assertEqual((cleared[0]["reason"], cleared[0]["by"], cleared[0].get("voice"), cleared[0].get("alert")),
+                             ("acknowledged", "Ann", "help", 2))
 
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""

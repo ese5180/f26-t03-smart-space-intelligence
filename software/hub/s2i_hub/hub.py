@@ -1255,8 +1255,13 @@ class Hub:
         practice = state.kind == "simulator"
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
-        alert = None
-        if calling and not practice and not self._real_open(state):
+        alert, settles = None, True
+        if not practice and self._real_open(state):
+            # of the room's real alarm open: looked at, it is not sent, as that alarm's own messages are not. Whatever
+            # comes of it says nothing of how that alarm's own message went (review of P3AF)
+            alert = (self.alert_states.get(state.id) or {}).get("id")
+            settles = False
+        elif calling and not practice:
             notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
             alert = self._alert_state(state.id, "trying" if notify_set else "none")
             self.alert_real[state.id] = True
@@ -1265,14 +1270,14 @@ class Hub:
             told["alert"], told["last_ms"] = alert, when
         room = self.settings["room_name"]
         self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}",
-                      urgent=not practice, care=True, alert=alert)
+                      urgent=not practice, care=True, alert=alert, settles=settles)
 
-    def _deliver(self, state, title, message, urgent, care=False, alert=None):
-        task = asyncio.create_task(self._send(state, title, message, urgent, care, alert))
+    def _deliver(self, state, title, message, urgent, care=False, alert=None, settles=True):
+        task = asyncio.create_task(self._send(state, title, message, urgent, care, alert, settles))
         self.sending.add(task)
         task.add_done_callback(self.sending.discard)
 
-    async def _send(self, state, title, message, urgent, care=False, alert=None):
+    async def _send(self, state, title, message, urgent, care=False, alert=None, settles=True):
         """An urgent message that did not go is tried again after 10, 30 and 60 s, rather than at the next reminder
         5 min later (fifth review, 11/21): only on the ways it did not go, and not once someone has said they looked.
         Every way was sent again when one failed, so staff got the same alarm twice or more, and after "They are OK"
@@ -1291,7 +1296,7 @@ class Hub:
                 kind = "notify.failed" if error else "notify.sent"
                 self._notes(state, [(kind, {"channel": channel, "error": error})], wall_ms())
             current = self.alert_states.get(state.id)
-            if went and care and alert is not None and current is not None and current["id"] == alert:
+            if went and care and settles and alert is not None and current is not None and current["id"] == alert:
                 # Only the room's current alert's own messages (its first, its retries, its reminders), known by its id,
                 # say how telling staff of it went: an earlier alert's answer coming late, or a wave's message, was taken
                 # for it (reviews of ab2cf17 and 09ac4cd). The page shows the last of them.
@@ -1352,7 +1357,9 @@ class Hub:
         room = s.snapshot(clock)
         opened = len(s.open_concerns())
         care = room.get("care")
-        if care is None and s.id in self.help_open:
+        if s.id in self.help_open and (care is None or care.get("stage") != "alert"):
+            # before what is not urgent too: a sofa's "time to move about" took its place, and They are OK answered a
+            # call for help nobody had been shown (review of P3AF). An alarm open stays what is shown
             since = (self.told.get(s.id) or {}).get("since_ms", clock)
             care = {"track": None, "stage": "alert", "abrupt": False, "floor": False, "lost": False, "voice": "help",
                     "still_s": round((clock - since) / 1000), "x": None, "y": None, "since_ms": since}
@@ -1889,6 +1896,11 @@ class Hub:
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
         notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
+        if gateway_id in self.help_open and not any(kind == "care.cleared" for kind, _ in notes):
+            # only a call for help open, up and out of the concern it came with: its answer was kept nowhere, who
+            # looked nor when (review of P3AF). Once, beside what the care watch and the rest rules end themselves
+            notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "reason": "acknowledged",
+                                           "alert": (self.told.get(gateway_id) or {}).get("alert")}))
         # every alert of the room since it was last looked at, which this ends: only the latest was, and an earlier one
         # was tried again (review 11, B-102). One after this is new.
         self.looked.extend(self.room_alerts.pop(gateway_id, []))
