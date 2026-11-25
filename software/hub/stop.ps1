@@ -183,8 +183,9 @@ if ($windows.Count) {
     Note "Hub window closed."
 }
 
-# A Hub that could not unload its language model: unload it here, if LM Studio has it loaded
-if ($running -and -not $answered) {
+# A Hub that could not unload its language model, or says it is unsure (a loading still under way as it closed):
+# unload it here, if LM Studio has it loaded
+if ($running -and (-not $answered -or $done.model_unsure)) {
     $model = "qwen3.5-4b"
     try {
         $settings = Get-Content (Join-Path $DataDir "settings.json") -Raw -Encoding UTF8 | ConvertFrom-Json

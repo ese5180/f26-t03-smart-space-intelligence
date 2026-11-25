@@ -28,8 +28,13 @@ $short = $Matches[1]
 # nothing in the folder it does not name. Built from what was on disk, a part the list named and the folder lacked was
 # left out of the download, and the online setup could never install (review of P3AT).
 $sums = [ordered]@{}
+$manifestSha = $null   # the package's manifest.json, as make-setup.ps1 wrote it down: which package this setup is of
 foreach ($line in [IO.File]::ReadAllLines((Join-Path $Setup "SHA256SUMS.txt"))) {
-    if ($line -match '^[0-9a-f]{64}  manifest\.json') { continue }
+    if ($line -match '^([0-9a-f]{64})  manifest\.json') {
+        if ($manifestSha) { throw "SHA256SUMS.txt names manifest.json twice" }
+        $manifestSha = $Matches[1]
+        continue
+    }
     if ($line -notmatch '^([0-9a-f]{64})  (\S+)$') { throw "SHA256SUMS.txt has a line that is not a file and its SHA-256: $line" }
     if ($sums.Contains($Matches[2])) { throw "SHA256SUMS.txt names $($Matches[2]) twice" }
     $sums[$Matches[2]] = $Matches[1]
@@ -66,7 +71,15 @@ $download = ($files | Measure-Object Length -Sum).Sum
 $unpacked = [long]($download * 1.45)
 $package = Join-Path (Split-Path $Setup) "S2I Hub $short\manifest.json"
 if (Test-Path -LiteralPath $package) {
+    # this setup's own package, by the digest its SHA256SUMS.txt gives, not by the folder's name: another manifest put
+    # there, or another build of the same commit, gave the wrong room and the wrong longest path (review of P3AV)
+    if (-not $manifestSha) { throw "SHA256SUMS.txt does not say which package the setup is of (no manifest.json line)" }
+    $found = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLower()
+    if ($found -ne $manifestSha) { throw "$package is not this setup's package: its SHA-256 is $found, the setup's $manifestSha" }
     $made = [IO.File]::ReadAllText($package) | ConvertFrom-Json
+    if ($made.product -ne "S2I Hub" -or -not "$($made.commit)".StartsWith($short)) {
+        throw "$package is not S2I Hub's package of commit $short"
+    }
     $longest = ($made.files.PSObject.Properties.Name | Measure-Object -Property Length -Maximum).Maximum
     $maxDir = 259 - 5 - $longest
     $unpacked = [long](($made.files.PSObject.Properties.Value | Measure-Object -Property bytes -Sum).Sum)
@@ -78,26 +91,34 @@ if (Test-Path -LiteralPath $package) {
     throw "no package beside $Setup ($package): build.ps1's package of the same commit is needed to measure it"
 }
 if (-not $Out) { $Out = Join-Path (Split-Path $Setup) "S2I Hub online setup $short" }
+$Out = [IO.Path]::GetFullPath($Out)
 if (Test-Path -LiteralPath $Out) { throw "$Out is already there: move it away first, nothing of it is replaced" }
-New-Item -ItemType Directory -Path $Out | Out-Null
 
-# the files to download, as Pascal for the online setup's [Code]: a quote in an address is doubled
-$list = Join-Path $Out "files.iss"
-$code = @("procedure AddFiles(Page: TDownloadWizardPage);", "begin")
-foreach ($file in $files) {
-    $code += "  Page.Add('{0}', '{1}', '{2}');" -f $where[$file.Name].Replace("'", "''"), $file.Name, $sums[$file.Name]
+# made in a folder of this run's own and given its name only once whole: whatever stops it half way (the compiler,
+# a file not written, the checksum list) leaves nothing in the way of the next try (review of P3AV)
+$work = "$Out.making-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+New-Item -ItemType Directory -Path $work | Out-Null
+try {
+    # the files to download, as Pascal for the online setup's [Code]: a quote in an address is doubled
+    $list = Join-Path $work "files.iss"
+    $code = @("procedure AddFiles(Page: TDownloadWizardPage);", "begin")
+    foreach ($file in $files) {
+        $code += "  Page.Add('{0}', '{1}', '{2}');" -f $where[$file.Name].Replace("'", "''"), $file.Name, $sums[$file.Name]
+    }
+    $code += "end;"
+    [IO.File]::WriteAllLines($list, $code)
+
+    & $Iscc "/DCommit=$short" "/DOutDir=$work" "/DFileList=$list" "/DMaxDir=$maxDir" "/DDownloadBytes=$download" "/DPackageBytes=$unpacked" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
+    if ($LASTEXITCODE -ne 0) { throw "the online setup was not made (ISCC $LASTEXITCODE)" }
+    Remove-Item -LiteralPath $list
+
+    $exe = Join-Path $work "S2I-Hub-Online-Setup.exe"
+    [IO.File]::WriteAllLines((Join-Path $work "SHA256SUMS.txt"),
+        @("{0}  S2I-Hub-Online-Setup.exe" -f (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()))
+    $size = (Get-Item -LiteralPath $exe).Length
+    Move-Item -LiteralPath $work -Destination $Out
+} catch {
+    Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
+    throw
 }
-$code += "end;"
-[IO.File]::WriteAllLines($list, $code)
-
-& $Iscc "/DCommit=$short" "/DOutDir=$Out" "/DFileList=$list" "/DMaxDir=$maxDir" "/DDownloadBytes=$download" "/DPackageBytes=$unpacked" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
-if ($LASTEXITCODE -ne 0) {
-    Remove-Item -Recurse -Force -LiteralPath $Out   # made just now, above: a half-made one stops the next try
-    throw "the online setup was not made (ISCC $LASTEXITCODE)"
-}
-Remove-Item -LiteralPath $list
-
-$exe = Join-Path $Out "S2I-Hub-Online-Setup.exe"
-[IO.File]::WriteAllLines((Join-Path $Out "SHA256SUMS.txt"),
-    @("{0}  S2I-Hub-Online-Setup.exe" -f (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()))
-Write-Output ("online setup in {0}: {1:N1} MB, {2} files to download" -f $Out, ((Get-Item -LiteralPath $exe).Length / 1MB), $files.Count)
+Write-Output ("online setup in {0}: {1:N1} MB, {2} files to download" -f $Out, ($size / 1MB), $files.Count)

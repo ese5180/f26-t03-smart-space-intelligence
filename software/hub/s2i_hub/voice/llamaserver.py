@@ -349,15 +349,22 @@ class LlamaServer:
 
 
 class LmStudio:
-    """LM Studio, as before: the address the settings give, and its own lms tool."""
+    """LM Studio, as before: the address the settings give, and its own lms tool. A loading and a letting go never run
+    at once, as with LlamaServer: a release beside a loading under way found nothing loaded yet, and the loading then
+    left it loaded (review of P3AV)."""
+
+    def __init__(self):
+        self._life = threading.Lock()
 
     def url_for(self, settings_url):
         return settings_url
 
     def ensure(self, url, model):
         from . import lmstudio
-        return lmstudio.ensure(url, model)
+        with self._life:
+            return lmstudio.ensure(url, model)
 
     def release(self, url, model):
         from . import lmstudio
-        return lmstudio.release(url, model)
+        with self._life:
+            return lmstudio.release(url, model)

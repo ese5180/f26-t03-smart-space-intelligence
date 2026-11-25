@@ -1764,13 +1764,12 @@ class Hub:
         assistant has stopped, as it does when the assistant alone is turned off (_release_llm; review of P3AU: it was
         left loaded with nothing to use it). Staff hear either way."""
         if not on and self.config.voice_models is not None:
-            loading = getattr(self.voice, "model_task", None)
             async with self.voice_lock:   # the restart that stops the assistant was queued first
-                if loading is not None and not loading.done():
-                    await asyncio.wait({loading}, timeout=QUIT_MODEL_WAIT_S)
                 if not system_on(self.settings) and self.voice is None:
-                    voice = self.settings["voice"]
-                    await asyncio.to_thread(self.llm.release, voice["llm_url"], voice["llm_model"])
+                    # under the Hub's one lock for the model, once a loading still holding it has ended; it let go
+                    # beside the loading, which could load it again after (review of P3AV). Past the wait, the loading
+                    # lets go itself as it ends: its assistant is shut down and none came after it
+                    await self._release_llm(QUIT_MODEL_WAIT_S)
         room = self.settings["room_name"]
         care, sensing = self.settings["care"]["enabled"], not self.settings["privacy"]["paused"]
         if on and not self._still_the_switch(cycle):
@@ -1897,7 +1896,7 @@ class Hub:
         except Exception as exc:   # noqa: BLE001 - closing goes on whatever it met
             print(f"hub: closing down: {exc!r}", file=sys.stderr, flush=True)
             return {"lights_off": [], "lights_not_answering": sorted(self.directors), "model_released": False,
-                    "error": type(exc).__name__}
+                    "model_unsure": True, "error": type(exc).__name__}
 
     async def close_down(self):
         """Before the Hub closes for good (stop.ps1, the desktop's Close S2I Hub, the launcher once its last window has
@@ -1916,11 +1915,9 @@ class Hub:
         except Exception as exc:   # noqa: BLE001
             print(f"hub: the speaker could not be quietened: {exc!r}", file=sys.stderr, flush=True)
         # each step on its own: one that fails or hangs leaves the others to be tried (review 9, B-041)
-        loading = getattr(self.voice, "model_task", None)
         try:
             async with asyncio.timeout(CLOSE_VOICE_S):
                 async with self.voice_lock:
-                    loading = getattr(self.voice, "model_task", None)
                     await self._stop_voice()
         except Exception as exc:   # noqa: BLE001 - TimeoutError included
             print(f"hub: the voice assistant did not stop ({exc!r}); closing anyway", file=sys.stderr, flush=True)
@@ -1934,26 +1931,32 @@ class Hub:
             if all(lights_closed(director) for director in self.directors.values()):
                 break
             await asyncio.sleep(.05)
-        released = False
+        released = unsure = False
         if self.config.voice_models is not None:
             voice = self.settings["voice"]
             left = CLOSE_BUDGET_S - (time.monotonic() - began)
+            # under the Hub's one lock, once a loading still holding it has ended: unloaded before it finished, it would
+            # stay in the graphics card with no Hub (third review); let go beside it, it could load again after (review
+            # of P3AV). Past the time there is, let go anyway: the backend's own lock has a start give way (llama-server)
+            # or waits for it (LM Studio), and the Hub says it is unsure, so stop.ps1 looks again once the Hub is gone
+            held = await self._take_llm_lock(min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
+            unsure = not held
             try:
-                if loading is not None and not loading.done() and left > CLOSE_RELEASE_S:
-                    # still loading: unloaded before it finished, it would stay in the graphics card with no Hub (third review)
-                    await asyncio.wait({loading}, timeout=min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
                 released = bool(await asyncio.wait_for(asyncio.to_thread(self.llm.release, voice["llm_url"], voice["llm_model"]),
                                                        CLOSE_RELEASE_S))
-            except Exception as exc:   # noqa: BLE001 - stop.ps1 unloads it itself when the Hub says it did not
+            except Exception as exc:   # noqa: BLE001 - stop.ps1 unloads it itself when the Hub says it is unsure
                 print(f"hub: the language model was not let go: {exc!r}", file=sys.stderr, flush=True)
-                released = False
+                released, unsure = False, True
+            finally:
+                if held:
+                    self.llm_lock().release()
         try:
             await asyncio.wait_for(staff, max(1.0, CLOSE_BUDGET_S - (time.monotonic() - began)))
         except Exception as exc:   # noqa: BLE001
             print(f"hub: the message to staff that S2I closed did not go: {exc!r}", file=sys.stderr, flush=True)
         return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and lights_closed(d)),
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not lights_closed(d)),
-                "model_released": released}
+                "model_released": released, "model_unsure": unsure}
 
     async def _tell_staff_closing(self):
         """Staff hear that nobody is watching the room any more: closed, the Hub had stopped looking for falls without a
@@ -2041,17 +2044,32 @@ class Hub:
             self._llm_lock = (loop, asyncio.Lock())
         return self._llm_lock[1]
 
-    async def _release_llm(self):
-        """The assistant turned off, and none after it: the language model let go, once whatever loading was under way
-        has finished (it holds the lock). An assistant started meanwhile settles it instead."""
-        async with self.llm_lock():
-            if self.voice is None:
-                backend = getattr(self, "llm", None)
-                if backend is None:
-                    from .voice.llamaserver import LmStudio
-                    backend = LmStudio()
-                settings = self.settings["voice"]
-                await asyncio.to_thread(backend.release, settings["llm_url"], settings["llm_model"])
+    async def _take_llm_lock(self, wait=None):
+        """The Hub's one lock for the model, waited for up to wait seconds (None: as long as it takes). Whether it was
+        taken. Only the wait is cut short, never a loading or letting go under the lock."""
+        try:
+            await asyncio.wait_for(self.llm_lock().acquire(), None if wait is None else max(.01, wait))
+            return True
+        except TimeoutError:
+            return False
+
+    async def _release_llm(self, wait=None):
+        """The assistant turned off, or S²I, and none after it: the language model let go, once whatever loading was
+        under way has finished (it holds the lock). An assistant started meanwhile settles it instead. Past wait, not
+        here: that loading lets go itself as it ends, its assistant shut down. Whether it was let go here."""
+        if not await self._take_llm_lock(wait):
+            return False
+        try:
+            if self.voice is not None:
+                return False
+            backend = getattr(self, "llm", None)
+            if backend is None:
+                from .voice.llamaserver import LmStudio
+                backend = LmStudio()
+            settings = self.settings["voice"]
+            return bool(await asyncio.to_thread(backend.release, settings["llm_url"], settings["llm_model"]))
+        finally:
+            self.llm_lock().release()
 
     async def _stop_voice(self):
         if self.voice:

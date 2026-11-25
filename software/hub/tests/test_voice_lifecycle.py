@@ -3,6 +3,8 @@
 import asyncio
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -78,15 +80,92 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(done["model_released"], "nothing was loaded, so nothing is said to be unloaded")
 
 
+    async def loading(self, seconds):
+        """A loading of the model under way, holding the Hub's one lock for it as the assistant's loader does."""
+        async def load():
+            async with self.hub.llm_lock():
+                await asyncio.sleep(seconds)
+        task = asyncio.create_task(load())
+        await asyncio.sleep(0)   # it has the lock
+        self.assertTrue(self.hub.llm_lock().locked())
+        return task
+
     async def test_closing_lets_the_model_go_only_once_it_has_loaded(self):
-        """Third review, 11/21: let go while still loading, it finished loading after and stayed with no Hub running."""
-        loading = asyncio.create_task(asyncio.sleep(.2))
-        self.hub.voice.model_task = loading
+        """Third review, 11/21: let go while still loading, it finished loading after and stayed with no Hub running.
+        Review of P3AV: by the Hub's one lock, which the loading holds (the assistant's shut-down takes 0.3 s here)."""
+        loading = await self.loading(.8)
         seen = []
         with mock.patch("s2i_hub.voice.lmstudio.release", side_effect=lambda url, model: seen.append(loading.done()) or True):
             done = await self.hub.close_down()
         self.assertEqual(seen, [True])
         self.assertTrue(done["model_released"])
+        self.assertIs(done.get("model_unsure"), False)
+
+    async def test_closing_past_a_loading_stuck_ends_in_time_and_says_it_is_unsure(self):
+        """Review of P3AV: closing never waits past its time on the loading; it lets go anyway, by the backend's own
+        lock, and says it is unsure, so stop.ps1 looks again once the Hub is gone."""
+        loading = await self.loading(5)
+        seen = []
+        began = time.monotonic()
+        with mock.patch("s2i_hub.hub.QUIT_MODEL_WAIT_S", .2), \
+                mock.patch("s2i_hub.voice.lmstudio.release", side_effect=lambda url, model: seen.append(loading.done()) or False):
+            done = await self.hub.close_down()
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual(seen, [False], "let go anyway, the loading still under way")
+        self.assertIs(done.get("model_unsure"), True)
+        loading.cancel()
+
+    async def test_switching_s2i_off_lets_the_model_go_only_once_the_loading_has_ended(self):
+        """Review of P3AV: S2I's own switch let the model go beside a loading under way, which could load it again."""
+        await self.hub._stop_voice()
+        self.hub.settings["system"]["on"] = False
+        loading = await self.loading(.5)
+        seen = []
+        with mock.patch("s2i_hub.voice.lmstudio.release", side_effect=lambda url, model: seen.append(loading.done()) or True):
+            await self.hub._switched(False)
+        self.assertEqual(seen, [True])
+
+    async def test_switching_s2i_off_past_a_loading_stuck_leaves_it_to_that_loading(self):
+        """Past the wait it does not let go beside the loading: that loading lets go itself as it ends (its assistant
+        shut down, none after it)."""
+        await self.hub._stop_voice()
+        self.hub.settings["system"]["on"] = False
+        loading = await self.loading(5)
+        seen = []
+        with mock.patch("s2i_hub.hub.QUIT_MODEL_WAIT_S", .2), \
+                mock.patch("s2i_hub.voice.lmstudio.release", side_effect=lambda url, model: seen.append(loading.done()) or True):
+            await self.hub._switched(False)
+        self.assertEqual(seen, [])
+        self.assertTrue(self.hub.llm_lock().locked(), "the loading still holds it")
+        loading.cancel()
+
+
+class LmStudioOneAtATime(unittest.TestCase):
+    def test_a_release_waits_for_a_loading_under_way(self):
+        """Review of P3AV: LM Studio had no lock of its own, unlike the bundled llama-server: a release beside a loading
+        found nothing loaded yet, and the loading then left it loaded."""
+        from s2i_hub.voice.llamaserver import LmStudio
+        backend = LmStudio()
+        gate, said = threading.Event(), []
+
+        def ensure(url, model):
+            said.append("loading")
+            gate.wait(2)
+            said.append("loaded")
+
+        with mock.patch.object(lmstudio, "ensure", ensure), \
+                mock.patch.object(lmstudio, "release", lambda url, model: said.append("let go") or True):
+            loading = threading.Thread(target=backend.ensure, args=("http://127.0.0.1:1234", "m"))
+            loading.start()
+            time.sleep(.05)
+            letting_go = threading.Thread(target=backend.release, args=("http://127.0.0.1:1234", "m"))
+            letting_go.start()
+            time.sleep(.1)
+            self.assertEqual(said, ["loading"], "the release waits")
+            gate.set()
+            loading.join(2)
+            letting_go.join(2)
+        self.assertEqual(said, ["loading", "loaded", "let go"])
 
 
 class FollowsTheRoomThatIsThere(unittest.TestCase):

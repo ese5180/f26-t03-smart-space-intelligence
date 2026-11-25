@@ -95,7 +95,8 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: self.fake.lights[-1].get("effect") == "blink")
         done = await self.hub.close_down()
         self.assertEqual(self.fake.lights[-1]["brightness"], 0)
-        self.assertEqual(done, {"lights_off": ["gw-1"], "lights_not_answering": [], "model_released": False})
+        self.assertEqual(done, {"lights_off": ["gw-1"], "lights_not_answering": [], "model_released": False,
+                                "model_unsure": False})
 
     async def test_closing_down_tells_staff_nobody_is_watching_the_room(self):
         """Fifth review, 11/21: closed, the Hub stopped looking for falls without a word to anyone."""
@@ -310,7 +311,7 @@ class ApiTests(unittest.TestCase):
         done = self.client.post("/api/quit")
         self.assertEqual(done.status_code, 202)
         self.assertEqual(stopped, [True])
-        self.assertEqual(set(done.json()), {"lights_off", "lights_not_answering", "model_released"})
+        self.assertEqual(set(done.json()), {"lights_off", "lights_not_answering", "model_released", "model_unsure"})
 
     def test_staff_are_told_again_until_someone_says_they_looked(self):
         """SRS-05: an alert repeats until someone acknowledges it; one message was all there was (UI review, 11/21)."""

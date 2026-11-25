@@ -5,8 +5,13 @@ project(s2i_gateway)
 target_sources(app PRIVATE src/main.c)
 target_sources_ifdef(CONFIG_S2I_SERVICES app PRIVATE src/services.c)
 if(CONFIG_S2I_SERVICES)
-  # services.c reads MCUmgr's image upload check (img_mgmt.h), whose header includes MCUboot's bootutil headers
+  # services.c uses img_mgmt.h (its command ids, img_mgmt_reset_upload), whose header includes MCUboot's bootutil
   target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+  if(CONFIG_MEMFAULT_ZEPHYR_FOTA_BACKEND_NCS)
+    # every call into a Memfault release download, the Memfault shell's too, goes through services.c's
+    # __wrap_memfault_zephyr_fota_start: the cloud switch and the second slot first (as Memfault's own port wraps)
+    zephyr_ld_options(-Wl,--wrap=memfault_zephyr_fota_start)
+  endif()
 endif()
 target_sources_ifdef(CONFIG_S2I_TRANSPORT app PRIVATE src/transport.c)
 target_sources_ifdef(CONFIG_S2I_BLE_RECEIVER app PRIVATE src/ble_receiver.c)

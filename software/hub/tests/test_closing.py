@@ -65,7 +65,7 @@ class ClosingFromThePage(unittest.TestCase):
             reply = self.client.post("/api/close")
         self.assertEqual(reply.status_code, 202)
         self.assertEqual(reply.json()["by"], "hub")
-        self.assertEqual(set(reply.json()), {"by", "lights_off", "lights_not_answering", "model_released"})
+        self.assertEqual(set(reply.json()), {"by", "lights_off", "lights_not_answering", "model_released", "model_unsure"})
         self.assertEqual(self.stopped, [True])
 
     def test_a_hub_on_another_port_closes_itself_and_leaves_the_real_one_alone(self):
