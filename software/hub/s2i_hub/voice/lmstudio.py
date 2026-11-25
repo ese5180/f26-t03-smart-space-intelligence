@@ -42,12 +42,16 @@ def ensure(url, model):
 
 
 def release(url, model):
-    """Unloads the model, giving its graphics memory back. Whether it was loaded and is not now: closing said "unloaded"
-    when there was nothing to unload, or when the unload failed (backend review, 11/21)."""
-    if LMS.exists() and loaded(url, model):
-        try:
-            _lms("unload", model, timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        return not loaded(url, model)
-    return False
+    """Unloads the model, giving its graphics memory back. True: it was loaded and is not now. False: it was not loaded,
+    nothing to do. None: it was loaded and is not known to be let go (the unload failed, timed out, or left it loaded,
+    or there is no lms tool to unload it with). Closing said "unloaded" when there was nothing to unload, or when the
+    unload failed (backend review, 11/21); and a failed unload read as nothing to do (review of P3AW)."""
+    if not loaded(url, model):
+        return False
+    if not LMS.exists():
+        return None
+    try:
+        _lms("unload", model, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return True if not loaded(url, model) else None

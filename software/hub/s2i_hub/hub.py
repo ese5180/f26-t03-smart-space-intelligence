@@ -1895,8 +1895,9 @@ class Hub:
             return await asyncio.wait_for(self.close_down(), CLOSE_BUDGET_S + 2)
         except Exception as exc:   # noqa: BLE001 - closing goes on whatever it met
             print(f"hub: closing down: {exc!r}", file=sys.stderr, flush=True)
+            unsure = self.config.voice_models is not None and getattr(self.llm, "outlives_hub", False)
             return {"lights_off": [], "lights_not_answering": sorted(self.directors), "model_released": False,
-                    "model_unsure": True, "error": type(exc).__name__}
+                    "model_unsure": unsure, **self._model_left(unsure), "error": type(exc).__name__}
 
     async def close_down(self):
         """Before the Hub closes for good (stop.ps1, the desktop's Close S2I Hub, the launcher once its last window has
@@ -1940,23 +1941,36 @@ class Hub:
             # of P3AV). Past the time there is, let go anyway: the backend's own lock has a start give way (llama-server)
             # or waits for it (LM Studio), and the Hub says it is unsure, so stop.ps1 looks again once the Hub is gone
             held = await self._take_llm_lock(min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
-            unsure = not held
             try:
-                released = bool(await asyncio.wait_for(asyncio.to_thread(self.llm.release, voice["llm_url"], voice["llm_model"]),
-                                                       CLOSE_RELEASE_S))
+                result = await asyncio.wait_for(asyncio.to_thread(self.llm.release, voice["llm_url"], voice["llm_model"]),
+                                                CLOSE_RELEASE_S)
+                # None: it was loaded and is not known to be let go; it read as nothing to do (review of P3AW)
+                released, unsure = result is True, result is None or not held
             except Exception as exc:   # noqa: BLE001 - stop.ps1 unloads it itself when the Hub says it is unsure
                 print(f"hub: the language model was not let go: {exc!r}", file=sys.stderr, flush=True)
                 released, unsure = False, True
             finally:
                 if held:
                     self.llm_lock().release()
+            # only a backend that outlives the Hub is left for stop.ps1: the install's own llama-server goes with the
+            # Hub's job, and stop.ps1 unloading LM Studio's model by name could take another program's (review of P3AW)
+            unsure = unsure and getattr(self.llm, "outlives_hub", False)
         try:
             await asyncio.wait_for(staff, max(1.0, CLOSE_BUDGET_S - (time.monotonic() - began)))
         except Exception as exc:   # noqa: BLE001
             print(f"hub: the message to staff that S2I closed did not go: {exc!r}", file=sys.stderr, flush=True)
         return {"lights_off": sorted(g for g, d in self.directors.items() if d.online and lights_closed(d)),
                 "lights_not_answering": sorted(g for g, d in self.directors.items() if not lights_closed(d)),
-                "model_released": released, "model_unsure": unsure}
+                "model_released": released, "model_unsure": unsure, **self._model_left(unsure)}
+
+    def _model_left(self, unsure):
+        """What stop.ps1 is to look for once the Hub is gone: the very address and model this Hub used in LM Studio,
+        only when it is unsure it let go and its backend outlives it; it took 127.0.0.1:1234 and the settings' name,
+        whatever the Hub used (review of P3AW)."""
+        if not unsure or self.config.voice_models is None or not getattr(self.llm, "outlives_hub", False):
+            return {}
+        voice = self.settings["voice"]
+        return {"model_left": {"url": voice["llm_url"], "model": voice["llm_model"]}}
 
     async def _tell_staff_closing(self):
         """Staff hear that nobody is watching the room any more: closed, the Hub had stopped looking for falls without a

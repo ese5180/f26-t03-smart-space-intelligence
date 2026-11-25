@@ -115,6 +115,30 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertIs(done.get("model_unsure"), True)
         loading.cancel()
 
+    async def test_closing_with_an_unload_that_failed_is_unsure_and_says_what_was_left(self):
+        """Review of P3AW: with the lock taken, an unload that failed without raising read as nothing to do, and stop.ps1
+        did not look again. Unsure, it says the very address and model this Hub used."""
+        self.hub.settings["voice"]["llm_url"] = "http://127.0.0.1:1234/v1"
+        with mock.patch("s2i_hub.voice.lmstudio.release", return_value=None):
+            done = await self.hub.close_down()
+        self.assertFalse(done["model_released"])
+        self.assertIs(done.get("model_unsure"), True)
+        self.assertEqual(done.get("model_left"), {"url": "http://127.0.0.1:1234/v1", "model": self.hub.settings["voice"]["llm_model"]})
+
+    async def test_closing_with_the_installs_own_server_leaves_nothing_for_stop_ps1(self):
+        """Its llama-server goes with the Hub's job: nothing is left for stop.ps1 to unload by name, even past a
+        loading stuck (review of P3AW)."""
+        backend = mock.Mock(outlives_hub=False)
+        backend.release.return_value = False
+        self.hub.llm = backend
+        loading = await self.loading(5)
+        with mock.patch("s2i_hub.hub.QUIT_MODEL_WAIT_S", .2):
+            done = await self.hub.close_down()
+        backend.release.assert_called_once()
+        self.assertIs(done.get("model_unsure"), False)
+        self.assertNotIn("model_left", done)
+        loading.cancel()
+
     async def test_switching_s2i_off_lets_the_model_go_only_once_the_loading_has_ended(self):
         """Review of P3AV: S2I's own switch let the model go beside a loading under way, which could load it again."""
         await self.hub._stop_voice()
@@ -245,7 +269,14 @@ class ReleasingTheModel(unittest.TestCase):
             with mock.patch.object(lmstudio, "loaded", side_effect=[True, False]):
                 self.assertTrue(lmstudio.release("http://127.0.0.1:1234/v1", "m"))
             with mock.patch.object(lmstudio, "loaded", side_effect=[True, True]):
-                self.assertFalse(lmstudio.release("http://127.0.0.1:1234/v1", "m"), "still loaded after the unload")
+                # review of P3AW: not "nothing to do", but not known to be let go
+                self.assertIsNone(lmstudio.release("http://127.0.0.1:1234/v1", "m"), "still loaded after the unload")
+            lms.side_effect = lmstudio.subprocess.TimeoutExpired("lms", 60)
+            with mock.patch.object(lmstudio, "loaded", return_value=True):
+                self.assertIsNone(lmstudio.release("http://127.0.0.1:1234/v1", "m"), "the unload timed out")
+        with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: False)), \
+                mock.patch.object(lmstudio, "loaded", return_value=True):
+            self.assertIsNone(lmstudio.release("http://127.0.0.1:1234/v1", "m"), "loaded, and no lms to unload it with")
 
 
 if __name__ == "__main__":

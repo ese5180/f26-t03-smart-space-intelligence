@@ -142,6 +142,9 @@ class LlamaServer:
     once, and a release asked while a start is under way has the start give way (review P2X: a release in the middle
     of a start left it reading a process that was gone)."""
 
+    # its server is held to the Hub's Windows job, and goes with the Hub: nothing of it is left for stop.ps1
+    outlives_hub = False
+
     def __init__(self, exe, model_file, port=None, run=subprocess.Popen, list_devices=None, listening=listeners):
         """port: one to run on, for tests; by default a free one each start."""
         self.exe, self.model_file = str(exe), str(model_file)
@@ -352,6 +355,9 @@ class LmStudio:
     """LM Studio, as before: the address the settings give, and its own lms tool. A loading and a letting go never run
     at once, as with LlamaServer: a release beside a loading under way found nothing loaded yet, and the loading then
     left it loaded (review of P3AV)."""
+
+    # LM Studio runs on its own: a model the Hub could not say it let go of stays loaded after the Hub (stop.ps1)
+    outlives_hub = True
 
     def __init__(self):
         self._life = threading.Lock()

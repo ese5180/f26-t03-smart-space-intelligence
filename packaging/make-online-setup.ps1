@@ -116,7 +116,9 @@ try {
     [IO.File]::WriteAllLines((Join-Path $work "SHA256SUMS.txt"),
         @("{0}  S2I-Hub-Online-Setup.exe" -f (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()))
     $size = (Get-Item -LiteralPath $exe).Length
-    Move-Item -LiteralPath $work -Destination $Out
+    # a rename beside it, refused when $Out has come meanwhile (another run of this): Move-Item put the folder inside
+    # the one already there and said it was done (review of P3AW)
+    [IO.Directory]::Move($work, $Out)
 } catch {
     Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
     throw

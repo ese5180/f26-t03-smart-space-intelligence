@@ -277,6 +277,18 @@ int __wrap_memfault_zephyr_fota_start(void)
 		return -EPERM;
 	}
 	if (!cloud_take_slot()) { return -EBUSY; }
+	/* What the SDK keeps of a cloud download that did not finish (its DFU target and offset) no longer matches the
+	 * slot once a Hub has written it, and a release at the same address went on from that offset over the Hub's bytes
+	 * (review of P3AW). Every check starts the cloud's download from 0: dfu_target_reset() forgets it and erases the
+	 * slot's first page. The slot is the cloud's now, and holds neither a trial's way back nor an image waiting to
+	 * start (cloud_take_slot); -EACCES: nothing kept. Only a download cut off within this boot is lost; none is kept
+	 * across a restart (no DFU_TARGET_STREAM_SAVE_PROGRESS). */
+	int forgot = dfu_target_reset();
+	if (forgot != 0 && forgot != -EACCES) {
+		LOG_ERR("Memfault release check stopped: an earlier download could not be forgotten: %d", forgot);
+		cloud_give_slot();
+		return forgot;
+	}
 	int release = __real_memfault_zephyr_fota_start();
 	/* 1: downloading, and its end gives the slot back; anything else started nothing */
 	if (release != 1) { cloud_give_slot(); }
