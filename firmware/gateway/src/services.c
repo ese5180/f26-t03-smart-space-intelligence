@@ -104,6 +104,50 @@ static atomic_t upload_quick;     /* the upload asked for is an alert's: no hear
 static bool quick_sent;
 static int64_t quick_sent_ms;
 static bool first_check = true;   /* the first Memfault release check since this boot */
+static atomic_t cloud_allowed;                 /* the Hub's switch: 0, off, until flash or a Hub says otherwise */
+static atomic_t cloud_kept = ATOMIC_INIT(-1);  /* as last written to flash; -1 not known */
+
+#ifdef CONFIG_SETTINGS
+static int cloud_setting(const char *name, size_t len, settings_read_cb read, void *arg)
+{
+	uint8_t allow;
+
+	if (strcmp(name, "allow") != 0) { return -ENOENT; }
+	if (len != 1 || read(arg, &allow, 1) != 1) { return -EINVAL; }
+	atomic_set(&cloud_allowed, allow ? 1 : 0);
+	atomic_set(&cloud_kept, allow ? 1 : 0);
+	LOG_INF("cloud updates from flash: %s", allow ? "allowed" : "off");
+	return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(s2i_cloud, "s2i_cloud", NULL, cloud_setting, NULL, NULL);
+#endif
+
+/* Tried again at each upload round until it is in flash, like the radar switch. */
+static void save_cloud_switch(void)
+{
+#ifdef CONFIG_SETTINGS
+	atomic_val_t allow = atomic_get(&cloud_allowed);
+	if (atomic_get(&cloud_kept) == allow) { return; }
+	uint8_t value = allow;
+	int err = settings_save_one("s2i_cloud/allow", &value, sizeof(value));
+	if (err) {
+		LOG_WRN("cloud update switch not kept in flash: %d; trying again", err);
+		return;
+	}
+	atomic_set(&cloud_kept, allow);
+#endif
+}
+
+bool s2i_cloud_updates_allowed(void)
+{
+	return atomic_get(&cloud_allowed) == 1;
+}
+
+void s2i_cloud_updates_set(bool allow)
+{
+	atomic_set(&cloud_allowed, allow ? 1 : 0);
+	save_cloud_switch();
+}
 static struct net_mgmt_event_callback scan_cb;
 K_SEM_DEFINE(scan_done, 0, 1);
 static struct {
@@ -615,8 +659,12 @@ static void upload_worker(void *a, void *b, void *c)
 				    memfault_reboot_tracking_get_unexpected_reboot_occurred(&unexpected) == 0 && unexpected;
 
 			first_check = false;
+			save_cloud_switch();
 			if (wait) {
 				LOG_WRN("Memfault release check waits an hour: the last restart was unexpected");
+			} else if (!s2i_cloud_updates_allowed()) {
+				/* the Hub has not allowed it: a release goes in through the Hub, which checks it first (B-058) */
+				LOG_INF("Memfault release check skipped: cloud updates are off in the Hub");
 			} else {
 				int release = memfault_zephyr_fota_start();
 				LOG_INF("Memfault release check result=%d", release);

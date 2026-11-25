@@ -48,6 +48,9 @@ DEFAULTS = {
     # agrees on the page (the user, 11/25: "删除前询问hub是否要删除")
     "privacy": {"paused": False, "record": True, "keep_days": 90, "max_gb": 0, "ask_before_delete": True},
     "demo_timer": False,
+    # cloud_updates: the gateways' Memfault may install a newer release by itself (gateway 0.3.22 on). Off: releases go
+    # in through the Hub, which checks them first (B-058; the user, 11/25)
+    "cloud_updates": False,
     "guest": {"do_not_disturb": False, "make_up_room": False, "in_service": False, "rented": True},
     "person": {"height_m": 1.7},   # how tall whoever lives here is, for drawing them at their height
     # learned: s2i_hub/presence.py, the trained check on which tracks are people. heard_down: someone heard going down to

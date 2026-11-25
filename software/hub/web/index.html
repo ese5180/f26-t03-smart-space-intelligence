@@ -796,6 +796,12 @@
           <p class="hint">The broker is the small message service that Home Assistant uses, usually its Mosquitto add-on. The room then appears by itself, through MQTT discovery. This link is not encrypted, so keep the broker on your own private network.</p>
         </section>
         <section class="card">
+          <h3>Gateway software</h3>
+          <label class="switch"><input type="checkbox" id="set-cloud-updates"> Let Memfault install new gateway software by itself</label>
+          <p class="hint">Off: new gateway software goes in through this Hub (Software), which checks it first. On: a gateway installs a newer release deployed on Memfault within the hour. Gateways from 0.3.22 follow this switch.</p>
+          <p class="hint" id="set-cloud-status" role="status"></p>
+        </section>
+        <section class="card">
           <h3>Privacy</h3>
           <p class="hint">Sensing uses radar, not cameras. Room positions stay on this computer.</p>
           <label class="switch"><input type="checkbox" id="set-paused"> Pause sensing</label>

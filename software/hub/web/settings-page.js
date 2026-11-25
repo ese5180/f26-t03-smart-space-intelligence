@@ -51,6 +51,7 @@ const FIELDS = [
   ['set-dnd-on', 'routines.dnd_on', 'check'],
   ['set-dnd-wait', 'routines.dnd_s', 'hours'],
   ['set-demo', 'demo_timer', 'check'],
+  ['set-cloud-updates', 'cloud_updates', 'check'],
   ['set-mismatch-on', 'routines.mismatch_on', 'check'],
   ['set-silent-on', 'routines.silent_on', 'check'],
   ['set-silent-wait', 'routines.silent_s', 'minutes'],
@@ -210,6 +211,7 @@ export class SettingsPage {
   // The password only ever travels this way. The Hub says whether it has one, never what it is.
   report(hub) {
     this.restStatus(hub);
+    this.cloudStatus(hub);
     const status = hub?.homeassistant;
     if (!status) return;
     const line = $('set-ha-status');
@@ -217,6 +219,19 @@ export class SettingsPage {
     line.dataset.tone = status.tone;
     $('set-ha-password').placeholder = status.password ? 'Saved' : '';
     $('set-ha-forget').hidden = !status.password;
+  }
+
+  // What each gateway says of Memfault installing releases by itself (gateway 0.3.22 on; B-058).
+  cloudStatus(hub) {
+    const said = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway').map((g) => {
+      const name = g.board?.name ?? g.id;
+      const state = g.cloud_updates === true ? 'installs from Memfault' : g.cloud_updates === false ? 'waits for this Hub'
+        : g.connected ? 'has not said (software before 0.3.22 installs from Memfault)' : 'not connected';
+      return `${name}: ${state}.`;
+    });
+    const line = $('set-cloud-status');
+    const words = said.join(' ');
+    if (line.textContent !== words) line.textContent = words;
   }
 
   // The waits beds and sofas use now, and whether each is still the setting or learned (rest.py).

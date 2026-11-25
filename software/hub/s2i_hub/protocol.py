@@ -67,6 +67,10 @@ RADAR_STATE, RADAR_POWER = 10, 135
 BOOT_KEY = 11
 # From 0.3.21 a trial image keeps itself only once the Hub has read its version and says to keep it (B-057)
 KEEP_IMAGE = 136
+# From gateway 0.3.22 Memfault installs a newer release by itself only once the Hub allows it (the user, 11/25; B-058):
+# CLOUD_UPDATES is format 1 and allow 1/0; CLOUD_STATE comes back on each switch and with every IDENTITY, format 1 and
+# allowed now. Off until a Hub turns it on, restarts included.
+CLOUD_STATE, CLOUD_UPDATES = 12, 137
 AUDIO_FRAME_MAX = 166
 BIND_HEADER = struct.Struct("<BBBB")    # format 1, role, mode, count; then count addresses of 7 bytes
 BIND_ANY, BIND_ONLY, BIND_EXCEPT, BIND_MAX = 0, 1, 2, 4
@@ -163,6 +167,11 @@ def encode_radar_power(on):
     """The Hub's switch for the radar (gateway 0.3.21 on): off, the gateway lets go of the radar's targets and the radar
     node stops its radar (B-040)."""
     return bytes([1, 1 if on else 0])
+
+
+def encode_cloud_updates(allow):
+    """The Hub's switch for Memfault installing a newer release by itself (gateway 0.3.22 on)."""
+    return bytes([1, 1 if allow else 0])
 
 
 def encode_care_event(event, cause, sudden=False):
@@ -452,6 +461,10 @@ def decode(data):
         if len(payload) != 3 or payload[0] != 1 or payload[1] > 1 or payload[2] > 1:
             raise ValueError("Invalid radar state")
         result.update(wanted=bool(payload[1]), measuring=bool(payload[2]))
+    elif kind == CLOUD_STATE:
+        if len(payload) != 2 or payload[0] != 1 or payload[1] > 1:
+            raise ValueError("Invalid cloud update state")
+        result.update(allowed=bool(payload[1]))
     else:
         result["unknown"] = True  # A newer gateway must not break this session.
     return result

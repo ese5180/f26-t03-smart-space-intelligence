@@ -494,6 +494,7 @@ class AllSettings(BaseModel):
     notify: NotifySettings
     homeassistant: HomeAssistantSettings
     privacy: PrivacySettings
+    cloud_updates: bool = False   # the gateways' Memfault installing releases by itself (B-058)
     guest: GuestSettings
     person: PersonSettings
     tracking: TrackingSettings

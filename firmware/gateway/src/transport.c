@@ -49,6 +49,9 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define RADAR_STATE 10      /* from 0.3.21: format 1, what the Hub asked (on 1/0), measuring now (1/0) */
 #define RADAR_POWER_LEN 2
 #define KEEP_IMAGE 136      /* from 0.3.21: format 1, major, minor, patch, build id (8): the Hub has seen this build running */
+#define CLOUD_UPDATES 137   /* from 0.3.22: format 1, allow 1/0: the Hub's switch for Memfault installing releases (B-058) */
+#define CLOUD_STATE 12      /* from 0.3.22: format 1, allowed now 1/0; on each switch and with every IDENTITY */
+#define CLOUD_LEN 2
 #define KEEP_IMAGE_LEN 12
 #define RADAR_STATE_LEN 3
 #define TCP_PAYLOAD_MAX S2I_AUDIO_DOWN_FRAME_MAX /* the longest the Hub sends: an audio frame */
@@ -612,6 +615,12 @@ static void send_radar_state(void)
 	send_packet(RADAR_STATE, state, sizeof(state));
 }
 
+static void send_cloud_state(void)
+{
+	uint8_t state[CLOUD_LEN] = {1, s2i_cloud_updates_allowed()};
+	send_packet(CLOUD_STATE, state, sizeof(state));
+}
+
 static bool registered(const struct sockaddr_in *sender)
 {
 	return sender ? sender->sin_addr.s_addr == peer.sin_addr.s_addr &&
@@ -641,6 +650,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		send_gateway_info();
 		send_boot_key();
 		send_radar_state();
+		send_cloud_state();
 	} else if (packet[5] == LIGHT_COMMAND && registered(sender) &&
 		   (len == LAN_HEADER + S2I_LIGHT_COMMAND_LEN || len == LAN_HEADER + S2I_LIGHT_EFFECT_LEN)) {
 		/* A steady colour or an effect, passed to the light node as it is; the node checks the values and its ACK
@@ -674,6 +684,11 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 		 * old to send it cannot switch it on: the shell's targets_on can. */
 		s2i_ble_radar_power(packet[LAN_HEADER + 1], true);
 		send_radar_state();
+	} else if (packet[5] == CLOUD_UPDATES && registered(sender) && len == LAN_HEADER + CLOUD_LEN &&
+		   packet[LAN_HEADER] == 1 && packet[LAN_HEADER + 1] <= 1) {
+		/* Kept until a Hub switches it again, restarts included (the user, 11/25; B-058) */
+		s2i_cloud_updates_set(packet[LAN_HEADER + 1]);
+		send_cloud_state();
 	} else if (packet[5] == AUDIO_COMMAND && registered(sender) && len > LAN_HEADER &&
 		   len <= LAN_HEADER + S2I_AUDIO_DOWN_FRAME_MAX) {
 		/* A full queue drops the frame: the speaker node counts the gap as an underrun */
@@ -984,6 +999,7 @@ static void worker(void *a, void *b, void *c)
 		if (atomic_cas(&identity_changed, 1, 0) || k_uptime_get() >= next_identity) {
 			send_identity();
 			send_radar_state();
+			send_cloud_state();
 			next_identity = k_uptime_get() + IDENTITY_EVERY_MS;
 		}
 		flush_tcp();

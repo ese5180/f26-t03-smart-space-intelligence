@@ -282,6 +282,8 @@ class Hub:
         self.gateway_ble = {}     # gateway id -> its own Bluetooth address, when its IDENTITY says it (0.3.21 on)
         self.radar_power = {}     # gateway id -> its last RADAR_STATE: {wanted, measuring, t_ms} (0.3.21 on)
         self.radar_sent = {}      # gateway id -> (on, when) the switch was last sent
+        self.cloud_state = {}     # gateway id -> its last CLOUD_STATE: {allowed, t_ms} (0.3.22 on)
+        self.cloud_sent = {}      # gateway id -> (allow, when) the cloud update switch was last sent
         self.radar_counts = {}    # gateway id -> the radar node's last (when, its boot, what it says of the radar)
         self.kept_refused = {}    # gateway id -> the trial build last not kept, said once (B-057)
         self.identified = {}      # gateway id -> the board its IDENTITY named on the link now up, none until it does
@@ -389,6 +391,8 @@ class Hub:
             self.boards.forget_sent(gateway_id)   # a gateway that restarts has no binding: the next session sends it
             self.radar_sent.pop(gateway_id, None)   # the switch is sent again to the next session (B-040)
             self.radar_power.pop(gateway_id, None)
+            self.cloud_sent.pop(gateway_id, None)    # and the cloud update switch (B-058)
+            self.cloud_state.pop(gateway_id, None)
             self.radar_counts.pop(gateway_id, None)   # what its radar node said is of a link now gone
         self._notes(state, state.connection(connected, now, detail), now)
 
@@ -453,6 +457,9 @@ class Hub:
             return
         if state.kind == "gateway" and packet.get("kind") == protocol.RADAR_STATE and "invalid" not in packet and t_ms is None:
             self._radar_state(state, packet, now)
+        if state.kind == "gateway" and packet.get("kind") == protocol.CLOUD_STATE and "invalid" not in packet and t_ms is None:
+            self.cloud_state[state.id] = {"allowed": packet["allowed"], "t_ms": now}
+            self._send_cloud_updates(state, now)
         if state.kind == "gateway" and packet.get("kind") == protocol.NODE_STATUS and "invalid" not in packet and t_ms is None:
             self._radar_frames(state, packet, now)
         if (state.kind == "gateway" and packet.get("kind") == protocol.GATEWAY_INFO and "invalid" not in packet and t_ms is None
@@ -572,6 +579,7 @@ class Hub:
                 source.send(protocol.BIND, payload)
         if live:
             self._send_radar_power(state, now)
+            self._send_cloud_updates(state, now)
 
     def node_ok(self, gateway_id, kind):
         """Whether what this gateway's node of this kind sends may be used, and it may be sent anything: it is certified
@@ -647,6 +655,32 @@ class Hub:
         """The gateway says what its radar switch is and whether the radar is measuring (0.3.21 on, B-040)."""
         self.radar_power[state.id] = {"wanted": packet["wanted"], "measuring": packet["measuring"], "t_ms": now}
         self._send_radar_power(state, now)
+
+    def _send_cloud_updates(self, state, now, force=False):
+        """The gateway hears whether Memfault may install a newer release by itself: once per session (its IDENTITY),
+        whenever its CLOUD_STATE says otherwise, and on each switch, as the radar's switch is (B-058; the user, 11/25).
+        A gateway before 0.3.22 never answers, and its Memfault checks go on as they did."""
+        source = self.sources.get(state.id)
+        if source is None or state.kind != "gateway":
+            return
+        wanted = bool(self.settings["cloud_updates"])
+        known = self.cloud_state.get(state.id)
+        last = self.cloud_sent.get(state.id)
+        if not force:
+            if known is not None and known["allowed"] == wanted:
+                return
+            if last is not None and last[0] == wanted:
+                answered = known is not None and known["t_ms"] > last[1] + RADAR_ACK_MS
+                if not answered and now - last[1] < RADAR_RESEND_MS:
+                    return
+        if source.send(protocol.CLOUD_UPDATES, protocol.encode_cloud_updates(wanted)):
+            self.cloud_sent[state.id] = (wanted, now)
+
+    def cloud_updates(self, gateway_id):
+        """For the page: whether this gateway's Memfault may install releases itself, as it last said; None before it
+        says (before 0.3.22 it never does)."""
+        known = self.cloud_state.get(gateway_id)
+        return None if known is None else known["allowed"]
 
     def radar_wanted(self):
         """Whether the radar should be measuring: S²I switched on and sensing not paused (B-040)."""
@@ -1479,6 +1513,7 @@ class Hub:
                 # known yet, the page said staff had been told (review of P3AM)
                 "alert_state": self.alert_state(s.id),
                 "radar_running": self.radar_running(s.id) if s.kind == "gateway" else None,
+                "cloud_updates": self.cloud_updates(s.id) if s.kind == "gateway" else None,
                 # the card shows the worst; They are OK answers them all (UI review, 11/21)
                 "open": opened, **self.board_names(s.id)}
 
@@ -1656,6 +1691,7 @@ class Hub:
     def update_settings(self, change):
         was = {**self.settings["voice"], "enabled": self.voice_on()}
         kept_for = {key: self.settings["privacy"].get(key) for key in ("keep_days", "ask_before_delete")}
+        was_cloud = self.settings["cloud_updates"]
         kept = self.safety()
         agreed = {kind: self._agreed(kind) for kind in ("bed", "bathroom")}
         values = self.settings.update(change)
@@ -1703,6 +1739,9 @@ class Hub:
                 self.radar_off_ms = wall_ms()   # what the radar does from now on says whether it stopped
             for state in self.states.values():   # the radar itself stops or starts, not only its reading (B-040)
                 self._send_radar_power(state, wall_ms(), force=True)
+        if values["cloud_updates"] != was_cloud:
+            for state in self.states.values():   # each gateway's Memfault, on or off at once (B-058)
+                self._send_cloud_updates(state, wall_ms(), force=True)
         return values
 
     def _still_the_switch(self, cycle):
