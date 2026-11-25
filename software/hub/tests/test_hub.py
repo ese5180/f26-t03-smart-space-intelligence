@@ -402,6 +402,34 @@ class ApiTests(unittest.TestCase):
         told = sorted((r["voice"], r["told"]) for r in rows if r["end_ms"] is None)
         self.assertEqual(told, [(False, 2), (True, 1)], rows)
 
+    def test_reminders_go_back_to_the_call_when_the_fall_that_took_them_ends(self):
+        """Review of P3AJ: a later fall took the reminders and got up; the next reminder went under the fall's ended id,
+        counted to no row."""
+        from s2i_hub.hub import TELL_AGAIN_MS
+        sim = self.hub.states["sim"]
+        now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 1_200_000
+        delivered = []
+        self.hub._deliver = lambda st, title, message, urgent, care=False, alert=None, **rest: delivered.append((title, alert))
+        with mock.patch.object(sim, "kind", "gateway"):
+            with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=[True, False, False, False, False]):
+                self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 120})], now - 486_600)
+                self.hub._notes(sim, [("care.called_again", {"track": None})], now - 485_000)
+                call = self.hub.told["sim"]["alert"]
+                self.hub.help_open.add("sim")   # heard and unanswered (as _judge_rehearsal keeps it)
+                self.hub._notes(sim, [("care.cleared", {"track": 2, "floor": True, "reason": "upright"})], now - 467_500)
+                fall = {"track": 5, "floor": True, "still_s": 120, "lineage": 50, "began_ms": now - 420_000}
+                self.hub._notes(sim, [("care.alert", dict(fall))], now - 299_600)
+                self.hub._notes(sim, [("care.cleared", {**fall, "reason": "upright"})], now - 275_500)
+            self.assertEqual(self.hub.told["sim"]["alert"], call)
+            with mock.patch.object(sim, "concern", return_value=None):
+                self.hub._tell_again(sim, self.hub.told["sim"]["last_ms"] + TELL_AGAIN_MS)
+        self.assertEqual(delivered[-1][1], call, delivered)
+        again = [e["detail"].get("alert") for e in self.hub.timeline.entries
+                 if e["kind"] == "alert.told_again" and e.get("gateway") == "sim"]
+        self.assertEqual(again[-1:], [call], "kept under the call's id")
+        rows = self.client.get("/api/incidents?gateway=sim&days=1").json()
+        self.assertEqual([(r["told"], r["end_ms"]) for r in rows if r["voice"]], [(2, None)], rows)
+
     def test_the_page_hears_how_many_concerns_are_open(self):
         sim = self.hub.states["sim"]
         self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["open"], 0)

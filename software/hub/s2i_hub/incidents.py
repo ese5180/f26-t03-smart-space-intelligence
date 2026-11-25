@@ -14,12 +14,17 @@ def _key(detail):
         # a call for help told again as a real alarm of its own: its own row, by its alert, which another call's rule
         # switched off does not end (review of P3AH)
         return f"voice:{detail['alert']}"
+    if not detail.get("rule") and detail.get("track") is not None and detail.get("lineage") is not None:
+        # a care watch's concern, by which concern it is: two people down at once are two rows, each with its own
+        # reminders and end (review of P3AJ). Kept before concerns said which, they are one, as they were
+        return f"care:{detail['lineage']}"
     return detail.get("rule") or ("voice" if detail.get("track") is None else "care")
 
 
 def _row(entry, key, detail, t_ms):
     voice = key.startswith("voice")
-    return {"id": entry["id"], "rule": "voice" if voice else key, "place": detail.get("place"), "name": detail.get("name"),
+    rule = "voice" if voice else "care" if key.startswith("care:") else key
+    return {"id": entry["id"], "rule": rule, "place": detail.get("place"), "name": detail.get("name"),
             "floor": False, "voice": voice, "since_ms": t_ms - detail.get("still_s", 0) * 1000,
             "asked_ms": None, "alarm_ms": None, "told": 0, "said_fine": False, "waved": False, "called_again": 0,
             "end_ms": None, "reason": None, "by": None, "alert": None}

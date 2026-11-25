@@ -1479,6 +1479,45 @@ class PrivateAreas(unittest.TestCase):
             hub._tell_again(state, 630_400)
             self.assertEqual([(kind, d.get("alert")) for kind, d in noted], [("alert.told_again", 3)])
 
+    def test_two_people_down_at_once_are_two_rows_in_alerts(self):
+        """Review of P3AJ: two falls in one room, alerts 1 and 2: one row, the second's reminder and end nowhere."""
+        from s2i_hub.incidents import incidents
+        one = {"track": 1, "floor": True, "lineage": 10, "began_ms": 0}
+        two = {"track": 4, "floor": True, "lineage": 20, "began_ms": 60_000}
+        entries = [
+            {"id": 1, "kind": "care.alert", "t_ms": 139_900, "detail": {**one, "still_s": 120, "alert": 1}},
+            {"id": 2, "kind": "care.alert", "t_ms": 199_900, "detail": {**two, "still_s": 120, "alert": 2}},
+            {"id": 3, "kind": "alert.told_again", "t_ms": 499_900, "detail": {"times": 3, "alert": 2}},
+            {"id": 4, "kind": "care.cleared", "t_ms": 520_000, "detail": {**one, "reason": "upright", "alert": 1}},
+            {"id": 5, "kind": "care.cleared", "t_ms": 600_000,
+             "detail": {**two, "track": 7, "reason": "acknowledged", "by": "Night staff", "alert": 2}},
+        ]
+        rows = {row["alert"]: row for row in incidents(entries)}
+        self.assertEqual(sorted(rows), [1, 2])
+        self.assertEqual((rows[1]["told"], rows[1]["reason"]), (1, "upright"))
+        self.assertEqual((rows[2]["told"], rows[2]["reason"], rows[2]["by"], rows[2]["rule"]), (2, "acknowledged", "Night staff", "care"))
+
+    def test_the_reminders_go_back_to_the_call_when_a_later_fall_ends(self):
+        """Review of P3AJ: the raised call (2) still unanswered, a later fall (3) took the reminders and got up: the next
+        reminder went out under 3, which had ended, counted to no row."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}
+            hub._record = lambda *args: None
+            hub._kept = lambda *args: False
+            hub._deliver = lambda *args, **kwargs: None
+            call = hub._raise_call(state, 145_000)
+            hub.help_open.add("gw-1")
+            hub.help_raised["gw-1"] = call
+            fall = {"track": 5, "floor": True, "still_s": 120, "watch_id": 31, "lineage": 30, "began_ms": 210_400}
+            hub._send_alert(state, fall, rehearsal=False)
+            self.assertNotEqual(hub.told["gw-1"]["alert"], call)
+            hub._notes(state, [("care.cleared", {"track": 5, "watch_id": 31, "lineage": 30, "began_ms": 210_400,
+                                                 "reason": "upright"})], 354_500)
+            self.assertEqual(hub.told["gw-1"]["alert"], call, "the reminders are the call's again")
+            self.assertEqual(hub.alert_states["gw-1"]["id"], call, "and what the page and the voice say")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch

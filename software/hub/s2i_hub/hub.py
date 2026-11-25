@@ -320,6 +320,7 @@ class Hub:
         self.help_raised = {}
         # gateway id -> {concern (alert_key): the id of the alert sent for it}: its end says which alert it ended
         self.alert_of = {}
+        self.alert_by_id = {}     # alert id -> its state (alert_states'), to go back to when a later one ends first
         self.alert_real = {}      # gateway id -> whether the room's current alert (alert_states) is a real one
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
@@ -875,6 +876,7 @@ class Hub:
                 ended = (self.alert_of.get(state.id) or {}).pop(self._alert_key(detail), None)
                 if ended is not None:
                     detail = {**detail, "alert": ended}
+                    self._rebind(state, ended)
             rehearsal = kind.startswith("care.") and self._judge_rehearsal(state, kind, detail, now)
             calling = kind == "care.called_again" and self._call_again_due(state.id, now)
             raised = None
@@ -1275,6 +1277,29 @@ class Hub:
         return (bool(self.alert_real.get(state.id)) and current is not None and told.get("alert") == current
                 and current not in self.looked)
 
+    def _rebind(self, state, ended):
+        """An alarm that had the room's reminders ended (up, out of the concern) while another real one is still open:
+        the reminders, and what the voice and the page say, are that one's again, the call for help raised as its own
+        alarm or the latest real alarm left. They went on under the alarm that had ended, counted to no row (review of
+        P3AJ)."""
+        told = self.told.get(state.id)
+        if told is None or told.get("alert") != ended:
+            return
+        left = [alert for alert in (self.alert_of.get(state.id) or {}).values() if alert not in self.looked]
+        if state.id in self.help_open and self.help_raised.get(state.id) is not None:
+            left.append(self.help_raised[state.id])
+        left = [alert for alert in left if alert in self.alert_by_id and alert != ended]
+        if not left:
+            return
+        back = max(left)
+        told["alert"] = back
+        self.alert_states[state.id] = self.alert_by_id[back]
+        self.alert_real[state.id] = True
+        if self.alert_by_id[back].get("staff_last") is not None:
+            self.staff_last[state.id] = self.alert_by_id[back]["staff_last"]
+        else:
+            self.staff_last.pop(state.id, None)
+
     @staticmethod
     def _alert_key(detail):
         """Which concern an alert was sent for: a care watch's by the concern it is (its lineage and when it began), a
@@ -1346,6 +1371,7 @@ class Hub:
                 # for it (reviews of ab2cf17 and 09ac4cd). The page shows the last of them.
                 self.staff_last[state.id] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
                                              "all_failed": all(error for error in went.values())}
+                current["staff_last"] = self.staff_last[state.id]   # kept with it, for going back to it (_rebind)
                 if current["state"] != "sent":
                     current["state"] = "sent" if any(error is None for error in went.values()) else "failed"
             if not urgent or wait_s is None or not any(error for error in went.values()):
@@ -1356,6 +1382,10 @@ class Hub:
         """A new alert in this room, and what is known of its message to staff. Returns its id."""
         self.alert_count += 1
         self.alert_states[gateway_id] = {"id": self.alert_count, "state": value, "since_ms": wall_ms()}
+        self.alert_by_id[self.alert_count] = self.alert_states[gateway_id]
+        if len(self.alert_by_id) > 512:   # those long over
+            for old in sorted(self.alert_by_id)[:-256]:
+                del self.alert_by_id[old]
         self.room_alerts.setdefault(gateway_id, []).append(self.alert_count)
         self.staff_last.pop(gateway_id, None)   # nothing is known yet of this one's messages
         return self.alert_count
