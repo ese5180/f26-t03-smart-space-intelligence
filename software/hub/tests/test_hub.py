@@ -363,6 +363,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual([(r["by"], r["reason"]) for r in voice], [("Night staff", "acknowledged")], rows)
         self.assertEqual([r["reason"] for r in rows if not r["voice"]], ["upright"])
 
+    def test_a_raised_call_stays_open_in_alerts_until_its_own_answer(self):
+        """Review of P3AH: another call for help, then care switched off, ended the raised call's row as "off"."""
+        sim = self.hub.states["sim"]
+        now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 600_000
+        self.hub._deliver = lambda *args, **kwargs: None
+        with mock.patch.object(sim, "kind", "gateway"):
+            with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=[True, False, False, False, False]):
+                self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 120})], now - 343_600)
+                self.hub._notes(sim, [("care.called_again", {"track": None})], now - 342_000)
+                self.hub._notes(sim, [("care.cleared", {"track": 2, "floor": True, "reason": "upright"})], now - 324_500)
+                self.hub._notes(sim, [("care.alert", {"track": None, "voice": "help", "still_s": 0})], now - 301_000)
+                self.hub._notes(sim, [("care.cleared", {"track": None, "reason": "off"})], now - 300_000)
+            rows = self.client.get("/api/incidents?gateway=sim&days=1").json()
+            raised = [r for r in rows if r["voice"] and r["end_ms"] is None]
+            self.assertEqual(len(raised), 1, rows)
+            self.hub.help_open.add("sim")
+            self.hub.acknowledge_care("sim", by="Night staff")
+        rows = self.client.get("/api/incidents?gateway=sim&days=1").json()
+        voice = sorted((r["reason"], r["by"]) for r in rows if r["voice"])
+        self.assertEqual(voice, [("acknowledged", "Night staff"), ("off", None)], rows)
+
     def test_the_page_hears_how_many_concerns_are_open(self):
         sim = self.hub.states["sim"]
         self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["open"], 0)

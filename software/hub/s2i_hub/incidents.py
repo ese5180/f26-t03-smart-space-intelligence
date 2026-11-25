@@ -10,12 +10,17 @@ KINDS = ("care.check", "care.alert", "care.cleared", "care.unknown", "care.said_
 
 
 def _key(detail):
+    if detail.get("raised") and detail.get("alert") is not None:
+        # a call for help told again as a real alarm of its own: its own row, by its alert, which another call's rule
+        # switched off does not end (review of P3AH)
+        return f"voice:{detail['alert']}"
     return detail.get("rule") or ("voice" if detail.get("track") is None else "care")
 
 
 def _row(entry, key, detail, t_ms):
-    return {"id": entry["id"], "rule": key, "place": detail.get("place"), "name": detail.get("name"),
-            "floor": False, "voice": key == "voice", "since_ms": t_ms - detail.get("still_s", 0) * 1000,
+    voice = key.startswith("voice")
+    return {"id": entry["id"], "rule": "voice" if voice else key, "place": detail.get("place"), "name": detail.get("name"),
+            "floor": False, "voice": voice, "since_ms": t_ms - detail.get("still_s", 0) * 1000,
             "asked_ms": None, "alarm_ms": None, "told": 0, "said_fine": False, "waved": False, "called_again": 0,
             "end_ms": None, "reason": None, "by": None}
 

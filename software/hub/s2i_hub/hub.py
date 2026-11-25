@@ -316,7 +316,8 @@ class Hub:
         # real alarm sent: nothing after judges them the rehearsal's again (review of P3Z)
         self.made_real = {}
         self.help_open = set()    # rooms where a call for help out loud was heard and nobody has said they looked since
-        self.help_raised = set()  # of those, where it was told again with no real alarm open, a real alarm of its own
+        # of those, where it was told again with no real alarm open, a real alarm of its own: gateway id -> its alert id
+        self.help_raised = {}
         self.alert_real = {}      # gateway id -> whether the room's current alert (alert_states) is a real one
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
@@ -868,11 +869,14 @@ class Hub:
         for kind, detail in notes:
             rehearsal = kind.startswith("care.") and self._judge_rehearsal(state, kind, detail, now)
             calling = kind == "care.called_again" and self._call_again_due(state.id, now)
+            raised = None
             if calling and state.kind == "gateway" and not self._real_open(state):
-                # told again with no real alarm open, it is the room's real alarm (_send_spoken): so said where it is
-                # kept, History's Alerts make it a row of its own, and its answer ends it (review of P3AG)
-                detail = {**detail, "raised": True}
-                self.help_raised.add(state.id)
+                # told again with no real alarm open, it is the room's real alarm (_raise_call): so said where it is
+                # kept, with its own alert id, History's Alerts make it a row of its own that only its answer ends
+                # (reviews of P3AG, P3AH: a later call's rule switched off ended it; its answer said a later fall's id)
+                raised = self._raise_call(state, now)
+                detail = {**detail, "raised": True, "alert": raised}
+                self.help_raised[state.id] = raised
             if kind == "care.alert" and state.kind != "replay":
                 told = self.told.get(state.id)
                 if told is None:
@@ -901,7 +905,7 @@ class Hub:
             if kind == "care.said_fine" and detail.get("stage") == "alert":
                 steps.append(("spoken", self._send_spoken, state, "They have since said out loud that they are fine. Please still go and look."))
             if calling:
-                steps.append(("spoken", self._send_spoken, state, "They are still calling for help.", True, now))
+                steps.append(("spoken", self._send_spoken, state, "They are still calling for help.", True, now, raised))
             if self.voice and kind.startswith("care."):
                 steps.append(("voice", self.voice.care, state.id, kind, detail, now))
             if director:
@@ -982,7 +986,7 @@ class Hub:
             # someone looked: a call for help is answered. A rule switched off is not: the night rule off ended it,
             # and the fall after went out as the rehearsal's (review of P3AC)
             self.help_open.discard(state.id)
-            self.help_raised.discard(state.id)
+            self.help_raised.pop(state.id, None)
         return owned
 
     def _room_real(self, state, detail):
@@ -1255,7 +1259,18 @@ class Hub:
         return (bool(self.alert_real.get(state.id)) and current is not None and told.get("alert") == current
                 and current not in self.looked)
 
-    def _send_spoken(self, state, words, calling=False, now=None):
+    def _raise_call(self, state, now=None):
+        """A call for help told again with no real alarm open: the room's real alarm now, with a state of its own and the
+        reminders its. Returns its alert id."""
+        notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
+        alert = self._alert_state(state.id, "trying" if notify_set else "none")
+        self.alert_real[state.id] = True
+        when = wall_ms() if now is None else now
+        told = self.told.setdefault(state.id, {"since_ms": when, "last_ms": when, "times": 0})
+        told["alert"], told["last_ms"] = alert, when
+        return alert
+
+    def _send_spoken(self, state, words, calling=False, now=None, raised=None):
         """What the speaker node heard, once staff are already on their way. calling: a call for help told again. With
         no real alarm open in the room (the rehearsal's only), it is the room's real one now: a state of its own, what
         the voice and the page say of it, its reminders. Sent settling nothing, its failing went unseen behind the
@@ -1263,19 +1278,16 @@ class Hub:
         practice = state.kind == "simulator"
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
-        alert, settles = None, True
-        if not practice and self._real_open(state):
+        alert, settles = raised, True
+        if raised is not None:
+            pass   # the real alarm this call was raised as (_notes, _raise_call)
+        elif not practice and self._real_open(state):
             # of the room's real alarm open: looked at, it is not sent, as that alarm's own messages are not. Whatever
             # comes of it says nothing of how that alarm's own message went (review of P3AF)
             alert = (self.alert_states.get(state.id) or {}).get("id")
             settles = False
         elif calling and not practice:
-            notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
-            alert = self._alert_state(state.id, "trying" if notify_set else "none")
-            self.alert_real[state.id] = True
-            when = wall_ms() if now is None else now
-            told = self.told.setdefault(state.id, {"since_ms": when, "last_ms": when, "times": 0})
-            told["alert"], told["last_ms"] = alert, when
+            alert = self._raise_call(state, now)
         room = self.settings["room_name"]
         self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}",
                       urgent=not practice, care=True, alert=alert, settles=settles)
@@ -1904,17 +1916,19 @@ class Hub:
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
         notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
-        voiced = any(kind == "care.cleared" and detail.get("track") is None and not detail.get("rule")
-                     for kind, detail in notes)
-        if gateway_id in self.help_open and not voiced and (
-                gateway_id in self.help_raised or not any(kind == "care.cleared" for kind, _ in notes)):
-            # only a call for help open, up and out of the concern it came with: its answer was kept nowhere, who
-            # looked nor when (review of P3AF). Nor, told again as a real alarm of its own, beside the concern it came
-            # with, whose answer is that concern's (review of P3AG). Once, beside what the care watch and the rest rules
-            # end themselves
-            notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "reason": "acknowledged",
-                                           "alert": (self.told.get(gateway_id) or {}).get("alert")}))
-        self.help_raised.discard(gateway_id)
+        was_raised = gateway_id in self.help_raised
+        raised = self.help_raised.pop(gateway_id, None)
+        if gateway_id in self.help_open:
+            if was_raised:
+                # told again as a real alarm of its own: its answer ends its own row, under its own id, whatever else
+                # this ends (reviews of P3AG, P3AH: its answer said a later fall's id)
+                notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "raised": True,
+                                               "reason": "acknowledged", "alert": raised}))
+            elif not any(kind == "care.cleared" for kind, _ in notes):
+                # only a call for help open, up and out of the concern it came with: its answer was kept nowhere, who
+                # looked nor when (review of P3AF). Once, beside what the care watch and the rest rules end themselves
+                notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "reason": "acknowledged",
+                                               "alert": (self.told.get(gateway_id) or {}).get("alert")}))
         # every alert of the room since it was last looked at, which this ends: only the latest was, and an earlier one
         # was tried again (review 11, B-102). One after this is new.
         self.looked.extend(self.room_alerts.pop(gateway_id, []))

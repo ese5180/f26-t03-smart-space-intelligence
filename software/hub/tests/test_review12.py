@@ -1361,13 +1361,76 @@ class PrivateAreas(unittest.TestCase):
             hub.told[room.state.id] = {"since_ms": 145_000, "last_ms": 145_000, "times": 1, "alert": 2}
             hub.help_open = getattr(hub, "help_open", set())
             hub.help_open.add(room.state.id)
-            hub.help_raised = getattr(hub, "help_raised", set())
-            hub.help_raised.add(room.state.id)
+            if isinstance(getattr(hub, "help_raised", None), set):   # P3AG kept only that it was
+                hub.help_raised.add(room.state.id)
+            else:
+                hub.help_raised = {room.state.id: 2}
             noted = []
             hub._notes = lambda st, notes, now: noted.extend(notes)
             hub.acknowledge_care(room.state.id, by="Night staff")
             cleared = [(d.get("track"), d.get("voice"), d.get("by")) for kind, d in noted if kind == "care.cleared"]
             self.assertEqual(sorted(cleared, key=str), sorted([(1, None, "Night staff"), (None, "help", "Night staff")], key=str))
+
+    def test_a_raised_call_is_ended_only_by_its_answer_in_alerts(self):
+        """Review of P3AH: a raised call (id 2) still told again; another call at 186 s, and care switched off at 187 s
+        ended the raised call's row as "off"; its answer at 487 s was nowhere in Alerts."""
+        from s2i_hub.incidents import incidents
+        entries = [
+            {"id": 1, "kind": "care.alert", "t_ms": 143_400, "detail": {"track": 1, "floor": True, "still_s": 120}},
+            {"id": 2, "kind": "care.called_again", "t_ms": 145_000, "detail": {"track": None, "raised": True, "alert": 2}},
+            {"id": 3, "kind": "care.cleared", "t_ms": 162_500, "detail": {"track": 1, "reason": "upright"}},
+            {"id": 4, "kind": "care.alert", "t_ms": 186_000, "detail": {"track": None, "voice": "help", "still_s": 0}},
+            {"id": 5, "kind": "care.cleared", "t_ms": 187_000, "detail": {"track": None, "reason": "off"}},
+        ]
+        raised = [row for row in incidents(entries) if row["voice"] and row["alarm_ms"] == 145_000]
+        self.assertEqual((len(raised), raised[0]["end_ms"]), (1, None), "still open at 486 s")
+        entries.append({"id": 6, "kind": "care.cleared", "t_ms": 487_000,
+                        "detail": {"track": None, "voice": "help", "raised": True, "alert": 2, "reason": "acknowledged",
+                                   "by": "Night staff"}})
+        rows = incidents(entries)
+        raised = [row for row in rows if row["voice"] and row["alarm_ms"] == 145_000]
+        self.assertEqual((raised[0]["end_ms"], raised[0]["by"], raised[0]["rule"]), (487_000, "Night staff", "voice"))
+        other = [row for row in rows if row["voice"] and row["alarm_ms"] == 186_000]
+        self.assertEqual(other[0]["reason"], "off", "the other call's row ended as it did")
+
+    def test_a_raised_calls_answer_keeps_its_own_alert_id(self):
+        """Review of P3AH: a later fall took the room's reminders (id 3); the raised call's answer said id 3, not 2."""
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(2_000, [{"id": 1, **ON_FLOOR, "z_mm": -170}], 0, step=200)
+            hub.states[room.state.id] = room.state
+            hub.told[room.state.id] = {"since_ms": 330_400, "last_ms": 330_400, "times": 1, "alert": 3}
+            hub.help_open = getattr(hub, "help_open", set())
+            hub.help_open.add(room.state.id)
+            if isinstance(getattr(hub, "help_raised", None), set):
+                hub.help_raised.add(room.state.id)
+            else:
+                hub.help_raised = {room.state.id: 2}
+            noted = []
+            hub._notes = lambda st, notes, now: noted.extend(notes)
+            hub.acknowledge_care(room.state.id, by="Night staff")
+            voiced = [d for kind, d in noted if kind == "care.cleared" and d.get("voice") == "help"]
+            self.assertEqual([d.get("alert") for d in voiced], [2], noted)
+
+    def test_a_raised_call_is_kept_with_its_own_alert_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}
+            kept, sent = [], []
+            hub._record = lambda st, kind, detail, now: kept.append((kind, detail))
+            hub._kept = lambda *args: True
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None, **rest: sent.append(alert)
+            hub.alert_states["gw-1"] = {"id": 7, "state": "sent", "since_ms": 0}
+            hub.alert_real["gw-1"] = False
+            hub.told["gw-1"] = {"since_ms": 143_400, "last_ms": 143_400, "times": 1, "alert": 7}
+            hub._notes(state, [("care.called_again", {"track": None})], 145_000)
+            raised = hub.alert_states["gw-1"]["id"]
+            self.assertNotEqual(raised, 7)
+            self.assertEqual([(kind, d.get("raised"), d.get("alert")) for kind, d in kept], [("care.called_again", True, raised)])
+            self.assertEqual(sent, [raised], "its message under its own id")
 
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
