@@ -68,7 +68,7 @@ static void watchdog_feed(void)
 int main(void)
 {
 	const struct flash_area *secondary;
-	int err = flash_area_open(FIXED_PARTITION_ID(slot1_partition), &secondary);
+	int err = flash_area_open(PARTITION_ID(slot1_partition), &secondary);
 	bool flash_ready = err == 0 && device_is_ready(secondary->fa_dev);
 
 	LOG_INF("S2I gateway %s; stage=%s; source=none", APP_VERSION_STRING,

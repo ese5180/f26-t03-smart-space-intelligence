@@ -63,6 +63,7 @@ HEARD_IN = contextvars.ContextVar("heard_in", default=None)
 # within the HEARING_MOST_MS a sentence is worked on (review of P3AS: 10 s and 8 s for each clause)
 DEADLINE = contextvars.ContextVar("deadline", default=None)
 SENTENCE_BUDGET_S = 18
+CLOSE_WAIT_S = 15            # a shut-down assistant waits this long for its loader; past it, the loader stands aside
 
 
 def chime():
@@ -143,6 +144,14 @@ class VoiceService:
         self._settle_again = False       # the loader is to look at the settings once more before it stops
         self._failed_for = None          # the (mode, address, model) whose loading failed last, kept from again a while
         self.closed = False              # shut down: this one loads and lets go of nothing more (review of P3AT)
+        # which assistant this is: one made after it takes the model over (Hub.llm_lock; review of P3AU)
+        made = getattr(hub, "llm_generation", 0)
+        self.generation = (made if isinstance(made, int) else 0) + 1
+        try:
+            hub.llm_generation = self.generation
+        except AttributeError:
+            pass
+        self._own_lock = None
         self.llm_loaded = False          # on the graphics card, warmed or not: what energy saving lets go
         self.llm_failed = False          # the last loading did not end loaded and warmed: tried again after LLM_CHECK_S
         self.model_task = getattr(self, "model_task", None)   # loading or letting go of it
@@ -327,11 +336,36 @@ class VoiceService:
             # it stayed on the graphics card (review of P3AS)
             self._idle_later()
 
+    def _backend_lock(self):
+        """The Hub's one lock for the model's backend; a lock of this assistant's own with no Hub that keeps one."""
+        try:
+            lock = self.hub.llm_lock()
+        except Exception:   # noqa: BLE001 - a stand-in Hub (tests): this assistant's own
+            lock = None
+        if not isinstance(lock, asyncio.Lock):
+            if self._own_lock is None:
+                self._own_lock = asyncio.Lock()
+            lock = self._own_lock
+        return lock
+
+    def _superseded(self):
+        """A later assistant has been made: the model is its to load and let go."""
+        latest = getattr(self.hub, "llm_generation", self.generation)
+        return isinstance(latest, int) and latest != self.generation
+
     async def _settle_once(self):
-        """Loads or lets go once, as wanted now; returns whether it was wanted."""
+        """Loads or lets go once, as wanted now; returns whether it was wanted. Under the Hub's one lock, and only while
+        this is the latest assistant: an earlier one's loading, run on past its shut-down, warmed and let go beside the
+        next one's (review of P3AU)."""
+        async with self._backend_lock():
+            return await self._settle_held()
+
+    async def _settle_held(self):
         url, model = self.settings["llm_url"], self.settings["llm_model"]
         backend = self._llm()
-        if self._wanted_now():
+        if self._superseded():
+            return self._wanted_now()   # nothing here: the latest assistant settles it
+        if self._wanted_now() and not self.closed:
             if self.llm_ready:
                 return True
             key = self._model_key()
@@ -339,6 +373,13 @@ class VoiceService:
                 return True   # this very one failed a moment ago: not again yet. Another model or address is tried at once
             self.llm_problem = await asyncio.to_thread(backend.ensure, url, model)
             self.llm_loaded = self.llm_problem is None
+            if self.closed or self._superseded():
+                # shut down while it loaded: a later assistant settles the model; with none (the assistant turned off),
+                # it is let go here, not left on the graphics card
+                if self.llm_loaded and not self._superseded():
+                    await asyncio.to_thread(backend.release, url, model)
+                self._ready_for, self.llm_loaded = None, False
+                return False
             # its first request after loading is not a sentence's: warmed, a sentence's time is its own (11/25)
             warmed = self.llm_loaded and await llm.warm(backend.url_for(url), model)
             self._ready_for = key if warmed else None   # this model at this address; changed meanwhile, loaded again
@@ -466,7 +507,7 @@ class VoiceService:
         task = self.model_task
         if task is not None and not task.done():
             try:
-                await asyncio.wait_for(asyncio.shield(task), 15)
+                await asyncio.wait_for(asyncio.shield(task), CLOSE_WAIT_S)
             except Exception:   # noqa: BLE001 - a loading stuck past this is left; nothing of it follows (closed)
                 pass
         if self.worker:

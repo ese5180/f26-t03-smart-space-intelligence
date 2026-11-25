@@ -59,8 +59,9 @@ WizardStyle=modern
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 SetupLogging=yes
-; the install folder's own disk: the package installed there. The temp folder's disk, the download and the package
-; unpacked, is checked before anything is downloaded (SpaceProblem), and both together when they are one disk
+; the install folder's own disk: the package installed there, and 5% as install.ps1 asks. The temp folder's disk,
+; the download and the package unpacked, is checked before anything is downloaded (SpaceProblem), and both together when
+; they are one disk
 ExtraDiskSpaceRequired={#PackageBytes}
 
 [Messages]
@@ -112,7 +113,7 @@ begin
   TempDisk := ExtractFileDrive(ExpandConstant('{tmp}'));
   AppDisk := ExtractFileDrive(Dir);
   TempNeeds := {#DownloadBytes} + {#PackageBytes};
-  AppNeeds := {#PackageBytes};
+  AppNeeds := {#PackageBytes} + {#PackageBytes} div 20;   // as install.ps1 asks: the package and 5% (review of P3AU)
   if CompareText(TempDisk, AppDisk) = 0 then
   begin
     TempNeeds := TempNeeds + AppNeeds;

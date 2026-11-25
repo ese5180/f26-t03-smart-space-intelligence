@@ -546,6 +546,27 @@ class ApiTests(unittest.TestCase):
         changes = [e["detail"] for e in self.hub.timeline.list("sim") if e["kind"] == "settings.safety"]
         self.assertEqual(changes, [{"what": "care", "on": False}, {"what": "sensing", "on": False}, {"what": "care", "on": True}])
 
+    def test_turning_the_assistant_off_lets_the_language_model_go(self):
+        """Review of P3AU: with the assistant turned off and none after it, nothing let the model go."""
+        import asyncio as aio
+        backend = mock.Mock()
+        self.hub.llm = backend
+        old = mock.Mock(shut_down=mock.AsyncMock())
+        self.hub.voice = old
+        self.hub.settings["voice"]["enabled"] = False
+
+        async def turn_off():
+            self.hub.voice_wanted += 1
+            await self.hub._restart_voice(self.hub.voice_wanted)
+            for _ in range(100):
+                if backend.release.called:
+                    break
+                await aio.sleep(.01)
+        aio.run(turn_off())
+        old.shut_down.assert_awaited_once()
+        self.assertIsNone(self.hub.voice)
+        backend.release.assert_called_once()
+
     def test_performance_mode_is_a_setting_of_its_own(self):
         """The user, 11/25: a switch for performance (the models kept on the graphics card) or energy saving."""
         self.assertFalse(self.client.get("/api/settings").json()["voice"]["keep_loaded"], "energy saving at first")

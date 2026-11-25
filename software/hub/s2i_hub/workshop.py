@@ -864,10 +864,15 @@ class Workshop:
         # only what is left, so the radar never waits in its bootloader much past it (review of P3AT: 66 looks of up
         # to 30 s each)
         until = time.monotonic() + UF2_WAIT_S
-        while owner is None and time.monotonic() < until:
-            owner = (usb_drive_serials(timeout=max(1.0, until - time.monotonic())) or {}).get(drive_letter(drives[0]))
-            if owner is None:
-                time.sleep(TOUCH_S)
+        left = UF2_WAIT_S
+        while owner is None and left > 0:
+            # the last look and the pause after it too have only what is left (review of P3AU: at least 0.1 s and a
+            # whole pause were given past it)
+            owner = (usb_drive_serials(timeout=left) or {}).get(drive_letter(drives[0]))
+            left = until - time.monotonic()
+            if owner is None and left > 0:
+                time.sleep(min(TOUCH_S, left))
+                left = until - time.monotonic()
         if owner is None:
             # one board or several: never written by a guess (review of P3AS). It waits in its bootloader, open as a
             # drive: copying the file onto it by hand, or unplugging it and plugging it back in, ends that

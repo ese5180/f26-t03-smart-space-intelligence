@@ -39,6 +39,39 @@ class Bluetooth(unittest.IsolatedAsyncioTestCase):
                 return made, error
         return made, None
 
+    async def test_a_gateway_busy_with_a_cloud_download_is_refused_in_plain_words(self):
+        """Review of P3AU: the gateway refuses an upload, erase or mark (EBUSY) while a cloud release downloads into the
+        same slot; the person is told why and when to try again, not an error code."""
+        from smp import header
+        from smp.error import MGMT_ERR
+        from smp.image_management import ImageManagementErrorV1
+        from smpclient.exceptions import SMPUploadError
+
+        class Answer(ImageManagementErrorV1):
+            _OP = header.OP.WRITE_RSP
+            _GROUP_ID = header.GroupId.IMAGE_MANAGEMENT
+            _COMMAND_ID = header.CommandId.ImageManagement.UPLOAD
+        busy = Answer(rc=MGMT_ERR.EBUSY)
+        link = ota.BleLink({"address": "AA:01"})
+
+        async def refused(*args, **kwargs):
+            raise SMPUploadError(busy)
+            yield 0
+        link.client = mock.Mock(upload=refused)
+        with self.assertRaises(ota.Refused) as caught:
+            await link.send(b"x", False, lambda offset: None)
+        self.assertIn("downloading a cloud release", str(caught.exception))
+        self.assertIn("Try again in a few minutes", str(caught.exception))
+        link.client = mock.Mock(request=mock.AsyncMock(return_value=busy))
+        with self.assertRaises(ota.Refused) as caught:
+            await link.trial("00")
+        self.assertIn("downloading a cloud release", str(caught.exception))
+        other = Answer(rc=MGMT_ERR.EINVAL)
+        link.client = mock.Mock(request=mock.AsyncMock(return_value=other))
+        with self.assertRaises(ota.Refused) as caught:
+            await link.trial("00")
+        self.assertIn("The gateway refused", str(caught.exception))
+
     async def test_a_gateway_that_does_not_say_its_address_is_never_reached_over_bluetooth(self):
         """Before 11/24, the one gateway on the air running this room's version was used once the person said every
         other was off (alone): its name and version were all that said which it was. Now not at all, whatever is said."""

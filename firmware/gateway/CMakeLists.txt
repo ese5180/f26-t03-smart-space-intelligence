@@ -4,6 +4,10 @@ project(s2i_gateway)
 
 target_sources(app PRIVATE src/main.c)
 target_sources_ifdef(CONFIG_S2I_SERVICES app PRIVATE src/services.c)
+if(CONFIG_S2I_SERVICES)
+  # services.c reads MCUmgr's image upload check (img_mgmt.h), whose header includes MCUboot's bootutil headers
+  target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+endif()
 target_sources_ifdef(CONFIG_S2I_TRANSPORT app PRIVATE src/transport.c)
 target_sources_ifdef(CONFIG_S2I_BLE_RECEIVER app PRIVATE src/ble_receiver.c)
 zephyr_include_directories(config)

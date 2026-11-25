@@ -720,6 +720,39 @@ class RadarNode(Bench):
         self.assertIn("Windows did not say", result["words"])
         self.assertTrue(asked and max(asked[1:] or [0]) <= max(1.0, workshop.UF2_WAIT_S), asked)
 
+    async def test_finding_the_drives_owner_ends_at_its_time_to_the_last_look(self):
+        """Review of P3AU: the last look was given at least 0.1 s (1 s before), and a whole pause after it, past
+        UF2_WAIT_S. Each look here takes all the time it is given, on a clock of the test's own (Windows' monotonic
+        clock moves in steps of about 16 ms)."""
+        import time
+        self.plugged(["COM8"], drive_owner="")
+        clock = [100.0]
+        looks = []   # (when, timeout) of each look after the touch
+
+        class Clock:
+            def __getattr__(self, name):
+                return getattr(time, name)
+
+            @staticmethod
+            def monotonic():
+                return clock[0]
+
+            @staticmethod
+            def sleep(seconds):
+                clock[0] += max(0.0, seconds)
+
+        def slow(timeout=30):
+            if self.touched:   # the look before the touch, whether Windows says at all, is not this wait's
+                looks.append((clock[0], timeout))
+                clock[0] += max(0.0, timeout)
+            return {}
+        mock.patch.object(workshop, "time", Clock()).start()
+        mock.patch.object(workshop, "usb_drive_serials", slow).start()
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("Windows did not say", result["words"])
+        self.assertTrue(looks, "looked at least once")
+        self.assertLessEqual(clock[0] - looks[0][0], workshop.UF2_WAIT_S + 1e-9, looks)
+
     async def test_where_windows_cannot_say_the_radar_is_not_restarted(self):
         self.plugged(["COM8"], drive_owner="NONE")
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")

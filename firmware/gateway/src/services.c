@@ -29,6 +29,11 @@
 #include <memfault/core/platform/core.h>
 #include <dfu/dfu_target.h>
 #include <net/fota_download.h>
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
+#include <zephyr/mgmt/mcumgr/mgmt/mgmt_defines.h>
+#include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt.h>
+#include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt_callbacks.h>
 #include <psa/crypto.h>
 #include "services.h"
 #ifdef CONFIG_S2I_TRANSPORT
@@ -113,6 +118,116 @@ static atomic_t cloud_kept = ATOMIC_INIT(-1);  /* as last written to flash; -1 n
  * "off" had been answered, and come back on at the next restart (review of P3AS) */
 static K_MUTEX_DEFINE(cloud_lock);
 
+/* The second slot has two writers: a Memfault release the gateway downloads itself, and an image a Hub sends over
+ * Bluetooth (MCUmgr). One holds the slot at a time, from before its first write until it is done with it, and the
+ * other is refused meanwhile, so neither writes over, or marks to start, what the other wrote. The switch alone did not
+ * do it: a download under way when cloud updates were turned off went on writing the slot a Hub could upload to at once
+ * (review of P3AU). */
+BUILD_ASSERT(IS_ENABLED(CONFIG_MCUMGR_SMP_COMMAND_STATUS_HOOKS) && IS_ENABLED(CONFIG_MCUMGR_GRP_IMG_UPLOAD_CHECK_HOOK),
+	     "cloud releases and a Hub's uploads share the second slot: the MCUmgr hooks that keep them apart are needed");
+enum slot_holder { SLOT_FREE, SLOT_CLOUD, SLOT_HUB };
+#define HUB_SLOT_HOLD_MS (5 * 60 * 1000)   /* a Hub holds it this long after its last image command */
+static K_MUTEX_DEFINE(slot_lock);
+static enum slot_holder slot_holder;
+static int64_t hub_slot_ms;          /* the Hub's last image command, k_uptime_get() */
+static uint32_t cloud_holds;         /* how many times the cloud has held the slot since this boot */
+static uint32_t hub_upload_holds;    /* cloud_holds when the Hub's upload under way began at offset 0 */
+
+#ifdef CONFIG_MEMFAULT_ZEPHYR_FOTA_BACKEND_NCS
+/* The upload thread, before a release check: true, the slot is the cloud's until its download ends. */
+static bool cloud_take_slot(void)
+{
+	bool took = false;
+
+	k_mutex_lock(&slot_lock, K_FOREVER);
+	if (slot_holder == SLOT_CLOUD) {
+		LOG_INF("Memfault release check skipped: a release is still downloading");
+	} else if (slot_holder == SLOT_HUB && k_uptime_get() - hub_slot_ms < HUB_SLOT_HOLD_MS) {
+		LOG_INF("Memfault release check skipped: a Hub is updating this gateway");
+	} else if (!boot_is_img_confirmed() || mcuboot_swap_type() != BOOT_SWAP_TYPE_NONE) {
+		/* a trial not yet kept has the software to go back to in the second slot; a marked image waits to start */
+		LOG_INF("Memfault release check skipped: the second slot holds a way back or an image waiting to start");
+	} else {
+		slot_holder = SLOT_CLOUD;
+		cloud_holds++;
+		took = true;
+	}
+	k_mutex_unlock(&slot_lock);
+	return took;
+}
+#endif
+
+/* The cloud's download has ended, or never began: a Hub may write the slot again. */
+static void cloud_give_slot(void)
+{
+	k_mutex_lock(&slot_lock, K_FOREVER);
+	if (slot_holder == SLOT_CLOUD) { slot_holder = SLOT_FREE; }
+	k_mutex_unlock(&slot_lock);
+}
+
+/* Every MCUmgr command, before it runs: an image upload, erase or mark is refused while the cloud holds the slot, and
+ * otherwise holds it for the Hub. Reading the images, and restarting, are never refused. */
+static enum mgmt_cb_return hub_image_command(uint32_t event, enum mgmt_cb_return prev_status, int32_t *rc,
+					     uint16_t *group, bool *abort_more, void *data, size_t data_size)
+{
+	ARG_UNUSED(prev_status); ARG_UNUSED(group); ARG_UNUSED(abort_more);
+	if (event != MGMT_EVT_OP_CMD_RECV || data_size != sizeof(struct mgmt_evt_op_cmd_arg)) { return MGMT_CB_OK; }
+	const struct mgmt_evt_op_cmd_arg *cmd = data;
+
+	if (cmd->group != MGMT_GROUP_ID_IMAGE || cmd->op != MGMT_OP_WRITE ||
+	    (cmd->id != IMG_MGMT_ID_UPLOAD && cmd->id != IMG_MGMT_ID_ERASE && cmd->id != IMG_MGMT_ID_STATE)) {
+		return MGMT_CB_OK;
+	}
+	bool refused = false;
+
+	k_mutex_lock(&slot_lock, K_FOREVER);
+	if (slot_holder == SLOT_CLOUD) {
+		refused = true;
+	} else {
+		slot_holder = SLOT_HUB;
+		hub_slot_ms = k_uptime_get();
+	}
+	k_mutex_unlock(&slot_lock);
+	if (refused) {
+		LOG_WRN("Hub image command %u refused: a Memfault release is downloading into the second slot", cmd->id);
+		*rc = MGMT_ERR_EBUSY;
+		return MGMT_CB_ERROR_RC;
+	}
+	return MGMT_CB_OK;
+}
+
+/* Each upload chunk: one going on from where an upload had got to is refused if the cloud has held the slot since that
+ * upload began, as the slot no longer has what it wrote. A new upload, from offset 0, starts over in any case. */
+static enum mgmt_cb_return hub_image_chunk(uint32_t event, enum mgmt_cb_return prev_status, int32_t *rc,
+					   uint16_t *group, bool *abort_more, void *data, size_t data_size)
+{
+	ARG_UNUSED(prev_status); ARG_UNUSED(group); ARG_UNUSED(abort_more);
+	if (event != MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK || data_size != sizeof(struct img_mgmt_upload_check)) {
+		return MGMT_CB_OK;
+	}
+	const struct img_mgmt_upload_check *check = data;
+	bool stale = false;
+
+	k_mutex_lock(&slot_lock, K_FOREVER);
+	if (check->req->off == 0) {
+		hub_upload_holds = cloud_holds;
+	} else {
+		stale = hub_upload_holds != cloud_holds;
+	}
+	k_mutex_unlock(&slot_lock);
+	if (stale) {
+		LOG_WRN("Hub upload refused at offset %u: a Memfault download has used the second slot since it began",
+			(unsigned int)check->req->off);
+		*rc = MGMT_ERR_EBADSTATE;
+		return MGMT_CB_ERROR_RC;
+	}
+	return MGMT_CB_OK;
+}
+
+static struct mgmt_callback hub_command_hook = { .callback = hub_image_command, .event_id = MGMT_EVT_OP_CMD_RECV };
+static struct mgmt_callback hub_chunk_hook = { .callback = hub_image_chunk,
+					       .event_id = MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK };
+
 #ifdef CONFIG_SETTINGS
 static int cloud_setting(const char *name, size_t len, settings_read_cb read, void *arg)
 {
@@ -191,11 +306,13 @@ void memfault_fota_download_callback(const struct fota_download_evt *evt)
 			LOG_INF("Memfault release downloaded: restarting to install it");
 			memfault_platform_reboot();
 		}
+		cloud_give_slot();   /* not marked: a Hub may write over what is in the slot */
 		break;
 	}
 	case FOTA_DOWNLOAD_EVT_ERROR:
 	case FOTA_DOWNLOAD_EVT_CANCELLED:
 		LOG_WRN("Memfault release download ended without installing: event %d", evt->id);
+		cloud_give_slot();
 		break;
 	default:
 		break;
@@ -721,8 +838,10 @@ static void upload_worker(void *a, void *b, void *c)
 			} else if (!allowed) {
 				/* the Hub has not allowed it: a release goes in through the Hub, which checks it first (B-058) */
 				LOG_INF("Memfault release check skipped: cloud updates are off in the Hub");
-			} else {
+			} else if (cloud_take_slot()) {
 				int release = memfault_zephyr_fota_start();
+				/* 1: downloading, and its end gives the slot back; anything else started nothing */
+				if (release != 1) { cloud_give_slot(); }
 				LOG_INF("Memfault release check result=%d", release);
 			}
 		}
@@ -863,6 +982,9 @@ SHELL_CMD_ARG_REGISTER(s2i_wifi, NULL, "pause|resume: automatic stored-network r
 
 int s2i_services_start(void)
 {
+	/* before any Bluetooth connection can bring an MCUmgr command */
+	mgmt_callback_register(&hub_command_hook);
+	mgmt_callback_register(&hub_chunk_hook);
 	int err = nrf_wifi_config_sr_switch(SEPARATE_ANTENNAS);
 	if (err) { return err; }
 	k_work_init_delayable(&wifi_work, wifi_connect);

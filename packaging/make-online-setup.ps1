@@ -11,7 +11,9 @@ param(
     [Parameter(Mandatory)] [string]$Setup,
     [Parameter(Mandatory)] [string]$Urls,
     [string]$Out,
-    [string]$Iscc = (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    [string]$Iscc = (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+    # only to try it out on a made-up setup folder with no package beside it: room and path length estimated
+    [switch]$Estimate
 )
 
 $ErrorActionPreference = "Stop"
@@ -81,8 +83,11 @@ if (Test-Path -LiteralPath $package) {
     $longest = ($made.files.PSObject.Properties.Name | Measure-Object -Property Length -Maximum).Maximum
     $maxDir = 259 - 5 - $longest
     $unpacked = [long](($made.files.PSObject.Properties.Value | Measure-Object -Property bytes -Sum).Sum)
-} else {
+} elseif ($Estimate) {
     Write-Warning "no package beside $Setup to measure: the install folder may have at most $maxDir characters, and the package is taken as $unpacked bytes"
+} else {
+    # a release is made from its own package's sizes and paths, never guessed (review of P3AU)
+    throw "no package beside $Setup ($package): build.ps1's package of the same commit is needed to measure it"
 }
 & $Iscc "/DCommit=$short" "/DOutDir=$Out" "/DFileList=$list" "/DMaxDir=$maxDir" "/DDownloadBytes=$download" "/DPackageBytes=$unpacked" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
 if ($LASTEXITCODE -ne 0) { throw "the online setup was not made (ISCC $LASTEXITCODE)" }

@@ -248,6 +248,11 @@ class Hub:
         # the language model: the install's own llama-server, or LM Studio as before (packaging plan, section 5)
         self.llm = LlamaServer(config.llm_server, config.llm_model_file) if config.llm_server else LmStudio()
         self.voice_wanted = 0
+        # the language model's backend is the Hub's: one lock for every loading and letting go of it, and which
+        # assistant may (the latest made). An assistant shut down while its loading ran on past the wait for it went on
+        # beside the next (review of P3AU)
+        self.llm_generation = 0
+        self._llm_lock = None
         self.closing = False
         self.states = {}
         self.sources = {}
@@ -1756,8 +1761,8 @@ class Hub:
 
     async def _switched(self, on, cycle=None):
         """S²I switched on or off from its own switch. Off, the language model leaves the graphics card once the
-        assistant has stopped: the assistant turned off on its own leaves it loaded, to start again quickly, but S²I
-        switched off is for when the computer is wanted for something else. Staff hear either way."""
+        assistant has stopped, as it does when the assistant alone is turned off (_release_llm; review of P3AU: it was
+        left loaded with nothing to use it). Staff hear either way."""
         if not on and self.config.voice_models is not None:
             loading = getattr(self.voice, "model_task", None)
             async with self.voice_lock:   # the restart that stops the assistant was queued first
@@ -2021,11 +2026,32 @@ class Hub:
             except Exception as exc:   # whatever happened to the old one, the new one starts
                 print(f"voice: stopping the assistant failed: {exc!r}", file=sys.stderr, flush=True)
             if wanted != self.voice_wanted or self.closing or not self.voice_on():
+                if wanted == self.voice_wanted and not self.closing and not self.voice_on():
+                    self._spawn(self._release_llm(), "letting the language model go")
                 return
             try:
                 await self._start_voice()
             except Exception as exc:
                 print(f"voice: starting the assistant failed: {exc!r}", file=sys.stderr, flush=True)
+
+    def llm_lock(self):
+        """The one lock for the language model's backend, on the running loop."""
+        loop = asyncio.get_running_loop()
+        if self._llm_lock is None or self._llm_lock[0] is not loop:
+            self._llm_lock = (loop, asyncio.Lock())
+        return self._llm_lock[1]
+
+    async def _release_llm(self):
+        """The assistant turned off, and none after it: the language model let go, once whatever loading was under way
+        has finished (it holds the lock). An assistant started meanwhile settles it instead."""
+        async with self.llm_lock():
+            if self.voice is None:
+                backend = getattr(self, "llm", None)
+                if backend is None:
+                    from .voice.llamaserver import LmStudio
+                    backend = LmStudio()
+                settings = self.settings["voice"]
+                await asyncio.to_thread(backend.release, settings["llm_url"], settings["llm_model"])
 
     async def _stop_voice(self):
         if self.voice:

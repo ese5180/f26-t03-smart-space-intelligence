@@ -2797,6 +2797,58 @@ class ServiceTests(unittest.TestCase):
         self.assertIsNone(said)
         self.assertLess(took, 1.5)
 
+    def _stuck_loading(self, then_restart):
+        """An assistant's loading runs on past its shut-down's wait; then_restart: a new assistant is made meanwhile."""
+        from s2i_hub.voice.service import VoiceService
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = True
+        s.worker = s.link = None
+        release_gate = threading.Event()
+        warmed = []
+
+        def ensure(url, model):
+            release_gate.wait(5)
+            return None
+        backend.ensure.side_effect = ensure
+
+        async def warm(url, model, client=None):
+            warmed.append(model)
+            return True
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=warm), \
+                    mock.patch.object(service_mod, "CLOSE_WAIT_S", .05, create=True):
+                s.settle_model()
+                await asyncio.sleep(.02)
+                await s.shut_down()                   # its wait runs out; the loading goes on
+                newer = None
+                if then_restart:
+                    newer = VoiceService(self.hub, Path(self.dir.name) / "models", link=mock.Mock(), worker=mock.Mock())
+                    newer.loop = s.loop
+                    newer.settings["keep_loaded"] = True
+                    newer.settle_model()              # waits for the Hub's lock
+                release_gate.set()
+                await s.model_task
+                if newer is not None:
+                    await newer.model_task
+                return newer
+        newer = asyncio.run(go())
+        return backend, warmed, newer
+
+    def test_a_loading_stuck_past_its_shut_down_stands_aside_for_the_next_assistant(self):
+        """Review of P3AU: past the 15 s wait, the old loading went on and warmed, beside the restarted assistant's."""
+        backend, warmed, newer = self._stuck_loading(then_restart=True)
+        self.assertEqual(len(warmed), 1, "warmed once, by the new assistant only")
+        self.assertEqual(backend.release.call_count, 0, "the old one let nothing go under the new one")
+        self.assertTrue(newer.llm_ready)
+
+    def test_a_loading_stuck_past_its_shut_down_lets_go_with_the_assistant_off(self):
+        backend, warmed, newer = self._stuck_loading(then_restart=False)
+        self.assertEqual(warmed, [], "not warmed after its shut-down")
+        self.assertEqual(backend.release.call_count, 1, "let go: nobody after it to")
+
     def test_no_answer_from_the_model_has_lm_studio_checked_once_a_minute(self):
         s = self.service
         s.settings["gpu"] = True

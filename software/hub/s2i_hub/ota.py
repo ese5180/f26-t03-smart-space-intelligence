@@ -346,6 +346,19 @@ NO_ADDRESS_WORDS = ("This gateway's software ({version}) does not say its Blueto
                     "from then on it is updated over Bluetooth.")
 
 
+# What a gateway from 0.3.22 answers while a cloud release downloads into the place an update goes: one writes it at a
+# time (review of P3AU)
+CLOUD_BUSY_WORDS = ("This gateway is downloading a cloud release into the place an update goes, and takes nothing else "
+                    "there until that download ends, in a minute or two. With cloud updates off, what it downloads is not "
+                    "installed. Try again in a few minutes.")
+
+
+def _busy(response):
+    """The gateway's answer: it is busy (MCUmgr's EBUSY)."""
+    from smp.error import MGMT_ERR
+    return getattr(response, "rc", None) == MGMT_ERR.EBUSY
+
+
 class BleLink:
     """The gateway's SMP service over Bluetooth."""
 
@@ -370,7 +383,7 @@ class BleLink:
         except self.lost as lost:
             raise LinkLost(str(lost)) from lost
         if error(response):
-            raise Refused(f"The gateway refused: {response}")
+            raise Refused(CLOUD_BUSY_WORDS if _busy(response) else f"The gateway refused: {response}")
         return response
 
     async def open(self):
@@ -411,6 +424,8 @@ class BleLink:
             async for offset in self.client.upload(data, upgrade=not allow_older, first_timeout_s=90, subsequent_timeout_s=10):
                 progress(offset)
         except SMPUploadError as refused:
+            if refused.args and _busy(refused.args[0]):
+                raise Refused(CLOUD_BUSY_WORDS) from refused
             raise Refused(f"The gateway refused the image: {refused}") from refused
         except self.lost as lost:
             raise LinkLost(str(lost)) from lost
