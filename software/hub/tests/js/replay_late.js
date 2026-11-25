@@ -95,9 +95,30 @@ ${take('selectSource')}`, ctx);
   return {threw, calls: ctx.calls};
 }
 
+async function histories() {
+  // a room's device history asked for, another room chosen, then the first's answer: not shown on the second
+  const ctx = {asks: [], shown: [], selected: 'gw-1', selects: 1, history: [], REPLAY_TAB: 'replay'};
+  vm.createContext(ctx);
+  vm.runInContext(`function fetch(url) { return new Promise(answer => asks.push(answer)); }
+function current() { return selected; }
+function renderDetail(room) { shown.push([room, history.slice()]); }
+${take('loadHistory')}`, ctx);
+  const first = vm.runInContext('loadHistory()', ctx);
+  let read;
+  ctx.asks[0]({ok: true, json: () => new Promise((done) => { read = done; })});   // gw-1's headers, its body to come
+  for (let i = 0; i < 10; i++) await null;
+  vm.runInContext("selected = 'gw-2'; selects += 1", ctx);
+  const second = vm.runInContext('loadHistory()', ctx);
+  ctx.asks[1]({ok: true, json: async () => ['gw-2 board']});
+  await second;
+  read(['gw-1 board']);
+  await first;
+  return {history: ctx.history, shown: ctx.shown};
+}
+
 (async () => {
   process.stdout.write(JSON.stringify({late: await late(true), same: await late(false), versions: versions(),
                                        alertsLate: await alerts(true), alertsSame: await alerts(false),
                                        failedFetch: await chosen('fetch'), failedRead: await chosen('json'),
-                                       hanging: await chosen('hang')}));
+                                       hanging: await chosen('hang'), histories: await histories()}));
 })();

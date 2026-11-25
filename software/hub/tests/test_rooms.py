@@ -476,6 +476,8 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["failedFetch"], {"threw": False, "calls": ["cleared", "events", "alerts"]},
                          "Recent not answered: History and its Alerts are still asked for (review of P3R)")
         self.assertEqual(out["failedRead"], {"threw": False, "calls": ["cleared", "events", "alerts"]})
+        self.assertEqual(out["histories"], {"history": ["gw-2 board"], "shown": [["gw-2", ["gw-2 board"]]]},
+                         "a room's device history answered after another was chosen stays off it (review of P3T)")
         self.assertEqual(out["hanging"], {"threw": False, "calls": ["cleared", "events", "alerts"]},
                          "Recent not answering yet: History and its Alerts are asked for meanwhile (review of P3S)")
         self.assertEqual(out["versions"], [0, 0, 1, 1, 2, 2, 3, 4, 4, 4, 5, 6, 7],

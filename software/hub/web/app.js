@@ -447,7 +447,9 @@ async function loadTimeline() {
 }
 
 async function loadHistory() {
+  // only the answer for the choice still shown: A's coming after B was chosen showed A's on B's (review of P3T)
   const asked = selected;
+  const choice = selects;
   if (!asked || asked === REPLAY_TAB) {
     history = [];
     renderDetail(current());
@@ -459,10 +461,16 @@ async function loadHistory() {
   } catch {
     return;   // what was shown stays (review C5-13, B-082)
   }
-  if (response.ok && asked === selected) {
-    history = await response.json();
-    renderDetail(current());
+  if (!response.ok || asked !== selected || choice !== selects) return;
+  let rows;
+  try {
+    rows = await response.json();
+  } catch {
+    return;
   }
+  if (asked !== selected || choice !== selects) return;
+  history = rows;
+  renderDetail(current());
 }
 
 function recordingName(name) {
