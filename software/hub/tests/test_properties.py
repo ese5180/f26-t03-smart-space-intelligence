@@ -589,9 +589,9 @@ class CareMachine(RuleBasedStateMachine):
         self.rising = {}         # tracks read upright frame after frame: since when, their last such frame, whose watch
         adopt = self.care._adopt
 
-        def adopting(track, x, y):
+        def adopting(track, x, y, t_ms):
             before = dict(self.care.watches)
-            notes = adopt(track, x, y)
+            notes = adopt(track, x, y, t_ms)
             self.renamed += [(old, track) for old in before if old not in self.care.watches]
             return notes
         self.care._adopt = adopting
