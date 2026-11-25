@@ -1,4 +1,4 @@
-// Runs app.js's own loadTimeline and replayResetsHeard against stand-ins, for tests/test_rooms.py (review of P3P): the
+// Runs app.js's own loadTimeline, loadAlerts and replayVersionHeard against stand-ins, for tests/test_rooms.py (review of P3P): the
 // answer asked before the replay was let go of, coming after, is not shown; a reset missed is seen in the next state.
 const fs = require('fs');
 const vm = require('vm');
@@ -29,19 +29,41 @@ ${take('loadTimeline')}`, ctx);
   return {timeline: ctx.timeline, shown: ctx.shown};
 }
 
-function resets() {
-  if (!/^function replayResetsHeard\b/m.test(src)) return 'no replayResetsHeard';   // a page before it: the rest still runs
+function versions() {
+  if (!/^function replayVersionHeard\b/m.test(src)) return 'no replayVersionHeard';   // a page before it: the rest still runs
   const ctx = {lets: 0};
   vm.createContext(ctx);
-  vm.runInContext(`function replayReset() { lets += 1; }\n${take('replayResets')}\n${take('replayResetsHeard')}`, ctx);
+  vm.runInContext(`function replayReset() { lets += 1; }\n${take('replayVersion')}\n${take('replayVersionHeard')}`, ctx);
   const after = [];
-  for (const [count, told] of [[0, false], [0, false], [1, false], [1, true], [2, true], [2, false], [undefined, true]]) {
-    vm.runInContext(`replayResetsHeard(${count}, ${told})`, ctx);
+  // heard in states, and told; then a Hub started again (another start, its count 0 again); then told by one without
+  for (const [version, told] of [['a.0', false], ['a.0', false], ['a.1', false], ['a.1', true], ['a.2', true],
+                                 ['a.2', false], ['b.0', false], [null, true]]) {
+    vm.runInContext(`replayVersionHeard(${JSON.stringify(version)}, ${told})`, ctx);
     after.push(ctx.lets);
   }
   return after;
 }
 
+async function alerts(chosenAgain) {
+  const els = {};
+  const ctx = {asks: [], selected: 'replay', alertsAsked: 0, alertRows: [],
+               $: (id) => (els[id] ??= {id, value: '7', hidden: false, disabled: false, textContent: '', rows: null,
+                                        replaceChildren(...rows) { this.rows = rows; }})};
+  vm.createContext(ctx);
+  vm.runInContext(`function fetch(url) { return new Promise(answer => asks.push(answer)); }
+const document = {createElement: () => ({append() {}, addEventListener() {}})};
+function concernRow(c) { return {began: c.what, what: c.what, asked: '', alarm: '', ended: '', answered: ''}; }
+function span(s) { return String(s); }
+function watchMoment() {}
+${take('loadAlerts')}`, ctx);
+  const old = vm.runInContext('loadAlerts()', ctx);
+  if (chosenAgain) vm.runInContext('alertsAsked += 1', ctx);   // as selectSource does, on a reset
+  ctx.asks[0]({ok: true, json: async () => [{what: 'Someone entered Bed', since_ms: 0, alarm_ms: 1, end_ms: null}]});
+  await old;
+  return {rows: ctx.alertRows.map((r) => r.what), table: (els['alert-rows']?.rows || []).length};
+}
+
 (async () => {
-  process.stdout.write(JSON.stringify({late: await late(true), same: await late(false), resets: resets()}));
+  process.stdout.write(JSON.stringify({late: await late(true), same: await late(false), versions: versions(),
+                                       alertsLate: await alerts(true), alertsSame: await alerts(false)}));
 })();

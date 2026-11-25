@@ -292,6 +292,7 @@ let pickedZone = null;
 let timeline = [];
 let events = [];        // History's list: from the Hub's store, a page at a time, as far back as it goes
 let eventsBehind = false;   // it shows earlier events, the newest left out to keep it to EVENTS_KEPT (Show latest)
+let alertsAsked = 0;        // the same for History's Alerts, which a new choice of room starts afresh (review of P3Q)
 let eventsAsked = 0;        // counts the asks for a page of History: only the last one's answer is used
 let eventsOf = null;        // the room and the group the list holds: another, and it starts again
 let eventsPaged = false;    // its first page is here: until then there is no earlier one to ask for
@@ -398,7 +399,9 @@ async function selectSource(id) {
     eventsPaged = false;
     eventsCaught = null;   // the last room's: kept, its alarm was the first row of this one's (review 27C)
     $('events-earlier').hidden = $('events-latest').hidden = true;   // nothing earlier or later of this one yet
+    clearAlerts();   // nor its Alerts: the replay let go of kept its bed's alarms there until asked again (review of P3Q)
   }
+  alertsAsked += 1;
   // what was asked of History before is for an earlier choice: back to the same room, an earlier page asked before
   // went into the new list (review 31C)
   eventsAsked += 1;
@@ -564,17 +567,18 @@ function replayReset() {
   selectSource(REPLAY_TAB);
 }
 
-// The Hub counts each time it lets go of the replay, in every state: a slow page loses old messages, and the one
-// telling it went with them (review of P3P). A count not heard before lets go, once, however it came; the first heard
-// is where this page starts.
-let replayResets = null;
-function replayResetsHeard(resets, told = false) {
-  if (typeof resets !== 'number') {
+// The Hub says which replay it is in every state: its own start, and how many times it let go of it. A slow page loses
+// old messages, and the one telling it went with them (review of P3P); a Hub started again counts from 0 again, and by
+// the count alone this page kept the earlier one's (review of P3Q). One not heard before lets go, once, however it
+// came; the first heard is where this page starts.
+let replayVersion = null;
+function replayVersionHeard(version, told = false) {
+  if (version == null) {
     if (told) replayReset();
     return;
   }
-  const changed = resets !== replayResets && (told || replayResets !== null);
-  replayResets = resets;
+  const changed = version !== replayVersion && (told || replayVersion !== null);
+  replayVersion = version;
   if (changed) replayReset();
 }
 
@@ -2079,6 +2083,14 @@ const ENDED = {moving: 'Moved again', upright: 'Got up', someone_there: 'Someone
   on_sofa: 'On the sofa', in_bed: 'In bed', ok: 'Dealt with', area_gone: 'Area changed'};
 let alertRows = [];
 
+function clearAlerts() {
+  alertRows = [];
+  $('alert-rows').replaceChildren();
+  $('alerts-sum').textContent = 'Each time S²I asked after someone or raised the alarm, and how fast someone answered.';
+  $('alerts-empty').hidden = true;
+  $('alerts-csv').disabled = true;
+}
+
 function concernWhat(c) {
   const what = c.rule === 'care' && c.floor ? 'On the floor' : CONCERN_WHAT[c.rule] ?? c.rule;
   return c.name ? `${what} (${c.name})` : what;
@@ -2094,16 +2106,20 @@ function concernRow(c) {
 }
 
 async function loadAlerts() {
+  // only the last ask's answer: one asked before the room was chosen again (the replay let go of is the same room)
+  // came after, and put its alarms back (review of P3Q)
   const asked = selected;
   if (!asked) return;
+  const ask = ++alertsAsked;
   let response;
   try {
     response = await fetch(`/api/incidents?gateway=${encodeURIComponent(asked)}&days=${$('alerts-days').value}`);
   } catch {
     return;   // what was shown stays (review C5-13, B-082)
   }
-  if (!response.ok || asked !== selected) return;
+  if (!response.ok || asked !== selected || ask !== alertsAsked) return;
   const concerns = await response.json();
+  if (asked !== selected || ask !== alertsAsked) return;
   alertRows = concerns.map(concernRow);
   const alarms = concerns.filter((c) => c.alarm_ms != null);
   const answered = alarms.filter((c) => c.end_ms != null).map((c) => (c.end_ms - c.alarm_ms) / 1000).sort((a, b) => a - b);
@@ -2383,7 +2399,7 @@ function connect() {
       }
       webBuild ??= message.web;
       layoutHeard(message.room?.version);
-      replayResetsHeard(message.replay?.resets);
+      replayVersionHeard(message.replay?.version);
       // the page shown, if its reads were not answered, opened again while the Hub answers, at most every
       // RETRY_OPEN_MS: tried only when the Hub came back, one failing after that was never tried again (review
       // P2B, B-082)
@@ -2395,7 +2411,7 @@ function connect() {
       chooseDefault();
       render();
     } else if (message.type === 'replay_reset') {
-      replayResetsHeard(message.resets, true);
+      replayVersionHeard(message.version, true);
     } else if (message.type === 'voice') {
       voicePage.heard(message);
     } else if (message.type === 'shape') {

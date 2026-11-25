@@ -444,7 +444,8 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         """Review of P3P: the replay run again filled a page's queue, and replay_reset went with the old messages."""
         target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
         await self.play([self.frame(i, 1000 + i * 100, [target]) for i in range(10)])
-        self.assertEqual(self.hub.snapshot()["replay"].get("resets"), 0)
+        before = self.hub.snapshot()["replay"].get("version")
+        self.assertIsNotNone(before)
         page = self.hub.subscribe()
         self.hub.update_settings({"routines": {"night_on": False}})
         for i in range(300):   # the page reads nothing meanwhile
@@ -453,7 +454,14 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         while not page.empty():
             told.append(page.get_nowait())
         self.assertNotIn("replay_reset", [message.get("type") for message in told])
-        self.assertEqual(self.hub.snapshot()["replay"].get("resets"), 1, "the next state says so")
+        self.assertNotEqual(self.hub.snapshot()["replay"].get("version"), before, "the next state says so")
+
+    async def test_a_hub_started_again_says_another_replay(self):
+        """Review of P3Q: a Hub started again counts its resets from 0 again, and a page that knew 0 kept the earlier
+        Hub's replay events in History."""
+        again = Hub(Config(Path(self.folder.name, "data2"), recordings=[self.records]))
+        self.assertTrue(self.hub.snapshot()["replay"].get("version"))
+        self.assertNotEqual(again.replay_version, self.hub.snapshot()["replay"].get("version"))
 
     def test_an_answer_asked_before_the_reset_is_not_shown(self):
         from tests.test_care_words import runtime
@@ -463,7 +471,9 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
         out = run_js("replay_late.js", "app.js")
         self.assertEqual(out["late"], {"timeline": [], "shown": []}, "the bed events asked for before stay out")
         self.assertEqual(out["same"], {"timeline": ["Someone entered Bed"], "shown": [["Someone entered Bed"]]})
-        self.assertEqual(out["resets"], [0, 0, 1, 1, 2, 2, 3], "each new count lets go once, told or seen in a state")
+        self.assertEqual(out["alertsLate"], {"rows": [], "table": 0}, "the alarms asked for before stay out")
+        self.assertEqual(out["alertsSame"], {"rows": ["Someone entered Bed"], "table": 1})
+        self.assertEqual(out["versions"], [0, 0, 1, 1, 2, 2, 3, 4], "each new one lets go once, told or seen in a state")
 
     def test_an_open_page_told_of_a_reset_lets_go_of_the_replay(self):
         from tests.test_care_words import runtime
