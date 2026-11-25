@@ -1010,6 +1010,56 @@ class PrivateAreas(unittest.TestCase):
             again = {**room.state.care._detail(1, watch), "still_s": 40}
             self.assertFalse(hub._judge_rehearsal(room.state, "care.check", again, t + 2_000), "still real")
 
+    def test_a_call_for_help_nobody_answered_makes_a_fall_after_it_real(self):
+        """Review of P3AA: standing, "help" at 17 s (told at once, nobody looked), down at 20 s: asked about and alerted
+        as the rehearsal's."""
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            standing = {**ON_FLOOR, "z_mm": -170}
+            t = room.run(2_000, [{"id": 1, **standing}], 0, step=200)
+            self._drilling(hub, room)
+            for kind, detail in room.state.care.said("help", t):
+                self.assertFalse(hub._judge_rehearsal(room.state, kind, detail, t))
+            self.assertIsNotNone(room.state.care.called_ms)
+            t = room.run(t + 50_000, [{"id": 1, **ON_FLOOR}], t, step=200)
+            asked = [(at, d) for at, kind, d in room.notes if kind == "care.check"]
+            self.assertTrue(asked)
+            self.assertFalse(hub._judge_rehearsal(room.state, "care.check", asked[0][1], asked[0][0]), "real")
+
+    def test_a_call_for_help_looked_at_leaves_a_new_rehearsal_its_own(self):
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            standing = {**ON_FLOOR, "z_mm": -170}
+            t = room.run(2_000, [{"id": 1, **standing}], 0, step=200)
+            self._drilling(hub, room)
+            for kind, detail in room.state.care.said("help", t):
+                hub._judge_rehearsal(room.state, kind, detail, t)
+            for kind, detail in room.state.care.acknowledge("acknowledged", t_ms=t + 1_000):
+                hub._judge_rehearsal(room.state, kind, detail, t + 1_000)
+            self.assertIsNone(room.state.care.called_ms)
+            t = room.run(t + 50_000, [{"id": 1, **ON_FLOOR}], t + 1_000, step=200)
+            asked = [(at, d) for at, kind, d in room.notes if kind == "care.check"]
+            self.assertTrue(asked)
+            self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked[0][1], asked[0][0]), "the rehearsal's")
+
+    def test_a_rehearsals_alarm_does_not_put_off_the_reminder_of_a_real_one(self):
+        """Review of P3AA: the rehearsal's alarm set the room's last word, and the real call's reminder came minutes late."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}
+            hub._kept = lambda *args: False
+            hub._send_alert = lambda *args, **kwargs: None
+            judged = iter([False, True])
+            with mock.patch.object(hub, "_judge_rehearsal", lambda *args: next(judged)):
+                hub._notes(state, [("care.alert", {"track": None, "voice": "help"})], 17_000)
+                hub._notes(state, [("care.alert", {"track": 1})], 143_400)
+            self.assertEqual(hub.told["gw-1"]["last_ms"], 17_000, "the reminder still goes 5 min after the real one")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch

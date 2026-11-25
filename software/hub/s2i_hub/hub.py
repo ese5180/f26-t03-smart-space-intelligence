@@ -865,8 +865,14 @@ class Hub:
         for kind, detail in notes:
             rehearsal = kind.startswith("care.") and self._judge_rehearsal(state, kind, detail, now)
             if kind == "care.alert" and state.kind != "replay":
-                told = self.told.setdefault(state.id, {"since_ms": now, "last_ms": now, "times": 0})
-                told["last_ms"], told["times"] = now, told["times"] + 1
+                told = self.told.get(state.id)
+                if told is None:
+                    told = self.told[state.id] = {"since_ms": now, "last_ms": now, "times": 0}
+                elif not rehearsal:
+                    # a rehearsal's alarm does not put off the reminder of one already open: after a real call for
+                    # help, it put it off by minutes (review of P3AA)
+                    told["last_ms"] = now
+                told["times"] += 1
             steps = []
             if kind == "care.alert":
                 steps.append(("staff", self._send_alert, state, detail, rehearsal))
@@ -981,6 +987,10 @@ class Hub:
         there. Anyone alone in view was taken for them, wherever they fell (review 10, B-038). No place to go by
         (nobody, or more than one, in view as it began; a bed or sofa concern, which has no place): real."""
         if not self._rehearsing(state):
+            return False
+        if getattr(state.care, "called_ms", None) is not None:
+            # a call for help out loud, nobody of concern then, nobody has said they looked: whoever goes down after is
+            # real. Standing, they asked for help, then fell, and it went out as the rehearsal's (review of P3AA)
             return False
         # only while the room has shown nobody but them since it began, and never stopped showing: whoever is found
         # after may be anyone (review of P3V). A concern moved as new numbers came goes by how it was before them
