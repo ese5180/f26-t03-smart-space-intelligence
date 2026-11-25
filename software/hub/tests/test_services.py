@@ -842,6 +842,61 @@ class RecordKeeping(unittest.TestCase):
         self.assertEqual(self.hub.tidy_records(), [])
         self.assertTrue(self.new.exists())
 
+    def test_a_refused_answer_changes_nothing_and_deletes_nothing(self):
+        """Review of P3AR (P0): Do not ask again was written before the token was checked; the 409 left asking off, and
+        the next tidy deleted both recordings, one never shown."""
+        from fastapi.testclient import TestClient
+        from s2i_hub.api import create_app
+        client = TestClient(create_app(self.hub))
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.tidy_records()
+        reply = client.post("/api/recordings/due", json={"action": "delete", "token": "stale", "stop_asking": True})
+        self.assertEqual(reply.status_code, 409)
+        self.assertTrue(self.hub.settings["privacy"]["ask_before_delete"], "nothing changed")
+        self.assertEqual(self.hub.tidy_records(), [])
+        self.assertTrue(self.old.exists())
+
+    def test_keeping_and_not_asking_again_is_one_change(self):
+        """Review of P3AR (P0): a tidy between asking turned off and keep_days set to 0 deleted the old recordings."""
+        from fastapi.testclient import TestClient
+        from s2i_hub.api import create_app
+        client = TestClient(create_app(self.hub))
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.tidy_records()
+        changes = []
+        real = self.hub.update_settings
+
+        def update(change):
+            changes.append(change)
+            self.hub.tidy_records()   # a tidy right after each change, as the recorder's may run
+            return real(change)
+        with mock.patch.object(self.hub, "update_settings", update):
+            reply = client.post("/api/recordings/due", json={"action": "keep", "stop_asking": True})
+        self.assertEqual(reply.json(), {"deleted": 0})
+        self.assertEqual(changes, [{"privacy": {"keep_days": 0, "ask_before_delete": False}}])
+        self.assertEqual(self.hub.tidy_records(), [])
+        self.assertTrue(self.old.exists())
+
+    def test_a_size_set_by_hand_never_takes_them_past_90_percent(self):
+        """Review of P3AR: max_gb by hand went round the 90% and the tenth kept free when kept for good."""
+        import collections
+        disk = collections.namedtuple("usage", "total used free")
+        gb = 1024 ** 3
+        self.hub.settings.update({"privacy": {"keep_days": 0, "max_gb": 1000}})
+        with mock.patch("s2i_hub.hub.shutil.disk_usage", return_value=disk(100 * gb, 60 * gb, 40 * gb)):
+            self.assertEqual(self.hub.recordings_room(), int(4 + 30 * gb))
+        self.hub.settings.update({"privacy": {"max_gb": 5}})
+        with mock.patch("s2i_hub.hub.shutil.disk_usage", return_value=disk(100 * gb, 60 * gb, 40 * gb)):
+            self.assertEqual(self.hub.recordings_room(), 5 * gb, "a smaller size by hand holds")
+
+    def test_what_is_asked_about_is_what_the_room_left(self):
+        """Review of P3AR: the room's tidy deleted an old recording, and the banner kept asking about it."""
+        self.hub.settings.update({"privacy": {"keep_days": 7, "max_gb": 0}})
+        with mock.patch.object(self.hub, "recordings_room", return_value=2):   # room for one of the two
+            self.hub.tidy_records()
+        self.assertFalse(self.old.exists(), "the oldest gave way to the room")
+        self.assertIsNone(self.hub.recordings_due, "nothing left to ask about")
+
     def test_kept_for_good_they_may_take_90_percent_of_the_disk_and_leave_10_free(self):
         """The user, 11/25: "录像最多占硬盘的 90%", the oldest replaced past it; the disk keeps a tenth free."""
         import collections

@@ -501,8 +501,11 @@ export class SettingsPage {
     const room = this.room;
     if (!room?.earlier_files) return;
     const one = room.earlier_files === 1;
+    // older than the days kept: asked about first while that is on (the user, 11/25), else deleted (review of P3AR)
+    const ask = this.values?.privacy?.ask_before_delete ?? true;
     const older = room.keep_days && room.earlier_older
-      ? ` ${room.earlier_older} of them ${room.earlier_older === 1 ? 'is' : 'are'} older than ${room.keep_days} days and will be deleted then.`
+      ? ` ${room.earlier_older} of them ${room.earlier_older === 1 ? 'is' : 'are'} older than ${room.keep_days} days and `
+        + `${ask ? 'you will be asked whether to delete them' : 'will be deleted then'}.`
       : '';
     const asked = `Apply the retention limits to ${room.earlier_files} earlier ${one ? 'recording' : 'recordings'} `
       + `(${size(room.earlier_bytes)})?\n\nFrom the next tidy, within the hour, ${one ? 'it' : 'they'} can be deleted like the Hub's `

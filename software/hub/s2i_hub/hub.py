@@ -2314,6 +2314,9 @@ class Hub:
             print(f"hub: {len(moved)} recording{'s' if len(moved) != 1 else ''} left open and never entered as closed: "
                   "kept, found from before", file=sys.stderr, flush=True)
         gone = self._recordings_past_days() + self._recordings_past_room(room)
+        if gone and self.settings["privacy"].get("ask_before_delete", True):
+            # those the room took may have been asked about: what is asked is what is still there (review of P3AR)
+            self._recordings_past_days()
         self.recorder.invalidate()   # looked at again before the next recording
         return gone
 
@@ -2362,15 +2365,18 @@ class Hub:
         deleted by age (keep_days 0), up to RECORDINGS_NEVER_SHARE of the disk, the disk kept FREE_SHARE free: past
         it the oldest are replaced by new ones (the user, 11/25)."""
         max_gb = self.settings["privacy"].get("max_gb") or 0
-        if max_gb:
+        never = not self.settings["privacy"]["keep_days"]
+        if max_gb and not never:
             return int(max_gb * 1024 ** 3)
         try:
             disk = shutil.disk_usage(self.recorder.directory)
         except OSError:
-            return RECORDINGS_MAX_GB * 1024 ** 3
-        if not self.settings["privacy"]["keep_days"]:
+            return int(max_gb * 1024 ** 3) if max_gb else RECORDINGS_MAX_GB * 1024 ** 3
+        if never:
+            # a size set by hand is a limit too, never past the 90% or the tenth kept free (review of P3AR)
             own = recordings_in(self.recorder.directory)["own_bytes"]
-            return int(max(0, min(disk.total * RECORDINGS_NEVER_SHARE, own + disk.free - disk.total * FREE_SHARE)))
+            limits = [disk.total * RECORDINGS_NEVER_SHARE, own + disk.free - disk.total * FREE_SHARE]
+            return int(max(0, min(limits + ([max_gb * 1024 ** 3] if max_gb else []))))
         return int(min(disk.total * RECORDINGS_SHARE, RECORDINGS_MAX_GB * 1024 ** 3))
 
     def _recordings_past_room(self, room=None):

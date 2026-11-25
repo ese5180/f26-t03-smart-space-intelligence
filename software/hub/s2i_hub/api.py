@@ -1056,12 +1056,11 @@ def create_app(hub):
     @app.post("/api/recordings/due")
     async def answer_due_recordings(request: DueRecordings):
         """The page's question about recordings older than the days kept: delete those shown (their token), or keep every
-        recording from now on (keep_days 0: the oldest replaced only past 90% of the disk). stop_asking: later ones
-        go without asking (the user, 11/25)."""
-        if request.stop_asking:
-            hub.update_settings({"privacy": {"ask_before_delete": False}})
+        recording from now on (keep_days 0). stop_asking: later ones go without asking (the user, 11/25). Nothing is
+        changed by an answer that is refused, and keeping, with or without asking again, is one change: stop_asking
+        written first, a tidy between it and the keeping or the token's check deleted recordings (review of P3AR)."""
         if request.action == "keep":
-            hub.update_settings({"privacy": {"keep_days": 0}})
+            hub.update_settings({"privacy": {"keep_days": 0, **({"ask_before_delete": False} if request.stop_asking else {})}})
             hub.recordings_due = None
             return {"deleted": 0}
         try:
@@ -1070,6 +1069,8 @@ def create_app(hub):
             raise HTTPException(409, "The old recordings have changed since they were shown. Look again.")
         except OSError as exc:
             raise HTTPException(503, f"The list of recordings could not be written: {exc}")
+        if request.stop_asking:   # only once those shown were the ones deleted
+            hub.update_settings({"privacy": {"ask_before_delete": False}})
         return {"deleted": len(gone)}
 
     @app.post("/api/recordings/earlier/adopt")

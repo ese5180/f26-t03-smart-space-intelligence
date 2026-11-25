@@ -1906,7 +1906,8 @@ function recordingsDueWords(due) {
   const gb = due.bytes / 1024 ** 3;
   const amount = gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(due.bytes / 1024 ** 2))} MB`;
   return `${due.files} ${one ? 'recording is' : 'recordings are'} older than ${due.days} days (${amount}). `
-    + `Delete ${one ? 'it' : 'them'}? Keeping every recording means the oldest are replaced only when they take 90% of the disk.`;
+    + `Delete ${one ? 'it' : 'them'}? Kept, recordings still give way, the oldest first, when they reach their space limit `
+    + '(Settings, Privacy).';
 }
 
 let answeringDue = false;

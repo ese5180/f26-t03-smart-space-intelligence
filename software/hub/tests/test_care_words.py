@@ -93,7 +93,8 @@ class RecordingsDueWords(unittest.TestCase):
         one, many = json.loads(done.stdout)
         self.assertTrue(one.startswith("1 recording is older than 90 days (300 MB). Delete it?"), one)
         self.assertTrue(many.startswith("12 recordings are older than 30 days (4.5 GB). Delete them?"), many)
-        self.assertIn("90% of the disk", many)
+        self.assertIn("when they reach their space limit (Settings, Privacy)", many)
+        self.assertNotIn("90%", many, "the space limit is not always 90% of the disk (review of P3AR)")
 
 
 ANNOUNCE = Path(__file__).resolve().parent / "js" / "announce_care.js"
