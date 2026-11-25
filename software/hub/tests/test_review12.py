@@ -1568,6 +1568,64 @@ class PrivateAreas(unittest.TestCase):
                                          reminder=[("ntfy", "HTTP 500")])
         self.assertEqual((failed, state), (["ntfy"], "sent"), "reached by the first; the latest did not go")
 
+    def test_a_later_message_with_no_answer_yet_leaves_the_earlier_ones_ways_known(self):
+        """Review of P3AP: the first message (ntfy failed, webhook went) answered while a later reminder had none yet;
+        the page knew nothing of its ways until the reminder answered."""
+        seen, last, state = self._first_late(reminder=[("ntfy", None), ("webhook", None)])
+        self.assertEqual(seen, ["ntfy"], "the only answer known, while the reminder has none")
+        self.assertEqual((last, state), ([], "sent"), "the reminder's, once it answered")
+
+    def test_a_later_message_with_nowhere_to_go_leaves_the_earlier_ones_ways_known(self):
+        """Review of P3AP: with every way taken away, the reminder went nowhere, and the first's ways stayed unsaid."""
+        seen, last, state = self._first_late(reminder=None)
+        self.assertEqual((seen, last, state), (["ntfy"], ["ntfy"], "sent"))
+
+    def _first_late(self, reminder):
+        """The first message's answer comes after a later reminder has begun. reminder: its answer, None for nowhere to
+        go (no way set up). Returns the ways failed as known once the first answered, at the end, and the state."""
+        import asyncio as aio
+        real_sleep = aio.sleep
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub._notes = lambda *args, **kwargs: None
+            state = mock.Mock(kind="gateway", id="gw-1")
+            alert = hub._alert_state("gw-1", "trying")
+            seen = []
+
+            async def run():
+                first_gate, reminder_gate, begun = aio.Event(), aio.Event(), aio.Event()
+
+                async def send(settings, title, message, urgent=False, only=None, **kwargs):
+                    if title == "Reminder":
+                        if reminder is None:
+                            return []
+                        begun.set()
+                        await reminder_gate.wait()
+                        return list(reminder)
+                    if only is None:
+                        await first_gate.wait()
+                        return [("ntfy", "HTTP 500"), ("webhook", None)]
+                    return [("ntfy", "HTTP 500")]   # its retries
+
+                async def nap(seconds):
+                    await real_sleep(0)
+
+                with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.asyncio.sleep", nap):
+                    earlier = aio.create_task(hub._send(state, "Please check", "words", True, care=True, alert=alert))
+                    await real_sleep(0)
+                    later = aio.create_task(hub._send(state, "Reminder", "words", True, care=True, alert=alert))
+                    if reminder is not None:
+                        await begun.wait()
+                    else:
+                        await later
+                    first_gate.set()
+                    await earlier
+                    seen.extend((hub.staff_last.get("gw-1") or {}).get("failed") or ["(nothing known)"])
+                    reminder_gate.set()
+                    await later
+            aio.run(run())
+            return seen, (hub.staff_last.get("gw-1") or {}).get("failed"), hub.alert_by_id[alert]["state"]
+
     def _late_retry(self, first, retry, reminder):
         import asyncio as aio
         real_sleep = aio.sleep

@@ -343,7 +343,7 @@ class Hub:
         self.staff_last = {}
         self.alert_states = {}    # room -> the latest alert's message to staff: alert_state()
         self.alert_count = 0      # each alert's id, which its messages carry
-        self.message_count = 0    # each message to staff in the order begun: an alert's latest is the latest begun
+        self.message_count = 0    # each message to staff, numbered in the order begun
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
         self.drill = None
@@ -1368,8 +1368,6 @@ class Hub:
         went = {}   # channel -> error or None, the latest try of each
         self.message_count += 1
         number = self.message_count
-        if care and settles and alert in self.alert_by_id:
-            self.alert_by_id[alert]["latest_message"] = number
         for wait_s in (*RESEND_S, None):
             if care and alert is not None and alert in self.looked:
                 # someone has said they looked at this one, whatever came after it (review 10, B-102); before its first
@@ -1391,9 +1389,12 @@ class Hub:
                 # said its retry that went had failed (review of P3AK). The page shows the room's current one's.
                 if mine["state"] != "sent":   # any of its messages, late or not, that went: it reached staff
                     mine["state"] = "sent" if any(error is None for error in went.values()) else "failed"
-                if number >= mine.get("latest_message", 0):
-                    # its latest message's ways only, its retries too: an earlier one's retry answering after a later
-                    # reminder had gone both ways said the latest had not gone by ntfy (review of P3AO)
+                if number >= mine.get("result_of", 0):
+                    # the ways of the latest begun of its messages that has answered, its retries too: an earlier one's
+                    # retry answering after a later reminder had gone both ways said the latest had not gone by ntfy
+                    # (review of P3AO). A later one with no answer yet, or nowhere to go (went empty, so not here),
+                    # leaves what is known: going by the latest begun, the only answer known was left unsaid (P3AP)
+                    mine["result_of"] = number
                     mine["staff_last"] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
                                           "all_failed": all(error for error in went.values())}
                     if current is mine:
