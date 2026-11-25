@@ -1993,6 +1993,8 @@ class Hub:
             self.voice.apply_volume()
         if self.voice and not restart and was.get("speed") != now.get("speed"):
             self.voice.speed(now["speed"])
+        if self.voice and not restart and was.get("keep_loaded") != now.get("keep_loaded"):
+            self.voice.keep_loaded(now.get("keep_loaded"))   # performance or energy saving (the user, 11/25)
         if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
             self.voice.model_task = asyncio.create_task(self.voice._language_model())
             self._spawn(self.voice.model_task, "loading the language model")

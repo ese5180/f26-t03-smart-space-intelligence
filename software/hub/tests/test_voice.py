@@ -21,6 +21,7 @@ from s2i_hub.api import create_app
 from s2i_hub.hub import Config, Hub
 from s2i_hub.settings import DEFAULTS, Settings, merged
 from s2i_hub.voice import link as L
+import s2i_hub.voice.service as service_mod
 from s2i_hub.voice import understand as U
 from s2i_hub.voice import wake as W
 from s2i_hub.voice.assistant import ANSWER_WAIT_MS, Assistant
@@ -2376,6 +2377,93 @@ class ServiceTests(unittest.TestCase):
         text, history = think.call_args.args[0], think.call_args.kwargs["history"]
         self.assertTrue(text.endswith("(Answer in English.)"), text)
         self.assertEqual(history, [("Turn on do not disturb.", "room", "Do not disturb is on.")])
+
+    # Performance or energy saving (the user, 11/25): warmed before it is timed, 8 s for a sentence
+
+    def _backend(self, s):
+        backend = mock.Mock()
+        backend.ensure.return_value = None
+        backend.url_for.side_effect = lambda url: url
+        s.hub.llm = backend
+        s.settings["gpu"] = True
+        s.settings["understand_with_llm"] = True
+        return backend
+
+    def test_energy_saving_leaves_the_model_off_the_graphics_card_until_woken(self):
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = False
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=True)) as warm:
+                await s._language_model()            # started, nobody has woken it
+                self.assertEqual((backend.ensure.call_count, backend.release.call_count), (0, 1))
+                s.warm()                              # woken by name
+                await s.model_task
+                self.assertEqual((backend.ensure.call_count, warm.await_count, s.llm_ready), (1, 1, True))
+                s.llm_wanted -= service_mod.LLM_IDLE_S + 1   # a minute and more since
+                s._language_model_idle()
+                await s.model_task
+                self.assertEqual((backend.release.call_count, s.llm_ready), (2, False))
+        asyncio.run(go())
+
+    def test_performance_keeps_the_model_and_the_voice_on_the_graphics_card(self):
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = True
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=True)):
+                await s._language_model()
+                self.assertEqual((backend.ensure.call_count, backend.release.call_count, s.llm_ready), (1, 0, True))
+                s.llm_wanted -= service_mod.LLM_IDLE_S + 1
+                s._language_model_idle()
+                self.assertEqual(backend.release.call_count, 0, "kept")
+                s.keep_loaded(True)
+                await s.model_task
+        asyncio.run(go())
+        self.assertIn(mock.call(("keep", True)), self.worker.send.call_args_list)
+        self.assertIn(mock.call(("warm",)), self.worker.send.call_args_list)
+
+    def test_a_sentence_waits_for_the_model_to_be_warmed_and_then_has_8_s(self):
+        s = self.service
+        self._backend(s)
+        s.settings["keep_loaded"] = False
+        order = []
+
+        async def warm(url, model, client=None):
+            await asyncio.sleep(.05)
+            order.append("warmed")
+            return True
+
+        async def ask(text, url, model, asking=False, client=None):
+            order.append("asked")
+            return None
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=warm), \
+                    mock.patch("s2i_hub.voice.service.llm.ask", new=ask):
+                await s.llm("这个怎么弄", False)
+        asyncio.run(go())
+        self.assertEqual(order, ["warmed", "asked"], "warmed first, then timed")
+        from s2i_hub.voice import llm as llm_mod
+        self.assertEqual(llm_mod.TIMEOUT_S, 8.0)
+
+    def test_asking_after_someone_readies_the_model_for_their_answer(self):
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = False
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=True)):
+                s.assistant._ask(0)
+                await s.model_task
+        asyncio.run(go())
+        self.assertEqual(backend.ensure.call_count, 1)
 
     def test_no_answer_from_the_model_has_lm_studio_checked_once_a_minute(self):
         s = self.service

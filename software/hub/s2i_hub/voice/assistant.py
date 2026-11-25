@@ -290,6 +290,7 @@ class Assistant:
         self.asks += 1
         self.asked_ms = None
         key = "ask" if self.asks == 1 else "ask_again"
+        self.act.warm()   # the answer may need the language model, loaded when asking in energy saving (11/25)
         self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked, quiet=self.asking_softly)
 
     def _asked(self):

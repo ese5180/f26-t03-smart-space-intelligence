@@ -524,9 +524,11 @@
           </div>
         </section>
         <section class="card">
-          <h3>Graphics memory</h3>
+          <h3>Graphics card</h3>
+          <label class="switch"><input type="checkbox" id="voice-performance"> Performance mode</label>
+          <p class="hint">On: the language model (about 3.4 GB) and the Natural voice (about 4 GB) stay on the graphics card all the time, and answers start soonest. Best for a demonstration. Off, energy saving: they go onto the graphics card when it is woken or asks after someone, and leave it a minute after; the first answer after waking can take a few seconds longer.</p>
           <label class="switch"><input type="checkbox" id="voice-save-gpu"> Save graphics memory</label>
-          <p class="hint">Uses none of the graphics card: it understands by its rules alone and says only what it has said before. Everything that keeps someone safe still works. Normally it hears on the processor and uses about 3.4 GB for the language model, plus about 4 GB for the Natural voice while it speaks in its own words; a minute after, the voice moves to the computer's memory and comes back in about a second.</p>
+          <p class="hint">Uses none of the graphics card: it understands by its rules alone and says only what it has said before. Everything that keeps someone safe still works, in every mode.</p>
         </section>
         <section class="card">
           <h3>Privacy</h3>

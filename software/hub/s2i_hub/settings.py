@@ -67,8 +67,10 @@ DEFAULTS = {
     # someone; turns the light strip; tells staff when asked for help. keep_text: write what was said into the timeline,
     # not only what it meant. language "auto" answers in the language heard. gpu off is Save graphics memory: recognition
     # on the CPU, no language model, only speech already made. tts: the voice, "0.6B" (2.4 GB while speaking) or "1.7B"
-    # (4.4 GB, more natural, and follows style, a way of speaking in words)
-    "voice": {"enabled": True, "gpu": True, "tts": "0.6B", "style": "", "speaker": "serena", "port": "auto", "gateway": "auto", "wake_words": ["hi S2I", "hi S square I", "你好小i"],
+    # (4.4 GB, more natural, and follows style, a way of speaking in words). keep_loaded: performance, the language
+    # model and the voice stay on the graphics card; off, energy saving, they are put there when it is woken and leave
+    # a minute after (the user, 11/25)
+    "voice": {"enabled": True, "gpu": True, "keep_loaded": False, "tts": "0.6B", "style": "", "speaker": "serena", "port": "auto", "gateway": "auto", "wake_words": ["hi S2I", "hi S square I", "你好小i"],
               "awake_s": 12, "language": "auto", "volume": 70, "speed": 1.0, "ask_on_check": True, "max_asks": 2,
               "alarm_sound": True, "help_anytime": True, "light_control": True, "understand_with_llm": True,
               "only_waker": True, "same_voice_min": .12,

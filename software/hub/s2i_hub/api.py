@@ -419,6 +419,7 @@ class TrackingSettings(BaseModel):
 class VoiceSettings(BaseModel):
     enabled: bool
     gpu: bool = True
+    keep_loaded: bool = False   # performance: the models stay on the graphics card; energy saving: loaded when woken
     tts: Literal["0.6B", "1.7B"] = "0.6B"
     style: str = Field(default="", max_length=200)
     speaker: Literal["serena", "vivian", "uncle_fu", "dylan", "eric"] = "serena"   # the voice's Mandarin speakers

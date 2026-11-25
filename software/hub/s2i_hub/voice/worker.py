@@ -371,6 +371,7 @@ class Worker:
         self.speed = 1.0                  # the speaking speed setting: speech is stretched to it as it is sent
         self.cancelled = set()            # streamed speech the Hub no longer wants
         self.tts_used = 0.0
+        self.keep_voice = False           # performance: never moved off the graphics card when unused
         self.tts_lock = threading.Lock()
         # Capturing CUDA graphs (the speech model's first sentence after loading) fails, and takes down whatever else
         # touched the GPU meanwhile, if recognition runs at the same time: the worker died that way on 11/19 when the
@@ -681,6 +682,11 @@ class Worker:
                 continue
             if kind == "warm":
                 self.speech_jobs.put(("warm",))
+                continue
+            if kind == "keep":
+                # performance (the user, 11/25): the voice stays on the graphics card rather than leaving it after
+                # TTS_IDLE_S unused
+                self.keep_voice = bool(message[1])
                 continue
             if kind == "prepare":
                 self.speech_jobs.put(("prepare", message[1]))
@@ -1082,7 +1088,7 @@ class Worker:
             try:
                 job = self.speech_jobs.get(timeout=5)
             except queue.Empty:
-                if self.tts is not None and time.monotonic() - self.tts_used > TTS_IDLE_S:
+                if self.tts is not None and not self.keep_voice and time.monotonic() - self.tts_used > TTS_IDLE_S:
                     self.free_tts()
                 elif self.tts_parked is not None and time.monotonic() - self.warm_at > KEEP_WARM_S:
                     self.keep_warm()

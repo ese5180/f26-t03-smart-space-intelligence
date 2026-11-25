@@ -6,7 +6,8 @@ import httpx
 
 from . import understand as U
 
-TIMEOUT_S = 4.0
+TIMEOUT_S = 8.0   # for a sentence, once the model is loaded and warmed (the user, 11/25: 4 s, and it timed out cold)
+WARM_TIMEOUT_S = 60   # the first request after loading builds the model's graphs, and is not timed as a sentence
 EFFECTS = ["static", "breathe", "blink", "spectrum", "wave", "chase", "twinkle", "follow"]
 SCHEMA = {
     "type": "object",
@@ -76,6 +77,24 @@ async def ask(text, url, model, asking=False, client=None):
         if not light:
             intent = U.UNCLEAR
     return U.Meaning(intent, light, source="llm")
+
+
+async def warm(url, model, client=None):
+    """One short request, its answer not used, so that the next one is not the first after loading: on Vulkan the
+    first built its graphs and took 5 to 8 s, past the time a sentence is given (the user, 11/25: warm it first,
+    then time it). Returns whether it answered."""
+    body = {"model": model, "temperature": 0, "max_tokens": 1, "reasoning_effort": "none",
+            "messages": [{"role": "user", "content": "hi"}]}
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=WARM_TIMEOUT_S)
+    try:
+        reply = await client.post(url.rstrip("/") + "/chat/completions", json=body)
+        return reply.status_code == 200
+    except httpx.HTTPError:
+        return False
+    finally:
+        if own:
+            await client.aclose()
 
 
 async def available(url, client=None):

@@ -58,6 +58,8 @@ export class VoicePage {
     check('voice-only-waker', 'only_waker');
     check('voice-keep-text', 'keep_text');
     $('voice-save-gpu').addEventListener('change', () => this.change({gpu: !$('voice-save-gpu').checked}));
+    // performance on, or energy saving (the user, 11/25: a switch to choose)
+    $('voice-performance').addEventListener('change', () => this.change({keep_loaded: $('voice-performance').checked}));
     $('voice-lang').addEventListener('change', () => this.change({language: $('voice-lang').value}));
     $('voice-tts').addEventListener('change', () => this.change({tts: $('voice-tts').value}));
     $('voice-speaker').addEventListener('change', () => this.change({speaker: $('voice-speaker').value}));
@@ -141,6 +143,8 @@ export class VoicePage {
     $('voice-only-waker').checked = v.only_waker ?? true;
     $('voice-keep-text').checked = v.keep_text;
     $('voice-save-gpu').checked = !v.gpu;
+    $('voice-performance').checked = Boolean(v.keep_loaded);
+    $('voice-performance').disabled = !v.gpu;   // nothing on the graphics card to keep
     $('voice-lang').value = v.language;
     $('voice-tts').value = v.tts;
     $('voice-speaker').value = v.speaker ?? 'serena';

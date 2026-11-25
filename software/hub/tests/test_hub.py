@@ -546,6 +546,14 @@ class ApiTests(unittest.TestCase):
         changes = [e["detail"] for e in self.hub.timeline.list("sim") if e["kind"] == "settings.safety"]
         self.assertEqual(changes, [{"what": "care", "on": False}, {"what": "sensing", "on": False}, {"what": "care", "on": True}])
 
+    def test_performance_mode_is_a_setting_of_its_own(self):
+        """The user, 11/25: a switch for performance (the models kept on the graphics card) or energy saving."""
+        self.assertFalse(self.client.get("/api/settings").json()["voice"]["keep_loaded"], "energy saving at first")
+        self.assertEqual(self.client.put("/api/settings", json={"voice": {"keep_loaded": True}}).status_code, 200)
+        voice = self.client.get("/api/settings").json()["voice"]
+        self.assertEqual((voice["keep_loaded"], voice["gpu"]), (True, True))
+        self.assertEqual(self.client.put("/api/settings", json={"voice": {"keep_loaded": "maybe"}}).status_code, 422)
+
     def test_the_page_knows_who_hears_when_staff_are_told(self):
         """UI review, 11/21: the card said "Staff have been told" with no way of telling anyone set up."""
         self.assertEqual(self.client.get("/api/state").json()["staff"], {"ways": [], "practice": True})

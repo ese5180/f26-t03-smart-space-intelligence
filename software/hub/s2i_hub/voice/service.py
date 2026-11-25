@@ -39,6 +39,8 @@ ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told", "co
 PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clause can take this long
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
+LLM_IDLE_S = 60              # energy saving: the language model leaves the graphics card this long after it was wanted
+WARM_WAIT_S = 30             # a sentence waits this long for the language model being loaded and warmed, on waking
 LANGUAGE_NAMES = {"zh": "simplified Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish",
                   "fr": "French", "de": "German"}
 RECENT = 20                  # the conversation shown on the Voice page, kept in memory only
@@ -131,6 +133,10 @@ class VoiceService:
         self.streams = {}               # streamed speech request id -> asyncio.Queue of pieces, ended by None
         self.saying_task = None         # what say() is still fetching, cancelled by the next say or a stop
         self.llm_checked = -LLM_CHECK_S  # when LM Studio was last checked after a failed answer
+        self.llm_wanted = -LLM_IDLE_S    # when the language model was last wanted: woken, asking, or a sentence for it
+        self.llm_ready = False           # loaded and warmed
+        self.llm_failed = False          # the last loading did not end loaded and warmed: tried again after LLM_CHECK_S
+        self.model_task = getattr(self, "model_task", None)   # loading or letting go of it
         self.ids = itertools.count(1)
         self.heard_count = 0
         self.saying = None              # what is being said now, for the page
@@ -285,14 +291,67 @@ class VoiceService:
         self._follow_the_hub(wall_ms())   # a restart takes up what is still open (sixth review)
 
     async def _language_model(self):
-        """Loaded while it may be asked, unloaded when graphics memory is to be saved."""
+        """Loaded and warmed while it may be asked, let go when graphics memory is to be saved. Performance
+        (keep_loaded) keeps it loaded all the time; energy saving loads it when the assistant is woken, asks after
+        someone or is given a sentence for it, and lets it go LLM_IDLE_S after (the user, 11/25)."""
         url, model = self.settings["llm_url"], self.settings["llm_model"]
         backend = self._llm()
-        if self.mode == "full" and self.settings["understand_with_llm"]:
+        if self.mode == "full" and self.settings["understand_with_llm"] and self._llm_wanted():
             self.llm_problem = await asyncio.to_thread(backend.ensure, url, model)
+            # its first request after loading is not a sentence's: warmed, a sentence's time is its own (11/25)
+            self.llm_ready = self.llm_problem is None and await llm.warm(self._llm_url(), model)
+            self.llm_failed = not self.llm_ready
         else:
             self.llm_problem = None
+            self.llm_ready = False
             await asyncio.to_thread(backend.release, url, model)
+
+    def _llm_wanted(self):
+        """Whether the language model is to be on the graphics card now: always in performance; in energy saving while
+        the assistant is awake, asks after someone or sounds the alarm, and for LLM_IDLE_S after it was last wanted."""
+        if self.settings.get("keep_loaded"):
+            return True
+        a = self.assistant
+        return bool(a.asking or a.alarm or (a.awake_until is not None and wall_ms() < a.awake_until)
+                    or time.monotonic() - self.llm_wanted < LLM_IDLE_S)
+
+    def _want_language_model(self):
+        """Woken, asking, or a sentence for it: loaded now if it is not, and let go a while after if energy saving."""
+        self.llm_wanted = time.monotonic()
+        if not self.loop or self.mode != "full" or not self.settings["understand_with_llm"]:
+            return
+        again = not self.llm_failed or time.monotonic() - self.llm_checked >= LLM_CHECK_S   # not every sentence
+        if not self.llm_ready and again and (self.model_task is None or self.model_task.done()):
+            self.llm_checked = time.monotonic()
+            self.model_task = self.loop.create_task(self._language_model())
+        if not self.settings.get("keep_loaded"):
+            self.loop.call_later(LLM_IDLE_S + 1, self._language_model_idle)
+
+    def _language_model_idle(self):
+        """Energy saving: let go once nothing has wanted it for LLM_IDLE_S."""
+        if self.loop and not self._llm_wanted() and self.llm_ready and (self.model_task is None or self.model_task.done()):
+            self.model_task = self.loop.create_task(self._language_model())
+
+    def keep_loaded(self, keep):
+        """Performance or energy saving chosen on the Voice page: the language model and the voice kept on the
+        graphics card, or loaded when woken (the user, 11/25)."""
+        if self.worker:
+            self.worker.send(("keep", bool(keep)))
+            if keep:
+                self.worker.send(("warm",))
+        if self.loop and (self.model_task is None or self.model_task.done()):
+            self.model_task = self.loop.create_task(self._language_model())
+
+    async def _model_for_sentence(self):
+        """The language model loaded and warmed before a sentence is put to it, waiting up to WARM_WAIT_S for it, so
+        the time a sentence is given (llm.TIMEOUT_S) is its own, not the loading's (the user, 11/25)."""
+        self._want_language_model()
+        task = self.model_task
+        if task is not None and not task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(task), WARM_WAIT_S)
+            except Exception:   # noqa: BLE001 - not loaded in time: the sentence is tried all the same
+                pass
 
     def _llm(self):
         """The Hub's language model: the install's own llama-server, or LM Studio (llamaserver.py)."""
@@ -355,6 +414,7 @@ class VoiceService:
             self.assistant.hearing(False, now)   # whatever the last worker was hearing when it stopped is over
             self.worker.send(("speed", self.settings["speed"]))
             self.worker.send(("prepare", self.phrases()))
+            self.worker.send(("keep", bool(self.settings.get("keep_loaded"))))   # performance: the voice stays put
             self.worker.send(("reset", self.stream))   # a new worker counts from where the Hub is
         elif kind == "wake" and message[1].get("barge"):
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
@@ -585,8 +645,10 @@ class VoiceService:
             self.loop.call_later(seconds, lambda: then(wall_ms()))
 
     def warm(self):
+        """Woken, or about to ask after someone: the voice and, in energy saving, the language model readied."""
         if self.worker and self.mode == "full":
             self.worker.send(("warm",))
+        self._want_language_model()
 
     def room(self, change):
         """Do not disturb or ask housekeeping, as the guest buttons do."""
@@ -602,6 +664,7 @@ class VoiceService:
         language = self.settings["language"]
         answer_in = replies.HEARD.get(lang) if language == "auto" else language
         prompt_text = f"{text}\n(Answer in {LANGUAGE_NAMES[answer_in]}.)" if answer_in in LANGUAGE_NAMES else text
+        await self._model_for_sentence()
         answer = await brain.think(prompt_text, self._llm_url(), self.settings["llm_model"], facts,
                                    history=self.conversation())
         if answer is None:
@@ -703,6 +766,7 @@ class VoiceService:
     async def llm(self, text, asking):
         if not self.settings["understand_with_llm"] or self.mode != "full":
             return None
+        await self._model_for_sentence()
         return await llm.ask(text, self._llm_url(), self.settings["llm_model"], asking)
 
     def brief(self):
