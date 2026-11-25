@@ -215,7 +215,11 @@ function Process-Gone($p) {
     return $false
 }
 foreach ($p in $target) {
-    $record = Join-Path $DataDir ("llm-loaded-{0}.json" -f $p.ProcessId)
+    # that very process's record: by its id and its start, as Windows gives them. By the id alone, a later Hub given the
+    # same id had a whole record of its own under that name, taken for the one that had gone (review of P3BA)
+    if (-not $p.CreationDate) { continue }
+    $started = [long]$p.CreationDate.ToFileTimeUtc()
+    $record = Join-Path $DataDir ("llm-loaded-{0}-{1}.json" -f $p.ProcessId, $started)
     if (-not (Test-Path -LiteralPath $record)) { continue }
     $gone = Process-Gone $p
     if ($gone -eq $false) {
@@ -230,7 +234,10 @@ foreach ($p in $target) {
     # an earlier process's of the same id is not this one's
     if ($p.CreationDate -and (Get-Item -LiteralPath $record).LastWriteTime -lt $p.CreationDate) { continue }
     try { $left = Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
-    if ([int]$left.pid -ne [int]$p.ProcessId) { continue }
+    if ([int]$left.pid -ne [int]$p.ProcessId -or "$($left.started)" -ne "$started") {
+        Note "The record $record is not of the Hub process $($p.ProcessId) that started then: left as it is."
+        continue
+    }
     $keep = $false   # some of it not known to be gone: the record stays
     # names of that run's own: its process id and the run it drew at its start (review of P3AZ: by the id alone, a later
     # process given the same id took an earlier one's model for its own)

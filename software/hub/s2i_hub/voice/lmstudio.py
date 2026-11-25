@@ -47,10 +47,11 @@ def loaded(url, model):
     return False
 
 
-def ensure(url, model, identifier=None, before_load=None):
+def ensure(url, model, identifier=None, before_load=None, not_started=None):
     """Starts LM Studio's server and loads the model on the GPU, under identifier (the model's own name if none), if it
     is not loaded under it. Returns None, or what went wrong. Only at this computer's own LM Studio: a model already
-    loaded at another address is used as it is. before_load is called just before lms load runs, and only then."""
+    loaded at another address is used as it is. before_load is called just before lms load is run, and only then; and
+    not_started after it when Windows made no lms load process at all (review of P3BA)."""
     name = identifier or model
     if loaded(url, name) is True:
         return None
@@ -63,11 +64,18 @@ def ensure(url, model, identifier=None, before_load=None):
         _lms("server", "start", timeout=60)
         if loaded(url, name) is True:
             return None
-        if before_load is not None:
-            before_load()
-        done = _lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", name, "-y")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"LM Studio did not answer: {exc}"
+    if before_load is not None:
+        before_load()
+    try:
+        done = _lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", name, "-y")
+    except subprocess.TimeoutExpired as exc:
+        return f"LM Studio did not answer: {exc}"   # it ran: what became of it is not known
+    except OSError as exc:
+        if not_started is not None:
+            not_started()   # no lms load process was made: nothing of it can be loaded
+        return f"lms load could not be run: {exc}"
     return None if loaded(url, name) is True else (done.stderr or done.stdout or "the model did not load").strip()[-200:]
 
 

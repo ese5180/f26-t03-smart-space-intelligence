@@ -246,9 +246,12 @@ class Hub:
         self.voice_lock = asyncio.Lock()
         from .voice.llamaserver import LlamaServer, LmStudio
         # the language model: the install's own llama-server, or LM Studio as before (packaging plan, section 5)
-        # LM Studio's: what this Hub loaded there, written down for stop.ps1 under this process's own id (review of P3AX)
+        # LM Studio's: what this Hub loaded there, written down for stop.ps1 under this very process's id and start
+        # (reviews of P3AX, P3BA)
+        from .voice.llamaserver import record_name
+        named = record_name()
         self.llm = (LlamaServer(config.llm_server, config.llm_model_file) if config.llm_server
-                    else LmStudio(record=config.data_dir / f"llm-loaded-{os.getpid()}.json"))
+                    else LmStudio(record=config.data_dir / named if named else None))
         self.voice_wanted = 0
         # the language model's backend is the Hub's: one lock for every loading and letting go of it, and which
         # assistant may (the latest made). An assistant shut down while its loading ran on past the wait for it went on

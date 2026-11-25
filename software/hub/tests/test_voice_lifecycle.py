@@ -236,6 +236,22 @@ class LmStudioListAndAddress(unittest.TestCase):
             with mock.patch.object(lmstudio, "loaded", side_effect=[True, False]):
                 self.assertIs(lmstudio.release(self.URL, "m"), True)
 
+    def test_a_load_process_not_made_is_told_apart_from_a_load_not_known(self):
+        """Review of P3BA: Windows making no lms load process (not found, not allowed) and a load that ran but timed out
+        were one answer; only the first says nothing was loaded."""
+        calls = []
+        with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: True)), \
+                mock.patch.object(lmstudio, "loaded", return_value=False):
+            for error, said in ((PermissionError(5, "Access is denied"), ["before", "not started"]),
+                                (lmstudio.subprocess.TimeoutExpired("lms", 120), ["before"])):
+                calls.clear()
+                with mock.patch.object(lmstudio, "_lms", side_effect=[mock.Mock(), error]):
+                    problem = lmstudio.ensure(self.URL, "m", identifier="s2i-hub-1-r-m",
+                                              before_load=lambda: calls.append("before"),
+                                              not_started=lambda: calls.append("not started"))
+                self.assertIsNotNone(problem)
+                self.assertEqual(calls, said, error)
+
     def test_this_computers_own_lm_studio_is_127_0_0_1_or_localhost_at_1234(self):
         self.assertTrue(lmstudio.this_computers("http://127.0.0.1:1234/v1"))
         self.assertTrue(lmstudio.this_computers("http://localhost:1234"))
@@ -271,7 +287,7 @@ class LmStudioAccount(unittest.TestCase):
         self.offline = set()     # addresses where nothing can be read
         self.released, self.loads = [], []
 
-        def ensure(url, model, identifier=None, before_load=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None):
             if before_load is not None:
                 before_load()
             self.loads.append(identifier or model)
@@ -302,7 +318,7 @@ class LmStudioAccount(unittest.TestCase):
         self.assertEqual(self.loads, [self.own("a")])
         self.assertTrue(self.own("a").startswith(f"s2i-hub-{os.getpid()}-{self.backend.run}-"))
         self.assertEqual(self.backend.name_for(self.URL, "a"), self.own("a"), "its requests go to that name")
-        self.assertEqual(self.written(), {"pid": os.getpid(), "run": self.backend.run,
+        self.assertEqual(self.written(), {"pid": os.getpid(), "started": self.backend.started, "run": self.backend.run,
                                           "models": [{"url": self.URL, "model": self.own("a")}]})
         self.assertIs(self.backend.release_held(), True)
         self.assertEqual(self.released, [self.own("a")])
@@ -367,7 +383,7 @@ class LmStudioAccount(unittest.TestCase):
         nothing else is loaded under (review of P3AY)."""
         seen = []
 
-        def ensure(url, model, identifier=None, before_load=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None):
             before_load()
             seen.append(self.written())   # as lms load runs
         with mock.patch.object(lmstudio, "ensure", ensure):
@@ -406,7 +422,7 @@ class LmStudioAccount(unittest.TestCase):
         self.offline.add(other)                    # that LM Studio not running: nothing can be read there
         real = lmstudio.this_computers
 
-        def ensure(url, model, identifier=None, before_load=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None):
             if not real(url):
                 return "the Hub loads models only into this computer's own LM Studio"
             before_load()
@@ -429,10 +445,47 @@ class LmStudioAccount(unittest.TestCase):
             self.assertEqual(self.backend.held(), [], problem)
             self.assertIsNone(self.written())
 
+    def test_an_lms_load_windows_made_no_process_for_comes_off_the_account(self):
+        """Review of P3BA: lms there, its load not made at all (not found, not allowed): nothing loaded, yet the name
+        stayed on the account when the list could not be read, and stopped every loading after it."""
+        self.offline.add(self.URL)
+
+        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+            before_load()
+            not_started()
+            return "lms load could not be run: [WinError 5] Access is denied"
+        with mock.patch.object(lmstudio, "ensure", ensure):
+            self.backend.ensure(self.URL, "a")
+        self.assertEqual(self.backend.held(), [])
+        self.assertIsNone(self.written())
+
+    def test_a_load_not_run_leaves_what_this_run_loaded_before_on_the_account(self):
+        self.backend.ensure(self.URL, "a")
+        self.loaded.discard(self.own("a"))
+        self.offline.add(self.URL)
+
+        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+            before_load()
+            not_started()
+            return "lms load could not be run"
+        with mock.patch.object(lmstudio, "ensure", ensure):
+            self.backend.ensure(self.URL, "a")
+        self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))], "the earlier load's, not this call's")
+
+    def test_the_record_is_named_by_this_process_and_its_start(self):
+        import os
+        from s2i_hub.voice import llamaserver
+        started = llamaserver.process_started()
+        self.assertIsInstance(started, int)
+        self.assertEqual(started % 10, 0, "to the microsecond, as CIM gives it")
+        self.assertEqual(llamaserver.record_name(), f"llm-loaded-{os.getpid()}-{started}.json")
+        with mock.patch.object(llamaserver, "process_started", return_value=None):
+            self.assertIsNone(llamaserver.record_name(), "no start read, no record")
+
     def test_an_lms_load_run_whose_end_is_not_known_stays_on_the_account(self):
         self.offline.add(self.URL)
 
-        def ensure(url, model, identifier=None, before_load=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None):
             before_load()
             return "LM Studio did not answer: timed out"   # lms load ran, and what became of it is not known
         with mock.patch.object(lmstudio, "ensure", ensure):
@@ -452,7 +505,7 @@ class LmStudioOneAtATime(unittest.TestCase):
         backend = LmStudio()
         gate, said = threading.Event(), []
 
-        def ensure(url, model, identifier=None, before_load=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None):
             before_load()
             said.append("loading")
             gate.wait(2)

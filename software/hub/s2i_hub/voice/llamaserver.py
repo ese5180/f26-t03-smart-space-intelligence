@@ -359,6 +359,33 @@ class LlamaServer:
         return was_running
 
 
+def process_started():
+    """This process's start as Windows keeps it (a FILETIME, 100 ns since 1601, UTC, to the microsecond as CIM gives it
+    to stop.ps1), or None where it cannot be read. With the process id, it says which process a record is of: the id
+    alone is given again to later processes (review of P3BA)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        k32.GetProcessTimes.restype = wintypes.BOOL
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(k32.GetCurrentProcess(), *(ctypes.byref(t) for t in times)):
+            return None
+    except (AttributeError, OSError):
+        return None
+    filetime = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+    return filetime - filetime % 10
+
+
+def record_name():
+    """The file a Hub's LM Studio account is written to: llm-loaded-<process id>-<its start>.json, or None where the
+    start cannot be read (then none is written, and stop.ps1 has nothing of this process's to go by)."""
+    started = process_started()
+    return None if started is None else f"llm-loaded-{os.getpid()}-{started}.json"
+
+
 def let_go(backend, url, model):
     """The model let go: all a backend that keeps account holds (LmStudio, LlamaServer), else the one named. True: let
     go; False: nothing was loaded; None: not known to be let go."""
@@ -396,6 +423,7 @@ class LmStudio:
         self._held = []          # (url, name of its own), in the order asked
         self._serving = {}       # (url, model) -> the name its requests go to: its own, or the model's when borrowed
         self.record = Path(record) if record is not None else None
+        self.started = process_started()
         import secrets
         self.run = secrets.token_hex(4)   # this start's own
         self.prefix = f"s2i-hub-{os.getpid()}-{self.run}-"
@@ -441,7 +469,7 @@ class LmStudio:
             if self._held:
                 import json
                 part = self.record.with_name(self.record.name + ".part")
-                part.write_text(json.dumps({"pid": os.getpid(), "run": self.run,
+                part.write_text(json.dumps({"pid": os.getpid(), "started": self.started, "run": self.run,
                                             "models": [{"url": u, "model": m} for u, m in self._held]}), encoding="utf-8")
                 os.replace(part, self.record)
             else:
@@ -473,12 +501,20 @@ class LmStudio:
             # it. Where lms does not load, with no lms, or with LM Studio's server not starting, nothing is loaded by this
             # Hub, and nothing goes on its account: such a record could never be let go, and stopped every loading
             # after it (review of P3AZ)
-            started = []
+            started, fresh = [], []
 
             def loading():
+                if (url, own) not in self.held():
+                    fresh.append(True)
                 started.append(True)
                 self._hold(url, own, True)
-            problem = lmstudio.ensure(url, model, identifier=own, before_load=loading)
+
+            def not_started():
+                # Windows made no lms load process: what this call put on the account comes off again (review of P3BA)
+                started.clear()
+                if fresh:
+                    self._hold(url, own, False)
+            problem = lmstudio.ensure(url, model, identifier=own, before_load=loading, not_started=not_started)
             if problem is None:
                 self._hold(url, own, True)   # loaded under this run's own name: this run's, however it came to be
                 self._serve(url, model, own)
