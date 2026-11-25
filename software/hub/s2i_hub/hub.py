@@ -907,9 +907,9 @@ class Hub:
                 # its track jumped off) before anything was asked of them: after it, nothing says whose it was, so it
                 # is decided now, by their own track. Left to its first question, after the rehearsal had stopped, it
                 # went to staff as real (review of P3O). A call for help out loud still makes it real. By when it
-                # began (since_ms), not when it moved: someone down before the rehearsal began is real (review of P3P);
+                # began (began_ms), not when it moved: someone down before the rehearsal began is real (review of P3P);
                 # not saying when, it is real too.
-                owners[key] = detail.get("since_ms") is not None and self._rehearsals_own(
+                owners[key] = detail.get("began_ms") is not None and self._rehearsals_own(
                     state, {**detail, "track": detail["was"]}, now)
         if (kind == "care.adopted" and detail.get("was") is not None and detail.get("was") == self.drill_person
                 and state.id == self.drill_gateway and self._rehearsing(state)):
@@ -933,10 +933,13 @@ class Hub:
         (nobody, or more than one, in view as it began; a bed or sofa concern, which has no place): real."""
         if not self._rehearsing(state):
             return False
-        began = detail.get("since_ms")   # a concern moved says when it began, one raised how long it has been
+        # when the concern began, which someone looking, or a wave from the floor, never moves: by how long until the
+        # next question, someone looked at and still down was taken for the rehearsal begun after (review of P3Q).
+        # Later than now, it says nothing to go by: real
+        began = detail.get("began_ms")
         if began is None:
             began = now - 1000 * (detail.get("still_s") or 0)
-        if began < getattr(self.drill, "started_ms", now + 1):
+        if began > now or began < getattr(self.drill, "started_ms", now + 1):
             return False
         # the very person: the one alone in view as it began, by their track. Someone else near the mat after they
         # left, or a new track where theirs was lost, is not known to be them (review 11)

@@ -317,7 +317,52 @@ class PrivateAreas(unittest.TestCase):
             asked = {**moved[0]}
             self.assertFalse(hub._judge_rehearsal(room.state, "care.check", asked, 40_000), "real: down before it began")
             self.assertFalse(hub._judge_rehearsal(room.state, "care.alert", asked, 120_000))
-            self.assertLess(moved[0]["since_ms"], 10_000, "it says it began before the rehearsal")
+            self.assertLess(moved[0]["began_ms"], 10_000, "it says it began before the rehearsal")
+
+    def test_looked_at_and_still_down_stays_real_over_a_rehearsal_and_new_numbers(self):
+        """Review of P3Q: down from 1 s, alerted, looked at at 125 s and still down; a rehearsal begun at 129 s, new
+        numbers at 135 s: the concern moved said it began at 425 s (when it would be asked about again), and the alarm
+        after went out as the rehearsal's."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(125_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            self.assertIn("care.alert", [kind for _, kind, _ in room.notes])
+            room.state.care.acknowledge("acknowledged", t_ms=t)
+            t = room.run(129_000, [{"id": 1, **ON_FLOOR}], t, step=200)
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=t, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            t = room.run(135_000, [{"id": 1, **ON_FLOOR}], t, step=200)
+            room.state._new_tracks()
+            moved = [d for kind, d in room.state.tick(t) if kind == "care.adopted"]
+            self.assertTrue(moved, "the concern moved")
+            for detail in moved:
+                hub._judge_rehearsal(room.state, "care.adopted", detail, t)
+            self.assertFalse(hub._judge_rehearsal(room.state, "care.alert", {**moved[0]}, 545_000), "real: down since 1 s")
+            self.assertLess(moved[0]["began_ms"], 129_000)
+
+    def test_looked_at_and_still_down_is_real_when_asked_again_in_a_rehearsal(self):
+        """The same without new numbers: asked again after someone looked, by how long until that question it began
+        after the rehearsal, and went out as the rehearsal's."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(125_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            room.state.care.acknowledge("acknowledged", t_ms=t)
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=129_000, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            before = len(room.notes)
+            room.run(t + 400_000, [{"id": 1, **ON_FLOOR}], t, step=1000)
+            again = [(at, kind, d) for at, kind, d in room.notes[before:] if kind in ("care.check", "care.alert")]
+            self.assertTrue(again, "asked about again")
+            for at, kind, detail in again:
+                self.assertFalse(hub._judge_rehearsal(room.state, kind, detail, at), kind)
 
     def test_a_moved_concern_not_saying_when_it_began_is_real(self):
         from types import SimpleNamespace

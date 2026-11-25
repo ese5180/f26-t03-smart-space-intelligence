@@ -72,6 +72,10 @@ class Watch:
     def __init__(self, x, y, t_ms):
         self.x, self.y = x, y
         self.still_ms = self.seen_ms = t_ms
+        # when this stretch of keeping still began. still_ms is the clock the questions go by, which someone looking moves
+        # on (ACK_HOLD_MS) and a wave from the floor moves back; this one only a fresh stretch moves: what a rehearsal is
+        # told apart by (review of P3Q: looked at, someone still down taken for the rehearsal begun after)
+        self.began_ms = t_ms
         self.stage = OK
         self.abrupt = False
         self.floor = False
@@ -288,17 +292,18 @@ class CareWatch:
 
     @staticmethod
     def _detail(track, watch):
-        detail = {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2)}
+        detail = {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2),
+                  "began_ms": watch.began_ms}
         if watch.said_fine:
             detail["said_fine"] = True
         return detail
 
     @classmethod
     def _carried(cls, track, watch, was):
-        """The care.adopted note of a concern going on under another key. since_ms is when its timing began: whose it is,
-        the rehearsal's or not, is judged by it as it moves (review of P3P: judged by the time it moved, someone down
-        before the rehearsal began went to staff as the rehearsal)."""
-        return ("care.adopted", {**cls._detail(track, watch), "was": was, "since_ms": watch.still_ms})
+        """The care.adopted note of a concern going on under another key. Its began_ms is when it began: whose it is, the
+        rehearsal's or not, is judged by that as it moves (review of P3P: judged by the time it moved, someone down before
+        the rehearsal began went to staff as the rehearsal)."""
+        return ("care.adopted", {**cls._detail(track, watch), "was": was})
 
     def _limits(self, watch):
         if watch.abrupt or (watch.floor and watch.dropped):
@@ -311,6 +316,7 @@ class CareWatch:
         """Returns notes once the track has really moved on; a single jump of the estimate does not count."""
         if watch.stage == OK:
             watch.x, watch.y, watch.still_ms = x, y, t_ms
+            watch.began_ms = t_ms
             watch.abrupt = watch.floor = watch.dropped = watch.waved_off = watch.wave_noted = watch.said_fine = False
             watch.acked = watch.rose = False
             watch.floor_ms, watch.jump = None, 0.0
@@ -596,7 +602,7 @@ class CareWatch:
                 watch.waved_off = False   # a wave said they were fine while up; on the floor now, it no longer does (B-021)
             if (resting(track) and posture(track) != FLOOR and not watch.floor) or watch.waved_off:
                 if watch.stage == OK:
-                    watch.still_ms = t_ms
+                    watch.still_ms = watch.began_ms = t_ms
                 continue
             if posture(track) == FLOOR and not watch.floor:
                 watch.floor, watch.floor_ms = True, t_ms
