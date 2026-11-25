@@ -129,7 +129,9 @@ class CareWatch:
         self.in_area = {}        # track -> since when its point has been inside a drawn bed or sofa area, without a break
         # who has been in view beside anyone else: found again, any track near may be them or the other (_adopt)
         self.crowded = set()
-        self.crowd_now = False   # more than one track in this frame
+        self.crowd_now = False   # more than one track in this frame, ours or the radar's own
+        self.crowd_frames = 0    # how many frames have had more than one
+        self.renamed = {}        # who a watch is about after new numbers -> who it was about before (renumbered)
         self.gaps = 0            # how many times frames stopped (no_data): whoever is seen after may be anyone
 
     def renumbered(self):
@@ -159,6 +161,7 @@ class CareWatch:
                 again = next(WATCH_IDS)
                 if watch.person in self.crowded:
                     self.crowded.add(again)
+                self.renamed[again] = watch.person
                 watch.person = again
         self.took.clear()
         self.spiked.clear()
@@ -533,14 +536,16 @@ class CareWatch:
         return [self._carried(track, kept, key)] if kept.stage != OK else []
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
-              dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None):
+              dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None, raw=0):
         """targets are this frame's tracks. resting(track id) says if a track is somewhere people rest,
         leaving(x, y) says if a place is next to a way out of the room, posture(track id) gives a track's posture if it
         is known, dropped(track id) says if it was seen going down, heard(track id) if its height can be believed, and
         lying_area(x, y) the kind of drawn bed or sofa area that point is in ("bed", "sofa"), with no margin, or None."""
         notes = []
         seen = {target["id"] for target in targets}
-        self.crowd_now = len(seen) > 1
+        # raw: how many tracks the radar itself gave inside the walls, before anything decided who is a person. More
+        # than one is someone else in the room, whatever the people filter made of them (review of P3X)
+        self.crowd_now = len(seen) > 1 or raw > 1
         for track in set(self.in_area) - seen:
             del self.in_area[track]   # unseen is a break: back in view it is inside anew
         for target in targets:
@@ -685,9 +690,10 @@ class CareWatch:
                 continue
             watch.up_ms = None
             notes += self._escalate(track, watch, t_ms)
-        if len(seen) > 1:   # who has been in view beside anyone else (_adopt)
+        if self.crowd_now:   # who has been in view beside anyone else (_found)
             self.crowded.update(self.watches[track].person for track in seen if track in self.watches)
-        if seen:   # someone was in view while these were lost (_found)
+            self.crowd_frames += 1
+        if seen or raw:   # someone was in view while these were lost (_found), even if only to the radar
             for watch in self.watches.values():
                 if watch.lost:
                     watch.seen_others = True

@@ -437,6 +437,12 @@ class GatewayState:
         return self._serve(notes, now_ms)
 
     def packet(self, p, now_ms):
+        if p.get("kind") == protocol.TARGETS and "raw_count" not in p:
+            # how many tracks the radar itself gave inside the walls, counted as it came, before our own tracker or
+            # anything else made the frame's tracks: what the care rules go by to know someone was alone (review of
+            # P3X: our own tracker's one track stood for the chip's two, and by numbers, two that kept changing theirs
+            # were never two)
+            p = {**p, "raw_count": sum(1 for target in p.get("targets") or () if self._inside_walls(target))}
         if self._waits_for_cloud() or self.held is not None:
             return self._own_packet(p, now_ms)
         return self._one(p, now_ms)
@@ -935,10 +941,6 @@ class GatewayState:
         # check, which choose among the chip's, let them by
         steady = AS_GIVEN if p.get("own") else self.steady
         inside = self._in_the_room(steady.among(p["targets"], now_ms, p.get("motion"), set(self.hands.up)), now_ms)
-        # every track the radar gave inside the walls this frame, before anything decided who is a person: what a
-        # rehearsal goes by to know its person was alone (Hub._drill_seen; review of P3W: a second track the people
-        # filter had not taken in left the rehearsal its own)
-        self.raw_ids = frozenset(target["id"] for target in p["targets"] if self._inside_walls(target))
         told = motions   # every track's points, held or not: one held where it was, with none, is nobody (People._hollow)
         if motions:
             self.motion_ms = now_ms
@@ -987,7 +989,7 @@ class GatewayState:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
                 notes += self.care.waved(detail["track"]) + self.rest.waved(detail["track"], now_ms)
             notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard,
-                                     self._lying_area)
+                                     self._lying_area, raw=p.get("raw_count", 0))
         notes += self.rest.frame(targets, {motion["track"]: motion for motion in told or []}, zone_notes, now_ms, self._minute(now_ms),
                                  self.postures.dropped_at, lambda zone: self._points_in(zone, now_ms))
         return notes

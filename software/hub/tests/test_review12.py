@@ -752,7 +752,8 @@ class PrivateAreas(unittest.TestCase):
         hub.drill_gateway, hub.drill_person = room.state.id, 1
         hub.drill_who = room.state.care.watches[1].person
         hub.drill_broken, hub.drill_gaps = False, room.state.care.gaps
-        hub.drill_others, hub.drill_frame = {}, None
+        hub.drill_crowd = getattr(room.state.care, "crowd_frames", 0)
+        hub.drill_others, hub.drill_frame = {}, None   # what P3W counted by, for the comparison on its code
 
     def test_a_second_track_the_people_filter_left_out_ends_the_rehearsals_say(self):
         """Review of P3W: B's track, standing elsewhere, never taken in by the people filter: the rehearsal never knew of
@@ -853,6 +854,55 @@ class PrivateAreas(unittest.TestCase):
                     t += 400
             self.assertEqual(len(a.was), 2, "found again as nobody known twice")
             self.assertEqual([kind for kind, _ in told], ["care.alert"], "the real alarm sent once")
+
+    def test_someone_only_the_radar_saw_beside_them_makes_them_nobody_known_found_again(self):
+        """Review of P3X: asked about as the rehearsal's; then B's track only the radar gave, 140 frames, the people
+        filter keeping A alone; A lost and a track back under 1: the same watch, id and person, and the alarm went out as
+        the rehearsal's."""
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        for t in range(0, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR, raw=1)
+        a = care.watches[1]
+        who, mine, began = a.person, a.id, a.began_ms
+        for t in range(5_000, 8_000, 100):   # the radar gives two; we see one
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR, raw=2)
+        for t in range(8_000, 9_000, 200):
+            care.frame([], None, lambda _: False, t, posture=lambda _: FLOOR, raw=0)
+        care.frame([target(1.0, 2.05, track=1)], None, lambda _: False, 9_200, posture=lambda _: FLOOR, raw=1)
+        self.assertIs(care.watches.get(1), a)
+        self.assertEqual(a.began_ms, began)
+        self.assertNotEqual((a.person, a.id), (who, mine))
+
+    def test_two_tracks_whose_numbers_keep_changing_end_the_rehearsals_say(self):
+        """Review of P3X: a second track at one place, its number new every two frames: counted by number, never three."""
+        from tests.test_care_gaps import ON_FLOOR, STANDING_FAR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(1_000, [{"id": 1, **ON_FLOOR}], 0, step=100)
+            self._drilling(hub, room)
+            for frame in range(12):
+                t = room.run(t + 100, [{"id": 1, **ON_FLOOR}, {"id": 2 + frame // 2, **STANDING_FAR}], t, step=100)
+                hub._drill_seen(room.state)
+            self.assertTrue(hub.drill_broken)
+
+    def test_the_radars_own_count_comes_before_our_own_tracker(self):
+        """Review of P3X: with our own tracker on, the chip's tracks were replaced before they were counted."""
+        from s2i_hub import protocol as P
+        from tests.test_care_gaps import ON_FLOOR, Room
+        room = Room()
+        seen = []
+        real = room.state._one
+        room.state._one = lambda p, now: seen.append(p.get("raw_count")) or real(p, now)
+        room.state.packet({"kind": P.TARGETS, "gateway_boot_id": 1, "gateway_seq": 1, "gateway_uptime_ms": 1000,
+                           "source": "live_radar", "seq": 1, "frame": 1,
+                           "targets": [{"id": 7, **ON_FLOOR}, {"id": 8, "x_mm": 1500, "y_mm": 3000, "z_mm": -170}]}, 1000)
+        self.assertEqual(seen, [2])
+        made = room.state._own_frame({"kind": P.TARGETS, "targets": [], "raw_count": 2, "frame": 1}, [], 1000)
+        self.assertEqual(made.get("raw_count"), 2, "our own tracker's frame keeps the chip's count")
 
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
