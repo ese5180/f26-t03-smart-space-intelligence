@@ -31,18 +31,28 @@ def loaded(url, model):
     be (no answer, not JSON, no list in it). An unread list was taken for "not loaded", and an unload unconfirmed for
     done (review of P3AX)."""
     try:
-        listed = httpx.get(f"{base_of(url)}/api/v0/models", timeout=2).json().get("data")
+        reply = httpx.get(f"{base_of(url)}/api/v0/models", timeout=2)
+        if not reply.is_success:
+            return None   # an error page with a list in it says nothing of the models (review of P3AY)
+        listed = reply.json().get("data")
     except (httpx.HTTPError, ValueError, AttributeError):
         return None
     if not isinstance(listed, list):
         return None
-    return any(isinstance(m, dict) and m.get("id") == model and m.get("state") == "loaded" for m in listed)
+    states = [m.get("state") for m in listed if isinstance(m, dict) and m.get("id") == model]
+    if "loaded" in states:
+        return True
+    if any(state != "not-loaded" for state in states):
+        return None   # listed with no state it can be told by: not known (review of P3AY)
+    return False
 
 
-def ensure(url, model):
-    """Starts LM Studio's server and loads the model on the GPU if it is not loaded. Returns None, or what went wrong.
-    Only at this computer's own LM Studio: a model already loaded at another address is used as it is."""
-    if loaded(url, model) is True:
+def ensure(url, model, identifier=None):
+    """Starts LM Studio's server and loads the model on the GPU, under identifier (the model's own name if none), if it
+    is not loaded under it. Returns None, or what went wrong. Only at this computer's own LM Studio: a model already
+    loaded at another address is used as it is."""
+    name = identifier or model
+    if loaded(url, name) is True:
         return None
     if not this_computers(url):
         return (f"{model} is not loaded in LM Studio at {base_of(url)}, and the Hub loads models only into this "
@@ -51,12 +61,12 @@ def ensure(url, model):
         return "LM Studio is not installed"
     try:
         _lms("server", "start", timeout=60)
-        if loaded(url, model) is True:
+        if loaded(url, name) is True:
             return None
-        done = _lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", model, "-y")
+        done = _lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", name, "-y")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"LM Studio did not answer: {exc}"
-    return None if loaded(url, model) is True else (done.stderr or done.stdout or "the model did not load").strip()[-200:]
+    return None if loaded(url, name) is True else (done.stderr or done.stdout or "the model did not load").strip()[-200:]
 
 
 def release(url, model):

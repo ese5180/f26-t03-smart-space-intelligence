@@ -2856,7 +2856,10 @@ class ServiceTests(unittest.TestCase):
 
         async def go():
             s.loop = asyncio.get_running_loop()
+            # never the real LM Studio: not loaded until this ensure (review of P3AY)
             with mock.patch("s2i_hub.voice.service.brain.think", new=mock.AsyncMock(return_value=None)), \
+                    mock.patch("s2i_hub.voice.service.lmstudio.loaded", return_value=False), \
+                    mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=False)), \
                     mock.patch("s2i_hub.voice.service.lmstudio.ensure", return_value=None) as ensure:
                 await s.think("讲个笑话", "zh")
                 await asyncio.sleep(.05)
@@ -2864,6 +2867,15 @@ class ServiceTests(unittest.TestCase):
                 await asyncio.sleep(.05)
             return ensure.call_count
         self.assertEqual(asyncio.run(go()), 1)
+
+    def test_requests_go_to_the_name_the_backend_serves_the_model_under(self):
+        """Review of P3AY: LM Studio's copy this Hub loaded has a name of its own, and requests go to it; a backend that
+        does not say has the model's own name."""
+        s = self.service
+        backend = mock.Mock()
+        type(backend).name_for = lambda self, url, model: "s2i-hub-1-" + model
+        self.assertEqual(s._model_name(backend), "s2i-hub-1-" + s.settings["llm_model"])
+        self.assertEqual(s._model_name(mock.Mock()), s.settings["llm_model"])
 
     def test_cantonese_is_answered_in_mandarin_writing(self):
         s = self.service

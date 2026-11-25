@@ -195,20 +195,36 @@ function Model-Loaded([string]$base, [string]$name) {
     if ($null -eq $models -or -not ($models.PSObject.Properties.Name -contains 'data') -or $models.data -isnot [array]) {
         return $null
     }
-    return [bool](@($models.data) | Where-Object { $_.id -eq $name -and $_.state -eq "loaded" })
+    $states = @(@($models.data) | Where-Object { $_.id -eq $name } | ForEach-Object { "$($_.state)" })
+    if ($states -contains "loaded") { return $true }
+    # listed with no state it can be told by: not known (review of P3AY)
+    if (@($states | Where-Object { $_ -ne "not-loaded" }).Count) { return $null }
+    return $false
 }
 $lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
 foreach ($p in $target) {
     $record = Join-Path $DataDir ("llm-loaded-{0}.json" -f $p.ProcessId)
     if (-not (Test-Path -LiteralPath $record)) { continue }
+    if (Same-Process $p) {
+        # still running, stopped outright or not: what it loads or uses is not taken from under it (review of P3AY)
+        Note "The Hub process $($p.ProcessId) is still running, so its language model was left in LM Studio."
+        continue
+    }
     # an earlier process's of the same id is not this one's
     if ($p.CreationDate -and (Get-Item -LiteralPath $record).LastWriteTime -lt $p.CreationDate) { continue }
     try { $left = Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
     if ([int]$left.pid -ne [int]$p.ProcessId) { continue }
     $keep = $false   # some of it not known to be gone: the record stays
+    $own = "s2i-hub-$($p.ProcessId)-"
     foreach ($m in @($left.models)) {
         $base = ("$($m.url)" -split '/v1')[0].TrimEnd('/')
         $name = "$($m.model)"
+        if (-not $name.StartsWith($own)) {
+            # only names the Hub gave what it loaded itself: anything else is someone else's (review of P3AY)
+            Note "The record of Hub process $($p.ProcessId) names $name, not a name of its own: left as it is."
+            $keep = $true
+            continue
+        }
         $was = Model-Loaded $base $name
         if ($was -eq $false) { continue }
         if ($null -eq $was) {

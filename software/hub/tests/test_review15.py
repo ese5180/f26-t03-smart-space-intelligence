@@ -1991,6 +1991,9 @@ class LateCallKeptToItsSetting(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.hub = Hub(Config(Path(self.folder.name)))
+        # never this computer's own LM Studio: its backend started LM Studio's server and read its list for real
+        self.hub.llm = mock.Mock(**{"ensure.return_value": "no language model in these tests", "release.return_value": False,
+                                    "url_for.side_effect": lambda url: url})
         self.concerns = {"gw-1": {}, "gw-2": {}}   # each room's open concerns in the Hub
         self.hub.states = {g: mock.Mock(kind="gateway", connected=True, connected_ms=1,
                                         open_concerns=lambda g=g: self.concerns[g]) for g in ("gw-1", "gw-2")}

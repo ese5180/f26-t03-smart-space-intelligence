@@ -382,7 +382,7 @@ class VoiceService:
                 self._ready_for, self.llm_loaded = None, False
                 return False
             # its first request after loading is not a sentence's: warmed, a sentence's time is its own (11/25)
-            warmed = self.llm_loaded and await llm.warm(backend.url_for(url), model)
+            warmed = self.llm_loaded and await llm.warm(backend.url_for(url), self._model_name(backend, url, model))
             self._ready_for = key if warmed else None   # this model at this address; changed meanwhile, loaded again
             self.llm_failed = not warmed
             self._failed_for = None if warmed else key
@@ -498,6 +498,16 @@ class VoiceService:
 
     def _llm_url(self):
         return self._llm().url_for(self.settings["llm_url"])
+
+    def _model_name(self, backend=None, url=None, model=None):
+        """The name its requests go to: LM Studio's name of this Hub's own for a model it loaded, the model's own when
+        borrowed (review of P3AY); the model's own for any backend that does not say."""
+        backend = backend or self._llm()
+        url = url or self.settings["llm_url"]
+        model = model or self.settings["llm_model"]
+        if getattr(type(backend), "name_for", None) is None:
+            return model
+        return backend.name_for(url, model)
 
     async def shut_down(self):
         """The worker and the node's port let go. It was called stop, and stop (quiet, for the assistant) defined
@@ -815,7 +825,7 @@ class VoiceService:
             return None   # the sentence's time is up
         try:
             # the whole request within it, not only each step of it (review of P3AT: httpx times each read)
-            answer = await asyncio.wait_for(brain.think(prompt_text, self._llm_url(), self.settings["llm_model"], facts,
+            answer = await asyncio.wait_for(brain.think(prompt_text, self._llm_url(), self._model_name(), facts,
                                                         history=self.conversation(), timeout=within), within)
         except asyncio.TimeoutError:
             return None
@@ -927,7 +937,7 @@ class VoiceService:
             return None   # the sentence's time is up: the rules alone
         try:
             # the whole request within it, not only each step of it (review of P3AT: httpx times each read)
-            return await asyncio.wait_for(llm.ask(text, self._llm_url(), self.settings["llm_model"], asking,
+            return await asyncio.wait_for(llm.ask(text, self._llm_url(), self._model_name(), asking,
                                                   timeout=within), within)
         except asyncio.TimeoutError:
             return None

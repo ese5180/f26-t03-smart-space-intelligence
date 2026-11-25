@@ -127,7 +127,7 @@ class Switching(unittest.IsolatedAsyncioTestCase):
             started.append(True)
 
         voice = self.hub.settings["voice"]
-        self.hub.llm._hold(voice["llm_url"], voice["llm_model"], True)   # loaded by this Hub (review of P3AX)
+        self.hub.llm._hold(voice["llm_url"], self.hub.llm.own_name(voice["llm_model"]), True)   # loaded by this Hub
         with mock.patch.object(self.hub, "_start_voice", start_voice), \
                 mock.patch("s2i_hub.voice.lmstudio.release", lambda url, model: released.append(model) or True):
             self.hub.update_settings({"system": {"on": False}})

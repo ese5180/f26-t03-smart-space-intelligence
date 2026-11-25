@@ -330,6 +330,9 @@ class LlamaServer:
         """All this Hub holds: its one server."""
         return self.release()
 
+    def name_for(self, url, model):
+        return model   # its --alias
+
     def release(self, url=None, model=None):
         """Stops the server, giving its graphics memory back, and lets go of its job; a start under way gives way first.
         Whether it was running and is not now."""
@@ -369,11 +372,17 @@ class LmStudio:
     at once, as with LlamaServer: a release beside a loading under way found nothing loaded yet, and the loading then
     left it loaded (review of P3AV).
 
-    It keeps account of what this Hub has asked LM Studio to load and has not seen let go (held), from before each
-    loading starts, and lets go of only that: of another model before loading one (one at a time: a model changed while
-    one loaded was left beside it), and of all of it at closing. With record, held is written to a file of this
-    process's own (llm-loaded-<pid>.json beside the settings), for stop.ps1 to unload once the Hub is gone if the Hub
-    could not; it unloaded by the settings' name what this Hub had perhaps never loaded (review of P3AX)."""
+    What this Hub loads, it loads under a name of its own, s2i-hub-<process id>-<model> (lms load --identifier), and it
+    lets go of only names of its own: told apart from the model's own name, never guessed. A model someone else loaded
+    under the model's own name is used as it is, and neither the Hub nor stop.ps1 lets it go. By the model's name, one
+    the Hub had not loaded was taken for its own: a check that could not be read, a Hub stopped before it loaded, or a
+    model loaded by someone else meanwhile (reviews of P3AX, P3AY).
+
+    held is what it loaded, or is loading, under its own names and has not seen let go, from just before each loading
+    (a closing that cannot wait for it still knows of it: the name is this process's own, so nothing else can be
+    unloaded by it). With record, held is written to a file of this process's own (llm-loaded-<pid>.json beside the
+    settings), for stop.ps1 to unload once the Hub is gone, if the Hub could not. One model at a time: another of its own
+    goes first, and must be known gone before the next is loaded (review of P3AY: two could be left on the card)."""
 
     # LM Studio runs on its own: a model the Hub could not say it let go of stays loaded after the Hub (stop.ps1)
     outlives_hub = True
@@ -381,26 +390,43 @@ class LmStudio:
     def __init__(self, record=None):
         self._life = threading.Lock()
         self._held_lock = threading.Lock()
-        self._held = []          # (url, model), in the order asked
+        self._held = []          # (url, name of its own), in the order asked
+        self._serving = {}       # (url, model) -> the name its requests go to: its own, or the model's when borrowed
         self.record = Path(record) if record is not None else None
+        self.prefix = f"s2i-hub-{os.getpid()}-"
 
     def url_for(self, settings_url):
         return settings_url
+
+    def own_name(self, model):
+        return self.prefix + model
+
+    def name_for(self, url, model):
+        """The name requests for this model go to: this Hub's own when it loaded it, the model's own when borrowed."""
+        with self._held_lock:
+            return self._serving.get((url, model), model)
 
     def held(self):
         with self._held_lock:
             return list(self._held)
 
-    def _hold(self, url, model, on):
+    def _hold(self, url, name, on):
+        if not name.startswith(self.prefix):
+            raise ValueError(f"{name} is not a name of this Hub's own")   # never on the account, never let go
         with self._held_lock:
-            key = (url, model)
+            key = (url, name)
             if on and key not in self._held:
                 self._held.append(key)
             elif not on and key in self._held:
                 self._held.remove(key)
+                self._serving = {k: v for k, v in self._serving.items() if (k[0], v) != key}
             else:
                 return
             self._write()
+
+    def _serve(self, url, model, name):
+        with self._held_lock:
+            self._serving[(url, model)] = name
 
     def _write(self):
         """The record, as held is now; none when nothing is held. Called with _held_lock."""
@@ -418,38 +444,47 @@ class LmStudio:
         except OSError as exc:
             print(f"llm: what is loaded in LM Studio could not be written down: {exc!r}", flush=True)
 
-    def _let_go_of(self, url, model):
-        """With _life held."""
+    def _let_go_of(self, url, name):
+        """One of its own names let go, with _life held. True, False (it was not loaded) or None (not known)."""
         from . import lmstudio
-        result = lmstudio.release(url, model)
+        result = lmstudio.release(url, name)
         if result is not None:
-            self._hold(url, model, False)
+            self._hold(url, name, False)
         return result
 
     def ensure(self, url, model):
         from . import lmstudio
-        ours = (url, model) in self.held()
-        self._hold(url, model, True)   # before it starts: a closing that cannot wait for it still knows of it
+        own = self.own_name(model)
         with self._life:
             for other in self.held():
-                if other != (url, model):
-                    self._let_go_of(*other)
-            # loaded already, and not by this Hub: someone else's, used as it is and never let go by the Hub
-            theirs = not ours and lmstudio.loaded(url, model) is True
-            problem = lmstudio.ensure(url, model)
-            if theirs or (problem is not None and lmstudio.loaded(url, model) is False):
-                self._hold(url, model, False)   # none of it loaded by this Hub: nothing of its own to let go
+                if other != (url, own) and self._let_go_of(*other) is None:
+                    # one at a time: not loaded beside one not known to be gone (review of P3AY)
+                    return (f"{other[1]}, loaded before, could not be known to be let go, so {model} was not loaded "
+                            f"beside it")
+            if (url, own) not in self.held() and lmstudio.loaded(url, model) is True:
+                self._serve(url, model, model)   # someone else's, under the model's own name: used as it is
+                return None
+            self._hold(url, own, True)
+            problem = lmstudio.ensure(url, model, identifier=own)
+            if problem is None:
+                self._serve(url, model, own)
+            elif lmstudio.loaded(url, own) is False:
+                self._hold(url, own, False)   # none of it loaded: nothing of its own to let go
             return problem
 
     def release(self, url, model):
+        """This model let go, if this Hub loaded it; one borrowed is left as it is."""
+        own = self.own_name(model)
         with self._life:
-            return self._let_go_of(url, model)
+            if (url, own) not in self.held():
+                return False
+            return self._let_go_of(url, own)
 
     def release_held(self):
-        """Lets go of all this Hub holds, and only that. True: something was let go and all is known gone; False:
+        """Lets go of all this Hub loaded, and only that. True: something was let go and all is known gone; False:
         nothing held, or none of it loaded; None: some of it not known to be let go."""
         with self._life:
-            results = [self._let_go_of(url, model) for url, model in self.held()]
+            results = [self._let_go_of(url, name) for url, name in self.held()]
         if any(result is None for result in results):
             return None
         return any(results)
