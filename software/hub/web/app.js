@@ -420,13 +420,17 @@ async function backToLive() {
 }
 
 async function loadTimeline() {
+  // only the answer for the choice still shown: the replay let go of and chosen again is the same room, and the
+  // answer asked before came after the new one and put its bed events back in Recent (review of P3P)
   const asked = selected;
+  const choice = selects;
   const response = await fetch(`/api/timeline?gateway=${encodeURIComponent(asked)}&limit=${TIMELINE_LIMIT}`);
-  if (response.ok && asked === selected) {
-    timeline = await response.json();
-    renderEvents();
-    renderRecent();
-  }
+  if (!response.ok || asked !== selected || choice !== selects) return;
+  const entries = await response.json();
+  if (asked !== selected || choice !== selects) return;
+  timeline = entries;
+  renderEvents();
+  renderRecent();
 }
 
 async function loadHistory() {
@@ -558,6 +562,20 @@ function replayReset() {
   if (selected !== REPLAY_TAB) return;
   eventsOf = null;
   selectSource(REPLAY_TAB);
+}
+
+// The Hub counts each time it lets go of the replay, in every state: a slow page loses old messages, and the one
+// telling it went with them (review of P3P). A count not heard before lets go, once, however it came; the first heard
+// is where this page starts.
+let replayResets = null;
+function replayResetsHeard(resets, told = false) {
+  if (typeof resets !== 'number') {
+    if (told) replayReset();
+    return;
+  }
+  const changed = resets !== replayResets && (told || replayResets !== null);
+  replayResets = resets;
+  if (changed) replayReset();
 }
 
 async function seekReplay() {
@@ -2365,6 +2383,7 @@ function connect() {
       }
       webBuild ??= message.web;
       layoutHeard(message.room?.version);
+      replayResetsHeard(message.replay?.resets);
       // the page shown, if its reads were not answered, opened again while the Hub answers, at most every
       // RETRY_OPEN_MS: tried only when the Hub came back, one failing after that was never tried again (review
       // P2B, B-082)
@@ -2376,7 +2395,7 @@ function connect() {
       chooseDefault();
       render();
     } else if (message.type === 'replay_reset') {
-      replayReset();
+      replayResetsHeard(message.resets, true);
     } else if (message.type === 'voice') {
       voicePage.heard(message);
     } else if (message.type === 'shape') {

@@ -440,6 +440,31 @@ class ReplayDrivesTheRoom(unittest.IsolatedAsyncioTestCase):
             told.append(page.get_nowait().get("type"))
         self.assertIn("replay_reset", told)
 
+    async def test_a_reset_a_slow_page_missed_is_in_the_next_state(self):
+        """Review of P3P: the replay run again filled a page's queue, and replay_reset went with the old messages."""
+        target = {"id": 1, "x_mm": 0, "y_mm": 3000, "z_mm": 0, "vx_mm_s": 0, "vy_mm_s": 0, "vz_mm_s": 0}
+        await self.play([self.frame(i, 1000 + i * 100, [target]) for i in range(10)])
+        self.assertEqual(self.hub.snapshot()["replay"]["resets"], 0)
+        page = self.hub.subscribe()
+        self.hub.update_settings({"routines": {"night_on": False}})
+        for i in range(300):   # the page reads nothing meanwhile
+            self.hub._publish({"type": "frame", "i": i})
+        told = []
+        while not page.empty():
+            told.append(page.get_nowait())
+        self.assertNotIn("replay_reset", [message.get("type") for message in told])
+        self.assertEqual(self.hub.snapshot()["replay"]["resets"], 1, "the next state says so")
+
+    def test_an_answer_asked_before_the_reset_is_not_shown(self):
+        from tests.test_care_words import runtime
+        from tests.test_review15 import run_js
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        out = run_js("replay_late.js", "app.js")
+        self.assertEqual(out["late"], {"timeline": [], "shown": []}, "the bed events asked for before stay out")
+        self.assertEqual(out["same"], {"timeline": ["Someone entered Bed"], "shown": [["Someone entered Bed"]]})
+        self.assertEqual(out["resets"], [0, 0, 1, 1, 2, 2, 3], "each new count lets go once, told or seen in a state")
+
     def test_an_open_page_told_of_a_reset_lets_go_of_the_replay(self):
         from tests.test_care_words import runtime
         from tests.test_review15 import run_js

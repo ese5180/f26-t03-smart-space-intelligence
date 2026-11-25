@@ -244,6 +244,7 @@ class Hub:
         self.replay_name = None
         self.replay_source = None
         self.replay_hidden = False  # people in a raw recording were left out of its replay (B-157)
+        self.replay_resets = 0      # how many times the replay was let go of for agreement withdrawn (_replay_again)
         self.fake = None
         self.update_task = None
         self.timeline = None
@@ -1150,6 +1151,7 @@ class Hub:
                                            "open": len(s.open_concerns()), **self.board_names(s.id)}
                                           for s in self.states.values()],
                 "replay": {"running": self.replay_running(), "recording": self.replay_name, "hidden": self.replay_hidden,
+                           "resets": self.replay_resets,
                            **(self.replay_source.snapshot() if self.replay_source else {})},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
@@ -2261,8 +2263,10 @@ class Hub:
         self.states["replay"] = GatewayState("replay", "replay", name, self.rooms.current()["zones"], self.settings,
                                              self.rooms.radar(), self.rooms.walls())
         self.replay_hidden = False
-        # an open page keeps what it was sent: told, it lets go of the replay's events and figures too (review of P3O)
-        self._publish({"type": "replay_reset"})
+        # an open page keeps what it was sent: told, it lets go of the replay's events and figures too (review of P3O).
+        # Counted in every state too: a slow page loses old messages, and this one went with them (review of P3P)
+        self.replay_resets += 1
+        self._publish({"type": "replay_reset", "resets": self.replay_resets})
         if not running or name not in self.recordings():
             return
         self.start_replay(name, source.speed, None if source.at_ms is None else source.at_ms + REPLAY_LEAD_MS)
