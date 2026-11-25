@@ -385,6 +385,12 @@ class HomeAssistantSettings(BaseModel):
         return self
 
 
+class DueRecordings(BaseModel):
+    action: Literal["delete", "keep"]
+    token: str | None = Field(default=None, max_length=64)
+    stop_asking: bool = False
+
+
 class SystemSettings(BaseModel):
     on: bool
 
@@ -394,6 +400,7 @@ class PrivacySettings(BaseModel):
     record: bool
     keep_days: int = Field(ge=0, le=3650)
     max_gb: float = Field(default=0, ge=0, le=100_000)   # 0: RECORDINGS_SHARE of the disk, up to RECORDINGS_MAX_GB
+    ask_before_delete: bool = True   # recordings past keep_days go only once the user agrees (11/25)
 
 
 class GuestSettings(BaseModel):
@@ -1044,6 +1051,25 @@ def create_app(hub):
     async def recordings_room():
         """The Hub's recordings and their room, those found from before, and the rest of the folder (B-111)."""
         return await asyncio.to_thread(hub.recordings_status)
+
+    @app.post("/api/recordings/due")
+    async def answer_due_recordings(request: DueRecordings):
+        """The page's question about recordings older than the days kept: delete those shown (their token), or keep every
+        recording from now on (keep_days 0: the oldest replaced only past 90% of the disk). stop_asking: later ones
+        go without asking (the user, 11/25)."""
+        if request.stop_asking:
+            hub.update_settings({"privacy": {"ask_before_delete": False}})
+        if request.action == "keep":
+            hub.update_settings({"privacy": {"keep_days": 0}})
+            hub.recordings_due = None
+            return {"deleted": 0}
+        try:
+            gone = await asyncio.to_thread(hub.delete_due_recordings, request.token or "")
+        except ValueError:
+            raise HTTPException(409, "The old recordings have changed since they were shown. Look again.")
+        except OSError as exc:
+            raise HTTPException(503, f"The list of recordings could not be written: {exc}")
+        return {"deleted": len(gone)}
 
     @app.post("/api/recordings/earlier/adopt")
     async def adopt_earlier_recordings(request: AdoptEarlier):

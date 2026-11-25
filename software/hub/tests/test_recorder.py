@@ -146,6 +146,7 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertEqual(list(listed["earlier"]), [earlier.name])
             self.assertIn("earlier_found", listed)
             hub.settings.values["privacy"]["keep_days"] = 7
+            hub.settings.values["privacy"]["ask_before_delete"] = False   # the deleting itself, unasked
             self.assertEqual(hub.tidy_records(), [])
             self.assertTrue(earlier.exists())
             status = hub.recordings_status()
@@ -375,6 +376,7 @@ class KeptToTheirRoom(unittest.TestCase):
             path = next(hub.recorder.directory.glob("gw-1-*.jsonl"))
             self.aged(path)
             hub.settings.values["privacy"]["keep_days"] = 7
+            hub.settings.values["privacy"]["ask_before_delete"] = False   # the deleting itself, unasked
             self.assertEqual(hub.tidy_records(), [path.name])
 
     def test_one_left_open_by_a_hub_that_ended_is_found_from_before(self):
@@ -392,6 +394,7 @@ class KeptToTheirRoom(unittest.TestCase):
             self.assertNotIn(path.name, listed["files"])
             self.assertIn(path.name, listed["earlier"])
             again.settings.values["privacy"]["keep_days"] = 7
+            again.settings.values["privacy"]["ask_before_delete"] = False   # the deleting itself, unasked
             self.assertEqual(again.tidy_records(), [])
             self.assertTrue(path.exists())
 
@@ -521,6 +524,7 @@ class KeptToTheirRoom(unittest.TestCase):
             path = self.closed_one(hub)
             self.aged(path)
             hub.settings.values["privacy"]["keep_days"] = 7
+            hub.settings.values["privacy"]["ask_before_delete"] = False   # the deleting itself, unasked
             threads = []
             real = store.delete_if_same
 

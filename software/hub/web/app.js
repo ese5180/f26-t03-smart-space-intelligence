@@ -1900,6 +1900,45 @@ function safely(part, ...args) {
   }
 }
 
+// Recordings older than the days kept, waiting for a yes before they go (the user, 11/25: "删除前询问hub是否要删除")
+function recordingsDueWords(due) {
+  const one = due.files === 1;
+  const gb = due.bytes / 1024 ** 3;
+  const amount = gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(due.bytes / 1024 ** 2))} MB`;
+  return `${due.files} ${one ? 'recording is' : 'recordings are'} older than ${due.days} days (${amount}). `
+    + `Delete ${one ? 'it' : 'them'}? Keeping every recording means the oldest are replaced only when they take 90% of the disk.`;
+}
+
+let answeringDue = false;
+
+function renderRecordingsDue() {
+  const due = hub?.recordings_due;
+  const banner = $('recordings-due');
+  banner.hidden = !due;
+  if (!due) return;
+  $('recordings-due-words').textContent = recordingsDueWords(due);
+  $('recordings-due-delete').disabled = $('recordings-due-keep').disabled = answeringDue;
+}
+
+async function answerRecordingsDue(action) {
+  const due = hub?.recordings_due;
+  if (!due || answeringDue) return;
+  answeringDue = true;
+  renderRecordingsDue();
+  try {
+    const reply = await fetch('/api/recordings/due', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({action, token: due.token, stop_asking: $('recordings-due-stop').checked})});
+    if (reply.status === 409) toast('The old recordings changed since they were shown. Look again in a moment.');
+    else if (!reply.ok) toast('S²I Hub did not take that. Try again in a moment.');
+    else if (action === 'delete') toast(`${(await reply.json()).deleted} old recordings deleted.`);
+    else toast('Every recording is kept from now on.');
+  } catch {
+    toast('S²I Hub is not responding. Try again in a moment.');
+  } finally {
+    answeringDue = false;
+  }
+}
+
 function render() {
   const g = current();
   safely(renderCare, g);
@@ -1911,6 +1950,7 @@ function render() {
   safely(() => safetyBanner.show(hub?.safety,
     radarSummary((hub?.gateways ?? []).filter((g) => g.kind === 'gateway').map((g) => g.radar_running ?? 'unknown'))));
   safely(() => power.show(hub?.safety));
+  safely(renderRecordingsDue);
   safely(renderNotices, g);
   safely(renderZones, g);
   safely(renderSoon, g);
@@ -2522,6 +2562,8 @@ $('guest-rented').addEventListener('click', () => toggleGuest('rented'));
 $('update-start').addEventListener('click', startUpdate);
 $('care-ok').addEventListener('click', () => acknowledge(selected));
 $('care-bar-ok').addEventListener('click', () => acknowledge($('care-bar').dataset.gateway));
+$('recordings-due-delete').addEventListener('click', () => answerRecordingsDue('delete'));
+$('recordings-due-keep').addEventListener('click', () => answerRecordingsDue('keep'));
 try {
   $('care-by').value = localStorage.getItem('s2i.checkedBy') ?? '';
 } catch {

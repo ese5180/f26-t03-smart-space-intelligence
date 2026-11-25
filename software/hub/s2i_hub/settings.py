@@ -43,8 +43,10 @@ DEFAULTS = {
     "homeassistant": {"enabled": False, "host": "", "port": 1883, "username": "", "posture": False, "device": ""},
     # keep_days: History and the recordings are deleted after this many days, 0 sets no limit by days (the user, 11/21:
     # 90 days).
-    # max_gb: the recordings take at most this much, the oldest going first; 0 is a share of the disk (hub.py)
-    "privacy": {"paused": False, "record": True, "keep_days": 90, "max_gb": 0},
+    # max_gb: the recordings take at most this much, the oldest going first; 0 is a share of the disk (hub.py), with
+    # keep_days 0 up to 90% of it (the user, 11/25). ask_before_delete: recordings past the days go only once the user
+    # agrees on the page (the user, 11/25: "删除前询问hub是否要删除")
+    "privacy": {"paused": False, "record": True, "keep_days": 90, "max_gb": 0, "ask_before_delete": True},
     "demo_timer": False,
     "guest": {"do_not_disturb": False, "make_up_room": False, "in_service": False, "rented": True},
     "person": {"height_m": 1.7},   # how tall whoever lives here is, for drawing them at their height

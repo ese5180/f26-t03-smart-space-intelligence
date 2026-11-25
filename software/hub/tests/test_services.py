@@ -799,7 +799,7 @@ class RecordKeeping(unittest.TestCase):
         self.hub.adopt_earlier_recordings()   # found from before: let tidy, as the user would (review P2X)
 
     def test_recordings_past_the_limit_are_deleted(self):
-        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.settings.update({"privacy": {"keep_days": 7, "ask_before_delete": False}})
         # in use elsewhere (open for writing, as Windows keeps it): kept, and it goes next time
         busy = open(self.old, "ab") if os.name == "nt" else None
         with mock.patch("s2i_hub.hub.delete_if_same", return_value="busy") if busy is None else contextlib.nullcontext():
@@ -809,6 +809,55 @@ class RecordKeeping(unittest.TestCase):
         self.assertEqual(self.hub.tidy_records(), ["gw-1-20261101T000000Z.jsonl"])
         self.assertFalse(self.old.exists())
         self.assertTrue(self.new.exists())
+
+    def test_old_recordings_are_asked_about_and_kept_until_the_user_says(self):
+        """The user, 11/25: "删除前询问hub是否要删除". Past the days, nothing goes; the page is asked."""
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.assertEqual(self.hub.tidy_records(), [])
+        self.assertTrue(self.old.exists())
+        due = self.hub.snapshot()["recordings_due"]
+        self.assertEqual((due["files"], due["days"], due["bytes"]), (1, 7, 2))
+        with self.assertRaises(ValueError):
+            self.hub.delete_due_recordings("not-what-was-shown")
+        self.assertTrue(self.old.exists(), "a yes to other recordings deletes nothing")
+
+    def test_the_page_can_delete_them_keep_them_all_or_stop_asking(self):
+        from fastapi.testclient import TestClient
+        from s2i_hub.api import create_app
+        client = TestClient(create_app(self.hub))
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.tidy_records()
+        token = self.hub.recordings_due["token"]
+        self.assertEqual(client.post("/api/recordings/due", json={"action": "delete", "token": "x"}).status_code, 409)
+        reply = client.post("/api/recordings/due", json={"action": "delete", "token": token, "stop_asking": True})
+        self.assertEqual(reply.json(), {"deleted": 1})
+        self.assertFalse(self.old.exists())
+        self.assertFalse(self.hub.settings["privacy"]["ask_before_delete"], "later ones go without asking")
+        self.hub.settings.update({"privacy": {"ask_before_delete": True}})
+        os.utime(self.new, (time.time() - 10 * 86400, time.time() - 10 * 86400))
+        self.hub.tidy_records()
+        self.assertEqual(client.post("/api/recordings/due", json={"action": "keep"}).json(), {"deleted": 0})
+        self.assertEqual(self.hub.settings["privacy"]["keep_days"], 0, "every recording kept from now on")
+        self.assertIsNone(self.hub.recordings_due)
+        self.assertEqual(self.hub.tidy_records(), [])
+        self.assertTrue(self.new.exists())
+
+    def test_kept_for_good_they_may_take_90_percent_of_the_disk_and_leave_10_free(self):
+        """The user, 11/25: "录像最多占硬盘的 90%", the oldest replaced past it; the disk keeps a tenth free."""
+        import collections
+        disk = collections.namedtuple("usage", "total used free")
+        self.hub.settings.update({"privacy": {"keep_days": 0, "max_gb": 0}})
+        gb = 1024 ** 3
+        with mock.patch("s2i_hub.hub.shutil.disk_usage", return_value=disk(1000 * gb, 0, 1000 * gb)):
+            self.assertEqual(self.hub.recordings_room(), int(900 * gb), "an empty disk: 90% of it")
+        with mock.patch("s2i_hub.hub.shutil.disk_usage", return_value=disk(1000 * gb, 100 * gb, 900 * gb)):
+            self.assertEqual(self.hub.recordings_room(), int(4 + 800 * gb), "100 GB of other files: the disk keeps 10% free")
+        with mock.patch("s2i_hub.hub.shutil.disk_usage", return_value=disk(1000 * gb, 600 * gb, 400 * gb)):
+            # other files take most of it: the recordings (4 bytes here) and what is free, less the tenth kept free
+            self.assertEqual(self.hub.recordings_room(), int(4 + 300 * gb))
+        self.hub.settings.update({"privacy": {"keep_days": 90}})
+        with mock.patch("s2i_hub.hub.shutil.disk_usage", return_value=disk(1000 * gb, 100 * gb, 900 * gb)):
+            self.assertEqual(self.hub.recordings_room(), 100 * gb, "with days kept: as before, 15% up to 100 GB")
 
     def test_zero_keeps_everything(self):
         self.hub.settings.update({"privacy": {"keep_days": 0}})
@@ -820,7 +869,14 @@ class RecordKeeping(unittest.TestCase):
         self.assertEqual(self.hub.settings["privacy"]["keep_days"], 90)
         self.assertEqual(self.hub.tidy_records(), [])
         os.utime(self.old, (time.time() - 91 * 86400, time.time() - 91 * 86400))
-        self.assertEqual(self.hub.tidy_records(), ["gw-1-20261101T000000Z.jsonl"])
+        # asked first (the user, 11/25: "删除前询问hub是否要删除"), and deleted only once the user says so
+        self.assertEqual(self.hub.tidy_records(), [])
+        self.assertTrue(self.old.exists())
+        due = self.hub.recordings_due
+        self.assertEqual((due["files"], due["days"]), (1, 90))
+        self.assertEqual(self.hub.delete_due_recordings(due["token"]), ["gw-1-20261101T000000Z.jsonl"])
+        self.assertFalse(self.old.exists())
+        self.assertIsNone(self.hub.recordings_due, "nothing left to ask about")
 
     def test_history_past_the_limit_is_deleted_too(self):
         self.hub.timeline = Timeline(Path(self.folder.name, "hub.db"))

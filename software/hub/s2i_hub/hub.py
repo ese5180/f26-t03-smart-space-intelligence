@@ -79,6 +79,10 @@ MIN_FREE_BYTES = 2 * 1024 ** 3
 # about 100 GB, and nothing kept them from a small disk (review C1-20, B-111); here that is 90 days still.
 RECORDINGS_SHARE = 0.15
 RECORDINGS_MAX_GB = 100
+# Never deleted by age (keep_days 0): the recordings may take up to this share of their disk, the oldest replaced by new
+# ones past it, and the disk keeps FREE_SHARE free for everything else (the user, 11/25: "录像最多占硬盘的 90%")
+RECORDINGS_NEVER_SHARE = 0.9
+FREE_SHARE = 0.1
 GOOD_FPS = 9
 AUTO = "auto"
 SKIP_NOTE_MS = 10 * 60_000   # a gateway found that is not this room's is noted in History this often at most
@@ -343,6 +347,8 @@ class Hub:
         self.staff_last = {}
         self.alert_states = {}    # room -> the latest alert's message to staff: alert_state()
         self.alert_count = 0      # each alert's id, which its messages carry
+        self.recordings_due = None   # recordings past the days kept, asked about on the page before they go (11/25)
+        self._due_names = set()      # their names, what a yes from the page deletes
         self.message_count = 0    # each message to staff, numbered in the order begun
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
@@ -1489,7 +1495,9 @@ class Hub:
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,
                 "voice": self.voice.brief() if self.voice else {"running": False}, "staff": self.staff(),
                 "boards": self.boards.snapshot(now), "speaker_name": self._speaker_name(),
-                "safety": self.safety(), "web": getattr(self, "web_build", None)}
+                "safety": self.safety(), "web": getattr(self, "web_build", None),
+                # old recordings waiting for the user's yes before they go (the user, 11/25)
+                "recordings_due": getattr(self, "recordings_due", None)}
 
     def devices(self):
         now = wall_ms()
@@ -1647,6 +1655,7 @@ class Hub:
 
     def update_settings(self, change):
         was = {**self.settings["voice"], "enabled": self.voice_on()}
+        kept_for = {key: self.settings["privacy"].get(key) for key in ("keep_days", "ask_before_delete")}
         kept = self.safety()
         agreed = {kind: self._agreed(kind) for kind in ("bed", "bathroom")}
         values = self.settings.update(change)
@@ -1680,6 +1689,8 @@ class Hub:
             self.watch_cycle += 1
         if kept["system"] != now_safety["system"]:
             self._spawn(self._switched(now_safety["system"], self.watch_cycle), "switching S2I")
+        if any(values["privacy"].get(key) != was_on for key, was_on in kept_for.items()):
+            self._tidy_soon()   # what is asked about old recordings, or what goes, as the days or asking now say
         elif (now_safety["system"] and (kept["care"], kept["sensing"]) != (now_safety["care"], now_safety["sensing"])
               and self._loop_running()):
             # watching for falls switched on its own, or sensing paused, S2I staying on: staff hear of it as of S2I
@@ -2308,15 +2319,20 @@ class Hub:
         return True
 
     def recordings_room(self):
-        """How many bytes the recordings may take: privacy.max_gb, or with it at 0 a share of their disk (B-111)."""
+        """How many bytes the recordings may take: privacy.max_gb, or with it at 0 a share of their disk (B-111). Never
+        deleted by age (keep_days 0), up to RECORDINGS_NEVER_SHARE of the disk, the disk kept FREE_SHARE free: past
+        it the oldest are replaced by new ones (the user, 11/25)."""
         max_gb = self.settings["privacy"].get("max_gb") or 0
         if max_gb:
             return int(max_gb * 1024 ** 3)
         try:
-            total = shutil.disk_usage(self.recorder.directory).total
+            disk = shutil.disk_usage(self.recorder.directory)
         except OSError:
-            total = RECORDINGS_MAX_GB * 1024 ** 3
-        return int(min(total * RECORDINGS_SHARE, RECORDINGS_MAX_GB * 1024 ** 3))
+            return RECORDINGS_MAX_GB * 1024 ** 3
+        if not self.settings["privacy"]["keep_days"]:
+            own = recordings_in(self.recorder.directory)["own_bytes"]
+            return int(max(0, min(disk.total * RECORDINGS_NEVER_SHARE, own + disk.free - disk.total * FREE_SHARE)))
+        return int(min(disk.total * RECORDINGS_SHARE, RECORDINGS_MAX_GB * 1024 ** 3))
 
     def _recordings_past_room(self, room=None):
         """This Hub's own recordings only, the oldest first, till they take no more than room (by default their room),
@@ -2408,6 +2424,18 @@ class Hub:
                 "others_bytes": found["others_bytes"], "busy_files": len(getattr(self, "_busy", [])),
                 "problem": self.recorder.problem or found["problem"]}
 
+    def delete_due_recordings(self, token):
+        """The user agreed to delete the old recordings the page showed (token): those, and only while they are the
+        ones shown. Raises ValueError when they are not. The rest are asked about again."""
+        with self._tidying:
+            due = getattr(self, "recordings_due", None)
+            if not due or due["token"] != token:
+                raise ValueError("the old recordings changed since they were shown")
+            gone = self._recordings_past_days(approved=set(self._due_names))
+            self._recordings_past_days()   # what is left past the days, asked about from now
+            self.recorder.invalidate()
+        return gone
+
     def adopt_earlier_recordings(self, token=None):
         """The user lets the Hub apply its limits to the recordings found from before, those that were shown (token):
         those still as they were found are read whole and taken for its own, and from the next tidy on go by age and by
@@ -2420,21 +2448,35 @@ class Hub:
                   file=sys.stderr, flush=True)
         return taken
 
-    def _recordings_past_days(self):
+    def _recordings_past_days(self, approved=None):
         """This Hub's own recordings older than the days kept (by their files' own times, which are the computer's),
-        each only while every byte of it is what the Hub wrote (reviews P2V to P2Z)."""
+        each only while every byte of it is what the Hub wrote (reviews P2V to P2Z). With ask_before_delete on, none
+        goes unless the user agreed to those very ones (approved, their names): they are asked about on the page
+        instead (recordings_due; the user, 11/25: "删除前询问")."""
         keep_days = self.settings["privacy"]["keep_days"]
         if not keep_days or not self.recorder.directory.is_dir():
+            self.recordings_due, self._due_names = None, set()
             return []
         oldest = time.time() - keep_days * DAY_S
         writing = self.recorder.writing()
-        gone, changed = [], []
+        due = []
         for path, known in recordings_in(self.recorder.directory)["own"].items():   # this Hub's alone
             try:
                 if path in writing or not known or path.stat().st_mtime >= oldest:
                     continue
             except OSError:
                 continue
+            due.append((path, known))
+        if approved is None and self.settings["privacy"].get("ask_before_delete", True):
+            names = sorted(path.name for path, _ in due)
+            self._due_names = set(names)
+            self.recordings_due = {"files": len(due), "bytes": sum(known.get("bytes", 0) for _, known in due),
+                                   "days": keep_days, "token": earlier_token(names)} if due else None
+            return []
+        gone, changed = [], []
+        for path, known in due:
+            if approved is not None and path.name not in approved:
+                continue   # past the days since it was shown: asked about next
             done = delete_if_same(path, known)
             if done == "changed":
                 changed.append(path.name)   # kept, as anybody's (review P2Y)

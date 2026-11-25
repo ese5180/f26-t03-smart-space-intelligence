@@ -79,6 +79,12 @@
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span id="safety-words"></span>
     <button type="button" class="button" id="safety-on">Turn back on</button>
   </p>
+  <div class="banner recordings-due" id="recordings-due" role="status" hidden>
+    <span id="recordings-due-words"></span>
+    <label class="switch"><input type="checkbox" id="recordings-due-stop"> Do not ask again</label>
+    <button type="button" class="button" id="recordings-due-delete">Delete them</button>
+    <button type="button" class="button" id="recordings-due-keep">Keep every recording</button>
+  </div>
   <p class="visually-hidden" id="care-announce" role="alert"></p>
   <p class="toast" id="toast" role="status" hidden></p>
   <aside class="care-bar" id="care-bar" hidden>
@@ -794,9 +800,10 @@
           <p class="hint">Sensing uses radar, not cameras. Room positions stay on this computer.</p>
           <label class="switch"><input type="checkbox" id="set-paused"> Pause sensing</label>
           <label class="switch"><input type="checkbox" id="set-record"> Keep recordings</label>
-          <label class="field">Delete History and recordings after, days (0: no limit by days) <input id="set-keep" type="number" min="0" max="3650"></label>
-          <label class="field">Recordings take at most, GB (0: 15% of the disk, up to 100) <input id="set-max-gb" type="number" min="0" step="1"></label>
-          <p class="hint">Recordings go when they are older than the days above or when they take more than this, the oldest first, whichever comes first. Only the Hub's own recordings are ever deleted.</p>
+          <label class="field">Delete History and recordings after, days (0: never) <input id="set-keep" type="number" min="0" max="3650"></label>
+          <label class="switch"><input type="checkbox" id="set-ask-delete"> Ask before deleting old recordings</label>
+          <label class="field">Recordings take at most, GB (0: 15% of the disk, up to 100; with days at 0, 90% of the disk) <input id="set-max-gb" type="number" min="0" step="1"></label>
+          <p class="hint">Recordings older than the days above are deleted, after asking if that is on. When they take more than this, the oldest are replaced by new ones. Only the Hub's own recordings are ever deleted.</p>
           <p class="hint" id="set-recordings-room" role="status"></p>
           <button type="button" class="button" id="set-adopt-earlier" hidden>Apply retention limits to earlier recordings</button>
         </section>
