@@ -616,7 +616,7 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "UF2_WAIT_S", .05).start()
         mock.patch.object(workshop, "touch", self.touched.append).start()
 
-    def plugged(self, ports, drives=None, radars=None, audio=(), gone=()):
+    def plugged(self, ports, drives=None, radars=None, audio=(), gone=(), drive_owner=None):
         """drives: what is there before any touch; by default the touched board's port goes, its drive appears, and the
         port comes back once a file is on the drive. radars: the ports whose log says radar (by default the first).
         audio: the speaker node's ports, XIAO ports not offered as a radar's. gone: ports that go once a board is touched."""
@@ -627,6 +627,11 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "xiao_boards", lambda: set(ports) | set(audio)).start()
         mock.patch.object(workshop, "xiao_ports", lambda: here(ports)).start()
         mock.patch.object(workshop, "xiao_app_ports", lambda: here([*ports, *audio])).start()
+        # the drive's USB serial number, as Windows says it: the radar's board's by default
+        mock.patch.object(workshop, "port_serial", lambda port: f"SERIAL-{port}").start()
+        owner = drive_owner if drive_owner is not None else (f"SERIAL-{radars[0]}" if radars else "")
+        mock.patch.object(workshop, "usb_drive_serials",
+                          lambda: {} if owner == "" else {workshop.drive_letter(self.drive): owner}).start()
         mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else
                           ([self.drive] if self.touched and not written() else [])).start()
 
@@ -674,6 +679,33 @@ class RadarNode(Bench):
         self.assertTrue(result["good"], result)
         self.assertEqual(self.touched, ["COM8"])
         self.assertEqual((self.drive / "radar.uf2").read_bytes(), b"uf2 file")
+
+    async def test_a_drive_whose_serial_is_not_the_radars_is_not_written(self):
+        """Review of P3AR: a new drive with the radar's port gone and the others' there was taken for the radar's."""
+        self.plugged(["COM23", "COM8"], radars=["COM8"], audio=["COM29", "COM30"], drive_owner="SERIAL-OF-ANOTHER")
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("not the radar's XIAO", result["words"])
+        self.assertFalse(any(self.drive.iterdir()))
+
+    async def test_beside_others_a_drive_windows_says_nothing_of_is_not_written(self):
+        self.plugged(["COM23", "COM8"], radars=["COM8"], drive_owner="")
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("Windows did not say", result["words"])
+        self.assertFalse(any(self.drive.iterdir()))
+
+    async def test_alone_a_drive_windows_says_nothing_of_is_the_radars(self):
+        self.plugged(["COM8"], drive_owner="")
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertTrue(result["good"], result)
+
+    async def test_a_drive_that_comes_while_the_radar_is_looked_for_stops_the_write(self):
+        """Review of P3AR: looked at again just before the restart."""
+        self.plugged(["COM23", "COM8"], radars=["COM8"])
+        looked = []
+        mock.patch.object(workshop, "uf2_drives", lambda: looked.append(1) or ([self.drive] if len(looked) > 1 else [])).start()
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("started its bootloader meanwhile", result["words"])
+        self.assertEqual(self.touched, [])
 
     async def test_another_node_gone_as_the_drive_appears_is_not_guessed_at(self):
         """The speaker node's port went too: the drive may be its, and nothing is written."""

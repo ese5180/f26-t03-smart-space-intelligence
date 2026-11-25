@@ -203,6 +203,44 @@ def xiao_app_ports():
     return [port.device for port in list_ports.comports() if (port.vid, port.pid) == XIAO_USB]
 
 
+def port_serial(port):
+    """The USB serial number of the board behind this port, or None."""
+    from serial.tools import list_ports
+    return next((p.serial_number for p in list_ports.comports() if p.device == port), None)
+
+
+DRIVE_SERIALS = ("Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceType -eq 'USB' } | ForEach-Object { $d = $_; "
+                 "$letters = @($d | Get-CimAssociatedInstance -ResultClassName Win32_DiskPartition | "
+                 "Get-CimAssociatedInstance -ResultClassName Win32_LogicalDisk | ForEach-Object { $_.DeviceID }); "
+                 "[pscustomobject]@{serial=$d.SerialNumber; letters=($letters -join ',')} } | ConvertTo-Json -Compress")
+
+
+def usb_drive_serials():
+    """Each USB disk's drive letter and its USB serial number, as Windows has them: {"G:": "606EDDDDA333352D"}. A
+    XIAO's bootloader drive carries the serial number its own program's port has (seen 11/25: COM8 and drive G: of the
+    radar's board, both 606EDDDDA333352D), which is what ties the drive to the radar's board (review of P3AR). {} when
+    Windows does not say."""
+    if sys.platform != "win32":
+        return {}
+    try:
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", DRIVE_SERIALS],
+                              capture_output=True, text=True, timeout=30, creationflags=HIDDEN)
+        items = json.loads(done.stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    found = {}
+    for item in [items] if isinstance(items, dict) else items if isinstance(items, list) else []:
+        serial = str(item.get("serial") or "").strip()
+        for letter in str(item.get("letters") or "").split(","):
+            if letter.strip():
+                found[letter.strip().upper()] = serial
+    return found
+
+
+def drive_letter(root):
+    return str(root)[:2].upper()
+
+
 def xiao_boards():
     """Every XIAO plugged in, the speaker node's included, by its USB serial number: one board has two ports."""
     from serial.tools import list_ports
@@ -789,7 +827,12 @@ class Workshop:
         # XIAO's own port, the speaker node's included, stays, and one new drive appears. A board in its bootloader has
         # no such port, so the drive can only be the radar's. Anything else, and nothing is written.
         radar = radars[0]
+        radar_serial = port_serial(radar)
         others = set(xiao_app_ports()) - {radar}
+        if uf2_drives():
+            # one came while the radar was looked for: it would be taken for the radar's (review of P3AR)
+            raise ValueError("A XIAO started its bootloader meanwhile, and the Hub cannot tell which node it is. Unplug it "
+                             "and plug it back in, then try again")
         self.say("Restarting the radar's XIAO into its bootloader")
         touch(radar)
         for _ in range(int(UF2_WAIT_S / TOUCH_S)):
@@ -806,6 +849,15 @@ class Workshop:
             # the drive is not the radar's: its port is still there, or another node's went away as well
             raise ValueError("The drive that appeared may not be the radar's XIAO, so nothing was written. Try again; if "
                              "it happens again, unplug the light and speaker nodes' XIAOs for the write")
+        # Whose the drive is, by its USB serial number: a new drive whose board was not known yet, with the radar's port
+        # gone and the others' there, was taken for the radar's (review of P3AR). Not said, with other XIAOs plugged in,
+        # nothing is written; with the radar's alone, the drive can only be its.
+        owner = usb_drive_serials().get(drive_letter(drives[0]))
+        if owner is None and others:
+            raise ValueError("Windows did not say whose the drive that appeared is, so nothing was written. Unplug the "
+                             "light and speaker nodes' XIAOs for the write")
+        if owner is not None and (not radar_serial or owner.upper() != radar_serial.upper()):
+            raise ValueError("The drive that appeared is not the radar's XIAO, so nothing was written. Try again")
         self.say(f"Writing {path.name}")
         try:
             shutil.copyfile(path, drives[0] / path.name)
