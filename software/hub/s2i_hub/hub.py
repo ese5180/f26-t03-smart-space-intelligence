@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol, strips
-from .care import concern_key
+from .care import ALERT, concern_key
 
 
 def owner_key(detail):
@@ -336,6 +336,10 @@ class Hub:
         self.drill_spot = None    # where the person rehearsing was as the drill began (B-038)
         self.drill_person = None  # and their track, carried on only by care.adopted (B-038)
         self.drill_who = None     # and who their care watch is about, which goes with them under any track (P3R)
+        # since it began, has the room shown anyone else, or stopped showing anything? Then nothing new is theirs (P3V)
+        self.drill_broken = False
+        self.drill_gaps = None    # the room's care.gaps as it began
+        self.drill_intact_before = True   # as it was before the notes now judged came (_care_notes)
         self.wifi = gateway_wifi.GatewayWifi()
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
@@ -401,7 +405,7 @@ class Hub:
         # let go later (tracking.own_* holds tracks for their cloud, and the next tracks let the one before go), a
         # frame was known by the packet that let it go, or by a frame number a repeated packet shared (review 23A, 24A)
         given = {**packet, "came": came} if packet.get("kind") == protocol.TARGETS else packet
-        self._notes(state, state.packet(given, now), now)
+        self._care_notes(state, lambda: state.packet(given, now), now)
         if state.cloud is not cloud and state.cloud:
             self._publish({"type": "points", "gateway": gateway_id, **state.cloud})
         # Not this packet's kind: with tracking.own_* on, a tracks packet waits for its points (GatewayState._own_packet),
@@ -922,7 +926,7 @@ class Hub:
                 # began (began_ms), not when it moved: someone down before the rehearsal began is real (review of P3P);
                 # not saying when, it is real too.
                 owners[key] = detail.get("began_ms") is not None and self._rehearsals_own(
-                    state, {**detail, "track": detail["was"]}, now)
+                    state, {**detail, "track": detail["was"]}, now, intact=self.drill_intact_before)
         if (kind == "care.adopted" and detail.get("was") is not None and self._theirs({**detail, "track": detail["was"]})
                 and state.id == self.drill_gateway and self._rehearsing(state)):
             # the person rehearsing, under the track the care watch gave them: in this room and this rehearsal only,
@@ -937,13 +941,17 @@ class Hub:
             owners.pop(key, None)
         return owned
 
-    def _rehearsals_own(self, state, detail, now):
+    def _rehearsals_own(self, state, detail, now, intact=None):
         """A concern just raised is the rehearsal's only when a rehearsal of a fall runs in this room, the concern began
         after it did, it is where the person rehearsing is (within drills.FALL_NEAR_M of where they stood, as the Fall
         drill finds them, or of where the only person in view was as the rehearsal began), and nobody else is in view
         there. Anyone alone in view was taken for them, wherever they fell (review 10, B-038). No place to go by
         (nobody, or more than one, in view as it began; a bed or sofa concern, which has no place): real."""
         if not self._rehearsing(state):
+            return False
+        # only while the room has shown nobody but them since it began, and never stopped showing: whoever is found
+        # after may be anyone (review of P3V). A concern moved as new numbers came goes by how it was before them
+        if not (not self.drill_broken if intact is None else intact):
             return False
         # when the concern began, which someone looking, or a wave from the floor, never moves: by how long until the
         # next question, someone looked at and still down was taken for the rehearsal begun after (review of P3Q).
@@ -966,6 +974,51 @@ class Hub:
         seen = ((state.frame or {}).get("targets")) or ()
         there = [t for t in seen if math.dist((t.get("x_mm", 0) / 1000, t.get("y_mm", 0) / 1000), spot) <= drills.FALL_NEAR_M]
         return len(there) <= 1 and len(seen) <= 1
+
+    def _care_notes(self, state, notes_of, now):
+        """A room's notes from a packet or a tick, judged with what the room shows now: whether the rehearsal still has
+        only its person in view (_drill_seen), and whether an alarm sent as the rehearsal's is still known to be theirs
+        (_whose_lost)."""
+        self.drill_intact_before = not self.drill_broken
+        notes = notes_of()
+        self._drill_seen(state)
+        self._notes(state, notes, now)
+        self._whose_lost(state, now)
+
+    def _drill_seen(self, state):
+        """While a rehearsal runs: anyone in view not the person rehearsing (by who their watch is about), or the frames
+        stopped since it began, and nothing new is its own from then on (review of P3V: found in a frame beside someone,
+        after someone else was seen, or after the frames stopped, someone else's fall went out as the rehearsal's)."""
+        if self.drill_broken or not self._rehearsing(state):
+            return
+        if self.drill_gaps is not None and state.care.gaps != self.drill_gaps:
+            self.drill_broken = True
+            return
+        for target in ((state.frame or {}).get("targets")) or ():
+            watch = state.care.watches.get(target.get("id"))
+            if watch is None or watch.person != self.drill_who:
+                self.drill_broken = True
+                return
+
+    def _whose_lost(self, state, now):
+        """An alarm sent as the rehearsal's whose watch was found again as nobody known (care._found): staff are told now,
+        as a real one, once, on its own timing. It waited for the next reminder, minutes on (review of P3V)."""
+        owners = self.concern_owner.get(state.id)
+        if not owners:
+            return
+        again = []
+        for track, watch in list(state.care.watches.items()):
+            if watch.stage != ALERT or not watch.was:
+                continue
+            key = owner_key({"watch_id": watch.id, "began_ms": watch.began_ms})
+            if key in owners:
+                continue
+            if any(owners.get(owner_key({"watch_id": old, "began_ms": watch.began_ms})) for old in watch.was):
+                owners[key] = False
+                again.append(("care.alert", {**state.care._detail(track, watch),
+                                             "still_s": round((now - watch.still_ms) / 1000), "again": "who"}))
+        if again:
+            self._notes(state, again, now)
 
     def _theirs(self, detail):
         """Whether a care note is of the person rehearsing: by who its watch is about, which their track found again
@@ -1761,6 +1814,8 @@ class Hub:
         self.drill_person = seen[0].get("id") if len(seen) == 1 else None   # their track (review 11, B-038)
         held = state.care.watches.get(self.drill_person) if self.drill_person is not None else None
         self.drill_who = held.person if held is not None else None
+        self.drill_broken = self.drill_who is None
+        self.drill_gaps = state.care.gaps
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
@@ -2191,7 +2246,7 @@ class Hub:
         """Each part on its own: a fault in the timed care must not stop the light strip following the alarm, nor the
         other way round (third review, 11/21)."""
         if state.kind != "replay":
-            self._guarded(f"{state.id} care", lambda: self._notes(state, state.tick(now), now))
+            self._guarded(f"{state.id} care", lambda: self._care_notes(state, lambda: state.tick(now), now))
             self._guarded(f"{state.id} staff", self._tell_again, state, now)
             self._guarded(f"{state.id} rehearsal", self._forget_owners, state)
         if state.id in self.directors:

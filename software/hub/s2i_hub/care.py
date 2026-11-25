@@ -80,6 +80,9 @@ class Watch:
         # (_keep_apart) or a new track starts another. The person rehearsing stood as the rehearsal began, and their
         # watch was made afresh at every frame up (review of P3R)
         self.person = self.id if person is None else person
+        self.was = []            # the ids it had before it was found again as nobody known (_found)
+        self.seen_others = False  # someone was in view while it was lost
+        self.blind = False       # frames stopped while it was kept (no_data): nothing was seen of anyone
         self.x, self.y = x, y
         self.still_ms = self.seen_ms = t_ms
         # when this stretch of keeping still began. still_ms is the clock the questions go by, which someone looking moves
@@ -126,6 +129,8 @@ class CareWatch:
         self.in_area = {}        # track -> since when its point has been inside a drawn bed or sofa area, without a break
         # who has been in view beside anyone else: found again, any track near may be them or the other (_adopt)
         self.crowded = set()
+        self.crowd_now = False   # more than one track in this frame
+        self.gaps = 0            # how many times frames stopped (no_data): whoever is seen after may be anyone
 
     def renumbered(self):
         """The radar's track numbers start again: a number heard before is someone else's now. Returns the notes.
@@ -179,10 +184,12 @@ class CareWatch:
         any concern about someone down, with its timer, asked about yet or not: ended by a 3 s gap before the first
         question, it was never asked again and staff were never told (review of 11/23, B-003)."""
         notes = []
+        self.gaps += 1
         self.in_area.clear()   # unseen is a break
         for track, watch in list(self.watches.items()):
             if watch.stage == ALERT or self._down(watch):
                 watch.lost = True
+                watch.blind = True
                 self._unseen(watch)
                 continue
             if watch.stage != OK:
@@ -499,11 +506,14 @@ class CareWatch:
         after a jump (_rejoin). Someone else who has been in view beside them, however long ago, may be the one found:
         the concern goes on, with its timers, but who it is about, and so whose it is, is no longer known. Taken for them,
         someone else's real fall went to staff as the rehearsal's: under another number (reviews of P3S, P3T), and under
-        theirs, which skipped the question (review of P3U)."""
-        if watch.lost and watch.person in self.crowded:
+        theirs, which skipped the question (review of P3U). So may anyone found in a frame with someone else in it, or
+        after someone was seen while it was lost, or after the frames stopped while it was kept: told only at the frame's
+        end, or by nothing, they went unasked (review of P3V)."""
+        if watch.lost and (watch.person in self.crowded or self.crowd_now or watch.seen_others or watch.blind):
+            watch.was.append(watch.id)
             watch.id = next(WATCH_IDS)
             watch.person = watch.id
-        watch.lost = False
+        watch.lost = watch.seen_others = watch.blind = False
 
     def _rejoin(self, track, x, y, t_ms):
         """A track that left a concern behind with a jump, back where it was: it was a spike, and the concern is its own
@@ -530,6 +540,7 @@ class CareWatch:
         lying_area(x, y) the kind of drawn bed or sofa area that point is in ("bed", "sofa"), with no margin, or None."""
         notes = []
         seen = {target["id"] for target in targets}
+        self.crowd_now = len(seen) > 1
         for track in set(self.in_area) - seen:
             del self.in_area[track]   # unseen is a break: back in view it is inside anew
         for target in targets:
@@ -676,6 +687,10 @@ class CareWatch:
             notes += self._escalate(track, watch, t_ms)
         if len(seen) > 1:   # who has been in view beside anyone else (_adopt)
             self.crowded.update(self.watches[track].person for track in seen if track in self.watches)
+        if seen:   # someone was in view while these were lost (_found)
+            for watch in self.watches.values():
+                if watch.lost:
+                    watch.seen_others = True
         if len(self.crowded) > 64 + 2 * len(self.watches):   # only someone still watched can be found again
             self.crowded &= {watch.person for watch in self.watches.values()}
         return notes
