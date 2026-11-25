@@ -58,19 +58,6 @@ foreach ($file in $files) {
     if (-not $where.ContainsKey($file.Name)) { throw "no address for $($file.Name) in $Urls" }
 }
 
-if (-not $Out) { $Out = Join-Path (Split-Path $Setup) "S2I Hub online setup $short" }
-if (Test-Path -LiteralPath $Out) { throw "$Out is already there: move it away first, nothing of it is replaced" }
-New-Item -ItemType Directory -Path $Out | Out-Null
-
-# the files to download, as Pascal for the online setup's [Code]: a quote in an address is doubled
-$list = Join-Path $Out "files.iss"
-$code = @("procedure AddFiles(Page: TDownloadWizardPage);", "begin")
-foreach ($file in $files) {
-    $code += "  Page.Add('{0}', '{1}', '{2}');" -f $where[$file.Name].Replace("'", "''"), $file.Name, $sums[$file.Name]
-}
-$code += "end;"
-[IO.File]::WriteAllLines($list, $code)
-
 # how long the install folder may be: Windows' 259 characters less "\app\" and the package's deepest file, from the
 # package beside the setup folder (build.ps1's), or the 164 of the packages so far
 $maxDir = 90
@@ -87,10 +74,27 @@ if (Test-Path -LiteralPath $package) {
     Write-Warning "no package beside $Setup to measure: the install folder may have at most $maxDir characters, and the package is taken as $unpacked bytes"
 } else {
     # a release is made from its own package's sizes and paths, never guessed (review of P3AU)
+    # before anything is made: a half-made folder stopped the next try ("already there")
     throw "no package beside $Setup ($package): build.ps1's package of the same commit is needed to measure it"
 }
+if (-not $Out) { $Out = Join-Path (Split-Path $Setup) "S2I Hub online setup $short" }
+if (Test-Path -LiteralPath $Out) { throw "$Out is already there: move it away first, nothing of it is replaced" }
+New-Item -ItemType Directory -Path $Out | Out-Null
+
+# the files to download, as Pascal for the online setup's [Code]: a quote in an address is doubled
+$list = Join-Path $Out "files.iss"
+$code = @("procedure AddFiles(Page: TDownloadWizardPage);", "begin")
+foreach ($file in $files) {
+    $code += "  Page.Add('{0}', '{1}', '{2}');" -f $where[$file.Name].Replace("'", "''"), $file.Name, $sums[$file.Name]
+}
+$code += "end;"
+[IO.File]::WriteAllLines($list, $code)
+
 & $Iscc "/DCommit=$short" "/DOutDir=$Out" "/DFileList=$list" "/DMaxDir=$maxDir" "/DDownloadBytes=$download" "/DPackageBytes=$unpacked" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
-if ($LASTEXITCODE -ne 0) { throw "the online setup was not made (ISCC $LASTEXITCODE)" }
+if ($LASTEXITCODE -ne 0) {
+    Remove-Item -Recurse -Force -LiteralPath $Out   # made just now, above: a half-made one stops the next try
+    throw "the online setup was not made (ISCC $LASTEXITCODE)"
+}
 Remove-Item -LiteralPath $list
 
 $exe = Join-Path $Out "S2I-Hub-Online-Setup.exe"
