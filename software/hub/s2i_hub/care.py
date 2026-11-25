@@ -76,6 +76,7 @@ CROWD_FRAMES = 3   # frames with someone else in them before a person counts as 
 class Watch:
     def __init__(self, x, y, t_ms, person=None):
         self.id = next(WATCH_IDS)
+        self.lineage = self.id   # this watch's first id, kept when it is found as nobody known: which concern it is
         # who it is about: a watch made afresh for the same track (seen up, moved on, in a bed or sofa area) is the same
         # person's, and a watch found again under another track goes on being theirs. Someone else's number taken over
         # (_keep_apart) or a new track starts another. The person rehearsing stood as the rehearsal began, and their
@@ -327,7 +328,7 @@ class CareWatch:
     @staticmethod
     def _detail(track, watch):
         detail = {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2),
-                  "began_ms": watch.began_ms, "watch_id": watch.id, "person": watch.person}
+                  "began_ms": watch.began_ms, "watch_id": watch.id, "person": watch.person, "lineage": watch.lineage}
         if watch.said_fine:
             detail["said_fine"] = True
         return detail

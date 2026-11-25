@@ -311,13 +311,16 @@ class StillCalling(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub = Hub(Config(Path(folder)))
             state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}   # nobody being watched: a call for help makes nothing else real
             sent = []
             hub._send_spoken = lambda state, words: sent.append(words)
             hub._kept = lambda *args: False
             for now in (0, 5_000, 30_000, 59_000, 61_000, 90_000, 125_000):
                 hub._notes(state, [("care.called_again", {"track": None})], now)
             self.assertEqual(len(sent), 3, "at 0, 61 s and 125 s")
-            hub._notes(mock.Mock(kind="gateway", id="gw-2"), [("care.called_again", {"track": None})], 126_000)
+            other = mock.Mock(kind="gateway", id="gw-2")
+            other.care.watches = {}
+            hub._notes(other, [("care.called_again", {"track": None})], 126_000)
             self.assertEqual(len(sent), 4, "another room's are its own")
 
 

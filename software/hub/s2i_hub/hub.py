@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import drills, gateway_wifi, notify, ota, protocol, strips
-from .care import ALERT, concern_key
+from .care import ALERT, OK, concern_key
 
 
 def owner_key(detail):
@@ -312,6 +312,9 @@ class Hub:
         # gateway id -> {owner key: "rehearsal" or "real"}, how each concern's alarm was sent: what is told again as real
         # when it is found as nobody known goes by what staff were sent, not by a question (_whose_lost)
         self.alerted = {}
+        # gateway id -> {(lineage, began_ms)}: concerns made real for good, to their end, by a call for help out loud or a
+        # real alarm sent: nothing after judges them the rehearsal's again (review of P3Z)
+        self.made_real = {}
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
         self.called_again_told = {}   # gateway id -> when staff were last told someone is still calling (B-068)
@@ -869,7 +872,10 @@ class Hub:
                 steps.append(("staff", self._send_alert, state, detail, rehearsal))
                 if detail.get("watch_id") is not None:
                     sent = self.alerted.setdefault(state.id, {})
-                    sent[owner_key(detail)] = "rehearsal" if rehearsal else "real"
+                    if sent.get(owner_key(detail)) != "real":   # never back from real (review of P3Z)
+                        sent[owner_key(detail)] = "rehearsal" if rehearsal else "real"
+                    if not rehearsal and detail.get("lineage") is not None:
+                        self.made_real.setdefault(state.id, set()).add((detail["lineage"], detail.get("began_ms")))
             if kind in ("care.check", "care.alert") and not rehearsal:
                 # a rehearsal is no real check-in or alert for Memfault's counts (B-038)
                 steps.append(("care event", self._send_care_event, state, kind, detail))
@@ -940,7 +946,16 @@ class Hub:
             # the person rehearsing, under the track the care watch gave them: in this room and this rehearsal only,
             # another room's track of the same number was taken for them (review 12, B-038)
             self.drill_person = detail.get("track")
-        if detail.get("voice") == "help":
+        if detail.get("voice") == "help" or kind == "care.called_again":
+            # a call for help out loud: everyone in this room being asked after or told of, or down, is real from now on
+            # to the end of their concern; it said nothing of whom. Told again, the rehearsal's alarm stayed the
+            # rehearsal's, and its reminder went out as one (review of P3Z)
+            self._make_real(state)
+            owners[key] = False
+        mark = (detail.get("lineage"), detail.get("began_ms"))
+        if mark[0] is not None and mark in self.made_real.get(state.id, ()):
+            # made real once, real to its end: looked at, still down and asked about again, it went out as the
+            # rehearsal's (review of P3Z)
             owners[key] = False
         if key not in owners and kind in ("care.check", "care.alert"):
             owners[key] = self._rehearsals_own(state, detail, now)
@@ -948,6 +963,16 @@ class Hub:
         if kind in ("care.cleared", "care.unknown"):
             owners.pop(key, None)
         return owned
+
+    def _make_real(self, state):
+        """Every concern in this room now, asked about, told of, or someone down, real to its end (made_real)."""
+        real = self.made_real.setdefault(state.id, set())
+        owners = self.concern_owner.setdefault(state.id, {})
+        for watch in state.care.watches.values():
+            if watch.stage != OK or state.care._down(watch):
+                real.add((watch.lineage, watch.began_ms))
+                for one in (watch.id, *watch.was):
+                    owners[owner_key({"watch_id": one, "began_ms": watch.began_ms})] = False
 
     def _rehearsals_own(self, state, detail, now, intact=None):
         """A concern just raised is the rehearsal's only when a rehearsal of a fall runs in this room, the concern began
@@ -1086,6 +1111,7 @@ class Hub:
             # kept while someone down has yet to be asked about: whose it is was decided for them (_judge_rehearsal)
             del self.concern_owner[state.id]
             self.alerted.pop(state.id, None)
+            self.made_real.pop(state.id, None)
 
     def _record(self, state, kind, detail, now):
         entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")

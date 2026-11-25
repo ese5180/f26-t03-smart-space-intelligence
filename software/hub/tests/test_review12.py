@@ -969,6 +969,47 @@ class PrivateAreas(unittest.TestCase):
             del room.state.care.watches[1]
             self.assertTrue(hub._drill_seen(room.state), "no watch, no new numbers: nobody known")
 
+    def test_a_call_for_help_after_the_rehearsals_alarm_makes_it_real_to_its_end(self):
+        """Review of P3Z: the rehearsal's alarm out at 143.4 s, "help" heard at 145 s (care.called_again, told at once);
+        nobody looked, and the reminder at 443.4 s went out as the rehearsal's."""
+        from s2i_hub.hub import owner_key
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(125_000, [{"id": 1, **ON_FLOOR}], 0, step=1000)
+            watch = room.state.care.watches[1]
+            self.assertEqual(watch.stage, "alert")
+            hub.concern_owner[room.state.id] = {owner_key(room.state.care._detail(1, watch)): True}   # the rehearsal's
+            self.assertTrue(hub._only_rehearsal_alerts(room.state))
+            heard = room.state.care.said("help", t)
+            self.assertEqual([kind for kind, _ in heard], ["care.called_again"])
+            for kind, detail in heard:
+                hub._judge_rehearsal(room.state, kind, detail, t)
+            self.assertFalse(hub._only_rehearsal_alerts(room.state), "real from the call on: its reminders too")
+
+    def test_real_once_looked_at_and_asked_about_again_it_stays_real(self):
+        """Review of P3Z: asked about as the rehearsal's, "help", a real alarm; looked at, still down, asked about again
+        under the same watch and start: judged the rehearsal's."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(1_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            self._drilling(hub, room)
+            t = room.run(45_000, [{"id": 1, **ON_FLOOR}], 1_000, step=200)
+            asked = [(at, d) for at, kind, d in room.notes if kind == "care.check"]
+            self.assertTrue(asked)
+            self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked[0][1], asked[0][0]), "the rehearsal's")
+            for kind, detail in room.state.care.said("help", t):
+                self.assertFalse(hub._judge_rehearsal(room.state, kind, detail, t), "help: real")
+            for kind, detail in room.state.care.acknowledge("acknowledged", t_ms=t + 1_000):
+                hub._judge_rehearsal(room.state, kind, detail, t + 1_000)
+            watch = room.state.care.watches[1]
+            again = {**room.state.care._detail(1, watch), "still_s": 40}
+            self.assertFalse(hub._judge_rehearsal(room.state, "care.check", again, t + 2_000), "still real")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch
