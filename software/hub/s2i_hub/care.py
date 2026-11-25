@@ -22,6 +22,7 @@ neither.
 
 The waits come from those recordings: asking at 15 minutes and telling staff at 30 gave 0.17 false alerts an hour with
 no bed or chair marked, against 4.4 at 2 and 5 minutes. A bed or chair area removes most of what remains."""
+import itertools
 import math
 
 from .postures import FLOOR, OFF_THE_FLOOR
@@ -68,8 +69,12 @@ def concern_key(detail):
     return rule, detail.get("track"), detail.get("zone")
 
 
+WATCH_IDS = itertools.count(1)   # every watch its own, never given again: the person's, whatever track they are under
+
+
 class Watch:
     def __init__(self, x, y, t_ms):
+        self.id = next(WATCH_IDS)
         self.x, self.y = x, y
         self.still_ms = self.seen_ms = t_ms
         # when this stretch of keeping still began. still_ms is the clock the questions go by, which someone looking moves
@@ -293,7 +298,7 @@ class CareWatch:
     @staticmethod
     def _detail(track, watch):
         detail = {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2),
-                  "began_ms": watch.began_ms}
+                  "began_ms": watch.began_ms, "watch_id": watch.id}
         if watch.said_fine:
             detail["said_fine"] = True
         return detail

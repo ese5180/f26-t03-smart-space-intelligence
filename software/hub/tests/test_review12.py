@@ -364,6 +364,56 @@ class PrivateAreas(unittest.TestCase):
             for at, kind, detail in again:
                 self.assertFalse(hub._judge_rehearsal(room.state, kind, detail, at), kind)
 
+    def test_found_again_under_a_new_track_before_its_question_it_stays_the_rehearsals(self):
+        """Review of P3R: the rehearsal on, the person rehearsing down 15 s, new numbers (1 -> a spare key, judged the
+        rehearsal's there), found again as track 3 where they were, nothing yet asked; the rehearsal stopped: the
+        question and alert under 3 went to staff as real, the owner left under the spare key."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            room.notes = []
+            t = room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            room.state._new_tracks()
+            room.notes += [(t, kind, d) for kind, d in room.state.tick(t)]
+            for _, kind, detail in room.notes:
+                hub._judge_rehearsal(room.state, kind, detail, t)
+            room.notes = []
+            t = room.run(t + 1_000, [{"id": 3, **ON_FLOOR}], t, step=200)
+            self.assertIn(3, room.state.care.watches, "found again as 3")
+            hub.drill.running = False   # stopped before anything was asked
+            hub._forget_owners(room.state)
+            t = room.run(t + 120_000, [{"id": 3, **ON_FLOOR}], t, step=1000)
+            asked = [(at, kind, d) for at, kind, d in room.notes if kind in ("care.check", "care.alert")]
+            self.assertEqual([(kind, d["track"]) for _, kind, d in asked], [("care.check", 3), ("care.alert", 3)])
+            for at, kind, detail in asked:
+                self.assertTrue(hub._judge_rehearsal(room.state, kind, detail, at), f"{kind} still the rehearsal's")
+
+    def test_the_person_rehearsing_lost_and_found_before_the_question_is_still_them(self):
+        """The same without new numbers: their track lost while down and found again as another, nothing asked yet
+        (no care.adopted then), the question under the new track was taken for someone else's: real."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(1_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            hub.drill_watch = getattr(room.state.care.watches[1], "id", None)   # as start_drill keeps it
+            t = room.run(10_000, [{"id": 1, **ON_FLOOR}], 1_000, step=200)
+            t = room.run(t + 2_000, [], t, step=200)   # lost
+            room.notes = []
+            t = room.run(t + 60_000, [{"id": 4, **ON_FLOOR}], t, step=1000)
+            asked = [(at, kind, d) for at, kind, d in room.notes if kind == "care.check"]
+            self.assertTrue(asked and asked[0][2]["track"] == 4, room.notes)
+            self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked[0][2], asked[0][0]), "still them")
+
     def test_a_moved_concern_not_saying_when_it_began_is_real(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as folder:

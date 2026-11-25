@@ -15,6 +15,15 @@ import time
 
 from . import drills, gateway_wifi, notify, ota, protocol, strips
 from .care import concern_key
+
+
+def owner_key(detail):
+    """What whose a concern is goes by: a care watch's, by the watch and when this stretch on it began, which go with the
+    person whatever track the radar gives them; found again under another track before anything was asked, its owner
+    stayed under the track it had (review of P3R). Anything else (a bed, a call out loud) as care.concern_key keys it."""
+    if detail.get("watch_id") is not None:
+        return "watch", detail["watch_id"], detail.get("began_ms")
+    return concern_key(detail)
 from .boards import Boards
 from .homeassistant import PASSWORD_FILE, HomeAssistant
 from .insights import Insights
@@ -326,6 +335,7 @@ class Hub:
         self.drill_gateway = None
         self.drill_spot = None    # where the person rehearsing was as the drill began (B-038)
         self.drill_person = None  # and their track, carried on only by care.adopted (B-038)
+        self.drill_watch = None   # and their care watch, which goes with them under any track (review of P3R)
         self.wifi = gateway_wifi.GatewayWifi()
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
@@ -898,7 +908,7 @@ class Hub:
         judged by the time and the head count alone, someone out of view, or a track cleared and back, was too (review
         9, B-038)."""
         owners = self.concern_owner.setdefault(state.id, {})
-        key = concern_key(detail)
+        key = owner_key(detail)
         if kind == "care.adopted" and key not in owners:   # a new track carries the concern on, and its owner
             was = concern_key({**detail, "track": detail.get("was")})
             if was in owners:
@@ -945,7 +955,13 @@ class Hub:
             return False
         # the very person: the one alone in view as it began, by their track. Someone else near the mat after they
         # left, or a new track where theirs was lost, is not known to be them (review 11)
-        if self.drill_person is None or detail.get("track") != self.drill_person:
+        if self.drill_person is None:
+            return False
+        # by their track, or by their care watch, which their track found again (renumbered, lost and back) carries on
+        # without a word while nothing has been asked: by the track alone, theirs was taken for someone else's (review
+        # of P3R)
+        mine = detail.get("watch_id") is not None and detail.get("watch_id") == self.drill_watch
+        if detail.get("track") != self.drill_person and not mine:
             return False
         spot = self._rehearsal_spot()
         x, y = detail.get("x"), detail.get("y")
@@ -968,7 +984,14 @@ class Hub:
         real one open makes the room's real, and one that has ended counts no more (review 9, B-038)."""
         owners = self.concern_owner.get(state.id) or {}
         alerts = [key for key, stage in state.open_concerns().items() if stage == "alert"]
-        return bool(alerts) and all(owners.get(key) for key in alerts)
+        return bool(alerts) and all(owners.get(self._owner_of(state, key)) for key in alerts)
+
+    @staticmethod
+    def _owner_of(state, key):
+        """The owner_key of a concern open now (state.open_concerns' key): a care watch's by the watch."""
+        rule, track, zone = key
+        watch = state.care.watches.get(track) if rule is None and track is not None else None
+        return owner_key({"watch_id": watch.id, "began_ms": watch.began_ms}) if watch is not None else key
 
     def _forget_owners(self, state):
         """With no concern open and no rehearsal running, whose each concern was is over."""
@@ -1732,6 +1755,8 @@ class Hub:
         seen = ((state.frame or {}).get("targets")) or ()
         self.drill_spot = (seen[0].get("x_mm", 0) / 1000, seen[0].get("y_mm", 0) / 1000) if len(seen) == 1 else None
         self.drill_person = seen[0].get("id") if len(seen) == 1 else None   # their track (review 11, B-038)
+        held = state.care.watches.get(self.drill_person) if self.drill_person is not None else None
+        self.drill_watch = held.id if held is not None else None
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
