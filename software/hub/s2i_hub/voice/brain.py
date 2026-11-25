@@ -11,7 +11,7 @@ from .llm import EFFECTS
 
 # A late answer beats "I didn't understand": with the laptop's GPU held to 33 W (11/20) the model wrote 11 tokens a
 # second instead of 100+, and an answer took 6-9 s. The assistant says "let me think" meanwhile (assistant.py).
-TIMEOUT_S = 15.0
+TIMEOUT_S = 8.0   # as a sentence's meaning (llm.TIMEOUT_S), once the model is warmed (the user, 11/25; review of P3AR)
 
 # Every field is required, null when not asked for: with optional fields the model said it had done things it left out.
 COLOURS = {"red": [255, 0, 0], "orange": [255, 110, 0], "yellow": [255, 200, 0], "green": [0, 255, 0],

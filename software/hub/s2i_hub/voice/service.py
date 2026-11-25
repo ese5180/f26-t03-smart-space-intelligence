@@ -40,7 +40,8 @@ PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clau
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
 LLM_IDLE_S = 60              # energy saving: the language model leaves the graphics card this long after it was wanted
-WARM_WAIT_S = 30             # a sentence waits this long for the language model being loaded and warmed, on waking
+WARM_WAIT_S = 10             # a sentence waits this long for the language model being loaded and warmed, on waking:
+                             # with its 8 s after (llm.TIMEOUT_S), within the 20 s a sentence is waited on (review of P3AR)
 LANGUAGE_NAMES = {"zh": "simplified Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "es": "Spanish",
                   "fr": "French", "de": "German"}
 RECENT = 20                  # the conversation shown on the Voice page, kept in memory only
@@ -135,6 +136,7 @@ class VoiceService:
         self.llm_checked = -LLM_CHECK_S  # when LM Studio was last checked after a failed answer
         self.llm_wanted = -LLM_IDLE_S    # when the language model was last wanted: woken, asking, or a sentence for it
         self.llm_ready = False           # loaded and warmed
+        self.llm_loaded = False          # on the graphics card, warmed or not: what energy saving lets go
         self.llm_failed = False          # the last loading did not end loaded and warmed: tried again after LLM_CHECK_S
         self.model_task = getattr(self, "model_task", None)   # loading or letting go of it
         self.ids = itertools.count(1)
@@ -296,15 +298,33 @@ class VoiceService:
         someone or is given a sentence for it, and lets it go LLM_IDLE_S after (the user, 11/25)."""
         url, model = self.settings["llm_url"], self.settings["llm_model"]
         backend = self._llm()
-        if self.mode == "full" and self.settings["understand_with_llm"] and self._llm_wanted():
-            self.llm_problem = await asyncio.to_thread(backend.ensure, url, model)
-            # its first request after loading is not a sentence's: warmed, a sentence's time is its own (11/25)
-            self.llm_ready = self.llm_problem is None and await llm.warm(self._llm_url(), model)
-            self.llm_failed = not self.llm_ready
-        else:
-            self.llm_problem = None
-            self.llm_ready = False
-            await asyncio.to_thread(backend.release, url, model)
+        for _ in range(3):
+            # Settled on what is wanted once done: performance switched on while a release ran was lost till the next
+            # waking (review of P3AR). Three rounds at most: a switch flipped back and forth waits for the next one.
+            wanted = self._wanted_now()
+            if wanted:
+                if not self.llm_ready:
+                    self.llm_problem = await asyncio.to_thread(backend.ensure, url, model)
+                    self.llm_loaded = self.llm_problem is None
+                    # its first request after loading is not a sentence's: warmed, a sentence's time is its own (11/25)
+                    self.llm_ready = self.llm_loaded and await llm.warm(self._llm_url(), model)
+                    self.llm_failed = not self.llm_ready
+                    if self.llm_failed:
+                        # tried again LLM_CHECK_S after it failed, not after it began: a slow failure was tried again
+                        # at the next sentence (review of P3AR)
+                        self.llm_checked = time.monotonic()
+                        if self.llm_loaded and not self.settings.get("keep_loaded"):
+                            self._idle_later()   # loaded but not warmed: still let go in energy saving
+                        return
+            else:
+                self.llm_problem = None
+                self.llm_ready = self.llm_loaded = False
+                await asyncio.to_thread(backend.release, url, model)
+            if self._wanted_now() == wanted:
+                return
+
+    def _wanted_now(self):
+        return self.mode == "full" and self.settings["understand_with_llm"] and self._llm_wanted()
 
     def _llm_wanted(self):
         """Whether the language model is to be on the graphics card now: always in performance; in energy saving while
@@ -322,15 +342,24 @@ class VoiceService:
             return
         again = not self.llm_failed or time.monotonic() - self.llm_checked >= LLM_CHECK_S   # not every sentence
         if not self.llm_ready and again and (self.model_task is None or self.model_task.done()):
-            self.llm_checked = time.monotonic()
+            self.llm_checked = time.monotonic()   # and again when it fails: no other look at it a moment after
             self.model_task = self.loop.create_task(self._language_model())
         if not self.settings.get("keep_loaded"):
+            self._idle_later()
+
+    def _idle_later(self):
+        if self.loop:
             self.loop.call_later(LLM_IDLE_S + 1, self._language_model_idle)
 
     def _language_model_idle(self):
-        """Energy saving: let go once nothing has wanted it for LLM_IDLE_S."""
-        if self.loop and not self._llm_wanted() and self.llm_ready and (self.model_task is None or self.model_task.done()):
-            self.model_task = self.loop.create_task(self._language_model())
+        """Energy saving: let go once nothing has wanted it for LLM_IDLE_S. Still wanted (an alarm sounding, someone
+        being asked after), looked at again later: it was not, and stayed loaded after the alarm (review of P3AR)."""
+        if not self.loop or not (self.llm_loaded or self.llm_ready) or self.settings.get("keep_loaded"):
+            return
+        if self._llm_wanted() or not (self.model_task is None or self.model_task.done()):
+            self._idle_later()
+            return
+        self.model_task = self.loop.create_task(self._language_model())
 
     def keep_loaded(self, keep):
         """Performance or energy saving chosen on the Voice page: the language model and the voice kept on the
@@ -343,15 +372,17 @@ class VoiceService:
             self.model_task = self.loop.create_task(self._language_model())
 
     async def _model_for_sentence(self):
-        """The language model loaded and warmed before a sentence is put to it, waiting up to WARM_WAIT_S for it, so
-        the time a sentence is given (llm.TIMEOUT_S) is its own, not the loading's (the user, 11/25)."""
+        """Whether the language model is loaded and warmed for a sentence, waiting up to WARM_WAIT_S for it, so the
+        time a sentence is given (llm.TIMEOUT_S) is its own, not the loading's (the user, 11/25). Not warmed in time,
+        the sentence is not put to it: the rules alone decide (review of P3AR: it was put to a cold model)."""
         self._want_language_model()
         task = self.model_task
         if task is not None and not task.done():
             try:
                 await asyncio.wait_for(asyncio.shield(task), WARM_WAIT_S)
-            except Exception:   # noqa: BLE001 - not loaded in time: the sentence is tried all the same
+            except Exception:   # noqa: BLE001 - not loaded in time: the rules decide
                 pass
+        return self.llm_ready
 
     def _llm(self):
         """The Hub's language model: the install's own llama-server, or LM Studio (llamaserver.py)."""
@@ -413,8 +444,9 @@ class VoiceService:
         if kind == "ready":
             self.assistant.hearing(False, now)   # whatever the last worker was hearing when it stopped is over
             self.worker.send(("speed", self.settings["speed"]))
+            # performance: the voice stays put, said before its phrases are made, whose end let it go (review of P3AR)
+            self.worker.send(("keep", bool(self.settings.get("keep_loaded"))))
             self.worker.send(("prepare", self.phrases()))
-            self.worker.send(("keep", bool(self.settings.get("keep_loaded"))))   # performance: the voice stays put
             self.worker.send(("reset", self.stream))   # a new worker counts from where the Hub is
         elif kind == "wake" and message[1].get("barge"):
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
@@ -664,7 +696,8 @@ class VoiceService:
         language = self.settings["language"]
         answer_in = replies.HEARD.get(lang) if language == "auto" else language
         prompt_text = f"{text}\n(Answer in {LANGUAGE_NAMES[answer_in]}.)" if answer_in in LANGUAGE_NAMES else text
-        await self._model_for_sentence()
+        if not await self._model_for_sentence():
+            return None   # not warmed in time: no answer of its own, as with no model
         answer = await brain.think(prompt_text, self._llm_url(), self.settings["llm_model"], facts,
                                    history=self.conversation())
         if answer is None:
@@ -675,8 +708,10 @@ class VoiceService:
         """No answer: if LM Studio has unloaded the model (or was closed), it is loaded again for the next request,
         rather than everything from now on being "didn't understand"."""
         now = time.monotonic()
-        if now - self.llm_checked >= LLM_CHECK_S and self.loop:
+        if now - self.llm_checked >= LLM_CHECK_S and self.loop and (self.model_task is None or self.model_task.done()):
+            # never over a loading or a release still running (review of P3AR)
             self.llm_checked = now
+            self.llm_ready = False   # it did not answer: looked at again, not taken as warmed
             self.model_task = self.loop.create_task(self._language_model())
 
     def conversation(self):
@@ -766,7 +801,8 @@ class VoiceService:
     async def llm(self, text, asking):
         if not self.settings["understand_with_llm"] or self.mode != "full":
             return None
-        await self._model_for_sentence()
+        if not await self._model_for_sentence():
+            return None   # not warmed in time: the rules alone, as with no model (review of P3AR)
         return await llm.ask(text, self._llm_url(), self.settings["llm_model"], asking)
 
     def brief(self):

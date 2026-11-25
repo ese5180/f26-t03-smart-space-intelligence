@@ -2365,6 +2365,7 @@ class ServiceTests(unittest.TestCase):
         """11/20: asked in English or Spanish it answered in Chinese; "turn it off again" needs what came before."""
         import time as _time
         s = self.service
+        s.llm_ready = True   # loaded and warmed: what is told the brain is what this is about
         s.settings["gpu"] = True
         s.settings["understand_with_llm"] = True
         now = _time.time()
@@ -2465,6 +2466,142 @@ class ServiceTests(unittest.TestCase):
         asyncio.run(go())
         self.assertEqual(backend.ensure.call_count, 1)
 
+    def test_a_model_not_warmed_in_time_is_not_asked(self):
+        """Review of P3AR: past the wait for the warm-up, the sentence went to a cold model, and with its own 8 s
+        after, past the 20 s a sentence is waited on. Now the rules alone decide."""
+        s = self.service
+        self._backend(s)
+        s.settings["keep_loaded"] = False
+        asked = []
+
+        async def warm(url, model, client=None):
+            await asyncio.sleep(1)   # longer than the wait below
+            return True
+
+        async def ask(text, url, model, asking=False, client=None):
+            asked.append(text)
+            return None
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch.object(service_mod, "WARM_WAIT_S", .05), \
+                    mock.patch("s2i_hub.voice.service.llm.warm", new=warm), \
+                    mock.patch("s2i_hub.voice.service.llm.ask", new=ask):
+                said = await s.llm("这个怎么弄", False)
+                s.model_task.cancel()
+                return said
+        self.assertIsNone(asyncio.run(go()))
+        self.assertEqual(asked, [], "not put to a cold model")
+        from s2i_hub.voice import brain as brain_mod, llm as llm_mod
+        self.assertLessEqual(service_mod.WARM_WAIT_S + llm_mod.TIMEOUT_S, 20, "within a sentence's 20 s")
+        self.assertEqual(brain_mod.TIMEOUT_S, llm_mod.TIMEOUT_S, "both ways to the model, the same 8 s")
+
+    def test_performance_switched_on_during_a_release_ends_loaded(self):
+        """Review of P3AR: the switch came while a release ran; the model stayed off till the next waking."""
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = False
+
+        def release(url, model):
+            s.settings["keep_loaded"] = True   # switched on while this runs
+            return True
+        backend.release.side_effect = release
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=True)):
+                await s._language_model()
+        asyncio.run(go())
+        self.assertEqual((backend.release.call_count, backend.ensure.call_count, s.llm_ready), (1, 1, True))
+
+    def test_energy_saving_lets_go_once_the_alarm_is_over(self):
+        """Review of P3AR: the one idle check came during an alarm and was not made again; the model stayed."""
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = False
+        later = []
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=True)), \
+                    mock.patch.object(s, "_idle_later", lambda: later.append(1)):
+                s.warm()
+                await s.model_task
+                s.llm_wanted -= service_mod.LLM_IDLE_S + 1
+                s.assistant.alarm = True
+                s._language_model_idle()
+                self.assertEqual((backend.release.call_count, len(later) >= 2), (0, True), "looked at again later")
+                s.assistant.alarm = False
+                s._language_model_idle()
+                await s.model_task
+        asyncio.run(go())
+        self.assertEqual((backend.release.call_count, s.llm_loaded), (1, False))
+
+    def test_loaded_but_not_warmed_is_still_let_go(self):
+        """Review of P3AR: the warm-up failed after loading, and llm_ready kept energy saving from letting it go."""
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = False
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=False)):
+                s.warm()
+                await s.model_task
+                self.assertEqual((s.llm_loaded, s.llm_ready), (True, False))
+                s.llm_wanted -= service_mod.LLM_IDLE_S + 1
+                s._language_model_idle()
+                await s.model_task
+        asyncio.run(go())
+        self.assertEqual(backend.release.call_count, 1)
+
+    def test_a_slow_failure_waits_its_minute_from_when_it_failed(self):
+        """Review of P3AR: the minute was counted from when loading began; one that failed after a minute was tried
+        again at the next sentence."""
+        s = self.service
+        backend = self._backend(s)
+        clock = [1000.0]
+        backend.ensure.side_effect = lambda url, model: clock.__setitem__(0, clock[0] + 90) or "it did not load"
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.time.monotonic", lambda: clock[0]):
+                s.warm()
+                await s.model_task
+                clock[0] += 5
+                s.warm()   # 95 s after it began, 5 s after it failed
+                if not s.model_task.done():
+                    await s.model_task
+        asyncio.run(go())
+        self.assertEqual(backend.ensure.call_count, 1)
+
+    def test_performance_keeps_the_voice_through_its_phrases(self):
+        """Review of P3AR: preparing the phrases ended by letting the voice go, performance or not."""
+        from s2i_hub.voice import worker as W
+
+        class Stop(BaseException):
+            pass
+        w = W.Worker(None, self.dir.name, "full")
+        w.gpu_voice, w.tts, w.tts_parked, w.keep_voice = True, object(), None, True
+        w.free_tts = mock.Mock()
+        w.load_tts = mock.Mock()
+        w.gpu_gb = lambda: 0.0
+
+        def send(kind, *rest):
+            if kind in ("prepared", "error"):
+                raise Stop(kind, rest)
+        w.send = send
+        w.speech_jobs.put(("prepare", []))
+        with self.assertRaises(Stop) as stopped:
+            w.speaking()
+        self.assertEqual(stopped.exception.args[0], "prepared")
+        w.free_tts.assert_not_called()
+        w.keep_voice = False
+        w.speech_jobs.put(("prepare", []))
+        with self.assertRaises(Stop):
+            w.speaking()
+        w.free_tts.assert_called_once()
+
     def test_no_answer_from_the_model_has_lm_studio_checked_once_a_minute(self):
         s = self.service
         s.settings["gpu"] = True
@@ -2483,6 +2620,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_cantonese_is_answered_in_mandarin_writing(self):
         s = self.service
+        s.llm_ready = True   # loaded and warmed: what is told the brain is what this is about
         s.settings["gpu"] = True
         s.settings["understand_with_llm"] = True
         with mock.patch("s2i_hub.voice.service.brain.think", new=mock.AsyncMock(return_value=None)) as think:
@@ -2499,7 +2637,8 @@ class ServiceTests(unittest.TestCase):
         self.service.settings["speed"] = 1.2
         self.service._handle(("ready", {}))
         sent = [c.args[0][0] for c in self.worker.send.call_args_list]
-        self.assertEqual(sent[:2], ["speed", "prepare"])
+        # keep makes nothing; it comes before the phrases, whose end let the voice go in performance (review of P3AR)
+        self.assertEqual(sent[:3], ["speed", "keep", "prepare"])
 
     def test_changing_the_speed_in_settings_reaches_the_assistant_without_a_restart(self):
         hub = self.hub

@@ -1117,7 +1117,8 @@ class Worker:
                         # Loaded once now and kept in the PC's memory, so that the first reply in its own words after
                         # a start waits about 2 s for the voice rather than 9 s from the disk (11/20)
                         self.load_tts()
-                    self.free_tts()
+                    if not self.keep_voice:   # performance keeps it on the graphics card (review of P3AR)
+                        self.free_tts()
                     self.send("prepared", {"made": made, "seconds": round(time.perf_counter() - started, 1),
                                            "gpu_gb": self.gpu_gb()})
                     continue
