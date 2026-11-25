@@ -28,7 +28,7 @@ With no options the Hub searches the computer's own networks for a gateway. It t
 | `--test-images DIR` | Folder of images that must fail, for the safety tests. Default `~/.s2i/private/releases-test` |
 | `--private DIR` | Where this computer keeps its signing key. Default `~/.s2i/private`. Keep it outside Git |
 | `--radar-images DIR` | The radar node's builds (`radar*.uf2`) the Hub can write to it. Default `releases-xiao` in `--private` |
-| `--llm-server EXE` `--llm-model-file GGUF` | Run this `llama-server` with this model for the sentences the rules cannot place, instead of LM Studio. It runs on the discrete graphics card, or the processor, and ends with the Hub |
+| `--llm-server EXE` `--llm-model-file GGUF` | Run this `llama-server` with this model for the sentences the rules cannot place, instead of LM Studio. It runs on the discrete graphics card, or the processor, and ends with the Hub. After loading it gets one short warm-up request; a sentence then has 8 s |
 
 ## The room
 
@@ -44,6 +44,7 @@ The interface uses plain words. An area is a zone in the API and the records, so
 | Areas | Draw and edit areas on the floor plan, and go back to an older layout. Warns when part of an area is out of the radar's view |
 | Room | Design the room: shape, doors, windows, furniture, light strips and where the radar stands, with what it can see drawn on the floor |
 | Lights | The light strip: on and off, eight effects, a colour wheel, brightness, speed and segments, and switches for using it during alerts, for a night light that follows the person, and for which end the data line enters |
+| Voice | The voice assistant: its names, voice and language. **Performance mode** keeps the language model and the voice on the graphics card. Off, the default, they are loaded when it is woken or asks after someone and let go a minute later. **Save graphics memory** uses none of the graphics card |
 | Devices | Every device on one string, radar updates over the last minute, a self check, and updating the gateway from this computer |
 | History | What happened, how the room was used, and the recordings to play back |
 | Settings | Night path, wave for the curtains, care, messages and privacy |
@@ -61,6 +62,8 @@ What the radar can see is its sector, cut off at the side limit of the tracker's
 Live radar, recordings and practice data use the same pipeline and never share a label. A recording stays `replay` even if it was live when recorded. The label at the top right names the frames on screen as Live, Recording or Practice, and it reads **Not connected** when there are none. A position older than 2 seconds is not drawn.
 
 Recordings leave out anyone in a bed area while nights are not agreed to, and anyone in a bathroom area while visits are not (Up at night and A long time in the bathroom in Settings). A recording made before the Hub did this is played back without people or points, unless both are agreed to. The recording files are not changed.
+
+Recordings are kept 90 days by default (Settings, Privacy). Before older ones are deleted, a banner asks whether to delete them, keep every recording, or stop asking. With the days at 0 nothing is deleted by age: the recordings may take up to 90% of their disk, the disk keeps a tenth free, and past that the oldest are replaced by new ones.
 
 ## Following a firmware update
 
@@ -105,7 +108,7 @@ The Software page holds what the teaching team asks to see, one row and one butt
 | Recovery over USB | Writes signed software through the bootloader. Hold Button 1, press RESET and let go, or use it when no valid software is left | 3 min |
 | Build and sign here | Builds the gateway from these sources with the next version number and adds it to the list. The repository keeps its own version | 1 to 10 min |
 | Install over USB | Writes software through the J-Link. Settings and Wi-Fi stay. **New board** also writes the bootloader and radio software, for software built here | 30 s |
-| Radar node software | Restarts the radar's XIAO into its bootloader and copies a `.uf2` file from `releases-xiao` in the `--private` folder. Needs its USB cable | 30 s |
+| Radar node software | Restarts the radar's XIAO into its bootloader and copies a `.uf2` file from `releases-xiao` in the `--private` folder. Needs its USB cable. The light and speaker nodes' XIAOs can stay plugged in: the file is written only when the radar's port is the one that went and theirs stayed | 30 s |
 
 The signing key stays in the folder given by `--private` and is not copied anywhere. A computer with no key makes its own, so a teammate can build and flash their own board without the team's key. A board only runs software signed with the key its bootloader was built with, so such a board needs **New board** the first time. Building and signing need the nRF Connect SDK v3.4.0.
 
