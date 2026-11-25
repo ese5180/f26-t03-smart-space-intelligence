@@ -150,6 +150,15 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("models_left", done)
         loading.cancel()
 
+    async def test_closing_lets_go_of_only_what_this_hub_loaded(self):
+        """Review of P3AX: closing let go of the settings' model in LM Studio, loaded by this Hub or not (another
+        program's, or the Hub in rules-only mode that never loaded it)."""
+        released = []
+        with mock.patch("s2i_hub.voice.lmstudio.release", side_effect=lambda url, model: released.append(model) or True):
+            done = await self.hub.close_down()
+        self.assertEqual(released, [])
+        self.assertFalse(done["model_released"])
+
     async def test_switching_s2i_off_lets_the_model_go_only_once_the_loading_has_ended(self):
         """Review of P3AV: S2I's own switch let the model go beside a loading under way, which could load it again."""
         await self.hub._stop_voice()
@@ -217,11 +226,13 @@ class LmStudioListAndAddress(unittest.TestCase):
             with mock.patch.object(lmstudio, "loaded", side_effect=[True, False]):
                 self.assertIs(lmstudio.release(self.URL, "m"), True)
 
-    def test_lms_is_used_only_for_this_computers_own_lm_studio(self):
+    def test_this_computers_own_lm_studio_is_127_0_0_1_or_localhost_at_1234(self):
         self.assertTrue(lmstudio.this_computers("http://127.0.0.1:1234/v1"))
         self.assertTrue(lmstudio.this_computers("http://localhost:1234"))
         for other in ("http://127.0.0.1:1235/v1", "http://127.0.0.1/v1", "http://192.168.1.5:1234/v1"):
             self.assertFalse(lmstudio.this_computers(other), other)
+
+    def test_lms_is_used_only_for_this_computers_own_lm_studio(self):
         with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: True)), \
                 mock.patch.object(lmstudio, "_lms") as lms:
             with mock.patch.object(lmstudio, "loaded", return_value=True):
