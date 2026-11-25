@@ -309,6 +309,9 @@ class Hub:
         # gateway id -> {care.concern_key: whether the rehearsal raised it}, decided when the concern is first raised
         # and kept to its end, so a real concern during a rehearsal stays real (review 8, B-038)
         self.concern_owner = {}
+        # gateway id -> {owner key: "rehearsal" or "real"}, how each concern's alarm was sent: what is told again as real
+        # when it is found as nobody known goes by what staff were sent, not by a question (_whose_lost)
+        self.alerted = {}
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
         self.called_again_told = {}   # gateway id -> when staff were last told someone is still calling (B-068)
@@ -864,6 +867,9 @@ class Hub:
             steps = []
             if kind == "care.alert":
                 steps.append(("staff", self._send_alert, state, detail, rehearsal))
+                if detail.get("watch_id") is not None:
+                    sent = self.alerted.setdefault(state.id, {})
+                    sent[owner_key(detail)] = "rehearsal" if rehearsal else "real"
             if kind in ("care.check", "care.alert") and not rehearsal:
                 # a rehearsal is no real check-in or alert for Memfault's counts (B-038)
                 steps.append(("care event", self._send_care_event, state, kind, detail))
@@ -982,15 +988,16 @@ class Hub:
         only its person in view (_drill_seen), and whether an alarm sent as the rehearsal's is still known to be theirs
         (_whose_lost)."""
         before = not self.drill_broken
+        renumbers = state.care.renumbers
         notes = notes_of()
         # a concern moved as new numbers came is judged as the room was before them: their changing who a watch is
         # about is no break. Frames that stopped, or someone else, seen in this same batch are (review of P3W: by
         # which of a packet and a tick saw the frames stop first, the rehearsal kept it or not)
-        self.drill_intact_before = before and not self._drill_seen(state)
+        self.drill_intact_before = before and not self._drill_seen(state, state.care.renumbers != renumbers)
         self._notes(state, notes, now)
         self._whose_lost(state, now)
 
-    def _drill_seen(self, state):
+    def _drill_seen(self, state, renumbered=False):
         """While a rehearsal runs: anyone in view not the person rehearsing (by who their watch is about), or the frames
         stopped since it began, and nothing new is its own from then on (review of P3V: found in a frame beside someone,
         after someone else was seen, or after the frames stopped, someone else's fall went out as the rehearsal's). So
@@ -1008,9 +1015,10 @@ class Hub:
             person = None if watch is None else watch.person
             if person == self.drill_who:
                 continue
-            if person is None or care.renamed.get(person) == self.drill_who:
-                # new numbers only (the frame's track had its watch moved off, or one now about whoever it was before
-                # them): nothing new is theirs, what was stays
+            if (person is None and renumbered) or (person is not None and care.renamed.get(person) == self.drill_who):
+                # new numbers in this very batch moved the frame's track's watch off, or a watch now about whoever it
+                # was before them: nothing new is theirs, what was stays. Someone in view with no watch otherwise is
+                # nobody known (review of P3Y)
                 self.drill_broken = True
                 continue
             hard = True
@@ -1020,25 +1028,24 @@ class Hub:
 
     def _whose_lost(self, state, now):
         """An alarm sent as the rehearsal's whose watch was found again as nobody known (care._found): staff are told now,
-        as a real one, once, on its own timing. It waited for the next reminder, minutes on (review of P3V)."""
-        owners = self.concern_owner.get(state.id)
-        if not owners:
-            return
+        as a real one, once, on its own timing. It waited for the next reminder, minutes on (review of P3V). By what was
+        sent (alerted): once a real alarm has gone, under any id it had, it is not sent again (review of P3W: each new id
+        sent another); asked about as the rehearsal's and alerted as real, it was (review of P3Y)."""
+        owners = self.concern_owner.setdefault(state.id, {})
+        sent = self.alerted.get(state.id) or {}
         again = []
         for track, watch in list(state.care.watches.items()):
             if watch.stage != ALERT or not watch.was:
                 continue
-            key = owner_key({"watch_id": watch.id, "began_ms": watch.began_ms})
-            if key in owners:
+            keys = [owner_key({"watch_id": one, "began_ms": watch.began_ms}) for one in (watch.id, *watch.was)]
+            how = {sent.get(key) for key in keys}
+            if "real" in how or "rehearsal" not in how:
                 continue
-            if any(owners.get(owner_key({"watch_id": old, "began_ms": watch.began_ms})) for old in watch.was):
-                # told now as real: what it was under before is real too, so found again as nobody known once more it is
-                # not told again (review of P3W: each new id sent another)
-                for old in watch.was:
-                    owners[owner_key({"watch_id": old, "began_ms": watch.began_ms})] = False
+            for key in keys:
                 owners[key] = False
-                again.append(("care.alert", {**state.care._detail(track, watch),
-                                             "still_s": round((now - watch.still_ms) / 1000), "again": "who"}))
+            self.alerted.setdefault(state.id, {})[keys[0]] = "real"   # as _notes keeps it too, whatever comes of sending
+            again.append(("care.alert", {**state.care._detail(track, watch),
+                                         "still_s": round((now - watch.still_ms) / 1000), "again": "who"}))
         if again:
             self._notes(state, again, now)
 
@@ -1078,6 +1085,7 @@ class Hub:
                 and not any(state.care._down(watch) for watch in state.care.watches.values())):
             # kept while someone down has yet to be asked about: whose it is was decided for them (_judge_rehearsal)
             del self.concern_owner[state.id]
+            self.alerted.pop(state.id, None)
 
     def _record(self, state, kind, detail, now):
         entry = self.timeline.add(state.id, kind, self._written(state, kind, detail), now, persist=state.kind == "gateway")

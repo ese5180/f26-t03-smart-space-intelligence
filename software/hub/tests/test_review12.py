@@ -730,7 +730,8 @@ class PrivateAreas(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             state = SimpleNamespace(id="gw-x", care=care, frame=None)
-            hub.concern_owner["gw-x"] = {owner_key(care._detail(1, a)): True}   # sent as the rehearsal's
+            hub.concern_owner["gw-x"] = {owner_key(care._detail(1, a)): True}
+            hub.alerted["gw-x"] = {owner_key(care._detail(1, a)): "rehearsal"}   # sent as the rehearsal's
             for t in range(130_000, 132_000, 200):
                 care.frame([target(1.0, 2.0, track=1), target(3.0, 3.5, track=2)], None, lambda _: False, t, posture=at)
             for t in range(132_000, 134_000, 200):
@@ -840,8 +841,13 @@ class PrivateAreas(unittest.TestCase):
             hub = hub_in(folder)
             state = SimpleNamespace(id="gw-x", care=care, frame=None)
             hub.concern_owner["gw-x"] = {owner_key(care._detail(1, a)): True}
+            hub.alerted["gw-x"] = {owner_key(care._detail(1, a)): "rehearsal"}
             told = []
-            with mock.patch.object(hub, "_notes", lambda st, notes, now: told.extend(notes)):
+            def noted(st, notes, now):
+                told.extend(notes)
+                for kind, d in notes:   # sent as real, as _notes keeps it
+                    hub.alerted["gw-x"][owner_key(d)] = "real"
+            with mock.patch.object(hub, "_notes", noted):
                 t = 130_000
                 for _ in range(2):   # beside someone, lost, found again where they were: twice
                     for t in range(t, t + 2_000, 200):
@@ -903,6 +909,65 @@ class PrivateAreas(unittest.TestCase):
         self.assertEqual(seen, [2])
         made = room.state._own_frame({"kind": P.TARGETS, "targets": [], "raw_count": 2, "frame": 1}, [], 1000)
         self.assertEqual(made.get("raw_count"), 2, "our own tracker's frame keeps the chip's count")
+
+    def test_one_frames_reflection_then_lost_and_back_they_are_still_them(self):
+        """Review of P3Y: one frame with a reflection, then 1 s with nothing, back under their own number: nobody known,
+        and the rehearsal went out as real."""
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        for t in range(0, 3_000, 200):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR, raw=1)
+        care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, 3_000, posture=lambda _: FLOOR, raw=2)
+        for t in range(3_200, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR, raw=1)
+        a = care.watches[1]
+        who, mine = a.person, a.id
+        for t in range(5_000, 6_000, 200):
+            care.frame([], None, lambda _: False, t, posture=lambda _: FLOOR, raw=0)
+        care.frame([target(1.0, 2.05, track=1)], None, lambda _: False, 6_200, posture=lambda _: FLOOR, raw=1)
+        self.assertIs(care.watches.get(1), a)
+        self.assertEqual((a.person, a.id), (who, mine), "one reflection is not someone beside them")
+
+    def test_asked_as_the_rehearsals_then_alerted_as_real_it_is_not_told_again(self):
+        """Review of P3Y: asked about as the rehearsal's, nobody known, alerted as real by the usual way; nobody known
+        once more, and a second real alarm went out."""
+        from types import SimpleNamespace
+        from s2i_hub.care import ALERT, CareWatch
+        from s2i_hub.hub import owner_key
+        from s2i_hub.postures import FLOOR
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        for t in range(0, 130_000, 1000):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR, raw=1)
+            care.tick(t)
+        a = care.watches[1]
+        self.assertEqual(a.stage, ALERT)
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = SimpleNamespace(id="gw-x", care=care, frame=None)
+            first = owner_key(care._detail(1, a))
+            a.was.append(a.id)   # found as nobody known after the rehearsal's question
+            a.id = a.person = 999_001
+            hub.concern_owner["gw-x"] = {first: True}   # the question was the rehearsal's
+            hub.alerted = {"gw-x": {owner_key(care._detail(1, a)): "real"}}   # the alarm went out as real
+            a.was.append(a.id)   # nobody known once more
+            a.id = a.person = 999_002
+            told = []
+            with mock.patch.object(hub, "_notes", lambda st, notes, now: told.extend(notes)):
+                hub._whose_lost(state, 140_000)
+            self.assertEqual(told, [], "a real alarm went already")
+
+    def test_someone_in_view_with_no_watch_is_a_break_unless_new_numbers_just_came(self):
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(1_000, [{"id": 1, **ON_FLOOR}], 0, step=100)
+            self._drilling(hub, room)
+            del room.state.care.watches[1]
+            self.assertTrue(hub._drill_seen(room.state), "no watch, no new numbers: nobody known")
 
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""

@@ -70,6 +70,7 @@ def concern_key(detail):
 
 
 WATCH_IDS = itertools.count(1)   # every watch its own, never given again: the person's, whatever track they are under
+CROWD_FRAMES = 3   # frames with someone else in them before a person counts as seen beside anyone (one is a reflection)
 
 
 class Watch:
@@ -131,7 +132,9 @@ class CareWatch:
         self.crowded = set()
         self.crowd_now = False   # more than one track in this frame, ours or the radar's own
         self.crowd_frames = 0    # how many frames have had more than one
+        self.crowd_seen = {}     # person -> frames they were in with more than one in it (crowded at CROWD_FRAMES)
         self.renamed = {}        # who a watch is about after new numbers -> who it was about before (renumbered)
+        self.renumbers = 0       # how many times the numbers started again
         self.gaps = 0            # how many times frames stopped (no_data): whoever is seen after may be anyone
 
     def renumbered(self):
@@ -146,6 +149,7 @@ class CareWatch:
         and only someone looking ends it (acknowledge). A watch with no concern goes; so does what each number did in a
         bed or sofa area (review of P3L)."""
         notes = []
+        self.renumbers += 1
         self.in_area.clear()
         for track in [key for key in self.watches if isinstance(key, int) and key >= 0]:   # spare keys are below 0
             watch = self.watches.pop(track)
@@ -161,6 +165,7 @@ class CareWatch:
                 again = next(WATCH_IDS)
                 if watch.person in self.crowded:
                     self.crowded.add(again)
+                self.crowd_seen[again] = self.crowd_seen.get(watch.person, 0)
                 self.renamed[again] = watch.person
                 watch.person = again
         self.took.clear()
@@ -690,15 +695,24 @@ class CareWatch:
                 continue
             watch.up_ms = None
             notes += self._escalate(track, watch, t_ms)
-        if self.crowd_now:   # who has been in view beside anyone else (_found)
-            self.crowded.update(self.watches[track].person for track in seen if track in self.watches)
+        if self.crowd_now:   # who has been in view beside anyone else (_found), in CROWD_FRAMES frames or more
+            for person in {self.watches[track].person for track in seen if track in self.watches}:
+                self.crowd_seen[person] = self.crowd_seen.get(person, 0) + 1
+                if self.crowd_seen[person] >= CROWD_FRAMES:
+                    # one frame's reflection, the people filter's or the radar's, left a person nobody known when they
+                    # were next found again, a rehearsal sent as real (review of P3Y)
+                    self.crowded.add(person)
             self.crowd_frames += 1
         if seen or raw:   # someone was in view while these were lost (_found), even if only to the radar
             for watch in self.watches.values():
                 if watch.lost:
                     watch.seen_others = True
-        if len(self.crowded) > 64 + 2 * len(self.watches):   # only someone still watched can be found again
-            self.crowded &= {watch.person for watch in self.watches.values()}
+        if len(self.crowded) + len(self.crowd_seen) + len(self.renamed) > 64 + 6 * len(self.watches):
+            # only someone still watched can be found again, or was about someone before new numbers
+            alive = {watch.person for watch in self.watches.values()}
+            self.crowded &= alive
+            self.crowd_seen = {person: n for person, n in self.crowd_seen.items() if person in alive}
+            self.renamed = {person: was for person, was in self.renamed.items() if person in alive}
         return notes
 
     def snapshot(self, t_ms):
