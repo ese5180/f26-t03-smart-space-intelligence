@@ -428,14 +428,17 @@ class LmStudio:
 
     def ensure(self, url, model):
         from . import lmstudio
+        ours = (url, model) in self.held()
         self._hold(url, model, True)   # before it starts: a closing that cannot wait for it still knows of it
         with self._life:
             for other in self.held():
                 if other != (url, model):
                     self._let_go_of(*other)
+            # loaded already, and not by this Hub: someone else's, used as it is and never let go by the Hub
+            theirs = not ours and lmstudio.loaded(url, model) is True
             problem = lmstudio.ensure(url, model)
-            if problem is not None and lmstudio.loaded(url, model) is False:
-                self._hold(url, model, False)   # none of it loaded: nothing of this Hub's to let go
+            if theirs or (problem is not None and lmstudio.loaded(url, model) is False):
+                self._hold(url, model, False)   # none of it loaded by this Hub: nothing of its own to let go
             return problem
 
     def release(self, url, model):

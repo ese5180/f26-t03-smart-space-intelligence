@@ -305,6 +305,21 @@ class LmStudioAccount(unittest.TestCase):
         self.assertEqual(self.backend.held(), [(self.URL, "a")])
         self.assertEqual([m["model"] for m in self.written()["models"]], ["a"])
 
+    def test_a_model_loaded_before_the_hub_asked_is_used_and_not_let_go(self):
+        """Loaded already by someone else (LM Studio's own window, another program): the Hub uses it, and neither it nor
+        stop.ps1 unloads it (review of P3AX)."""
+        self.loaded.add("a")
+        self.backend.ensure(self.URL, "a")
+        self.assertEqual(self.backend.held(), [])
+        self.assertIsNone(self.written())
+        self.assertIs(self.backend.release_held(), False)
+        self.assertIn("a", self.loaded)
+
+    def test_a_model_this_hub_loaded_stays_its_own_when_asked_again(self):
+        self.backend.ensure(self.URL, "a")
+        self.backend.ensure(self.URL, "a")   # loaded now, by this Hub
+        self.assertEqual(self.backend.held(), [(self.URL, "a")])
+
     def test_a_loading_that_left_nothing_loaded_is_not_held(self):
         with mock.patch.object(lmstudio, "ensure", return_value="the model did not load"):
             self.backend.ensure(self.URL, "a")
@@ -325,7 +340,8 @@ class LmStudioOneAtATime(unittest.TestCase):
             gate.wait(2)
             said.append("loaded")
 
-        with mock.patch.object(lmstudio, "ensure", ensure), \
+        # never the real LM Studio: not loaded until this loading says so
+        with mock.patch.object(lmstudio, "ensure", ensure), mock.patch.object(lmstudio, "loaded", return_value=False), \
                 mock.patch.object(lmstudio, "release", lambda url, model: said.append("let go") or True):
             loading = threading.Thread(target=backend.ensure, args=("http://127.0.0.1:1234", "m"))
             loading.start()
