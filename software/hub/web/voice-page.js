@@ -13,7 +13,8 @@ const STATES = {
   idle: ['Listening for its name', 'Say "hi S2I" or "你好小i", or press Wake it. While it talks, its name or "别说了" stops it.'],
   awake: ['Awake', 'Say what you want. "退下" or "that’s all" sends it away.'],
   asking: ['Asking if they are all right', 'Whatever they answer goes to the Hub. No name needed.'],
-  alarm: ['Staff have been told', 'The alarm sounds on the speaker until someone looks or they get up.'],
+  // the alarm on is not staff told: the room's card says what is known of the message (review of P3AM)
+  alarm: ['Alarm on', 'The alarm sounds on the speaker until someone looks or they get up. The room card says if staff were told.'],
 };
 const MEANINGS = {
   wake: 'its name', fine: 'they are fine', help: 'asks for help', light: 'a light command', stop: 'stop',

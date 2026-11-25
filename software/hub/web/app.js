@@ -1134,16 +1134,26 @@ function renderSoon(g) {
 }
 
 // Who was told, said as it is: with no way of telling staff set up only this screen, the speaker and the light know
-// (UI review, 11/21: the card said "Staff have been told" with nothing set up)
+// (UI review, 11/21: the card said "Staff have been told" with nothing set up). By what is known of the room's current
+// alarm's message (alert_state), as the voice says it: with no answer yet, the page said staff had been told while the
+// voice said it was trying, and it counted the room's alarms and reminders as that one's (review of P3AM).
 function toldWords(g) {
   const staff = hub?.staff;
   const told = g?.told;
   const open = told ? ` Open ${span(Math.round((Date.now() - told.since_ms) / 1000))}.` : '';
-  if (!staff) return `Staff have been told.${open}`;
-  if (g?.kind === 'simulator' && !staff.practice) return 'Practice: no message goes to staff.';
-  if (!staff.ways.length) return `No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.${open}`;
-  if (g?.staff_last?.failed?.length) return `The message to staff did not go through (${g.staff_last.failed.join(', ')}).${open}`;
-  return told?.times > 1 ? `Staff have been told ${told.times} times.${open}` : `Staff have been told.${open}`;
+  const known = ['sent', 'failed', 'none'].includes(g?.alert_state) ? g.alert_state : 'trying';   // unknown: only that it is trying
+  const failed = g?.staff_last?.failed || [];
+  const ways = failed.length ? ` (${failed.join(', ')})` : '';
+  if (g?.kind === 'simulator' && staff && !staff.practice) return 'Practice: no message goes to staff.';
+  if (staff && !staff.ways.length || known === 'none') {
+    return `No message to staff is set up (Settings), so only this screen, the speaker and the light strip know.${open}`;
+  }
+  if (known === 'trying') return `Telling staff now; it is not known yet that the message went through.${open}`;
+  if (known === 'failed') return `The message to staff did not go through${ways}.${open}`;
+  const count = told?.times > 1 ? ` Alarms and reminders in this room so far: ${told.times}.` : '';
+  if (g.staff_last?.all_failed) return `Staff were told, but the latest message did not go through${ways}.${count}${open}`;
+  return failed.length ? `Staff have been told, though not by ${failed.join(', ')}.${count}${open}`
+    : `Staff have been told.${count}${open}`;
 }
 
 // Who said they are OK, remembered on this computer so that one click still does it (SEC-03: every acknowledgement logged)

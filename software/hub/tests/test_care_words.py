@@ -33,6 +33,37 @@ class CareWords(unittest.TestCase):
             self.assertIn("in the recording", words["note"])
 
 
+TOLD = Path(__file__).resolve().parent / "js" / "told_words.js"
+
+
+@unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
+class ToldWords(unittest.TestCase):
+    """Review of P3AM: gone back to an alarm whose message had no answer yet, the card said staff had been told while
+    the voice said it was trying; and it counted the room's alarms and reminders as that one's."""
+
+    def test_the_card_says_what_is_known_of_the_message(self):
+        command, env = runtime()
+        done = subprocess.run([*command, str(TOLD), str(WEB / "app.js")], env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        said = json.loads(done.stdout)
+        for key in ("trying", "unknown", "not_loaded"):
+            self.assertTrue(said[key].startswith("Telling staff now; it is not known yet"), (key, said[key]))
+            self.assertNotIn("have been told", said[key])
+        self.assertTrue(said["sent"].startswith("Staff have been told."), said["sent"])
+        self.assertNotIn("times", said["sent_again"])
+        self.assertIn("Alarms and reminders in this room so far: 3.", said["sent_again"])
+        self.assertIn("though not by webhook", said["partly"])
+        self.assertIn("latest message did not go through (ntfy, webhook)", said["latest_lost"])
+        self.assertTrue(said["failed"].startswith("The message to staff did not go through (ntfy, webhook)."))
+        self.assertTrue(said["none"].startswith("No message to staff is set up"))
+        self.assertTrue(said["nothing_set"].startswith("No message to staff is set up"))
+        self.assertEqual(said["practice"], "Practice: no message goes to staff.")
+        for key, words in said.items():
+            if key != "practice":
+                self.assertRegex(words, r"Open \d+ (s|min)\.", key)
+
+
 ANNOUNCE = Path(__file__).resolve().parent / "js" / "announce_care.js"
 
 

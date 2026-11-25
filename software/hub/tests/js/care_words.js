@@ -17,7 +17,7 @@ const code = parts.map((p) => (p === 'SOURCE_LABEL' ? src.match(/^const SOURCE_L
 const ctx = {hub: {staff: {ways: ['email'], practice: false}}, Date, Math, result: null, hubLostMs: null, lost: null};
 vm.createContext(ctx);
 vm.runInContext(`${code}\nresult = [
-  careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'gateway', told: {since_ms: Date.now(), times: 1}}),
+  careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'gateway', told: {since_ms: Date.now(), times: 1}, alert_state: 'sent'}),
   careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'simulator'}),
   careWords({stage: 'alert', floor: true, still_s: 60}, {kind: 'replay'}),
   careWords({stage: 'check', floor: true, still_s: 20}, {kind: 'replay'}),

@@ -440,12 +440,24 @@ class ApiTests(unittest.TestCase):
     def test_back_to_a_rehearsals_alarm_with_no_answer_yet_the_page_shows_none(self):
         self._back_to_rehearsal(practice_went=None)
 
-    def _back_to_rehearsal(self, practice_went):
+    def test_back_to_an_alarm_still_waiting_for_its_answer_the_page_says_it_is_trying(self):
+        """Review of P3AM: gone back to an alarm (rehearsal's or real) whose first message had no answer yet, the API
+        said nothing of it and the page said staff had been told, while the voice said it was trying."""
+        self.client.put("/api/settings", json={"notify": {"ntfy_url": "https://ntfy.sh/s2i-test"}})
+        for first_rehearsal in (True, False):
+            with self.subTest(first_rehearsal=first_rehearsal):
+                self.hub.told.pop("sim", None)
+                self.hub.alert_of.pop("sim", None)
+                self._back_to_rehearsal(practice_went=None, first_rehearsal=first_rehearsal)
+                shown = self.client.get("/api/state").json()["gateways"][0]
+                self.assertEqual((shown["alert_state"], shown["staff_last"]), ("trying", None))
+
+    def _back_to_rehearsal(self, practice_went, first_rehearsal=True):
         sim = self.hub.states["sim"]
         now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 600_000
         self.hub._deliver = lambda *args, **kwargs: None
         with mock.patch.object(sim, "kind", "gateway"):
-            with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=[True, False, False]):
+            with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=[first_rehearsal, False, False]):
                 self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 120, "lineage": 20,
                                                       "began_ms": now - 300_000})], now - 180_000)
                 practice = self.hub.told["sim"]["alert"]
@@ -469,6 +481,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.hub.told["sim"]["alert"], practice)
         self.assertEqual(shown.get("staff_last"), mine, "the rehearsal's own messages, or none yet")
         self.assertEqual(self.hub.alert_state("sim"), voice, "what the voice reads, the same alarm's")
+        self.assertEqual(shown["alert_state"], voice, "the page reads it too (review of P3AM)")
 
     def test_the_page_hears_how_many_concerns_are_open(self):
         sim = self.hub.states["sim"]

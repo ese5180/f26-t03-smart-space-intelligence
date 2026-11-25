@@ -1460,6 +1460,9 @@ class Hub:
             opened = max(opened, 1)
         return {**room, "care": care, "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
                 "told": self.told.get(s.id), "staff_last": self.staff_last.get(s.id),
+                # what is known of the room's current alarm's message, as the voice says it (alert_state): with none
+                # known yet, the page said staff had been told (review of P3AM)
+                "alert_state": self.alert_state(s.id),
                 "radar_running": self.radar_running(s.id) if s.kind == "gateway" else None,
                 # the card shows the worst; They are OK answers them all (UI review, 11/21)
                 "open": opened, **self.board_names(s.id)}
