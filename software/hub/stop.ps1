@@ -215,7 +215,7 @@ if ($leftUrl -and $leftModel) {
     $was = Model-Loaded
     if ($was -eq $true) {
         # lms speaks to this computer's own LM Studio: a Hub that used another address is told about, not unloaded
-        if ($base -notmatch '^https?://(127\.0\.0\.1|localhost)(:1234)?$') {
+        if ($base -notmatch '^https?://(127\.0\.0\.1|localhost):1234$') {
             Note "The language model $leftModel may still be loaded in LM Studio at $base; unload it there."
         } elseif (-not (Test-Path $lms)) {
             Note "The language model $leftModel is still loaded in LM Studio, and its lms tool is not there to unload it."
