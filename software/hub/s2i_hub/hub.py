@@ -2382,8 +2382,11 @@ class Hub:
         told = self.told.get(state.id)
         if told is None:
             return
+        # a call for help out loud nobody has said they looked at goes on being told of, whatever became of the concern
+        # it came with: up and out of it, the reminders stopped though nobody had looked (review of P3AD)
+        calling = state.id in self.help_open
         concern = state.concern(now)
-        if not concern or concern["stage"] != "alert":
+        if not calling and (not concern or concern["stage"] != "alert"):
             del self.told[state.id]
             return
         if now - told["last_ms"] < TELL_AGAIN_MS:
@@ -2395,7 +2398,7 @@ class Hub:
         if practice and not self.settings["notify"]["practice"]:
             return
         room = self.settings["room_name"]
-        rehearsal = self._only_rehearsal_alerts(state)
+        rehearsal = not calling and self._only_rehearsal_alerts(state)
         words = (f"Someone may still need help in {room}. Nobody has said they looked, {minutes} min after staff were "
                  f"first told.")
         self._deliver(state, f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Still needs help: {room}",

@@ -1178,6 +1178,32 @@ class PrivateAreas(unittest.TestCase):
             self.assertNotEqual(hub.alert_states["gw-1"]["id"], real)
             self.assertEqual(sent[-1], hub.alert_states["gw-1"]["id"], "the rehearsal's message settles its own")
 
+    def test_a_call_for_help_nobody_looked_at_is_told_again_when_its_concern_ends(self):
+        """Review of P3AD: "help" told again made the room's real alarm; the person got up and out of their concern,
+        nobody looked, and the reminders stopped."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.concern = lambda now: None   # up: no concern open
+            sent = []
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append((title, urgent, alert))
+            hub._kept = lambda *args: False
+            hub.alert_states["gw-1"] = {"id": 2, "state": "failed", "since_ms": 145_000}
+            hub.alert_real["gw-1"] = True
+            hub.told["gw-1"] = {"since_ms": 145_000, "last_ms": 145_000, "times": 1, "alert": 2}
+            hub.help_open.add("gw-1")
+            hub._tell_again(state, 185_000)
+            self.assertIn("gw-1", hub.told, "kept while nobody has looked")
+            hub._tell_again(state, 445_000)
+            self.assertEqual(len(sent), 1)
+            title, urgent, alert = sent[0]
+            self.assertTrue(urgent and "Still needs help" in title and not title.startswith("Rehearsal"), sent)
+            self.assertEqual(alert, 2, "the call's own alert")
+            hub.help_open.discard("gw-1")   # someone looked
+            hub._tell_again(state, 745_000)
+            self.assertNotIn("gw-1", hub.told)
+            self.assertEqual(len(sent), 1)
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch
