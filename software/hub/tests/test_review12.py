@@ -1556,6 +1556,53 @@ class PrivateAreas(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["alert"], rows[0]["told"], rows[0]["called_again"]), (2, 3, 1))
 
+    def test_an_earlier_messages_retry_answering_late_leaves_the_latest_messages_ways(self):
+        """Review of P3AO: the first message went by webhook, not ntfy, and its ntfy retry was still out; a later
+        reminder went both ways; then the retry failed, and the page said the latest had not gone by ntfy."""
+        failed, state = self._late_retry(first=[("ntfy", "HTTP 500"), ("webhook", None)], retry=("ntfy", "HTTP 500"),
+                                         reminder=[("ntfy", None), ("webhook", None)])
+        self.assertEqual((failed, state), ([], "sent"), "the latest message went both ways")
+
+    def test_an_earlier_messages_retry_that_went_late_still_says_staff_were_reached(self):
+        failed, state = self._late_retry(first=[("ntfy", "HTTP 500")], retry=("ntfy", None),
+                                         reminder=[("ntfy", "HTTP 500")])
+        self.assertEqual((failed, state), (["ntfy"], "sent"), "reached by the first; the latest did not go")
+
+    def _late_retry(self, first, retry, reminder):
+        import asyncio as aio
+        real_sleep = aio.sleep
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub._notes = lambda *args, **kwargs: None
+            state = mock.Mock(kind="gateway", id="gw-1")
+            alert = hub._alert_state("gw-1", "trying")
+            calls = []
+
+            async def run():
+                gate = aio.Event()
+
+                async def send(settings, title, message, urgent=False, only=None, **kwargs):
+                    calls.append((title, only))
+                    if title == "Reminder":
+                        return list(reminder)
+                    if only is None:
+                        return list(first)
+                    await gate.wait()   # the first message's retry, answering after the reminder
+                    return [retry]
+
+                async def nap(seconds):
+                    await real_sleep(0)
+
+                with mock.patch("s2i_hub.hub.notify.send", send), mock.patch("s2i_hub.hub.asyncio.sleep", nap):
+                    earlier = aio.create_task(hub._send(state, "Please check", "words", True, care=True, alert=alert))
+                    while not any(only for _, only in calls):
+                        await real_sleep(0)
+                    await hub._send(state, "Reminder", "words", True, care=True, alert=alert)
+                    gate.set()
+                    await earlier
+            aio.run(run())
+            return hub.staff_last["gw-1"]["failed"], hub.alert_by_id[alert]["state"]
+
     def test_an_alerts_retry_that_went_while_another_was_the_rooms_is_kept(self):
         """Review of P3AK: 1's retry went while 2 was the room's; back to 1, the page still said it had failed."""
         import asyncio as aio

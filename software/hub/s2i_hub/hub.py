@@ -343,6 +343,7 @@ class Hub:
         self.staff_last = {}
         self.alert_states = {}    # room -> the latest alert's message to staff: alert_state()
         self.alert_count = 0      # each alert's id, which its messages carry
+        self.message_count = 0    # each message to staff in the order begun: an alert's latest is the latest begun
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
         self.drill = None
@@ -1365,6 +1366,10 @@ class Hub:
         Every way was sent again when one failed, so staff got the same alarm twice or more, and after "They are OK"
         too (B-102). alert: the id of the alert this message is for, whose state it settles."""
         went = {}   # channel -> error or None, the latest try of each
+        self.message_count += 1
+        number = self.message_count
+        if care and settles and alert in self.alert_by_id:
+            self.alert_by_id[alert]["latest_message"] = number
         for wait_s in (*RESEND_S, None):
             if care and alert is not None and alert in self.looked:
                 # someone has said they looked at this one, whatever came after it (review 10, B-102); before its first
@@ -1384,12 +1389,15 @@ class Hub:
                 # staff of it went: an earlier alert's answer coming late, or a wave's message, was taken for it
                 # (reviews of ab2cf17 and 09ac4cd). Kept with it even while another is the room's: gone back to, it
                 # said its retry that went had failed (review of P3AK). The page shows the room's current one's.
-                mine["staff_last"] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
-                                      "all_failed": all(error for error in went.values())}
-                if mine["state"] != "sent":
+                if mine["state"] != "sent":   # any of its messages, late or not, that went: it reached staff
                     mine["state"] = "sent" if any(error is None for error in went.values()) else "failed"
-                if current is mine:
-                    self.staff_last[state.id] = mine["staff_last"]
+                if number >= mine.get("latest_message", 0):
+                    # its latest message's ways only, its retries too: an earlier one's retry answering after a later
+                    # reminder had gone both ways said the latest had not gone by ntfy (review of P3AO)
+                    mine["staff_last"] = {"t_ms": wall_ms(), "failed": [channel for channel, error in went.items() if error],
+                                          "all_failed": all(error for error in went.values())}
+                    if current is mine:
+                        self.staff_last[state.id] = mine["staff_last"]
             if not urgent or wait_s is None or not any(error for error in went.values()):
                 return
             await asyncio.sleep(wait_s)
