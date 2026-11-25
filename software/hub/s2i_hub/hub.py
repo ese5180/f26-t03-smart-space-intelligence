@@ -1279,6 +1279,10 @@ class Hub:
         too (B-102). alert: the id of the alert this message is for, whose state it settles."""
         went = {}   # channel -> error or None, the latest try of each
         for wait_s in (*RESEND_S, None):
+            if care and alert is not None and alert in self.looked:
+                # someone has said they looked at this one, whatever came after it (review 10, B-102); before its first
+                # try too: waiting its turn, a reminder went out after "They are OK" (review of P3AE)
+                return
             failed = [channel for channel, error in went.items() if error]
             results = await notify.send(self.settings["notify"], title, message, urgent=urgent,
                                         **({"only": failed} if went else {}))
@@ -1298,8 +1302,6 @@ class Hub:
             if not urgent or wait_s is None or not any(error for error in went.values()):
                 return
             await asyncio.sleep(wait_s)
-            if care and alert is not None and alert in self.looked:
-                return   # someone has said they looked at this one, whatever came after it (review 10, B-102)
 
     def _alert_state(self, gateway_id, value):
         """A new alert in this room, and what is known of its message to staff. Returns its id."""
@@ -1342,14 +1344,28 @@ class Hub:
     def unsubscribe(self, queue):
         self.subscribers.discard(queue)
 
+    def _room_snapshot(self, s, now):
+        """A room as the page shows it. A call for help out loud nobody has looked at is its concern while nothing else
+        is open: up and out of the concern it came with, the room showed nothing to answer, its reminders still going
+        out (review of P3AE). They are OK answers it as it answers the rest."""
+        clock = self._clock(s, now)
+        room = s.snapshot(clock)
+        opened = len(s.open_concerns())
+        care = room.get("care")
+        if care is None and s.id in self.help_open:
+            since = (self.told.get(s.id) or {}).get("since_ms", clock)
+            care = {"track": None, "stage": "alert", "abrupt": False, "floor": False, "lost": False, "voice": "help",
+                    "still_s": round((clock - since) / 1000), "x": None, "y": None, "since_ms": since}
+            opened = max(opened, 1)
+        return {**room, "care": care, "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
+                "told": self.told.get(s.id), "staff_last": self.staff_last.get(s.id),
+                "radar_running": self.radar_running(s.id) if s.kind == "gateway" else None,
+                # the card shows the worst; They are OK answers them all (UI review, 11/21)
+                "open": opened, **self.board_names(s.id)}
+
     def snapshot(self):
         now = wall_ms()
-        return {"t_ms": now, "gateways": [{**s.snapshot(self._clock(s, now)), "lights": self.directors[s.id].snapshot() if s.id in self.directors else None,
-                                           "told": self.told.get(s.id), "staff_last": self.staff_last.get(s.id),
-                                           "radar_running": self.radar_running(s.id) if s.kind == "gateway" else None,
-                                           # the card shows the worst; They are OK answers them all (UI review, 11/21)
-                                           "open": len(s.open_concerns()), **self.board_names(s.id)}
-                                          for s in self.states.values()],
+        return {"t_ms": now, "gateways": [self._room_snapshot(s, now) for s in self.states.values()],
                 "replay": {"running": self.replay_running(), "recording": self.replay_name, "hidden": self.replay_hidden,
                            "version": self.replay_version,
                            **(self.replay_source.snapshot() if self.replay_source else {})},

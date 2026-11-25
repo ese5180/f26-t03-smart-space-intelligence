@@ -1204,6 +1204,53 @@ class PrivateAreas(unittest.TestCase):
             self.assertNotIn("gw-1", hub.told)
             self.assertEqual(len(sent), 1)
 
+    def test_a_call_for_help_nobody_looked_at_is_shown_to_answer(self):
+        """Review of P3AE: up and out of the concern, the call for help still told again; the room showed care None,
+        open 0, and the page had nothing to answer it with."""
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            room.run(2_000, [{"id": 1, **ON_FLOOR, "z_mm": -170}], 0, step=200)
+            hub.states[room.state.id] = room.state
+            hub.told[room.state.id] = {"since_ms": 145_000, "last_ms": 145_000, "times": 1, "alert": 2}
+            # as Hub.snapshot shows a room (before P3AF, the room's own care and its open concerns' count)
+            shows = getattr(hub, "_room_snapshot", None) or (
+                lambda s, now: {**s.snapshot(now), "open": len(s.open_concerns())})
+            self.assertIsNone(shows(room.state, 185_000)["care"], "nothing open, nobody calling")
+            hub.help_open = getattr(hub, "help_open", set())
+            hub.help_open.add(room.state.id)
+            shown = shows(room.state, 185_000)
+            self.assertIsNotNone(shown["care"], "the call for help, to answer")
+            self.assertEqual((shown["care"]["stage"], shown["care"]["voice"], shown["open"]), ("alert", "help", 1))
+            self.assertEqual(shown["care"]["since_ms"], 145_000)
+            room.state.care.called_ms = 145_000   # the page's own shape for a call for help, as the care watch gives it
+            self.assertEqual(set(shown["care"]), set(room.state.care.snapshot(185_000)))
+            room.state.care.called_ms = None
+            hub.help_open.discard(room.state.id)   # someone looked
+            self.assertIsNone(shows(room.state, 186_000)["care"])
+
+    def test_a_reminder_waiting_its_turn_does_not_go_after_someone_looked(self):
+        """Review of P3AE: the reminder queued, "They are OK", and its first try still went."""
+        import asyncio as aio
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            tried = []
+
+            async def send(settings, title, message, urgent=False, **kwargs):
+                tried.append(title)
+                return [("ntfy", None)]
+
+            async def run():
+                hub.alert_states["gw-1"] = {"id": 2, "state": "sent", "since_ms": 0}
+                with mock.patch("s2i_hub.hub.notify.send", send):
+                    hub._deliver(state, "Still needs help: Demo room", "words", urgent=True, care=True, alert=2)
+                    hub.looked.append(2)   # someone looked before it had its turn
+                    await aio.gather(*list(hub.sending))
+            aio.run(run())
+            self.assertEqual(tried, [], "looked at: not sent")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch
