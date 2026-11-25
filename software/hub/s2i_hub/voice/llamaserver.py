@@ -372,15 +372,17 @@ class LmStudio:
     at once, as with LlamaServer: a release beside a loading under way found nothing loaded yet, and the loading then
     left it loaded (review of P3AV).
 
-    What this Hub loads, it loads under a name of its own, s2i-hub-<process id>-<model> (lms load --identifier), and it
-    lets go of only names of its own: told apart from the model's own name, never guessed. A model someone else loaded
+    What this Hub loads, it loads under a name of its own, s2i-hub-<process id>-<run>-<model> (lms load --identifier;
+    run is drawn afresh at each start, so a later process given the same id never takes an earlier one's for its own:
+    review of P3AZ), and it lets go of only names of its own: told apart from the model's own name, never guessed. A model someone else loaded
     under the model's own name is used as it is, and neither the Hub nor stop.ps1 lets it go. By the model's name, one
     the Hub had not loaded was taken for its own: a check that could not be read, a Hub stopped before it loaded, or a
     model loaded by someone else meanwhile (reviews of P3AX, P3AY).
 
-    held is what it loaded, or is loading, under its own names and has not seen let go, from just before each loading
-    (a closing that cannot wait for it still knows of it: the name is this process's own, so nothing else can be
-    unloaded by it). With record, held is written to a file of this process's own (llm-loaded-<pid>.json beside the
+    held is what it loaded, or is loading, under its own names and has not seen let go, from just before each lms load
+    it runs (a closing that cannot wait for it still knows of it: the name is this run's own, so nothing else can be
+    unloaded by it), and never for an address it does not load at (another LM Studio than this computer's own): such a
+    record could never be let go, and stopped every later loading (review of P3AZ). With record, held is written to a file of this process's own (llm-loaded-<pid>.json beside the
     settings), for stop.ps1 to unload once the Hub is gone, if the Hub could not. One model at a time: another of its own
     goes first, and must be known gone before the next is loaded (review of P3AY: two could be left on the card)."""
 
@@ -393,7 +395,9 @@ class LmStudio:
         self._held = []          # (url, name of its own), in the order asked
         self._serving = {}       # (url, model) -> the name its requests go to: its own, or the model's when borrowed
         self.record = Path(record) if record is not None else None
-        self.prefix = f"s2i-hub-{os.getpid()}-"
+        import secrets
+        self.run = secrets.token_hex(4)   # this start's own
+        self.prefix = f"s2i-hub-{os.getpid()}-{self.run}-"
 
     def url_for(self, settings_url):
         return settings_url
@@ -436,8 +440,8 @@ class LmStudio:
             if self._held:
                 import json
                 part = self.record.with_name(self.record.name + ".part")
-                part.write_text(json.dumps({"pid": os.getpid(), "models": [{"url": u, "model": m} for u, m in self._held]}),
-                                encoding="utf-8")
+                part.write_text(json.dumps({"pid": os.getpid(), "run": self.run,
+                                            "models": [{"url": u, "model": m} for u, m in self._held]}), encoding="utf-8")
                 os.replace(part, self.record)
             else:
                 self.record.unlink(missing_ok=True)
@@ -464,7 +468,10 @@ class LmStudio:
             if (url, own) not in self.held() and lmstudio.loaded(url, model) is True:
                 self._serve(url, model, model)   # someone else's, under the model's own name: used as it is
                 return None
-            self._hold(url, own, True)
+            if not lmstudio.this_computers(url):
+                # not where lms loads: nothing loaded by this Hub, so nothing on its account (review of P3AZ)
+                return lmstudio.ensure(url, model, identifier=own)
+            self._hold(url, own, True)   # just before lms load: a closing that cannot wait for it still knows of it
             problem = lmstudio.ensure(url, model, identifier=own)
             if problem is None:
                 self._serve(url, model, own)

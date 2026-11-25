@@ -202,12 +202,29 @@ function Model-Loaded([string]$base, [string]$name) {
     return $false
 }
 $lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
+function Process-Gone($p) {
+    # $true only when Windows, asked, says the process has gone (no process of its id, or another one started since);
+    # $false while it runs; $null when it could not be told. Same-Process's false was both "gone" and "not asked"
+    # (review of P3AZ).
+    try {
+        $now = @(Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$p.ProcessId)" -ErrorAction Stop)
+    } catch { return $null }
+    if (-not $now.Count) { return $true }
+    if (-not $p.CreationDate -or -not $now[0].CreationDate) { return $null }
+    if ($now[0].CreationDate -ne $p.CreationDate) { return $true }
+    return $false
+}
 foreach ($p in $target) {
     $record = Join-Path $DataDir ("llm-loaded-{0}.json" -f $p.ProcessId)
     if (-not (Test-Path -LiteralPath $record)) { continue }
-    if (Same-Process $p) {
+    $gone = Process-Gone $p
+    if ($gone -eq $false) {
         # still running, stopped outright or not: what it loads or uses is not taken from under it (review of P3AY)
         Note "The Hub process $($p.ProcessId) is still running, so its language model was left in LM Studio."
+        continue
+    }
+    if ($null -eq $gone) {
+        Note "Whether the Hub process $($p.ProcessId) has gone could not be told, so its language model was left in LM Studio."
         continue
     }
     # an earlier process's of the same id is not this one's
@@ -215,7 +232,13 @@ foreach ($p in $target) {
     try { $left = Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
     if ([int]$left.pid -ne [int]$p.ProcessId) { continue }
     $keep = $false   # some of it not known to be gone: the record stays
-    $own = "s2i-hub-$($p.ProcessId)-"
+    # names of that run's own: its process id and the run it drew at its start (review of P3AZ: by the id alone, a later
+    # process given the same id took an earlier one's model for its own)
+    if ("$($left.run)" -notmatch '^[0-9a-f]{8}$') {
+        Note "The record of Hub process $($p.ProcessId) does not say which run it is of: left as it is."
+        continue
+    }
+    $own = "s2i-hub-$($p.ProcessId)-$($left.run)-"
     foreach ($m in @($left.models)) {
         $base = ("$($m.url)" -split '/v1')[0].TrimEnd('/')
         $name = "$($m.model)"

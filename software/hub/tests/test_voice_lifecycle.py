@@ -296,9 +296,10 @@ class LmStudioAccount(unittest.TestCase):
         import os
         self.backend.ensure(self.URL, "a")
         self.assertEqual(self.loads, [self.own("a")])
-        self.assertTrue(self.own("a").startswith(f"s2i-hub-{os.getpid()}-"))
+        self.assertTrue(self.own("a").startswith(f"s2i-hub-{os.getpid()}-{self.backend.run}-"))
         self.assertEqual(self.backend.name_for(self.URL, "a"), self.own("a"), "its requests go to that name")
-        self.assertEqual(self.written(), {"pid": os.getpid(), "models": [{"url": self.URL, "model": self.own("a")}]})
+        self.assertEqual(self.written(), {"pid": os.getpid(), "run": self.backend.run,
+                                          "models": [{"url": self.URL, "model": self.own("a")}]})
         self.assertIs(self.backend.release_held(), True)
         self.assertEqual(self.released, [self.own("a")])
         self.assertIsNone(self.written(), "nothing held, no record")
@@ -376,6 +377,35 @@ class LmStudioAccount(unittest.TestCase):
             self.backend.ensure(self.URL, "a")
         self.assertEqual(self.backend.held(), [])
         self.assertIsNone(self.written())
+
+    def test_a_later_run_with_the_same_process_id_never_takes_an_earlier_ones_model(self):
+        """Review of P3AZ: by the process id alone, a later Hub given the same id found the earlier one's copy loaded under
+        the very same name and took it for its own."""
+        from s2i_hub.voice.llamaserver import LmStudio
+        self.backend.ensure(self.URL, "a")
+        earlier = self.own("a")
+        later = LmStudio(record=self.record)   # the same process id, another start
+        self.assertNotEqual(later.own_name("a"), earlier)
+        later.ensure(self.URL, "a")
+        self.assertEqual(later.held(), [(self.URL, later.own_name("a"))])
+        later.release_held()
+        self.assertIn(earlier, self.loaded, "the earlier run's copy is not the later one's to let go")
+
+    def test_another_lm_studio_not_answering_puts_nothing_on_the_account_and_stops_nothing_after(self):
+        """Review of P3AZ: an address lms does not load at went on the account, could never be let go, and stopped every
+        loading after it, back at this computer's own LM Studio too."""
+        other = "http://127.0.0.1:1235/v1"
+        self.unknown.add("a")                      # nothing can be read there
+        real = lmstudio.this_computers
+        with mock.patch.object(lmstudio, "ensure", side_effect=lambda url, model, identifier=None:
+                               None if real(url) else "the Hub loads models only into this computer's own LM Studio"):
+            problem = self.backend.ensure(other, "a")
+            self.assertIn("this computer's own", problem)
+            self.assertEqual(self.backend.held(), [])
+            self.assertIsNone(self.written())
+            self.unknown.discard("a")
+            self.assertIsNone(self.backend.ensure(self.URL, "a"), "back at the default address it loads")
+        self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
 
     def test_only_names_of_its_own_go_on_the_account(self):
         with self.assertRaises(ValueError):
