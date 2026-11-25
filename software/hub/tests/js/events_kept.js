@@ -42,6 +42,7 @@ const ctx = {
   // what selectSource does besides History
   stage: {clear() {}}, timeline: [], rate: [], RATE_SECONDS: 60, render() {}, loadRecordings() {}, loadHistory() {},
   loadDevices() {}, loadAlerts() {}, loadTimeline: () => ctx.timelineHeld ?? Promise.resolve(), timelineHeld: null,
+  clearAlerts() {}, alertsAsked: 0,
 };
 vm.createContext(ctx);
 vm.runInContext(`${parts.map(take).join('\n')}
