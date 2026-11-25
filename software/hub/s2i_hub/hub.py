@@ -914,7 +914,7 @@ class Hub:
             if was in owners:
                 owners[key] = owners.pop(was)
             elif (isinstance(detail.get("track"), int) and detail["track"] < 0 and detail.get("was") is not None
-                  and detail.get("was") == self.drill_person and self._rehearsing(state)):
+                  and self._theirs({**detail, "track": detail["was"]}) and self._rehearsing(state)):
                 # the person rehearsing's concern moved to a key no track has (the radar's numbers started again, or
                 # its track jumped off) before anything was asked of them: after it, nothing says whose it was, so it
                 # is decided now, by their own track. Left to its first question, after the rehearsal had stopped, it
@@ -923,7 +923,7 @@ class Hub:
                 # not saying when, it is real too.
                 owners[key] = detail.get("began_ms") is not None and self._rehearsals_own(
                     state, {**detail, "track": detail["was"]}, now)
-        if (kind == "care.adopted" and detail.get("was") is not None and detail.get("was") == self.drill_person
+        if (kind == "care.adopted" and detail.get("was") is not None and self._theirs({**detail, "track": detail["was"]})
                 and state.id == self.drill_gateway and self._rehearsing(state)):
             # the person rehearsing, under the track the care watch gave them: in this room and this rehearsal only,
             # another room's track of the same number was taken for them (review 12, B-038)
@@ -955,13 +955,7 @@ class Hub:
             return False
         # the very person: the one alone in view as it began, by their track. Someone else near the mat after they
         # left, or a new track where theirs was lost, is not known to be them (review 11)
-        if self.drill_person is None:
-            return False
-        # by their track, or by who their care watch is about, which their track found again (renumbered, lost and
-        # back) carries on without a word while nothing has been asked: by the track alone, theirs was taken for someone
-        # else's (review of P3R)
-        mine = detail.get("person") is not None and detail.get("person") == self.drill_who
-        if detail.get("track") != self.drill_person and not mine:
+        if not self._theirs(detail):
             return False
         spot = self._rehearsal_spot()
         x, y = detail.get("x"), detail.get("y")
@@ -972,6 +966,15 @@ class Hub:
         seen = ((state.frame or {}).get("targets")) or ()
         there = [t for t in seen if math.dist((t.get("x_mm", 0) / 1000, t.get("y_mm", 0) / 1000), spot) <= drills.FALL_NEAR_M]
         return len(there) <= 1 and len(seen) <= 1
+
+    def _theirs(self, detail):
+        """Whether a care note is of the person rehearsing: by who its watch is about, which their track found again
+        (renumbered, lost and back) carries on without a word (review of P3R), and which someone else given their old
+        track number does not have: by the number, a real fall went to staff as the rehearsal's (review of P3S). By their
+        track only for a note that does not say who."""
+        if self.drill_who is not None and detail.get("person") is not None:
+            return detail["person"] == self.drill_who
+        return self.drill_person is not None and detail.get("track") == self.drill_person
 
     def _rehearsal_spot(self):
         """Where the person rehearsing is: where the Fall drill saw them stand, else where they were as it began."""

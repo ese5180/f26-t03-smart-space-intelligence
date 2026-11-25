@@ -70,6 +70,7 @@ def concern_key(detail):
 
 
 WATCH_IDS = itertools.count(1)   # every watch its own, never given again: the person's, whatever track they are under
+SEEN_TOGETHER_MS = 10_000        # a track seen beside someone this lately is someone else, not them found again
 
 
 class Watch:
@@ -80,6 +81,7 @@ class Watch:
         # (_keep_apart) or a new track starts another. The person rehearsing stood as the rehearsal began, and their
         # watch was made afresh at every frame up (review of P3R)
         self.person = self.id if person is None else person
+        self.together = {}       # track -> when last seen in the same frame as this watch's track
         self.x, self.y = x, y
         self.still_ms = self.seen_ms = t_ms
         # when this stretch of keeping still began. still_ms is the clock the questions go by, which someone looking moves
@@ -411,13 +413,19 @@ class CareWatch:
         fresh.trail = [(t_ms, x, y)]
         return [self._carried(self.spare, watch, track)] if watch.stage != OK else []
 
-    def _adopt(self, track, x, y):
+    def _adopt(self, track, x, y, t_ms):
         """A track appearing where one vanished is the same person, with the same concern. A concern carried over is
         told in a note, for what keeps concerns by their track (the voice and the strip): on 11/20 they were not told,
         the concern ended under the new track, and the speaker stayed in its alarm and the strip flashed red after."""
         for old, watch in self.watches.items():
             if watch.lost and math.hypot(x - watch.x, y - watch.y) <= SAME_PLACE_M:
                 del self.watches[old]
+                if t_ms - watch.together.get(track, -SEEN_TOGETHER_MS - 1) <= SEEN_TOGETHER_MS:
+                    # this track was in view beside them: the concern goes on, with its timers, but who it is about, and
+                    # so whose it is, is no longer known. Taken for them, someone else's real fall went to staff as the
+                    # rehearsal's (review of P3S)
+                    watch.id = next(WATCH_IDS)
+                    watch.person = watch.id
                 watch.lost = False
                 watch.adopted = True
                 watch.confirmed = not watch.floor   # it must show them down before it may show them getting up
@@ -538,7 +546,7 @@ class CareWatch:
                 since, peak = self.recent.get(track, (0, 0))
                 self.recent[track] = (t_ms, max(speed, peak if t_ms - since <= HARD_STOP_MS else 0))
             if track not in self.watches:
-                notes += self._adopt(track, x, y)
+                notes += self._adopt(track, x, y, t_ms)
             watch = self.watches.setdefault(track, Watch(x, y, t_ms))
             gap_ms = t_ms - watch.seen_ms   # since this track's last frame
             watch.seen_ms = t_ms
@@ -654,6 +662,11 @@ class CareWatch:
                 continue
             watch.up_ms = None
             notes += self._escalate(track, watch, t_ms)
+        for track in seen:   # who was in view beside whom (_adopt)
+            watch = self.watches.get(track)
+            if watch is not None:
+                for other in seen - {track}:
+                    watch.together[other] = t_ms
         return notes
 
     def snapshot(self, t_ms):

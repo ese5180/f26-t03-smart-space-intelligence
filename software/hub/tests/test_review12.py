@@ -430,6 +430,92 @@ class PrivateAreas(unittest.TestCase):
         self.assertEqual(other.person, other.id, "a new track's watch is another person's")
         self.assertNotEqual(other.person, again.person)
 
+    def test_someone_else_given_their_old_track_number_is_not_the_person_rehearsing(self):
+        """Review of P3S: A alone, standing, as the rehearsal began under track 1; the radar's numbers started again with
+        nobody in view; B came to the same place as track 1 and stayed down: their question and alarm went to staff as
+        the rehearsal's, by the number alone."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            standing = {**ON_FLOOR, "z_mm": -170}
+            t = room.run(3_000, [{"id": 1, **standing}], 0, step=200)
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=t, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            hub.drill_who = getattr(room.state.care.watches[1], "person", None)
+            room.state._new_tracks()
+            t = room.run(11_000, [], t, step=200)
+            t = room.run(20_000, [], t, step=200)
+            room.notes = []
+            t = room.run(t + 60_000, [{"id": 1, **ON_FLOOR}], t, step=1000)   # B, under A's old number
+            asked = [(at, kind, d) for at, kind, d in room.notes if kind == "care.check"]
+            self.assertTrue(asked and asked[0][2]["track"] == 1, room.notes)
+            self.assertFalse(hub._judge_rehearsal(room.state, "care.check", asked[0][2], asked[0][0]), "B's is real")
+
+    def test_found_again_by_a_track_seen_beside_them_it_is_nobody_known(self):
+        """Review of P3S: A (1) down, not yet asked about, B (2) standing in view beside them; both lost; 2 back down
+        where A was took A's watch, and with it who it was about: B's real fall went to staff as the rehearsal's."""
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR, STAND
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        posture = {1: FLOOR, 2: STAND}
+        for t in range(0, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1), target(3.0, 3.5, track=2)], None, lambda _: False, t,
+                       posture=lambda track: posture.get(track))
+        a = care.watches[1]
+        who, began = a.person, a.began_ms
+        for t in range(5_000, 6_000, 200):
+            care.frame([], None, lambda _: False, t, posture=lambda track: posture.get(track))
+        posture[2] = FLOOR
+        for t in range(6_000, 8_000, 200):
+            care.frame([target(1.0, 2.05, track=2)], None, lambda _: False, t, posture=lambda track: posture.get(track))
+        self.assertIs(care.watches.get(2), a, "the concern goes on, timers and all")
+        self.assertEqual(a.began_ms, began)
+        self.assertNotEqual(getattr(a, "person", who), who, "but who it is about is no longer known")
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub.drill_person, hub.drill_who = 1, who
+            self.assertFalse(hub._theirs(care._detail(2, a)) if hasattr(hub, "_theirs") else True)
+
+    def test_found_again_by_a_track_never_seen_beside_them_is_still_them(self):
+        from s2i_hub.care import CareWatch
+        from s2i_hub.postures import FLOOR
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        for t in range(0, 5_000, 200):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=lambda _: FLOOR)
+        a = care.watches[1]
+        who = getattr(a, "person", None)
+        for t in range(5_000, 6_000, 200):
+            care.frame([], None, lambda _: False, t, posture=lambda _: FLOOR)
+        for t in range(6_000, 8_000, 200):
+            care.frame([target(1.0, 2.05, track=2)], None, lambda _: False, t, posture=lambda _: FLOOR)
+        self.assertIs(care.watches.get(2), a)
+        self.assertEqual(getattr(a, "person", None), who)
+
+    def test_found_again_by_a_track_never_seen_beside_them_stays_theirs(self):
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            standing = {**ON_FLOOR, "z_mm": -170}
+            t = room.run(2_000, [{"id": 1, **standing}], 0, step=200)
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            hub.drill_who = getattr(room.state.care.watches[1], "person", None)
+            t = room.run(7_000, [{"id": 1, **ON_FLOOR}], t, step=200)
+            t = room.run(8_000, [], t, step=200)
+            room.notes = []
+            t = room.run(t + 60_000, [{"id": 2, **ON_FLOOR}], t, step=1000)
+            asked = [(at, kind, d) for at, kind, d in room.notes if kind == "care.check"]
+            self.assertTrue(asked and asked[0][2]["track"] == 2, room.notes)
+            self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked[0][2], asked[0][0]), "theirs")
+
     def test_a_moved_concern_not_saying_when_it_began_is_real(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as folder:
