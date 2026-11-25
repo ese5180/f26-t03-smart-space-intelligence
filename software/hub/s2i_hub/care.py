@@ -131,7 +131,7 @@ class CareWatch:
                 self._unseen(watch)
                 self.spare -= 1
                 self.watches[self.spare] = watch
-                notes.append(("care.adopted", {**self._detail(self.spare, watch), "was": track}))
+                notes.append(self._carried(self.spare, watch, track))
         self.took.clear()
         self.spiked.clear()
         self.recent.clear()
@@ -293,6 +293,13 @@ class CareWatch:
             detail["said_fine"] = True
         return detail
 
+    @classmethod
+    def _carried(cls, track, watch, was):
+        """The care.adopted note of a concern going on under another key. since_ms is when its timing began: whose it is,
+        the rehearsal's or not, is judged by it as it moves (review of P3P: judged by the time it moved, someone down
+        before the rehearsal began went to staff as the rehearsal)."""
+        return ("care.adopted", {**cls._detail(track, watch), "was": was, "since_ms": watch.still_ms})
+
     def _limits(self, watch):
         if watch.abrupt or (watch.floor and watch.dropped):
             return self.abrupt_check_ms, self.abrupt_alert_ms
@@ -386,7 +393,7 @@ class CareWatch:
         watch.risen_ms = watch.jump_ms = watch.far_ms = None
         fresh = self.watches[track] = Watch(x, y, t_ms)
         fresh.trail = [(t_ms, x, y)]
-        return [("care.adopted", {**self._detail(self.spare, watch), "was": track})] if watch.stage != OK else []
+        return [self._carried(self.spare, watch, track)] if watch.stage != OK else []
 
     def _adopt(self, track, x, y):
         """A track appearing where one vanished is the same person, with the same concern. A concern carried over is
@@ -402,7 +409,7 @@ class CareWatch:
                 watch.risen_ms = watch.jump_ms = watch.far_ms = None
                 watch.rose = False
                 self.watches[track] = watch
-                return [("care.adopted", {**self._detail(track, watch), "was": old})] if watch.stage != OK else []
+                return [self._carried(track, watch, old)] if watch.stage != OK else []
         return []
 
     def _still_down(self, track, watch, x, y, t_ms, crossed, low, up, gap_ms=0):
@@ -477,7 +484,7 @@ class CareWatch:
         kept.risen_ms = kept.up_ms = None   # back, it shows getting up again from the start
         kept.rose = False
         self.watches[track] = kept
-        return [("care.adopted", {**self._detail(track, kept), "was": key})] if kept.stage != OK else []
+        return [self._carried(track, kept, key)] if kept.stage != OK else []
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
               dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None):
@@ -504,7 +511,7 @@ class CareWatch:
                 self.watches[self.spare] = watch
                 self.took[target["id"]] = self.spare
                 if watch.stage != OK:
-                    notes.append(("care.adopted", {**self._detail(self.spare, watch), "was": target["id"]}))
+                    notes.append(self._carried(self.spare, watch, target["id"]))
         for track in seen & self.watches.keys():
             self.watches[track].lost = False
         for target in targets:

@@ -295,6 +295,41 @@ class PrivateAreas(unittest.TestCase):
             self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked, 40_000), "still the rehearsal's")
             self.assertTrue(hub._judge_rehearsal(room.state, "care.alert", asked, 120_000))
 
+    def test_down_before_the_rehearsal_began_stays_real_over_new_numbers(self):
+        """Review of P3P: down from 0 s, the rehearsal begun at 10 s, new numbers at 15 s, the rehearsal stopped: judged
+        by the time it moved, the question and the alert went to staff as the rehearsal's."""
+        from types import SimpleNamespace
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=10_000, _spot=lambda: spot)
+            hub.drill_gateway, hub.drill_person = room.state.id, 1
+            room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            room.state._new_tracks()
+            moved = [d for kind, d in room.state.tick(15_000) if kind == "care.adopted"]
+            self.assertTrue(moved and moved[0]["since_ms"] < 10_000, moved)
+            for detail in moved:
+                hub._judge_rehearsal(room.state, "care.adopted", detail, 15_000)
+            hub.drill.running = False
+            hub._forget_owners(room.state)
+            asked = {**moved[0]}
+            self.assertFalse(hub._judge_rehearsal(room.state, "care.check", asked, 40_000), "real: down before it began")
+            self.assertFalse(hub._judge_rehearsal(room.state, "care.alert", asked, 120_000))
+
+    def test_a_moved_concern_not_saying_when_it_began_is_real(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = next(iter(hub.states.values()), None) or SimpleNamespace(id="gw-x", frame=None)
+            hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=0, _spot=lambda: (0.0, 3.0))
+            hub.drill_gateway, hub.drill_person = state.id, 1
+            moved = {"track": -1, "was": 1, "floor": True, "lost": True, "abrupt": False, "x": 0.0, "y": 3.0}
+            self.assertFalse(hub._judge_rehearsal(state, "care.adopted", moved, 15_000))
+            from s2i_hub.care import concern_key
+            self.assertIs(hub.concern_owner[state.id][concern_key(moved)], False)
+
     def test_no_layout_can_be_named_for_a_raw_recording(self):
         """Review of P3L: a layout named for it still went with the radar's place now and any change to the room
         meanwhile. A raw recording's people stay hidden; the replay request takes no layout."""
