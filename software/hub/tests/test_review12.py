@@ -309,7 +309,7 @@ class PrivateAreas(unittest.TestCase):
             room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
             room.state._new_tracks()
             moved = [d for kind, d in room.state.tick(15_000) if kind == "care.adopted"]
-            self.assertTrue(moved and moved[0]["since_ms"] < 10_000, moved)
+            self.assertTrue(moved, "the concern moved")
             for detail in moved:
                 hub._judge_rehearsal(room.state, "care.adopted", detail, 15_000)
             hub.drill.running = False
@@ -317,6 +317,7 @@ class PrivateAreas(unittest.TestCase):
             asked = {**moved[0]}
             self.assertFalse(hub._judge_rehearsal(room.state, "care.check", asked, 40_000), "real: down before it began")
             self.assertFalse(hub._judge_rehearsal(room.state, "care.alert", asked, 120_000))
+            self.assertLess(moved[0]["since_ms"], 10_000, "it says it began before the rehearsal")
 
     def test_a_moved_concern_not_saying_when_it_began_is_real(self):
         from types import SimpleNamespace

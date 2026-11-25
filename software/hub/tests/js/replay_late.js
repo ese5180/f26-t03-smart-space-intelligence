@@ -30,6 +30,7 @@ ${take('loadTimeline')}`, ctx);
 }
 
 function resets() {
+  if (!/^function replayResetsHeard\b/m.test(src)) return 'no replayResetsHeard';   // a page before it: the rest still runs
   const ctx = {lets: 0};
   vm.createContext(ctx);
   vm.runInContext(`function replayReset() { lets += 1; }\n${take('replayResets')}\n${take('replayResetsHeard')}`, ctx);
