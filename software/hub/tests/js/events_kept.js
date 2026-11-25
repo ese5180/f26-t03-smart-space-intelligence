@@ -187,14 +187,15 @@ async function settle() {
                       newest: events.at(-1).id, behind: eventsBehind}});
   // to another room: its alarm while the timeline is read, before its first page is asked for, and another while that
   // page is coming; both stay, and nothing of the last room's (review 30C)
+  // (History is asked for at once, beside the timeline, not after it: review of P3S)
   let release;
   timelineHeld = new Promise((resolve) => { release = resolve; });
   addEvent({id: 1320, kind: 'care.alert', t_ms: 1, gateway: 'gw-1'});   // the last room's, before it goes
+  holding = true;
+  pending.length = 0;
   const moving = selectSource('gw-2');
   await settle();
   addEvent({id: 1341, kind: 'care.alert', t_ms: 1, gateway: 'gw-2'});
-  holding = true;
-  pending.length = 0;
   release();
   await moving;
   await settle();
@@ -233,7 +234,9 @@ async function settle() {
   await to_two;
   await back;
   await settle();
-  const asked_after = pending.length;
+  const asked_after = pending.length;   // the earlier page, gw-2's first and gw-1's: each asked for at once (P3S)
+  pending[1]();   // gw-2's, answered late: not taken
+  await settle();
   pending.at(-1)();
   await settle();
   holding = false;

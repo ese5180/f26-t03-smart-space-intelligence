@@ -156,7 +156,7 @@ class EventsKept(unittest.TestCase):
         self.assertEqual(chosen_again, {"chosen_again": {"behind_again": True, "kept": True, "newest": 1351, "behind": False}},
                          "the room shown chosen again keeps what came for Show latest (review 31C)")
         self.assertEqual(back_again, {"back_again": {"after_old": {"count": 1, "paged": False, "oldest": 1352},
-                                                     "asked_after": 2, "newest": 1352, "oldest": 1001, "count": 201}},
+                                                     "asked_after": 3, "newest": 1352, "oldest": 1001, "count": 201}},
                          "an earlier page asked before the room was chosen again is not taken (review 31C)")
         self.assertEqual(arrived, {"arrived": {"asked_page": 1, "kept": [1341, 1342], "newest": 1342, "count": 202}},
                          "the new room's alarms before and while its first page comes stay (review 30C)")

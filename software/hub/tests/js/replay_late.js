@@ -75,15 +75,20 @@ async function chosen(failing) {
                $: (id) => (els[id] ??= {id, value: 'all', hidden: false})};
   vm.createContext(ctx);
   vm.runInContext(`${take('TIMELINE_LIMIT')}
-function fetch(url) { return ${failing === 'fetch' ? "Promise.reject(new TypeError('Failed to fetch'))" : "Promise.resolve({ok: true, json: async () => { throw new SyntaxError('bad'); }})"}; }
+function fetch(url) { return ${failing === 'fetch' ? "Promise.reject(new TypeError('Failed to fetch'))" : failing === 'hang' ? 'new Promise(() => {})' : "Promise.resolve({ok: true, json: async () => { throw new SyntaxError('bad'); }})"}; }
 function clearAlerts() { calls.push('cleared'); }
 function render() {} function renderEvents() {} function renderRecent() {} function loadRecordings() {} function loadHistory() {}
 function loadDevices() {} function loadEvents() { calls.push('events'); } function loadAlerts() { calls.push('alerts'); }
 ${take('loadTimeline')}
 ${take('selectSource')}`, ctx);
   let threw = false;
+  const going = vm.runInContext("selectSource('gw-2')", ctx);
+  if (failing === 'hang') {   // Recent never answers: what is asked for meanwhile
+    for (let i = 0; i < 30; i++) await null;
+    return {threw, calls: ctx.calls};
+  }
   try {
-    await vm.runInContext("selectSource('gw-2')", ctx);
+    await going;
   } catch {
     threw = true;
   }
@@ -93,5 +98,6 @@ ${take('selectSource')}`, ctx);
 (async () => {
   process.stdout.write(JSON.stringify({late: await late(true), same: await late(false), versions: versions(),
                                        alertsLate: await alerts(true), alertsSame: await alerts(false),
-                                       failedFetch: await chosen('fetch'), failedRead: await chosen('json')}));
+                                       failedFetch: await chosen('fetch'), failedRead: await chosen('json'),
+                                       hanging: await chosen('hang')}));
 })();

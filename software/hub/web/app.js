@@ -383,7 +383,7 @@ async function loadFalls() {
 }
 
 async function selectSource(id) {
-  const choice = ++selects;
+  selects += 1;
   const of = `${id}|${$('event-filter').value}`;
   selected = id;
   stage.clear();
@@ -411,10 +411,13 @@ async function selectSource(id) {
   loadRecordings();
   loadHistory();
   if (page === 'devices') loadDevices();
-  await loadTimeline();
-  if (choice !== selects) return;   // chosen again meanwhile: that choice asks
+  // Recent, History and its Alerts each asked for at once, none waiting on another: Recent slow to answer, or not
+  // answering, held the other two back, and the room chosen showed no alarms (review of P3S). An answer for a choice
+  // made since is let go of by each (selects, eventsAsked, alertsAsked).
+  const recent = loadTimeline();
   if (page === 'history') loadEvents();
   if (page === 'history' && !$('panel-alerts').hidden) loadAlerts();
+  await recent;
 }
 
 async function backToLive() {
