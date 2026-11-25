@@ -1,4 +1,4 @@
-// Runs app.js's own loadTimeline, loadAlerts and replayVersionHeard against stand-ins, for tests/test_rooms.py (review of P3P): the
+// Runs app.js's own loadTimeline, loadAlerts, selectSource and replayVersionHeard against stand-ins, for tests/test_rooms.py (review of P3P): the
 // answer asked before the replay was let go of, coming after, is not shown; a reset missed is seen in the next state.
 const fs = require('fs');
 const vm = require('vm');
@@ -33,11 +33,14 @@ function versions() {
   if (!/^function replayVersionHeard\b/m.test(src)) return 'no replayVersionHeard';   // a page before it: the rest still runs
   const ctx = {lets: 0};
   vm.createContext(ctx);
-  vm.runInContext(`function replayReset() { lets += 1; }\n${take('replayVersion')}\n${take('replayVersionHeard')}`, ctx);
+  const before = /^const NO_VERSION\b/m.test(src) ? take('NO_VERSION') : '';
+  vm.runInContext(`function replayReset() { lets += 1; }\n${before}\n${take('replayVersion')}\n${take('replayVersionHeard')}`, ctx);
   const after = [];
   // heard in states, and told; then a Hub started again (another start, its count 0 again); then told by one without
+  // then a Hub before versions in states (once), and again; another Hub; back to one before; told by one before
   for (const [version, told] of [['a.0', false], ['a.0', false], ['a.1', false], ['a.1', true], ['a.2', true],
-                                 ['a.2', false], ['b.0', false], [null, true]]) {
+                                 ['a.2', false], ['b.0', false], [null, true], [null, false], [null, false],
+                                 ['c.0', false], [null, false], [null, true]]) {
     vm.runInContext(`replayVersionHeard(${JSON.stringify(version)}, ${told})`, ctx);
     after.push(ctx.lets);
   }
@@ -63,7 +66,32 @@ ${take('loadAlerts')}`, ctx);
   return {rows: ctx.alertRows.map((r) => r.what), table: (els['alert-rows']?.rows || []).length};
 }
 
+async function chosen(failing) {
+  // a room chosen on History's Alerts with Recent's answer failing: History and Alerts are still asked for
+  const els = {};
+  const ctx = {asks: [], calls: [], selected: 'gw-1', page: 'history', selects: 0, timeline: [], events: [], eventsOf: 'gw-1|all',
+               eventsBehind: false, eventsPaged: false, eventsCaught: null, eventsAsked: 0, alertsAsked: 0, rate: [],
+               RATE_SECONDS: 60, stage: {clear() {}},
+               $: (id) => (els[id] ??= {id, value: 'all', hidden: false})};
+  vm.createContext(ctx);
+  vm.runInContext(`${take('TIMELINE_LIMIT')}
+function fetch(url) { return ${failing === 'fetch' ? "Promise.reject(new TypeError('Failed to fetch'))" : "Promise.resolve({ok: true, json: async () => { throw new SyntaxError('bad'); }})"}; }
+function clearAlerts() { calls.push('cleared'); }
+function render() {} function renderEvents() {} function renderRecent() {} function loadRecordings() {} function loadHistory() {}
+function loadDevices() {} function loadEvents() { calls.push('events'); } function loadAlerts() { calls.push('alerts'); }
+${take('loadTimeline')}
+${take('selectSource')}`, ctx);
+  let threw = false;
+  try {
+    await vm.runInContext("selectSource('gw-2')", ctx);
+  } catch {
+    threw = true;
+  }
+  return {threw, calls: ctx.calls};
+}
+
 (async () => {
   process.stdout.write(JSON.stringify({late: await late(true), same: await late(false), versions: versions(),
-                                       alertsLate: await alerts(true), alertsSame: await alerts(false)}));
+                                       alertsLate: await alerts(true), alertsSame: await alerts(false),
+                                       failedFetch: await chosen('fetch'), failedRead: await chosen('json')}));
 })();

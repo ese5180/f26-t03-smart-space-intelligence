@@ -424,12 +424,19 @@ async function backToLive() {
 
 async function loadTimeline() {
   // only the answer for the choice still shown: the replay let go of and chosen again is the same room, and the
-  // answer asked before came after the new one and put its bed events back in Recent (review of P3P)
+  // answer asked before came after the new one and put its bed events back in Recent (review of P3P). Not answered,
+  // or not read, Recent stays as it is and nothing else waits on it: thrown, the choice of a room asked for neither
+  // History nor its Alerts (review of P3R)
   const asked = selected;
   const choice = selects;
-  const response = await fetch(`/api/timeline?gateway=${encodeURIComponent(asked)}&limit=${TIMELINE_LIMIT}`);
-  if (!response.ok || asked !== selected || choice !== selects) return;
-  const entries = await response.json();
+  let entries;
+  try {
+    const response = await fetch(`/api/timeline?gateway=${encodeURIComponent(asked)}&limit=${TIMELINE_LIMIT}`);
+    if (!response.ok || asked !== selected || choice !== selects) return;
+    entries = await response.json();
+  } catch {
+    return;
+  }
   if (asked !== selected || choice !== selects) return;
   timeline = entries;
   renderEvents();
@@ -571,15 +578,14 @@ function replayReset() {
 // old messages, and the one telling it went with them (review of P3P); a Hub started again counts from 0 again, and by
 // the count alone this page kept the earlier one's (review of P3Q). One not heard before lets go, once, however it
 // came; the first heard is where this page starts.
+// A Hub before versions says none: going back to one is a change too, once, not at its every state (review of P3R).
+const NO_VERSION = 'none';
 let replayVersion = null;
 function replayVersionHeard(version, told = false) {
-  if (version == null) {
-    if (told) replayReset();
-    return;
-  }
-  const changed = version !== replayVersion && (told || replayVersion !== null);
-  replayVersion = version;
-  if (changed) replayReset();
+  const heard = version ?? NO_VERSION;
+  const changed = heard !== replayVersion && (told || replayVersion !== null);
+  replayVersion = heard;
+  if (changed || (told && version == null)) replayReset();   // told by a Hub before versions: it let go
 }
 
 async function seekReplay() {
