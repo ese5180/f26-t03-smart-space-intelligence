@@ -745,6 +745,115 @@ class PrivateAreas(unittest.TestCase):
             self.assertEqual([kind for kind, _ in told], ["care.alert"], "told once, at once")
             self.assertFalse(hub._judge_rehearsal(state, "care.alert", told[0][1], 134_200), "as a real one")
 
+    def _drilling(self, hub, room):
+        from types import SimpleNamespace
+        spot = (0.1, 2.0)
+        hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
+        hub.drill_gateway, hub.drill_person = room.state.id, 1
+        hub.drill_who = room.state.care.watches[1].person
+        hub.drill_broken, hub.drill_gaps = False, room.state.care.gaps
+        hub.drill_others, hub.drill_frame = {}, None
+
+    def test_a_second_track_the_people_filter_left_out_ends_the_rehearsals_say(self):
+        """Review of P3W: B's track, standing elsewhere, never taken in by the people filter: the rehearsal never knew of
+        them, and B's fall where A had lain went out as the rehearsal's."""
+        from tests.test_care_gaps import ON_FLOOR, STANDING_FAR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(1_000, [{"id": 1, **ON_FLOOR}], 0, step=100)
+            self._drilling(hub, room)
+            for _ in range(10):
+                t = room.run(t + 100, [{"id": 1, **ON_FLOOR}, {"id": 2, **STANDING_FAR}], t, step=100)
+                hub._drill_seen(room.state)
+            self.assertEqual([target["id"] for target in room.state.frame["targets"]], [1], "the filter left B out")
+            self.assertTrue(hub.drill_broken, "the radar's own second track ends it")
+
+    def test_one_frames_reflection_does_not_end_the_rehearsals_say(self):
+        from tests.test_care_gaps import ON_FLOOR, STANDING_FAR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(1_000, [{"id": 1, **ON_FLOOR}], 0, step=100)
+            self._drilling(hub, room)
+            t = room.run(t + 100, [{"id": 1, **ON_FLOOR}, {"id": 2, **STANDING_FAR}], t, step=100)
+            hub._drill_seen(room.state)
+            for _ in range(5):
+                t = room.run(t + 100, [{"id": 1, **ON_FLOOR}], t, step=100)
+                hub._drill_seen(room.state)
+            self.assertFalse(hub.drill_broken)
+
+    def test_frames_stopping_seen_in_the_same_batch_as_new_numbers_is_a_break_either_way(self):
+        """Review of P3W: the packet that came back after the frames stopped, with new numbers, judged the moved concern
+        the rehearsal's; the same seen first by a tick judged it real."""
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            self._drilling(hub, room)
+            judged = []
+
+            def batch():
+                room.state.care.no_data()
+                room.state._new_tracks()
+                return room.state.tick(t)
+            with mock.patch.object(hub, "_notes", lambda st, notes, now: judged.extend(
+                    (kind, hub._judge_rehearsal(st, kind, d, now)) for kind, d in notes)):
+                hub._care_notes(room.state, batch, t)
+            self.assertIn(("care.adopted", False), judged, "real, as when a tick saw it first")
+
+    def test_new_numbers_alone_keep_the_rehearsals_say_for_what_it_had(self):
+        from tests.test_care_gaps import ON_FLOOR, Room
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            room = Room()
+            t = room.run(15_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            self._drilling(hub, room)
+            judged = []
+
+            def batch():
+                room.state._new_tracks()
+                return room.state.tick(t)
+            with mock.patch.object(hub, "_notes", lambda st, notes, now: judged.extend(
+                    (kind, hub._judge_rehearsal(st, kind, d, now)) for kind, d in notes)):
+                hub._care_notes(room.state, batch, t)
+            self.assertIn(("care.adopted", True), judged)
+
+    def test_found_as_nobody_known_twice_the_real_alarm_is_sent_once(self):
+        """Review of P3W: each new id sent another real alarm for the same concern."""
+        from types import SimpleNamespace
+        from s2i_hub.care import ALERT, CareWatch
+        from s2i_hub.hub import owner_key
+        from s2i_hub.postures import FLOOR, STAND
+        from tests.test_care_review import target
+        care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
+        posture = {1: FLOOR, 2: STAND}
+        at = lambda track: posture.get(track)
+        for t in range(0, 130_000, 1000):
+            care.frame([target(1.0, 2.0, track=1)], None, lambda _: False, t, posture=at)
+            care.tick(t)
+        a = care.watches[1]
+        self.assertEqual(a.stage, ALERT)
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = SimpleNamespace(id="gw-x", care=care, frame=None)
+            hub.concern_owner["gw-x"] = {owner_key(care._detail(1, a)): True}
+            told = []
+            with mock.patch.object(hub, "_notes", lambda st, notes, now: told.extend(notes)):
+                t = 130_000
+                for _ in range(2):   # beside someone, lost, found again where they were: twice
+                    for t in range(t, t + 2_000, 200):
+                        care.frame([target(1.0, 2.0, track=1), target(3.0, 3.5, track=2)], None, lambda _: False, t,
+                                   posture=at)
+                    for t in range(t, t + 2_000, 200):
+                        care.frame([], None, lambda _: False, t, posture=at)
+                    care.frame([target(1.0, 2.05, track=1)], None, lambda _: False, t + 200, posture=at)
+                    hub._whose_lost(state, t + 200)
+                    t += 400
+            self.assertEqual(len(a.was), 2, "found again as nobody known twice")
+            self.assertEqual([kind for kind, _ in told], ["care.alert"], "the real alarm sent once")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch

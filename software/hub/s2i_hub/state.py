@@ -824,6 +824,12 @@ class GatewayState:
                 return True
         return False
 
+    def _inside_walls(self, target):
+        if not self.outline or self.tracing:
+            return True
+        spot = placed(target, self.radar_pose)
+        return in_room(self.outline, spot["x_mm"] / 1000, spot["y_mm"] / 1000, WALL_MARGIN_M)
+
     def _in_the_room(self, targets, now_ms):
         """Those within the walls, for a room someone has drawn. Walls only say where a track may begin. Someone sitting
         still near the radar gives it next to no points, and on 11/1 their track slid a metre onto a reflection past the
@@ -929,6 +935,10 @@ class GatewayState:
         # check, which choose among the chip's, let them by
         steady = AS_GIVEN if p.get("own") else self.steady
         inside = self._in_the_room(steady.among(p["targets"], now_ms, p.get("motion"), set(self.hands.up)), now_ms)
+        # every track the radar gave inside the walls this frame, before anything decided who is a person: what a
+        # rehearsal goes by to know its person was alone (Hub._drill_seen; review of P3W: a second track the people
+        # filter had not taken in left the rehearsal its own)
+        self.raw_ids = frozenset(target["id"] for target in p["targets"] if self._inside_walls(target))
         told = motions   # every track's points, held or not: one held where it was, with none, is nobody (People._hollow)
         if motions:
             self.motion_ms = now_ms

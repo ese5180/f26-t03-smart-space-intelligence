@@ -66,6 +66,7 @@ RADAR_SETTLE_MS = 1000       # the radar node's counts from this long after the 
 RADAR_STOP_WAIT_MS = 30_000  # still counting this long after the switch, it is running whatever was asked
 RADAR_STATUS_STALE_MS = 5000 # the radar node reports once a second: nothing for this long and nothing is known
 SUBSCRIBER_QUEUE = 128
+DRILL_OTHER_FRAMES = 3   # frames another radar track must be seen in to end a rehearsal's say (Hub._drill_seen)
 SIM_SWAP_S, SIM_WIFI_S, SIM_CONFIRM_S = 5, 2, 8
 TIDY_EVERY_S = 3600
 # the recording thread's time to write what it was handed, close its files and enter them when the Hub closes: well
@@ -340,6 +341,8 @@ class Hub:
         self.drill_broken = False
         self.drill_gaps = None    # the room's care.gaps as it began
         self.drill_intact_before = True   # as it was before the notes now judged came (_care_notes)
+        self.drill_others = {}    # a radar track not the person rehearsing -> frames it was seen in, since it began
+        self.drill_frame = None   # the frame last looked at for it
         self.wifi = gateway_wifi.GatewayWifi()
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
@@ -979,26 +982,42 @@ class Hub:
         """A room's notes from a packet or a tick, judged with what the room shows now: whether the rehearsal still has
         only its person in view (_drill_seen), and whether an alarm sent as the rehearsal's is still known to be theirs
         (_whose_lost)."""
-        self.drill_intact_before = not self.drill_broken
+        before = not self.drill_broken
         notes = notes_of()
-        self._drill_seen(state)
+        # a concern moved as new numbers came is judged as the room was before them: their changing who a watch is
+        # about is no break. Frames that stopped, or someone else, seen in this same batch are (review of P3W: by
+        # which of a packet and a tick saw the frames stop first, the rehearsal kept it or not)
+        self.drill_intact_before = before and not self._drill_seen(state)
         self._notes(state, notes, now)
         self._whose_lost(state, now)
 
     def _drill_seen(self, state):
         """While a rehearsal runs: anyone in view not the person rehearsing (by who their watch is about), or the frames
         stopped since it began, and nothing new is its own from then on (review of P3V: found in a frame beside someone,
-        after someone else was seen, or after the frames stopped, someone else's fall went out as the rehearsal's)."""
+        after someone else was seen, or after the frames stopped, someone else's fall went out as the rehearsal's). So
+        does any other track the radar gave inside the walls for DRILL_OTHER_FRAMES frames, whether or not the people
+        filter took it for a person: one it had not went unseen (review of P3W); a single frame's reflection does not.
+        Returns whether this batch showed the frames stopping or another track, as against a watch now about someone
+        else, which new numbers bring by themselves."""
         if self.drill_broken or not self._rehearsing(state):
-            return
+            return False
         if self.drill_gaps is not None and state.care.gaps != self.drill_gaps:
             self.drill_broken = True
-            return
-        for target in ((state.frame or {}).get("targets")) or ():
-            watch = state.care.watches.get(target.get("id"))
-            if watch is None or watch.person != self.drill_who:
-                self.drill_broken = True
-                return
+            return True
+        frame = state.frame or {}
+        targets = frame.get("targets") or ()
+        mine = {target.get("id") for target in targets
+                if (watch := state.care.watches.get(target.get("id"))) is not None and watch.person == self.drill_who}
+        if frame and frame is not self.drill_frame:
+            self.drill_frame = frame
+            for track in set(getattr(state, "raw_ids", ()) or ()) - mine:
+                self.drill_others[track] = self.drill_others.get(track, 0) + 1
+        if any(seen >= DRILL_OTHER_FRAMES for seen in self.drill_others.values()):
+            self.drill_broken = True
+            return True
+        if len(mine) < len(targets):
+            self.drill_broken = True
+        return False
 
     def _whose_lost(self, state, now):
         """An alarm sent as the rehearsal's whose watch was found again as nobody known (care._found): staff are told now,
@@ -1014,6 +1033,10 @@ class Hub:
             if key in owners:
                 continue
             if any(owners.get(owner_key({"watch_id": old, "began_ms": watch.began_ms})) for old in watch.was):
+                # told now as real: what it was under before is real too, so found again as nobody known once more it is
+                # not told again (review of P3W: each new id sent another)
+                for old in watch.was:
+                    owners[owner_key({"watch_id": old, "began_ms": watch.began_ms})] = False
                 owners[key] = False
                 again.append(("care.alert", {**state.care._detail(track, watch),
                                              "still_s": round((now - watch.still_ms) / 1000), "again": "who"}))
@@ -1816,6 +1839,7 @@ class Hub:
         self.drill_who = held.person if held is not None else None
         self.drill_broken = self.drill_who is None
         self.drill_gaps = state.care.gaps
+        self.drill_others, self.drill_frame = {}, None
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])
