@@ -268,6 +268,7 @@ class LmStudioAccount(unittest.TestCase):
         self.own = self.backend.own_name
         self.loaded = set()      # names loaded in the stand-in LM Studio
         self.unknown = set()     # names whose state cannot be read
+        self.offline = set()     # addresses where nothing can be read
         self.released, self.loads = [], []
 
         def ensure(url, model, identifier=None):
@@ -283,7 +284,8 @@ class LmStudioAccount(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(lmstudio, "ensure", ensure).start()
         mock.patch.object(lmstudio, "release", release).start()
-        mock.patch.object(lmstudio, "loaded", lambda url, name: None if name in self.unknown else name in self.loaded).start()
+        mock.patch.object(lmstudio, "loaded", lambda url, name: None if name in self.unknown or url in self.offline
+                          else name in self.loaded).start()
 
     def tearDown(self):
         self.folder.cleanup()
@@ -395,7 +397,7 @@ class LmStudioAccount(unittest.TestCase):
         """Review of P3AZ: an address lms does not load at went on the account, could never be let go, and stopped every
         loading after it, back at this computer's own LM Studio too."""
         other = "http://127.0.0.1:1235/v1"
-        self.unknown.add("a")                      # nothing can be read there
+        self.offline.add(other)                    # that LM Studio not running: nothing can be read there
         real = lmstudio.this_computers
         with mock.patch.object(lmstudio, "ensure", side_effect=lambda url, model, identifier=None:
                                None if real(url) else "the Hub loads models only into this computer's own LM Studio"):
@@ -403,7 +405,6 @@ class LmStudioAccount(unittest.TestCase):
             self.assertIn("this computer's own", problem)
             self.assertEqual(self.backend.held(), [])
             self.assertIsNone(self.written())
-            self.unknown.discard("a")
             self.assertIsNone(self.backend.ensure(self.URL, "a"), "back at the default address it loads")
         self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
 
