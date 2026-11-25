@@ -13,6 +13,13 @@ def _key(detail):
     return detail.get("rule") or ("voice" if detail.get("track") is None else "care")
 
 
+def _row(entry, key, detail, t_ms):
+    return {"id": entry["id"], "rule": key, "place": detail.get("place"), "name": detail.get("name"),
+            "floor": False, "voice": key == "voice", "since_ms": t_ms - detail.get("still_s", 0) * 1000,
+            "asked_ms": None, "alarm_ms": None, "told": 0, "said_fine": False, "waved": False, "called_again": 0,
+            "end_ms": None, "reason": None, "by": None}
+
+
 def incidents(entries, restarts=()):
     """entries: timeline entries of KINDS, oldest first; restarts: when the Hub started (hub.started), which ends what was
     open then, as nothing carries a concern across a restart. Returns the concerns, newest first; one still open has no
@@ -41,13 +48,15 @@ def incidents(entries, restarts=()):
             continue
         key = _key(detail)
         concern = open_.get(key)
+        if kind == "care.called_again" and concern is None and detail.get("raised"):
+            # told again with no real alarm open, it was the room's real alarm of its own (Hub._send_spoken): a row of its
+            # own, which its answer ends. It was nowhere in Alerts (review of P3AG)
+            concern = open_[key] = _row(entry, key, detail, t_ms)
+            concern["alarm_ms"], concern["told"] = t_ms, 1
+            continue
         if kind in ("care.check", "care.alert"):
             if concern is None:
-                concern = open_[key] = {
-                    "id": entry["id"], "rule": key, "place": detail.get("place"), "name": detail.get("name"),
-                    "floor": False, "voice": key == "voice", "since_ms": t_ms - detail.get("still_s", 0) * 1000,
-                    "asked_ms": None, "alarm_ms": None, "told": 0, "said_fine": False, "waved": False, "called_again": 0,
-                    "end_ms": None, "reason": None, "by": None}
+                concern = open_[key] = _row(entry, key, detail, t_ms)
             concern["floor"] = concern["floor"] or bool(detail.get("floor"))
             if kind == "care.check" and concern["asked_ms"] is None:
                 concern["asked_ms"] = t_ms

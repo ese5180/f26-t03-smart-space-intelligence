@@ -344,6 +344,25 @@ class ApiTests(unittest.TestCase):
         self.assertEqual([(r["rule"], r["by"], r["end_ms"] - r["alarm_ms"]) for r in rows], [("care", "Li", 20_000)])
         self.assertEqual(self.client.get("/api/incidents?gateway=nope").status_code, 404)
 
+    def test_a_call_for_help_told_again_on_its_own_is_a_row_in_alerts(self):
+        """Review of P3AG: told again with only the rehearsal's alarm open, a real alarm of its own, looked at by Night
+        staff; Alerts showed only the fall's row, ended upright."""
+        sim = self.hub.states["sim"]
+        now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 200_000
+        self.hub._deliver = lambda *args, **kwargs: None
+        with mock.patch.object(sim, "kind", "gateway"):
+            with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=[True, False, False]):
+                self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 120})], now - 46_600)
+                self.hub._notes(sim, [("care.called_again", {"track": None})], now - 45_000)
+                self.hub._notes(sim, [("care.cleared", {"track": 2, "floor": True, "reason": "upright"})], now - 32_000)
+            self.hub.help_open.add("sim")
+            self.hub.acknowledge_care("sim", by="Night staff")
+            self.hub.acknowledge_care("sim", by="Someone else")   # pressed again: kept once
+        rows = self.client.get("/api/incidents?gateway=sim&days=1").json()
+        voice = [r for r in rows if r["voice"]]
+        self.assertEqual([(r["by"], r["reason"]) for r in voice], [("Night staff", "acknowledged")], rows)
+        self.assertEqual([r["reason"] for r in rows if not r["voice"]], ["upright"])
+
     def test_the_page_hears_how_many_concerns_are_open(self):
         sim = self.hub.states["sim"]
         self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["open"], 0)

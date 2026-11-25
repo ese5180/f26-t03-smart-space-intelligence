@@ -316,6 +316,7 @@ class Hub:
         # real alarm sent: nothing after judges them the rehearsal's again (review of P3Z)
         self.made_real = {}
         self.help_open = set()    # rooms where a call for help out loud was heard and nobody has said they looked since
+        self.help_raised = set()  # of those, where it was told again with no real alarm open, a real alarm of its own
         self.alert_real = {}      # gateway id -> whether the room's current alert (alert_states) is a real one
         self.skipped = {}         # (gateway id, board id) -> when a gateway found was noted as not this room's
         self.gateway_nodes = {}   # gateway id -> the nodes that board last said it has
@@ -866,6 +867,12 @@ class Hub:
         director = self.directors.get(state.id)
         for kind, detail in notes:
             rehearsal = kind.startswith("care.") and self._judge_rehearsal(state, kind, detail, now)
+            calling = kind == "care.called_again" and self._call_again_due(state.id, now)
+            if calling and state.kind == "gateway" and not self._real_open(state):
+                # told again with no real alarm open, it is the room's real alarm (_send_spoken): so said where it is
+                # kept, History's Alerts make it a row of its own, and its answer ends it (review of P3AG)
+                detail = {**detail, "raised": True}
+                self.help_raised.add(state.id)
             if kind == "care.alert" and state.kind != "replay":
                 told = self.told.get(state.id)
                 if told is None:
@@ -893,7 +900,7 @@ class Hub:
                 steps.append(("wave", self._send_wave, state))
             if kind == "care.said_fine" and detail.get("stage") == "alert":
                 steps.append(("spoken", self._send_spoken, state, "They have since said out loud that they are fine. Please still go and look."))
-            if kind == "care.called_again" and self._call_again_due(state.id, now):
+            if calling:
                 steps.append(("spoken", self._send_spoken, state, "They are still calling for help.", True, now))
             if self.voice and kind.startswith("care."):
                 steps.append(("voice", self.voice.care, state.id, kind, detail, now))
@@ -975,6 +982,7 @@ class Hub:
             # someone looked: a call for help is answered. A rule switched off is not: the night rule off ended it,
             # and the fall after went out as the rehearsal's (review of P3AC)
             self.help_open.discard(state.id)
+            self.help_raised.discard(state.id)
         return owned
 
     def _room_real(self, state, detail):
@@ -1896,11 +1904,17 @@ class Hub:
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
         notes = state.care.acknowledge(t_ms=now) + state.rest.acknowledge(now)
-        if gateway_id in self.help_open and not any(kind == "care.cleared" for kind, _ in notes):
+        voiced = any(kind == "care.cleared" and detail.get("track") is None and not detail.get("rule")
+                     for kind, detail in notes)
+        if gateway_id in self.help_open and not voiced and (
+                gateway_id in self.help_raised or not any(kind == "care.cleared" for kind, _ in notes)):
             # only a call for help open, up and out of the concern it came with: its answer was kept nowhere, who
-            # looked nor when (review of P3AF). Once, beside what the care watch and the rest rules end themselves
+            # looked nor when (review of P3AF). Nor, told again as a real alarm of its own, beside the concern it came
+            # with, whose answer is that concern's (review of P3AG). Once, beside what the care watch and the rest rules
+            # end themselves
             notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "reason": "acknowledged",
                                            "alert": (self.told.get(gateway_id) or {}).get("alert")}))
+        self.help_raised.discard(gateway_id)
         # every alert of the room since it was last looked at, which this ends: only the latest was, and an earlier one
         # was tried again (review 11, B-102). One after this is new.
         self.looked.extend(self.room_alerts.pop(gateway_id, []))
