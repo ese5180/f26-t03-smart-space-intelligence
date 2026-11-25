@@ -92,6 +92,7 @@ var
   ResultCode: Integer;
   Params: String;
   Shell: String;
+  Target: String;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -103,8 +104,18 @@ begin
     // that stops on an error says it in the log and ends with 1
     Params := '-NoProfile -ExecutionPolicy Bypass' + Arg('-File', ExpandConstant('{tmp}\setup-run.ps1')) +
               Arg('-Script', ExpandConstant('{tmp}\p\install.ps1')) + Arg('-Log', LogFile) + ' {#InstallArgs}';
+    // where to install, as the online setup chose it (/Target="<folder>"); install.ps1 takes only an empty folder
+    // or an earlier install. /NoShortcuts=1 for trying the online setup out (the user, 11/25: a downloader that asks
+    // where to install, makes its folder and installs)
+    Target := RemoveBackslashUnlessRoot(ExpandConstant('{param:Target|}'));
     if '{#TryTarget}' <> '' then
-      Params := Params + Arg('-Target', '{#TryTarget}') + ' -NoShortcuts';
+      Params := Params + Arg('-Target', '{#TryTarget}') + ' -NoShortcuts'
+    else if Target <> '' then
+    begin
+      Params := Params + Arg('-Target', Target);
+      if ExpandConstant('{param:NoShortcuts|0}') = '1' then
+        Params := Params + ' -NoShortcuts';
+    end;
     if not FileExists(Shell) then
     begin
       // no PowerShell to run install.ps1 with: cmd would only have said 1 (review P2X)
