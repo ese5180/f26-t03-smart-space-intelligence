@@ -196,6 +196,13 @@ def xiao_ports():
     return [port.device for port in list_ports.comports() if (port.vid, port.pid) == XIAO_USB and not audio(port)]
 
 
+def xiao_app_ports():
+    """Every XIAO's serial ports while its own program runs, the speaker node's included. In its bootloader a XIAO has
+    other USB IDs and a drive instead, so a board on this list is not the one whose drive appeared."""
+    from serial.tools import list_ports
+    return [port.device for port in list_ports.comports() if (port.vid, port.pid) == XIAO_USB]
+
+
 def xiao_boards():
     """Every XIAO plugged in, the speaker node's included, by its USB serial number: one board has two ports."""
     from serial.tools import list_ports
@@ -777,12 +784,12 @@ class Workshop:
                              "while it runs, and wait for it to start")
         if len(radars) > 1:
             raise ValueError("More than one radar node is plugged in. Leave only the one to write")
-        if len(xiao_boards()) > 1:
-            # nothing ties the drive that appears to one XIAO among several (review of 34a9450): the radar's
-            # is to be the only one on USB
-            raise ValueError("Another XIAO is plugged in beside the radar's (a light or speaker node). Unplug it, so the "
-                             "drive that appears can only be the radar's")
-        radar, others = radars[0], set(ports) - set(radars)
+        # Beside other XIAOs (the light and speaker nodes) too (the user, 11/25: no unplugging them): what ties the
+        # drive that appears to the radar's board (review of 34a9450) is that the radar's own port goes, every other
+        # XIAO's own port, the speaker node's included, stays, and one new drive appears. A board in its bootloader has
+        # no such port, so the drive can only be the radar's. Anything else, and nothing is written.
+        radar = radars[0]
+        others = set(xiao_app_ports()) - {radar}
         self.say("Restarting the radar's XIAO into its bootloader")
         touch(radar)
         for _ in range(int(UF2_WAIT_S / TOUCH_S)):
@@ -794,11 +801,11 @@ class Workshop:
             time.sleep(TOUCH_S)
         else:
             raise ValueError("The XIAO's drive did not appear. Unplug it and plug it back in, then try again")
-        now = set(xiao_ports())
+        now = set(xiao_app_ports())
         if radar in now or not others <= now:
-            # the drive is not the radar's: its port is still there, or another node's went away instead
-            raise ValueError("The drive that appeared may not be the radar's XIAO, so nothing was written. Unplug the other "
-                             "XIAOs, then try again")
+            # the drive is not the radar's: its port is still there, or another node's went away as well
+            raise ValueError("The drive that appeared may not be the radar's XIAO, so nothing was written. Try again; if "
+                             "it happens again, unplug the light and speaker nodes' XIAOs for the write")
         self.say(f"Writing {path.name}")
         try:
             shutil.copyfile(path, drives[0] / path.name)

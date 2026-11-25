@@ -616,14 +616,17 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "UF2_WAIT_S", .05).start()
         mock.patch.object(workshop, "touch", self.touched.append).start()
 
-    def plugged(self, ports, drives=None, radars=None):
+    def plugged(self, ports, drives=None, radars=None, audio=(), gone=()):
         """drives: what is there before any touch; by default the touched board's port goes, its drive appears, and the
-        port comes back once a file is on the drive. radars: the ports whose log says radar (by default the first)."""
+        port comes back once a file is on the drive. radars: the ports whose log says radar (by default the first).
+        audio: the speaker node's ports, XIAO ports not offered as a radar's. gone: ports that go once a board is touched."""
         radars = ports[:1] if radars is None else radars
         written = lambda: any(self.drive.iterdir())
+        here = lambda listed: [p for p in listed if (p not in self.touched or written()) and not (self.touched and p in gone)]
         mock.patch.object(workshop, "says_radar", lambda port: port in radars).start()
-        mock.patch.object(workshop, "xiao_boards", lambda: set(ports)).start()
-        mock.patch.object(workshop, "xiao_ports", lambda: [p for p in ports if p not in self.touched or written()]).start()
+        mock.patch.object(workshop, "xiao_boards", lambda: set(ports) | set(audio)).start()
+        mock.patch.object(workshop, "xiao_ports", lambda: here(ports)).start()
+        mock.patch.object(workshop, "xiao_app_ports", lambda: here([*ports, *audio])).start()
         mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else
                           ([self.drive] if self.touched and not written() else [])).start()
 
@@ -663,12 +666,24 @@ class RadarNode(Bench):
         self.assertIn("More than one", result["words"])
         self.assertEqual(self.touched, [])
 
-    async def test_the_radar_beside_another_xiao_is_not_written(self):
-        """Review of 34a9450: nothing ties the drive that appears to one XIAO among several."""
-        self.plugged(["COM23", "COM8"], radars=["COM8"])
+    async def test_the_radar_beside_the_light_and_speaker_nodes_is_written(self):
+        """The user, 11/25: no unplugging the other nodes. Their own ports stayed while the radar's went: the drive that
+        appeared was the radar's (review of 34a9450: what ties it to one XIAO among several)."""
+        self.plugged(["COM23", "COM8"], radars=["COM8"], audio=["COM29", "COM30"])
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
-        self.assertIn("Another XIAO", result["words"])
-        self.assertEqual(self.touched, [])
+        self.assertTrue(result["good"], result)
+        self.assertEqual(self.touched, ["COM8"])
+        self.assertEqual((self.drive / "radar.uf2").read_bytes(), b"uf2 file")
+
+    async def test_another_node_gone_as_the_drive_appears_is_not_guessed_at(self):
+        """The speaker node's port went too: the drive may be its, and nothing is written."""
+        for gone in (["COM30"], ["COM23"]):
+            with self.subTest(gone=gone):
+                self.touched.clear()
+                self.plugged(["COM23", "COM8"], radars=["COM8"], audio=["COM29", "COM30"], gone=gone)
+                result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+                self.assertIn("may not be the radar's", result["words"])
+                self.assertFalse(any(self.drive.iterdir()))
 
     async def test_a_radar_that_comes_back_saying_otherwise_is_reported(self):
         self.plugged(["COM8"])
@@ -691,6 +706,7 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "says_radar", lambda port: True).start()
         mock.patch.object(workshop, "xiao_boards", lambda: {"COM8"}).start()
         mock.patch.object(workshop, "xiao_ports", lambda: ["COM8"]).start()
+        mock.patch.object(workshop, "xiao_app_ports", lambda: ["COM8"]).start()
         mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertIn("may not be the radar's", result["words"])
@@ -700,6 +716,7 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "says_radar", lambda port: True).start()
         mock.patch.object(workshop, "xiao_boards", lambda: {"COM8"}).start()
         mock.patch.object(workshop, "xiao_ports", lambda: [] if self.touched else ["COM8"]).start()
+        mock.patch.object(workshop, "xiao_app_ports", lambda: [] if self.touched else ["COM8"]).start()
         mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched and not any(self.drive.iterdir()) else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertFalse(result["good"])
