@@ -80,8 +80,18 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(done["model_released"], "nothing was loaded, so nothing is said to be unloaded")
 
 
+    def holding(self):
+        """LM Studio's backend has the settings' model on its account, as a loading by this Hub puts it (review of
+        P3AX: the Hub lets go of only what it loaded)."""
+        from s2i_hub.voice.llamaserver import LmStudio
+        if isinstance(self.hub.llm, LmStudio):
+            voice = self.hub.settings["voice"]
+            self.hub.llm._hold(voice["llm_url"], voice["llm_model"], True)
+
     async def loading(self, seconds):
         """A loading of the model under way, holding the Hub's one lock for it as the assistant's loader does."""
+        self.holding()
+
         async def load():
             async with self.hub.llm_lock():
                 await asyncio.sleep(seconds)
@@ -119,11 +129,12 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
         """Review of P3AW: with the lock taken, an unload that failed without raising read as nothing to do, and stop.ps1
         did not look again. Unsure, it says the very address and model this Hub used."""
         self.hub.settings["voice"]["llm_url"] = "http://127.0.0.1:1234/v1"
+        self.holding()
         with mock.patch("s2i_hub.voice.lmstudio.release", return_value=None):
             done = await self.hub.close_down()
         self.assertFalse(done["model_released"])
         self.assertIs(done.get("model_unsure"), True)
-        self.assertEqual(done.get("model_left"), {"url": "http://127.0.0.1:1234/v1", "model": self.hub.settings["voice"]["llm_model"]})
+        self.assertEqual(done.get("models_left"), [{"url": "http://127.0.0.1:1234/v1", "model": self.hub.settings["voice"]["llm_model"]}])
 
     async def test_closing_with_the_installs_own_server_leaves_nothing_for_stop_ps1(self):
         """Its llama-server goes with the Hub's job: nothing is left for stop.ps1 to unload by name, even past a
@@ -136,14 +147,14 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
             done = await self.hub.close_down()
         backend.release.assert_called_once()
         self.assertIs(done.get("model_unsure"), False)
-        self.assertNotIn("model_left", done)
+        self.assertNotIn("models_left", done)
         loading.cancel()
 
     async def test_switching_s2i_off_lets_the_model_go_only_once_the_loading_has_ended(self):
         """Review of P3AV: S2I's own switch let the model go beside a loading under way, which could load it again."""
         await self.hub._stop_voice()
         self.hub.settings["system"]["on"] = False
-        loading = await self.loading(.5)
+        loading = await self.loading(.5)   # with the model on the backend's account
         seen = []
         with mock.patch("s2i_hub.voice.lmstudio.release", side_effect=lambda url, model: seen.append(loading.done()) or True):
             await self.hub._switched(False)
@@ -162,6 +173,132 @@ class OneAssistantAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen, [])
         self.assertTrue(self.hub.llm_lock().locked(), "the loading still holds it")
         loading.cancel()
+
+
+class LmStudioListAndAddress(unittest.TestCase):
+    """Review of P3AX: an unread list was taken for "not loaded", and lms, which knows only this computer's own LM
+    Studio, unloaded there whatever address the Hub had looked at."""
+    URL = "http://127.0.0.1:1234/v1"
+
+    def answer(self, body=None, error=None):
+        reply = mock.Mock()
+        if error is not None:
+            reply.json.side_effect = error
+        else:
+            reply.json.return_value = body
+        return mock.patch.object(lmstudio.httpx, "get", return_value=reply)
+
+    def test_loaded_is_said_only_from_a_list_read(self):
+        with mock.patch.object(lmstudio.httpx, "get", side_effect=lmstudio.httpx.ConnectError("down")):
+            self.assertIsNone(lmstudio.loaded(self.URL, "m"), "no answer")
+        with self.answer(error=ValueError("not JSON")):
+            self.assertIsNone(lmstudio.loaded(self.URL, "m"), "not JSON")
+        with self.answer({}):
+            self.assertIsNone(lmstudio.loaded(self.URL, "m"), "no list")
+        with self.answer({"data": "x"}):
+            self.assertIsNone(lmstudio.loaded(self.URL, "m"), "not a list")
+        with self.answer(["data"]):
+            self.assertIsNone(lmstudio.loaded(self.URL, "m"), "not an object")
+        with self.answer({"data": []}):
+            self.assertIs(lmstudio.loaded(self.URL, "m"), False)
+        with self.answer({"data": [{"id": "m", "state": "not-loaded"}]}):
+            self.assertIs(lmstudio.loaded(self.URL, "m"), False)
+        with self.answer({"data": [{"id": "m", "state": "loaded"}]}):
+            self.assertIs(lmstudio.loaded(self.URL, "m"), True)
+
+    def test_a_release_is_said_done_only_once_a_list_read_shows_it(self):
+        with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: True)), \
+                mock.patch.object(lmstudio, "_lms") as lms:
+            with mock.patch.object(lmstudio, "loaded", return_value=None):
+                self.assertIsNone(lmstudio.release(self.URL, "m"), "the list not read: not unloaded, not known")
+            lms.assert_not_called()
+            with mock.patch.object(lmstudio, "loaded", side_effect=[True, None]):
+                self.assertIsNone(lmstudio.release(self.URL, "m"), "unloaded, but the list after not read")
+            with mock.patch.object(lmstudio, "loaded", side_effect=[True, False]):
+                self.assertIs(lmstudio.release(self.URL, "m"), True)
+
+    def test_lms_is_used_only_for_this_computers_own_lm_studio(self):
+        self.assertTrue(lmstudio.this_computers("http://127.0.0.1:1234/v1"))
+        self.assertTrue(lmstudio.this_computers("http://localhost:1234"))
+        for other in ("http://127.0.0.1:1235/v1", "http://127.0.0.1/v1", "http://192.168.1.5:1234/v1"):
+            self.assertFalse(lmstudio.this_computers(other), other)
+        with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: True)), \
+                mock.patch.object(lmstudio, "_lms") as lms:
+            with mock.patch.object(lmstudio, "loaded", return_value=True):
+                self.assertIsNone(lmstudio.release("http://127.0.0.1:1235/v1", "m"), "loaded there: not unloaded here")
+            with mock.patch.object(lmstudio, "loaded", return_value=False):
+                problem = lmstudio.ensure("http://127.0.0.1:1235/v1", "m")
+                self.assertIn("127.0.0.1:1234", problem)
+            with mock.patch.object(lmstudio, "loaded", return_value=True):
+                self.assertIsNone(lmstudio.ensure("http://127.0.0.1:1235/v1", "m"), "loaded there already: used as it is")
+            lms.assert_not_called()
+
+
+class LmStudioAccount(unittest.TestCase):
+    """Review of P3AX: the Hub let go of, and stop.ps1 unloaded, the settings' model, whatever this Hub had loaded."""
+    URL = "http://127.0.0.1:1234/v1"
+
+    def setUp(self):
+        from s2i_hub.voice.llamaserver import LmStudio
+        self.folder = tempfile.TemporaryDirectory()
+        self.record = Path(self.folder.name) / "llm-loaded-1.json"
+        self.backend = LmStudio(record=self.record)
+        self.loaded = set()
+        self.released = []
+
+        def ensure(url, model):
+            self.loaded.add(model)
+
+        def release(url, model):
+            self.released.append(model)
+            if model in self.loaded:
+                self.loaded.discard(model)
+                return True
+            return False
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(lmstudio, "ensure", ensure).start()
+        mock.patch.object(lmstudio, "release", release).start()
+        mock.patch.object(lmstudio, "loaded", lambda url, model: model in self.loaded).start()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def written(self):
+        import json
+        return json.loads(self.record.read_text(encoding="utf-8")) if self.record.exists() else None
+
+    def test_what_it_loads_is_written_down_with_its_process_and_let_go_of(self):
+        import os
+        self.backend.ensure(self.URL, "a")
+        self.assertEqual(self.written(), {"pid": os.getpid(), "models": [{"url": self.URL, "model": "a"}]})
+        self.assertIs(self.backend.release_held(), True)
+        self.assertIsNone(self.written(), "nothing held, no record")
+
+    def test_a_model_changed_lets_the_one_before_go_first(self):
+        self.backend.ensure(self.URL, "a")
+        self.backend.ensure(self.URL, "b")
+        self.assertEqual(self.released, ["a"])
+        self.assertEqual(self.backend.held(), [(self.URL, "b")])
+        self.assertEqual([m["model"] for m in self.written()["models"]], ["b"])
+
+    def test_only_what_it_holds_is_let_go(self):
+        self.loaded.add("theirs")   # loaded by someone else, never asked for by this Hub
+        self.assertIs(self.backend.release_held(), False)
+        self.assertEqual(self.released, [])
+        self.assertIn("theirs", self.loaded)
+
+    def test_a_model_not_known_let_go_stays_on_the_record(self):
+        self.backend.ensure(self.URL, "a")
+        with mock.patch.object(lmstudio, "release", return_value=None):
+            self.assertIsNone(self.backend.release_held())
+        self.assertEqual(self.backend.held(), [(self.URL, "a")])
+        self.assertEqual([m["model"] for m in self.written()["models"]], ["a"])
+
+    def test_a_loading_that_left_nothing_loaded_is_not_held(self):
+        with mock.patch.object(lmstudio, "ensure", return_value="the model did not load"):
+            self.backend.ensure(self.URL, "a")
+        self.assertEqual(self.backend.held(), [])
+        self.assertIsNone(self.written())
 
 
 class LmStudioOneAtATime(unittest.TestCase):

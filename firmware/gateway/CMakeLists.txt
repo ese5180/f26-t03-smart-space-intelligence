@@ -11,6 +11,8 @@ if(CONFIG_S2I_SERVICES)
     # every call into a Memfault release download, the Memfault shell's too, goes through services.c's
     # __wrap_memfault_zephyr_fota_start: the cloud switch and the second slot first (as Memfault's own port wraps)
     zephyr_ld_options(-Wl,--wrap=memfault_zephyr_fota_start)
+    # and its download itself, once a release is found: the cloud's earlier download forgotten only then
+    zephyr_ld_options(-Wl,--wrap=fota_download_any)
   endif()
 endif()
 target_sources_ifdef(CONFIG_S2I_TRANSPORT app PRIVATE src/transport.c)

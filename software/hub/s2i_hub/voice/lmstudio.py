@@ -1,6 +1,7 @@
 """Keeping the local language model loaded in LM Studio while the assistant may need it, and out of the graphics card
 when it may not (Save graphics memory, or understanding by rules only). Uses LM Studio's own lms tool."""
 from pathlib import Path
+import re
 import subprocess
 
 import httpx
@@ -15,30 +16,47 @@ def _lms(*args, timeout=120):
                           timeout=timeout, creationflags=flags)
 
 
+def base_of(url):
+    return url.split("/v1")[0].rstrip("/")
+
+
+def this_computers(url):
+    """Whether the address is this computer's own LM Studio, the one its lms tool loads into and unloads from: lms has
+    no way to be told another address (review of P3AX: the Hub looked at one address and unloaded at another)."""
+    return re.fullmatch(r"https?://(127\.0\.0\.1|localhost):1234", base_of(url)) is not None
+
+
 def loaded(url, model):
-    """Whether the model is loaded and answering, by LM Studio's own list."""
-    base = url.split("/v1")[0]
+    """Whether the model is loaded, by LM Studio's own list: True or False only with a list read; None when none could
+    be (no answer, not JSON, no list in it). An unread list was taken for "not loaded", and an unload unconfirmed for
+    done (review of P3AX)."""
     try:
-        reply = httpx.get(f"{base}/api/v0/models", timeout=2)
-        return any(m.get("id") == model and m.get("state") == "loaded" for m in reply.json().get("data", []))
-    except (httpx.HTTPError, ValueError):
-        return False
+        listed = httpx.get(f"{base_of(url)}/api/v0/models", timeout=2).json().get("data")
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    if not isinstance(listed, list):
+        return None
+    return any(isinstance(m, dict) and m.get("id") == model and m.get("state") == "loaded" for m in listed)
 
 
 def ensure(url, model):
-    """Starts LM Studio's server and loads the model on the GPU if it is not loaded. Returns None, or what went wrong."""
-    if loaded(url, model):
+    """Starts LM Studio's server and loads the model on the GPU if it is not loaded. Returns None, or what went wrong.
+    Only at this computer's own LM Studio: a model already loaded at another address is used as it is."""
+    if loaded(url, model) is True:
         return None
+    if not this_computers(url):
+        return (f"{model} is not loaded in LM Studio at {base_of(url)}, and the Hub loads models only into this "
+                f"computer's own LM Studio (127.0.0.1:1234): load it there yourself, or use that address")
     if not LMS.exists():
         return "LM Studio is not installed"
     try:
         _lms("server", "start", timeout=60)
-        if loaded(url, model):
+        if loaded(url, model) is True:
             return None
         done = _lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", model, "-y")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"LM Studio did not answer: {exc}"
-    return None if loaded(url, model) else (done.stderr or done.stdout or "the model did not load").strip()[-200:]
+    return None if loaded(url, model) is True else (done.stderr or done.stdout or "the model did not load").strip()[-200:]
 
 
 def release(url, model):
@@ -46,12 +64,14 @@ def release(url, model):
     nothing to do. None: it was loaded and is not known to be let go (the unload failed, timed out, or left it loaded,
     or there is no lms tool to unload it with). Closing said "unloaded" when there was nothing to unload, or when the
     unload failed (backend review, 11/21); and a failed unload read as nothing to do (review of P3AW)."""
-    if not loaded(url, model):
+    state = loaded(url, model)
+    if state is False:
         return False
-    if not LMS.exists():
+    if state is None or not this_computers(url) or not LMS.exists():
+        # not read, or not where lms unloads: not unloaded here, and not known to be let go (review of P3AX)
         return None
     try:
         _lms("unload", model, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return True if not loaded(url, model) else None
+    return True if loaded(url, model) is False else None

@@ -246,7 +246,9 @@ class Hub:
         self.voice_lock = asyncio.Lock()
         from .voice.llamaserver import LlamaServer, LmStudio
         # the language model: the install's own llama-server, or LM Studio as before (packaging plan, section 5)
-        self.llm = LlamaServer(config.llm_server, config.llm_model_file) if config.llm_server else LmStudio()
+        # LM Studio's: what this Hub loaded there, written down for stop.ps1 under this process's own id (review of P3AX)
+        self.llm = (LlamaServer(config.llm_server, config.llm_model_file) if config.llm_server
+                    else LmStudio(record=config.data_dir / f"llm-loaded-{os.getpid()}.json"))
         self.voice_wanted = 0
         # the language model's backend is the Hub's: one lock for every loading and letting go of it, and which
         # assistant may (the latest made). An assistant shut down while its loading ran on past the wait for it went on
@@ -1942,7 +1944,9 @@ class Hub:
             # or waits for it (LM Studio), and the Hub says it is unsure, so stop.ps1 looks again once the Hub is gone
             held = await self._take_llm_lock(min(QUIT_MODEL_WAIT_S, left - CLOSE_RELEASE_S))
             try:
-                result = await asyncio.wait_for(asyncio.to_thread(self.llm.release, voice["llm_url"], voice["llm_model"]),
+                from .voice.llamaserver import let_go
+                # all this Hub holds, and only that: what it loaded, not what the settings name now (review of P3AX)
+                result = await asyncio.wait_for(asyncio.to_thread(let_go, self.llm, voice["llm_url"], voice["llm_model"]),
                                                 CLOSE_RELEASE_S)
                 # None: it was loaded and is not known to be let go; it read as nothing to do (review of P3AW)
                 released, unsure = result is True, result is None or not held
@@ -1964,13 +1968,12 @@ class Hub:
                 "model_released": released, "model_unsure": unsure, **self._model_left(unsure)}
 
     def _model_left(self, unsure):
-        """What stop.ps1 is to look for once the Hub is gone: the very address and model this Hub used in LM Studio,
-        only when it is unsure it let go and its backend outlives it; it took 127.0.0.1:1234 and the settings' name,
-        whatever the Hub used (review of P3AW)."""
-        if not unsure or self.config.voice_models is None or not getattr(self.llm, "outlives_hub", False):
+        """What may be left in LM Studio, when the Hub is unsure it let go: what this Hub loaded there and has not seen
+        let go, as it wrote down for stop.ps1 (llm-loaded-<pid>.json), not the settings' model (review of P3AX)."""
+        held = getattr(self.llm, "held", None)
+        if not unsure or not getattr(self.llm, "outlives_hub", False) or held is None:
             return {}
-        voice = self.settings["voice"]
-        return {"model_left": {"url": voice["llm_url"], "model": voice["llm_model"]}}
+        return {"models_left": [{"url": url, "model": model} for url, model in held()]}
 
     async def _tell_staff_closing(self):
         """Staff hear that nobody is watching the room any more: closed, the Hub had stopped looking for falls without a
@@ -2081,7 +2084,8 @@ class Hub:
                 from .voice.llamaserver import LmStudio
                 backend = LmStudio()
             settings = self.settings["voice"]
-            return bool(await asyncio.to_thread(backend.release, settings["llm_url"], settings["llm_model"]))
+            from .voice.llamaserver import let_go
+            return bool(await asyncio.to_thread(let_go, backend, settings["llm_url"], settings["llm_model"]))
         finally:
             self.llm_lock().release()
 

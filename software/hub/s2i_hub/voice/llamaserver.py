@@ -7,6 +7,7 @@ this computer's integrated Intel GPU and its NVIDIA card. With no card it can us
 in a Windows job that closes with the Hub, so a Hub that ends however it ends takes the server and its graphics memory
 with it."""
 import os
+from pathlib import Path
 import re
 import socket
 import subprocess
@@ -325,6 +326,10 @@ class LlamaServer:
             return "timeout", f"could not be told to be the one on port {port} within {START_S} s ({unread})"
         return "timeout", f"did not answer within {START_S} s"
 
+    def release_held(self):
+        """All this Hub holds: its one server."""
+        return self.release()
+
     def release(self, url=None, model=None):
         """Stops the server, giving its graphics memory back, and lets go of its job; a start under way gives way first.
         Whether it was running and is not now."""
@@ -351,26 +356,97 @@ class LlamaServer:
         return was_running
 
 
+def let_go(backend, url, model):
+    """The model let go: all a backend that keeps account holds (LmStudio, LlamaServer), else the one named. True: let
+    go; False: nothing was loaded; None: not known to be let go."""
+    if getattr(type(backend), "release_held", None) is not None:
+        return backend.release_held()
+    return backend.release(url, model)
+
+
 class LmStudio:
     """LM Studio, as before: the address the settings give, and its own lms tool. A loading and a letting go never run
     at once, as with LlamaServer: a release beside a loading under way found nothing loaded yet, and the loading then
-    left it loaded (review of P3AV)."""
+    left it loaded (review of P3AV).
+
+    It keeps account of what this Hub has asked LM Studio to load and has not seen let go (held), from before each
+    loading starts, and lets go of only that: of another model before loading one (one at a time: a model changed while
+    one loaded was left beside it), and of all of it at closing. With record, held is written to a file of this
+    process's own (llm-loaded-<pid>.json beside the settings), for stop.ps1 to unload once the Hub is gone if the Hub
+    could not; it unloaded by the settings' name what this Hub had perhaps never loaded (review of P3AX)."""
 
     # LM Studio runs on its own: a model the Hub could not say it let go of stays loaded after the Hub (stop.ps1)
     outlives_hub = True
 
-    def __init__(self):
+    def __init__(self, record=None):
         self._life = threading.Lock()
+        self._held_lock = threading.Lock()
+        self._held = []          # (url, model), in the order asked
+        self.record = Path(record) if record is not None else None
 
     def url_for(self, settings_url):
         return settings_url
 
+    def held(self):
+        with self._held_lock:
+            return list(self._held)
+
+    def _hold(self, url, model, on):
+        with self._held_lock:
+            key = (url, model)
+            if on and key not in self._held:
+                self._held.append(key)
+            elif not on and key in self._held:
+                self._held.remove(key)
+            else:
+                return
+            self._write()
+
+    def _write(self):
+        """The record, as held is now; none when nothing is held. Called with _held_lock."""
+        if self.record is None:
+            return
+        try:
+            if self._held:
+                import json
+                part = self.record.with_name(self.record.name + ".part")
+                part.write_text(json.dumps({"pid": os.getpid(), "models": [{"url": u, "model": m} for u, m in self._held]}),
+                                encoding="utf-8")
+                os.replace(part, self.record)
+            else:
+                self.record.unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"llm: what is loaded in LM Studio could not be written down: {exc!r}", flush=True)
+
+    def _let_go_of(self, url, model):
+        """With _life held."""
+        from . import lmstudio
+        result = lmstudio.release(url, model)
+        if result is not None:
+            self._hold(url, model, False)
+        return result
+
     def ensure(self, url, model):
         from . import lmstudio
+        self._hold(url, model, True)   # before it starts: a closing that cannot wait for it still knows of it
         with self._life:
-            return lmstudio.ensure(url, model)
+            for other in self.held():
+                if other != (url, model):
+                    self._let_go_of(*other)
+            problem = lmstudio.ensure(url, model)
+            if problem is not None and lmstudio.loaded(url, model) is False:
+                self._hold(url, model, False)   # none of it loaded: nothing of this Hub's to let go
+            return problem
 
     def release(self, url, model):
-        from . import lmstudio
         with self._life:
-            return lmstudio.release(url, model)
+            return self._let_go_of(url, model)
+
+    def release_held(self):
+        """Lets go of all this Hub holds, and only that. True: something was let go and all is known gone; False:
+        nothing held, or none of it loaded; None: some of it not known to be let go."""
+        with self._life:
+            results = [self._let_go_of(url, model) for url, model in self.held()]
+        if any(result is None for result in results):
+            return None
+        return any(results)

@@ -183,52 +183,55 @@ if ($windows.Count) {
     Note "Hub window closed."
 }
 
-# The language model a Hub could not say it let go of, unloaded here once the Hub is gone: only LM Studio's, and only
-# the very address and model this Hub used (review of P3AW: it took 127.0.0.1:1234 and the settings' name, whatever
-# the Hub used, and said "unloaded" without looking). A Hub that answered says it, and what (model_left). One that did
-# not: by its settings, and only when it would have loaded it (the assistant on, understanding with the model) and
-# runs on LM Studio; a Hub with its own llama-server (--llm-server) needs none, as that server goes with the Hub.
-$leftUrl = $null
-$leftModel = $null
-if ($running -and $answered -and $done.model_unsure -and $done.model_left) {
-    $leftUrl = "$($done.model_left.url)"
-    $leftModel = "$($done.model_left.model)"
-} elseif ($running -and -not $answered -and -not @($target | Where-Object { $_.CommandLine -match '--llm-server|--no-voice' }).Count) {
-    try {
-        $settings = Get-Content (Join-Path $DataDir "settings.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($settings.voice.enabled -and $settings.voice.understand_with_llm) {
-            $leftUrl = "$($settings.voice.llm_url)"
-            $leftModel = "$($settings.voice.llm_model)"
-        }
-    } catch {}
-}
-if ($leftUrl -and $leftModel) {
-    $base = ($leftUrl -split '/v1')[0].TrimEnd('/')
-    function Model-Loaded {
-        # $true, $false, or $null when LM Studio's list could not be read
-        try {
-            $models = Invoke-RestMethod -Uri "$base/api/v0/models" -TimeoutSec 3
-            return [bool](@($models.data) | Where-Object { $_.id -eq $leftModel -and $_.state -eq "loaded" })
-        } catch { return $null }
+# The language model a Hub had LM Studio load and could not say it let go of, unloaded here once the Hub is gone. Only
+# what that very Hub process wrote down (llm-loaded-<its process id>.json beside its settings, written since it started),
+# answered or not; only through this computer's own LM Studio, the one lms speaks to; and said unloaded only once LM
+# Studio's list, read, shows it is not loaded. A Hub with its own llama-server writes none: that server goes with the
+# Hub's job. By the settings' name and 127.0.0.1:1234, it could unload what this Hub had never loaded, or another
+# program's (reviews of P3AW, P3AX).
+function Model-Loaded([string]$base, [string]$name) {
+    # $true or $false by LM Studio's own list; $null when no list could be read
+    try { $models = Invoke-RestMethod -Uri "$base/api/v0/models" -TimeoutSec 3 } catch { return $null }
+    if ($null -eq $models -or -not ($models.PSObject.Properties.Name -contains 'data') -or $models.data -isnot [array]) {
+        return $null
     }
-    $lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
-    $was = Model-Loaded
-    if ($was -eq $true) {
-        # lms speaks to this computer's own LM Studio: a Hub that used another address is told about, not unloaded
-        if ($base -notmatch '^https?://(127\.0\.0\.1|localhost):1234$') {
-            Note "The language model $leftModel may still be loaded in LM Studio at $base; unload it there."
+    return [bool](@($models.data) | Where-Object { $_.id -eq $name -and $_.state -eq "loaded" })
+}
+$lms = Join-Path $env:USERPROFILE ".lmstudio\bin\lms.exe"
+foreach ($p in $target) {
+    $record = Join-Path $DataDir ("llm-loaded-{0}.json" -f $p.ProcessId)
+    if (-not (Test-Path -LiteralPath $record)) { continue }
+    # an earlier process's of the same id is not this one's
+    if ($p.CreationDate -and (Get-Item -LiteralPath $record).LastWriteTime -lt $p.CreationDate) { continue }
+    try { $left = Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+    if ([int]$left.pid -ne [int]$p.ProcessId) { continue }
+    $keep = $false   # some of it not known to be gone: the record stays
+    foreach ($m in @($left.models)) {
+        $base = ("$($m.url)" -split '/v1')[0].TrimEnd('/')
+        $name = "$($m.model)"
+        $was = Model-Loaded $base $name
+        if ($was -eq $false) { continue }
+        if ($null -eq $was) {
+            Note "LM Studio's list at $base could not be read: the language model $name may still be loaded there."
+            $keep = $true
+        } elseif ($base -notmatch '^https?://(127\.0\.0\.1|localhost):1234$') {
+            Note "The language model $name may still be loaded in LM Studio at $base; unload it there."
+            $keep = $true
         } elseif (-not (Test-Path $lms)) {
-            Note "The language model $leftModel is still loaded in LM Studio, and its lms tool is not there to unload it."
+            Note "The language model $name is still loaded in LM Studio, and its lms tool is not there to unload it."
+            $keep = $true
         } else {
-            & $lms unload $leftModel 2>$null | Out-Null
+            & $lms unload $name 2>$null | Out-Null
             $code = $LASTEXITCODE
-            if ((Model-Loaded) -eq $false) {
-                Note "Language model unloaded from LM Studio."
+            if ((Model-Loaded $base $name) -eq $false) {
+                Note "Language model $name unloaded from LM Studio."
             } else {
-                Note "The language model $leftModel may still be loaded in LM Studio (lms unload exit $code); unload it there."
+                Note "The language model $name may still be loaded in LM Studio (lms unload exit $code); unload it there."
+                $keep = $true
             }
         }
     }
+    if (-not $keep) { Remove-Item -LiteralPath $record -ErrorAction SilentlyContinue }
 }
 
 $still = @(Hub-Processes).Count + @(Hub-Listening).Count

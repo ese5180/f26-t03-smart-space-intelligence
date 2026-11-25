@@ -277,22 +277,39 @@ int __wrap_memfault_zephyr_fota_start(void)
 		return -EPERM;
 	}
 	if (!cloud_take_slot()) { return -EBUSY; }
-	/* What the SDK keeps of a cloud download that did not finish (its DFU target and offset) no longer matches the
-	 * slot once a Hub has written it, and a release at the same address went on from that offset over the Hub's bytes
-	 * (review of P3AW). Every check starts the cloud's download from 0: dfu_target_reset() forgets it and erases the
-	 * slot's first page. The slot is the cloud's now, and holds neither a trial's way back nor an image waiting to
-	 * start (cloud_take_slot); -EACCES: nothing kept. Only a download cut off within this boot is lost; none is kept
-	 * across a restart (no DFU_TARGET_STREAM_SAVE_PROGRESS). */
-	int forgot = dfu_target_reset();
-	if (forgot != 0 && forgot != -EACCES) {
-		LOG_ERR("Memfault release check stopped: an earlier download could not be forgotten: %d", forgot);
-		cloud_give_slot();
-		return forgot;
-	}
 	int release = __real_memfault_zephyr_fota_start();
 	/* 1: downloading, and its end gives the slot back; anything else started nothing */
 	if (release != 1) { cloud_give_slot(); }
 	return release;
+}
+
+int __real_fota_download_any(const char *host, const char *file, const int *sec_tag_list, uint8_t sec_tag_count,
+			      uint8_t pdn_id, size_t fragment_size);
+
+/* Memfault's only way into the download itself, once its check has found a release (linked with --wrap): what the SDK
+ * keeps of a cloud download that did not finish (its DFU target and offset) no longer matches the slot once a Hub has
+ * written it, and a release at the same address went on from that offset over the Hub's bytes (review of P3AW). So
+ * every download starts from 0: dfu_target_reset() forgets it and erases the slot's first page. Only here, with a
+ * release to write: done before the check, it erased a Hub's image not yet marked when there was no release, or the
+ * check failed (review of P3AX). The slot is the cloud's (checked again), and holds neither a trial's way back nor an
+ * image waiting to start (cloud_take_slot); -EACCES: nothing kept. Only a download cut off within this boot is lost;
+ * none is kept across a restart (no DFU_TARGET_STREAM_SAVE_PROGRESS). */
+int __wrap_fota_download_any(const char *host, const char *file, const int *sec_tag_list, uint8_t sec_tag_count,
+			     uint8_t pdn_id, size_t fragment_size)
+{
+	k_mutex_lock(&slot_lock, K_FOREVER);
+	bool ours = slot_holder == SLOT_CLOUD;
+	k_mutex_unlock(&slot_lock);
+	if (!ours) {
+		LOG_ERR("Memfault download refused: the second slot is not the cloud's");
+		return -EBUSY;
+	}
+	int forgot = dfu_target_reset();
+	if (forgot != 0 && forgot != -EACCES) {
+		LOG_ERR("Memfault download stopped: an earlier download could not be forgotten: %d", forgot);
+		return forgot;
+	}
+	return __real_fota_download_any(host, file, sec_tag_list, sec_tag_count, pdn_id, fragment_size);
 }
 #endif
 

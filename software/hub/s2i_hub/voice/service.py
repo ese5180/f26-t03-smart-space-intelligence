@@ -27,6 +27,7 @@ from . import brain, llm, lmstudio, replies, room_facts
 from . import understand as U
 from .assistant import CONFIRM_MS, HEARING_MOST_MS, Assistant
 from .gateway_link import GatewayLink
+from .llamaserver import let_go
 from .link import MIC_PLAYING, RATE, find_port
 from .worker_client import WorkerClient, missing
 
@@ -377,7 +378,7 @@ class VoiceService:
                 # shut down while it loaded: a later assistant settles the model; with none (the assistant turned off),
                 # it is let go here, not left on the graphics card
                 if self.llm_loaded and not self._superseded():
-                    await asyncio.to_thread(backend.release, url, model)
+                    await asyncio.to_thread(let_go, backend, url, model)
                 self._ready_for, self.llm_loaded = None, False
                 return False
             # its first request after loading is not a sentence's: warmed, a sentence's time is its own (11/25)
@@ -392,7 +393,7 @@ class VoiceService:
             return True
         self.llm_problem = None
         self._ready_for, self.llm_loaded = None, False
-        await asyncio.to_thread(backend.release, url, model)
+        await asyncio.to_thread(let_go, backend, url, model)
         return False
 
     def _model_key(self):
