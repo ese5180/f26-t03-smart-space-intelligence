@@ -616,6 +616,11 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "UF2_WAIT_S", .05).start()
         mock.patch.object(workshop, "touch", self.touched.append).start()
 
+    def radar_serial(self):
+        """The radar's board and its drive by the same USB serial number, as Windows says (never this computer's own)."""
+        mock.patch.object(workshop, "port_serial", lambda port: "SERIAL-COM8").start()
+        mock.patch.object(workshop, "usb_drive_serials", lambda: {workshop.drive_letter(self.drive): "SERIAL-COM8"}).start()
+
     def plugged(self, ports, drives=None, radars=None, audio=(), gone=(), drive_owner=None):
         """drives: what is there before any touch; by default the touched board's port goes, its drive appears, and the
         port comes back once a file is on the drive. radars: the ports whose log says radar (by default the first).
@@ -631,7 +636,7 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "port_serial", lambda port: f"SERIAL-{port}").start()
         owner = drive_owner if drive_owner is not None else (f"SERIAL-{radars[0]}" if radars else "")
         mock.patch.object(workshop, "usb_drive_serials",
-                          lambda: {} if owner == "" else {workshop.drive_letter(self.drive): owner}).start()
+                          lambda: {} if owner == "" else None if owner == "NONE" else {workshop.drive_letter(self.drive): owner}).start()
         mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else
                           ([self.drive] if self.touched and not written() else [])).start()
 
@@ -693,10 +698,19 @@ class RadarNode(Bench):
         self.assertIn("Windows did not say", result["words"])
         self.assertFalse(any(self.drive.iterdir()))
 
-    async def test_alone_a_drive_windows_says_nothing_of_is_the_radars(self):
+    async def test_alone_a_drive_windows_says_nothing_of_is_not_written_either(self):
+        """Review of P3AS: alone, a drive with no owner said was written; another board's could have come first."""
         self.plugged(["COM8"], drive_owner="")
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
-        self.assertTrue(result["good"], result)
+        self.assertIn("Windows did not say", result["words"])
+        self.assertIn("copy radar.uf2 onto it", result["words"])
+        self.assertFalse(any(self.drive.iterdir()))
+
+    async def test_where_windows_cannot_say_the_radar_is_not_restarted(self):
+        self.plugged(["COM8"], drive_owner="NONE")
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("not written automatically", result["words"])
+        self.assertEqual(self.touched, [], "left running, not in its bootloader")
 
     async def test_a_drive_that_comes_while_the_radar_is_looked_for_stops_the_write(self):
         """Review of P3AR: looked at again just before the restart."""
@@ -739,6 +753,7 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "xiao_boards", lambda: {"COM8"}).start()
         mock.patch.object(workshop, "xiao_ports", lambda: ["COM8"]).start()
         mock.patch.object(workshop, "xiao_app_ports", lambda: ["COM8"]).start()
+        self.radar_serial()
         mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertIn("may not be the radar's", result["words"])
@@ -749,6 +764,7 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "xiao_boards", lambda: {"COM8"}).start()
         mock.patch.object(workshop, "xiao_ports", lambda: [] if self.touched else ["COM8"]).start()
         mock.patch.object(workshop, "xiao_app_ports", lambda: [] if self.touched else ["COM8"]).start()
+        self.radar_serial()
         mock.patch.object(workshop, "uf2_drives", lambda: [self.drive] if self.touched and not any(self.drive.iterdir()) else []).start()
         result = await self.finish(self.workshop(), "radar", image="radar.uf2")
         self.assertFalse(result["good"])

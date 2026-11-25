@@ -103,7 +103,7 @@ EXAMPLES = [
 ]
 
 
-async def think(text, url, model, room_facts, client=None, history=()):
+async def think(text, url, model, room_facts, client=None, history=(), timeout=TIMEOUT_S):
     """The model's answer as a dict with intent, light, room and say, or None if it could not give one. history is
     the conversation just before, as (what they said, intent, what it said back), oldest first, so that "and make it
     brighter" or "yes, do that" follow on."""
@@ -119,7 +119,7 @@ async def think(text, url, model, room_facts, client=None, history=()):
                          {"role": "user", "content": text}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": SCHEMA}}}
     own = client is None
-    client = client or httpx.AsyncClient(timeout=TIMEOUT_S)
+    client = client or httpx.AsyncClient(timeout=timeout)
     try:
         reply = await client.post(url.rstrip("/") + "/chat/completions", json=body)
         reply.raise_for_status()

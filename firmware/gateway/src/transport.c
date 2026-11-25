@@ -50,8 +50,10 @@ LOG_MODULE_REGISTER(s2i_transport, LOG_LEVEL_INF);
 #define RADAR_POWER_LEN 2
 #define KEEP_IMAGE 136      /* from 0.3.21: format 1, major, minor, patch, build id (8): the Hub has seen this build running */
 #define CLOUD_UPDATES 137   /* from 0.3.22: format 1, allow 1/0: the Hub's switch for Memfault installing releases (B-058) */
-#define CLOUD_STATE 12      /* from 0.3.22: format 1, allowed now 1/0; on each switch and with every IDENTITY */
+#define CLOUD_STATE 12      /* from 0.3.22: format 1, allowed now 1/0, kept in flash 1/0; on each switch and with
+                             * every IDENTITY */
 #define CLOUD_LEN 2
+#define CLOUD_STATE_LEN 3
 #define KEEP_IMAGE_LEN 12
 #define RADAR_STATE_LEN 3
 #define TCP_PAYLOAD_MAX S2I_AUDIO_DOWN_FRAME_MAX /* the longest the Hub sends: an audio frame */
@@ -617,7 +619,7 @@ static void send_radar_state(void)
 
 static void send_cloud_state(void)
 {
-	uint8_t state[CLOUD_LEN] = {1, s2i_cloud_updates_allowed()};
+	uint8_t state[CLOUD_STATE_LEN] = {1, s2i_cloud_updates_allowed(), s2i_cloud_updates_kept()};
 	send_packet(CLOUD_STATE, state, sizeof(state));
 }
 
@@ -687,7 +689,7 @@ static void process_input(const uint8_t *packet, int len, const struct sockaddr_
 	} else if (packet[5] == CLOUD_UPDATES && registered(sender) && len == LAN_HEADER + CLOUD_LEN &&
 		   packet[LAN_HEADER] == 1 && packet[LAN_HEADER + 1] <= 1) {
 		/* Kept until a Hub switches it again, restarts included (the user, 11/25; B-058) */
-		s2i_cloud_updates_set(packet[LAN_HEADER + 1]);
+		(void)s2i_cloud_updates_set(packet[LAN_HEADER + 1]);   /* not kept yet: said, and the Hub tells it again */
 		send_cloud_state();
 	} else if (packet[5] == AUDIO_COMMAND && registered(sender) && len > LAN_HEADER &&
 		   len <= LAN_HEADER + S2I_AUDIO_DOWN_FRAME_MAX) {

@@ -798,7 +798,7 @@
         <section class="card">
           <h3>Gateway software</h3>
           <label class="switch"><input type="checkbox" id="set-cloud-updates"> Let Memfault install new gateway software by itself</label>
-          <p class="hint">Off: new gateway software goes in through this Hub (Software), which checks it first. On: a gateway installs a newer release deployed on Memfault within the hour. Gateways from 0.3.22 follow this switch.</p>
+          <p class="hint">Off: new gateway software goes in through this Hub (Software), which checks it first; a release already downloading from Memfault is stopped, and one that finishes is not installed. On: a gateway installs a newer release deployed on Memfault within the hour. Only gateways from 0.3.22 follow this switch: the versions this Hub carries now (up to 0.3.21) still install from Memfault.</p>
           <p class="hint" id="set-cloud-status" role="status"></p>
         </section>
         <section class="card">

@@ -26,6 +26,10 @@
 #include <memfault/core/build_info.h>
 #include <memfault/core/platform/device_info.h>
 #include <memfault/panics/coredump.h>
+#include <memfault/core/platform/core.h>
+#include <net/fota_download.h>
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/storage/flash_map.h>
 #include <psa/crypto.h>
 #include "services.h"
 #ifdef CONFIG_S2I_TRANSPORT
@@ -106,6 +110,9 @@ static int64_t quick_sent_ms;
 static bool first_check = true;   /* the first Memfault release check since this boot */
 static atomic_t cloud_allowed;                 /* the Hub's switch: 0, off, until flash or a Hub says otherwise */
 static atomic_t cloud_kept = ATOMIC_INIT(-1);  /* as last written to flash; -1 not known */
+/* One switch, one save and one answer at a time: the upload thread's retry of an earlier "on" could land after a Hub's
+ * "off" had been answered, and come back on at the next restart (review of P3AS) */
+static K_MUTEX_DEFINE(cloud_lock);
 
 #ifdef CONFIG_SETTINGS
 static int cloud_setting(const char *name, size_t len, settings_read_cb read, void *arg)
@@ -122,20 +129,28 @@ static int cloud_setting(const char *name, size_t len, settings_read_cb read, vo
 SETTINGS_STATIC_HANDLER_DEFINE(s2i_cloud, "s2i_cloud", NULL, cloud_setting, NULL, NULL);
 #endif
 
-/* Tried again at each upload round until it is in flash, like the radar switch. */
-static void save_cloud_switch(void)
+/* Tried again at each upload round until it is in flash, like the radar switch. Called with cloud_lock held. */
+static int save_cloud_switch_locked(void)
 {
 #ifdef CONFIG_SETTINGS
 	atomic_val_t allow = atomic_get(&cloud_allowed);
-	if (atomic_get(&cloud_kept) == allow) { return; }
+	if (atomic_get(&cloud_kept) == allow) { return 0; }
 	uint8_t value = allow;
 	int err = settings_save_one("s2i_cloud/allow", &value, sizeof(value));
 	if (err) {
 		LOG_WRN("cloud update switch not kept in flash: %d; trying again", err);
-		return;
+		return err;
 	}
 	atomic_set(&cloud_kept, allow);
 #endif
+	return 0;
+}
+
+static void save_cloud_switch(void)
+{
+	k_mutex_lock(&cloud_lock, K_FOREVER);
+	(void)save_cloud_switch_locked();
+	k_mutex_unlock(&cloud_lock);
 }
 
 bool s2i_cloud_updates_allowed(void)
@@ -143,10 +158,46 @@ bool s2i_cloud_updates_allowed(void)
 	return atomic_get(&cloud_allowed) == 1;
 }
 
-void s2i_cloud_updates_set(bool allow)
+bool s2i_cloud_updates_kept(void)
 {
+	return atomic_get(&cloud_kept) == atomic_get(&cloud_allowed);
+}
+
+int s2i_cloud_updates_set(bool allow)
+{
+	k_mutex_lock(&cloud_lock, K_FOREVER);
 	atomic_set(&cloud_allowed, allow ? 1 : 0);
-	save_cloud_switch();
+	int err = save_cloud_switch_locked();
+	k_mutex_unlock(&cloud_lock);
+	if (!allow) {
+		/* a release already downloading stops: off means no release goes in round the Hub (review of P3AS) */
+		int cancelled = fota_download_cancel();
+		LOG_INF("cloud updates off; download cancel result=%d", cancelled);
+	}
+	return err;
+}
+
+/* Memfault's own handling restarts into a downloaded release at once. Switched off while it downloaded, the release is
+ * not installed: the second slot is erased, so no later restart starts it either (review of P3AS). */
+void memfault_fota_download_callback(const struct fota_download_evt *evt)
+{
+	switch (evt->id) {
+	case FOTA_DOWNLOAD_EVT_FINISHED:
+		if (s2i_cloud_updates_allowed()) {
+			LOG_INF("Memfault release downloaded: restarting to install it");
+			memfault_platform_reboot();
+		} else {
+			int err = boot_erase_img_bank(PARTITION_ID(slot1_partition));
+			LOG_WRN("Memfault release downloaded after cloud updates were switched off: not installed, erase=%d", err);
+		}
+		break;
+	case FOTA_DOWNLOAD_EVT_ERROR:
+	case FOTA_DOWNLOAD_EVT_CANCELLED:
+		LOG_WRN("Memfault release download ended without installing: event %d", evt->id);
+		break;
+	default:
+		break;
+	}
 }
 static struct net_mgmt_event_callback scan_cb;
 K_SEM_DEFINE(scan_done, 0, 1);
@@ -660,9 +711,12 @@ static void upload_worker(void *a, void *b, void *c)
 
 			first_check = false;
 			save_cloud_switch();
+			k_mutex_lock(&cloud_lock, K_FOREVER);
+			bool allowed = s2i_cloud_updates_allowed();
+			k_mutex_unlock(&cloud_lock);
 			if (wait) {
 				LOG_WRN("Memfault release check waits an hour: the last restart was unexpected");
-			} else if (!s2i_cloud_updates_allowed()) {
+			} else if (!allowed) {
 				/* the Hub has not allowed it: a release goes in through the Hub, which checks it first (B-058) */
 				LOG_INF("Memfault release check skipped: cloud updates are off in the Hub");
 			} else {

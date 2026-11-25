@@ -38,7 +38,7 @@ ASKING = "The assistant has just asked them: are you all right, do you need help
 AWAKE = "They have just called the assistant by name, so the sentence is meant for it."
 
 
-async def ask(text, url, model, asking=False, client=None):
+async def ask(text, url, model, asking=False, client=None, timeout=TIMEOUT_S):
     """The meaning of text, or Meaning("unclear") if the model cannot say."""
     context = ASKING if asking else AWAKE
     # reasoning_effort "none": Qwen3.5 thinks by default, which took 3 to 9 s and left no answer within max_tokens;
@@ -47,7 +47,7 @@ async def ask(text, url, model, asking=False, client=None):
             "messages": [{"role": "system", "content": PROMPT.format(context=context)}, {"role": "user", "content": text}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "meaning", "schema": SCHEMA}}}
     own = client is None
-    client = client or httpx.AsyncClient(timeout=TIMEOUT_S)
+    client = client or httpx.AsyncClient(timeout=timeout)
     try:
         reply = await client.post(url.rstrip("/") + "/chat/completions", json=body)
         reply.raise_for_status()

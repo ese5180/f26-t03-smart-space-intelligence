@@ -218,16 +218,18 @@ DRIVE_SERIALS = ("Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceT
 def usb_drive_serials():
     """Each USB disk's drive letter and its USB serial number, as Windows has them: {"G:": "606EDDDDA333352D"}. A
     XIAO's bootloader drive carries the serial number its own program's port has (seen 11/25: COM8 and drive G: of the
-    radar's board, both 606EDDDDA333352D), which is what ties the drive to the radar's board (review of P3AR). {} when
-    Windows does not say."""
+    radar's board, both 606EDDDDA333352D), which is what ties the drive to the radar's board (review of P3AR). None
+    when Windows does not say: no disk at all is {}."""
     if sys.platform != "win32":
-        return {}
+        return None
     try:
         done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", DRIVE_SERIALS],
                               capture_output=True, text=True, timeout=30, creationflags=HIDDEN)
+        if done.returncode != 0:
+            return None
         items = json.loads(done.stdout or "[]")
     except (OSError, subprocess.SubprocessError, ValueError):
-        return {}
+        return None
     found = {}
     for item in [items] if isinstance(items, dict) else items if isinstance(items, list) else []:
         serial = str(item.get("serial") or "").strip()
@@ -829,6 +831,11 @@ class Workshop:
         radar = radars[0]
         radar_serial = port_serial(radar)
         others = set(xiao_app_ports()) - {radar}
+        # Whose the drive is, by its USB serial number, is known before the restart or nothing is restarted: with no
+        # way to tell, the first drive to appear was taken for the radar's, whichever board it was (review of P3AS)
+        if not radar_serial or usb_drive_serials() is None:
+            raise ValueError("Windows does not say which XIAO a drive belongs to here, so the radar's XIAO is not written "
+                             "automatically. Nothing was changed")
         if uf2_drives():
             # one came while the radar was looked for: it would be taken for the radar's (review of P3AR)
             raise ValueError("A XIAO started its bootloader meanwhile, and the Hub cannot tell which node it is. Unplug it "
@@ -852,11 +859,18 @@ class Workshop:
         # Whose the drive is, by its USB serial number: a new drive whose board was not known yet, with the radar's port
         # gone and the others' there, was taken for the radar's (review of P3AR). Not said, with other XIAOs plugged in,
         # nothing is written; with the radar's alone, the drive can only be its.
-        owner = usb_drive_serials().get(drive_letter(drives[0]))
-        if owner is None and others:
-            raise ValueError("Windows did not say whose the drive that appeared is, so nothing was written. Unplug the "
-                             "light and speaker nodes' XIAOs for the write")
-        if owner is not None and (not radar_serial or owner.upper() != radar_serial.upper()):
+        owner = None
+        for _ in range(int(UF2_WAIT_S / TOUCH_S)):   # Windows lists a new disk a moment after its drive letter
+            owner = (usb_drive_serials() or {}).get(drive_letter(drives[0]))
+            if owner is not None:
+                break
+            time.sleep(TOUCH_S)
+        if owner is None:
+            # one board or several: never written by a guess (review of P3AS). It waits in its bootloader, open as a
+            # drive: copying the file onto it by hand, or unplugging it and plugging it back in, ends that
+            raise ValueError(f"Windows did not say whose the drive {drive_letter(drives[0])} is, so nothing was written. "
+                             f"If it is the radar's XIAO, copy {path.name} onto it, or unplug it and plug it back in")
+        if owner.upper() != radar_serial.upper():
             raise ValueError("The drive that appeared is not the radar's XIAO, so nothing was written. Try again")
         self.say(f"Writing {path.name}")
         try:

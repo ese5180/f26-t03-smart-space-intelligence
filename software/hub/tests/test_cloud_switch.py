@@ -31,8 +31,9 @@ class Protocol(unittest.TestCase):
     def test_the_switch_and_what_comes_back(self):
         self.assertEqual(p.encode_cloud_updates(True), bytes([1, 1]))
         self.assertEqual(p.encode_cloud_updates(False), bytes([1, 0]))
-        self.assertTrue(p.decode(p.envelope(p.CLOUD_STATE, bytes([1, 1])))["allowed"])
-        for bad in (bytes([1, 2]), bytes([2, 0]), bytes([1])):
+        said = p.decode(p.envelope(p.CLOUD_STATE, bytes([1, 1, 0])))
+        self.assertEqual((said["allowed"], said["kept"]), (True, False))
+        for bad in (bytes([1, 2, 1]), bytes([2, 0, 1]), bytes([1, 0]), bytes([1, 0, 2])):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 p.decode(p.envelope(p.CLOUD_STATE, bad))
 
@@ -51,9 +52,9 @@ class Switch(unittest.TestCase):
         self.hub.states[self.state.id] = self.state
         self.source = self.hub.sources[self.state.id] = Source()
 
-    def answer(self, allowed, after_ms=500):
+    def answer(self, allowed, after_ms=500, kept=True):
         self.clock[0] += after_ms
-        self.hub.cloud_state[self.state.id] = {"allowed": allowed, "t_ms": self.clock[0]}
+        self.hub.cloud_state[self.state.id] = {"allowed": allowed, "kept": kept, "t_ms": self.clock[0]}
         self.hub._send_cloud_updates(self.state, self.clock[0])
 
     def test_off_by_default_and_told_once_a_session(self):
@@ -64,7 +65,20 @@ class Switch(unittest.TestCase):
         self.assertEqual(self.source.switches(), [0], "asked already, not answered yet: not every packet")
         self.answer(False)
         self.assertEqual(self.source.switches(), [0], "it says what was asked")
-        self.assertEqual(self.hub.cloud_updates("gw-1"), False)
+        self.assertEqual(self.hub.cloud_updates("gw-1"), {"allowed": False, "kept": True})
+
+    def test_off_but_not_kept_in_its_flash_is_told_again(self):
+        """Review of P3AS: it answered off from memory while its flash still said on; a restart turned it back on."""
+        self.hub._send_cloud_updates(self.state, self.clock[0])
+        self.answer(False, kept=False)
+        self.assertEqual(self.source.switches(), [0], "not at once")
+        self.clock[0] += H.RADAR_RESEND_MS + 1
+        self.hub._send_cloud_updates(self.state, self.clock[0])
+        self.assertEqual(self.source.switches(), [0, 0], "again, so it tries to keep it")
+        self.answer(False, kept=True)
+        self.clock[0] += H.RADAR_RESEND_MS + 1
+        self.hub._send_cloud_updates(self.state, self.clock[0])
+        self.assertEqual(self.source.switches(), [0, 0], "kept: done")
 
     def test_a_gateway_that_says_otherwise_is_told_again(self):
         self.hub._send_cloud_updates(self.state, self.clock[0])
@@ -87,9 +101,9 @@ class Switch(unittest.TestCase):
         self.hub.update_settings({"cloud_updates": True})
         self.assertEqual(self.source.switches(), [0, 1])
         self.answer(True)
-        self.assertEqual(self.hub.cloud_updates("gw-1"), True)
+        self.assertEqual(self.hub.cloud_updates("gw-1"), {"allowed": True, "kept": True})
         snapshot = next(g for g in self.hub.snapshot()["gateways"] if g["id"] == "gw-1")
-        self.assertTrue(snapshot["cloud_updates"])
+        self.assertEqual(snapshot["cloud_updates"], {"allowed": True, "kept": True})
 
     def test_a_new_session_is_told_again(self):
         self.hub._send_cloud_updates(self.state, self.clock[0])

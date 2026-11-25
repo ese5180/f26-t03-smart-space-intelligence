@@ -223,14 +223,16 @@ export class SettingsPage {
 
   // What each gateway says of Memfault installing releases by itself (gateway 0.3.22 on; B-058).
   cloudStatus(hub) {
-    const said = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway').map((g) => {
+    const lines = (hub?.gateways ?? []).filter((g) => g.kind === 'gateway').map((g) => {
       const name = g.board?.name ?? g.id;
-      const state = g.cloud_updates === true ? 'installs from Memfault' : g.cloud_updates === false ? 'waits for this Hub'
-        : g.connected ? 'has not said (software before 0.3.22 installs from Memfault)' : 'not connected';
+      const said = g.cloud_updates;
+      const state = !said ? (g.connected ? 'has not said (software before 0.3.22 installs from Memfault)' : 'not connected')
+        : !said.kept ? 'switched, not yet kept in its memory; told again'
+        : said.allowed ? 'installs from Memfault' : 'waits for this Hub';
       return `${name}: ${state}.`;
     });
     const line = $('set-cloud-status');
-    const words = said.join(' ');
+    const words = lines.join(' ');
     if (line.textContent !== words) line.textContent = words;
   }
 

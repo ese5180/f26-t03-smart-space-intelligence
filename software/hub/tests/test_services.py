@@ -897,6 +897,25 @@ class RecordKeeping(unittest.TestCase):
         self.assertFalse(self.old.exists(), "the oldest gave way to the room")
         self.assertIsNone(self.hub.recordings_due, "nothing left to ask about")
 
+    def test_a_yes_deletes_only_the_files_shown_not_one_put_in_their_place(self):
+        """Review of P3AS (P0): a shown recording was put back with other contents under its name and entered again;
+        the old token deleted it."""
+        from s2i_hub import store
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.tidy_records()
+        token = self.hub.recordings_due["token"]
+        # another recording in its place, under the same name, entered as the Hub's own and as old
+        self.old.write_text('{"another": true}', encoding="utf-8")
+        os.utime(self.old, (time.time() - 10 * 86400, time.time() - 10 * 86400))
+        self.hub.adopt_earlier_recordings()
+        listed = store.recordings_in(self.hub.recorder.directory)
+        if self.old in listed["earlier"] or self.old not in listed["own"]:
+            store.adopt_earlier(self.hub.recorder.directory, None)
+        with self.assertRaises(ValueError):
+            self.hub.delete_due_recordings(token)
+        self.assertTrue(self.old.exists(), "not the one agreed to")
+        self.assertEqual(self.old.read_text(encoding="utf-8"), '{"another": true}')
+
     def test_kept_for_good_they_may_take_90_percent_of_the_disk_and_leave_10_free(self):
         """The user, 11/25: "录像最多占硬盘的 90%", the oldest replaced past it; the disk keeps a tenth free."""
         import collections

@@ -350,7 +350,7 @@ class Hub:
         self.alert_states = {}    # room -> the latest alert's message to staff: alert_state()
         self.alert_count = 0      # each alert's id, which its messages carry
         self.recordings_due = None   # recordings past the days kept, asked about on the page before they go (11/25)
-        self._due_names = set()      # their names, what a yes from the page deletes
+        self._due_names = {}         # each one's name and what was known of it when shown: what a yes deletes
         self.message_count = 0    # each message to staff, numbered in the order begun
         self.faults = {}          # part of the once-a-second work -> when its fault was last logged
         self.told = {}            # gateway -> {since_ms, last_ms, times}: staff told and nobody has said they looked
@@ -458,7 +458,7 @@ class Hub:
         if state.kind == "gateway" and packet.get("kind") == protocol.RADAR_STATE and "invalid" not in packet and t_ms is None:
             self._radar_state(state, packet, now)
         if state.kind == "gateway" and packet.get("kind") == protocol.CLOUD_STATE and "invalid" not in packet and t_ms is None:
-            self.cloud_state[state.id] = {"allowed": packet["allowed"], "t_ms": now}
+            self.cloud_state[state.id] = {"allowed": packet["allowed"], "kept": packet["kept"], "t_ms": now}
             self._send_cloud_updates(state, now)
         if state.kind == "gateway" and packet.get("kind") == protocol.NODE_STATUS and "invalid" not in packet and t_ms is None:
             self._radar_frames(state, packet, now)
@@ -667,20 +667,22 @@ class Hub:
         known = self.cloud_state.get(state.id)
         last = self.cloud_sent.get(state.id)
         if not force:
-            if known is not None and known["allowed"] == wanted:
+            # as asked and kept in its flash: done. As asked but not kept yet, it would come back otherwise after a
+            # restart: told again after RADAR_RESEND_MS, which has it try to keep it again (review of P3AS)
+            if known is not None and known["allowed"] == wanted and known["kept"]:
                 return
             if last is not None and last[0] == wanted:
-                answered = known is not None and known["t_ms"] > last[1] + RADAR_ACK_MS
+                answered = known is not None and known["kept"] and known["t_ms"] > last[1] + RADAR_ACK_MS
                 if not answered and now - last[1] < RADAR_RESEND_MS:
                     return
         if source.send(protocol.CLOUD_UPDATES, protocol.encode_cloud_updates(wanted)):
             self.cloud_sent[state.id] = (wanted, now)
 
     def cloud_updates(self, gateway_id):
-        """For the page: whether this gateway's Memfault may install releases itself, as it last said; None before it
-        says (before 0.3.22 it never does)."""
+        """For the page: whether this gateway's Memfault may install releases itself and whether that is kept in its
+        flash, as it last said; None before it says (before 0.3.22 it never does)."""
         known = self.cloud_state.get(gateway_id)
-        return None if known is None else known["allowed"]
+        return None if known is None else {"allowed": known["allowed"], "kept": known["kept"]}
 
     def radar_wanted(self):
         """Whether the radar should be measuring: S²I switched on and sensing not paused (B-040)."""
@@ -2045,9 +2047,10 @@ class Hub:
             self.voice.speed(now["speed"])
         if self.voice and not restart and was.get("keep_loaded") != now.get("keep_loaded"):
             self.voice.keep_loaded(now.get("keep_loaded"))   # performance or energy saving (the user, 11/25)
-        if self.voice and not restart and (was["understand_with_llm"], was["llm_model"]) != (now["understand_with_llm"], now["llm_model"]):
-            self.voice.model_task = asyncio.create_task(self.voice._language_model())
-            self._spawn(self.voice.model_task, "loading the language model")
+        if self.voice and not restart and ((was["understand_with_llm"], was["llm_model"], was.get("llm_url"))
+                                           != (now["understand_with_llm"], now["llm_model"], now.get("llm_url"))):
+            # by the voice's one loader: a task of its own beside it loaded and let go at once (review of P3AS)
+            self.voice.settle_model()
 
     def acknowledge_care(self, gateway_id, by=""):
         """They are OK, from the Hub's screen; by is whoever says so, kept with it for whoever asks later (SEC-03)."""
@@ -2476,7 +2479,11 @@ class Hub:
             due = getattr(self, "recordings_due", None)
             if not due or due["token"] != token:
                 raise ValueError("the old recordings changed since they were shown")
-            gone = self._recordings_past_days(approved=set(self._due_names))
+            shown = dict(self._due_names)
+            self._recordings_past_days()   # what is there now, under the same lock
+            if self.recordings_due is None or self.recordings_due["token"] != token:
+                raise ValueError("the old recordings changed since they were shown")
+            gone = self._recordings_past_days(approved=shown)
             self._recordings_past_days()   # what is left past the days, asked about from now
             self.recorder.invalidate()
         return gone
@@ -2496,11 +2503,13 @@ class Hub:
     def _recordings_past_days(self, approved=None):
         """This Hub's own recordings older than the days kept (by their files' own times, which are the computer's),
         each only while every byte of it is what the Hub wrote (reviews P2V to P2Z). With ask_before_delete on, none
-        goes unless the user agreed to those very ones (approved, their names): they are asked about on the page
-        instead (recordings_due; the user, 11/25: "删除前询问")."""
+        goes unless the user agreed to those very ones (approved: each one's name and what was known of it when it was
+        shown, its size, time, file id and SHA-256): they are asked about on the page instead (recordings_due; the user,
+        11/25: "删除前询问"). A recording put in a shown one's place under its name, a different file, is not the one
+        agreed to and is not deleted (review of P3AS: the yes went by names, and deleted it)."""
         keep_days = self.settings["privacy"]["keep_days"]
         if not keep_days or not self.recorder.directory.is_dir():
-            self.recordings_due, self._due_names = None, set()
+            self.recordings_due, self._due_names = None, {}
             return []
         oldest = time.time() - keep_days * DAY_S
         writing = self.recorder.writing()
@@ -2513,15 +2522,16 @@ class Hub:
                 continue
             due.append((path, known))
         if approved is None and self.settings["privacy"].get("ask_before_delete", True):
-            names = sorted(path.name for path, _ in due)
-            self._due_names = set(names)
+            self._due_names = {path.name: dict(known) for path, known in due}
             self.recordings_due = {"files": len(due), "bytes": sum(known.get("bytes", 0) for _, known in due),
-                                   "days": keep_days, "token": earlier_token(names)} if due else None
+                                   "days": keep_days, "token": earlier_token(self._due_names)} if due else None
             return []
         gone, changed = [], []
         for path, known in due:
-            if approved is not None and path.name not in approved:
-                continue   # past the days since it was shown: asked about next
+            if approved is not None:
+                if approved.get(path.name) != known:
+                    continue   # not shown, or not the file that was shown under that name: asked about next
+                known = approved[path.name]   # deleted only while every byte is the one agreed to
             done = delete_if_same(path, known)
             if done == "changed":
                 changed.append(path.name)   # kept, as anybody's (review P2Y)

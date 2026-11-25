@@ -9,4 +9,8 @@ void s2i_services_upload_soon(void);
  * A release deployed on Memfault went in round the Hub's checks and its list of withdrawn releases (B-058; the user,
  * 11/25: a switch in the Hub, as for automatic updates). */
 bool s2i_cloud_updates_allowed(void);
-void s2i_cloud_updates_set(bool allow);
+/* Whether flash holds what is in effect: a switch not kept yet would come back otherwise after a restart. */
+bool s2i_cloud_updates_kept(void);
+/* The Hub's switch, kept in flash before it is answered; switched off, a release still downloading is stopped and one
+ * that finishes is not installed. Returns 0 when kept, or the flash error (tried again each upload round). */
+int s2i_cloud_updates_set(bool allow);
