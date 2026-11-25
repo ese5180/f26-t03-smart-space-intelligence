@@ -313,7 +313,7 @@ class StillCalling(unittest.TestCase):
             state = mock.Mock(kind="gateway", id="gw-1")
             state.care.watches = {}   # nobody being watched: a call for help makes nothing else real
             sent = []
-            hub._send_spoken = lambda state, words: sent.append(words)
+            hub._send_spoken = lambda state, words, *told: sent.append(words)
             hub._kept = lambda *args: False
             for now in (0, 5_000, 30_000, 59_000, 61_000, 90_000, 125_000):
                 hub._notes(state, [("care.called_again", {"track": None})], now)

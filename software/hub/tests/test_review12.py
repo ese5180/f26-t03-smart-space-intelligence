@@ -1128,6 +1128,56 @@ class PrivateAreas(unittest.TestCase):
             self.assertEqual(hub.told["gw-1"]["alert"], real, "the reminders are still the real one's")
             self.assertEqual([alert for _, _, alert in sent], [real, None], "the rehearsal's message settles nothing")
 
+    def test_a_rule_switched_off_does_not_answer_a_call_for_help(self):
+        """Review of P3AC: the night rule switched off ended a call for help nobody had looked at."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}
+            hub._judge_rehearsal(state, "care.called_again", {"track": None}, 147_000)
+            self.assertIn("gw-1", hub.help_open)
+            hub._judge_rehearsal(state, "care.cleared", {"rule": "night", "zone": None, "reason": "off"}, 150_000)
+            self.assertIn("gw-1", hub.help_open, "still nobody has looked")
+            hub._judge_rehearsal(state, "care.cleared", {"track": None, "reason": "acknowledged"}, 151_000)
+            self.assertNotIn("gw-1", hub.help_open)
+
+    def test_a_call_for_help_after_only_the_rehearsals_alarm_has_a_state_of_its_own(self):
+        """Review of P3AC: the rehearsal's message had gone; "help" told again went out urgent, failed, and the room
+        still said staff were told, of the rehearsal's alarm."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            state.care.watches = {}
+            sent = []
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append((urgent, alert))
+            hub._kept = lambda *args: False
+            hub.alert_states["gw-1"] = {"id": 7, "state": "sent", "since_ms": 0}
+            hub.alert_real["gw-1"] = False
+            hub.told["gw-1"] = {"since_ms": 143_400, "last_ms": 143_400, "times": 1, "alert": 7}
+            hub._notes(state, [("care.called_again", {"track": None})], 147_000)
+            current = hub.alert_states["gw-1"]
+            self.assertNotEqual(current["id"], 7, "a state of its own")
+            self.assertEqual(hub.told["gw-1"]["alert"], current["id"], "its reminders too")
+            self.assertEqual(sent, [(True, current["id"])], "its message settles its own state")
+
+    def test_looked_at_the_next_rehearsals_alarm_has_a_state_of_its_own(self):
+        """Review of P3AC: the real alarm looked at, the next rehearsal's went out settling nothing, the room still on the
+        real one's failure."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = mock.Mock(kind="gateway", id="gw-1")
+            sent = []
+            hub._deliver = lambda st, title, message, urgent, care=False, alert=None: sent.append(alert)
+            hub.told["gw-1"] = {"since_ms": 0, "last_ms": 0, "times": 1}
+            hub._send_alert(state, {"track": 1, "floor": True, "still_s": 120}, rehearsal=False)
+            real = hub.alert_states["gw-1"]["id"]
+            hub.alert_states["gw-1"]["state"] = "failed"
+            hub.looked.append(real)   # someone looked
+            hub.told["gw-1"] = {"since_ms": 300_000, "last_ms": 300_000, "times": 1}   # a new rehearsal's, afresh
+            hub._send_alert(state, {"track": 2, "floor": True, "still_s": 120}, rehearsal=True)
+            self.assertNotEqual(hub.alert_states["gw-1"]["id"], real)
+            self.assertEqual(sent[-1], hub.alert_states["gw-1"]["id"], "the rehearsal's message settles its own")
+
     def test_after_new_numbers_who_a_concern_is_about_is_known_no_more(self):
         """Review of P3T: across new numbers, whether a new number met an old one decided who it was."""
         from s2i_hub.care import CareWatch

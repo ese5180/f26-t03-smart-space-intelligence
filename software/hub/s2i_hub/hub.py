@@ -894,7 +894,7 @@ class Hub:
             if kind == "care.said_fine" and detail.get("stage") == "alert":
                 steps.append(("spoken", self._send_spoken, state, "They have since said out loud that they are fine. Please still go and look."))
             if kind == "care.called_again" and self._call_again_due(state.id, now):
-                steps.append(("spoken", self._send_spoken, state, "They are still calling for help."))
+                steps.append(("spoken", self._send_spoken, state, "They are still calling for help.", True, now))
             if self.voice and kind.startswith("care."):
                 steps.append(("voice", self.voice.care, state.id, kind, detail, now))
             if director:
@@ -971,8 +971,10 @@ class Hub:
         owned = owners.get(key, False)
         if kind in ("care.cleared", "care.unknown"):
             owners.pop(key, None)
-        if kind == "care.cleared" and detail.get("reason") in ("acknowledged", "off"):
-            self.help_open.discard(state.id)   # someone looked: a call for help is answered
+        if kind == "care.cleared" and detail.get("reason") == "acknowledged":
+            # someone looked: a call for help is answered. A rule switched off is not: the night rule off ended it,
+            # and the fall after went out as the rehearsal's (review of P3AC)
+            self.help_open.discard(state.id)
         return owned
 
     def _room_real(self, state, detail):
@@ -1159,7 +1161,7 @@ class Hub:
             return
         # What the voice may say of this alert: staff told, being tried, or nobody to tell (review of 11/23, B-153).
         # Home Assistant is not a way of telling them: its state going out says nobody has seen it.
-        if rehearsal and self.alert_real.get(state.id) and state.id in self.told:
+        if rehearsal and self._real_open(state):
             # a real alarm open, nobody has said they looked: what the voice says, the page shows and the reminders go
             # by stay its own. The rehearsal's message is sent, settling nothing: its going out said the real one, which
             # had failed, had gone (review of P3AB)
@@ -1237,13 +1239,33 @@ class Hub:
         # 09ac4cd), so it neither settles the alert's state nor the page's word on the last message to staff
         self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may be waving for attention. Please go and look.", urgent=not practice, care=True)
 
-    def _send_spoken(self, state, words):
-        """What the speaker node heard, once staff are already on their way."""
+    def _real_open(self, state):
+        """Whether the room's current alert is a real one nobody has said they looked at: the one its state, its voice
+        and its reminders are of. Looked at, a rehearsal after it set up a state of its own again (review of P3AC)."""
+        current = (self.alert_states.get(state.id) or {}).get("id")
+        told = self.told.get(state.id) or {}
+        return (bool(self.alert_real.get(state.id)) and current is not None and told.get("alert") == current
+                and current not in self.looked)
+
+    def _send_spoken(self, state, words, calling=False, now=None):
+        """What the speaker node heard, once staff are already on their way. calling: a call for help told again. With
+        no real alarm open in the room (the rehearsal's only), it is the room's real one now: a state of its own, what
+        the voice and the page say of it, its reminders. Sent settling nothing, its failing went unseen behind the
+        rehearsal's message that had gone (review of P3AC)."""
         practice = state.kind == "simulator"
         if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
             return
+        alert = None
+        if calling and not practice and not self._real_open(state):
+            notify_set = bool(self.settings["notify"]["ntfy_url"] or self.settings["notify"]["webhook_url"])
+            alert = self._alert_state(state.id, "trying" if notify_set else "none")
+            self.alert_real[state.id] = True
+            when = wall_ms() if now is None else now
+            told = self.told.setdefault(state.id, {"since_ms": when, "last_ms": when, "times": 0})
+            told["alert"], told["last_ms"] = alert, when
         room = self.settings["room_name"]
-        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}", urgent=not practice, care=True)
+        self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}",
+                      urgent=not practice, care=True, alert=alert)
 
     def _deliver(self, state, title, message, urgent, care=False, alert=None):
         task = asyncio.create_task(self._send(state, title, message, urgent, care, alert))
