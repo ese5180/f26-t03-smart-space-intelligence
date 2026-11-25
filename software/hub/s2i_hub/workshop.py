@@ -215,7 +215,7 @@ DRIVE_SERIALS = ("Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceT
                  "[pscustomobject]@{serial=$d.SerialNumber; letters=($letters -join ',')} } | ConvertTo-Json -Compress")
 
 
-def usb_drive_serials():
+def usb_drive_serials(timeout=30):
     """Each USB disk's drive letter and its USB serial number, as Windows has them: {"G:": "606EDDDDA333352D"}. A
     XIAO's bootloader drive carries the serial number its own program's port has (seen 11/25: COM8 and drive G: of the
     radar's board, both 606EDDDDA333352D), which is what ties the drive to the radar's board (review of P3AR). None
@@ -224,7 +224,7 @@ def usb_drive_serials():
         return None
     try:
         done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", DRIVE_SERIALS],
-                              capture_output=True, text=True, timeout=30, creationflags=HIDDEN)
+                              capture_output=True, text=True, timeout=timeout, creationflags=HIDDEN)
         if done.returncode != 0:
             return None
         items = json.loads(done.stdout or "[]")
@@ -860,11 +860,14 @@ class Workshop:
         # gone and the others' there, was taken for the radar's (review of P3AR). Not said, with other XIAOs plugged in,
         # nothing is written; with the radar's alone, the drive can only be its.
         owner = None
-        for _ in range(int(UF2_WAIT_S / TOUCH_S)):   # Windows lists a new disk a moment after its drive letter
-            owner = (usb_drive_serials() or {}).get(drive_letter(drives[0]))
-            if owner is not None:
-                break
-            time.sleep(TOUCH_S)
+        # Windows lists a new disk a moment after its drive letter: looked for till UF2_WAIT_S in all, each look given
+        # only what is left, so the radar never waits in its bootloader much past it (review of P3AT: 66 looks of up
+        # to 30 s each)
+        until = time.monotonic() + UF2_WAIT_S
+        while owner is None and time.monotonic() < until:
+            owner = (usb_drive_serials(timeout=max(1.0, until - time.monotonic())) or {}).get(drive_letter(drives[0]))
+            if owner is None:
+                time.sleep(TOUCH_S)
         if owner is None:
             # one board or several: never written by a guess (review of P3AS). It waits in its bootloader, open as a
             # drive: copying the file onto it by hand, or unplugging it and plugging it back in, ends that

@@ -27,9 +27,8 @@
 #include <memfault/core/platform/device_info.h>
 #include <memfault/panics/coredump.h>
 #include <memfault/core/platform/core.h>
+#include <dfu/dfu_target.h>
 #include <net/fota_download.h>
-#include <zephyr/dfu/mcuboot.h>
-#include <zephyr/storage/flash_map.h>
 #include <psa/crypto.h>
 #include "services.h"
 #ifdef CONFIG_S2I_TRANSPORT
@@ -169,28 +168,31 @@ int s2i_cloud_updates_set(bool allow)
 	atomic_set(&cloud_allowed, allow ? 1 : 0);
 	int err = save_cloud_switch_locked();
 	k_mutex_unlock(&cloud_lock);
-	if (!allow) {
-		/* a release already downloading stops: off means no release goes in round the Hub (review of P3AS) */
-		int cancelled = fota_download_cancel();
-		LOG_INF("cloud updates off; download cancel result=%d", cancelled);
-	}
 	return err;
 }
 
-/* Memfault's own handling restarts into a downloaded release at once. Switched off while it downloaded, the release is
- * not installed: the second slot is erased, so no later restart starts it either (review of P3AS). */
+/* A downloaded release is marked to start only here, and only while cloud updates are allowed: the SDK's own marking
+ * (FOTA_CLIENT_AUTOSCHEDULE_UPDATE) is off, so one switched off while it downloaded, or before its download began,
+ * stays unmarked in the second slot and no restart starts it. Erasing after the SDK had marked it left a window where
+ * it could still start, and a cancel could not reach a download not yet begun (reviews of P3AS and P3AT). */
 void memfault_fota_download_callback(const struct fota_download_evt *evt)
 {
 	switch (evt->id) {
-	case FOTA_DOWNLOAD_EVT_FINISHED:
-		if (s2i_cloud_updates_allowed()) {
+	case FOTA_DOWNLOAD_EVT_FINISHED: {
+		k_mutex_lock(&cloud_lock, K_FOREVER);
+		bool allowed = s2i_cloud_updates_allowed();
+		int err = allowed ? dfu_target_schedule_update(0) : 0;
+		k_mutex_unlock(&cloud_lock);
+		if (!allowed) {
+			LOG_WRN("Memfault release downloaded while cloud updates are off: not marked, not installed");
+		} else if (err) {
+			LOG_ERR("Memfault release downloaded but could not be marked to start: %d", err);
+		} else {
 			LOG_INF("Memfault release downloaded: restarting to install it");
 			memfault_platform_reboot();
-		} else {
-			int err = boot_erase_img_bank(PARTITION_ID(slot1_partition));
-			LOG_WRN("Memfault release downloaded after cloud updates were switched off: not installed, erase=%d", err);
 		}
 		break;
+	}
 	case FOTA_DOWNLOAD_EVT_ERROR:
 	case FOTA_DOWNLOAD_EVT_CANCELLED:
 		LOG_WRN("Memfault release download ended without installing: event %d", evt->id);

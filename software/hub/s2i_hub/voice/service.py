@@ -141,6 +141,8 @@ class VoiceService:
         self.llm_wanted = -LLM_IDLE_S    # when the language model was last wanted: woken, asking, or a sentence for it
         self._ready_for = None           # (mode, address, model) loaded and warmed: llm_ready
         self._settle_again = False       # the loader is to look at the settings once more before it stops
+        self._failed_for = None          # the (mode, address, model) whose loading failed last, kept from again a while
+        self.closed = False              # shut down: this one loads and lets go of nothing more (review of P3AT)
         self.llm_loaded = False          # on the graphics card, warmed or not: what energy saving lets go
         self.llm_failed = False          # the last loading did not end loaded and warmed: tried again after LLM_CHECK_S
         self.model_task = getattr(self, "model_task", None)   # loading or letting go of it
@@ -304,6 +306,8 @@ class VoiceService:
 
     def settle_model(self):
         """Load or let go of the language model as the settings and the assistant now want, once the loader is free."""
+        if self.closed:
+            return   # a restarted assistant's own loader does it; two worked one model at once (review of P3AT)
         self._settle_again = True
         if self.loop and (self.model_task is None or self.model_task.done()):
             self.model_task = self.loop.create_task(self._language_model())
@@ -313,7 +317,7 @@ class VoiceService:
         (keep_loaded) keeps it loaded all the time; energy saving loads it when the assistant is woken, asks after
         someone or is given a sentence for it, and lets it go LLM_IDLE_S after (the user, 11/25)."""
         self._settle_again = True
-        while self._settle_again:
+        while self._settle_again and not self.closed:
             self._settle_again = False
             did = await self._settle_once()
             if self._wanted_now() != did:
@@ -331,17 +335,19 @@ class VoiceService:
             if self.llm_ready:
                 return True
             key = self._model_key()
+            if key == self._failed_for and time.monotonic() - self.llm_checked < LLM_CHECK_S:
+                return True   # this very one failed a moment ago: not again yet. Another model or address is tried at once
             self.llm_problem = await asyncio.to_thread(backend.ensure, url, model)
             self.llm_loaded = self.llm_problem is None
             # its first request after loading is not a sentence's: warmed, a sentence's time is its own (11/25)
             warmed = self.llm_loaded and await llm.warm(backend.url_for(url), model)
             self._ready_for = key if warmed else None   # this model at this address; changed meanwhile, loaded again
             self.llm_failed = not warmed
+            self._failed_for = None if warmed else key
             if not warmed:
-                # tried again LLM_CHECK_S after it failed, not after it began (review of P3AR)
+                # tried again LLM_CHECK_S after it failed, not after it began (review of P3AR); a change asked for while
+                # it failed is still made, the loop going on for it (review of P3AT: it was dropped)
                 self.llm_checked = time.monotonic()
-                self._settle_again = False   # not again at once: the next want, after LLM_CHECK_S
-                return self._wanted_now()    # so the loop stops here
             return True
         self.llm_problem = None
         self._ready_for, self.llm_loaded = None, False
@@ -393,7 +399,7 @@ class VoiceService:
     def _language_model_idle(self):
         """Energy saving: let go once nothing has wanted it for LLM_IDLE_S. Still wanted (an alarm sounding, someone
         being asked after), looked at again later: it was not, and stayed loaded after the alarm (review of P3AR)."""
-        if not self.loop or not self.llm_loaded or self.settings.get("keep_loaded"):
+        if self.closed or not self.loop or not self.llm_loaded or self.settings.get("keep_loaded"):
             return
         if self._llm_wanted():
             self._idle_later()
@@ -454,7 +460,15 @@ class VoiceService:
     async def shut_down(self):
         """The worker and the node's port let go. It was called stop, and stop (quiet, for the assistant) defined
         further down replaced it: every change of voice, model or port left the old worker running and the port held,
-        so the new one could not open the speaker (11/20)."""
+        so the new one could not open the speaker (11/20). Its loader stops and is waited for, so the assistant started
+        after it is the only one loading or letting go of the model (review of P3AT)."""
+        self.closed = True
+        task = self.model_task
+        if task is not None and not task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(task), 15)
+            except Exception:   # noqa: BLE001 - a loading stuck past this is left; nothing of it follows (closed)
+                pass
         if self.worker:
             await asyncio.to_thread(self.worker.stop)
         if self.link:
@@ -757,8 +771,12 @@ class VoiceService:
         within = self._ask_within(brain.TIMEOUT_S)
         if within is None:
             return None   # the sentence's time is up
-        answer = await brain.think(prompt_text, self._llm_url(), self.settings["llm_model"], facts,
-                                   history=self.conversation(), timeout=within)
+        try:
+            # the whole request within it, not only each step of it (review of P3AT: httpx times each read)
+            answer = await asyncio.wait_for(brain.think(prompt_text, self._llm_url(), self.settings["llm_model"], facts,
+                                                        history=self.conversation(), timeout=within), within)
+        except asyncio.TimeoutError:
+            return None
         if answer is None:
             self._recover_language_model()
         return answer
@@ -865,7 +883,12 @@ class VoiceService:
         within = self._ask_within(llm.TIMEOUT_S)
         if within is None:
             return None   # the sentence's time is up: the rules alone
-        return await llm.ask(text, self._llm_url(), self.settings["llm_model"], asking, timeout=within)
+        try:
+            # the whole request within it, not only each step of it (review of P3AT: httpx times each read)
+            return await asyncio.wait_for(llm.ask(text, self._llm_url(), self.settings["llm_model"], asking,
+                                                  timeout=within), within)
+        except asyncio.TimeoutError:
+            return None
 
     def brief(self):
         """For the microphone on every page."""

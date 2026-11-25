@@ -916,6 +916,42 @@ class RecordKeeping(unittest.TestCase):
         self.assertTrue(self.old.exists(), "not the one agreed to")
         self.assertEqual(self.old.read_text(encoding="utf-8"), '{"another": true}')
 
+    def test_a_copy_with_the_same_bytes_in_a_shown_ones_place_is_not_deleted(self):
+        """Review of P3AT: same bytes, another file, not entered again: its size and SHA-256 matched what was agreed to."""
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.tidy_records()
+        token = self.hub.recordings_due["token"]
+        data = self.old.read_bytes()
+        stamp = self.old.stat().st_mtime
+        self.old.unlink()
+        self.old.write_bytes(data)   # the same bytes, a file of its own
+        os.utime(self.old, (stamp, stamp))
+        try:
+            self.hub.delete_due_recordings(token)
+        except ValueError:
+            pass   # or refused outright: either way it stays
+        self.assertTrue(self.old.exists(), "not the file agreed to")
+
+    def test_checking_a_yes_deletes_nothing_else_with_asking_turned_off_meanwhile(self):
+        """Review of P3AT: the check before deleting went through the tidy's own way, which, with asking turned off
+        meanwhile, deleted every recording past the days, shown or not."""
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.tidy_records()
+        token = self.hub.recordings_due["token"]
+        os.utime(self.new, (time.time() - 10 * 86400, time.time() - 10 * 86400))   # past the days since, not shown
+        self.hub.settings.update({"privacy": {"ask_before_delete": False}})
+        with self.assertRaises(ValueError):
+            self.hub.delete_due_recordings(token)
+        self.assertTrue(self.old.exists() and self.new.exists(), "nothing deleted by checking")
+
+    def test_asking_turned_off_takes_the_question_away(self):
+        self.hub.settings.update({"privacy": {"keep_days": 7}})
+        self.hub.tidy_records()
+        self.assertIsNotNone(self.hub.recordings_due)
+        self.hub.settings.update({"privacy": {"ask_before_delete": False}})
+        self.hub.tidy_records()
+        self.assertIsNone(self.hub.recordings_due, "nothing is asked when not asking")
+
     def test_kept_for_good_they_may_take_90_percent_of_the_disk_and_leave_10_free(self):
         """The user, 11/25: "录像最多占硬盘的 90%", the oldest replaced past it; the disk keeps a tenth free."""
         import collections

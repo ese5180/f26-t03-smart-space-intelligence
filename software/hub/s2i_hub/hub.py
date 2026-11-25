@@ -2480,13 +2480,43 @@ class Hub:
             if not due or due["token"] != token:
                 raise ValueError("the old recordings changed since they were shown")
             shown = dict(self._due_names)
-            self._recordings_past_days()   # what is there now, under the same lock
-            if self.recordings_due is None or self.recordings_due["token"] != token:
+            # what is there now, under the same lock, only looked at: the tidy's own way would delete them all, unasked,
+            # had asking been turned off meanwhile (review of P3AT)
+            now = self._scan_due() or []
+            if earlier_token({path.name: dict(known) for path, known in now}) != token:
                 raise ValueError("the old recordings changed since they were shown")
             gone = self._recordings_past_days(approved=shown)
-            self._recordings_past_days()   # what is left past the days, asked about from now
+            if self.settings["privacy"].get("ask_before_delete", True):
+                self._ask_about(self._scan_due() or [])   # what is left past the days, asked about from now
+            else:
+                self.recordings_due, self._due_names = None, {}
             self.recorder.invalidate()
         return gone
+
+    def _scan_due(self):
+        """This Hub's own recordings past the days kept, closed and known, as (path, what is known of it); None with no
+        days kept. Only looks: deletes nothing."""
+        keep_days = self.settings["privacy"]["keep_days"]
+        if not keep_days or not self.recorder.directory.is_dir():
+            return None
+        oldest = time.time() - keep_days * DAY_S
+        writing = self.recorder.writing()
+        due = []
+        for path, known in recordings_in(self.recorder.directory)["own"].items():   # this Hub's alone
+            try:
+                if path in writing or not known or path.stat().st_mtime >= oldest:
+                    continue
+            except OSError:
+                continue
+            due.append((path, known))
+        return due
+
+    def _ask_about(self, due):
+        """The page's question about these, and each one's name and what was known of it, for a yes to delete."""
+        self._due_names = {path.name: dict(known) for path, known in due}
+        self.recordings_due = {"files": len(due), "bytes": sum(known.get("bytes", 0) for _, known in due),
+                               "days": self.settings["privacy"]["keep_days"],
+                               "token": earlier_token(self._due_names)} if due else None
 
     def adopt_earlier_recordings(self, token=None):
         """The user lets the Hub apply its limits to the recordings found from before, those that were shown (token):
@@ -2507,25 +2537,15 @@ class Hub:
         shown, its size, time, file id and SHA-256): they are asked about on the page instead (recordings_due; the user,
         11/25: "删除前询问"). A recording put in a shown one's place under its name, a different file, is not the one
         agreed to and is not deleted (review of P3AS: the yes went by names, and deleted it)."""
-        keep_days = self.settings["privacy"]["keep_days"]
-        if not keep_days or not self.recorder.directory.is_dir():
+        due = self._scan_due()
+        if due is None:
             self.recordings_due, self._due_names = None, {}
             return []
-        oldest = time.time() - keep_days * DAY_S
-        writing = self.recorder.writing()
-        due = []
-        for path, known in recordings_in(self.recorder.directory)["own"].items():   # this Hub's alone
-            try:
-                if path in writing or not known or path.stat().st_mtime >= oldest:
-                    continue
-            except OSError:
-                continue
-            due.append((path, known))
         if approved is None and self.settings["privacy"].get("ask_before_delete", True):
-            self._due_names = {path.name: dict(known) for path, known in due}
-            self.recordings_due = {"files": len(due), "bytes": sum(known.get("bytes", 0) for _, known in due),
-                                   "days": keep_days, "token": earlier_token(self._due_names)} if due else None
+            self._ask_about(due)
             return []
+        if approved is None:
+            self.recordings_due, self._due_names = None, {}   # not asking: nothing is asked about any more
         gone, changed = [], []
         for path, known in due:
             if approved is not None:

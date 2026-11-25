@@ -409,6 +409,8 @@ def delete_if_same(path, known, directory=None):
             held = os.fstat(stream.fileno())
             if not _plain(held) or os.path.normcase(os.path.realpath(path.parent)) != home:
                 return "changed"
+            if held.st_ino != known["file_id"]:
+                return "changed"   # another file under its name, its bytes the same or not (review of P3AT)
             if held.st_size != known["bytes"] or _read_whole(stream) != known["sha256"]:
                 return "changed"
             now = os.lstat(path)
@@ -462,7 +464,10 @@ def _delete_if_same_windows(path, known, home):
         if os.path.normcase(os.path.dirname(name)) != home:
             return "changed"
         try:
-            if os.fstat(stream.fileno()).st_size != known["bytes"] or _read_whole(stream) != known["sha256"]:
+            held = os.fstat(stream.fileno())
+            if held.st_ino != known["file_id"]:
+                return "changed"   # another file under its name, its bytes the same or not (review of P3AT)
+            if held.st_size != known["bytes"] or _read_whole(stream) != known["sha256"]:
                 return "changed"
         except OSError:
             return "busy"

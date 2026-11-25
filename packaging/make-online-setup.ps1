@@ -22,15 +22,23 @@ if ((Split-Path -Leaf $Setup) -notmatch '^S2I Hub setup ([0-9a-f]{8})$') {
 }
 $short = $Matches[1]
 
-# what each file is, by the setup folder's own list
-$sums = @{}
+# What the setup is, by its own list, SHA256SUMS.txt: every file it names, each once, there in the folder, and
+# nothing in the folder it does not name. Built from what was on disk, a part the list named and the folder lacked was
+# left out of the download, and the online setup could never install (review of P3AT).
+$sums = [ordered]@{}
 foreach ($line in [IO.File]::ReadAllLines((Join-Path $Setup "SHA256SUMS.txt"))) {
-    if ($line -match '^([0-9a-f]{64})  (\S+)$' -and $Matches[2] -ne "manifest.json") { $sums[$Matches[2]] = $Matches[1] }
+    if ($line -match '^[0-9a-f]{64}  manifest\.json') { continue }
+    if ($line -notmatch '^([0-9a-f]{64})  (\S+)$') { throw "SHA256SUMS.txt has a line that is not a file and its SHA-256: $line" }
+    if ($sums.Contains($Matches[2])) { throw "SHA256SUMS.txt names $($Matches[2]) twice" }
+    $sums[$Matches[2]] = $Matches[1]
 }
-$files = @(Get-ChildItem -LiteralPath $Setup -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name)
-if (-not ($files | Where-Object Name -eq "S2I-Hub-Setup.exe")) { throw "$Setup has no S2I-Hub-Setup.exe" }
-foreach ($file in $files) {
-    if (-not $sums.ContainsKey($file.Name)) { throw "$($file.Name) is not in SHA256SUMS.txt" }
+if (-not $sums.Contains("S2I-Hub-Setup.exe")) { throw "SHA256SUMS.txt does not name S2I-Hub-Setup.exe" }
+$there = @(Get-ChildItem -LiteralPath $Setup -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" })
+foreach ($file in $there) { if (-not $sums.Contains($file.Name)) { throw "$($file.Name) is in $Setup but not in SHA256SUMS.txt" } }
+$files = foreach ($name in $sums.Keys) {
+    $file = $there | Where-Object Name -eq $name
+    if (-not $file) { throw "$name is in SHA256SUMS.txt but not in $Setup" }
+    $file
 }
 
 # where each is, by the list given
@@ -40,6 +48,8 @@ foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Urls).Path
     $name, $url = $line.Trim() -split '\s+', 2
     # https only; plain http only to this computer, for trying it out
     if ($url -notmatch '^https://\S+$' -and $url -notmatch '^http://127\.0\.0\.1(:\d+)?/\S*$') { throw "not an https address for ${name}: $url" }
+    if ($where.ContainsKey($name)) { throw "$Urls gives $name twice" }
+    if (-not $sums.Contains($name)) { throw "$Urls gives $name, which is not part of the setup" }
     $where[$name] = $url
 }
 foreach ($file in $files) {
@@ -59,7 +69,22 @@ foreach ($file in $files) {
 $code += "end;"
 [IO.File]::WriteAllLines($list, $code)
 
-& $Iscc "/DCommit=$short" "/DOutDir=$Out" "/DFileList=$list" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
+# how long the install folder may be: Windows' 259 characters less "\app\" and the package's deepest file, from the
+# package beside the setup folder (build.ps1's), or the 164 of the packages so far
+$maxDir = 90
+# and how much room it takes: the download, and the package unpacked from it (once in the temp folder, once installed)
+$download = ($files | Measure-Object Length -Sum).Sum
+$unpacked = [long]($download * 1.45)
+$package = Join-Path (Split-Path $Setup) "S2I Hub $short\manifest.json"
+if (Test-Path -LiteralPath $package) {
+    $made = [IO.File]::ReadAllText($package) | ConvertFrom-Json
+    $longest = ($made.files.PSObject.Properties.Name | Measure-Object -Property Length -Maximum).Maximum
+    $maxDir = 259 - 5 - $longest
+    $unpacked = [long](($made.files.PSObject.Properties.Value | Measure-Object -Property bytes -Sum).Sum)
+} else {
+    Write-Warning "no package beside $Setup to measure: the install folder may have at most $maxDir characters, and the package is taken as $unpacked bytes"
+}
+& $Iscc "/DCommit=$short" "/DOutDir=$Out" "/DFileList=$list" "/DMaxDir=$maxDir" "/DDownloadBytes=$download" "/DPackageBytes=$unpacked" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
 if ($LASTEXITCODE -ne 0) { throw "the online setup was not made (ISCC $LASTEXITCODE)" }
 Remove-Item -LiteralPath $list
 

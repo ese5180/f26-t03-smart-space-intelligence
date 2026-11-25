@@ -24,6 +24,17 @@
 #ifndef LogDir
   #define LogDir "{localappdata}\S2I Hub"
 #endif
+#ifndef DownloadBytes
+  #define DownloadBytes "11100000000"
+#endif
+#ifndef PackageBytes
+  #define PackageBytes "14600000000"
+#endif
+#ifndef MaxDir
+  ; the longest install folder whose deepest file stays within Windows' 260 characters (make-online-setup.ps1 works it
+  ; out from the package; install.ps1 checks it again)
+  #define MaxDir "90"
+#endif
 
 [Setup]
 AppId=S2IHubOnline
@@ -48,8 +59,9 @@ WizardStyle=modern
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 SetupLogging=yes
-; the download is about 11 GB and the setup program unpacks about 14 GB before it installs another 14 GB
-ExtraDiskSpaceRequired=42000000000
+; the install folder's own disk: the package installed there. The temp folder's disk, the download and the package
+; unpacked, is checked before anything is downloaded (SpaceProblem), and both together when they are one disk
+ExtraDiskSpaceRequired={#PackageBytes}
 
 [Messages]
 ReadyLabel1=S2I Hub will be downloaded (about 11 GB) and installed into the folder below.
@@ -69,6 +81,54 @@ begin
   DownloadPage.ShowBaseNameInsteadOfUrl := True;
 end;
 
+// Too long a path for Windows without long paths: the deepest file could not be opened, and the voice did not start
+// (11/25). Checked before anything is downloaded; install.ps1 checks it again.
+function TooDeep(Dir: String): String;
+var
+  LongPaths: Cardinal;
+begin
+  Result := '';
+  if RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Control\FileSystem', 'LongPathsEnabled', LongPaths) and (LongPaths = 1) then
+    Exit;
+  if Length(RemoveBackslashUnlessRoot(Dir)) > {#MaxDir} then
+    Result := Dir + ' is too long a path for Windows (' + IntToStr(Length(Dir)) + ' characters). Choose a folder whose path ' +
+              'has at most {#MaxDir} characters.';
+end;
+
+// Room enough before anything is downloaded: the temp folder's disk takes the download and the package unpacked, the
+// install folder's the package; one disk, all of it. 42 GB on the install folder's disk alone was asked for, and the
+// temp folder's disk, not looked at, could fill half way (review of P3AT).
+function GB(Bytes: Int64): String;
+begin
+  Result := Format('%.1f GB', [Bytes / 1073741824.0]);
+end;
+
+function SpaceProblem(Dir: String): String;
+var
+  TempFree, TempTotal, AppFree, AppTotal, TempNeeds, AppNeeds: Int64;
+  TempDisk, AppDisk: String;
+begin
+  Result := '';
+  TempDisk := ExtractFileDrive(ExpandConstant('{tmp}'));
+  AppDisk := ExtractFileDrive(Dir);
+  TempNeeds := {#DownloadBytes} + {#PackageBytes};
+  AppNeeds := {#PackageBytes};
+  if CompareText(TempDisk, AppDisk) = 0 then
+  begin
+    TempNeeds := TempNeeds + AppNeeds;
+    AppNeeds := 0;
+  end;
+  if not GetSpaceOnDisk64(TempDisk + '\', TempFree, TempTotal) then
+    Result := 'How much room there is on ' + TempDisk + ' could not be read.'
+  else if TempFree < TempNeeds then
+    Result := TempDisk + ' needs ' + GB(TempNeeds) + ' free for the download and the installing, and has ' + GB(TempFree) + '.'
+  else if AppNeeds > 0 then
+    if not GetSpaceOnDisk64(AppDisk + '\', AppFree, AppTotal) then
+      Result := 'How much room there is on ' + AppDisk + ' could not be read.'
+    else if AppFree < AppNeeds then
+      Result := AppDisk + ' needs ' + GB(AppNeeds) + ' free for S2I Hub, and has ' + GB(AppFree) + '.';
+end;
+
 // The folder is the install's alone: install.ps1 takes only an empty folder or an earlier install of S2I Hub
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
@@ -79,14 +139,20 @@ begin
   if CurPageID = wpSelectDir then
   begin
     Dir := WizardDirValue;
+    if TooDeep(Dir) <> '' then
+    begin
+      SuppressibleMsgBox(TooDeep(Dir), mbError, MB_OK, IDOK);   // a silent install is not left waiting on it
+      Result := False;
+      Exit;
+    end;
     if DirExists(Dir) and not FileExists(AddBackslash(Dir) + 'install.json') then
       if FindFirst(AddBackslash(Dir) + '*', Found) then
       try
         repeat
           if (Found.Name <> '.') and (Found.Name <> '..') then
           begin
-            MsgBox(Dir + ' already has other things in it. Choose an empty folder, or one where S2I Hub is installed.',
-                   mbError, MB_OK);
+            SuppressibleMsgBox(Dir + ' already has other things in it. Choose an empty folder, or one where S2I Hub is ' +
+                               'installed.', mbError, MB_OK, IDOK);
             Result := False;
             Exit;
           end;
@@ -101,7 +167,11 @@ end;
 // published, stops the setup with nothing installed
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
+  Result := TooDeep(ExpandConstant('{app}'));   // silent installs too, before the download
+  if Result = '' then
+    Result := SpaceProblem(ExpandConstant('{app}'));
+  if Result <> '' then
+    Exit;
   DownloadPage.Clear;
   AddFiles(DownloadPage);
   DownloadPage.Show;

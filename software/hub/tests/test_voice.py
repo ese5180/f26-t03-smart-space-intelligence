@@ -2703,6 +2703,100 @@ class ServiceTests(unittest.TestCase):
         self.assertLessEqual(asked[0], 3)
         self.assertLessEqual(service_mod.SENTENCE_BUDGET_S, 20)
 
+    def test_a_failed_loading_does_not_drop_a_change_asked_for_meanwhile(self):
+        """Review of P3AT: model A failed to load while the setting named B; the failure ended the loader, and B was
+        never loaded."""
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = True
+
+        def ensure(url, model):
+            if model == "model-a":
+                s.settings["llm_model"] = "model-b"   # changed while A loads
+                s.settle_model()
+                return "A did not load"
+            return None
+        backend.ensure.side_effect = ensure
+        s.settings["llm_model"] = "model-a"
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=True)):
+                s.settle_model()
+                while s.model_task is not None and not s.model_task.done():
+                    await s.model_task
+        asyncio.run(go())
+        self.assertEqual([c.args[1] for c in backend.ensure.call_args_list], ["model-a", "model-b"])
+        self.assertTrue(s.llm_ready)
+
+    def test_the_same_failing_model_is_not_tried_again_at_once(self):
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = True
+        backend.ensure.return_value = "it did not load"
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=mock.AsyncMock(return_value=True)):
+                await s._language_model()
+                s.settle_model()   # a waking a moment after
+                await s.model_task
+        asyncio.run(go())
+        self.assertEqual(backend.ensure.call_count, 1)
+
+    def test_a_shut_down_assistant_loads_and_lets_go_of_nothing_more(self):
+        """Review of P3AT: the old assistant's loader went on beside the restarted one's."""
+        s = self.service
+        backend = self._backend(s)
+        s.settings["keep_loaded"] = True
+        gate = None
+
+        async def go():
+            nonlocal gate
+            s.loop = asyncio.get_running_loop()
+            gate = asyncio.Event()
+
+            async def slow_warm(url, model, client=None):
+                await gate.wait()
+                return True
+            with mock.patch("s2i_hub.voice.service.llm.warm", new=slow_warm):
+                s.settle_model()
+                await asyncio.sleep(0)
+                closing = asyncio.create_task(s.shut_down())
+                await asyncio.sleep(.01)
+                self.assertFalse(closing.done(), "it waits for its loader")
+                gate.set()
+                await closing
+                s.settle_model()
+                s._language_model_idle()
+                self.assertTrue(s.model_task.done(), "nothing new started")
+        s.worker = None
+        s.link = None
+        asyncio.run(go())
+        self.assertTrue(s.closed)
+        self.assertEqual(backend.ensure.call_count, 1)
+
+    def test_a_slow_request_is_cut_at_the_sentences_time(self):
+        """Review of P3AT: httpx times each step of a request, and a slow answer arriving in pieces went past it."""
+        s = self.service
+        self._backend(s)
+        s.llm_ready = True
+
+        async def slow(text, url, model, asking=False, client=None, timeout=None):
+            await asyncio.sleep(5)
+            return "late"
+
+        async def go():
+            s.loop = asyncio.get_running_loop()
+            with mock.patch("s2i_hub.voice.service.llm.ask", new=slow):
+                service_mod.DEADLINE.set(service_mod.time.monotonic() + .6)
+                started = service_mod.time.monotonic()
+                said = await s.llm("一句话", False)
+                return said, service_mod.time.monotonic() - started
+        said, took = asyncio.run(go())
+        self.assertIsNone(said)
+        self.assertLess(took, 1.5)
+
     def test_no_answer_from_the_model_has_lm_studio_checked_once_a_minute(self):
         s = self.service
         s.settings["gpu"] = True

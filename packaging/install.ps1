@@ -356,6 +356,15 @@ if ($Target.StartsWith($here + '\', [StringComparison]::OrdinalIgnoreCase) -or $
     throw "$Target and the package folder are one inside the other: choose another with -Target."
 }
 No-Links-On $Target
+# Every file's whole path within what Windows takes without long paths, unless they are turned on: a folder chosen deep
+# enough left the voice's Python unable to open its own files past 259 characters, and the voice did not start (the
+# online setup's try-out, 11/25: a 260-character path under transformers)
+$longest = ($package.files.Keys | Measure-Object -Property Length -Maximum).Maximum
+$longPaths = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled -eq 1
+$room = 259 - "\app\".Length - $longest
+if (-not $longPaths -and $Target.Length -gt $room) {
+    throw "$Target is too long a path ($($Target.Length) characters): its deepest file would pass Windows' 260. Choose a folder whose path has at most $room characters."
+}
 $recordPath = Join-Path $Target $Record
 $record = $null
 if (Test-Path -LiteralPath $Target) {

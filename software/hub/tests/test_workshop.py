@@ -619,7 +619,7 @@ class RadarNode(Bench):
     def radar_serial(self):
         """The radar's board and its drive by the same USB serial number, as Windows says (never this computer's own)."""
         mock.patch.object(workshop, "port_serial", lambda port: "SERIAL-COM8").start()
-        mock.patch.object(workshop, "usb_drive_serials", lambda: {workshop.drive_letter(self.drive): "SERIAL-COM8"}).start()
+        mock.patch.object(workshop, "usb_drive_serials", lambda timeout=30: {workshop.drive_letter(self.drive): "SERIAL-COM8"}).start()
 
     def plugged(self, ports, drives=None, radars=None, audio=(), gone=(), drive_owner=None):
         """drives: what is there before any touch; by default the touched board's port goes, its drive appears, and the
@@ -636,7 +636,7 @@ class RadarNode(Bench):
         mock.patch.object(workshop, "port_serial", lambda port: f"SERIAL-{port}").start()
         owner = drive_owner if drive_owner is not None else (f"SERIAL-{radars[0]}" if radars else "")
         mock.patch.object(workshop, "usb_drive_serials",
-                          lambda: {} if owner == "" else None if owner == "NONE" else {workshop.drive_letter(self.drive): owner}).start()
+                          lambda timeout=30: {} if owner == "" else None if owner == "NONE" else {workshop.drive_letter(self.drive): owner}).start()
         mock.patch.object(workshop, "uf2_drives", lambda: list(drives) if drives is not None else
                           ([self.drive] if self.touched and not written() else [])).start()
 
@@ -705,6 +705,20 @@ class RadarNode(Bench):
         self.assertIn("Windows did not say", result["words"])
         self.assertIn("copy radar.uf2 onto it", result["words"])
         self.assertFalse(any(self.drive.iterdir()))
+
+    async def test_finding_the_drives_owner_never_takes_past_its_time(self):
+        """Review of P3AT: up to 66 looks of up to 30 s each, the radar left in its bootloader all that while."""
+        self.plugged(["COM8"], drive_owner="")
+        asked = []
+        real = workshop.usb_drive_serials
+
+        def slow(timeout=30):
+            asked.append(timeout)
+            return {}
+        mock.patch.object(workshop, "usb_drive_serials", slow).start()
+        result = await self.finish(self.workshop(), "radar", image="radar.uf2")
+        self.assertIn("Windows did not say", result["words"])
+        self.assertTrue(asked and max(asked[1:] or [0]) <= max(1.0, workshop.UF2_WAIT_S), asked)
 
     async def test_where_windows_cannot_say_the_radar_is_not_restarted(self):
         self.plugged(["COM8"], drive_owner="NONE")

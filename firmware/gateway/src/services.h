@@ -11,6 +11,6 @@ void s2i_services_upload_soon(void);
 bool s2i_cloud_updates_allowed(void);
 /* Whether flash holds what is in effect: a switch not kept yet would come back otherwise after a restart. */
 bool s2i_cloud_updates_kept(void);
-/* The Hub's switch, kept in flash before it is answered; switched off, a release still downloading is stopped and one
- * that finishes is not installed. Returns 0 when kept, or the flash error (tried again each upload round). */
+/* The Hub's switch, kept in flash before it is answered; switched off, a release that finishes downloading is not
+ * marked to start. Returns 0 when kept, or the flash error (tried again each upload round). */
 int s2i_cloud_updates_set(bool allow);
