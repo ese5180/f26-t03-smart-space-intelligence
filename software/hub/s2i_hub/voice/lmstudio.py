@@ -47,10 +47,10 @@ def loaded(url, model):
     return False
 
 
-def ensure(url, model, identifier=None):
+def ensure(url, model, identifier=None, before_load=None):
     """Starts LM Studio's server and loads the model on the GPU, under identifier (the model's own name if none), if it
     is not loaded under it. Returns None, or what went wrong. Only at this computer's own LM Studio: a model already
-    loaded at another address is used as it is."""
+    loaded at another address is used as it is. before_load is called just before lms load runs, and only then."""
     name = identifier or model
     if loaded(url, name) is True:
         return None
@@ -63,6 +63,8 @@ def ensure(url, model, identifier=None):
         _lms("server", "start", timeout=60)
         if loaded(url, name) is True:
             return None
+        if before_load is not None:
+            before_load()
         done = _lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", name, "-y")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"LM Studio did not answer: {exc}"

@@ -271,7 +271,9 @@ class LmStudioAccount(unittest.TestCase):
         self.offline = set()     # addresses where nothing can be read
         self.released, self.loads = [], []
 
-        def ensure(url, model, identifier=None):
+        def ensure(url, model, identifier=None, before_load=None):
+            if before_load is not None:
+                before_load()
             self.loads.append(identifier or model)
             self.loaded.add(identifier or model)
 
@@ -364,7 +366,11 @@ class LmStudioAccount(unittest.TestCase):
         """Its name is on the record from just before the loading: stopped there, stop.ps1 can find only that name, which
         nothing else is loaded under (review of P3AY)."""
         seen = []
-        with mock.patch.object(lmstudio, "ensure", lambda url, model, identifier=None: seen.append(self.written())):
+
+        def ensure(url, model, identifier=None, before_load=None):
+            before_load()
+            seen.append(self.written())   # as lms load runs
+        with mock.patch.object(lmstudio, "ensure", ensure):
             self.backend.ensure(self.URL, "a")
         self.assertEqual(seen[0]["models"], [{"url": self.URL, "model": self.own("a")}])
 
@@ -399,13 +405,38 @@ class LmStudioAccount(unittest.TestCase):
         other = "http://127.0.0.1:1235/v1"
         self.offline.add(other)                    # that LM Studio not running: nothing can be read there
         real = lmstudio.this_computers
-        with mock.patch.object(lmstudio, "ensure", side_effect=lambda url, model, identifier=None:
-                               None if real(url) else "the Hub loads models only into this computer's own LM Studio"):
+
+        def ensure(url, model, identifier=None, before_load=None):
+            if not real(url):
+                return "the Hub loads models only into this computer's own LM Studio"
+            before_load()
+            self.loaded.add(identifier)
+        with mock.patch.object(lmstudio, "ensure", ensure):
             problem = self.backend.ensure(other, "a")
             self.assertIn("this computer's own", problem)
             self.assertEqual(self.backend.held(), [])
             self.assertIsNone(self.written())
             self.assertIsNone(self.backend.ensure(self.URL, "a"), "back at the default address it loads")
+        self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
+
+    def test_no_lms_load_run_puts_nothing_on_the_account(self):
+        """Review of P3AZ: with no lms, or LM Studio's server not starting, nothing was loaded, yet the name stayed on the
+        account when the list could not be read either, and stopped every loading after it."""
+        self.offline.add(self.URL)
+        for problem in ("LM Studio is not installed", "LM Studio did not answer: timed out"):
+            with mock.patch.object(lmstudio, "ensure", return_value=problem):
+                self.assertEqual(self.backend.ensure(self.URL, "a"), problem)
+            self.assertEqual(self.backend.held(), [], problem)
+            self.assertIsNone(self.written())
+
+    def test_an_lms_load_run_whose_end_is_not_known_stays_on_the_account(self):
+        self.offline.add(self.URL)
+
+        def ensure(url, model, identifier=None, before_load=None):
+            before_load()
+            return "LM Studio did not answer: timed out"   # lms load ran, and what became of it is not known
+        with mock.patch.object(lmstudio, "ensure", ensure):
+            self.backend.ensure(self.URL, "a")
         self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
 
     def test_only_names_of_its_own_go_on_the_account(self):
@@ -421,7 +452,8 @@ class LmStudioOneAtATime(unittest.TestCase):
         backend = LmStudio()
         gate, said = threading.Event(), []
 
-        def ensure(url, model, identifier=None):
+        def ensure(url, model, identifier=None, before_load=None):
+            before_load()
             said.append("loading")
             gate.wait(2)
             said.append("loaded")

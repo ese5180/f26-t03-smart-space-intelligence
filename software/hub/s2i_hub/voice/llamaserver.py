@@ -381,8 +381,9 @@ class LmStudio:
 
     held is what it loaded, or is loading, under its own names and has not seen let go, from just before each lms load
     it runs (a closing that cannot wait for it still knows of it: the name is this run's own, so nothing else can be
-    unloaded by it), and never for an address it does not load at (another LM Studio than this computer's own): such a
-    record could never be let go, and stopped every later loading (review of P3AZ). With record, held is written to a file of this process's own (llm-loaded-<pid>.json beside the
+    unloaded by it), and only then: never when no lms load ran (another LM Studio than this computer's own, no lms, a
+    server that would not start), as such a record could never be let go, and stopped every later loading (review of
+    P3AZ). With record, held is written to a file of this process's own (llm-loaded-<pid>.json beside the
     settings), for stop.ps1 to unload once the Hub is gone, if the Hub could not. One model at a time: another of its own
     goes first, and must be known gone before the next is loaded (review of P3AY: two could be left on the card)."""
 
@@ -468,14 +469,20 @@ class LmStudio:
             if (url, own) not in self.held() and lmstudio.loaded(url, model) is True:
                 self._serve(url, model, model)   # someone else's, under the model's own name: used as it is
                 return None
-            if not lmstudio.this_computers(url):
-                # not where lms loads: nothing loaded by this Hub, so nothing on its account (review of P3AZ)
-                return lmstudio.ensure(url, model, identifier=own)
-            self._hold(url, own, True)   # just before lms load: a closing that cannot wait for it still knows of it
-            problem = lmstudio.ensure(url, model, identifier=own)
+            # on the account just before lms load runs, and only then: a closing that cannot wait for it still knows of
+            # it. Where lms does not load, with no lms, or with LM Studio's server not starting, nothing is loaded by this
+            # Hub, and nothing goes on its account: such a record could never be let go, and stopped every loading
+            # after it (review of P3AZ)
+            started = []
+
+            def loading():
+                started.append(True)
+                self._hold(url, own, True)
+            problem = lmstudio.ensure(url, model, identifier=own, before_load=loading)
             if problem is None:
+                self._hold(url, own, True)   # loaded under this run's own name: this run's, however it came to be
                 self._serve(url, model, own)
-            elif lmstudio.loaded(url, own) is False:
+            elif started and lmstudio.loaded(url, own) is False:
                 self._hold(url, own, False)   # none of it loaded: nothing of its own to let go
             return problem
 
