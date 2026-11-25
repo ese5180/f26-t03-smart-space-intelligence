@@ -78,6 +78,24 @@ class ToldWords(unittest.TestCase):
                 self.assertRegex(words, r"Open \d+ (s|min)\.", key)
 
 
+DUE = Path(__file__).resolve().parent / "js" / "recordings_due.js"
+
+
+@unittest.skipIf(runtime() is None, "no Node here (nor VS Code to borrow it from)")
+class RecordingsDueWords(unittest.TestCase):
+    """The user, 11/25: old recordings are asked about before they go; the banner says how many, how old, how big."""
+
+    def test_the_banner_says_what_would_go_and_what_keeping_them_means(self):
+        command, env = runtime()
+        done = subprocess.run([*command, str(DUE), str(WEB / "app.js")], env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-600:])
+        one, many = json.loads(done.stdout)
+        self.assertTrue(one.startswith("1 recording is older than 90 days (300 MB). Delete it?"), one)
+        self.assertTrue(many.startswith("12 recordings are older than 30 days (4.5 GB). Delete them?"), many)
+        self.assertIn("90% of the disk", many)
+
+
 ANNOUNCE = Path(__file__).resolve().parent / "js" / "announce_care.js"
 
 
