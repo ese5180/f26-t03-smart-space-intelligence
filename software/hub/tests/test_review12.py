@@ -401,18 +401,34 @@ class PrivateAreas(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             room = Room()
-            room.run(1_000, [{"id": 1, **ON_FLOOR}], 0, step=200)
+            standing = {**ON_FLOOR, "z_mm": -170}   # where they will lie, standing, as they begin the rehearsal
+            room.run(3_000, [{"id": 1, **standing}], 0, step=200)
             spot = (ON_FLOOR["x_mm"] / 1000, ON_FLOOR["y_mm"] / 1000)
             hub.drill = SimpleNamespace(running=True, kind="fall", started_ms=-1, _spot=lambda: spot)
             hub.drill_gateway, hub.drill_person = room.state.id, 1
-            hub.drill_watch = getattr(room.state.care.watches[1], "id", None)   # as start_drill keeps it
-            t = room.run(10_000, [{"id": 1, **ON_FLOOR}], 1_000, step=200)
+            hub.drill_who = getattr(room.state.care.watches[1], "person", None)   # as start_drill keeps it
+            t = room.run(13_000, [{"id": 1, **ON_FLOOR}], 3_000, step=200)
             t = room.run(t + 2_000, [], t, step=200)   # lost
             room.notes = []
             t = room.run(t + 60_000, [{"id": 4, **ON_FLOOR}], t, step=1000)
             asked = [(at, kind, d) for at, kind, d in room.notes if kind == "care.check"]
             self.assertTrue(asked and asked[0][2]["track"] == 4, room.notes)
             self.assertTrue(hub._judge_rehearsal(room.state, "care.check", asked[0][2], asked[0][0]), "still them")
+
+    def test_a_watch_made_afresh_for_the_same_track_is_the_same_persons(self):
+        from tests.test_care_gaps import ON_FLOOR, Room
+        room = Room()
+        standing = {**ON_FLOOR, "z_mm": -170}
+        room.run(2_000, [{"id": 1, **standing}], 0, step=200)
+        first = room.state.care.watches[1]
+        room.run(4_000, [{"id": 1, **standing}], 2_000, step=200)
+        again = room.state.care.watches[1]
+        self.assertIsNot(first, again, "made afresh while up")
+        self.assertEqual(getattr(again, "person", None), getattr(first, "person", "x"))
+        from s2i_hub.care import Watch
+        other = Watch(2.0, 3.5, 6_000)
+        self.assertEqual(other.person, other.id, "a new track's watch is another person's")
+        self.assertNotEqual(other.person, again.person)
 
     def test_a_moved_concern_not_saying_when_it_began_is_real(self):
         from types import SimpleNamespace

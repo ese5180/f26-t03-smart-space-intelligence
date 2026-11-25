@@ -335,7 +335,7 @@ class Hub:
         self.drill_gateway = None
         self.drill_spot = None    # where the person rehearsing was as the drill began (B-038)
         self.drill_person = None  # and their track, carried on only by care.adopted (B-038)
-        self.drill_watch = None   # and their care watch, which goes with them under any track (review of P3R)
+        self.drill_who = None     # and who their care watch is about, which goes with them under any track (P3R)
         self.wifi = gateway_wifi.GatewayWifi()
         practice = gateway_wifi.PracticeShell([gateway_wifi.Network("Home Wi-Fi", password="practice-only")])
         self.practice_wifi = gateway_wifi.GatewayWifi(lambda: practice)
@@ -957,10 +957,10 @@ class Hub:
         # left, or a new track where theirs was lost, is not known to be them (review 11)
         if self.drill_person is None:
             return False
-        # by their track, or by their care watch, which their track found again (renumbered, lost and back) carries on
-        # without a word while nothing has been asked: by the track alone, theirs was taken for someone else's (review
-        # of P3R)
-        mine = detail.get("watch_id") is not None and detail.get("watch_id") == self.drill_watch
+        # by their track, or by who their care watch is about, which their track found again (renumbered, lost and
+        # back) carries on without a word while nothing has been asked: by the track alone, theirs was taken for someone
+        # else's (review of P3R)
+        mine = detail.get("person") is not None and detail.get("person") == self.drill_who
         if detail.get("track") != self.drill_person and not mine:
             return False
         spot = self._rehearsal_spot()
@@ -1756,7 +1756,7 @@ class Hub:
         self.drill_spot = (seen[0].get("x_mm", 0) / 1000, seen[0].get("y_mm", 0) / 1000) if len(seen) == 1 else None
         self.drill_person = seen[0].get("id") if len(seen) == 1 else None   # their track (review 11, B-038)
         held = state.care.watches.get(self.drill_person) if self.drill_person is not None else None
-        self.drill_watch = held.id if held is not None else None
+        self.drill_who = held.person if held is not None else None
         state.tracing = kind == "trace"
         if state.kind == "simulator" and kind == "walk":
             self.fake.person.visit([((z["x0"] + z["x1"]) / 2, (z["y0"] + z["y1"]) / 2) for z in zones])

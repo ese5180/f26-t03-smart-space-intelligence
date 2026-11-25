@@ -73,8 +73,13 @@ WATCH_IDS = itertools.count(1)   # every watch its own, never given again: the p
 
 
 class Watch:
-    def __init__(self, x, y, t_ms):
+    def __init__(self, x, y, t_ms, person=None):
         self.id = next(WATCH_IDS)
+        # who it is about: a watch made afresh for the same track (seen up, moved on, in a bed or sofa area) is the same
+        # person's, and a watch found again under another track goes on being theirs. Someone else's number taken over
+        # (_keep_apart) or a new track starts another. The person rehearsing stood as the rehearsal began, and their
+        # watch was made afresh at every frame up (review of P3R)
+        self.person = self.id if person is None else person
         self.x, self.y = x, y
         self.still_ms = self.seen_ms = t_ms
         # when this stretch of keeping still began. still_ms is the clock the questions go by, which someone looking moves
@@ -298,7 +303,7 @@ class CareWatch:
     @staticmethod
     def _detail(track, watch):
         detail = {"track": track, "abrupt": watch.abrupt, "floor": watch.floor, "lost": watch.lost, "x": round(watch.x, 2), "y": round(watch.y, 2),
-                  "began_ms": watch.began_ms, "watch_id": watch.id}
+                  "began_ms": watch.began_ms, "watch_id": watch.id, "person": watch.person}
         if watch.said_fine:
             detail["said_fine"] = True
         return detail
@@ -330,7 +335,7 @@ class CareWatch:
         if t_ms - watch.moved_ms < CLEAR_MS:
             return []
         notes = [("care.cleared", {**self._detail(track, watch), "reason": "moving"})]
-        self.watches[track] = Watch(x, y, t_ms)
+        self.watches[track] = Watch(x, y, t_ms, watch.person)
         return notes
 
     def _escalate(self, track, watch, t_ms):
@@ -367,7 +372,7 @@ class CareWatch:
             if t_ms - watch.up_ms < wait_ms:
                 return []
         notes = [("care.cleared", {**self._detail(track, watch), "reason": reason})] if watch.stage != OK else []
-        fresh = self.watches[track] = Watch(watch.x, watch.y, t_ms)
+        fresh = self.watches[track] = Watch(watch.x, watch.y, t_ms, watch.person)
         if watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS:
             fresh.abrupt_ms = watch.abrupt_ms
         fresh.trail = watch.trail
@@ -571,7 +576,7 @@ class CareWatch:
                 # does at an area's edge; the alert was cleared as "on_sofa" (review of 11/23, B-006).
                 if watch.stage != OK:
                     notes.append(("care.cleared", {**self._detail(track, watch), "reason": "in_bed" if area == "bed" else "on_sofa"}))
-                fresh = self.watches[track] = Watch(x, y, t_ms)
+                fresh = self.watches[track] = Watch(x, y, t_ms, watch.person)
                 fresh.trail = [(t_ms, x, y)]
                 continue
             low = posture(track) == FLOOR
