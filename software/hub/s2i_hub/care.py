@@ -493,7 +493,10 @@ class CareWatch:
         yet, so this passed it by: held ACK_HOLD_MS, it was asked and told of minutes later than that (review of P3BH: a
         third concern looked at, 1 m away, put off someone found down at 50 s from being told at 170 s). So it goes back
         to just that, its own clock and waits, with nothing borrowed, and is asked and told of when it would have been
-        (_own_clock). Asked about on its own clock, it is held as above."""
+        (_own_clock). Unless the look can only have been at it: when every other concern being asked about or told of
+        is where it is (SAME_PLACE_M) or a fall it may be (related), whoever was looked at is there, and it is held as
+        above; put back, someone alone in the room, looked at, was asked again at once (B-050). Asked about on its own
+        clock, it is held as above."""
         notes = []
         if self.called_ms is not None:
             notes.append(("care.cleared", {**self._voice_detail(), "reason": reason}))
@@ -504,6 +507,7 @@ class CareWatch:
         # there after, was counted from then (review of P3BG). Switched off, no place is.
         if reason == "off":
             self.blind_spots, self.just_lost = [], {}
+        looked = [watch for watch in self.watches.values() if watch.stage != OK]   # what the look can have been at
         for track, watch in list(self.watches.items()):
             if self._kept(watch):
                 # kept over new numbers, or a fall seen as the radar went blind, so nothing after could end it: looked
@@ -520,7 +524,8 @@ class CareWatch:
                 continue
             if watch.stage != OK:
                 notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
-                if reason != "off" and self._asked_early(watch, watch.seen_ms if t_ms is None else t_ms):
+                if (reason != "off" and self._asked_early(watch, watch.seen_ms if t_ms is None else t_ms)
+                        and not self._only_here(watch, looked)):
                     self._own_clock(watch)   # not held, not let go even if out of sight: as before B-017
                     continue
                 watch.stage = OK
@@ -541,6 +546,13 @@ class CareWatch:
                 # which is asked about as anyone on the floor is
                 del self.watches[track]
         return notes
+
+    @staticmethod
+    def _only_here(watch, looked):
+        """Can a look at the room only have been at this watch: is every other concern asked about or told of where it
+        is (SAME_PLACE_M) or a fall it may be (related)?"""
+        return all(other is watch or other in watch.related
+                   or math.hypot(other.x - watch.x, other.y - watch.y) <= SAME_PLACE_M for other in looked)
 
     def _asked_early(self, watch, t_ms):
         """Asked about (or told of) only on a clock brought back to a place or a fall seen as sight was lost: by its own

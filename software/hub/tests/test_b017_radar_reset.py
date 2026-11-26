@@ -486,16 +486,16 @@ class FoundDownThere(Care):
         """Asked about from the place, then "They are OK": the wait someone looking keeps is that watch's (B-050).
         Another track down there may be anyone, them or not: it still counts from the place (review of P3BG), asked
         about at once and told 80 s after; cleared with the look, it was asked 40 s after it was found. The one looked
-        at had been asked about only from the place, its own clock not there yet: back to its own clock, it is asked
-        again at 62 s, 40 s after it was found, as before B-017; held 5 minutes, that was minutes later (review of
-        P3BI)."""
+        at was the only concern being asked about, so the look was at it: held 5 minutes (B-050), not asked again
+        here. Put back to its own clock, someone alone in the room and looked at was asked again at once (the
+        property tests' CareMachine)."""
         seen = self.stand_then_blind()
         t_ms = self.frames(22_000, 50_000, [standing(track=0, x=.3, y=2.2)], "floor")
         self.assertEqual(self.times("care.check"), [seen + 40_000])
         self.care.acknowledge("acknowledged", t_ms)
         self.frames(t_ms, 200_000, [standing(track=0, x=.3, y=2.2), standing(track=5, x=.2, y=2.1)], "floor")
         self.assertEqual((self.times("care.check", 5), self.times("care.alert", 5)), ([t_ms], [t_ms + 80_000]))
-        self.assertEqual(self.times("care.check", 0), [seen + 40_000, 22_000 + 40_000])
+        self.assertEqual(self.times("care.check", 0), [seen + 40_000])
 
     def test_looking_at_one_leaves_the_place_of_someone_else_0_8_m_away(self):
         """Two people in view as the radar went blind, 0.8 m apart. The first is found on the floor where they were,
@@ -511,8 +511,8 @@ class FoundDownThere(Care):
         t_ms = self.frames(t_ms, 55_000, [standing(track=0)], "floor")
         self.frames(t_ms, 200_000, [standing(track=0), standing(track=5, x=1.5)], "floor")
         self.assertEqual((self.times("care.check", 5), self.times("care.alert", 5)), ([55_000], [55_000 + 80_000]))
-        # the one looked at, asked about from the place only, back to its own clock: 40 s after it was found (P3BI)
-        self.assertEqual(self.times("care.check", 0), [9_900 + 40_000, 22_000 + 40_000])
+        # the one looked at was the only concern being asked about: the look was at it, held 5 minutes (B-050)
+        self.assertEqual(self.times("care.check", 0), [9_900 + 40_000])
 
     def test_two_places_at_one_spot_both_outlast_someone_looking(self):
         """Seen there as the radar went blind twice, 20 s apart, and someone found on the floor there looked at: a track
@@ -1041,6 +1041,17 @@ class LookedAtForTheRoom(Care):
         self.assertEqual(self.times("care.alert", 0), [170_000])
         cleared = [(t, d.get("by")) for t, k, d in self.notes if k == "care.cleared" and d.get("x") == 2.5]
         self.assertEqual(cleared, [(60_000, "Night staff")], "C, looked at")
+
+    def test_alone_and_looked_at_a_borrowed_question_is_held_too(self):
+        """The property tests' case: one track, the frames stop, the same place read on the floor, asked about from the
+        place, and someone looks while it is the only concern. The look can only have been at it: held 5 minutes
+        (B-050), not asked again at its own clock straight after."""
+        seen = self.stand_then_blind()
+        t_ms = self.frames(22_000, 50_000, [standing(track=0, x=.3, y=2.2)], "floor")
+        self.assertEqual(self.times("care.check", 0), [seen + 40_000])
+        self.care.acknowledge("acknowledged", t_ms)
+        self.frames(t_ms, 300_000, [standing(track=0, x=.3, y=2.2)], "floor")
+        self.assertEqual(self.times("care.check", 0), [seen + 40_000])
 
     def test_asked_about_on_its_own_clock_it_is_held_as_ever(self):
         """A track found on the floor at 22 s where someone was last seen at 9.9 s: asked about at 49.9 s from the
