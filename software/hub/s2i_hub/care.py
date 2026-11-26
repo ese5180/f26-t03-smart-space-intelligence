@@ -1180,7 +1180,14 @@ class CareWatch:
                 if done:
                     continue
                 free = watch.rose
-            if free and math.hypot(x - watch.x, y - watch.y) > STILL_M:
+            # Someone lying in a drawn area with a fall seen there (low_in_down), read low outside it now: a floor
+            # track crossing the line, judged as one is (_still_down, JUMP_M_S), not by a resting one's wander. Before
+            # B-017 that was a floor watch, and its first frame outside, 0.46 m on at 1.17 m/s, took the new place with
+            # its clock and its stop; made afresh as moving, it was asked about 30 s later (review of P3BN)
+            lying_out = watch.low_in_ms is not None and watch.low_in_down and low and not area and crossed <= JUMP_M_S
+            if lying_out:
+                watch.x, watch.y = x, y
+            elif free and math.hypot(x - watch.x, y - watch.y) > STILL_M:
                 if watch.stage == OK or not low:
                     notes += self._moved(track, watch, x, y, t_ms)
                     continue

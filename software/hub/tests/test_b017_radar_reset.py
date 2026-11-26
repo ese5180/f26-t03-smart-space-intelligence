@@ -1361,6 +1361,26 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, [standing(x=.15, y=2.2)], "floor", area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
+    def test_lying_there_and_out_with_a_step_past_the_wander_keeps_the_clock(self):
+        """Review of P3BN: walking in at 1.5 m/s at 0 s, read on the floor just inside the sofa's near edge from 0.1 s,
+        stopped short there; low at 0.55 and 0.61 m across at 9.9 and 10 s; from 10.1 s low just outside, 0.46 m on,
+        about 1.17 m/s. Before B-017 a floor watch took that step with its clock and its stop: asked about at 20 s, told
+        of at 60 s. Taken as moving (past STILL_M), it was made afresh: 50.1 s and 130.1 s. A jump past JUMP_M_S is
+        still someone else, as ever."""
+        for jump, expected in ((False, ([20_000], [60_000])), (True, None)):
+            with self.subTest(jump=jump):
+                self.setUp()
+                t_ms = self.frames(0, 100, [standing(x=.5, y=1.75, vx=1.5)], "stand", area=sofa)
+                t_ms = self.frames(t_ms, 9_900, [standing(x=.5, y=1.85)], "floor", area=sofa)
+                t_ms = self.frames(t_ms, 10_000, [standing(x=.55, y=1.85)], "floor", area=sofa)
+                t_ms = self.frames(t_ms, 10_100, [standing(x=.61, y=1.85)], "floor", area=sofa)
+                if jump:   # the number given to someone 2 m off
+                    self.frames(t_ms, 200_000, [standing(x=2.6, y=1.85)], "floor", area=sofa)
+                    self.assertNotEqual(self.times("care.check")[:1], [20_000])
+                else:
+                    self.frames(t_ms, 200_000, [standing(x=.15, y=1.85)], "floor", area=sofa)
+                    self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), expected)
+
     def test_a_drop_first_said_at_the_end_of_the_entering_time_only_lends_its_clock(self):
         """Review of P3BM: low in the sofa area from 0 s with no stop, the posture rules first saying their points fell
         fast at exactly 300 ms (AREA_ENTER_MS), lost at 10 s; at 12 s, in one frame, someone standing there takes it over
