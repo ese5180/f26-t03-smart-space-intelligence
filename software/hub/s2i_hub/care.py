@@ -71,7 +71,10 @@ LOST_IN_VIEW_MS = 3000
 # FLOOR_M, with no FLOOR_HELD_MS (2 s) wait: a drop this long before the radar went blind and still no floor reading
 # was someone sitting down fast, not falling. With the posture rules' whole 60 s, replayed on the 69 recordings, 11
 # concerns were made at radar gaps, every one of them false or probably false: nine people who had sat down fast in
-# that minute and two abrupt stops after a walk (review of P3BH's replays).
+# that minute and two abrupt stops after a walk (review of P3BH's replays). Counted to the last frame the room had
+# before the gap, not the track's own: one lost 3 s before it (_in_view) carried a drop 5.7 s old. An abrupt stop with
+# no drop is no fall seen: two people who walked and sat down were taken for one at a 2.5 s stop of the frames. It
+# is a place where a fall may have been (_blind_spot): a track found on the floor there has the fall's waits.
 BLIND_FRESH_MS = 5000
 
 OK, CHECK, ALERT = "ok", "check", "alert"
@@ -130,7 +133,7 @@ class Watch:
         self.abrupt_out_ms = None
         # the posture rules say its points fell fast (postures.dropped, kept there 60 s), and the frame they first said so
         # had the track outside every drawn bed and sofa area (CareWatch.drops); carried as abrupt_ms is (_fell_unseen)
-        self.fell = False
+        self.fell_ms = None
         self.blind_fall = False  # a concern because of a fall seen just before sight was lost (_fell_unseen)
         self.fell_there = False  # read on the floor where such a fall was seen: a fall's waits (_found_down_there)
         # made a concern, or put back, with no question of its own before (_fell_unseen, _found_down_there): its first
@@ -206,7 +209,7 @@ class CareWatch:
                 self._unseen(watch)
                 # a fall its old number showed is counted already (_sight_lost): a track that takes it over never brings
                 # these up to date, and a later gap took them for a fall seen as that happened (_fell_unseen)
-                watch.fell, watch.abrupt_ms, watch.abrupt_out_ms = False, None, None
+                watch.fell_ms, watch.abrupt_ms, watch.abrupt_out_ms = None, None, None
                 self.spare -= 1
                 self.watches[self.spare] = watch
                 notes.append(self._carried(self.spare, watch, track))
@@ -311,11 +314,10 @@ class CareWatch:
         anyone a wave or someone looking said was fine (waved_off). Returns whether it is now a concern."""
         if watch.stage == ALERT or self._down(watch) or watch.waved_off or not self._in_view(watch):
             return False
-        abrupt = watch.abrupt_out_ms is not None and watch.seen_ms - watch.abrupt_out_ms <= BLIND_FRESH_MS
-        if not (watch.fell or abrupt):
+        if not self._fresh(watch.fell_ms):
             return False
         watch.abrupt = watch.blind_fall = True
-        watch.dropped = watch.dropped or watch.fell
+        watch.dropped = True
         # kept where it was last seen: someone upright is watched from where they last moved, which a fall can have left
         # behind. Its clock is its own: put on to its question, it said nothing of how long they had been still, and a
         # late tick asked and told in one pass anyway (review of P3BG)
@@ -347,6 +349,10 @@ class CareWatch:
         was lost (blind_fall). Nothing says the track under it, or the voice, is the person it is about."""
         return watch.renumbered or watch.blind_fall
 
+    def _fresh(self, at_ms):
+        """Is a drop or a stop seen at at_ms no older than BLIND_FRESH_MS at the last frame before sight was lost?"""
+        return at_ms is not None and self.last_frame_ms is not None and self.last_frame_ms - at_ms <= BLIND_FRESH_MS
+
     @staticmethod
     def _last_place(watch):
         return (watch.trail[-1][1], watch.trail[-1][2]) if watch.trail else (watch.x, watch.y)
@@ -357,7 +363,9 @@ class CareWatch:
         since (_found_down_there). Not anyone a wave or someone looking said was fine."""
         if watch.stage == ALERT or self._down(watch) or watch.waved_off or not self._in_view(watch):
             return
-        self.blind_spots.append((*self._last_place(watch), watch.seen_ms, False))
+        # stopped abruptly just before, with no drop: a place where a fall may have been, the fall's waits for a track
+        # found on the floor there, and no concern of its own (BLIND_FRESH_MS)
+        self.blind_spots.append((*self._last_place(watch), watch.seen_ms, self._fresh(watch.abrupt_out_ms)))
 
     def _found_down_there(self, watch, x, y, t_ms):
         """A watch begun since the frames stopped or the numbers started again, read on the floor for the first time,
@@ -572,7 +580,7 @@ class CareWatch:
             return []
         notes = [("care.cleared", {**self._detail(track, watch), "reason": "moving"})]
         fresh = self.watches[track] = Watch(x, y, t_ms, watch.person)
-        fresh.fell = watch.fell
+        fresh.fell_ms = watch.fell_ms
         return notes
 
     def _escalate(self, track, watch, t_ms):
@@ -632,7 +640,7 @@ class CareWatch:
             fresh.abrupt_ms = watch.abrupt_ms
         if watch.abrupt_out_ms is not None and t_ms - watch.abrupt_out_ms <= ABRUPT_CARRY_MS:
             fresh.abrupt_out_ms = watch.abrupt_out_ms
-        fresh.fell = watch.fell   # so is a fast drop: the radar going blind now would lose it (_fell_unseen)
+        fresh.fell_ms = watch.fell_ms   # so is a fast drop: the radar going blind now would lose it (_fell_unseen)
         fresh.trail = watch.trail
         return notes
 
@@ -875,7 +883,7 @@ class CareWatch:
                 continue
             drop = self.drops.get(track)
             # lying down fast on a bed is not a fall, nor is a drop long enough ago with no floor reading (_fell_unseen)
-            watch.fell = drop is not None and drop[1] and t_ms - drop[0] <= BLIND_FRESH_MS
+            watch.fell_ms = drop[0] if drop is not None and drop[1] else None
             low = posture(track) == FLOOR
             up = posture(track) in OFF_THE_FLOOR and heard(track)
             free = True   # not a concern about someone down that has yet to see them get up

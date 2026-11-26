@@ -54,12 +54,18 @@ def stop_short(t_ms, again=False):
     return fall(t_ms, again)
 
 
-def stalled(people, last_ms, late_ms, until_ms, check_s=20, alert_s=60):
+def stalled(people, last_ms, late_ms, until_ms, check_s=20, alert_s=60, drop_ms=None):
     """A GatewayState fed as run() feeds it until last_ms, with the waits after a fall check_s and alert_s. Then the Hub
     stalls (the computer asleep, the process held up): nothing at all comes, not even its tick, until late_ms, and from
-    then a tick each second, with no frames, until until_ms. Returns the care notes as (t_ms, kind, detail)."""
+    then a tick each second, with no frames, until until_ms. With drop_ms the posture rules say track 1's points fell
+    fast then, as they do from the points, which these frames do not carry. Returns the care notes as (t_ms, kind,
+    detail)."""
     settings = {**DEFAULTS, "care": {**DEFAULTS["care"], "abrupt_check_s": check_s, "abrupt_alert_s": alert_s}}
     state = GatewayState("gw-1", "gateway", "x", [], settings, {**DEFAULT_RADAR, "height": 1.63})
+    if drop_ms is not None:
+        rules = state.postures
+        rules.dropped = lambda track: track == 1 and rules.t_ms >= drop_ms
+        rules.dropped_at = lambda track: drop_ms if track == 1 and rules.t_ms >= drop_ms else None
     state.connection(True, 0)
     notes, count = [], {"gateway": 0}
 
@@ -191,10 +197,11 @@ class AskedFirstHoweverLate(unittest.TestCase):
         return asks[0], alerts[0]
 
     def test_short_waits_and_a_late_tick_ask_first_and_tell_after(self):
-        """Stopped short at 10 s, still read standing, then nothing came until a tick at 40 s, with waits of 20 s and
-        21 s after a fall. The stop made it a concern about someone down from when they were last seen, and both waits
+        """Went down fast at 10 s, still read standing, then nothing came until a tick at 40 s, with waits of 20 s and
+        21 s after a fall. The drop made it a concern about someone down from when they were last seen, and both waits
         had passed by that tick: asked and told in that one pass, staff told unasked. Asked then, told 1 s after."""
-        (asked, question), (told, alert) = self.asked_then_told(stalled(stop_short, 11_000, 40_000, 50_000, 20, 21))
+        (asked, question), (told, alert) = self.asked_then_told(
+            stalled(stop_short, 11_000, 40_000, 50_000, 20, 21, drop_ms=10_000))
         self.assertEqual((asked, told), (40_000, 41_000))
         self.assertTrue(question.get("blind_fall") and alert.get("blind_fall"))
         with self.subTest("down before the stall keeps its own timing"):
@@ -208,7 +215,7 @@ class AskedFirstHoweverLate(unittest.TestCase):
     def test_default_waits_and_a_30_s_stall_leave_the_whole_time_to_answer(self):
         """The default 20 s and 60 s, nothing for 30 s after the last frame: asked at the tick that came (41 s) and told
         40 s after that, not 30 s after it, at 60 s from when they were last seen."""
-        (asked, _), (told, _) = self.asked_then_told(stalled(stop_short, 11_000, 41_000, 100_000))
+        (asked, _), (told, _) = self.asked_then_told(stalled(stop_short, 11_000, 41_000, 100_000, drop_ms=10_000))
         self.assertEqual((asked, told), (41_000, 81_000))
 
 
@@ -311,15 +318,25 @@ class FoundDownThere(Care):
                          ([seen + 20_000], [seen + 60_000]))
 
     def test_an_abrupt_stop_seen_just_before_keeps_the_short_waits(self):
+        """Stopped short 2 s before the frames stopped, with no drop: no fall seen, so no concern of its own (two people
+        who walked and sat down were taken for one on the replays, review of P3BH), but a place where a fall may have
+        been: the track found on the floor there has the fall's waits from when they were last seen."""
         def walk(t_ms):   # 1.5 m/s along x to (0.1, 2.0), stopped there from 8 s
             return [standing(x=.1 - 1.5 * (8_000 - t_ms) / 1000, vx=1.5)] if t_ms < 8_000 else [standing()]
-        t_ms = self.frames(0, 10_000, walk, "stand")
-        self.care.no_data()
-        seen = t_ms - 100
-        self.frames(22_000, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
-        self.assert_the_fall(seen + 20_000, seen + 60_000)
-        self.assertTrue(next(d for _, k, d in self.notes if k == "care.check" and d.get("blind_fall"))["abrupt"])
-        self.assertEqual(self.found_there("care.check", 0), [seen + 20_000])
+        with self.subTest("never found"):
+            t_ms = self.frames(0, 10_000, walk, "stand")
+            self.care.no_data()
+            self.ticks(t_ms, 100_000)
+            self.assertEqual((self.times("care.check"), self.times("care.alert")), ([], []))
+        with self.subTest("found on the floor there"):
+            self.setUp()
+            t_ms = self.frames(0, 10_000, walk, "stand")
+            self.care.no_data()
+            seen = t_ms - 100
+            self.frames(22_000, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
+            self.assertEqual(self.the_fall("care.check"), [])
+            self.assertEqual((self.found_there("care.check", 0), self.found_there("care.alert", 0)),
+                             ([seen + 20_000], [seen + 60_000]))
 
     def test_the_wait_counts_from_when_they_were_last_seen(self):
         """No fall seen: a slow fall's waits, from 10 s rather than from when the radar found them (22 s)."""
@@ -563,6 +580,18 @@ class FellAsTheRadarWentBlind(Care):
         self.ticks(t_ms, 100_000)
         self.assertEqual((self.times("care.check"), self.times("care.alert")), ([], []))
 
+    def test_the_5_s_are_counted_to_the_room_s_last_frame_not_the_track_s(self):
+        """Down fast at 4.1 s, the track gone at 8 s, frames with nobody in them to 9.8 s, then they stop: lost 1.9 s
+        before, the watch still counts as in view (LOST_IN_VIEW_MS), but its drop was 5.7 s before the last frame the
+        room had, so no fall. Counted to the track's own last frame it was 3.8 s, and a fall: one on the replays
+        (review of P3BH)."""
+        t_ms = self.frames(0, 4_100, [standing()], "stand")
+        t_ms = self.frames(t_ms, 8_000, [standing()], "sit", dropped=True)
+        t_ms = self.frames(t_ms, 9_900, [], None)
+        self.blind(t_ms)
+        self.ticks(t_ms, 100_000)
+        self.assertEqual((self.times("care.check"), self.times("care.alert")), ([], []))
+
     def test_a_drop_within_5_s_of_the_radar_going_blind_is_a_fall(self):
         """The same drop 4 s before the frames stop: a fall not yet read on the floor."""
         t_ms = self.frames(0, 6_000, [standing()], "stand")
@@ -695,7 +724,8 @@ class FellAsTheRadarWentBlind(Care):
             return at
         in_sofa = standing(x=.3, y=2.2)
         for what in ("a drop", "a stop"):
-            for beside, checks in ((False, []), (True, [30_000])):
+            # a stop with no drop is a place, not a concern, beside the area too (BLIND_FRESH_MS)
+            for beside, checks in ((False, []), (True, [30_000] if what == "a drop" else [])):
                 with self.subTest(what, first_seen_beside_it=beside):
                     self.setUp()
                     if what == "a drop":   # first said at 9.8 s in the sofa, or at 9.6 s beside it
