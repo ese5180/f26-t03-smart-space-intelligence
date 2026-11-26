@@ -148,6 +148,7 @@ class Watch:
         # SOFA_GRACE_MS (or for good with a fall seen), and out on the floor as one, however they came out (_still_down)
         self.low_in_first = False
         self.low_jump_ms = None   # since when their number has been away faster than a floor track crosses (HOLD_MS)
+        self.low_far_ms = None    # since when it has been more than SAME_PLACE_M off them, not read low (HOLD_MS)
         # read up while lying there as a floor watch kept them before B-017 (low_in_base): since when, without a break,
         # and the last such frame. Only RISE_MS of it ends lying there, as it ended that floor watch (_still_down)
         self.low_risen_ms = None
@@ -734,7 +735,7 @@ class CareWatch:
             watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
             watch.low_in_base = False
             watch.low_in_first = False
-            watch.low_jump_ms = None
+            watch.low_jump_ms = watch.low_far_ms = None
             watch.low_risen_ms = watch.low_up_seen = None
             return []
         watch.moved_ms = watch.moved_ms or t_ms
@@ -1007,7 +1008,7 @@ class CareWatch:
             watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
             watch.low_in_base = False
             watch.low_in_first = False
-            watch.low_jump_ms = None
+            watch.low_jump_ms = watch.low_far_ms = None
             watch.low_risen_ms = watch.low_up_seen = None
             return False
         if low:
@@ -1035,7 +1036,7 @@ class CareWatch:
             return True
         # lying there that long with no fall seen: made afresh, as before
         watch.low_in_ms, watch.low_in_abrupt, watch.low_in_base, watch.low_in_first = None, False, False, False
-        watch.low_jump_ms = None
+        watch.low_jump_ms = watch.low_far_ms = None
         watch.low_risen_ms = watch.low_up_seen = None
         return False
 
@@ -1238,13 +1239,23 @@ class CareWatch:
                 if crossed > JUMP_M_S and spot > STILL_M:
                     watch.low_jump_ms = watch.low_jump_ms or t_ms
                 elif spot <= STILL_M:
-                    watch.low_jump_ms = None
-                if watch.low_jump_ms is not None:
-                    if t_ms - watch.low_jump_ms < HOLD_MS:
+                    watch.low_jump_ms = None   # back near them
+                # and, not read low, more than SAME_PLACE_M off them: their number gone off with someone who gives no
+                # height, at a walk. Held HOLD_MS, a floor watch then was kept apart where they went down, and the one
+                # found low there after took its clock; kept with the number, nothing was left there (review of P3BP)
+                if low and watch.low_jump_ms is None:
+                    watch.low_far_ms = None
+                else:
+                    watch.low_far_ms = (watch.low_far_ms or t_ms) if spot > SAME_PLACE_M else None
+                away = [since for since in (watch.low_jump_ms, watch.low_far_ms) if since is not None]
+                if away:
+                    if all(t_ms - since < HOLD_MS for since in away):
                         continue
                     notes += self._moved(track, watch, x, y, t_ms)
                     continue
-            lying_out = lying and crossed <= JUMP_M_S
+            # a jump or a walk off is waited out above; what comes here is slow or back near them, and a fast reading
+            # against the far point as the number came back took them for moving or up at once (review of P3BP)
+            lying_out = lying
             if lying_out and self._still_lying(watch, up, t_ms):
                 continue   # read up a moment outside as they slid out, as a floor watch then kept them (RISE_MS)
             if lying_out and not up:
@@ -1288,7 +1299,7 @@ class CareWatch:
                 watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
                 watch.low_in_base = False
                 watch.low_in_first = False
-                watch.low_jump_ms = None
+                watch.low_jump_ms = watch.low_far_ms = None
                 watch.low_risen_ms = watch.low_up_seen = None
             watch.dropped = watch.dropped or dropped(track)
             if first_floor:

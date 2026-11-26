@@ -1442,6 +1442,35 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
+    def test_lying_there_the_number_away_and_back_read_sitting_a_frame_keeps_the_clock(self):
+        """Review of P3BP: low with a drop just inside the sofa from 0 s; 10.0 to 10.2 s the same number low 2.35 m off;
+        at 10.3 s back near where they lay, just outside, read sitting for a frame; then low there. Before B-017 the
+        floor watch waited the jump out and a frame up was no getting up (RISE_MS): 20 s and 60 s. The speed against the
+        far point took them for moving, and the frame sitting made it afresh: 50.3 s and 130.3 s."""
+        t_ms = self.frames(0, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
+        t_ms = self.frames(t_ms, 10_300, [standing(track=7, x=2.6, y=1.85)], "floor", area=sofa)
+        t_ms = self.frames(t_ms, 10_400, [standing(track=7, x=.15, y=1.85)], "sit", area=sofa)
+        self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
+    def test_lying_there_and_the_number_walking_off_with_no_height_leaves_the_place(self):
+        """Review of P3BP: low with a drop just inside the sofa from 0 s; from 10 s their number walks off at 1 m/s with no
+        height read, to 2 m away; from 12 s a new track low just outside where they lay. Before B-017 the floor watch,
+        more than SAME_PLACE_M off for HOLD_MS, was kept apart where they went down and the new track took it: asked
+        about at 20 s, told of at 60 s. Kept with the number, nothing was left there: 52 s and 132 s. Read standing as it
+        walks off, it was right already, after RISE_MS."""
+        for posture in (None, "stand"):
+            with self.subTest(posture=posture):
+                self.setUp()
+                t_ms = self.frames(0, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
+
+                def walk(t_ms):   # 1 m/s off along x, from 10 s, to 2.25 m, then still
+                    return [standing(track=7, x=min(.25 + (t_ms - 10_000) / 1000, 2.25), y=1.85)]
+                t_ms = self.frames(t_ms, 12_000, walk, {7: posture}, area=sofa)
+                both = [standing(track=7, x=2.25, y=1.85), standing(track=9, x=.15, y=1.85)]
+                self.frames(t_ms, 200_000, both, {7: posture, 9: "floor"}, area=sofa)
+                self.assertEqual((self.times("care.check", 9)[:1], self.times("care.alert", 9)[:1]), ([20_000], [60_000]))
+
     def test_a_drop_first_said_at_the_end_of_the_entering_time_only_lends_its_clock(self):
         """Review of P3BM: low in the sofa area from 0 s with no stop, the posture rules first saying their points fell
         fast at exactly 300 ms (AREA_ENTER_MS), lost at 10 s; at 12 s, in one frame, someone standing there takes it over
