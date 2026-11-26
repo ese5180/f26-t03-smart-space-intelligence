@@ -1192,6 +1192,10 @@ class CareWatch:
                     watch.stage, watch.asked_ms, watch.up_ms, watch.moved_ms = OK, None, None, None
                 if posture(track) == FLOOR:
                     watch.x, watch.y = x, y   # where they are lying, should they be read on the floor beside it
+                    if watch.waved_off and not watch.acked:
+                        # low there, a wave while up no longer says they are fine, as a floor reading there said
+                        # before B-017 (B-021); kept, out with no height read they were never asked about
+                        watch.waved_off = False
                 continue
             if area and t_ms - inside_since >= AREA_ENTER_MS and not kept_down:
                 if watch.floor and t_ms - inside_since < SOFA_GRACE_MS:
@@ -1282,9 +1286,14 @@ class CareWatch:
                 notes += self._upright(track, watch, t_ms)
                 continue
             watch.up_ms = None
+            # lying in an area as a floor watch then kept them, out of it and not read up: on the floor (below)
+            out_lying = lying_out and not up
             if watch.waved_off and not watch.acked and not watch.floor and posture(track) == FLOOR:
                 watch.waved_off = False   # a wave said they were fine while up; on the floor now, it no longer does (B-021)
-            if (resting(track) and posture(track) != FLOOR and not watch.floor) or watch.waved_off:
+            # somewhere people rest keeps the clock at nought for someone not on the floor; out of an area they lay
+            # in, still held by it (ZoneEngine.holding, 0.15 m past the line), a floor watch before B-017 went on
+            # with its clock, and with no height read they were never asked about (looking over P3BR's path)
+            if (resting(track) and posture(track) != FLOOR and not watch.floor and not out_lying) or watch.waved_off:
                 if watch.stage == OK:
                     watch.still_ms = watch.began_ms = t_ms
                 continue
@@ -1301,7 +1310,6 @@ class CareWatch:
             # outside it whatever the posture says, but up (read up a moment is waited out above, RISE_MS): before
             # B-017 that floor watch went on with its clock with no height read outside, and a stretch of that, nothing
             # read low, was never asked about at all (review of P3BQ's path)
-            out_lying = lying and not up
             first_floor = (posture(track) == FLOOR or out_lying) and not watch.floor and not area
             if first_floor:
                 watch.floor, watch.floor_ms = True, t_ms

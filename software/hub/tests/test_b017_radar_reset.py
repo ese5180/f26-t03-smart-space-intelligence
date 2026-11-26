@@ -254,17 +254,17 @@ class Care(unittest.TestCase):
         self.care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
         self.notes = []
 
-    def frames(self, t_ms, until_ms, targets, posture, dropped=False, area=None, leaving=None, at=None):
+    def frames(self, t_ms, until_ms, targets, posture, dropped=False, area=None, leaving=None, at=None, resting=False):
         """A frame every 100 ms from t_ms until until_ms. posture and dropped are every track's, or each track's by a
         dict; area(x, y) is the drawn bed or sofa area a point is in, leaving(x, y) whether it is by a way out, and at
-        when the posture rules say the points last fell (dropped_at), given only where CareWatch.frame takes it. Returns
-        where it stopped."""
+        when the posture rules say the points last fell (dropped_at), given only where CareWatch.frame takes it, and
+        resting whether every track is somewhere people rest. Returns where it stopped."""
         def by(value):
             return (lambda track: value.get(track)) if isinstance(value, dict) else (lambda track: value)
         extra = {"dropped_at": by(at)} if at is not None and "dropped_at" in inspect.signature(self.care.frame).parameters else {}
         while t_ms < until_ms:
             self.notes += [(t_ms, kind, detail) for kind, detail in self.care.frame(
-                targets(t_ms) if callable(targets) else targets, None, lambda track: False, t_ms,
+                targets(t_ms) if callable(targets) else targets, None, lambda track: resting, t_ms,
                 leaving=leaving or (lambda x, y: False), posture=by(posture), dropped=by(dropped),
                 lying_area=area or (lambda x, y: None), **extra)]
             t_ms += 100
@@ -1455,6 +1455,28 @@ class LyingInADrawnArea(Care):
         both = [standing(track=7, x=.15, y=2.25), standing(track=9, x=.15, y=1.85)]
         self.frames(t_ms, 200_000, both, {7: "stand", 9: "floor"}, area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
+    def test_lying_there_and_out_still_held_by_the_area_with_no_height_is_on_the_floor(self):
+        """Low with a drop just inside the sofa from 0 s; from 10 s just outside, where the sofa still holds the
+        track (resting: ZoneEngine.holding keeps it 0.15 m past the line), with no posture read. Before B-017 the
+        floor watch went on with its clock: 20 s and 60 s. Kept lying there, resting started their clock again at
+        every frame, and they were never asked about."""
+        t_ms = self.frames(0, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0,
+                           resting=True)
+        self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], None, area=sofa, resting=True)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
+    def test_a_wave_while_up_then_lying_there_and_out_with_no_height_is_on_the_floor(self):
+        """Standing just outside the sofa 0 to 3 s and a wave at 3 s, fine while up; from 3 s low with a drop just
+        inside it; from 10 s just outside with no posture read. Before B-017 the floor reading there ended what the
+        wave said (B-021), and the floor watch went on with its clock. Kept lying there, the wave still said they
+        were fine, and they were never asked about."""
+        t_ms = self.frames(0, 3_000, [standing(track=7, x=.15, y=1.85)], "stand", area=sofa)
+        self.notes += [(t_ms, k, d) for k, d in self.care.waved(7)]
+        t_ms = self.frames(t_ms, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa,
+                           at=3_000)
+        self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], None, area=sofa)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([22_900], [62_900]))
 
     def test_lying_there_a_wave_is_from_the_floor(self):
         """Low with a drop just inside the sofa from 0 s, a wave at 5 s, out just outside with no posture read from
