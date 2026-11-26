@@ -1275,9 +1275,11 @@ class CareWatch:
             # a jump or a walk off is waited out above; what comes here is slow or back near them, and a fast reading
             # against the far point as the number came back took them for moving or up at once (review of P3BP)
             lying_out = lying
-            if lying_out and self._still_lying(watch, up, t_ms):
-                continue   # read up a moment outside as they slid out, as a floor watch then kept them (RISE_MS)
-            if lying_out and not up:
+            # read up a moment outside as they slid out, as a floor watch then kept them (RISE_MS): and that floor
+            # watch went on asking and telling meanwhile, so it is one from here (below). Waited out apart, an alert
+            # due as they sat a moment outside came only when they were read low again, or found again (P3BT)
+            rising = lying_out and self._still_lying(watch, up, t_ms)
+            if lying_out and (rising or not up):
                 if low:
                     watch.x, watch.y = x, y   # only a track read low moves where they are down (_still_down)
             elif free and math.hypot(x - watch.x, y - watch.y) > STILL_M:
@@ -1290,12 +1292,13 @@ class CareWatch:
                 watch.abrupt, watch.abrupt_ms = True, t_ms
                 if not area:
                     watch.abrupt_out_ms = t_ms   # what a gap now takes for a fall (_fell_unseen), as with drops
-            if up and free:
+            if up and free and not rising:
                 notes += self._upright(track, watch, t_ms)
                 continue
             watch.up_ms = None
-            # lying in an area as a floor watch then kept them, out of it and not read up: on the floor (below)
-            out_lying = lying_out and not up
+            # lying in an area as a floor watch then kept them, out of it and not read up, or up only a moment so
+            # far: on the floor (below)
+            out_lying = lying_out and (rising or not up)
             if watch.waved_off and not watch.acked and not watch.floor and posture(track) == FLOOR:
                 watch.waved_off = False   # a wave said they were fine while up; on the floor now, it no longer does (B-021)
             # somewhere people rest keeps the clock at nought for someone not on the floor; out of an area they lay
@@ -1333,6 +1336,8 @@ class CareWatch:
                 watch.low_in_base = False
                 watch.low_in_first = False
                 watch.low_jump_ms = watch.low_far_ms = None
+                if rising:
+                    watch.risen_ms, watch.rose = watch.low_risen_ms, False   # the time read up goes on (_still_down)
                 watch.low_risen_ms = watch.low_up_seen = None
             watch.dropped = watch.dropped or dropped(track)
             if first_floor:
