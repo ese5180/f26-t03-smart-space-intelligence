@@ -155,6 +155,30 @@ class Finding(unittest.TestCase):
                 mock.patch("serial.Serial", side_effect=lambda name, *a, **k: {"COM9": mine, "COM6": other}[name]):
             self.assertIs(gateway_wifi.usb_shell(jlink="001050764645").link, mine)
 
+    def test_what_one_board_heard_is_never_used_to_write_another(self):
+        """Review of P3BY: B heard "Shared" as open; A, given "Shared" with a password, did not listen again and
+        stored it open, from B's scan."""
+        class Heard(PracticeShell):
+            def __init__(self, serial, kind):
+                super().__init__([])
+                self.serial, self.kind = serial, kind
+
+            def run(self, command, answer_s=None, until=None):
+                if command == "s2i diagnostics":
+                    return f"Device={self.serial} type=s2i-gateway version=0.3.22\r\nuart:~$ "
+                if command == "wifi scan":
+                    return ("Scan requested\r\n" + self.scan_row(1, "Shared", 36, "5GHz", -40, self.kind)
+                            + gateway_wifi.SCAN_DONE + "\r\n")
+                return super().run(command, answer_s, until)
+        boards = {"A": Heard("AAAA0001", "WPA2-PSK"), "B": Heard("BBBB0002", "OPEN")}
+        plugged = ["B"]
+        wifi = GatewayWifi(lambda: boards[plugged[0]])
+        self.assertEqual([n["ssid"] for n in wifi.scan()], ["Shared"])
+        plugged[0] = "A"
+        wifi.add("Shared", "a-password")
+        stored = [n for n in boards["A"].networks if n.ssid == "Shared"]
+        self.assertEqual([n.kind for n in stored], ["WPA2-PSK"])
+
     def test_a_port_that_says_nothing_is_told_from_one_held(self):
         no_answer = getattr(gateway_wifi, "NoAnswer", None)
         self.assertIsNotNone(no_answer, "a board that says nothing is told from a port another program holds")
@@ -455,7 +479,7 @@ class Choosing(unittest.TestCase):
 
     def test_silence_is_not_an_empty_list(self):
         class Silent(PracticeShell):
-            def run(self, command):
+            def run(self, command, answer_s=None, until=None):
                 return "" if command == "wifi cred list" else PracticeShell.run(self, command)
 
         shell = Silent([HOME])
@@ -484,12 +508,26 @@ class Choosing(unittest.TestCase):
 
     def test_a_write_that_does_not_stick_is_tried_again_then_reported(self):
         class Forgetful(PracticeShell):
-            def run(self, command):
+            def run(self, command, answer_s=None, until=None):
                 return PracticeShell.run(self, command) if "add" not in command else "uart:~$"
 
         shell = Forgetful([HOME, Network("Phone", "WPA2-PSK", "hotspot-pass")])
         with self.assertRaises(WifiError):
             GatewayWifi(lambda: shell).use("Phone")
+
+
+class PanelBoard(unittest.TestCase):
+    def test_another_board_lets_go_of_what_was_heard_and_the_form(self):
+        """Review of P3BY: the same room, A read, a network heard on A and its password asked for; B plugged in and
+        Devices opened again: the list and the form were still A's, and Join went to B with B's J-Link."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        from tests.test_review15 import run_js
+        self.assertEqual(run_js("wifi_board_change.js", "wifi-panel.js"), {
+            "another_board": {"near": None, "asking": None, "said": True, "seen": {"serial": None, "jlink": "102"}},
+            "same_board": {"near": 1, "asking": "B-only"},
+            "unplugged": {"near": None, "asking": None, "seen": None}})
 
 
 if __name__ == "__main__":

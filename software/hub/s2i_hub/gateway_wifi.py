@@ -351,7 +351,10 @@ class GatewayWifi:
         self.takes_expect = "expect" in inspect.signature(open_shell).parameters
         self.takes_jlink = "jlink" in inspect.signature(open_shell).parameters
         self.lock = threading.Lock()
+        # what each board heard, by who it is: one cache for every room's board gave a network the kind another board
+        # had heard it as, and it was stored so (review of P3BY)
         self.heard = {}
+        self.board = ""   # the board this conversation is with, while the lock is held
 
     def _with_shell(self, work, expect=None, jlink=None, seen=None):
         """expect: the device serial of the gateway chosen, when known: with several on USB, its board is the one used
@@ -366,9 +369,11 @@ class GatewayWifi:
             if shell is None:
                 return None
             try:
+                who = identify(shell)
+                self.board = who.get("serial") or who.get("jlink") or ""
                 if seen is not None:
                     seen.clear()
-                    seen.update(identify(shell))
+                    seen.update(who)
                 return work(shell)
             finally:
                 shell.close()
@@ -424,7 +429,7 @@ class GatewayWifi:
 
     def _new(self, ssid, password):
         """Stored the way it was heard, because a WPA3 network turns a WPA2 request away."""
-        heard = self.heard.get(ssid)
+        heard = self.heard.get(self.board, {}).get(ssid)
         if heard is None:
             return Network(ssid, "WPA2-PSK" if password else "OPEN", password)
         if heard["kind"] not in SECURITY:
@@ -439,13 +444,13 @@ class GatewayWifi:
         answer = shell.run("wifi scan", SCAN_S, SCAN_DONE)
         if SCAN_DONE not in answer:
             raise WifiError("The gateway could not listen just now. It may be joining a network. Try again in a moment")
-        self.heard = {network["ssid"]: network for network in parse_scan(answer)}
+        self.heard[self.board] = {network["ssid"]: network for network in parse_scan(answer)}
 
     def scan(self, expect=None, seen=None):
         """The Wi-Fi networks the gateway can hear. None when it is not plugged in."""
         def work(shell):
             self._listen(shell)
-            return [self._heard(network) for network in self.heard.values()]
+            return [self._heard(network) for network in self.heard.get(self.board, {}).values()]
 
         return self._with_shell(work, expect, seen=seen)
 
@@ -508,7 +513,7 @@ class GatewayWifi:
             others = [n for n in networks if n.ssid != ssid]
             if len(others) >= MAX_NETWORKS:
                 raise WifiError(f"The gateway holds {MAX_NETWORKS} networks. Forget one first")
-            if ssid not in self.heard:
+            if ssid not in self.heard.get(self.board, {}):
                 try:
                     self._listen(shell)
                 except WifiError:

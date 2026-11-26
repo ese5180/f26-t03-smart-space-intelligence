@@ -92,10 +92,28 @@ export class WifiPanel {
     const plugged = !pluggedIn || !usb ? '' : !usb.known ? 'A gateway S²I has not seen on Wi-Fi yet is plugged in by USB. '
       : usb.this ? `${usb.name} is plugged in by USB. ` : `${usb.name} is plugged in by USB, not the gateway chosen above: what you do here goes to ${usb.name}. `;
     if (!pluggedIn || usb !== undefined) this.usb = plugged;
-    if (!pluggedIn) this.seenBoard = null;
-    else if (usb !== undefined) this.seenBoard = usb ? {serial: usb.serial ?? null, jlink: usb.jlink ?? null} : null;
+    if (!pluggedIn || usb !== undefined) this.adopt(pluggedIn ? usb : null);
     $('wifi-here').textContent = `${this.usb ?? ''}${computer ? `This computer is on ${computer}.` : ''}`;
+    if (this.boardChanged) {
+      this.boardChanged = false;
+      this.note('Another board is plugged in by USB now, so what was heard before is cleared. Look for networks again.');
+    }
     this.render();
+  }
+
+  // The board on USB as the Hub read it with this answer. Another one, or none: what was heard and the form being
+  // filled were the last board's, and are let go, so that nothing heard on one is written to another; kept, a Join
+  // typed for A went to B with B's own name on it (review of P3BY)
+  adopt(usb) {
+    const board = usb ? {serial: usb.serial ?? null, jlink: usb.jlink ?? null} : null;
+    const key = (seen) => (seen ? seen.serial || seen.jlink || '' : null);
+    if (key(board) !== key(this.seenBoard ?? null) && (this.near !== null || this.asking)) {
+      this.near = null;
+      this.nearMs = 0;
+      this.asking = null;
+      this.boardChanged = board !== null;
+    }
+    this.seenBoard = board;
   }
 
   // Asks the gateway what it can hear. Each list is kept apart from the saved ones until it is shown.
@@ -115,6 +133,8 @@ export class WifiPanel {
       if (!response.ok) {
         this.note(body?.detail ?? 'The gateway did not answer. Try again.');
       } else if (body.plugged_in) {
+        this.adopt(body.usb ?? null);   // heard by this board: anything of another's is let go first
+        this.boardChanged = false;
         this.near = body.networks;
         this.nearMs = Date.now();
       } else {
