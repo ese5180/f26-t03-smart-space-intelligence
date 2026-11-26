@@ -4,15 +4,17 @@ on:
   push:
     paths:
       - firmware/**
-      - software/**
+      - software/monitor/**
       - tests/**
-      - .github/**
+      - .github/ci/**
+      - .github/workflows/firmware-ci.yml
   pull_request:
     paths:
       - firmware/**
-      - software/**
+      - software/monitor/**
       - tests/**
-      - .github/**
+      - .github/ci/**
+      - .github/workflows/firmware-ci.yml
   workflow_dispatch:
 
 permissions:
@@ -60,16 +62,91 @@ jobs:
           docker pull "$ZEPHYR_CI_IMAGE" 2>&1 |
             tee "$RUNNER_TEMP/s2i-ci/artifacts/logs/container-pull.log"
 
-      - name: Build both applications and run unit tests
+      - name: Build firmware variants and run unit tests
         run: |
-          docker run --rm --entrypoint /bin/bash \
+          overall=0
+          docker run --rm -i --entrypoint /bin/bash \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/s2i-ci,target=/ci" \
             --workdir /ci \
             --env CI_SOURCE=/source --env CI_WORK=/ci \
             --env CI_COMMIT="$GITHUB_SHA" \
-            "$ZEPHYR_CI_IMAGE" /source/.github/ci/run.sh 2>&1 |
-            tee "$RUNNER_TEMP/s2i-ci/artifacts/logs/container.log"
+            "$ZEPHYR_CI_IMAGE" -Eeuo pipefail -s 2>&1 <<'BUILD' | tee "$RUNNER_TEMP/s2i-ci/artifacts/logs/container.log" || overall=$?
+          overall=0
+          bash "$CI_SOURCE/.github/ci/run.sh" || overall=1
+
+          # The existing stages provision the SDK once for both the baseline and deployed builds.
+          output="$CI_WORK/artifacts"
+          test -s "$output/west-frozen.yml"
+          cd "$CI_WORK/sdk"
+          export ZEPHYR_BASE="$CI_WORK/sdk/zephyr" ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+          export ZEPHYR_SDK_INSTALL_DIR="${ZEPHYR_SDK_INSTALL_DIR:-/opt/toolchains/zephyr-sdk-1.0.1}"
+          export PYTHONDONTWRITEBYTECODE=1
+
+          build_variant() {
+            local variant=$1 application=$2
+            shift 2
+            local build="$CI_WORK/build/$variant"
+            west build --no-sysbuild -b xiao_ble/nrf52840/sense \
+              -s "$CI_SOURCE/firmware/$application" -d "$build" "$@" &&
+              test -s "$build/zephyr/zephyr.hex" &&
+              python3 "$CI_SOURCE/.github/ci/results.py" collect "$build" "$output/firmware/$variant"
+          }
+
+          # near.conf is the packaged near65/hold30 profile. max.conf covers the full-height variant.
+          for variant in radar_node_near radar_node_max audio_node; do
+            case "$variant" in
+              radar_node_near) args=(radar_node -- "-DEXTRA_CONF_FILE=$CI_SOURCE/firmware/radar_node/near.conf") ;;
+              radar_node_max) args=(radar_node -- "-DEXTRA_CONF_FILE=$CI_SOURCE/firmware/radar_node/max.conf") ;;
+              audio_node) args=(audio_node) ;;
+            esac
+            if build_variant "$variant" "${args[@]}" 2>&1 | tee "$output/logs/$variant.log"; then
+              printf '| %s | Passed |\n' "$variant" >> "$output/summary.md"
+            else
+              printf '| %s | Failed |\n' "$variant" >> "$output/summary.md"
+              overall=1
+            fi
+          done
+
+          # Twister can succeed with a filtered or skipped suite. Each project QEMU suite must run.
+          if python3 - "$CI_WORK/twister/twister.json" <<'CHECK_SUITES'
+          import json
+          from pathlib import Path, PurePosixPath
+          import sys
+
+          required = {
+              "s2i.gateway.rx_stream",
+              "s2i.radar_node.ti_frame",
+              "s2i.light_node.light_strip",
+              "s2i.light_node.light_effects",
+          }
+          suites = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["testsuites"]
+          passed = {
+              PurePosixPath(suite["name"]).name
+              for suite in suites
+              if suite["platform"].split("/", 1)[0] == "qemu_cortex_m3"
+              and suite.get("runnable") is True
+              and suite.get("status") == "passed"
+              and suite.get("testcases")
+              and all(case.get("status") == "passed" for case in suite["testcases"])
+          }
+          missing = required - passed
+          if missing:
+              sys.exit("Required QEMU suites missing, skipped, or failed: " + ", ".join(sorted(missing)))
+          print("All required QEMU suites passed.")
+          CHECK_SUITES
+          then
+            printf '| Required QEMU suites | Passed |\n' >> "$output/summary.md"
+          else
+            printf '| Required QEMU suites | Failed |\n' >> "$output/summary.md"
+            overall=1
+          fi
+
+          exit "$overall"
+          BUILD
+          # Include the completed container log in the checksums.
+          python3 "$GITHUB_WORKSPACE/.github/ci/results.py" manifest "$RUNNER_TEMP/s2i-ci/artifacts"
+          exit "$overall"
 
       - name: Upload HEX files and build logs
         if: always()
