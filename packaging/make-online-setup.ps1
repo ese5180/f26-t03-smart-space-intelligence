@@ -17,9 +17,7 @@ param(
     [string]$Out,
     [string]$Iscc = (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
     # only to try it out on a made-up setup folder with no package beside it: room and path length estimated
-    [switch]$Estimate,
-    # only to try it out on a made-up setup folder: the size of a whole part, else S2I-Hub.iss's DiskSliceSize
-    [long]$SliceBytes = 0
+    [switch]$Estimate
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,31 +60,18 @@ if ($insideSha -ne $sums["S2I-Hub-Setup.exe"]) {
 }
 $parts = @($files | Where-Object Name -ne "S2I-Hub-Setup.exe")
 
-# and the parts are all of the setup program's: S2I-Hub-Setup-1.bin to -N.bin one after another, nothing else, each
-# but the last a whole part (S2I-Hub.iss's DiskSliceSize; the first a little less, the setup's own header being in the
-# program), the last less than one. A part left out of SHA256SUMS.txt, the folder and the list alike was not missed,
-# and the online setup could never install (review of cc373be).
-if ($SliceBytes -le 0) {
-    if ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "S2I-Hub.iss")) -notmatch '(?m)^DiskSliceSize=(\d+)\s*$') {
-        throw "S2I-Hub.iss gives no DiskSliceSize"
-    }
-    $SliceBytes = [long]$Matches[1]
-}
+# and the parts are the setup program's, by name: S2I-Hub-Setup-1.bin to -N.bin one after another, nothing else, at
+# least one (review of cc373be). That a last part, or every one after the first, is missing from SHA256SUMS.txt, the
+# folder and the list alike cannot be told here: their sizes do not say it (a whole last part and a first one well short
+# of DiskSliceSize are both Inno Setup's own, review of 1b0a443). The release's parts are checked against the list of
+# names and SHA-256s its review went through, before its online setup is made.
 foreach ($file in $parts) {
     if ($file.Name -notmatch '^S2I-Hub-Setup-([1-9]\d*)\.bin$') { throw "$($file.Name) is not a part of the setup program (S2I-Hub-Setup-<n>.bin)" }
 }
 if ($parts.Count -eq 0) { throw "$Setup has no .bin parts of the setup program" }
 $parts = @($parts | Sort-Object { [int]($_.Name -replace '^S2I-Hub-Setup-(\d+)\.bin$', '$1') })
 for ($i = 0; $i -lt $parts.Count; $i++) {
-    $part = $parts[$i]
-    if ($part.Name -ne "S2I-Hub-Setup-$($i + 1).bin") { throw "S2I-Hub-Setup-$($i + 1).bin is missing: the parts must run from 1 to $($parts.Count)" }
-    if ($i -lt $parts.Count - 1) {
-        if ($part.Length -gt $SliceBytes -or $part.Length -lt [long]($SliceBytes * 0.99)) {
-            throw "$($part.Name) has $($part.Length) bytes, not a whole part ($SliceBytes): it is not one of the setup program's"
-        }
-    } elseif ($part.Length -ge $SliceBytes) {
-        throw "the last part, $($part.Name), is a whole part ($($part.Length) bytes): a part after it is missing"
-    }
+    if ($parts[$i].Name -ne "S2I-Hub-Setup-$($i + 1).bin") { throw "S2I-Hub-Setup-$($i + 1).bin is missing: the parts must run from 1 to $($parts.Count)" }
 }
 
 # where each part is, by the list given
