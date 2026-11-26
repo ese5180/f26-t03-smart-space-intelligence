@@ -472,9 +472,11 @@ class CareWatch:
         if watch.stage != OK:
             return
         # each place by when it was last seen, counted from when they may have been down since (since_ms: when last
-        # seen, or for someone lying in a drawn area, its clock)
+        # seen, or for someone lying in a drawn area, its clock). One left in this very frame counts for a watch begun
+        # in it: someone standing where a person lay, taking their lost watch over, left the place, and the track low
+        # just outside, in the same frame, began then and was counted from then (review of P3BK)
         spots = [(since_ms, fell, lay) for spot_x, spot_y, seen_ms, fell, since_ms, lay in self.blind_spots
-                 if seen_ms < watch.began_ms and t_ms - seen_ms <= BLIND_FOUND_MS
+                 if seen_ms <= watch.began_ms and t_ms - seen_ms <= BLIND_FOUND_MS
                  and math.hypot(x - spot_x, y - spot_y) <= SAME_PLACE_M]
         # falls seen as sight was lost, near, before this track began, and not yet looked at (only that ends one)
         falls = [other for other in self.watches.values() if other.blind_fall and other is not watch

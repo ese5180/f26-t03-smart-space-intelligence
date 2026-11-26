@@ -2121,9 +2121,10 @@ class Hub:
         """They are OK, from the Hub's screen; by is whoever says so, kept with it for whoever asks later (SEC-03)."""
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
-        # a bed or sofa concern open as well: the look may have been at it, and not at a question care asked only on a
-        # borrowed clock, which goes back to its own (CareWatch.acknowledge, review of P3BJ)
-        others = state.rest.snapshot(now) is not None
+        # a bed or sofa concern open as well, or a call for help the Hub still holds after its concern ended: the look
+        # may have been at it, and not at a question care asked only on a borrowed clock, which goes back to its own
+        # (CareWatch.acknowledge, reviews of P3BJ, P3BK)
+        others = state.rest.snapshot(now) is not None or gateway_id in self.help_open
         notes = state.care.acknowledge(t_ms=now, others=others) + state.rest.acknowledge(now)
         was_raised = gateway_id in self.help_raised
         raised = self.help_raised.pop(gateway_id, None)
