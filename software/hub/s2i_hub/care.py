@@ -1293,7 +1293,12 @@ class CareWatch:
             # (11/21), and for beds on 11/24. Their clock goes on: read on the floor once outside, they are asked about
             # and told of from when they stopped, the time in the area counted, with the drop or stop seen there, as
             # before B-017 (_lying_there).
-            first_floor = posture(track) == FLOOR and not watch.floor and not area
+            # Someone lying in an area as a floor watch then kept them, or with a fall seen there, is out on the floor
+            # outside it whatever the posture says, but up (read up a moment is waited out above, RISE_MS): before
+            # B-017 that floor watch went on with its clock with no height read outside, and a stretch of that, nothing
+            # read low, was never asked about at all (review of P3BQ's path)
+            out_lying = lying and not up
+            first_floor = (posture(track) == FLOOR or out_lying) and not watch.floor and not area
             if first_floor:
                 watch.floor, watch.floor_ms = True, t_ms
                 watch.floor_from_ms = t_ms if watch.low_in_ms is None else watch.low_in_ms

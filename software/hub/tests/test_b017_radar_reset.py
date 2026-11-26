@@ -1442,6 +1442,20 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
+    def test_lying_there_and_out_with_no_height_read_is_on_the_floor(self):
+        """Low with a drop just inside the sofa from 0 s; from 10 s just outside with no posture read (no height),
+        and either so from then on or low again from 30 s. Before B-017 the floor watch went on with its clock: asked
+        about at 20 s, told of at 60 s, either way. Waiting for a reading of the floor outside, it was never asked about
+        at all, or from 30 s on."""
+        for low_again in (None, 30_000):
+            with self.subTest(low_again=low_again):
+                self.setUp()
+                t_ms = self.frames(0, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
+                t_ms = self.frames(t_ms, low_again or 200_000, [standing(track=7, x=.15, y=1.85)], None, area=sofa)
+                if low_again:
+                    self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
+                self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
     def test_up_a_while_then_the_number_away_and_back_sitting_is_no_getting_up(self):
         """Review of P3BQ: low with a drop just inside the sofa from 0 s; read sitting there 8.6 to 10 s (1.4 s, under
         RISE_MS); 10.0 and 10.1 s the same number low 2.35 m off; at 10.2 s back just outside, read sitting a frame; then
