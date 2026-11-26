@@ -957,6 +957,11 @@ class CareWatch:
             watch.risen_ms = watch.jump_ms = watch.far_ms = watch.up_ms = None
             watch.rose = False
             watch.confirmed = False
+        if watch.low_in_ms is not None:
+            # lying in a drawn area, as a floor watch then kept them: what it showed of getting up, or of their
+            # number away, is over too; kept, 1.4 s sitting before a frame gone and a frame sitting outside after
+            # made them up (review of P3BS)
+            watch.low_risen_ms = watch.low_up_seen = watch.low_jump_ms = watch.low_far_ms = None
 
     def _found(self, watch):
         """A lost watch seen again: under its own number where it was lost, under another number near (_adopt), or back
@@ -1054,10 +1059,13 @@ class CareWatch:
         its stop lost. Not up, the time read up starts again. Not for a track that took them over and has not shown
         them low since (low_in_found): up there it may be someone else, and the place is left for whoever is found on
         the floor beside it, as that floor watch was kept apart from it (_keep_apart, _lying_left)."""
-        if not (watch.low_in_ms is not None and (watch.low_in_first or watch.low_in_down)) or watch.low_in_found:
+        if not (watch.low_in_ms is not None and (watch.low_in_first or watch.low_in_down)):
             return False
         if not up:
+            # found again too: a frame not up ends getting up, as it ended a floor watch's (review of P3BS)
             watch.low_risen_ms = watch.low_up_seen = None
+            return False
+        if watch.low_in_found:
             return False
         if watch.low_risen_ms is None or (watch.low_up_seen is not None and t_ms - watch.low_up_seen > RISE_GAP_MS):
             watch.low_risen_ms = t_ms
