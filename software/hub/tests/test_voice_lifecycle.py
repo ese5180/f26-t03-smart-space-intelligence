@@ -237,20 +237,29 @@ class LmStudioListAndAddress(unittest.TestCase):
                 self.assertIs(lmstudio.release(self.URL, "m"), True)
 
     def test_a_load_process_not_made_is_told_apart_from_a_load_not_known(self):
-        """Review of P3BA: Windows making no lms load process (not found, not allowed) and a load that ran but timed out
-        were one answer; only the first says nothing was loaded."""
-        calls = []
+        """Reviews of P3BA, P3BB: only Windows making no lms load process says nothing was loaded; an error met while
+        waiting for one made, or its time running out, leaves what became of the load not known."""
+        made = mock.Mock()
+        waits_failing = mock.Mock(**{"communicate.side_effect": OSError(6, "The handle is invalid")})
+        waits_too_long = mock.Mock(**{"communicate.side_effect": [lmstudio.subprocess.TimeoutExpired("lms", 120), ("", "")]})
+        cases = ((PermissionError(5, "Access is denied"), ["before", "not started"]),
+                 (waits_failing, ["before"]),
+                 (waits_too_long, ["before"]))
         with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: True)), \
-                mock.patch.object(lmstudio, "loaded", return_value=False):
-            for error, said in ((PermissionError(5, "Access is denied"), ["before", "not started"]),
-                                (lmstudio.subprocess.TimeoutExpired("lms", 120), ["before"])):
-                calls.clear()
-                with mock.patch.object(lmstudio, "_lms", side_effect=[mock.Mock(), error]):
+                mock.patch.object(lmstudio, "loaded", return_value=False), \
+                mock.patch.object(lmstudio, "_lms", return_value=made):   # lms server start
+            for start, said in cases:
+                calls = []
+                started = mock.patch.object(lmstudio.subprocess, "Popen",
+                                            side_effect=start if isinstance(start, Exception) else None,
+                                            return_value=None if isinstance(start, Exception) else start)
+                with started:
                     problem = lmstudio.ensure(self.URL, "m", identifier="s2i-hub-1-r-m",
                                               before_load=lambda: calls.append("before"),
                                               not_started=lambda: calls.append("not started"))
                 self.assertIsNotNone(problem)
-                self.assertEqual(calls, said, error)
+                self.assertEqual(calls, said, start)
+        waits_too_long.kill.assert_called_once()   # a load past its time is stopped, as subprocess.run did
 
     def test_this_computers_own_lm_studio_is_127_0_0_1_or_localhost_at_1234(self):
         self.assertTrue(lmstudio.this_computers("http://127.0.0.1:1234/v1"))

@@ -16,6 +16,14 @@ def _lms(*args, timeout=120):
                           timeout=timeout, creationflags=flags)
 
 
+def _start_lms(*args):
+    """An lms process started, not waited for: an OSError here is Windows making no process at all, told apart from
+    one met while waiting for it (review of P3BB: subprocess.run raised both alike)."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen([str(LMS), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", errors="replace", creationflags=flags)
+
+
 def base_of(url):
     return url.split("/v1")[0].rstrip("/")
 
@@ -69,14 +77,24 @@ def ensure(url, model, identifier=None, before_load=None, not_started=None):
     if before_load is not None:
         before_load()
     try:
-        done = _lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", name, "-y")
-    except subprocess.TimeoutExpired as exc:
-        return f"LM Studio did not answer: {exc}"   # it ran: what became of it is not known
+        process = _start_lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", name, "-y")
     except OSError as exc:
         if not_started is not None:
-            not_started()   # no lms load process was made: nothing of it can be loaded
+            not_started()   # Windows made no lms load process: nothing of it can be loaded
         return f"lms load could not be run: {exc}"
-    return None if loaded(url, name) is True else (done.stderr or done.stdout or "the model did not load").strip()[-200:]
+    # made: from here on, whatever goes wrong, what became of the load is not known, and it stays on the account
+    try:
+        out, err = process.communicate(timeout=120)
+    except subprocess.TimeoutExpired as exc:
+        process.kill()
+        try:
+            process.communicate(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return f"LM Studio did not answer: {exc}"
+    except OSError as exc:
+        return f"lms load was started, and waiting for it failed: {exc}"
+    return None if loaded(url, name) is True else (err or out or "the model did not load").strip()[-200:]
 
 
 def release(url, model):
