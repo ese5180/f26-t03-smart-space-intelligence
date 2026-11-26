@@ -553,6 +553,51 @@ class FellAsTheRadarWentBlind(Care):
         snapshot = self.care.snapshot(100_000)
         self.assertEqual((snapshot["stage"], snapshot["lost"], snapshot.get("blind_fall")), (ALERT, True, True))
 
+    def test_a_drop_well_before_the_radar_went_blind_and_no_floor_is_no_fall(self):
+        """Sat down fast at 3 s, the posture rules saying so for their whole minute, read sitting, then the frames stop
+        at 10 s: seven seconds on and no floor reading, it was no fall (BLIND_FRESH_MS). With the whole minute counted,
+        nine people who had sat down fast were asked about and staff told on the replays (review of P3BH)."""
+        t_ms = self.frames(0, 3_000, [standing()], "stand")
+        t_ms = self.frames(t_ms, 10_000, [standing()], "sit", dropped=True)
+        self.blind(t_ms)
+        self.ticks(t_ms, 100_000)
+        self.assertEqual((self.times("care.check"), self.times("care.alert")), ([], []))
+
+    def test_a_drop_within_5_s_of_the_radar_going_blind_is_a_fall(self):
+        """The same drop 4 s before the frames stop: a fall not yet read on the floor."""
+        t_ms = self.frames(0, 6_000, [standing()], "stand")
+        t_ms = self.frames(t_ms, 10_000, [standing()], "stand", dropped=True)
+        self.blind(t_ms)
+        self.ticks(t_ms, 100_000)
+        self.assertEqual(len(self.the_fall("care.check")), 1)
+        self.assertEqual(len(self.the_fall("care.alert")), 1)
+
+    def test_a_second_drop_within_the_minute_counts_from_its_own_time(self):
+        """Down fast at 1 s, up, and down fast again at 8.5 s, the posture rules saying so all along: dropped_at says
+        the second is new, so the frames stopping at 10 s take it for a fall. Frames given dropped_at only where
+        CareWatch.frame takes it."""
+        import inspect
+        takes = "dropped_at" in inspect.signature(self.care.frame).parameters
+        t_ms = 0
+        while t_ms < 10_000:
+            extra = {"dropped_at": (lambda track, at=(1_000 if t_ms < 8_500 else 8_500): at)} if takes else {}
+            self.notes += [(t_ms, kind, detail) for kind, detail in self.care.frame(
+                [standing()], None, lambda track: False, t_ms, posture=lambda track: "stand",
+                dropped=lambda track: t_ms >= 1_000, **extra)]
+            t_ms += 100
+        self.blind(t_ms)
+        self.ticks(t_ms, 100_000)
+        self.assertEqual(len(self.the_fall("care.check")), 1)
+
+    def test_an_abrupt_stop_well_before_the_radar_went_blind_is_no_fall(self):
+        """Stopped short from a walk at 3 s, still standing there at 10 s when the frames stop: no fall."""
+        def walk(t_ms):   # 1.5 m/s along x to (0.1, 2.0), stopped there from 3 s
+            return [standing(x=.1 - 1.5 * (3_000 - t_ms) / 1000, vx=1.5)] if t_ms < 3_000 else [standing()]
+        t_ms = self.frames(0, 10_000, walk, "stand")
+        self.blind(t_ms)
+        self.ticks(t_ms, 100_000)
+        self.assertEqual((self.times("care.check"), self.times("care.alert")), ([], []))
+
     def test_found_again_on_the_floor_the_clock_goes_on(self):
         """Asked at the tick at 30 s with the radar still away, found on the floor at 36 s: told at 70 s, the 40 s
         between a question and an alert after it was asked, and not asked again. The track found there is a concern of

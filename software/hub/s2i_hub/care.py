@@ -66,6 +66,13 @@ BLIND_FOUND_MS = 60_000  # read on the floor this soon after someone was last se
 # as passing, and a fall seen there was forgotten with it (review of P3BF). Longer, and tracks the tracker drops in the
 # ordinary way from someone keeping still, seconds before, would count as well.
 LOST_IN_VIEW_MS = 3000
+# A fall seen as sight was lost (_fell_unseen) is a fast drop or an abrupt stop no longer ago than this. With the drop
+# seen, the posture rules read the floor as soon as the track's height, the median of WINDOW_MS (3 s), is under
+# FLOOR_M, with no FLOOR_HELD_MS (2 s) wait: a drop this long before the radar went blind and still no floor reading
+# was someone sitting down fast, not falling. With the posture rules' whole 60 s, replayed on the 69 recordings, 11
+# concerns were made at radar gaps, every one of them false or probably false: nine people who had sat down fast in
+# that minute and two abrupt stops after a walk (review of P3BH's replays).
+BLIND_FRESH_MS = 5000
 
 OK, CHECK, ALERT = "ok", "check", "alert"
 REST_RULES = ("sleep", "still", "sudden", "sofa", "night")   # rest.py's concerns: a place's, whoever is there
@@ -275,7 +282,7 @@ class CareWatch:
 
     def _fell_unseen(self, watch):
         """A fall seen as sight was lost (B-017): someone in view (_in_view), not yet down, whose points the posture
-        rules said had fallen fast (fell), or who stopped abruptly within ABRUPT_CARRY_MS (abrupt_out_ms), while the
+        rules said had fallen fast (fell), or who stopped abruptly (abrupt_out_ms), within BLIND_FRESH_MS, while the
         posture still read them upright, as it does for a few seconds of a fall; each only if seen with the track outside
         every drawn bed and sofa area. The radar node resets its radar when its link goes and when its frames stall, and
         every track goes with it: the watch was dropped, and if the radar found them again it was a new track on the
@@ -294,9 +301,9 @@ class CareWatch:
         staff are told the waits between a question and an alert after (ask_first, _escalate); already asked about
         keeping still, staff are told at once, as they would have been once it was read on the floor.
 
-        What this costs: someone who sat down fast onto a low seat, or went to the floor and back up, in the minute
-        before the radar resets (the posture rules keep a fast drop 60 s), or who stopped short from a run in the 6 s
-        before it, is asked about, and staff are told unless someone looks: getting up, walking off, waving or saying
+        What this costs: someone who sat down fast onto a low seat, or went to the floor and back up, in the 5 s
+        before the radar resets (BLIND_FRESH_MS, not the posture rules' 60 s), or who stopped short from a run then,
+        is asked about, and staff are told unless someone looks: getting up, walking off, waving or saying
         they are fine no longer ends it. Accepted for fall safety: it needs the frames to stop or the numbers to start
         again on top of a fast drop to 0.6 m or lower, or an abrupt stop, just before, and without it a fall then went
         unasked. Its notes say blind_fall, so that how often it is told of for nothing can be counted on its own. A drop
@@ -304,7 +311,7 @@ class CareWatch:
         anyone a wave or someone looking said was fine (waved_off). Returns whether it is now a concern."""
         if watch.stage == ALERT or self._down(watch) or watch.waved_off or not self._in_view(watch):
             return False
-        abrupt = watch.abrupt_out_ms is not None and watch.seen_ms - watch.abrupt_out_ms <= ABRUPT_CARRY_MS
+        abrupt = watch.abrupt_out_ms is not None and watch.seen_ms - watch.abrupt_out_ms <= BLIND_FRESH_MS
         if not (watch.fell or abrupt):
             return False
         watch.abrupt = watch.blind_fall = True
@@ -326,7 +333,7 @@ class CareWatch:
         watch.lost = True
         self.blind_spots.append((watch.x, watch.y, watch.seen_ms, True))
         if key in self.drops:
-            self.drops[key] = False
+            self.drops[key] = (self.drops[key][0], False)
         if isinstance(key, int) and key < 0:
             return []   # under a key no track has already
         self.watches.pop(key, None)
@@ -769,11 +776,13 @@ class CareWatch:
         return [self._carried(track, kept, key)] if kept.stage != OK else []
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
-              dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None, raw=0):
+              dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None, raw=0,
+              dropped_at=lambda track: None):
         """targets are this frame's tracks. resting(track id) says if a track is somewhere people rest,
         leaving(x, y) says if a place is next to a way out of the room, posture(track id) gives a track's posture if it
-        is known, dropped(track id) says if it was seen going down, heard(track id) if its height can be believed, and
-        lying_area(x, y) the kind of drawn bed or sofa area that point is in ("bed", "sofa"), with no margin, or None."""
+        is known, dropped(track id) says if it was seen going down, heard(track id) if its height can be believed,
+        lying_area(x, y) the kind of drawn bed or sofa area that point is in ("bed", "sofa"), with no margin, or None,
+        and dropped_at(track id) when its points last fell fast, or None (then the first frame dropped said so)."""
         notes = []
         seen = {target["id"] for target in targets}
         # raw: how many tracks the radar itself gave inside the walls, before anything decided who is a person. More
@@ -810,10 +819,14 @@ class CareWatch:
             speed = math.hypot(target.get("vx_mm_s", 0), target.get("vy_mm_s", 0)) / 1000
             area = lying_area(x, y)
             if dropped(track):
-                # where the posture rules first said its points fell fast, kept as long as they say so: in a drawn bed or
-                # sofa area that is lying down there, however short a while the track has been in it (review of P3BG:
-                # 100 ms into a sofa area, then new numbers, was taken for a fall seen as the radar went blind)
-                self.drops.setdefault(track, not area)
+                # when and where the posture rules said its points fell fast, kept as long as they say so: in a drawn bed
+                # or sofa area that is lying down there, however short a while the track has been in it (review of P3BG:
+                # 100 ms into a sofa area, then new numbers, was taken for a fall seen as the radar went blind). A new
+                # drop within the posture rules' 60 s is a new one, as dropped_at says
+                at = dropped_at(track)
+                kept = self.drops.get(track)
+                if kept is None or (at is not None and at != kept[0]):
+                    self.drops[track] = (t_ms if at is None else at, not area)
             else:
                 self.drops.pop(track, None)
             if speed >= HARD_STOP_M_S:  # keep the peak: a tracker's speed fades on the way down
@@ -860,7 +873,9 @@ class CareWatch:
                 fresh = self.watches[track] = Watch(x, y, t_ms, watch.person)
                 fresh.trail = [(t_ms, x, y)]
                 continue
-            watch.fell = self.drops.get(track, False)   # lying down fast on a bed is not a fall (_fell_unseen)
+            drop = self.drops.get(track)
+            # lying down fast on a bed is not a fall, nor is a drop long enough ago with no floor reading (_fell_unseen)
+            watch.fell = drop is not None and drop[1] and t_ms - drop[0] <= BLIND_FRESH_MS
             low = posture(track) == FLOOR
             up = posture(track) in OFF_THE_FLOOR and heard(track)
             free = True   # not a concern about someone down that has yet to see them get up

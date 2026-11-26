@@ -1008,7 +1008,7 @@ class GatewayState:
             for detail in [detail for kind, detail in notes if kind == "gesture.wave"]:
                 notes += self.care.waved(detail["track"]) + self.rest.waved(detail["track"], now_ms)
             notes += self.care.frame(targets, p.get("motion"), self._resting, now_ms, self._by_a_door, self.postures.of, self.postures.dropped, self.postures.heard,
-                                     self._lying_area, raw=p.get("raw_count", 0))
+                                     self._lying_area, raw=p.get("raw_count", 0), dropped_at=self.postures.dropped_at)
         notes += self.rest.frame(targets, {motion["track"]: motion for motion in told or []}, zone_notes, now_ms, self._minute(now_ms),
                                  self.postures.dropped_at, lambda zone: self._points_in(zone, now_ms))
         return notes
