@@ -288,6 +288,13 @@ class Care(unittest.TestCase):
     def detail(self, kind):
         return next(detail for _, k, detail in self.notes if k == kind)
 
+    def look_elsewhere(self, t_ms):
+        """Someone looks, for the room, at a concern this watch does not keep (a bed's): others, given only where
+        CareWatch.acknowledge takes it, so that on code from before it these fail on what they check."""
+        if "others" in inspect.signature(self.care.acknowledge).parameters:
+            return self.care.acknowledge(t_ms=t_ms, others=True)
+        return self.care.acknowledge(t_ms=t_ms)
+
     def stand_then_blind(self, dropped=False, until_ms=10_000, renumber=True):
         """Up at (0.1, 2.0), the points falling fast in the last 1.5 s if dropped, then the frames stop and, with
         renumber, the radar's numbers start again. Returns when they were last seen."""
@@ -1337,7 +1344,35 @@ class LyingInADrawnArea(Care):
         both = [standing(track=5, x=.6, y=2.4), standing(track=9, x=.15, y=2.2)]
         t_ms = self.frames(t_ms, 25_000, both, {5: "stand", 9: "floor"}, area=sofa)
         self.assertTrue(self.times("care.check", 9), "asked about sooner, on the lent clock")
-        self.notes += [(25_000, k, d) for k, d in self.care.acknowledge(t_ms=25_000, others=True)]
+        self.notes += [(25_000, k, d) for k, d in self.look_elsewhere(25_000)]
+        self.frames(25_000, 200_000, both, {5: "stand", 9: "floor"}, area=sofa)
+        self.assertEqual(self.times("care.check", 9)[-1:], [52_000])
+        self.assertEqual(self.times("care.alert", 9), [132_000])
+
+    def test_first_low_in_the_area_in_the_frame_they_stopped_short_keeps_the_stop(self):
+        """Review of P3BM: walking at 1.5 m/s outside the sofa at 0 s, read on the floor just inside it from 0.1 s,
+        still, with no drop from the posture rules; from 10 s on the floor just outside. Before B-017 the stop at 0.1 s
+        made it a floor concern within AREA_ENTER_MS, kept on a fall's waits from then: asked about at 20 s, told of at
+        60 s, both outside. The frame tested the stop only after the area had them lying there, and it was lost: 49.9 s
+        and 129.9 s. Nothing of the floor's is said while they are inside."""
+        t_ms = self.frames(0, 100, [standing(x=.15, y=2.2, vx=1.5)], "stand", area=sofa)
+        t_ms = self.frames(t_ms, 10_000, [standing(x=.25, y=2.2)], "floor", area=sofa)
+        self.assertEqual((self.times("care.check"), self.times("care.alert")), ([], []), "nothing said inside")
+        self.frames(t_ms, 200_000, [standing(x=.15, y=2.2)], "floor", area=sofa)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
+    def test_a_drop_first_said_at_the_end_of_the_entering_time_only_lends_its_clock(self):
+        """Review of P3BM: low in the sofa area from 0 s with no stop, the posture rules first saying their points fell
+        fast at exactly 300 ms (AREA_ENTER_MS), lost at 10 s; at 12 s, in one frame, someone standing there takes it over
+        and a track is low just outside; at 25 s staff look at another concern. Before B-017 the frame at 300 ms judged
+        the watch on the drop it had before that frame's, none, so the area had them and the track beside it was its own
+        from 12 s: 52 s and 132 s. Taken for a floor watch kept from 0 s, the look held it and 132 s was never told."""
+        t_ms = self.frames(0, 300, [standing(track=7, x=.25, y=2.2)], "floor", area=sofa)
+        t_ms = self.frames(t_ms, 10_000, [standing(track=7, x=.25, y=2.2)], "floor", dropped=True, area=sofa, at=300)
+        t_ms = self.frames(t_ms, 12_000, [], None, area=sofa)
+        both = [standing(track=5, x=.6, y=2.4), standing(track=9, x=.15, y=2.2)]
+        t_ms = self.frames(t_ms, 25_000, both, {5: "stand", 9: "floor"}, area=sofa)
+        self.notes += [(25_000, k, d) for k, d in self.look_elsewhere(25_000)]
         self.frames(25_000, 200_000, both, {5: "stand", 9: "floor"}, area=sofa)
         self.assertEqual(self.times("care.check", 9)[-1:], [52_000])
         self.assertEqual(self.times("care.alert", 9), [132_000])

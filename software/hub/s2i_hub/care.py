@@ -971,7 +971,7 @@ class CareWatch:
         self.watches[track] = kept
         return [self._carried(track, kept, key)] if kept.stage != OK else []
 
-    def _lying_there(self, watch, low, up, dropped, t_ms, inside_ms):
+    def _lying_there(self, watch, low, up, dropped, t_ms, inside_ms, stopped=False):
         """In a drawn bed or sofa area, by the frame's point, and not yet read on the floor outside it: is this someone
         lying there, whose watch is kept as it is (frame)? Read low there, they are, from then on, and nothing of the
         floor's is said while they stay. Kept so as long as a floor reading there was kept to the floor rules before
@@ -979,7 +979,10 @@ class CareWatch:
         area. Read on the floor outside it then, the floor rules go on from the watch's own clock, with that evidence,
         as they did before (review of P3BH); later, the watch is made afresh as it was before. Sat or stood up there,
         lying there is over, and so is the clock kept for it, unless the track had lost them and may be someone else
-        (_lying_left). inside_ms: how long the track has been in the area."""
+        (_lying_left). inside_ms: how long the track has been in the area. stopped: an abrupt stop in this frame, which
+        the frame tests only after this: first read low there in the frame they stopped short in, the stop was lost, and
+        out on the floor after they were asked about and told of on a slow fall's waits from 9.9 s, not a fall's from
+        0 s as before B-017 (review of P3BM)."""
         if up:
             self._lying_left(watch)
             watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
@@ -996,17 +999,30 @@ class CareWatch:
             return False
         # an abrupt stop is kept with the lying, not on the watch: as it is, the watch is someone down, kept over a gap
         # and told of without frames (tick), lying in the area
-        watch.low_in_abrupt = watch.low_in_abrupt or watch.abrupt
+        # what was seen of a fall before this frame: the AREA_ENTER_MS line is judged on it, as before B-017 the frame
+        # that came to it looked at the watch's drop before this frame's was counted (review of P3BM: a drop first said
+        # at 300 ms was taken for one a floor watch had kept). This frame's still counts for the clock it lends
+        down_before = watch.low_in_down or watch.low_in_abrupt or watch.abrupt or watch.dropped or watch.stage != OK
+        watch.low_in_abrupt = watch.low_in_abrupt or watch.abrupt or stopped
         watch.abrupt = False
         watch.dropped = watch.dropped or dropped
         watch.low_in_down = watch.low_in_down or watch.dropped or watch.low_in_abrupt or watch.stage != OK
-        if watch.low_in_base and inside_ms >= AREA_ENTER_MS and not watch.low_in_down:
+        if watch.low_in_base and inside_ms >= AREA_ENTER_MS and not down_before:
             watch.low_in_base = False   # before B-017 the area's from here: made afresh, no floor watch kept
         if watch.low_in_down or inside_ms < SOFA_GRACE_MS:
             return True
         # lying there that long with no fall seen: made afresh, as before
         watch.low_in_ms, watch.low_in_abrupt, watch.low_in_base = None, False, False
         return False
+
+    def _stopped_short(self, track, speed, motion, t_ms):
+        """Did this track stop abruptly in this frame: still now, after a peak of speed within HARD_STOP_MS (or a hand
+        put down fast on the floor)?"""
+        if speed > STOPPED_M_S or track not in self.recent or t_ms - self.recent[track][0] > HARD_STOP_MS:
+            return False
+        peak = self.recent[track][1]
+        hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S and peak >= QUICK_M_S
+        return bool(hand) or peak >= 2 * HARD_STOP_M_S
 
     @staticmethod
     def _lying_since(watch):
@@ -1115,7 +1131,8 @@ class CareWatch:
                           and watch.floor_from_ms is not None and watch.floor_from_ms < watch.floor_ms)
             if area and not watch.floor and self._lying_there(watch, posture(track) == FLOOR,
                                                               posture(track) in OFF_THE_FLOOR and heard(track),
-                                                              dropped(track), t_ms, t_ms - inside_since):
+                                                              dropped(track), t_ms, t_ms - inside_since,
+                                                              self._stopped_short(track, speed, motion, t_ms)):
                 # Read low in the area, and not on the floor outside it: lying there, which the bed and sofa rules see
                 # to, and nothing of the floor's is said, however long. The watch is kept, its clock and what it saw of
                 # a fall with it: made afresh at every frame from AREA_ENTER_MS on, someone low across the line, there
@@ -1169,13 +1186,10 @@ class CareWatch:
                     continue
                 watch.x, watch.y = x, y
             watch.moved_ms = None
-            if speed <= STOPPED_M_S and track in self.recent and t_ms - self.recent[track][0] <= HARD_STOP_MS:
-                peak = self.recent[track][1]
-                hand = motion and motion["track"] == track and abs(motion["mean_m_s"]) >= HAND_ON_FLOOR_M_S and peak >= QUICK_M_S
-                if bool(hand) or peak >= 2 * HARD_STOP_M_S:
-                    watch.abrupt, watch.abrupt_ms = True, t_ms
-                    if not area:
-                        watch.abrupt_out_ms = t_ms   # what a gap now takes for a fall (_fell_unseen), as with drops
+            if self._stopped_short(track, speed, motion, t_ms):
+                watch.abrupt, watch.abrupt_ms = True, t_ms
+                if not area:
+                    watch.abrupt_out_ms = t_ms   # what a gap now takes for a fall (_fell_unseen), as with drops
             if up and free:
                 notes += self._upright(track, watch, t_ms)
                 continue
