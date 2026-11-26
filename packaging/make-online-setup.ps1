@@ -1,12 +1,16 @@
 # Makes S2I Hub's online setup (S2I-Hub-Online-Setup.exe, a few MB) from a setup folder make-setup.ps1 made and the
-# public address of each of its files, with Inno Setup 6 (installed for this user):
+# public address of each of its .bin parts, with Inno Setup 6 (installed for this user):
 #
 #   powershell -ExecutionPolicy Bypass -File packaging\make-online-setup.ps1 -Setup "<the setup folder>" -Urls <list>
 #
-# The list has one line for each file of the setup: its name, then its address, e.g.
-#   S2I-Hub-Setup.exe https://upenn.box.com/shared/static/....exe
-# Each file's SHA-256 comes from the setup folder's SHA256SUMS.txt, and the online setup checks every file by it as it
-# is downloaded. The online setup goes in a new folder beside the setup folder, with its own SHA256SUMS.txt.
+# The list has one line for each .bin part of the setup: its name, then its address, e.g.
+#   S2I-Hub-Setup-1.bin https://upenn.box.com/shared/static/....bin
+# The setup program itself, S2I-Hub-Setup.exe (4 MB), goes inside the online setup, not on the list: Box makes no
+# direct link to an .exe ("For security purposes, you cannot create a direct link for .dll, .exe, .jar, and .msi
+# files"), and the online setup is itself the program people download, from the Box page. Each file's SHA-256 comes
+# from the setup folder's SHA256SUMS.txt: the online setup checks every part by it as it is downloaded, and the setup
+# program by it before it runs. The online setup goes in a new folder beside the setup folder, with its own
+# SHA256SUMS.txt.
 param(
     [Parameter(Mandatory)] [string]$Setup,
     [Parameter(Mandatory)] [string]$Urls,
@@ -48,7 +52,15 @@ $files = foreach ($name in $sums.Keys) {
     $file
 }
 
-# where each is, by the list given
+# the setup program goes inside; the same one SHA256SUMS.txt names, or it is not this setup's
+$inside = $files | Where-Object Name -eq "S2I-Hub-Setup.exe"
+$insideSha = (Get-FileHash -LiteralPath $inside.FullName -Algorithm SHA256).Hash.ToLower()
+if ($insideSha -ne $sums["S2I-Hub-Setup.exe"]) {
+    throw "S2I-Hub-Setup.exe in $Setup is not the one SHA256SUMS.txt names: its SHA-256 is $insideSha"
+}
+$parts = @($files | Where-Object Name -ne "S2I-Hub-Setup.exe")
+
+# where each part is, by the list given
 $where = @{}
 foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Urls).Path)) {
     if ($line.Trim() -eq "" -or $line.TrimStart().StartsWith("#")) { continue }
@@ -56,10 +68,11 @@ foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Urls).Path
     # https only; plain http only to this computer, for trying it out
     if ($url -notmatch '^https://\S+$' -and $url -notmatch '^http://127\.0\.0\.1(:\d+)?/\S*$') { throw "not an https address for ${name}: $url" }
     if ($where.ContainsKey($name)) { throw "$Urls gives $name twice" }
+    if ($name -eq "S2I-Hub-Setup.exe") { throw "$Urls gives S2I-Hub-Setup.exe: it goes inside the online setup, give only the .bin parts" }
     if (-not $sums.Contains($name)) { throw "$Urls gives $name, which is not part of the setup" }
     $where[$name] = $url
 }
-foreach ($file in $files) {
+foreach ($file in $parts) {
     if (-not $where.ContainsKey($file.Name)) { throw "no address for $($file.Name) in $Urls" }
 }
 
@@ -102,13 +115,13 @@ try {
     # the files to download, as Pascal for the online setup's [Code]: a quote in an address is doubled
     $list = Join-Path $work "files.iss"
     $code = @("procedure AddFiles(Page: TDownloadWizardPage);", "begin")
-    foreach ($file in $files) {
+    foreach ($file in $parts) {
         $code += "  Page.Add('{0}', '{1}', '{2}');" -f $where[$file.Name].Replace("'", "''"), $file.Name, $sums[$file.Name]
     }
     $code += "end;"
     [IO.File]::WriteAllLines($list, $code)
 
-    & $Iscc "/DCommit=$short" "/DOutDir=$work" "/DFileList=$list" "/DMaxDir=$maxDir" "/DDownloadBytes=$download" "/DPackageBytes=$unpacked" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
+    & $Iscc "/DCommit=$short" "/DOutDir=$work" "/DFileList=$list" "/DSetupExe=$($inside.FullName)" "/DSetupSha=$insideSha" "/DMaxDir=$maxDir" "/DDownloadBytes=$download" "/DPackageBytes=$unpacked" (Join-Path $PSScriptRoot "S2I-Hub-Online.iss")
     if ($LASTEXITCODE -ne 0) { throw "the online setup was not made (ISCC $LASTEXITCODE)" }
     Remove-Item -LiteralPath $list
 
@@ -123,4 +136,4 @@ try {
     Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
     throw
 }
-Write-Output ("online setup in {0}: {1:N1} MB, {2} files to download" -f $Out, ($size / 1MB), $files.Count)
+Write-Output ("online setup in {0}: {1:N1} MB, the setup program inside, {2} parts to download" -f $Out, ($size / 1MB), $parts.Count)

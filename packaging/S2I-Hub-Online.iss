@@ -1,7 +1,8 @@
-; S2I Hub's online setup: a small program that asks where to install, makes the folder, downloads the setup program and
-; its .bin parts, checks each by SHA-256 as it comes, and runs it there (the user, 11/25: "通过下载器选择安装的地址然后自己
-; 创建一个文件夹直接下载安装"). Made by make-online-setup.ps1 from a setup folder (make-setup.ps1) and the public address
-; of each of its files.
+; S2I Hub's online setup: a small program that asks where to install, makes the folder, downloads the setup program's
+; .bin parts, checks each by SHA-256 as it comes, and runs the setup program there (the user, 11/25: "通过下载器选择安装的
+; 地址然后自己创建一个文件夹直接下载安装"). Made by make-online-setup.ps1 from a setup folder (make-setup.ps1) and the public
+; address of each .bin part. The setup program (4 MB) is inside this one, checked by its SHA-256 before it runs: Box makes
+; no direct link to an .exe, and this program is the one people download, from the Box page.
 ;
 ; The files come into the setup's own temporary folder and are gone when it closes; the setup program unpacks and
 ; installs as it always does (install.ps1 checks every file against the package's manifest). No administrator rights.
@@ -20,6 +21,12 @@
 #endif
 #ifndef FileList
   #error FileList must be given: /DFileList="<the list of files to download>"
+#endif
+#ifndef SetupExe
+  #error SetupExe must be given: /DSetupExe="<the setup folder's S2I-Hub-Setup.exe>"
+#endif
+#ifndef SetupSha
+  #error SetupSha must be given: /DSetupSha="<its SHA-256, as the setup folder's SHA256SUMS.txt says>"
 #endif
 #ifndef LogDir
   #define LogDir "{localappdata}\S2I Hub"
@@ -63,6 +70,10 @@ SetupLogging=yes
 ; the download and the package unpacked, is checked before anything is downloaded (SpaceProblem), and both together when
 ; they are one disk
 ExtraDiskSpaceRequired={#PackageBytes}
+
+[Files]
+; taken out into the temporary folder only when the parts have come (PrepareToInstall), next to them
+Source: "{#SetupExe}"; DestName: "S2I-Hub-Setup.exe"; Flags: dontcopy
 
 [Messages]
 ReadyLabel1=S2I Hub will be downloaded (about 11 GB) and installed into the folder below.
@@ -189,6 +200,18 @@ begin
   finally
     DownloadPage.Hide;
   end;
+  if Result <> '' then
+    Exit;
+  // the setup program beside its parts, and the one published
+  try
+    ExtractTemporaryFile('S2I-Hub-Setup.exe');
+    if CompareText(GetSHA256OfFile(ExpandConstant('{tmp}\S2I-Hub-Setup.exe')), '{#SetupSha}') <> 0 then
+      Result := 'The setup program inside is not the one published. Nothing was installed.';
+  except
+    Result := 'The setup program inside could not be taken out: ' + GetExceptionMessage + '. Nothing was installed.';
+  end;
+  if Result <> '' then
+    Log(Result);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
