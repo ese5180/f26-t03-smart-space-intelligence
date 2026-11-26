@@ -354,7 +354,7 @@ class GatewayWifi:
         # what each board heard, by who it is: one cache for every room's board gave a network the kind another board
         # had heard it as, and it was stored so (review of P3BY)
         self.heard = {}
-        self.board = ""   # the board this conversation is with, while the lock is held
+        self.who = None   # who the board of this conversation is, asked once when needed, while the lock is held
 
     def _with_shell(self, work, expect=None, jlink=None, seen=None):
         """expect: the device serial of the gateway chosen, when known: with several on USB, its board is the one used
@@ -369,11 +369,10 @@ class GatewayWifi:
             if shell is None:
                 return None
             try:
-                who = identify(shell)
-                self.board = who.get("serial") or who.get("jlink") or ""
+                self.who = None
                 if seen is not None:
                     seen.clear()
-                    seen.update(who)
+                    seen.update(self._whose(shell))
                 return work(shell)
             finally:
                 shell.close()
@@ -427,9 +426,20 @@ class GatewayWifi:
             blocked = "Its name has characters the gateway cannot take"
         return {"ssid": ssid, "signal": network["signal"], "bands": network["bands"], "open": network["kind"] == "OPEN", "blocked": blocked}
 
-    def _new(self, ssid, password):
+    def _whose(self, shell):
+        """Who the board on this shell is (identify), asked once in a conversation, and only by what needs it: what it
+        heard is kept by it, and a page is told it; a crash test or a report need not ask."""
+        if self.who is None:
+            self.who = identify(shell)
+        return self.who
+
+    def _board(self, shell):
+        who = self._whose(shell)
+        return who.get("serial") or who.get("jlink") or ""
+
+    def _new(self, ssid, password, board=""):
         """Stored the way it was heard, because a WPA3 network turns a WPA2 request away."""
-        heard = self.heard.get(self.board, {}).get(ssid)
+        heard = self.heard.get(board, {}).get(ssid)
         if heard is None:
             return Network(ssid, "WPA2-PSK" if password else "OPEN", password)
         if heard["kind"] not in SECURITY:
@@ -444,13 +454,13 @@ class GatewayWifi:
         answer = shell.run("wifi scan", SCAN_S, SCAN_DONE)
         if SCAN_DONE not in answer:
             raise WifiError("The gateway could not listen just now. It may be joining a network. Try again in a moment")
-        self.heard[self.board] = {network["ssid"]: network for network in parse_scan(answer)}
+        self.heard[self._board(shell)] = {network["ssid"]: network for network in parse_scan(answer)}
 
     def scan(self, expect=None, seen=None):
         """The Wi-Fi networks the gateway can hear. None when it is not plugged in."""
         def work(shell):
             self._listen(shell)
-            return [self._heard(network) for network in self.heard.get(self.board, {}).values()]
+            return [self._heard(network) for network in self.heard.get(self._board(shell), {}).values()]
 
         return self._with_shell(work, expect, seen=seen)
 
@@ -513,12 +523,12 @@ class GatewayWifi:
             others = [n for n in networks if n.ssid != ssid]
             if len(others) >= MAX_NETWORKS:
                 raise WifiError(f"The gateway holds {MAX_NETWORKS} networks. Forget one first")
-            if ssid not in self.heard.get(self.board, {}):
+            if ssid not in self.heard.get(self._board(shell), {}):
                 try:
                     self._listen(shell)
                 except WifiError:
                     pass  # Typed by hand, it can still go in as the common kind.
-            self._write(shell, [self._new(ssid, password), *others])
+            self._write(shell, [self._new(ssid, password, self._board(shell)), *others])
             shell.run("wifi disconnect")
             return self._shown(self._read(shell))
 
