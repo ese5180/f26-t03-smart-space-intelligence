@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub.postures import FLOOR, SIT, UPRIGHT, Postures
 
 FRAME_MS = 100
+CROWD_KEPT_MS = 30_000   # postures.CROWD_KEPT_MS, written out so that these load and fail on what they check on older code
 RADAR_M = 1.46
 
 
@@ -38,7 +39,7 @@ def cycle(*values):
 
 
 def play(postures, start_ms, seconds, z, level, top, body, near=5, fast=0, x=0.0, y=2.0, track=1, others=()):
-    """Frames for this long from start_ms. z is the track's own height, level and top the node's mean and highest point
+    """Frames for this long from start_ms. x and y are where the track is, z its own height, level and top the node's mean and highest point
     near it, body the median of its still points or None, near the points the node counted; each a value or a function of
     how far through (0 to 1) and the frame's number. others are more tracks, each a dict of the same. Returns the time
     after and (t_ms, posture of this track) for each frame."""
@@ -49,7 +50,8 @@ def play(postures, start_ms, seconds, z, level, top, body, near=5, fast=0, x=0.0
         f = i / max(frames - 1, 1)
         t_ms = start_ms + i * FRAME_MS
         everyone = [mine, *others]
-        targets = [target(value(o["z"], f, i), o.get("x", 0.0), o.get("y", 2.0), o["track"]) for o in everyone]
+        targets = [target(value(o["z"], f, i), value(o.get("x", 0.0), f, i), value(o.get("y", 2.0), f, i), o["track"])
+                   for o in everyone]
         motions = [told(value(o["level"], f, i), value(o["top"], f, i), value(o.get("near", 5), f, i), o.get("fast", 0), o["track"])
                    for o in everyone]
         bodies = {o["track"]: value(o.get("body"), f, i) for o in everyone}
@@ -127,19 +129,25 @@ class SlidingOffAChair(unittest.TestCase):
         # their points and still points round the one down now take in the carer's
         t_ms, read = play(postures, t_ms, 20, z=.95, level=.9, top=1.6, body=.6, others=[beside])
         self.assertTrue(all(seen == FLOOR for _, seen in read))
-        # the same points with nobody beside them are someone up
-        _, read = play(postures, t_ms, 6, z=.95, level=.9, top=1.6, body=.6)
+        # the same points with nobody beside them are someone up, CROWD_KEPT_MS after the carer's track ended beside
+        # them (review of P3BF: not at once, as a helper whose own track ended may be there still)
+        _, read = play(postures, t_ms, CROWD_KEPT_MS / 1000 + 6, z=.95, level=.9, top=1.6, body=.6)
         self.assertIn(postures.of(1), UPRIGHT)
+        self.assertGreaterEqual(next(t for t, seen in read if seen in UPRIGHT) - t_ms, CROWD_KEPT_MS - 1000)
 
-    def test_standing_together_past_the_crowd_wait_the_points_say_again(self):
-        """Got up with someone beside them, who stays: not down for good."""
+    def test_standing_together_they_stay_down_until_the_other_steps_away(self):
+        """Got up with someone beside them, who stays. This test asserted that they were let up after 120 s on what may
+        be the other person's points; the review of P3BF took that release out: they stay down, care asking and telling,
+        until the other has been away CROWD_KEPT_MS."""
         postures, t_ms, _, _ = self.down()
         beside = dict(track=2, x=.7, y=2.0, z=1.3, level=1.0, top=1.6, body=1.0, fast=3)
         t_ms, _ = play(postures, t_ms, 3, z=.95, level=.35, top=.45, body=.3, near=4, others=[beside])
-        _, read = play(postures, t_ms, 130, z=.95, level=.9, top=1.6, body=.6, others=[beside])
-        up = next(t for t, seen in read if seen in UPRIGHT)
+        t_ms, read = play(postures, t_ms, 150, z=.95, level=.9, top=1.6, body=.9, others=[beside])
+        self.assertTrue(all(seen == FLOOR for _, seen in read))
+        away = {**beside, "x": 2.5}
+        _, read = play(postures, t_ms, CROWD_KEPT_MS / 1000 + 6, z=.95, level=.9, top=1.6, body=.9, others=[away])
         self.assertIn(postures.of(1), UPRIGHT)
-        self.assertGreaterEqual(up - t_ms, 115_000)
+        self.assertLessEqual(next(t for t, seen in read if seen in UPRIGHT) - t_ms, CROWD_KEPT_MS + 4000)
 
     def test_a_track_handed_on_as_they_slide_still_sees_them_come_down(self):
         postures = postures_on()

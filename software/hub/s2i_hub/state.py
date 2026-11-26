@@ -516,15 +516,16 @@ class GatewayState:
         tracker, run on every cloud, has a confirmed track with points in FILL_FRAMES frames, inside the chip's
         staticBoundaryBox and within FILL_NEAR_MM of where the chip last had one, that one is shown, until the chip has a
         track again (one beginning where it was takes over what was known of them, as any new track does).
-        It is held on the floor only if the posture rules heard that person go down from standing (Postures.down_heard):
-        tracks held down without that were the people too many on 11/11."""
+        It is held on the floor only if the posture rules heard that person go down from standing (Postures.down_heard),
+        or their own points put them there (Postures.sunk, review of P3BF): tracks held down without either were the
+        people too many on 11/11."""
         if self.fill is None:
             self.fill = Tracker(self.radar_pose["height"])
         self.fill.radar_h = self.radar_pose["height"]
         down = set()
         for own, shown in self.fill_ids.items():
             entry = self.postures.tracks.get(shown)
-            if entry is not None and entry.posture == FLOOR and entry.down_heard:
+            if entry is not None and entry.posture == FLOOR and (entry.down_heard or entry.sunk):
                 down.add(own)
         targets, motions = self.fill.frame(now_ms, points, down)
         if p.get("targets"):
@@ -952,6 +953,11 @@ class GatewayState:
         self.people.heard_down = self.postures.heard_down = bool(self.settings["tracking"].get("heard_down"))
         self.people.found_down = bool(self.settings["tracking"].get("found_down"))
         self.postures.fall_within_ms = self.settings["care"].get("fall_within_s", 0) * 1000 or None
+        # who the posture rules held on the floor by their own points as of the last frame (Postures.sunk), and when and
+        # where they last had them: People does not hide them as hollow (review of P3BF). Their numbers start again
+        # with the posture rules' (_new_tracks), so none is carried to someone else under an old number
+        self.people.sunk = {track: (entry.last[0], entry.last[1] * 1000, entry.last[2] * 1000)
+                            for track, entry in self.postures.tracks.items() if entry.posture == FLOOR and entry.sunk and entry.last}
         people = self.people.among(inside, now_ms, told, p["targets"])
         if not p.get("own"):
             self.presence.trees = self._learned()

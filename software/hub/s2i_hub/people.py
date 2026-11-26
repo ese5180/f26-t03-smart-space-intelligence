@@ -120,7 +120,8 @@ LYING_M, with points all the way, and the track no further than a walk (MOVED_MM
 two people lying down on 11/11 had moved at most 0.17 and 0.56 m in those seconds; tracks left behind by someone walking
 out moved 0.95 to 1.11 m (11/5 21:46, 11/9 21:29, 11/10 11:59), and taken for going down, were asked and told about in
 an empty room once they were lost. With tracking.heard_down on, a track heard going down is not hidden as hollow while
-it is down, until its points show it up again (UP_AGAIN_M).
+it is down, until its points show it up again (UP_AGAIN_M). Nor is one the posture rules hold on the floor by its own
+points whatever its height (postures.py, review of P3BF), while it is the same track and where they had it.
 
 Someone down can also lose their track to someone else. On 11/21 at 20:56 a person was on the floor 2.9 m from the radar,
 the user at the desk; the user walked round behind them, where their track was lost 1.2 m off, and walking back past
@@ -401,6 +402,9 @@ class People:
         self.together_ms = None  # since when two have been, this time
         self.alone_close = {}    # (id, id): frames in a row two have been within TWIN_MM, with nobody else seen
         self.down_spots = {}     # id: (x_mm, y_mm, t_ms) where someone down was when their track was lost or went off
+        # those the posture rules held on the floor by their own points as of the last frame, which the caller says
+        # before each: {id: (t_ms, x_mm, y_mm) when and where they last had them} (_kept_down)
+        self.sunk = {}
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -461,8 +465,16 @@ class People:
             track.down_heard = True   # down where they stood: someone walking out goes further than a body's length
 
     def _kept_down(self, target):
+        """Someone down is not hidden as hollow: heard going down (heard_down), or held on the floor by their own points
+        by the posture rules (sunk, which the caller says, review of P3BF), whatever their track's height. Someone down
+        with a person standing beside them gives next to no points. Only the same track as the posture rules last had,
+        this one begun no later, and no further than a walk from where they had it."""
         track = self.tracks[target["id"]]
-        return self.heard_down and track.down_heard and target.get("z_mm", 0) / 1000 + self.radar_m < LYING_M
+        if self.heard_down and track.down_heard and target.get("z_mm", 0) / 1000 + self.radar_m < LYING_M:
+            return True
+        held = self.sunk.get(target["id"])
+        return (held is not None and track.first_ms <= held[0]
+                and math.hypot(target.get("x_mm", 0) - held[1], target.get("y_mm", 0) - held[2]) <= MOVED_MM)
 
     def _split(self, shown, t_ms):
         """One person held as two tracks, one of them on a raised arm or the head.
