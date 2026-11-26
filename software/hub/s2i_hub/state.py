@@ -953,18 +953,31 @@ class GatewayState:
         self.people.heard_down = self.postures.heard_down = bool(self.settings["tracking"].get("heard_down"))
         self.people.found_down = bool(self.settings["tracking"].get("found_down"))
         self.postures.fall_within_ms = self.settings["care"].get("fall_within_s", 0) * 1000 or None
-        # who the posture rules held on the floor by their own points as of the last frame (Postures.sunk), and when and
-        # where they last had them: People does not hide them as hollow (review of P3BF). Their numbers start again
+        # who the posture rules held on the floor as of the last frame, heard going down or by their own points (as
+        # _fill has it), since when under that number and where: People shows them through every filter while the
+        # radar has had that number in every frame since, there (reviews of P3BF and P3BG). Their numbers start again
         # with the posture rules' (_new_tracks), so none is carried to someone else under an old number
-        self.people.sunk = {track: (entry.last[0], entry.last[1] * 1000, entry.last[2] * 1000)
-                            for track, entry in self.postures.tracks.items() if entry.posture == FLOOR and entry.sunk and entry.last}
+        self.people.sunk = {track: (entry.held_ms, entry.held_at[0] * 1000, entry.held_at[1] * 1000)
+                            for track, entry in self.postures.tracks.items()
+                            if entry.posture == FLOOR and (entry.sunk or entry.down_heard) and entry.held_ms is not None}
         people = self.people.among(inside, now_ms, told, p["targets"])
         if not p.get("own"):
             self.presence.trees = self._learned()
-            people = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
+            chosen = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
                                          self.radar_pose)
+            # the learned check does not take away anyone People keeps as down (People.kept): it was trained on who is
+            # there, not on who is on the floor
+            ids = {target["id"] for target in chosen}
+            people = chosen + [target for target in people if target["id"] in self.people.kept and target["id"] not in ids]
+        # the tracks People shows, and those it hides that it sees moving as a body, as the radar gave them and as
+        # Steady holds them: one hidden beside someone held down may be the helper whose points are in theirs
+        # (Postures._crowded, review of P3BG); one left behind, hollow or stopped dead is nobody
+        counted = {target["id"] for target in people} | self.people.bodies
+        self.postures.raw = [(target["id"], target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000)
+                             for target in [*p["targets"], *inside] if target["id"] in counted]
         notes = self.postures.frame(people, self._rules_m(), now_ms, self._first_tops(people, motions, p["frame"]), self._arm_up,
-                                    lambda track: self.bodies.height(track, self._rules_m()), self.people.walked)
+                                    lambda track: self.bodies.height(track, self._rules_m()), self.people.walked,
+                                    lambda track: self.bodies.seen.get(track))
         self.statures.frame(people, {motion["track"]: motion for motion in told}, self.postures.of, lambda track: track in self.hands.up,
                             now_ms)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),

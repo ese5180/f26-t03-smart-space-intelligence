@@ -11,7 +11,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from s2i_hub import protocol as p
-from s2i_hub.postures import FLOOR, Track
+from s2i_hub.postures import FLOOR, UPRIGHT, Track
 from s2i_hub.rooms import DEFAULT_RADAR
 from s2i_hub.state import GatewayState
 
@@ -119,9 +119,14 @@ class KeptShown(unittest.TestCase):
         self.assertTrue(all(seen == FLOOR for seen in posture_of(shown, 1)))
         self.assertTrue(all(2 in frame for _, frame in shown), "and the person with points beside them too")
 
-    def test_up_and_walked_off_from_their_track_no_one_is_kept_where_they_were(self):
-        """They get up and walk off under a new track begun beside the old one, which stays where they were with no
-        points: kept shown while it was them on the floor, it is left behind now, not held as someone down."""
+    def test_a_track_begun_beside_them_walking_off_leaves_them_shown_where_they_went_down(self):
+        """A new track begins beside them and walks off, while theirs stays where they were with no points. People took
+        theirs for left behind (_one_body) and hid it, as it was when they got up and walked off themselves. But a helper
+        standing beside them with no track of their own gets one as they move, and walks off just so, while the person
+        down gives no points at all (review of P3BG: no filter hides someone held down while it is plainly their track).
+        So theirs stays shown on the floor where they went down, and care goes on asking until staff look; the walker
+        is read by what it shows itself. That costs a track left on the floor for as long as the radar keeps it, when
+        it was them who walked off."""
         room = self.room_with_them_down()
         shown = room.play(20, {**ME, "near": 0, "level": 0, "top": 0, "body": None}, standing(2, 1.8, 2.0))
         self.assertTrue(all(posture_of(shown, 1)[i] == FLOOR for i in range(len(shown))))
@@ -129,8 +134,11 @@ class KeptShown(unittest.TestCase):
         up = dict(track=3, x=lerp(.3, 1.0), y=lerp(2.0, 3.4), z=1.3, level=1.0, top=1.6, near=6, fast=4, body=None)
         room.play(4, left, standing(2, 1.8, 2.0), up)
         shown = room.play(15, left, standing(2, 1.8, 2.0), {**up, "x": 1.0, "y": 3.4, "fast": 1, "body": .95})
-        self.assertTrue(all(1 not in frame for _, frame in shown[-50:]), "the track left behind is nobody")
+        self.assertTrue(all(frame.get(1, (None,))[0] == FLOOR for _, frame in shown), "shown on the floor throughout")
+        self.assertTrue(all(math.hypot(frame[1][1], frame[1][2] - 2.0) <= .1 for _, frame in shown),
+                        "where they went down")
         self.assertTrue(all(2 in frame and 3 in frame for _, frame in shown[-50:]))
+        self.assertTrue(all(frame[3][0] in UPRIGHT for _, frame in shown[-50:]), "the walker read as it shows itself")
 
     def test_after_the_radar_numbers_again_no_one_else_is_kept_under_their_old_number(self):
         room = self.room_with_them_down()

@@ -120,8 +120,9 @@ LYING_M, with points all the way, and the track no further than a walk (MOVED_MM
 two people lying down on 11/11 had moved at most 0.17 and 0.56 m in those seconds; tracks left behind by someone walking
 out moved 0.95 to 1.11 m (11/5 21:46, 11/9 21:29, 11/10 11:59), and taken for going down, were asked and told about in
 an empty room once they were lost. With tracking.heard_down on, a track heard going down is not hidden as hollow while
-it is down, until its points show it up again (UP_AGAIN_M). Nor is one the posture rules hold on the floor by its own
-points whatever its height (postures.py, review of P3BF), while it is the same track and where they had it.
+it is down, until its points show it up again (UP_AGAIN_M). Nor, by any filter, is one the posture rules hold on the
+floor, heard going down or by its own points whatever its height (postures.py), while the radar has had its number in
+every frame since and it is within a walk of where they held it (_held, reviews of P3BF and P3BG).
 
 Someone down can also lose their track to someone else. On 11/21 at 20:56 a person was on the floor 2.9 m from the radar,
 the user at the desk; the user walked round behind them, where their track was lost 1.2 m off, and walking back past
@@ -402,9 +403,14 @@ class People:
         self.together_ms = None  # since when two have been, this time
         self.alone_close = {}    # (id, id): frames in a row two have been within TWIN_MM, with nobody else seen
         self.down_spots = {}     # id: (x_mm, y_mm, t_ms) where someone down was when their track was lost or went off
-        # those the posture rules held on the floor by their own points as of the last frame, which the caller says
-        # before each: {id: (t_ms, x_mm, y_mm) when and where they last had them} (_kept_down)
+        # those the posture rules held on the floor as of the last frame, heard going down or by their own points, which
+        # the caller says before each: {id: (t_ms, x_mm, y_mm) since when under that number, and where} (_held)
         self.sunk = {}
+        self.since = {}    # id: since when the radar has had it in every frame that came (_held)
+        self.frame_ms = None   # when the last frame came
+        self.kept = set()  # those shown this frame because they are down (_held), whatever the filters said
+        self.bodies = set()   # those of this frame the radar moves as a body, with points of their own (_moving), shown
+                              # or not: a helper hidden as part of someone is one, a track left behind is not (Postures)
 
     def _expected(self, x_mm, y_mm, here):
         alone = not any(key in here and track.person for key, track in self.tracks.items())
@@ -465,16 +471,35 @@ class People:
             track.down_heard = True   # down where they stood: someone walking out goes further than a body's length
 
     def _kept_down(self, target):
-        """Someone down is not hidden as hollow: heard going down (heard_down), or held on the floor by their own points
-        by the posture rules (sunk, which the caller says, review of P3BF), whatever their track's height. Someone down
-        with a person standing beside them gives next to no points. Only the same track as the posture rules last had,
-        this one begun no later, and no further than a walk from where they had it."""
+        """Someone heard going down (heard_down) is not hidden as hollow while their track is down. Someone down with a
+        person standing beside them gives next to no points."""
         track = self.tracks[target["id"]]
-        if self.heard_down and track.down_heard and target.get("z_mm", 0) / 1000 + self.radar_m < LYING_M:
-            return True
-        held = self.sunk.get(target["id"])
-        return (held is not None and track.first_ms <= held[0]
-                and math.hypot(target.get("x_mm", 0) - held[1], target.get("y_mm", 0) - held[2]) <= MOVED_MM)
+        return self.heard_down and track.down_heard and target.get("z_mm", 0) / 1000 + self.radar_m < LYING_M
+
+    def _held(self, target):
+        """Is this someone down whom no filter hides (among)? Held on the floor by the posture rules, heard going down or
+        by their own points whatever their track's height (sunk, which the caller says, as state._fill has it), and only
+        while it is plainly the same body: the radar has had this number in every frame that came since the posture
+        rules held it (since), and the track is no further than a walk (MOVED_MM, the posture rules' DESCENT_M) from
+        where they held it. Heard going down by these rules alone (_kept_down) keeps a track from being hidden as hollow,
+        as before, and no more: in the 11/21 evening replayed (b025v3, 11/26) the second track of someone seated behind
+        the desk was heard so, kept from the filters that had hid it, read on the floor, jumped 3.6 m across the room
+        with it and was asked and told about there, nobody being there.
+
+        Review of P3BG: kept from hollow alone, someone held down beside a helper who stood still was hidden again by
+        _still once ten minutes had gone with nobody seen moving at once, and the hold went by when the posture rules had
+        last seen the number and where, so a number back after a break, its new track drifting a little each frame,
+        was held as them. Across 37 recordings of 11/11 to 11/22 (1,209,986 frames, 11/25) the radar never left a number
+        out of a frame that came and gave it back within 3 s: each of the 93 that came back did so 3 s or more later,
+        and two in three of them more than 0.8 m from where they had been. So a number missing from one frame that came is
+        someone else from then on. Frames that did not come at all (a lost packet, the link stalled) say nothing of any
+        number for as long as People keeps a track (FORGET_MS): 50 of those gaps were longer, and after one every number
+        starts again here, as every track does in People."""
+        key = target["id"]
+        since, held = self.since.get(key), self.sunk.get(key)
+        x_mm, y_mm = spot(target)
+        return (since is not None and held is not None and held[0] is not None and since <= held[0]
+                and math.hypot(x_mm - held[1], y_mm - held[2]) <= MOVED_MM)
 
     def _split(self, shown, t_ms):
         """One person held as two tracks, one of them on a raised arm or the head.
@@ -607,6 +632,10 @@ class People:
         told = by_track(motion)
         self.watched_ms = self.watched_ms if self.watched_ms is not None else t_ms
         self.raw = {target["id"]: spot(target) for target in raw or targets}
+        if self.frame_ms is not None and t_ms - self.frame_ms > FORGET_MS:
+            self.since = {}   # no frame for longer than People keeps a track: every number starts again (_held)
+        self.frame_ms = t_ms
+        self.since = {key: self.since.get(key, t_ms) for key in self.raw}
         here = {target["id"] for target in targets}
         if self.found_down:
             for key, track in self.tracks.items():
@@ -644,8 +673,14 @@ class People:
                 self.last_seen[target["id"]] = (x_mm, y_mm, t_ms)
                 self._note_down(target["id"], track, t_ms)
         self._company(t_ms)
-        return self._one_body(self._still(self._off_the_radar(self._mirrored(self._split(self._hollow(
+        shown = self._one_body(self._still(self._off_the_radar(self._mirrored(self._split(self._hollow(
             [target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms)), t_ms), t_ms)
+        # someone down stays shown whatever any filter said (_held, review of P3BG): every filter chose for the others as
+        # before, with them in or out of its list as before, and they are put back where they were in the frame
+        self.kept = {target["id"] for target in targets if self._held(target)}
+        self.bodies = {target["id"] for target in targets if self._moving(self.tracks[target["id"]])}
+        ids = {target["id"] for target in shown} | self.kept
+        return [target for target in targets if target["id"] in ids]
 
     def _note_down(self, key, track, t_ms):
         """Keeps where a counted track is down low, and once it has got up and gone RETURN_MM from there with someone else
