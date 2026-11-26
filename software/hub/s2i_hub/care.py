@@ -716,7 +716,11 @@ class CareWatch:
     def _moved(self, track, watch, x, y, t_ms):
         """Returns notes once the track has really moved on; a single jump of the estimate does not count."""
         if watch.stage == OK:
-            self._lying_left(watch)   # gone from where they lay, under a track that never showed them down there
+            # gone from where they lay, under a track that never showed them down there; or, lying there with a fall seen,
+            # their number jumped off faster than a floor track crosses (JUMP_M_S, frame): someone else's now, and where
+            # they lay stays a place, as that floor watch before B-017 was kept apart where they went down (_still_down,
+            # _keep_apart), and the one found low there after took its clock
+            self._lying_left(watch, taken=watch.low_in_down)
             watch.x, watch.y, watch.still_ms = x, y, t_ms
             watch.began_ms = t_ms
             watch.abrupt = watch.floor = watch.dropped = watch.waved_off = watch.wave_noted = watch.said_fine = False

@@ -1404,6 +1404,17 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, [standing(x=.15, y=2.2)], "floor", area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([52_900], [132_900]))
 
+    def test_lying_there_and_the_number_jumping_off_leaves_the_place(self):
+        """Low with a drop just inside the sofa from 0 s (a floor watch before B-017); at 10 s their number jumps to
+        someone low 2.35 m off; from 12 s a new track low just outside where they lay. Before B-017 that floor watch
+        was kept apart where they went down and the new track took it: asked about at 20 s, told of at 60 s. Made
+        afresh as moving, nothing was left there and the new track began on its own clock."""
+        t_ms = self.frames(0, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
+        t_ms = self.frames(t_ms, 12_000, [standing(track=7, x=2.6, y=1.85)], "floor", area=sofa)
+        both = [standing(track=7, x=2.6, y=1.85), standing(track=9, x=.15, y=1.85)]
+        self.frames(t_ms, 200_000, both, "floor", area=sofa)
+        self.assertEqual((self.times("care.check", 9)[:1], self.times("care.alert", 9)[:1]), ([20_000], [60_000]))
+
     def test_a_drop_first_said_at_the_end_of_the_entering_time_only_lends_its_clock(self):
         """Review of P3BM: low in the sofa area from 0 s with no stop, the posture rules first saying their points fell
         fast at exactly 300 ms (AREA_ENTER_MS), lost at 10 s; at 12 s, in one frame, someone standing there takes it over
