@@ -812,13 +812,17 @@ def create_app(hub):
             raise HTTPException(409, "Lost the gateway's USB connection. Check the cable and try again") from error
 
     async def wifi_step(gateway, work, kind=None, ssid=""):
-        networks = await ask_gateway(gateway, work)
+        """work(wifi, seen): seen is this request's own, filled with who the board is through the same shell its
+        networks came from; read back from the one object every room shares, after the computer's network was asked
+        for, a room's networks went out with the board another request had read meanwhile (review of P3BX)."""
+        seen = {}
+        networks = await ask_gateway(gateway, lambda wifi: work(wifi, seen))
         computer = await asyncio.to_thread(gateway_wifi.computer_network)
         if networks is None:
             return {"plugged_in": False, "networks": [], "computer": computer}
         if kind:
             hub.note_wifi(gateway, kind, ssid)
-        return {"plugged_in": True, "networks": networks, "computer": computer, "usb": usb_board(gateway)}
+        return {"plugged_in": True, "networks": networks, "computer": computer, "usb": usb_board(gateway, seen)}
 
     def expected_serial(gateway):
         """The device serial of the gateway chosen, as its IDENTITY said it, or None when the Hub does not know it (practice,
@@ -840,7 +844,12 @@ def create_app(hub):
             return None, None
         expect = expected_serial(gateway)
         if expect is not None:
-            return expect, None
+            # the room has a board now, maybe since the page looked: the page's board, if it said one, must be it, or
+            # the change went to the room's new board instead of the one shown (review of P3BX)
+            if choice.seen_serial and choice.seen_serial != expect:
+                raise HTTPException(409, "The gateway this room keeps is not the board shown on the page any more. Look "
+                                         "at it again first. Nothing was changed")
+            return expect, choice.seen_jlink   # with a J-Link said, only that board, and it must be the room's
         if choice.seen_serial:
             return choice.seen_serial, None
         if choice.seen_jlink:
@@ -848,10 +857,10 @@ def create_app(hub):
         raise HTTPException(409, "Look at the gateway plugged in by USB again first, so the Hub knows which board it "
                                  "changes. Nothing was changed")
 
-    def usb_board(gateway):
+    def usb_board(gateway, usb):
         """Which board is plugged in by USB, by name, and whether it is the gateway chosen on the page; with its device
         serial and J-Link, for the page to say back with a change (write_target)."""
-        usb = hub.wifi_for(gateway).usb or {}
+        usb = usb or {}
         serial = usb.get("serial")
         if not serial:
             # software before 0.3.16 says no serial: its J-Link still says which board the panel showed
@@ -914,16 +923,17 @@ def create_app(hub):
 
     @app.get("/api/wifi/{gateway}")
     async def wifi_list(gateway: str):
-        return await wifi_step(gateway, lambda wifi: wifi.list(expected_serial(gateway)))
+        return await wifi_step(gateway, lambda wifi, seen: wifi.list(expected_serial(gateway), seen=seen))
 
     @app.post("/api/wifi/{gateway}")
     async def wifi_add(gateway: str, choice: WifiChoice):
         expect, jlink = write_target(gateway, choice)
-        return await wifi_step(gateway, lambda wifi: wifi.add(choice.ssid, choice.password, expect, jlink), "wifi.chosen", choice.ssid)
+        return await wifi_step(gateway, lambda wifi, seen: wifi.add(choice.ssid, choice.password, expect, jlink, seen), "wifi.chosen",
+                               choice.ssid)
 
     @app.post("/api/wifi/{gateway}/scan")
     async def wifi_scan(gateway: str):
-        return await wifi_step(gateway, lambda wifi: wifi.scan(expected_serial(gateway)))
+        return await wifi_step(gateway, lambda wifi, seen: wifi.scan(expected_serial(gateway), seen=seen))
 
     @app.post("/api/bluetooth/{gateway}/scan")
     async def bluetooth_scan(gateway: str):
@@ -933,12 +943,13 @@ def create_app(hub):
     @app.post("/api/wifi/{gateway}/use")
     async def wifi_use(gateway: str, choice: WifiChoice):
         expect, jlink = write_target(gateway, choice)
-        return await wifi_step(gateway, lambda wifi: wifi.use(choice.ssid, expect, jlink), "wifi.chosen", choice.ssid)
+        return await wifi_step(gateway, lambda wifi, seen: wifi.use(choice.ssid, expect, jlink, seen), "wifi.chosen", choice.ssid)
 
     @app.post("/api/wifi/{gateway}/forget")
     async def wifi_forget(gateway: str, choice: WifiChoice):
         expect, jlink = write_target(gateway, choice)
-        return await wifi_step(gateway, lambda wifi: wifi.forget(choice.ssid, expect, jlink), "wifi.forgotten", choice.ssid)
+        return await wifi_step(gateway, lambda wifi, seen: wifi.forget(choice.ssid, expect, jlink, seen), "wifi.forgotten",
+                               choice.ssid)
 
     # No /api/light: a command by hand went round the switch and the light rules, lit the strip with S²I switched off,
     # and nothing turned it off again; the page never used it (review of 11/23, B-143). The light rules alone drive it.

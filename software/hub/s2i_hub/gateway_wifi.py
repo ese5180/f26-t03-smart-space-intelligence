@@ -352,11 +352,12 @@ class GatewayWifi:
         self.takes_jlink = "jlink" in inspect.signature(open_shell).parameters
         self.lock = threading.Lock()
         self.heard = {}
-        self.usb = None   # {"serial": the gateway's device serial, "jlink": its J-Link's} as last asked over USB
 
-    def _with_shell(self, work, expect=None, jlink=None):
+    def _with_shell(self, work, expect=None, jlink=None, seen=None):
         """expect: the device serial of the gateway chosen, when known: with several on USB, its board is the one used
-        (usb_shell)."""
+        (usb_shell). seen: a dict of the caller's own, filled with who the board is (identify) through this same shell,
+        so that what a result is shown with is the board it came from: kept on this object, shared by every room, it
+        was read after another call had put another board there (review of P3BX)."""
         with self.lock:
             if jlink and self.takes_jlink:
                 shell = self.open_shell(expect=expect, jlink=jlink)
@@ -365,6 +366,9 @@ class GatewayWifi:
             if shell is None:
                 return None
             try:
+                if seen is not None:
+                    seen.clear()
+                    seen.update(identify(shell))
                 return work(shell)
             finally:
                 shell.close()
@@ -374,8 +378,7 @@ class GatewayWifi:
         that one by its IDENTITY. It changed whichever was plugged in (review of 11/23, B-064)."""
         if expect is None:
             return
-        self.usb = identify(shell)
-        found = self.usb.get("serial")
+        found = identify(shell).get("serial")
         if found is None:
             raise WifiError("The board plugged in by USB does not say which gateway it is, so nothing was changed. "
                             "Plug in the gateway chosen here")
@@ -438,13 +441,13 @@ class GatewayWifi:
             raise WifiError("The gateway could not listen just now. It may be joining a network. Try again in a moment")
         self.heard = {network["ssid"]: network for network in parse_scan(answer)}
 
-    def scan(self, expect=None):
+    def scan(self, expect=None, seen=None):
         """The Wi-Fi networks the gateway can hear. None when it is not plugged in."""
         def work(shell):
             self._listen(shell)
             return [self._heard(network) for network in self.heard.values()]
 
-        return self._with_shell(work, expect)
+        return self._with_shell(work, expect, seen=seen)
 
     def bluetooth(self, expect=None):
         """What is connected to the gateway and what it can hear. None when it is not plugged in."""
@@ -486,16 +489,15 @@ class GatewayWifi:
 
         return self._with_shell(work, expect)
 
-    def list(self, expect=None):
+    def list(self, expect=None, seen=None):
         """None when the gateway is not plugged in. Asks which gateway it is too, so the page can say which board this
         acts on (sixth review, 11/21: it acted on the one plugged in, whichever was chosen)."""
         def work(shell):
-            self.usb = identify(shell)
             return self._shown(self._read(shell), joined(shell.run("wifi status")))
 
-        return self._with_shell(work, expect)
+        return self._with_shell(work, expect, seen=seen)
 
-    def add(self, ssid, password, expect=None, jlink=None):
+    def add(self, ssid, password, expect=None, jlink=None, seen=None):
         """Add a network and make it the one the gateway joins. Saying it again replaces the password. expect: the
         device serial of the gateway chosen, when known (_check)."""
         check_new(ssid, password)
@@ -515,9 +517,9 @@ class GatewayWifi:
             shell.run("wifi disconnect")
             return self._shown(self._read(shell))
 
-        return self._with_shell(work, expect, jlink)
+        return self._with_shell(work, expect, jlink, seen)
 
-    def use(self, ssid, expect=None, jlink=None):
+    def use(self, ssid, expect=None, jlink=None, seen=None):
         def work(shell):
             self._check(shell, expect)
             networks = self._read(shell)
@@ -529,9 +531,9 @@ class GatewayWifi:
             shell.run("wifi disconnect")
             return self._shown(self._read(shell))
 
-        return self._with_shell(work, expect, jlink)
+        return self._with_shell(work, expect, jlink, seen)
 
-    def forget(self, ssid, expect=None, jlink=None):
+    def forget(self, ssid, expect=None, jlink=None, seen=None):
         def work(shell):
             self._check(shell, expect)
             networks = self._read(shell)
@@ -542,4 +544,4 @@ class GatewayWifi:
             shell.run(f"wifi cred delete {quoted(ssid)}")
             return self._shown(self._read(shell))
 
-        return self._with_shell(work, expect, jlink)
+        return self._with_shell(work, expect, jlink, seen)

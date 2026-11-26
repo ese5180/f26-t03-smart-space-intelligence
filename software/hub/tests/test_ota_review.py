@@ -449,7 +449,7 @@ class UsbTarget(unittest.TestCase):
                 hub = hub_in(folder)
                 hub.states["gw-1"] = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
                 calls = []
-                wifi = SimpleNamespace(usb=None, forget=lambda ssid, expect=None, jlink=None: calls.append((ssid, expect, jlink)) or [])
+                wifi = SimpleNamespace(usb=None, forget=lambda ssid, expect=None, jlink=None, seen=None: calls.append((ssid, expect, jlink)) or [])
                 hub.wifi_for = lambda gateway: wifi
                 app = api.create_app(hub)
                 forget = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/wifi/{gateway}/forget")
@@ -465,6 +465,92 @@ class UsbTarget(unittest.TestCase):
         refused, calls = asyncio.run(run())
         self.assertEqual(refused, 409, "nothing to go by: refused")
         self.assertEqual(calls, [("Phone", None, "001050764645")])
+
+    def wifi_rooms(self, folder, boards):
+        """Two rooms with no board known, sharing one GatewayWifi as every real room does; boards: the shells the
+        cable gives, one after another, each saying who it is."""
+        from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
+
+        class Says(PracticeShell):
+            def __init__(self, serial, networks):
+                super().__init__(networks)
+                self.serial, self.deleted = serial, []
+
+            def run(self, command, answer_s=None, until=None):
+                if command == "s2i diagnostics":
+                    return f"Device={self.serial} type=s2i-gateway version=0.3.22\r\nuart:~$ "
+                if command.startswith("wifi cred delete"):
+                    self.deleted.append(command)
+                return super().run(command, answer_s, until)
+        hub = hub_in(folder)
+        for gid in ("gw-1", "gw-2"):
+            hub.states[gid] = GatewayState(gid, "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+        made = {name: Says(name, [Network("Shared", "WPA2-PSK", "p1"), Network(f"{name}-only", "WPA2-PSK", "p2")])
+                for name in boards}
+        order = list(boards)
+        hub.wifi = GatewayWifi(lambda: made[order.pop(0) if len(order) > 1 else order[0]])
+        return hub, made
+
+    def test_a_rooms_networks_go_out_with_the_board_they_came_from(self):
+        """Review of P3BX: room 1 read A and waited on the computer's network; room 2 read B meanwhile; room 1's answer
+        went out with B, and its Forget went to B."""
+        import threading
+        from s2i_hub import api
+        waiting, release, calls = threading.Event(), threading.Event(), []
+
+        def computer():
+            calls.append(1)
+            if len(calls) == 1:
+                waiting.set()
+                release.wait(5)
+            return None
+
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub, made = self.wifi_rooms(folder, ["AAAA0001", "BBBB0002"])
+                app = api.create_app(hub)
+                listed = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/wifi/{gateway}"
+                              and "GET" in getattr(r, "methods", ()))
+                with mock.patch.object(api.gateway_wifi, "computer_network", computer):
+                    first = asyncio.create_task(listed(gateway="gw-1"))
+                    await asyncio.to_thread(waiting.wait, 5)
+                    second = await listed(gateway="gw-2")
+                    release.set()
+                    return await first, second
+        first, second = asyncio.run(run())
+        self.assertEqual([n["ssid"] for n in first["networks"]], ["Shared", "AAAA0001-only"])
+        self.assertEqual((first["usb"] or {}).get("serial"), "AAAA0001")
+        self.assertEqual((second["usb"] or {}).get("serial"), "BBBB0002")
+
+    def test_a_change_made_for_the_board_shown_never_goes_to_the_rooms_new_board(self):
+        """Review of P3BX: the page showed A for a room with no board; the room took B before the change; the change
+        went to B."""
+        from fastapi import HTTPException
+        from s2i_hub import api
+
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                hub.states["gw-1"] = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+                hub.gateway_boards["gw-1"] = "gateway:BBBB0002"   # the room has taken B since the page looked
+                calls = []
+                wifi = SimpleNamespace(usb=None, forget=lambda ssid, expect=None, jlink=None, seen=None: calls.append((expect, jlink)) or [])
+                hub.wifi_for = lambda gateway: wifi
+                app = api.create_app(hub)
+                forget = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/wifi/{gateway}/forget")
+                refused = None
+                with mock.patch.object(api.gateway_wifi, "computer_network", lambda: None):
+                    try:
+                        await forget(gateway="gw-1", choice=api.WifiChoice(ssid="Shared", seen_serial="AAAA0001",
+                                                                            seen_jlink="1050700001"))
+                    except HTTPException as error:
+                        refused = error.status_code
+                    await forget(gateway="gw-1", choice=api.WifiChoice(ssid="Shared", seen_jlink="1050700001"))
+                return refused, calls
+        refused, calls = asyncio.run(run())
+        self.assertEqual(refused, 409)
+        # a J-Link alone said: only that board is opened, and it must say it is the room's B (usb_shell)
+        self.assertEqual(calls, [("BBBB0002", "1050700001")])
 
     def test_the_page_can_list_the_boards_on_usb(self):
         from fastapi.testclient import TestClient

@@ -1,5 +1,6 @@
 """Every board by its own identity, with a name of its own, and only the certified ones used (the user, 11/21: "雷达节点，
 只能用我们认证的xiao链接的雷达。灯带节点，只能用我们认证的Xiao。如果之后加更多的灯带也方便区分")."""
+import inspect
 import asyncio
 from pathlib import Path
 import sys
@@ -377,8 +378,11 @@ class Usb(unittest.TestCase):
         self.assertEqual(identify(Shell()), {"serial": "0123ABCD", "jlink": None})
         self.assertEqual(identify(PracticeShell()), {"serial": None, "jlink": None})
         wifi = GatewayWifi(lambda: Shell(networks=[Network("Home", "WPA2-PSK", "a password")]))
-        wifi.list()
-        self.assertEqual(wifi.usb["serial"], "0123ABCD")
+        if "seen" not in inspect.signature(wifi.list).parameters:
+            self.fail("who the board is is not given back with what was read from it")
+        seen = {}
+        wifi.list(seen=seen)
+        self.assertEqual(seen["serial"], "0123ABCD")
 
 
 if __name__ == "__main__":
