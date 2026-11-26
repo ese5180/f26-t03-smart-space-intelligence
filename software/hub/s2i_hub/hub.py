@@ -39,7 +39,7 @@ from .sources.replay import LEAD_MS as REPLAY_LEAD_MS, ReplaySource
 from .state import INFO_WAIT_MS, GatewayState, placed, placed_point
 from .store import (Recorder, Timeline, adopt_earlier, delete_if_same, earlier_token, forget_recordings,
                     recordings_in, settle_left_open)
-from .workshop import Workshop
+from .workshop import CHOOSE_NEW_BOARD, Workshop
 from .zones import contains
 
 SOURCE = Path(__file__).resolve().parents[3]
@@ -58,9 +58,15 @@ REHEARSAL_WORDS = 'This is a rehearsal in {room}, not a real call.'
 # What a recorded TARGETS or POINTS line carries once nothing of anyone in an area not agreed to is in it (_recordable).
 # A line without it was written raw, by a Hub before that (B-157)
 KEPT_PRIVATE = "kept_private"
-NEW_BOARD_WORDS = ("New board writes a new bootloader and software to the board on the USB cable, which the Hub cannot "
-                   "check is this gateway. Only for a board that has never run S²I, alone on the cable. Go ahead?")
 BLE_JOBS = ("slots", "damaged", "signature", "faulty")   # Software jobs that reach the gateway over Bluetooth
+
+
+def new_board_words(jlink, name=None, this=False):
+    """What the person confirms before New board: which board is written whole, by its J-Link, and whether it is
+    this room's gateway (review of P3BW: the words said only "the board on the USB cable")."""
+    which = f"the board on J-Link {jlink}" + (f", {name}, this room's gateway" if this else "")
+    return (f"New board writes a new bootloader, radio software and software to {which}. Its Wi-Fi networks stay. "
+            "Only for a board that has never run S²I, or to give this room's gateway a new bootloader. Go ahead?")
 RADAR_ACK_MS = 2000          # a RADAR_STATE this long after the switch was sent is not its answer, but news
 RADAR_SETTLE_MS = 1000       # the radar node's counts from this long after the switch on say what the radar does
 RADAR_STOP_WAIT_MS = 30_000  # still counting this long after the switch, it is running whatever was asked
@@ -1653,12 +1659,20 @@ class Hub:
         target = {"address": self.gateway_ble.get(gateway_id), "version": self.states[gateway_id].version}
         return lambda: ota.BleLink(target)
 
-    def usb_boards(self):
-        """The J-Links plugged in by USB, each with the name of the gateway the Hub knows it as, if any: for the page to
-        ask which one is a new board when there are several (review of P3BV, B-170)."""
+    def usb_boards(self, gateway_id=None):
+        """The J-Links plugged in by USB, for the page to ask which one is the new board (B-170): each with the name of
+        the gateway the Hub knows it as, if any; whether it is this room's; and whether it can be chosen, by the rules
+        the workshop holds to (_which): this room's own board when the room has one, else a board no gateway has, so
+        that the page offers nothing the Hub would refuse (review of P3BW)."""
         same = lambda serial: str(serial).lstrip("0")
         known = {same(b["usb"]): b.get("name") for b in self.boards.boards.values() if b.get("kind") == "gateway" and b.get("usb")}
-        return [{"jlink": serial, "gateway": known.get(same(serial))} for serial in self.workshop.jlinks()]
+        own = (self.boards.boards.get(self.gateway_boards.get(gateway_id)) or {}).get("usb") if gateway_id else None
+        found = []
+        for serial in self.workshop.jlinks():
+            this = bool(own) and same(serial) == same(own)
+            name = known.get(same(serial))
+            found.append({"jlink": serial, "gateway": name, "this": this, "can": this or (not own and not name)})
+        return found
 
     def start_software(self, gateway_id, job, image, whole, new_board=False, jlink=None):
         """Returns why it cannot start, or None once it has. A job over Bluetooth needs the address the gateway says, as
@@ -1671,8 +1685,14 @@ class Hub:
         real = state.kind == "gateway"
         if real and job in BLE_JOBS and not self.gateway_ble.get(gateway_id):
             return ota.NO_ADDRESS_WORDS.format(version=state.version or "it runs")
-        if real and job == "install" and whole and not new_board:
-            return ota.NeedsConfirm(NEW_BOARD_WORDS, "new_board")
+        if real and job == "install" and whole:
+            if not jlink:
+                return CHOOSE_NEW_BOARD   # which board is written whole is the person's to say (review of P3BW)
+            if not new_board:
+                board_id = self.gateway_boards.get(gateway_id)
+                own = self.boards.boards.get(board_id) or {}
+                this = bool(own.get("usb")) and str(own["usb"]).lstrip("0") == str(jlink).lstrip("0")
+                return ota.NeedsConfirm(new_board_words(jlink, own.get("name"), this), "new_board")
         link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else self._ble_link(gateway_id)
         # Who this gateway is, for writing it over USB: the board its IDENTITY named, and that board's J-Link (B-029)
         # its board id, for the Hub's own records, and the device serial the board says over USB, which has no

@@ -139,6 +139,22 @@ class Finding(unittest.TestCase):
                 mock.patch("serial.Serial", side_effect=lambda name, *a, **k: mine):
             self.assertIs(gateway_wifi.usb_shell(expect="F4CE36001658").link, mine)
 
+    def test_a_change_goes_to_the_board_shown_or_nowhere(self):
+        """Review of P3BW: a room with no board known, the panel showed A; with only B plugged in, Forget went to B."""
+        if "jlink" not in inspect.signature(gateway_wifi.usb_shell).parameters:
+            self.fail("usb_shell cannot be told which J-Link")
+        other = Board("COM6", "F4CE360016BC")
+        with mock.patch("serial.tools.list_ports.comports", return_value=[OtherPort()]), \
+                mock.patch("serial.Serial", side_effect=lambda name, *a, **k: other):
+            with self.assertRaises(WifiError) as said:
+                GatewayWifi().forget("Home", jlink="001050764645")
+        self.assertIn("not plugged in", str(said.exception))
+        self.assertNotIn(b"wifi cred", other.heard)
+        mine = Board("COM9", "F4CE36001658")
+        with mock.patch("serial.tools.list_ports.comports", return_value=[Port(), OtherPort()]), \
+                mock.patch("serial.Serial", side_effect=lambda name, *a, **k: {"COM9": mine, "COM6": other}[name]):
+            self.assertIs(gateway_wifi.usb_shell(jlink="001050764645").link, mine)
+
     def test_a_port_that_says_nothing_is_told_from_one_held(self):
         no_answer = getattr(gateway_wifi, "NoAnswer", None)
         self.assertIsNotNone(no_answer, "a board that says nothing is told from a port another program holds")

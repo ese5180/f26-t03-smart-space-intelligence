@@ -56,8 +56,8 @@ MANIFEST_FILE = ota.MANIFEST_FILE   # a build's version and each file's SHA-256,
 NO_SDK = "This needs the nRF Connect SDK v3.4.0 on this computer"
 NOT_LIVE = "This needs the real gateway, connected"
 NO_USB = "Plug the gateway into this computer by USB first"
-CHOOSE_NEW_BOARD = ("More than one board is plugged in by USB. Choose which one is the new board, by its J-Link "
-                    "number, then press Install again")
+CHOOSE_NEW_BOARD = ("Choose which one is the new board, by its J-Link number, then press Install again. Nothing "
+                    "was written")
 NOT_WAITING = "The gateway is not waiting for recovery. Hold Button 1, press RESET, let go, and try again"
 NO_XIAO = "Plug the radar's XIAO into this computer by USB first"
 XIAO_USB = (0x2FE3, 0x0004)
@@ -643,8 +643,9 @@ class Workshop:
           shell that it is this gateway (expect: "board", its id in boards.py; "serial", the device serial the
           board says, with no "gateway:" before it: compared with that, the Hub's own id was never matched, and a
           board beside it that said nothing was written as the new one; review of P3BV);
-        - for New board, the board the person chose on the page ("chosen"): one that says nothing may be a new
-          board or a gateway not running now, and which is new is theirs to say (review of P3BV).
+        - for New board, always the board the person chose on the page ("chosen"), one board or several: one that
+          says nothing may be a new board or a gateway not running now, and which is new is theirs to say (reviews
+          of P3BV, P3BW).
         A board that could not be asked where it might be the one, and nothing is written. One board alone is taken as
         before. _which checks the board chosen before anything is written."""
         serials = self.jlinks(tools, env)
@@ -652,8 +653,13 @@ class Workshop:
             raise ValueError(NO_USB)
         expect = expect or {}
         same = lambda a, b: bool(a) and bool(b) and str(a).lstrip("0") == str(b).lstrip("0")
-        chosen = expect.get("chosen") if whole else None
-        if chosen:
+        if whole:
+            # which board is written whole is the person's to say, every time, and it must be there as they said: left
+            # to the room's own J-Link, a choice not made rewrote a gateway in use, bootloader and all; and with the
+            # cable changed while they confirmed, the one board left was taken (review of P3BW)
+            chosen = expect.get("chosen")
+            if not chosen:
+                raise ValueError(CHOOSE_NEW_BOARD)
             mine = [serial for serial in serials if same(serial, chosen)]
             if not mine:
                 raise ValueError("The board chosen as the new one is not plugged in by USB any more. Nothing was written")
@@ -666,8 +672,6 @@ class Workshop:
                 raise ValueError("This gateway's board is not among the boards plugged in by USB. Plug it in")
         if len(serials) == 1:
             return serials[0]
-        if whole:
-            raise ValueError(CHOOSE_NEW_BOARD)
         others = [b.get("usb") for b in self.known_jlinks() if not same(b.get("id"), expect.get("board"))]
         unknown = [serial for serial in serials if not any(same(serial, other) for other in others)]
         said, failed = {}, None

@@ -85,23 +85,25 @@ export class SoftwarePage {
     return item;
   }
 
-  // A board that says nothing may be a new board or a gateway not running now, so with several on USB the page asks
-  // which is new; the gateways the Hub knows are named and cannot be chosen (review of P3BV, B-170)
+  // A board that says nothing may be a new board or a gateway not running now, so the page asks which is new, one
+  // board or several; the Hub says which can be chosen (review of P3BV, P3BW, B-170)
   async chooseBoard(entry) {
     entry.board.hidden = true;
     entry.board.replaceChildren();
     if (!entry.whole.checked) return;
     let boards = [];
     try {
-      const response = await fetch('/api/software/boards');
+      const response = await fetch(`/api/software/boards?gateway=${encodeURIComponent(this.gateway()?.id ?? '')}`);
       if (response.ok) boards = await response.json();
     } catch {
       return;
     }
-    if (!entry.whole.checked || boards.length < 2) return;
-    entry.board.replaceChildren(new Option('Which board is new?', ''), ...boards.map((board) => Object.assign(
-      new Option(board.gateway ? `J-Link ${board.jlink} (${board.gateway})` : `J-Link ${board.jlink}`, board.jlink),
-      {disabled: Boolean(board.gateway)})));
+    if (!entry.whole.checked || !boards.length) return;
+    const label = (board) => `J-Link ${board.jlink}${board.this ? ` (this room's gateway, ${board.gateway})` : board.gateway ? ` (${board.gateway})` : ''}`;
+    entry.board.replaceChildren(new Option('Which board is new?', ''),
+      ...boards.map((board) => Object.assign(new Option(label(board), board.jlink), {disabled: !board.can})));
+    const can = boards.filter((board) => board.can);
+    if (can.length === 1) entry.board.value = can[0].jlink;   // the one there is, shown, and sent as seen
     entry.board.hidden = false;
   }
 
@@ -150,6 +152,10 @@ export class SoftwarePage {
   async start(job) {
     const entry = this.rows.get(job);
     const chosen = entry.board && !entry.board.hidden ? entry.board.value || null : null;
+    if (entry.whole?.checked && !chosen) {
+      this.say('Choose which board is the new one first, by its J-Link number.');
+      return;
+    }
     const started = await this.post('/api/software', {gateway: this.gateway()?.id, job, image: entry.pick?.value ?? null,
       whole: entry.whole?.checked ?? false, jlink: chosen}, 'That could not start.');
     if (started) {  // the next update of the page is up to a second away, and a second click must not get through

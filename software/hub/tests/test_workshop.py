@@ -117,7 +117,8 @@ class Bench(unittest.IsolatedAsyncioTestCase):
 
     async def finish(self, bench, job, gateway=None, updater=None, link=Link, wifi=None, **options):
         if job in ("install", "recover", "report", "crash"):
-            options.setdefault("expect", EXPECT)   # who the gateway is: its board and its J-Link (B-029)
+            # who the gateway is: its board and its J-Link (B-029); New board, the board the person chose (P3BW)
+            options.setdefault("expect", {**EXPECT, "chosen": EXPECT["jlink"]} if options.get("whole") else EXPECT)
         reason = bench.begin(job, gateway or Live(), updater or ota.Updater(), link, wifi, **options)
         self.assertIsNone(reason)
         await bench.task
@@ -689,6 +690,19 @@ class Installing(Bench):
                 self.assertTrue(result["good"], result)
                 self.assertEqual(self.written_to(), {chosen})
 
+    async def test_a_new_board_is_never_written_unless_chosen(self):
+        """Review of P3BW: no board chosen, the room's own J-Link was taken and a gateway in use was rewritten whole;
+        with the cable changed while the person confirmed, the one board left was."""
+        self.image((0, 2, 7), whole=True)
+        for boards in ([EXPECT["jlink"]], [EXPECT["jlink"], "1050700002"], ["1050700002"]):
+            with self.subTest(boards=boards):
+                self.commands.clear()
+                result = await self.finish(self.workshop(run=self.board(boards)), "install", self.gateway, image="0.2.7",
+                                           whole=True, expect=EXPECT)
+                self.assertFalse(result["good"])
+                self.assertIn("Choose which one is the new board", result["words"])
+                self.assertEqual([c[2] for c in self.commands], ["list"])
+
     async def test_a_new_board_chosen_is_never_another_gateway(self):
         self.image((0, 2, 7), whole=True)
         boards = ["1050785123", "1050700001", "1050700002"]
@@ -716,7 +730,7 @@ class Installing(Bench):
                 mock.patch.object(gateway_wifi, "usb_shell", silent), \
                 mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
             result = await self.finish(self.workshop(run=self.board(["1050700002"])), "install", self.gateway, image="0.2.7",
-                                       whole=True, expect={"board": None, "serial": None, "jlink": None})
+                                       whole=True, expect={"board": None, "serial": None, "jlink": None, "chosen": "1050700002"})
         self.assertTrue(result["good"], result)
         self.assertEqual(self.written_to(), {"1050700002"})
 

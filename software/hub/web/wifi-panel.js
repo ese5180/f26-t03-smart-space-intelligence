@@ -44,6 +44,7 @@ export class WifiPanel {
     $('nearby-note').textContent = '';
     if (id !== this.sourceId) {
       this.sourceId = id;
+      this.seenBoard = null;
       this.watch = null;
       this.joining = this.asking = this.near = null;
       this.nearMs = 0;
@@ -56,9 +57,11 @@ export class WifiPanel {
     // radar to the Hub (UI review, 11/21). The Look button asks for one.
   }
 
+  // a change goes with the board the panel showed, so that it goes to that board or nowhere (review of P3BW)
   send(path, body) {
     const id = this.available();
-    return fetch(`/api/wifi/${encodeURIComponent(id)}${path}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const seen = {seen_serial: this.seenBoard?.serial ?? null, seen_jlink: this.seenBoard?.jlink ?? null};
+    return fetch(`/api/wifi/${encodeURIComponent(id)}${path}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...body, ...seen})});
   }
 
   // Returns true when the gateway did what was asked. An answer for a source no longer shown is dropped: it filled
@@ -89,6 +92,8 @@ export class WifiPanel {
     const plugged = !pluggedIn || !usb ? '' : !usb.known ? 'A gateway S²I has not seen on Wi-Fi yet is plugged in by USB. '
       : usb.this ? `${usb.name} is plugged in by USB. ` : `${usb.name} is plugged in by USB, not the gateway chosen above: what you do here goes to ${usb.name}. `;
     if (!pluggedIn || usb !== undefined) this.usb = plugged;
+    if (!pluggedIn) this.seenBoard = null;
+    else if (usb !== undefined) this.seenBoard = usb ? {serial: usb.serial ?? null, jlink: usb.jlink ?? null} : null;
     $('wifi-here').textContent = `${this.usb ?? ''}${computer ? `This computer is on ${computer}.` : ''}`;
     this.render();
   }

@@ -395,6 +395,77 @@ class UsbTarget(unittest.TestCase):
         self.assertEqual(len(told), 2, "the board chosen as the new one is passed on")
         self.assertEqual(told[1]["chosen"], "1050700002")
 
+    def hub_with_boards(self, folder, plugged, bound=True):
+        hub = hub_in(folder)
+        state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+        hub.states[state.id] = state
+        hub.boards.seen("gateway", "F4CE36001658", 1, usb="001050764645")
+        hub.boards.seen("gateway", "F4CE360016BC", 1, usb="001050785123")
+        if bound:
+            hub.gateway_boards["gw-1"] = "gateway:F4CE36001658"
+        hub.workshop.jlinks = lambda *a, **k: list(plugged)
+        return hub
+
+    def test_the_boards_offered_as_new_are_the_ones_the_workshop_takes(self):
+        """Review of P3BW: the page offered boards the Hub then refused, and let a choice not made through."""
+        plugged = ["001050764645", "001050785123", "1050700002"]
+        found = {}
+        for bound in (True, False):
+            with tempfile.TemporaryDirectory() as folder:
+                hub = self.hub_with_boards(folder, plugged, bound)
+                if "gateway_id" not in inspect.signature(hub.usb_boards).parameters:
+                    self.fail("the boards on USB are not told for a room")
+                found[bound] = hub.usb_boards("gw-1")
+        self.assertEqual([(b["this"], b["can"]) for b in found[True]], [(True, True), (False, False), (False, False)])
+        self.assertEqual([(b["this"], b["can"]) for b in found[False]], [(False, False), (False, False), (False, True)])
+
+    def test_a_new_board_needs_a_board_chosen_and_names_it_in_the_question(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = self.hub_with_boards(folder, ["001050764645"])
+                with mock.patch.object(hub.workshop, "begin", lambda *a: None):
+                    none = hub.start_software("gw-1", "install", "0.3.22", True)
+                    if "jlink" not in inspect.signature(hub.start_software).parameters:
+                        return none, "", ""
+                    own = hub.start_software("gw-1", "install", "0.3.22", True, False, "001050764645")
+                    other = hub.start_software("gw-1", "install", "0.3.22", True, False, "1050700002")
+                return none, own, other
+        none, own, other = asyncio.run(run())
+        self.assertIsNone(getattr(none, "confirm", None), "not asked to confirm with no board chosen")
+        self.assertIn("Choose which one is the new board", none)
+        self.assertEqual(getattr(own, "confirm", None), "new_board")
+        self.assertIn("J-Link 001050764645", own)
+        self.assertIn("this room's gateway", own)
+        self.assertIn("J-Link 1050700002", other)
+        self.assertNotIn("this room's gateway,", other)
+
+    def test_a_wifi_change_for_a_room_with_no_board_goes_to_the_board_shown(self):
+        """Review of P3BW: a room with no board known, the panel showed A; with only B plugged in, Forget went to B."""
+        from fastapi import HTTPException
+        from s2i_hub import api
+
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                hub.states["gw-1"] = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+                calls = []
+                wifi = SimpleNamespace(usb=None, forget=lambda ssid, expect=None, jlink=None: calls.append((ssid, expect, jlink)) or [])
+                hub.wifi_for = lambda gateway: wifi
+                app = api.create_app(hub)
+                forget = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/wifi/{gateway}/forget")
+                refused = None
+                with mock.patch.object(api.gateway_wifi, "computer_network", lambda: None):
+                    try:
+                        await forget(gateway="gw-1", choice=api.WifiChoice(ssid="Phone"))
+                    except HTTPException as error:
+                        refused = error.status_code
+                    if "seen_jlink" in api.WifiChoice.model_fields:
+                        await forget(gateway="gw-1", choice=api.WifiChoice(ssid="Phone", seen_jlink="001050764645"))
+                return refused, calls
+        refused, calls = asyncio.run(run())
+        self.assertEqual(refused, 409, "nothing to go by: refused")
+        self.assertEqual(calls, [("Phone", None, "001050764645")])
+
     def test_the_page_can_list_the_boards_on_usb(self):
         from fastapi.testclient import TestClient
         from s2i_hub.api import create_app
@@ -405,7 +476,8 @@ class UsbTarget(unittest.TestCase):
             with mock.patch.object(hub.workshop, "jlinks", lambda *a, **k: ["001050764645", "1050700002"], create=True):
                 answer = TestClient(create_app(hub)).get("/api/software/boards")
         self.assertEqual(answer.status_code, 200)
-        self.assertEqual(answer.json(), [{"jlink": "001050764645", "gateway": name}, {"jlink": "1050700002", "gateway": None}])
+        self.assertEqual(answer.json(), [{"jlink": "001050764645", "gateway": name, "this": False, "can": False},
+                                         {"jlink": "1050700002", "gateway": None, "this": False, "can": True}])
 
 
 class Closing(unittest.TestCase):
@@ -461,7 +533,9 @@ class Confirmed(unittest.TestCase):
     def test_a_new_board_install_asks_first(self):
         async def run():
             with tempfile.TemporaryDirectory() as folder:
-                return self.hub(folder, ble="D4:3A:2C:11:22:33").start_software("gw-1", "install", "0.3.21", True)
+                # a board chosen, as the page must (review of P3BW)
+                return self.hub(folder, ble="D4:3A:2C:11:22:33").start_software("gw-1", "install", "0.3.21", True, False,
+                                                                                 "1050700002")
         asked = asyncio.run(run())
         self.assertEqual(getattr(asked, "confirm", None), "new_board")
 
