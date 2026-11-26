@@ -10,10 +10,14 @@ less often than with the radar running on."""
 import unittest
 
 from s2i_hub import protocol as p
-from s2i_hub.care import ALERT, BLIND_FOUND_MS, CHECK, CareWatch
+from s2i_hub import care
+from s2i_hub.care import ALERT, CHECK, CareWatch
 from s2i_hub.rooms import DEFAULT_RADAR
 from s2i_hub.settings import DEFAULTS
 from s2i_hub.state import GatewayState
+
+# read by name, so that on code from before B-017 these fail on what they check, not on the import
+BLIND_FOUND_MS = getattr(care, "BLIND_FOUND_MS", 60_000)
 
 ON_FLOOR = {"x_mm": 100, "y_mm": 2000, "z_mm": -1040}      # 0.59 m up, the radar at 1.63 m
 FOUND = {"x_mm": 300, "y_mm": 2200, "z_mm": -1040}         # the new run's track on them, 0.28 m off
@@ -235,7 +239,7 @@ class FoundDownThere(unittest.TestCase):
         self.frames(t_ms, 12_000, [standing()], "floor")
         self.care.no_data()
         self.care.renumbered()
-        self.assertEqual(self.care.blind_spots, [])
+        self.assertEqual(getattr(self.care, "blind_spots", []), [])
         self.frames(22_000, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
         self.assertEqual(self.times("care.check"), [40_000])
         self.assertEqual(self.times("care.alert"), [120_000])
