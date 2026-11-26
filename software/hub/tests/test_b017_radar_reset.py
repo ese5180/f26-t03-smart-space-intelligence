@@ -1502,11 +1502,13 @@ class LyingInADrawnArea(Care):
                     self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
                 self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
-    def test_out_sitting_a_moment_as_the_alert_falls_due_is_told_on_time(self):
+    def test_out_sitting_a_moment_as_the_alert_falls_due_is_told_at_the_next_low_frame(self):
         """Review of P3BT: low with a drop just inside the sofa from 0 s; just outside from 59.8 s, read sitting for
         under RISE_MS; then low there again from 60.8 s, or, with two frames sitting, a frame gone from 60.0 s to
         80 s, and low there after. Before B-017 the floor watch went on while it waited getting up out, and staff
-        were told at 60 s either way. Waited out apart from it, they were told at 60.8 s, or 80 s."""
+        were told at 60 s either way. Here the wait says nothing, and they are asked about and told of together at
+        the first frame read low again: 60.8 s, or 80 s. The trade the user's areas make: made a floor watch while
+        read up a moment outside, someone up from the sofa and walking off was told of at once (next test)."""
         for sat_until, back in ((60_800, None), (60_000, 80_000)):
             with self.subTest(back=back):
                 self.setUp()
@@ -1515,16 +1517,23 @@ class LyingInADrawnArea(Care):
                 if back:
                     t_ms = self.frames(t_ms, back, [], None, area=sofa)
                 self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
-                self.assertEqual(self.times("care.alert")[:1], [60_000] if back is None else [60_000])
-                self.assertLess(self.times("care.check")[0], self.times("care.alert")[0])   # asked first
+                told = [60_800] if back is None else [80_000]
+                self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), (told, told))
 
-    def test_out_and_up_as_the_alert_falls_due_is_told_and_then_ended(self):
-        """Low with a drop just inside the sofa from 0 s; just outside from 59.8 s, read sitting from then on. Before
-        B-017 the floor watch told staff at 60 s, while getting up was read, and ended it once they had been up
-        UP_MS from when getting up began."""
-        t_ms = self.frames(0, 59_800, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
-        self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "sit", area=sofa)
-        self.assertEqual((self.times("care.alert"), self.times("care.cleared")), ([60_000], [62_800]))
+    def test_up_from_the_sofa_and_out_is_nobodys_alert(self):
+        """Low with a drop in the sofa from 0 s, long past both waits; up there from 100 s, and just outside from
+        100.4 s, standing, either from then on or 0.6 s before their track goes (11/21 00:29:31, S4). Up and out of
+        the area, they are nobody's floor concern: made a floor watch while read up a moment outside (review of
+        P3BT), they were asked about and told of at once, and with the track gone the alert never ended."""
+        for gone in (None, 101_000):
+            with self.subTest(gone=gone):
+                self.setUp()
+                t_ms = self.frames(0, 100_000, [standing(track=7, x=.5, y=2.3)], "floor", dropped=True, area=sofa, at=0)
+                t_ms = self.frames(t_ms, 100_400, [standing(track=7, x=.5, y=2.3)], "stand", area=sofa)
+                t_ms = self.frames(t_ms, gone or 200_000, [standing(track=7, x=.15, y=2.3)], "stand", area=sofa)
+                if gone:
+                    self.frames(t_ms, 200_000, [], None, area=sofa)
+                self.assertEqual((self.times("care.check"), self.times("care.alert")), ([], []))
 
     def test_up_a_while_then_a_frame_gone_and_back_sitting_is_no_getting_up(self):
         """Review of P3BS: low with a drop just inside the sofa from 0 s; read sitting there 8.5 to 10 s (1.4 s, under
