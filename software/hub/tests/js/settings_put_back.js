@@ -2,6 +2,7 @@
 // for tests/test_care_words.py (reviews 19B, 22C and 23C, B-081).
 const fs = require('fs');
 const vm = require('vm');
+const assert = require('node:assert/strict');
 const src = fs.readFileSync(process.argv[2], 'utf8')
   .replace(/^import .*$/m, 'const confirmSafety = async () => true;')
   .replace(/^export /gm, '');
@@ -13,7 +14,7 @@ const field = (id) => (fields[id] ??= {id, value: '', checked: false, addEventLi
 const said = (version, run) => ({get: (name) => (name === 'X-Settings-Version' && version !== null ? String(version)
   : name === 'X-Hub-Run' && run !== null ? run : null)});
 const ctx = {
-  console, JSON, Math, Number, Array, Object, Promise,
+  assert, console, JSON, Math, Number, Array, Object, Promise,
   document: {getElementById: field, activeElement: null, createElement: () => field(`made-${Math.random()}`)},
   calls: [],   // each save: what it sent, and how to answer it
   gets: [],    // each read, and how to answer it
@@ -358,6 +359,63 @@ async function settle() {
   gets[1].fail();
   await settle();
   out.counted_late = {shown: page.shownValues().room_name, field: room.value};
+
+  // The nightly start was sent first but reaches the new run only after the other field and its read
+  // have completed on the old run. Keep the acknowledged field even if a later read supersedes a failed reread.
+  page = fresh();
+  const start = page.refresh();
+  await settle();
+  gets[0].answer({...before, room_name: 'Room from A'}, 0, 'a');
+  await start;
+  from.value = '23:00';
+  const before_restart = page.change(from, 'rest.night_from', 'text');
+  room.value = 'East wing';
+  const last_on_old = page.change(room, 'room_name', 'text');
+  await settle();
+  const old_room = {...before, room_name: 'East wing'};
+  calls[1].accept(old_room, 1, 'a');
+  await last_on_old;
+  gets[1].answer(old_room, 1, 'a');
+  await settle();
+  const saved_on_new = {...old_room, rest: {...before.rest, night_from: '23:00'}};
+  calls[0].accept(saved_on_new, 1, 'b');
+  await before_restart;
+  const confirming = page.refresh();
+  await settle();
+  gets[2].fail();   // the obsolete reread
+  gets[3].fail();   // the newer reread also cannot confirm the current value
+  await confirming;
+  assert.equal(from.value, '23:00', 'the older read must not undo a cross-restart save');
+  assert.equal(page.shownValues().rest.night_from, '23:00');
+  assert.equal(page.shownValues().room_name, 'East wing', 'only the saved field overlays the older read');
+  assert.equal(document.getElementById('set-status').textContent, SAVED_UNSURE);
+  const recovered = page.refresh();
+  await settle();
+  gets[4].answer({...old_room, rest: {...before.rest, night_from: '22:30'}}, 2, 'b');
+  await recovered;
+  assert.equal(from.value, '22:30', 'the fresh reread may report a later change on the new run');
+  assert.equal(document.getElementById('set-status').textContent, '');
+
+  // Reverse order: a save made by the run known at dispatch arrives after a read from the new run.
+  // A failed reread must leave the confirmed data from the new run in place.
+  page = fresh();
+  const original_run = page.refresh();
+  await settle();
+  gets[0].answer({...before, room_name: 'Room from A'}, 1, 'a');
+  await original_run;
+  room.value = 'Old save';
+  const old_save = page.change(room, 'room_name', 'text');
+  await settle();
+  const next_run = page.refresh();
+  await settle();
+  gets[1].answer({...before, room_name: 'Room from B'}, 1, 'b');
+  await next_run;
+  calls[0].accept({...before, room_name: 'Old save'}, 2, 'a');
+  await old_save;
+  gets[2].fail();
+  await settle();
+  assert.equal(room.value, 'Room from B');
+  assert.equal(page.shownValues().room_name, 'Room from B');
 
   // the Hub started again while a save was out, a read the old run answered shown, and the read after the save
   // failing: 'Saved.' says the field may not show it, and the reload that does (review 34C, B-160)

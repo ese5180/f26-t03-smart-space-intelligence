@@ -123,7 +123,7 @@ function stampOf(response) {
 const counted = (a, b) => a && b && a.run === b.run && Number.isFinite(a.version) && Number.isFinite(b.version);
 // whether two stamps say different runs of the Hub: then neither tells which is newer
 const otherRuns = (a, b) => Boolean(a?.run && b?.run && a.run !== b.run);
-// saved, but by a Hub started again since what is shown was read, and the settings could not be read again after
+// a save and the read on screen came from different runs, and no later read could confirm the current value
 const SAVED_UNSURE = 'Saved. S²I Hub started again meanwhile: reload the page to see the settings as it has them now.';
 
 // values with the one at path set, the rest as they were
@@ -145,9 +145,8 @@ export class SettingsPage {
     this.reads = 0;
     this.applied = 0;    // the read shown last
     this.stamp = null;   // and which change of the settings it showed
-    // path: {value, sent} a save's answer for its own field, kept over the reads shown that may not have had it (asked
-    // before it was sent); a read asked after it was sent has it, or something newer. Written into the settings read, a
-    // late answer put back a value older than the one read since (review 32C).
+    // Each save's answer applies to its own field. With different runs and no known newer read, keep the field
+    // provisionally, until a read asked after the answer can check it (reviews 32C, 34C, B-081).
     this.confirmed = {};
     this.opens = 0;      // each open() numbered: only the last one's reads are shown
     this.lastSave = {};
@@ -293,16 +292,22 @@ export class SettingsPage {
 
   // A read shown: the saves' answers it may not have had stay over it, the rest go. Of one run, by the Hub's
   // count: a read asked after a save was sent could be answered before the Hub had it (review 33C).
-  // Otherwise by when it was asked: after the save was sent, it has it, or something newer.
+  // Otherwise by when it was asked. For a save from another run, only a read sent after its answer can settle it.
   adopt(values, asked, stamp = null) {
     this.values = values;
     this.applied = asked;
     this.stamp = stamp;
-    if (this.unsure) this.say('');   // read and shown: what the page shows is the Hub's now
     for (const [path, kept] of Object.entries(this.confirmed)) {
-      const had = counted(kept.stamp, stamp) ? stamp.version >= kept.stamp.version : kept.sent < asked;
+      const had = counted(kept.stamp, stamp) ? stamp.version >= kept.stamp.version : (kept.recheck ?? kept.sent) < asked;
       if (had) delete this.confirmed[path];
     }
+    if (this.unsure && !Object.values(this.confirmed).some(({recheck}) => recheck !== undefined)) this.say('');
+  }
+
+  readFailed(asked) {
+    if (asked !== this.reads) return null;
+    if (Object.values(this.confirmed).some(({recheck}) => recheck < asked)) this.say(SAVED_UNSURE);
+    return false;
   }
 
   // The settings as the Hub has them now, shown unless another read was asked for since.
@@ -313,13 +318,13 @@ export class SettingsPage {
       const response = await fetch(API);
       const values = await response.json();
       if (asked !== this.reads) return null;
-      if (!response.ok) return false;
+      if (!response.ok) return this.readFailed(asked);
       this.adopt(values, asked, stampOf(response));
       this.fill();
       this.onChange(this.shownValues());
       return true;
     } catch {   // what was read last stays, with what was saved since; the next read brings the rest
-      return asked === this.reads ? false : null;
+      return this.readFailed(asked);
     }
   }
 
@@ -336,7 +341,9 @@ export class SettingsPage {
     } catch {
       // the Hub not answering: said, and nothing filled from nothing; a save after it threw in fill() (review C5-13,
       // B-082)
-      if (opened === this.opens) this.say('S²I Hub is not responding. Try again in a moment.', true);
+      if (opened === this.opens && this.readFailed(asked) === false && !this.unsure) {
+        this.say('S²I Hub is not responding. Try again in a moment.', true);
+      }
       return false;
     }
     // opened again meanwhile (the page shown again, or the settings changed elsewhere): that one's reads are newer,
@@ -403,6 +410,7 @@ export class SettingsPage {
     const sent = value;
     const save = ++this.saves;
     const readsBefore = this.reads;   // the reads asked before this was sent, which may not have it
+    const runAtSend = this.stamp?.run;
     this.lastSave[path] = save;
     try {
       const response = await fetch(API, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch(path, sent))});
@@ -419,34 +427,26 @@ export class SettingsPage {
         else this.fieldError(field, this.reason(body?.detail));
         return;
       }
-      // this field as the Hub kept it, and then the settings read again: the whole answer, taken for the newest by the
-      // order the saves were sent, put back the Hub's later change of another field (review 26C); a read
-      // asked now has this save, and every one before it the Hub has answered. Kept for this field only while no read
-      // asked after it was sent is shown; with one shown, that read is newer, and the field shows it (review
-      // 32C). Before the first read was in, it was written into nothing, and the save was said to have failed.
-      // answered by another run of the Hub than the read shown: which is newer cannot be told, and with the read
-      // after failing too the field may show the value from before under 'Saved.' (review 34C, B-160)
-      let unsure = false;
+      // The save answers for its own field. If it is from another run and that run was not already known when
+      // we sent it, the read on screen might predate it. Keep the saved field until a fresh read checks it.
+      // A late answer from the run already known at dispatch cannot replace a read from a newer run.
       if (latest && body && typeof body === 'object') {
         const stamp = stampOf(response);
-        unsure = otherRuns(stamp, this.stamp);
-        // newer than the read shown: of one run, by the Hub's count; else when no read asked after it was sent is shown
-        const newer = counted(stamp, this.stamp) ? stamp.version > this.stamp.version : readsBefore >= this.applied;
+        const recheck = otherRuns(stamp, this.stamp) && stamp.run !== runAtSend ? this.reads : undefined;
+        const newer = counted(stamp, this.stamp) ? stamp.version > this.stamp.version
+          : recheck !== undefined || readsBefore >= this.applied;
         if (newer) {
-          this.confirmed[path] = {value: read(body, path), sent: readsBefore, stamp};
+          this.confirmed[path] = {value: read(body, path), sent: readsBefore, stamp, recheck};
           const values = this.shownValues();
           if (values !== undefined) this.onChange(values);
-        } else if (take(field, type) === sent) {
-          this.putBack(field, path, type);
         }
+        if (take(field, type) === sent && (!newer || recheck !== undefined)) this.putBack(field, path, type);
       }
-      const reread = this.refresh();
+      this.refresh();   // a new save of the same field can proceed without waiting for this read
       if (!latest) return;
       this.fieldError(field, '');
-      this.say('Saved.');
+      if (!this.unsure) this.say('Saved.');
       if (ours) this.note('');
-      // not waited for here: the next save of this field waits for this one (change())
-      if (unsure) reread.then((read) => { if (read === false && this.saves === save) this.say(SAVED_UNSURE); });
     } catch {
       if (this.lastSave[path] === save) this.say('S²I Hub is not responding. Try again in a moment.', true);
     }
