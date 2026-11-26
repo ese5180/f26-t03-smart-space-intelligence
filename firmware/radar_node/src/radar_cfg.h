@@ -94,7 +94,10 @@ static const char *const radar_cfg_lines[] = {
 	RADAR_GUI_MONITOR,
 	RADAR_SIG_PROC,
 	"cfarCfg 2 8 4 3 0 " STRINGIFY(CONFIG_S2I_RADAR_CFAR_DB) ".0 0 0.5 0 1 1 1",
-	"aoaFovCfg -70 70 -40 40",
+	/* Elevation: 40 degrees up, 55 down. The 4th number limits the downward side (TI SDK 5.5.3, cfarprochwa.c). At
+	 * -40 the floor within about 1.6 m of the point under a level radar at 1.59 m was out of view, a person lying
+	 * there too, so a fall right under it gave no question (B-037). At -55 that edge is about 0.9 m. */
+	"aoaFovCfg -70 70 -40 55",
 	RADAR_RANGE_SEL,
 	"clutterRemoval 1",
 	"compRangeBiasAndRxChanPhase 0.00 1.00 0.00 -1.00 0.00 1.00 0.00 -1.00 0.00 1.00 0.00 "
