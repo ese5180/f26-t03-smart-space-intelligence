@@ -534,6 +534,36 @@ class Installing(Bench):
         written = [command[command.index("--firmware") + 1] for command in self.commands if "--firmware" in command]
         self.assertEqual([Path(path).name for path in written], ["zephyr.signed.hex"])
 
+    async def test_usb_install_clears_only_the_secondary_trailer_before_writing(self):
+        self.image((0, 2, 7), whole=True)
+        for whole in (False, True):
+            with self.subTest(whole=whole):
+                self.commands.clear()
+                self.gateway.boot_id = 1
+                with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+                    result = await self.finish(self.workshop(run=self.board([EXPECT["jlink"]])), "install", self.gateway,
+                                               image="0.2.7", whole=whole)
+                self.assertTrue(result["good"], result)
+                commands = self.commands[1:]
+                self.assertEqual([c[2] for c in commands], ["erase"] + ["program"] * (3 if whole else 1) + ["reset"])
+                self.assertEqual(commands[0][3:], ["--serial-number", EXPECT["jlink"], "--core", "application",
+                                                   "--pages", "0x100df000-0x100e0000"])
+                self.assertTrue(all(workshop.PROGRAM in c for c in commands[1:-1]))
+
+    async def test_usb_install_does_not_write_or_reset_if_trailer_erase_fails(self):
+        self.image((0, 2, 7))
+        board = self.board([EXPECT["jlink"]])
+
+        def run(command, env, cwd, line):
+            board(command, env, cwd, line)
+            return int(command[2] == "erase")
+
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(self.workshop(run=run), "install", self.gateway, image="0.2.7")
+        self.assertFalse(result["good"], result)
+        self.assertIn("pending update marker", result["words"])
+        self.assertEqual([c[2] for c in self.commands], ["list", "erase"])
+
     async def test_a_gateway_that_never_restarted_is_not_running_the_new_software(self):
         self.image((0, 2, 7))
         with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
@@ -588,7 +618,7 @@ class Installing(Bench):
         result = await self.finish(self.workshop(run=self.board(["1050785123"])), "install", self.gateway, image="0.2.7")
         self.assertFalse(result["good"])
         self.assertIn("not this gateway", result["words"])
-        self.assertFalse([c for c in self.commands if "program" in c])
+        self.assertEqual([c[2] for c in self.commands], ["list"])
 
     def test_a_gateway_the_hub_cannot_name_is_not_written(self):
         self.image((0, 2, 7))

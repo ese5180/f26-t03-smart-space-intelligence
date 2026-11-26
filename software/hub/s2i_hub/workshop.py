@@ -34,6 +34,9 @@ ENCRYPTION_KEY_FILE = "gateway-encryption-p256.pem"   # MCUboot's own key from 0
 KEY_HASH_FILE = "gateway-signing-key-hash.txt"
 MEMFAULT_FILE = "memfault.conf"
 SLOT_BYTES = 0xE0000
+# nRF7002 DK's SPI NOR starts at 0x10000000 in nrfutil. The last page of slot 1
+# holds MCUboot's pending-swap magic. The next page is scratch (app.overlay).
+SECONDARY_TRAILER_PAGES = "0x100df000-0x100e0000"
 PROGRAM = "chip_erase_mode=ERASE_RANGES_TOUCHED_BY_FIRMWARE,verify=VERIFY_READ"
 LOG_LINES = 5
 SECRET = re.compile(r"PROJECT_KEY")
@@ -679,6 +682,12 @@ class Workshop:
         refused = None if whole or name is None else self._wrong_key(name, board, running)   # by this board's own bootloader
         if refused:
             raise ValueError(refused)
+        # USB replaces slot 0 directly. Clear slot 1's swap marker first, or MCUboot
+        # could boot a pending OTA image after reset. Keep the rest of SPI NOR and internal settings.
+        self.say("Clearing the pending gateway update marker")
+        if self.run_tool([tools.nrfutil, "device", "erase", "--serial-number", board, "--core", "application",
+                          "--pages", SECONDARY_TRAILER_PAGES], env, None, self._heard):
+            raise ValueError("Could not clear the gateway's pending update marker. No firmware was written")
         steps =([("network", "radio.hex"), ("application", "boot.hex")] if whole else []) + [("application", "zephyr.signed.hex")]
         for core, name in steps:
             self.say(f"Writing {name}")
