@@ -149,7 +149,28 @@ all the way, and the track no further than a walk (DESCENT_M, people.MOVED_MM) f
 lying down on 11/11 moved it at most 0.56 m, walking out and leaving a track behind 0.95 to 1.11 m. So with
 tracking.heard_down on, a track heard going down may go on the floor with no points on it now, unless an upright track is within TWIN_M of it (one person's two tracks); the body's
 still points and the highest points still say no as before, and the tracks
-left behind of 11/5 (going down with no points, or with points at walking height) never were heard going down."""
+left behind of 11/5 (going down with no points, or with points at walking height) never were heard going down.
+
+Every way onto the floor still went through the track's own height under FLOOR_M, and, with TOP_MIN frames of points,
+the median of the highest of them under FLOOR_TOP_M (review C2-12, B-025). Neither need be the person's: the tracker can
+leave a track's height where it was while little on it moves, and someone sliding slowly down moves little, and the node
+takes the highest point from 0.8 m round the track, where someone beside them or a reflection may be. So their own
+points may put them there too, whatever the track says (_sank, _came_down): the mean height of the points near the track
+under SANK_LEVEL_M over SANK_HELD_MS, with points all along and now, every point under FLOOR_TOP_M in at least a quarter
+of those frames, and the body's still points read under FLOOR_BODY_M and never over it meanwhile; and those points
+SANK_DROP_M lower than the upper quarter of the SANK_WITHIN_MS before, so that someone who has sat as low all along is
+not put down by them. Only where the body tells (_body_reads), and never for a low track beside an upright one
+(_beside_upright). Seated people stay off it on what has been measured: on 11/21 someone sitting behind a desk 2.4 m
+off, read on the floor by the track for 5 minutes, had their points at a median 0.60 m and their body at 0.43 to 0.78 m,
+and the points had gone 0.17 m lower; sitting on a yoga mat that evening they read 0.44 and 0.48 m, and on a chair and
+at a desk on 11/5 the body 0.41 to 0.70 m, against 0.25 to 0.36 m sitting on the floor and 0.27 m at most lying there.
+Once on the floor with their points saying so, however they got there, the track rising over OFF_FLOOR_M does not get
+them up: their points must too, over SANK_UP_M for FLOOR_HELD_MS with the body not under FLOOR_BODY_M, and with nobody
+upright within CROWD_M, whose points the node would count as theirs, unless that has gone on for CROWD_MS (two people
+standing together after one got up would be down for good). Nothing here takes anyone off the floor sooner than before.
+None of it has been tried on a recording of anyone sliding down slowly or going down beside someone else, and someone
+down with a person standing over them has that person's points in every summary of theirs, so it does not see them down
+either."""
 from collections import deque
 import math
 from statistics import mean, median
@@ -179,6 +200,17 @@ FLOOR_HELD_MS = 2000     # and every reading this long must say so (_on_the_floo
 DESCENT_MS, DESCENT_M = 8000, .8      # heard going down: upright, then on the floor, all within this long and this far
 UPRIGHT_FROM_M = .9      # (a walk, people.MOVED_MM: walking out moved a track left behind 0.95 m or more), this high
 TWIN_M, TWIN_NOW_MS = .45, 300   # and no upright track this close (people.TWIN_MM: two people's middles are further apart)
+SANK_LEVEL_M = .5        # on the floor by its own points (_sank): their mean height under this over SANK_HELD_MS, a
+                         # median of the frames: 0.60 m sitting behind a desk on 11/21, 0.44 and 0.48 m on a yoga mat
+SANK_UP_M = .65          # ...until over this for FLOOR_HELD_MS (_points_up), 0.15 m up as OFF_FLOOR_M is over FLOOR_M
+SANK_HELD_MS, SANK_LEAST = 4000, 12   # that long, from at least this many frames with points
+SANK_TOP_SHARE = .25     # every point near them under FLOOR_TOP_M in at least this share of those frames
+SANK_DROP_M, SANK_WITHIN_MS = .25, 30_000   # and the mean this much under its upper quarter over this long before
+                         # (_came_down): sitting behind that desk it went 0.17 m lower
+CROWD_M, CROWD_MS = 1.2, 120_000   # another upright track this close may have its points among theirs (the node's
+                         # 0.8 m and half a body), for up to this long: as long as care waits on the floor with no fall
+                         # seen before staff are told (abrupt_alert_s, twice). Someone beside them all along must not
+                         # keep them down for good
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -321,6 +353,13 @@ class Track:
         self.floor_from_ms = None   # when an upright track, with no drop seen, began to read on the floor
         self.descent = deque()   # (t_ms, track height, x, y) in frames with points on it, over DESCENT_MS
         self.down_heard = False  # heard going down to the floor, and not seen up since
+        self.sink = deque()      # (t_ms, mean height of the points near this track, the highest of them or None),
+                                 # over SANK_WITHIN_MS
+        self.sunk = False        # on the floor with its own points saying so (_sank), and not seen up by them since
+        self.body_low_ms = None  # when the body's still points last read under FLOOR_BODY_M, where they tell
+        self.body_up_ms = None   # and when they last read at it or over
+        self.crowd_ms = None     # since when someone upright has been within CROWD_M, as their points were to say
+                                 # whether they are up (_points_up)
 
 
 class Postures:
@@ -404,22 +443,90 @@ class Postures:
         highest points 0.51 and 0.78 m, and with the points from walking still under 1.5 s old it read on the floor as
         they left. Its track stayed where it was, with nobody in the room, and staff were asked 40 s later and told 2 min
         later, twice in 12 minutes. It read so only while those points lasted. Going down slowly to sit on the floor
-        reads on it 2 to 5 s later for this (both times tried, on 11/5), and a fall with the drop seen still at once."""
+        reads on it 2 to 5 s later for this (both times tried, on 11/5), and a fall with the drop seen still at once.
+        Their own points may say so as well, whatever the track's height (_by_own_points)."""
         floor = self._floor_reading(entry, height)
         if not floor or entry.posture not in UPRIGHT or self._dropped(entry):
             entry.floor_from_ms = None
-            return floor
-        if entry.floor_from_ms is None:
-            entry.floor_from_ms = self.t_ms
-        return self.t_ms - entry.floor_from_ms >= FLOOR_HELD_MS
+        else:
+            if entry.floor_from_ms is None:
+                entry.floor_from_ms = self.t_ms
+            floor = self.t_ms - entry.floor_from_ms >= FLOOR_HELD_MS
+        return self._by_own_points(entry, floor)
 
-    def _beside_upright(self, entry):
-        """Is another track read upright within TWIN_M of this one, as the two tracks of one person are? In class on
-        11/11 someone sitting down had two, 0.17 m apart: the upper one read sitting, and the low one, heard going down
-        with them, read on the floor and was asked about."""
+    def _by_own_points(self, entry, floor):
+        """What the track's height said (floor), and what the points near it add (the module's last paragraph). Only
+        ever more of the floor: upright, their points put them down when they came down there (_sank, _came_down),
+        and on the floor, once their points have said so, only those seen up again (_points_up) get them up with the
+        track."""
+        if entry.posture == FLOOR:
+            if not entry.sunk:
+                entry.sunk = self._sank(entry)
+            return floor or (entry.sunk and not self._points_up(entry))
+        if entry.posture in UPRIGHT and self._sank(entry) and (floor or self._came_down(entry)):
+            entry.sunk = True
+            return True
+        return floor
+
+    def _sank(self, entry):
+        """Do the points near this track say it is down on the floor, whatever its own height? Their mean height under
+        SANK_LEVEL_M over SANK_HELD_MS, from points all along and now, every point under FLOOR_TOP_M in SANK_TOP_SHARE
+        of those frames, and the body's still points read under FLOOR_BODY_M and never over it meanwhile, where they
+        tell. A stray point up high, a reflection or an arm, lifts the highest point of every frame it is in, but the
+        mean of the points less and the body's median hardly at all."""
+        t_ms = self.t_ms
+        since = t_ms - SANK_HELD_MS
+        if (not entry.has_motion or not entry.sink or entry.body_low_ms is None or entry.body_low_ms < since
+                or (entry.body_up_ms is not None and entry.body_up_ms >= since)
+                or not self._body_reads(math.hypot(*entry.last[1:]))):
+            return False
+        held = [row for row in entry.sink if row[0] >= since]
+        if (len(held) < frames_at(SANK_LEAST, self.rate) or held[0][0] > since + 1000
+                or sum(t_ms - row[0] <= HEARD_NOW_MS for row in held) < frames_at(TOP_MIN, self.rate)):
+            return False   # a track left behind keeps no points: walking out, they were low for the last half second
+        if median(row[1] for row in held) >= SANK_LEVEL_M:
+            return False
+        tops = sorted(row[2] for row in held if row[2] is not None)
+        if len(tops) < frames_at(TOP_MIN, self.rate) or tops[int(SANK_TOP_SHARE * (len(tops) - 1))] >= FLOOR_TOP_M:
+            return False
+        return not self._beside_upright(entry)
+
+    def _came_down(self, entry):
+        """Did the points near this track come SANK_DROP_M down to where they are, against the upper quarter of the
+        SANK_WITHIN_MS before SANK_HELD_MS? The upper quarter, as a slow slide may take much of that time."""
+        t_ms = self.t_ms
+        before = sorted(row[1] for row in entry.sink if t_ms - row[0] > SANK_HELD_MS)
+        if len(before) < frames_at(SANK_LEAST, self.rate):
+            return False
+        now = median(row[1] for row in entry.sink if t_ms - row[0] <= SANK_HELD_MS)
+        return before[int(.75 * (len(before) - 1))] - now >= SANK_DROP_M
+
+    def _points_up(self, entry):
+        """On the floor by their own points, are they up off it by them? Their mean over SANK_UP_M for FLOOR_HELD_MS,
+        from points all along, with the body not read under FLOOR_BODY_M meanwhile, as an arm raised on the floor lifts
+        the mean and not the body, and nobody upright within CROWD_M for up to CROWD_MS, whose points the node counts as
+        theirs: someone come to stand over them does not get them up."""
+        t_ms = self.t_ms
+        if self._beside_upright(entry, CROWD_M):
+            entry.crowd_ms = t_ms if entry.crowd_ms is None else entry.crowd_ms
+            if t_ms - entry.crowd_ms < CROWD_MS:
+                return False
+        else:
+            entry.crowd_ms = None
+        rows = [row for row in entry.sink if t_ms - row[0] <= FLOOR_HELD_MS]
+        if len(rows) < frames_at(TOP_MIN, self.rate) or t_ms - rows[0][0] < FLOOR_HELD_MS - 1000:
+            return False
+        if entry.body_low_ms is not None and t_ms - entry.body_low_ms <= FLOOR_HELD_MS:
+            return False
+        return median(row[1] for row in rows) > SANK_UP_M
+
+    def _beside_upright(self, entry, within_m=TWIN_M):
+        """Is another track read upright within TWIN_M of this one (or within_m), as the two tracks of one person are?
+        In class on 11/11 someone sitting down had two, 0.17 m apart: the upper one read sitting, and the low one, heard
+        going down with them, read on the floor and was asked about."""
         x, y = entry.last[1:]
         return any(other is not entry and other.last and self.t_ms - other.last[0] <= TWIN_NOW_MS and other.posture in UPRIGHT
-                   and math.hypot(other.last[1] - x, other.last[2] - y) < TWIN_M for other in self.tracks.values())
+                   and math.hypot(other.last[1] - x, other.last[2] - y) < within_m for other in self.tracks.values())
 
     @staticmethod
     def _heard_going_down(entry, motion, height, radar_height_m, t_ms, x, y):
@@ -758,6 +865,8 @@ class Postures:
         if motion["near"]:
             entry.heard_ms = t_ms
             entry.levels.append((t_ms, motion["height_m"] + radar_height_m, motion["near"]))
+            top = motion["top_m"] + radar_height_m if motion["top_m"] <= CEILING_M else None
+            entry.sink.append((t_ms, motion["height_m"] + radar_height_m, top))
             if motion["near"] >= ROSE_POINTS:
                 entry.rises.append((t_ms, motion["height_m"]))
             while entry.rises and abs(t_ms - entry.rises[0][0]) > ROSE_BEFORE_MS[0]:
@@ -794,6 +903,8 @@ class Postures:
             entry.armless.popleft()
         while entry.fast and abs(t_ms - entry.fast[0][0]) > FAST_MS:
             entry.fast.popleft()
+        while entry.sink and abs(t_ms - entry.sink[0][0]) > SANK_WITHIN_MS:
+            entry.sink.popleft()
 
     def _new_track(self, track, x, y, t_ms, seen):
         """Trackers often end a still person's track and begin another on the spot. That is the same person, so the
@@ -808,6 +919,9 @@ class Postures:
         if gone:
             previous = self.tracks.pop(max(gone, key=lambda other: self.tracks[other].last[0]))
             entry.posture, entry.dropped_ms = previous.posture, previous.dropped_ms
+            # and what their points said of the floor: a track handed on as they slid down must still see them come down
+            entry.sink, entry.sunk = previous.sink, previous.sunk
+            entry.body_low_ms, entry.body_up_ms = previous.body_low_ms, previous.body_up_ms
         self.tracks[track] = entry
         return entry
 
@@ -848,6 +962,11 @@ class Postures:
             entry.last = (t_ms, x, y)
             entry.body = body(track)
             entry.body_ms = t_ms if entry.body is not None else entry.body_ms
+            if entry.body is not None and self._body_reads(math.hypot(x, y)):
+                if entry.body < FLOOR_BODY_M:
+                    entry.body_low_ms = t_ms
+                else:
+                    entry.body_up_ms = t_ms
             z_m = target.get("z_mm", 0) / 1000
             entry.has_height = entry.has_height or z_m != 0
             if not entry.has_height:
@@ -891,6 +1010,8 @@ class Postures:
                         and t_ms - entry.standing_ms <= self.fall_within_ms):
                     entry.dropped_ms = t_ms
                 entry.posture = posture
+                if posture != FLOOR:
+                    entry.sunk, entry.crowd_ms = False, None
                 entry.swapped_ms = t_ms
             # standing up: read standing with the track as high as someone upright (the label itself stays standing
             # until the floor has read so for FLOOR_HELD_MS, so it says nothing about how fast they went down)
