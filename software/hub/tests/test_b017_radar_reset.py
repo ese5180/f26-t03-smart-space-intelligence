@@ -1381,6 +1381,29 @@ class LyingInADrawnArea(Care):
                     self.frames(t_ms, 200_000, [standing(x=.15, y=1.85)], "floor", area=sofa)
                     self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), expected)
 
+    def test_lying_there_read_sitting_a_moment_as_they_slide_out_keeps_the_clock(self):
+        """Low with a drop just inside the sofa from 0 s (a floor watch before B-017); at 10 s one frame read sitting,
+        inside or just outside, then on the floor just outside. Before B-017 that floor watch ended only when read up for
+        RISE_MS: asked about at 20 s, told of at 60 s. One frame up made the watch afresh, its clock lost."""
+        for where in ("inside", "outside"):
+            with self.subTest(where=where):
+                self.setUp()
+                t_ms = self.frames(0, 10_000, [standing(x=.25, y=2.2)], "floor", dropped=True, area=sofa, at=0)
+                spot = standing(x=.25, y=2.2) if where == "inside" else standing(x=.15, y=2.2)
+                t_ms = self.frames(t_ms, 10_100, [spot], "sit", area=sofa)
+                self.frames(t_ms, 200_000, [standing(x=.15, y=2.2)], "floor", area=sofa)
+                self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
+    def test_lying_there_and_getting_up_there_ends_it_as_before(self):
+        """Low with a drop just inside the sofa from 0 s, then sitting up there from 10 s for 3 s (past RISE_MS), then on
+        the floor just outside from 13 s: up there for good, so the floor outside is a new concern from the last frame
+        in the area (12.9 s), as it was before B-017 (that floor watch ended when they rose): asked about at 52.9 s,
+        told of at 132.9 s."""
+        t_ms = self.frames(0, 10_000, [standing(x=.25, y=2.2)], "floor", dropped=True, area=sofa, at=0)
+        t_ms = self.frames(t_ms, 13_000, [standing(x=.25, y=2.2)], "sit", area=sofa)
+        self.frames(t_ms, 200_000, [standing(x=.15, y=2.2)], "floor", area=sofa)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([52_900], [132_900]))
+
     def test_a_drop_first_said_at_the_end_of_the_entering_time_only_lends_its_clock(self):
         """Review of P3BM: low in the sofa area from 0 s with no stop, the posture rules first saying their points fell
         fast at exactly 300 ms (AREA_ENTER_MS), lost at 10 s; at 12 s, in one frame, someone standing there takes it over
