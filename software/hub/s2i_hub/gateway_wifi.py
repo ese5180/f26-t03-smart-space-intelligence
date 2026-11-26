@@ -48,6 +48,11 @@ class WifiError(Exception):
     """Says what went wrong in words someone can act on. Never holds a password."""
 
 
+class NoAnswer(WifiError):
+    """The port opened and nothing answered with the shell's prompt: no S²I shell running there now (a new board,
+    or one not running), unlike a port another program holds."""
+
+
 @dataclass(eq=True)
 class Network:
     ssid: str
@@ -205,7 +210,8 @@ def usb_shell(port=None, expect=None):
     """Find the J-Link serial port that answers with the shell's prompt. The DK has two. With more than one gateway on
     USB, the one used is the gateway expected (its device serial, as its IDENTITY gave it), found by asking each
     J-Link's own ports which gateway it is: a customer may have many gateways and cannot unplug all but one (the user,
-    11/26). With none expected, none is guessed at."""
+    11/26). With none expected, none is guessed at. With one expected and one board there, that board must say it is
+    the one too."""
     try:
         import serial
         from serial.tools import list_ports
@@ -238,7 +244,16 @@ def usb_shell(port=None, expect=None):
     ports = [port] if port else sorted(p.device for p in found)
     if not ports:
         return None
-    return _answering(ports, serial)
+    shell = _answering(ports, serial)
+    if expect:
+        # one board alone is asked too: with the gateway chosen unplugged and another plugged in, a crash test or a
+        # report went to that other one (review of P3BV)
+        answered = identify(shell).get("serial")
+        if answered != expect:
+            shell.close()
+            raise WifiError(f"The gateway plugged in by USB ({answered or 'it does not say which'}) is not the one "
+                            f"chosen here ({expect}), so nothing was done. Plug in the right one, or choose it on the page")
+    return shell
 
 
 def _answering(ports, serial):
@@ -257,7 +272,7 @@ def _answering(ports, serial):
             shell.close()
     if busy:
         raise WifiError("Another program has the gateway's USB port open. Close it and try again")
-    raise WifiError("The gateway is plugged in but did not answer. Try again in a moment")
+    raise NoAnswer("The gateway is plugged in but did not answer. Try again in a moment")
 
 
 HEARD = (("Phone hotspot", 11, "2.4GHz", -44, "WPA3-SAE-AUTO", "Required"), ("Home Wi-Fi", 44, "5GHz", -52, "WPA2-PSK"),

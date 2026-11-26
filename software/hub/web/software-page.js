@@ -69,7 +69,11 @@ export class SoftwarePage {
       const label = Object.assign(document.createElement('label'), {className: 'switch'});
       entry.whole = Object.assign(document.createElement('input'), {type: 'checkbox'});
       label.append(entry.whole, ' New board');
-      actions.append(label);
+      // with more than one board on USB, which is the new one is the person's to say (B-170)
+      entry.board = Object.assign(document.createElement('select'), {hidden: true});
+      entry.board.setAttribute('aria-label', 'Which board is the new one');
+      entry.whole.addEventListener('change', () => this.chooseBoard(entry));
+      actions.append(label, entry.board);
     }
     if (row.button || row.id === 'build' || row.id === 'update') {
       entry.button = Object.assign(document.createElement('button'), {type: 'button', className: 'button', textContent: row.button ?? ''});
@@ -79,6 +83,26 @@ export class SoftwarePage {
     item.append(entry.sign, words, actions);
     this.rows.set(row.id, entry);
     return item;
+  }
+
+  // A board that says nothing may be a new board or a gateway not running now, so with several on USB the page asks
+  // which is new; the gateways the Hub knows are named and cannot be chosen (review of P3BV, B-170)
+  async chooseBoard(entry) {
+    entry.board.hidden = true;
+    entry.board.replaceChildren();
+    if (!entry.whole.checked) return;
+    let boards = [];
+    try {
+      const response = await fetch('/api/software/boards');
+      if (response.ok) boards = await response.json();
+    } catch {
+      return;
+    }
+    if (!entry.whole.checked || boards.length < 2) return;
+    entry.board.replaceChildren(new Option('Which board is new?', ''), ...boards.map((board) => Object.assign(
+      new Option(board.gateway ? `J-Link ${board.jlink} (${board.gateway})` : `J-Link ${board.jlink}`, board.jlink),
+      {disabled: Boolean(board.gateway)})));
+    entry.board.hidden = false;
   }
 
   async open() {
@@ -125,7 +149,9 @@ export class SoftwarePage {
 
   async start(job) {
     const entry = this.rows.get(job);
-    const started = await this.post('/api/software', {gateway: this.gateway()?.id, job, image: entry.pick?.value ?? null, whole: entry.whole?.checked ?? false}, 'That could not start.');
+    const chosen = entry.board && !entry.board.hidden ? entry.board.value || null : null;
+    const started = await this.post('/api/software', {gateway: this.gateway()?.id, job, image: entry.pick?.value ?? null,
+      whole: entry.whole?.checked ?? false, jlink: chosen}, 'That could not start.');
     if (started) {  // the next update of the page is up to a second away, and a second click must not get through
       this.software = {...this.software, job, stage: 'Starting', log: []};
       this.render();

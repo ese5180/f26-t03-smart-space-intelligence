@@ -56,6 +56,8 @@ MANIFEST_FILE = ota.MANIFEST_FILE   # a build's version and each file's SHA-256,
 NO_SDK = "This needs the nRF Connect SDK v3.4.0 on this computer"
 NOT_LIVE = "This needs the real gateway, connected"
 NO_USB = "Plug the gateway into this computer by USB first"
+CHOOSE_NEW_BOARD = ("More than one board is plugged in by USB. Choose which one is the new board, by its J-Link "
+                    "number, then press Install again")
 NOT_WAITING = "The gateway is not waiting for recovery. Hold Button 1, press RESET, let go, and try again"
 NO_XIAO = "Plug the radar's XIAO into this computer by USB first"
 XIAO_USB = (0x2FE3, 0x0004)
@@ -392,6 +394,11 @@ class Workshop:
         if job in ("recover", "install", "radar") and gateway.kind != "gateway":
             return NOT_LIVE   # practice writes no real board, the radar's XIAO included (review R1, CX-007; review of 3009a88)
         expect = expect or {}
+        if job in ("report", "crash") and gateway.kind == "gateway" and not expect.get("serial"):
+            # a crash on purpose, or a report, for the board on the cable: which gateway that is must be known, or it
+            # went to another one plugged in (review of P3BV)
+            return ("The Hub does not know which board this gateway is yet, so it cannot tell it from another plugged "
+                    "in by USB. Connect it over Wi-Fi first")
         if job == "install" and not whole and not expect.get("serial"):
             return ("The Hub does not know which board this gateway is yet. Connect it over Wi-Fi first, or tick New board "
                     "for a board that has never run S²I")
@@ -611,29 +618,46 @@ class Workshop:
         key = "the team's key" if team else "this computer's own key"
         return True, f"Built {version}: {size:,} bytes, signed with {key}, in {minutes:.1f} minutes"
 
-    def _board(self, tools, env, expect=None, whole=False):
-        """This gateway's J-Link among the boards plugged in, or an error saying what is wrong. A customer may have
-        many gateways on USB and cannot unplug all but one (the user, 11/26: "如果客户也有很多个gw，但是没法拔掉怎么办"),
-        so with several the board is chosen by who this gateway is, never by being the only one there:
-        - by its J-Link's serial, when the Hub has seen it on USB (boards.py);
-        - otherwise, of the boards the Hub knows as no other gateway's, the one that says over its own J-Link's
-          shell that it is this gateway;
-        - for New board, the one that says so, or else the one board there that does not answer as an S²I gateway.
-        Two such, or a board that could not be asked where it might be the one, and nothing is written. One board
-        alone is taken as before. _which checks the board chosen before anything is written."""
+    def jlinks(self, tools=None, env=None):
+        """The serial numbers of the J-Links plugged in by USB (nrfutil), or none without the tools."""
+        tools = tools or self.tools()
+        if tools is None:
+            return []
         lines = []
-        self.run_tool([tools.nrfutil, "device", "list", "--traits", "jlink", "--json"], env, None, lines.append)
+        self.run_tool([tools.nrfutil, "device", "list", "--traits", "jlink", "--json"], env or tools.environment(), None,
+                      lines.append)
         found = []
         for line in lines:
             try:
                 found = json.loads(line).get("data", {}).get("devices") or found
             except ValueError:
                 pass
-        serials = [device["serialNumber"] for device in found if device.get("serialNumber")]
+        return [device["serialNumber"] for device in found if device.get("serialNumber")]
+
+    def _board(self, tools, env, expect=None, whole=False):
+        """This gateway's J-Link among the boards plugged in, or an error saying what is wrong. A customer may have
+        many gateways on USB and cannot unplug all but one (the user, 11/26: "如果客户也有很多个gw，但是没法拔掉怎么办"),
+        so with several the board is chosen by who this gateway is, never by being the only one there:
+        - by its J-Link's serial, when the Hub has seen it on USB (boards.py);
+        - otherwise, of the boards the Hub knows as no other gateway's, the one that says over its own J-Link's
+          shell that it is this gateway (expect: "board", its id in boards.py; "serial", the device serial the
+          board says, with no "gateway:" before it: compared with that, the Hub's own id was never matched, and a
+          board beside it that said nothing was written as the new one; review of P3BV);
+        - for New board, the board the person chose on the page ("chosen"): one that says nothing may be a new
+          board or a gateway not running now, and which is new is theirs to say (review of P3BV).
+        A board that could not be asked where it might be the one, and nothing is written. One board alone is taken as
+        before. _which checks the board chosen before anything is written."""
+        serials = self.jlinks(tools, env)
         if not serials:
             raise ValueError(NO_USB)
         expect = expect or {}
         same = lambda a, b: bool(a) and bool(b) and str(a).lstrip("0") == str(b).lstrip("0")
+        chosen = expect.get("chosen") if whole else None
+        if chosen:
+            mine = [serial for serial in serials if same(serial, chosen)]
+            if not mine:
+                raise ValueError("The board chosen as the new one is not plugged in by USB any more. Nothing was written")
+            return mine[0]
         if expect.get("jlink"):
             mine = [serial for serial in serials if same(serial, expect["jlink"])]
             if mine:
@@ -642,7 +666,9 @@ class Workshop:
                 raise ValueError("This gateway's board is not among the boards plugged in by USB. Plug it in")
         if len(serials) == 1:
             return serials[0]
-        others = [b.get("usb") for b in self.known_jlinks() if not same(b.get("id"), expect.get("serial"))]
+        if whole:
+            raise ValueError(CHOOSE_NEW_BOARD)
+        others = [b.get("usb") for b in self.known_jlinks() if not same(b.get("id"), expect.get("board"))]
         unknown = [serial for serial in serials if not any(same(serial, other) for other in others)]
         said, failed = {}, None
         for serial in unknown:
@@ -655,20 +681,14 @@ class Workshop:
             return mine[0]   # device serials are the boards' own: no other can be this gateway
         if failed is not None:
             raise failed
-        if not whole:
-            raise ValueError("None of the boards plugged in by USB says it is this gateway. Plug it in while it runs, "
-                             "or tick New board for a board that has never run S²I")
-        new = [serial for serial, answer in said.items() if not answer.get("serial")]
-        if len(new) == 1:
-            return new[0]
-        raise ValueError("Every board plugged in by USB runs S²I as a gateway. Plug in the new board" if not new else
-                         "More than one board plugged in by USB has never run S²I, and the Hub cannot tell which is the new "
-                         "one. Leave only that one of them plugged in; the gateways can stay")
+        raise ValueError("None of the boards plugged in by USB says it is this gateway. Plug it in while it runs, "
+                         "or tick New board for a board that has never run S²I")
 
     def _ask_board(self, board):
         """What the board on this J-Link says it is over its USB shell, {"serial", "jlink"}, or None when nothing there
         answers. Only this J-Link's own ports are asked; with none, nothing is: asking any port found another board,
-        which answered for this one (review of 3009a88)."""
+        which answered for this one (review of 3009a88). A port that opens and says nothing is a board running no S²I
+        shell now; one that would not open may be a running gateway, and is an error (review of P3BV)."""
         failed = None
         for port in gateway_wifi.jlink_ports(board):
             shell = None
@@ -676,6 +696,8 @@ class Workshop:
                 shell = gateway_wifi.usb_shell(port)
                 if shell:
                     return gateway_wifi.identify(shell)
+            except gateway_wifi.NoAnswer:
+                pass   # opened, and nothing there answers
             except gateway_wifi.WifiError as error:
                 failed = error
             finally:
@@ -694,7 +716,7 @@ class Workshop:
         never run S²I, or is not running now), never to one the Hub knows as another gateway's, and never to one that
         answers as another gateway (review of 11/23, B-029; review of 3009a88)."""
         same = lambda a, b: bool(a) and bool(b) and str(a).lstrip("0") == str(b).lstrip("0")
-        others = [b for b in self.known_jlinks() if not same(b.get("id"), expect.get("serial"))]
+        others = [b for b in self.known_jlinks() if not same(b.get("id"), expect.get("board"))]
         if any(same(other.get("usb"), board) for other in others):
             raise ValueError("The board plugged in is another gateway, not this one. Plug this gateway in by USB")
         if expect.get("jlink"):
@@ -750,12 +772,15 @@ class Workshop:
             raise ValueError("That software is not here any more")
         return image
 
-    async def _came_back(self, gateway, boot, version):
-        """A restart is the only proof the new software started: a gateway that never left is still running the old one."""
+    async def _came_back(self, gateway, boot, image):
+        """A restart is the only proof the new software started: a gateway that never left is still running the old one.
+        And the build, where known: another build of the same version, on trial before it, came back as written
+        (11/26, 0.3.22 e40f3eeb and 3d216da0; review of P3BV)."""
         self.say("Waiting for the gateway to come back")
         for _ in range(int(RETURN_S / POLL_S)):
             await asyncio.sleep(POLL_S)
-            if gateway.connected and gateway.boot_id != boot and gateway.version == version:
+            if gateway.connected and gateway.boot_id != boot and ota.same_build(image, gateway.version,
+                                                                                getattr(gateway, "build_id", None)):
                 return True
         return False
 
@@ -851,7 +876,7 @@ class Workshop:
         self._artifacts(image, "install", whole)   # again, as they are now, just before writing
         boot = gateway.boot_id
         board = await asyncio.to_thread(self._install_blocking, folder, whole, expect, name, gateway.boot_key)
-        if await self._came_back(gateway, boot, image["version"]):
+        if await self._came_back(gateway, boot, image):
             if whole:
                 # this board's bootloader now holds this key
                 self.results.setdefault("boards", {})[str(board).lstrip("0")] = image.get("key_hash")
@@ -979,6 +1004,6 @@ class Workshop:
             await link.restart()
         finally:
             await link.close()
-        if await self._came_back(gateway, boot, image["version"]):
+        if await self._came_back(gateway, boot, image):
             return True, f"Restored {image['version']} through the bootloader, and the gateway is running it"
         return False, f"Wrote {image['version']} through the bootloader, but the gateway has not been seen running it. Press RESET and look again"

@@ -211,6 +211,7 @@ class SoftwareJob(BaseModel):
     image: str | None = None
     whole: bool = False
     new_board: bool = False   # the board on the cable is a new one to set up (asked on the page when needed)
+    jlink: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")   # which board on USB is the new one (B-170)
 
 
 class Practice(BaseModel):
@@ -778,11 +779,17 @@ def create_app(hub):
     async def software():
         return await asyncio.to_thread(hub.workshop.details)
 
+    @app.get("/api/software/boards")
+    async def software_boards():
+        """The J-Links on USB, for choosing which is a new board (B-170). Runs nrfutil, so off the loop."""
+        return await asyncio.to_thread(hub.usb_boards)
+
     @app.post("/api/software", status_code=202)
     async def start_software(request: SoftwareJob):
         if request.gateway not in hub.states:
             raise HTTPException(404, "No such gateway")
-        reason = hub.start_software(request.gateway, request.job, request.image, request.whole, request.new_board)
+        reason = hub.start_software(request.gateway, request.job, request.image, request.whole, request.new_board,
+                                    request.jlink)
         refuse(reason)
         return {"accepted": True}
 

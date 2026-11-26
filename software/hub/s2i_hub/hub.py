@@ -1653,10 +1653,18 @@ class Hub:
         target = {"address": self.gateway_ble.get(gateway_id), "version": self.states[gateway_id].version}
         return lambda: ota.BleLink(target)
 
-    def start_software(self, gateway_id, job, image, whole, new_board=False):
+    def usb_boards(self):
+        """The J-Links plugged in by USB, each with the name of the gateway the Hub knows it as, if any: for the page to
+        ask which one is a new board when there are several (review of P3BV, B-170)."""
+        same = lambda serial: str(serial).lstrip("0")
+        known = {same(b["usb"]): b.get("name") for b in self.boards.boards.values() if b.get("kind") == "gateway" and b.get("usb")}
+        return [{"jlink": serial, "gateway": known.get(same(serial))} for serial in self.workshop.jlinks()]
+
+    def start_software(self, gateway_id, job, image, whole, new_board=False, jlink=None):
         """Returns why it cannot start, or None once it has. A job over Bluetooth needs the address the gateway says, as
         for start_update. new_board: the person has said on the page that the board on the cable is a new one to set
-        up, bootloader and all (B-029)."""
+        up, bootloader and all (B-029). jlink: which board on USB is the new one, said by the person when there are
+        several (B-170)."""
         state = self.states[gateway_id]
         if self.closing:
             return CLOSING
@@ -1667,8 +1675,12 @@ class Hub:
             return ota.NeedsConfirm(NEW_BOARD_WORDS, "new_board")
         link = (lambda: ota.PracticeLink(self.fake, "0.0.0")) if state.kind == "simulator" else self._ble_link(gateway_id)
         # Who this gateway is, for writing it over USB: the board its IDENTITY named, and that board's J-Link (B-029)
-        board = self.boards.boards.get(self.gateway_boards.get(gateway_id)) or {}
-        expect = {"serial": self.gateway_boards.get(gateway_id), "jlink": board.get("usb")}
+        # its board id, for the Hub's own records, and the device serial the board says over USB, which has no
+        # "gateway:" before it: the id compared with that was never matched (review of P3BV)
+        board_id = self.gateway_boards.get(gateway_id)
+        board = self.boards.boards.get(board_id) or {}
+        expect = {"board": board_id, "serial": board_id.partition(":")[2] or None if board_id else None,
+                  "jlink": board.get("usb"), "chosen": jlink if whole else None}
         self.workshop.known_jlinks = lambda: [b for b in self.boards.boards.values() if b.get("kind") == "gateway" and b.get("usb")]
         # Only a job that starts names the gateway its result goes to: a refused one for practice sent a real
         # gateway's result to practice's history (backend review, 11/21)

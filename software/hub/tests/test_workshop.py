@@ -14,7 +14,7 @@ from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
 from tests.test_ota import Gateway, Link, read_image_hash, signed
 
 VERSION = "VERSION_MAJOR = 0\nVERSION_MINOR = 2\nPATCHLEVEL = 7\nVERSION_TWEAK = 0\nEXTRAVERSION =\n"
-EXPECT = {"serial": "F4CE36001658", "jlink": "1050764645"}   # the gateway's board, and its J-Link, as the Hub knows them
+EXPECT = {"board": "gateway:F4CE36001658", "serial": "F4CE36001658", "jlink": "1050764645"}   # as Hub.start_software
 
 
 class Live(Gateway):
@@ -116,7 +116,7 @@ class Bench(unittest.IsolatedAsyncioTestCase):
         return 0
 
     async def finish(self, bench, job, gateway=None, updater=None, link=Link, wifi=None, **options):
-        if job in ("install", "recover"):
+        if job in ("install", "recover", "report", "crash"):
             options.setdefault("expect", EXPECT)   # who the gateway is: its board and its J-Link (B-029)
         reason = bench.begin(job, gateway or Live(), updater or ota.Updater(), link, wifi, **options)
         self.assertIsNone(reason)
@@ -640,7 +640,7 @@ class Installing(Bench):
                 raise ValueError("The Hub could not ask the board who it is: COM5 is busy")
             return answers.get(board)
         bench._ask_board = ask
-        bench.known_jlinks = lambda: [{"id": "F4CE360016BC", "usb": "1050785123", "kind": "gateway"}]
+        bench.known_jlinks = lambda: [{"id": "gateway:F4CE360016BC", "usb": "1050785123", "kind": "gateway"}]
         return bench
 
     async def test_a_gateway_never_seen_on_usb_is_the_board_that_says_it_is(self):
@@ -650,7 +650,7 @@ class Installing(Bench):
                              "1050764645": {"serial": "F4CE36001658", "jlink": "1050764645"}})
         with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
             result = await self.finish(bench, "install", self.gateway, image="0.2.7",
-                                       expect={"serial": "F4CE36001658", "jlink": None})
+                                       expect={"board": "gateway:F4CE36001658", "serial": "F4CE36001658", "jlink": None})
         self.assertTrue(result["good"], result)
         self.assertEqual(self.written_to(), {"1050764645"})
 
@@ -662,29 +662,105 @@ class Installing(Bench):
                 self.commands.clear()
                 bench = self.asking(self.workshop(run=self.board(["1050700001", "1050764645"])), answers, broken)
                 result = await self.finish(bench, "install", self.gateway, image="0.2.7",
-                                           expect={"serial": "F4CE36001658", "jlink": None})
+                                           expect={"board": "gateway:F4CE36001658", "serial": "F4CE36001658", "jlink": None})
                 self.assertFalse(result["good"])
                 self.assertIn(words, result["words"])
                 self.assertEqual([c[2] for c in self.commands], ["list"])
 
-    async def test_a_new_board_beside_gateways_is_the_one_not_running_s2i(self):
+    async def test_a_new_board_beside_gateways_is_the_one_the_person_chose(self):
+        """Review of P3BV: a board that says nothing may be a new board or a gateway not running now, and which is new is
+        the person's to say. Not chosen, nothing is written; chosen, only that board is."""
         self.image((0, 2, 7), whole=True)
-        bench = self.asking(self.workshop(run=self.board(["1050785123", "1050700001", "1050700002"])),
-                            {"1050700001": {"serial": "F4CE36009999", "jlink": "1050700001"}})
-        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
-            result = await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True,
-                                       expect={"serial": "F4CE36001658", "jlink": None})
+        boards = ["1050785123", "1050764645", "1050700002"]
+        answers = {"1050764645": {"serial": "F4CE36001658", "jlink": "1050764645"}}   # 1050700002 says nothing
+        expect = {"board": "gateway:F4CE36001658", "serial": "F4CE36001658", "jlink": None}
+        result = await self.finish(self.asking(self.workshop(run=self.board(boards)), answers), "install", self.gateway,
+                                   image="0.2.7", whole=True, expect=expect)
+        self.assertFalse(result["good"])
+        self.assertIn("Choose which one is the new board", result["words"])
+        self.assertEqual([c[2] for c in self.commands], ["list"])
+        for chosen in ("1050700002", "1050764645"):
+            with self.subTest(chosen=chosen):
+                self.commands.clear()
+                self.gateway.boot_id = 1
+                with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+                    result = await self.finish(self.asking(self.workshop(run=self.board(boards)), answers), "install",
+                                               self.gateway, image="0.2.7", whole=True, expect={**expect, "chosen": chosen})
+                self.assertTrue(result["good"], result)
+                self.assertEqual(self.written_to(), {chosen})
+
+    async def test_a_new_board_chosen_is_never_another_gateway(self):
+        self.image((0, 2, 7), whole=True)
+        boards = ["1050785123", "1050700001", "1050700002"]
+        answers = {"1050700001": {"serial": "F4CE36009999", "jlink": "1050700001"}}
+        expect = {"board": "gateway:F4CE36001658", "serial": "F4CE36001658", "jlink": None}
+        for chosen, words in (("1050785123", "another gateway"), ("1050700001", "running S²I as another gateway"),
+                              ("1050799999", "not plugged in")):
+            with self.subTest(chosen=chosen):
+                self.commands.clear()
+                result = await self.finish(self.asking(self.workshop(run=self.board(boards)), answers), "install",
+                                           self.gateway, image="0.2.7", whole=True, expect={**expect, "chosen": chosen})
+                self.assertFalse(result["good"])
+                self.assertIn(words, result["words"])
+                self.assertEqual([c[2] for c in self.commands], ["list"])
+
+    async def test_a_new_board_alone_that_says_nothing_is_written(self):
+        """Review of P3BV: a new board's J-Link port opens and nothing answers; that was taken for a port that could not
+        be asked, and a new board was never written."""
+        self.image((0, 2, 7), whole=True)
+        no_answer = getattr(gateway_wifi, "NoAnswer", gateway_wifi.WifiError)
+
+        def silent(port=None):
+            raise no_answer("The gateway is plugged in but did not answer. Try again in a moment")
+        with mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: ["COM10", "COM9"]), \
+                mock.patch.object(gateway_wifi, "usb_shell", silent), \
+                mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(self.workshop(run=self.board(["1050700002"])), "install", self.gateway, image="0.2.7",
+                                       whole=True, expect={"board": None, "serial": None, "jlink": None})
         self.assertTrue(result["good"], result)
         self.assertEqual(self.written_to(), {"1050700002"})
 
-    async def test_two_new_boards_are_not_guessed_between(self):
-        self.image((0, 2, 7), whole=True)
-        bench = self.asking(self.workshop(run=self.board(["1050785123", "1050700001", "1050700002"])), {})
-        result = await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True,
-                                   expect={"serial": "F4CE36001658", "jlink": None})
-        self.assertFalse(result["good"])
-        self.assertIn("More than one board", result["words"])
-        self.assertEqual([c[2] for c in self.commands], ["list"])
+    def test_a_board_held_by_another_program_is_not_taken_for_one_saying_nothing(self):
+        bench = self.workshop()
+
+        def held(port=None):
+            raise gateway_wifi.WifiError("Another program has the gateway's USB port open. Close it and try again")
+        with mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: ["COM10", "COM9"]), \
+                mock.patch.object(gateway_wifi, "usb_shell", held):
+            with self.assertRaises(ValueError):
+                bench._ask_board("1050700002")
+
+    async def test_a_crash_or_report_for_a_gateway_the_hub_cannot_name_is_refused(self):
+        """Review of P3BV: with the board on the cable another gateway's, its crash test went to that one."""
+        for job in ("report", "crash"):
+            with self.subTest(job=job):
+                bench = self.workshop()
+                refused = bench.begin(job, self.gateway, ota.Updater(), Link, None, expect={})
+                if refused is None:
+                    await bench.task
+                self.assertIn("does not know which board", refused or "")
+
+    async def test_another_build_of_the_version_coming_back_is_not_the_one_written(self):
+        """Review of P3BV: 0.3.22 e40f3eeb on trial came back after 3d216da0 was written (11/26); by its version alone
+        that was a success."""
+        self.image((0, 2, 7))
+        made = self.images / "0.2.7" / workshop.MANIFEST_FILE   # a build id as the Hub's builds have, long enough to count
+        listed = json.loads(made.read_text(encoding="utf-8"))
+        made.write_text(json.dumps({**listed, "build_id": "3d216da0148aaceebf1f51dcfe4d2180069ffeb3"}), encoding="utf-8")
+        for after, good in (("e40f3eebe77f3261", False), ("3d216da0148aacee", True)):
+            with self.subTest(after=after):
+                self.commands.clear()
+                self.gateway.boot_id = 1
+                board = self.board([EXPECT["jlink"]])
+
+                def run(command, env, cwd, line):
+                    code = board(command, env, cwd, line)
+                    if "reset" in [str(part) for part in command]:
+                        self.gateway.build_id = after
+                    return code
+                with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+                    result = await self.finish(self.workshop(run=run), "install", self.gateway, image="0.2.7")
+                self.assertEqual(result["good"], good, result)
 
     async def test_another_gateways_board_is_not_written(self):
         """Review of 11/23 (B-029): Gateway 1 chosen, Gateway 2 on the cable, and Gateway 2 was written."""

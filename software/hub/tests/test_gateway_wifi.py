@@ -45,13 +45,14 @@ class Board:
     """A gateway's J-Link port: its prompt to anything typed, and its device serial when asked for diagnostics."""
 
     def __init__(self, port, serial):
-        self.port, self.serial, self.typed, self.out = port, serial, b"", b"uart:~$ "
+        self.port, self.serial, self.typed, self.out, self.heard = port, serial, b"", b"uart:~$ ", b""
         self.close = mock.Mock()
 
     def reset_input_buffer(self):
         pass
 
     def write(self, data):
+        self.heard += data
         self.typed += data
         if self.typed.endswith(b"\r\n"):
             said = f"Device={self.serial}\r\n" if b"s2i diagnostics" in self.typed else ""
@@ -120,6 +121,34 @@ class Finding(unittest.TestCase):
             shell = gateway_wifi.usb_shell(expect="F4CE360016BC")
         self.assertIs(shell.link, links["COM6"])
         self.assertTrue(links["COM9"].close.called, "the other gateway's port is let go")
+
+    def test_one_gateway_on_usb_is_used_only_if_it_is_the_one_expected(self):
+        """Review of P3BV: the gateway chosen unplugged and another plugged in, a crash test went to that other one."""
+        self.told_which()
+        other = Board("COM6", "F4CE360016BC")
+        with mock.patch("serial.tools.list_ports.comports", return_value=[OtherPort()]), \
+                mock.patch("serial.Serial", side_effect=lambda name, *a, **k: other), \
+                mock.patch.object(gateway_wifi, "CRASH_BACK_S", .2), mock.patch.object(gateway_wifi, "CRASH_TRY_S", .05):
+            with self.assertRaises(WifiError) as said:
+                GatewayWifi().crash(expect="F4CE36001658")
+        self.assertIn("not the one chosen", str(said.exception))
+        self.assertNotIn(b"mflt", other.heard)
+        self.assertTrue(other.close.called)
+        mine = Board("COM9", "F4CE36001658")
+        with mock.patch("serial.tools.list_ports.comports", return_value=[Port()]), \
+                mock.patch("serial.Serial", side_effect=lambda name, *a, **k: mine):
+            self.assertIs(gateway_wifi.usb_shell(expect="F4CE36001658").link, mine)
+
+    def test_a_port_that_says_nothing_is_told_from_one_held(self):
+        no_answer = getattr(gateway_wifi, "NoAnswer", None)
+        self.assertIsNotNone(no_answer, "a board that says nothing is told from a port another program holds")
+        quiet = mock.Mock()
+        quiet.read.return_value = b""
+        with mock.patch.object(gateway_wifi, "PROBE_S", .01), mock.patch.object(gateway_wifi, "BUSY_PROBE_S", .01), \
+                mock.patch("serial.tools.list_ports.comports", return_value=[Port()]), \
+                mock.patch("serial.Serial", return_value=quiet):
+            with self.assertRaises(no_answer):
+                gateway_wifi.usb_shell()
 
     def test_two_gateways_on_usb_neither_expected_changes_nothing(self):
         self.told_which()

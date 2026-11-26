@@ -1,6 +1,7 @@
 """Updates and USB writes after the review of 11/23: only the gateway chosen (B-013, B-029), never 0.3.19 (B-027), and
 nothing new once closing has begun (B-152)."""
 import asyncio
+import inspect
 from pathlib import Path
 import sys
 import tempfile
@@ -195,8 +196,9 @@ class OwnJLink(Bench):
 
     def which(self, board, expect, whole=False, said=None, ports=("COM9",)):
         bench = self.workshop()
-        bench.known_jlinks = lambda: [{"id": "F4CE36001658", "usb": "1050764645", "kind": "gateway"},
-                                      {"id": "AB12CD34EF56", "usb": "1050111111", "kind": "gateway"}]
+        # ids as boards.py keeps them (review of P3BV)
+        bench.known_jlinks = lambda: [{"id": "gateway:F4CE36001658", "usb": "1050764645", "kind": "gateway"},
+                                      {"id": "gateway:AB12CD34EF56", "usb": "1050111111", "kind": "gateway"}]
         asked = []
         shell = mock.Mock()
         with mock.patch.object(gateway_wifi, "jlink_ports", lambda serial=None: list(ports)), \
@@ -367,6 +369,43 @@ class Identity(unittest.TestCase):
         first, second = asyncio.run(run())
         self.assertEqual(first, {"address": "D4:3A:2C:11:22:33", "version": "0.3.21"})
         self.assertIsNot(first, second)   # each job its own; every link of one job shares one
+
+
+class UsbTarget(unittest.TestCase):
+    """Review of P3BV: the Hub passed its own board id, "gateway:F4CE…", where the board's device serial was compared,
+    so a board that said which gateway it was never matched, and New board went to the board beside it."""
+
+    def test_the_workshop_is_told_the_board_id_and_its_serial_apart(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = hub_in(folder)
+                state = GatewayState("gw-1", "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+                hub.states[state.id] = state
+                hub.boards.seen("gateway", "F4CE36001658", 1, usb="001050764645")
+                hub.gateway_boards["gw-1"] = "gateway:F4CE36001658"
+                told = []
+                with mock.patch.object(hub.workshop, "begin", lambda *a: told.append(a[-1]) or None):
+                    hub.start_software("gw-1", "install", "0.3.22", False)
+                    if "jlink" in inspect.signature(hub.start_software).parameters:
+                        hub.start_software("gw-1", "install", "0.3.22", True, True, "1050700002")
+                return told
+        told = asyncio.run(run())
+        self.assertEqual(told[0], {"board": "gateway:F4CE36001658", "serial": "F4CE36001658", "jlink": "001050764645",
+                                   "chosen": None})
+        self.assertEqual(len(told), 2, "the board chosen as the new one is passed on")
+        self.assertEqual(told[1]["chosen"], "1050700002")
+
+    def test_the_page_can_list_the_boards_on_usb(self):
+        from fastapi.testclient import TestClient
+        from s2i_hub.api import create_app
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            hub.boards.seen("gateway", "F4CE36001658", 1, usb="001050764645")
+            name = hub.boards.boards["gateway:F4CE36001658"]["name"]
+            with mock.patch.object(hub.workshop, "jlinks", lambda *a, **k: ["001050764645", "1050700002"], create=True):
+                answer = TestClient(create_app(hub)).get("/api/software/boards")
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), [{"jlink": "001050764645", "gateway": name}, {"jlink": "1050700002", "gateway": None}])
 
 
 class Closing(unittest.TestCase):
