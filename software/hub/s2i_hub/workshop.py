@@ -410,8 +410,8 @@ class Workshop:
             if refused:
                 return refused
         work = {"slots": lambda: self._slots(link),
-                "report": lambda: self._report(wifi),
-                "crash": lambda: self._crash(wifi),
+                "report": lambda: self._report(wifi, expect.get("serial")),
+                "crash": lambda: self._crash(wifi, expect.get("serial")),
                 "damaged": lambda: self._damaged(gateway, updater, link),
                 "signature": lambda: self._signature(gateway, updater, link),
                 "faulty": lambda: self._hanging(gateway, updater, link),
@@ -458,10 +458,10 @@ class Workshop:
             f", {name}" for name, on in (("running", row["active"]), ("confirmed", row["confirmed"]), ("waiting to run", row["pending"])) if on) for row in rows)
         return True, words or "Nothing is stored", {"slots": rows}
 
-    async def _report(self, wifi):
+    async def _report(self, wifi, expect=None):
         self.say("Asking the gateway to send it")
         try:
-            sent = await asyncio.to_thread(wifi.report)
+            sent = await asyncio.to_thread(wifi.report, expect)
         except gateway_wifi.WifiError as error:
             return False, str(error)
         if sent is None:
@@ -470,10 +470,10 @@ class Workshop:
             return False, f"The upload failed (error {sent}). Check the gateway's Wi-Fi and internet"
         return True, f"Sent {sent} bytes to the cloud over Wi-Fi" if sent else "Sent. There was nothing new to report"
 
-    async def _crash(self, wifi):
+    async def _crash(self, wifi, expect=None):
         self.say("Crashing the gateway, then waiting for it to restart and join its Wi-Fi")
         try:
-            sent = await asyncio.to_thread(wifi.crash)
+            sent = await asyncio.to_thread(wifi.crash, expect)
         except gateway_wifi.WifiError as error:
             return False, str(error)
         if sent is None:
@@ -606,8 +606,16 @@ class Workshop:
         key = "the team's key" if team else "this computer's own key"
         return True, f"Built {version}: {size:,} bytes, signed with {key}, in {minutes:.1f} minutes"
 
-    def _board(self, tools, env):
-        """The one J-Link board connected, or an error saying what is wrong."""
+    def _board(self, tools, env, expect=None, whole=False):
+        """This gateway's J-Link among the boards plugged in, or an error saying what is wrong. A customer may have
+        many gateways on USB and cannot unplug all but one (the user, 11/26: "如果客户也有很多个gw，但是没法拔掉怎么办"),
+        so with several the board is chosen by who this gateway is, never by being the only one there:
+        - by its J-Link's serial, when the Hub has seen it on USB (boards.py);
+        - otherwise, of the boards the Hub knows as no other gateway's, the one that says over its own J-Link's
+          shell that it is this gateway;
+        - for New board, the one that says so, or else the one board there that does not answer as an S²I gateway.
+        Two such, or a board that could not be asked where it might be the one, and nothing is written. One board
+        alone is taken as before. _which checks the board chosen before anything is written."""
         lines = []
         self.run_tool([tools.nrfutil, "device", "list", "--traits", "jlink", "--json"], env, None, lines.append)
         found = []
@@ -617,9 +625,40 @@ class Workshop:
             except ValueError:
                 pass
         serials = [device["serialNumber"] for device in found if device.get("serialNumber")]
-        if len(serials) != 1:
-            raise ValueError(NO_USB if not serials else "More than one board is plugged in. Leave only the gateway")
-        return serials[0]
+        if not serials:
+            raise ValueError(NO_USB)
+        expect = expect or {}
+        same = lambda a, b: bool(a) and bool(b) and str(a).lstrip("0") == str(b).lstrip("0")
+        if expect.get("jlink"):
+            mine = [serial for serial in serials if same(serial, expect["jlink"])]
+            if mine:
+                return mine[0]
+            if len(serials) > 1:
+                raise ValueError("This gateway's board is not among the boards plugged in by USB. Plug it in")
+        if len(serials) == 1:
+            return serials[0]
+        others = [b.get("usb") for b in self.known_jlinks() if not same(b.get("id"), expect.get("serial"))]
+        unknown = [serial for serial in serials if not any(same(serial, other) for other in others)]
+        said, failed = {}, None
+        for serial in unknown:
+            try:
+                said[serial] = self._ask_board(serial) or {}
+            except ValueError as error:
+                failed = failed or error   # it may be the one: said below if no other is
+        mine = [serial for serial, answer in said.items() if same(answer.get("serial"), expect.get("serial"))]
+        if len(mine) == 1:
+            return mine[0]   # device serials are the boards' own: no other can be this gateway
+        if failed is not None:
+            raise failed
+        if not whole:
+            raise ValueError("None of the boards plugged in by USB says it is this gateway. Plug it in while it runs, "
+                             "or tick New board for a board that has never run S²I")
+        new = [serial for serial, answer in said.items() if not answer.get("serial")]
+        if len(new) == 1:
+            return new[0]
+        raise ValueError("Every board plugged in by USB runs S²I as a gateway. Plug in the new board" if not new else
+                         "More than one board plugged in by USB has never run S²I, and the Hub cannot tell which is the new "
+                         "one. Leave only that one of them plugged in; the gateways can stay")
 
     def _ask_board(self, board):
         """What the board on this J-Link says it is over its USB shell, {"serial", "jlink"}, or None when nothing there
@@ -644,7 +683,7 @@ class Workshop:
         return None
 
     def _which(self, board, expect, whole):
-        """That the one board on the cable is this gateway, or why not. By its J-Link's serial when the Hub has seen it;
+        """That the board chosen (_board) is this gateway, or why not. By its J-Link's serial when the Hub has seen it;
         otherwise by asking the board itself over its own J-Link's shell, where both its device serial and that J-Link
         must be this gateway's. A New board install may go to a board that does not answer as an S²I gateway (it has
         never run S²I, or is not running now), never to one the Hub knows as another gateway's, and never to one that
@@ -652,22 +691,22 @@ class Workshop:
         same = lambda a, b: bool(a) and bool(b) and str(a).lstrip("0") == str(b).lstrip("0")
         others = [b for b in self.known_jlinks() if not same(b.get("id"), expect.get("serial"))]
         if any(same(other.get("usb"), board) for other in others):
-            raise ValueError("The board plugged in is another gateway, not this one. Plug in this gateway alone")
+            raise ValueError("The board plugged in is another gateway, not this one. Plug this gateway in by USB")
         if expect.get("jlink"):
             if not same(board, expect["jlink"]):
-                raise ValueError("The board plugged in is not this gateway. Plug in this gateway alone")
+                raise ValueError("The board plugged in is not this gateway. Plug this gateway in by USB")
             return
         said = self._ask_board(board)
         if said and said.get("jlink") and not same(said["jlink"], board):
-            raise ValueError("The board that answered is not the one that would be written. Plug in this gateway alone")
+            raise ValueError("The board that answered is not the one that would be written. Plug this gateway in by USB")
         if said and said.get("serial"):
             if same(said["serial"], expect.get("serial")):
                 return
             raise ValueError("The board plugged in is running S²I as another gateway. New board is for a board that is not; "
                              "to set up this one, connect it over Wi-Fi first" if whole else
-                             "The board plugged in is not this gateway. Plug in this gateway alone")
+                             "The board plugged in is not this gateway. Plug this gateway in by USB")
         if not whole:
-            raise ValueError("The board plugged in did not say which gateway it is. Plug in this gateway alone, running, "
+            raise ValueError("The board plugged in did not say which gateway it is. Plug this gateway in by USB while it runs, "
                              "or tick New board for a board that has never run S²I")
 
     def known_jlinks(self):
@@ -677,7 +716,7 @@ class Workshop:
     def _install_blocking(self, folder, whole, expect=None, name=None, running=None):
         tools = self.tools()
         env = tools.environment()
-        board = self._board(tools, env)
+        board = self._board(tools, env, expect or {}, whole)
         self._which(board, expect or {}, whole)
         refused = None if whole or name is None else self._wrong_key(name, board, running)   # by this board's own bootloader
         if refused:

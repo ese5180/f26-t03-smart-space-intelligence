@@ -7,6 +7,7 @@ so they are read here for that one step and are never returned, logged or writte
 
 The same cable asks what the gateway can hear, which works whether or not it is on a network."""
 from dataclasses import dataclass, replace
+import inspect
 import re
 import subprocess
 import threading
@@ -200,8 +201,11 @@ def jlink_ports(serial=None):
                   and (serial is None or (p.serial_number or "").lstrip("0") == str(serial).lstrip("0")))
 
 
-def usb_shell(port=None):
-    """Find the J-Link serial port that answers with the shell's prompt. The DK has two."""
+def usb_shell(port=None, expect=None):
+    """Find the J-Link serial port that answers with the shell's prompt. The DK has two. With more than one gateway on
+    USB, the one used is the gateway expected (its device serial, as its IDENTITY gave it), found by asking each
+    J-Link's own ports which gateway it is: a customer may have many gateways and cannot unplug all but one (the user,
+    11/26). With none expected, none is guessed at."""
     try:
         import serial
         from serial.tools import list_ports
@@ -209,13 +213,36 @@ def usb_shell(port=None):
         raise WifiError("A part of S²I Hub is missing. Run install.ps1 again") from missing
 
     found = [p for p in list_ports.comports() if p.vid == SEGGER_VID]
-    if not port and len({getattr(p, "serial_number", None) for p in found}) > 1:
+    jlinks = sorted({getattr(p, "serial_number", None) or "" for p in found})
+    if not port and len(jlinks) > 1:
         # Two gateways on USB (11/21: Gateway 2 plugged in beside Gateway 1): the first to answer would be set up, maybe
         # the one in use, while the page said nothing of which
-        raise WifiError("Two gateways are plugged in by USB. Unplug the one you are not setting up, then try again")
+        if not expect:
+            raise WifiError("Two gateways are plugged in by USB, and the Hub does not know which is the one chosen here. "
+                            "Unplug the one you are not setting up, then try again")
+        problem = None
+        for jlink in jlinks:
+            try:
+                shell = _answering(sorted(p.device for p in found if (getattr(p, "serial_number", None) or "") == jlink), serial)
+            except WifiError as error:
+                problem = problem or error   # it may be the one: said below if no other is
+                continue
+            if identify(shell).get("serial") == expect:
+                return shell
+            shell.close()
+        if problem is not None:
+            raise WifiError(f"None of the other gateways plugged in by USB is the one chosen here, and one could not be "
+                            f"asked: {problem}")
+        raise WifiError(f"None of the gateways plugged in by USB is the one chosen here ({expect}), so nothing was "
+                        "changed. Plug it in, or choose it on the page")
     ports = [port] if port else sorted(p.device for p in found)
     if not ports:
         return None
+    return _answering(ports, serial)
+
+
+def _answering(ports, serial):
+    """The shell on the first of these ports to answer with its prompt, or why none did."""
     busy = False
     for wait_s in (PROBE_S, BUSY_PROBE_S):
         for name in ports:
@@ -298,13 +325,17 @@ class GatewayWifi:
 
     def __init__(self, open_shell=usb_shell):
         self.open_shell = open_shell
+        # whether it can be told which gateway is wanted (usb_shell can; practice's has only the one)
+        self.takes_expect = "expect" in inspect.signature(open_shell).parameters
         self.lock = threading.Lock()
         self.heard = {}
         self.usb = None   # {"serial": the gateway's device serial, "jlink": its J-Link's} as last asked over USB
 
-    def _with_shell(self, work):
+    def _with_shell(self, work, expect=None):
+        """expect: the device serial of the gateway chosen, when known: with several on USB, its board is the one used
+        (usb_shell)."""
         with self.lock:
-            shell = self.open_shell()
+            shell = self.open_shell(expect=expect) if expect and self.takes_expect else self.open_shell()
             if shell is None:
                 return None
             try:
@@ -381,15 +412,15 @@ class GatewayWifi:
             raise WifiError("The gateway could not listen just now. It may be joining a network. Try again in a moment")
         self.heard = {network["ssid"]: network for network in parse_scan(answer)}
 
-    def scan(self):
+    def scan(self, expect=None):
         """The Wi-Fi networks the gateway can hear. None when it is not plugged in."""
         def work(shell):
             self._listen(shell)
             return [self._heard(network) for network in self.heard.values()]
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)
 
-    def bluetooth(self):
+    def bluetooth(self, expect=None):
         """What is connected to the gateway and what it can hear. None when it is not plugged in."""
         def work(shell):
             if "nearby" not in FOLDS.sub("", shell.run("s2i_ble")):
@@ -399,9 +430,9 @@ class GatewayWifi:
                 raise WifiError("The gateway did not finish listening. Try again")
             return {"supported": True, **parse_nearby(answer)}
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)
 
-    def report(self):
+    def report(self, expect=None):
         """Have the gateway send its health report to the cloud. How many bytes went, or None when it is not plugged in."""
         def work(shell):
             answer = shell.run("s2i upload", REPORT_S, REPORT_DONE)
@@ -411,9 +442,9 @@ class GatewayWifi:
                 raise WifiError(words or "The gateway did not say whether the report went. Try again")
             return int(sent[1])
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)
 
-    def crash(self):
+    def crash(self, expect=None):
         """Crash the gateway on purpose with Memfault's own test (an assert), so it keeps a coredump and a reboot reason,
         then send the report that carries them, once it has restarted and joined its Wi-Fi. How many bytes went, or
         None when it is not plugged in. The J-Link's serial port stays open while the board restarts."""
@@ -427,16 +458,16 @@ class GatewayWifi:
                     return int(sent[1])
             raise WifiError("The gateway restarted but did not send its report yet. Press Send report in a minute")
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)
 
-    def list(self):
+    def list(self, expect=None):
         """None when the gateway is not plugged in. Asks which gateway it is too, so the page can say which board this
         acts on (sixth review, 11/21: it acted on the one plugged in, whichever was chosen)."""
         def work(shell):
             self.usb = identify(shell)
             return self._shown(self._read(shell), joined(shell.run("wifi status")))
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)
 
     def add(self, ssid, password, expect=None):
         """Add a network and make it the one the gateway joins. Saying it again replaces the password. expect: the
@@ -458,7 +489,7 @@ class GatewayWifi:
             shell.run("wifi disconnect")
             return self._shown(self._read(shell))
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)
 
     def use(self, ssid, expect=None):
         def work(shell):
@@ -472,7 +503,7 @@ class GatewayWifi:
             shell.run("wifi disconnect")
             return self._shown(self._read(shell))
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)
 
     def forget(self, ssid, expect=None):
         def work(shell):
@@ -485,4 +516,4 @@ class GatewayWifi:
             shell.run(f"wifi cred delete {quoted(ssid)}")
             return self._shown(self._read(shell))
 
-        return self._with_shell(work)
+        return self._with_shell(work, expect)

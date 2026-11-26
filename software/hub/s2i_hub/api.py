@@ -883,7 +883,7 @@ def create_app(hub):
 
     @app.get("/api/wifi/{gateway}")
     async def wifi_list(gateway: str):
-        return await wifi_step(gateway, lambda wifi: wifi.list())
+        return await wifi_step(gateway, lambda wifi: wifi.list(expected_serial(gateway)))
 
     @app.post("/api/wifi/{gateway}")
     async def wifi_add(gateway: str, choice: WifiChoice):
@@ -891,11 +891,11 @@ def create_app(hub):
 
     @app.post("/api/wifi/{gateway}/scan")
     async def wifi_scan(gateway: str):
-        return await wifi_step(gateway, lambda wifi: wifi.scan())
+        return await wifi_step(gateway, lambda wifi: wifi.scan(expected_serial(gateway)))
 
     @app.post("/api/bluetooth/{gateway}/scan")
     async def bluetooth_scan(gateway: str):
-        found = await ask_gateway(gateway, lambda wifi: wifi.bluetooth())
+        found = await ask_gateway(gateway, lambda wifi: wifi.bluetooth(expected_serial(gateway)))
         return {"plugged_in": found is not None, **(found or {"supported": True, "links": [], "heard": []})}
 
     @app.post("/api/wifi/{gateway}/use")

@@ -607,10 +607,77 @@ class Installing(Bench):
         result = await self.finish(self.workshop(run=self.board([])), "install", image="0.2.7")
         self.assertEqual(result["words"], workshop.NO_USB)
 
-    async def test_two_boards_are_not_guessed_between(self):
+    async def test_two_boards_neither_this_gateways_are_not_written(self):
         self.image((0, 2, 7))
         result = await self.finish(self.workshop(run=self.board(["1", "2"])), "install", image="0.2.7")
-        self.assertIn("More than one", result["words"])
+        self.assertIn("not among the boards", result["words"])
+        self.assertEqual([c[2] for c in self.commands], ["list"])
+
+    def written_to(self):
+        """The J-Link every command after the listing went to."""
+        return {c[c.index("--serial-number") + 1] for c in self.commands if "--serial-number" in c}
+
+    async def test_this_gateways_board_is_found_among_other_gateways(self):
+        """The user, 11/26: a customer with many gateways cannot unplug all but one. By the J-Link the Hub has seen
+        this gateway on, the others are left alone."""
+        self.image((0, 2, 7))
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(self.workshop(run=self.board(["1050785123", "1050764645", "1050700001"])),
+                                       "install", self.gateway, image="0.2.7")
+        self.assertTrue(result["good"], result)
+        self.assertEqual(self.written_to(), {"1050764645"})
+
+    def asking(self, bench, answers, broken=()):
+        def ask(board):
+            if board in broken:
+                raise ValueError("The Hub could not ask the board who it is: COM5 is busy")
+            return answers.get(board)
+        bench._ask_board = ask
+        bench.known_jlinks = lambda: [{"id": "F4CE360016BC", "usb": "1050785123", "kind": "gateway"}]
+        return bench
+
+    async def test_a_gateway_never_seen_on_usb_is_the_board_that_says_it_is(self):
+        self.image((0, 2, 7))
+        bench = self.asking(self.workshop(run=self.board(["1050785123", "1050700001", "1050764645"])),
+                            {"1050700001": {"serial": "F4CE36009999", "jlink": "1050700001"},
+                             "1050764645": {"serial": "F4CE36001658", "jlink": "1050764645"}})
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(bench, "install", self.gateway, image="0.2.7",
+                                       expect={"serial": "F4CE36001658", "jlink": None})
+        self.assertTrue(result["good"], result)
+        self.assertEqual(self.written_to(), {"1050764645"})
+
+    async def test_no_board_saying_it_is_this_gateway_is_written(self):
+        self.image((0, 2, 7))
+        for answers, broken, words in (({"1050700001": {"serial": "F4CE36009999"}}, (), "None of the boards"),
+                                       ({"1050700001": {"serial": "F4CE36009999"}}, ("1050764645",), "could not ask")):
+            with self.subTest(broken=broken):
+                self.commands.clear()
+                bench = self.asking(self.workshop(run=self.board(["1050700001", "1050764645"])), answers, broken)
+                result = await self.finish(bench, "install", self.gateway, image="0.2.7",
+                                           expect={"serial": "F4CE36001658", "jlink": None})
+                self.assertFalse(result["good"])
+                self.assertIn(words, result["words"])
+                self.assertEqual([c[2] for c in self.commands], ["list"])
+
+    async def test_a_new_board_beside_gateways_is_the_one_not_running_s2i(self):
+        self.image((0, 2, 7), whole=True)
+        bench = self.asking(self.workshop(run=self.board(["1050785123", "1050700001", "1050700002"])),
+                            {"1050700001": {"serial": "F4CE36009999", "jlink": "1050700001"}})
+        with mock.patch.object(workshop, "RETURN_S", .05), mock.patch.object(workshop, "POLL_S", .01):
+            result = await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True,
+                                       expect={"serial": "F4CE36001658", "jlink": None})
+        self.assertTrue(result["good"], result)
+        self.assertEqual(self.written_to(), {"1050700002"})
+
+    async def test_two_new_boards_are_not_guessed_between(self):
+        self.image((0, 2, 7), whole=True)
+        bench = self.asking(self.workshop(run=self.board(["1050785123", "1050700001", "1050700002"])), {})
+        result = await self.finish(bench, "install", self.gateway, image="0.2.7", whole=True,
+                                   expect={"serial": "F4CE36001658", "jlink": None})
+        self.assertFalse(result["good"])
+        self.assertIn("More than one board", result["words"])
+        self.assertEqual([c[2] for c in self.commands], ["list"])
 
     async def test_another_gateways_board_is_not_written(self):
         """Review of 11/23 (B-029): Gateway 1 chosen, Gateway 2 on the cable, and Gateway 2 was written."""

@@ -1,4 +1,5 @@
 """The practice shell answers in the gateway's exact words, captured from the real one on 2026-10-31."""
+import inspect
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -40,6 +41,28 @@ class OtherPort(Port):
     serial_number = "001050785123"
 
 
+class Board:
+    """A gateway's J-Link port: its prompt to anything typed, and its device serial when asked for diagnostics."""
+
+    def __init__(self, port, serial):
+        self.port, self.serial, self.typed, self.out = port, serial, b"", b"uart:~$ "
+        self.close = mock.Mock()
+
+    def reset_input_buffer(self):
+        pass
+
+    def write(self, data):
+        self.typed += data
+        if self.typed.endswith(b"\r\n"):
+            said = f"Device={self.serial}\r\n" if b"s2i diagnostics" in self.typed else ""
+            self.out += said.encode() + b"uart:~$ "
+            self.typed = b""
+
+    def read(self, size):
+        out, self.out = self.out, b""
+        return out
+
+
 class ComputerNetworkTests(unittest.TestCase):
     @staticmethod
     def answer(text):
@@ -78,6 +101,35 @@ class Finding(unittest.TestCase):
             self.assertIn("Two gateways", str(said.exception))
             self.assertFalse(opened.called, "neither port is opened")
             self.assertIsInstance(gateway_wifi.usb_shell("COM6"), gateway_wifi.Shell, "a port named is still opened")
+
+    def told_which(self):
+        if "expect" not in inspect.signature(gateway_wifi.usb_shell).parameters:
+            self.fail("usb_shell cannot be told which gateway is wanted")
+
+    def test_two_gateways_on_usb_the_one_expected_is_used(self):
+        """The user, 11/26: a customer with many gateways cannot unplug all but one. Each J-Link is asked which
+        gateway it is, and only the one chosen is used."""
+        self.told_which()
+        links = {"COM9": Board("COM9", "F4CE36001658"), "COM6": Board("COM6", "F4CE360016BC")}
+        two = mock.patch("serial.tools.list_ports.comports", return_value=[Port(), OtherPort()])
+        with two, mock.patch("serial.Serial", side_effect=lambda name, *a, **k: links[name]):
+            shell = gateway_wifi.usb_shell(expect="F4CE36001658")
+        self.assertIs(shell.link, links["COM9"])
+        self.assertFalse(links["COM9"].close.called)
+        with two, mock.patch("serial.Serial", side_effect=lambda name, *a, **k: links[name]):
+            shell = gateway_wifi.usb_shell(expect="F4CE360016BC")
+        self.assertIs(shell.link, links["COM6"])
+        self.assertTrue(links["COM9"].close.called, "the other gateway's port is let go")
+
+    def test_two_gateways_on_usb_neither_expected_changes_nothing(self):
+        self.told_which()
+        links = {"COM9": Board("COM9", "F4CE36001658"), "COM6": Board("COM6", "F4CE360016BC")}
+        two = mock.patch("serial.tools.list_ports.comports", return_value=[Port(), OtherPort()])
+        with two, mock.patch("serial.Serial", side_effect=lambda name, *a, **k: links[name]):
+            with self.assertRaises(WifiError) as said:
+                gateway_wifi.usb_shell(expect="F4CE36007777")
+        self.assertIn("None of the gateways", str(said.exception))
+        self.assertTrue(all(link.close.called for link in links.values()))
 
     def test_nothing_plugged_in(self):
         with mock.patch("serial.tools.list_ports.comports", return_value=[]):
