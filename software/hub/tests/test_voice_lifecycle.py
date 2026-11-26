@@ -545,12 +545,12 @@ class LmStudioAccount(unittest.TestCase):
         """Review of P3BD: pending lived only inside ensure(): switching and closing let it go at the next list without
         it, and the load could still come after."""
         self.gave_up()
-        self.assertIsNotNone(self.written()["models"][0]["pending_since"])
         problem = self.backend.ensure(self.URL, "b")   # switching at once
-        self.assertIn("could not be known to be let go", problem)
+        self.assertIn("could not be known to be let go", str(problem))
         self.assertEqual(self.loads, [], "b not loaded beside it")
         self.assertIsNone(self.backend.release_held(), "closing at once: not known")
         self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
+        self.assertIsNotNone(self.written()["models"][0].get("pending_since"), "and so for stop.ps1")
 
     def test_a_load_given_up_that_comes_later_is_let_go(self):
         self.gave_up()
