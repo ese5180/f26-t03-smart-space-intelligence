@@ -552,6 +552,45 @@ class UsbTarget(unittest.TestCase):
         # a J-Link alone said: only that board is opened, and it must say it is the room's B (usb_shell)
         self.assertEqual(calls, [("BBBB0002", "1050700001")])
 
+    def test_a_scan_that_hears_another_board_shows_that_boards_networks_before_any_change(self):
+        """Review of P3BZ: a room with no board known showed A; B was plugged in and Look for networks heard B. The
+        page took B for its changes while A's saved list and name stood, and Forget on A's "Shared" went to B."""
+        from fastapi import HTTPException
+        from s2i_hub import api
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        from tests.test_review15 import run_js
+        out = run_js("wifi_scan_board_change.js", "wifi-panel.js")
+        b = {"serial": "BBBB0002", "jlink": "102"}
+        self.assertEqual(out["a_shown"]["rows"], ["A-saved", "Shared"])
+        self.assertEqual((out["while_reading"]["rows"], out["while_reading"]["seen"]), ([], None),
+                         "nothing to change while B's own list is read")
+        self.assertEqual(out["b_read"], {"saved": ["B-saved", "Shared"], "near": ["B-near"],
+                                         "rows": ["B-saved", "Shared", "B-near"], "seen": b,
+                                         "here": "A gateway S²I has not seen on Wi-Fi yet is plugged in by USB (J-Link 102). "})
+        self.assertEqual([(w["path"], w["seen_serial"]) for w in out["writes"]],
+                         [("/forget", "AAAA0001"), ("/forget", "BBBB0002")], "each row says the board it was drawn for")
+
+        async def run():   # the same two changes given to the Hub, only B on the cable
+            with tempfile.TemporaryDirectory() as folder:
+                hub, made = self.wifi_rooms(folder, ["BBBB0002"])
+                app = api.create_app(hub)
+                forget = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/wifi/{gateway}/forget")
+                held = []
+                with mock.patch.object(api.gateway_wifi, "computer_network", lambda: None):
+                    for write in out["writes"]:
+                        try:
+                            await forget(gateway="gw-1", choice=api.WifiChoice(ssid=write["ssid"], seen_serial=write["seen_serial"],
+                                                                                seen_jlink=write["seen_jlink"]))
+                            answer = "done"
+                        except HTTPException as error:
+                            answer = error.status_code
+                        held.append((answer, [n.ssid for n in made["BBBB0002"].networks]))
+                return held
+        self.assertEqual(asyncio.run(run()), [(409, ["Shared", "BBBB0002-only"]), ("done", ["BBBB0002-only"])],
+                         "A's row changes nothing on B; B's own row is B's to change")
+
     def test_the_page_can_list_the_boards_on_usb(self):
         from fastapi.testclient import TestClient
         from s2i_hub.api import create_app

@@ -11,6 +11,9 @@ const ROLES = {radar: 'Radar', light: 'Light'};
 const strength = (signal) => (signal >= -60 ? 'Strong' : signal >= -75 ? 'Fair' : 'Weak');
 const level = (signal) => (signal >= -60 ? 3 : signal >= -75 ? 2 : 1);
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+// the board on USB as an answer says it, and what tells one board from another
+const boardOf = (usb) => (usb ? {serial: usb.serial ?? null, jlink: usb.jlink ?? null} : null);
+const boardKey = (board) => (board ? board.serial || board.jlink || '' : null);
 
 export class WifiPanel {
   constructor(source) {
@@ -57,10 +60,11 @@ export class WifiPanel {
     // radar to the Hub (UI review, 11/21). The Look button asks for one.
   }
 
-  // a change goes with the board the panel showed, so that it goes to that board or nowhere (review of P3BW)
-  send(path, body) {
+  // a change goes with the board the panel showed, so that it goes to that board or nowhere (review of P3BW); from a
+  // row, with the board that row was drawn for (review of P3BZ)
+  send(path, body, board = this.seenBoard) {
     const id = this.available();
-    const seen = {seen_serial: this.seenBoard?.serial ?? null, seen_jlink: this.seenBoard?.jlink ?? null};
+    const seen = {seen_serial: board?.serial ?? null, seen_jlink: board?.jlink ?? null};
     return fetch(`/api/wifi/${encodeURIComponent(id)}${path}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...body, ...seen})});
   }
 
@@ -89,7 +93,7 @@ export class WifiPanel {
     this.saved = networks;
     if (!this.joining) this.note(pluggedIn ? '' : 'The gateway is not plugged into this computer by USB.');
     // Which board is on the cable, by name: the panel acts on that one, whichever gateway is chosen above (11/21)
-    const plugged = !pluggedIn || !usb ? '' : !usb.known ? 'A gateway S²I has not seen on Wi-Fi yet is plugged in by USB. '
+    const plugged = !pluggedIn || !usb ? '' : !usb.known ? `A gateway S²I has not seen on Wi-Fi yet is plugged in by USB${usb.jlink ? ` (J-Link ${usb.jlink})` : ''}. `
       : usb.this ? `${usb.name} is plugged in by USB. ` : `${usb.name} is plugged in by USB, not the gateway chosen above: what you do here goes to ${usb.name}. `;
     if (!pluggedIn || usb !== undefined) this.usb = plugged;
     if (!pluggedIn || usb !== undefined) this.adopt(pluggedIn ? usb : null);
@@ -105,15 +109,37 @@ export class WifiPanel {
   // filled were the last board's, and are let go, so that nothing heard on one is written to another; kept, a Join
   // typed for A went to B with B's own name on it (review of P3BY)
   adopt(usb) {
-    const board = usb ? {serial: usb.serial ?? null, jlink: usb.jlink ?? null} : null;
-    const key = (seen) => (seen ? seen.serial || seen.jlink || '' : null);
-    if (key(board) !== key(this.seenBoard ?? null) && (this.near !== null || this.asking)) {
+    const board = boardOf(usb);
+    if (boardKey(board) !== boardKey(this.seenBoard ?? null) && (this.near !== null || this.asking)) {
       this.near = null;
       this.nearMs = 0;
       this.asking = null;
       this.boardChanged = board !== null;
     }
     this.seenBoard = board;
+  }
+
+  // A scan answered by another board than the one shown, the cable moved: that board's saved networks, name and
+  // identity are read first, all from one answer, with nothing to change meanwhile. Taken from the scan alone, the
+  // last board's list and name stood over the new board's identity, and Forget on that list went to the new board
+  // (review of P3BZ). True when what was heard can be shown with it.
+  async reread(heardBy) {
+    this.seenBoard = null;
+    this.saved = [];
+    this.near = null;
+    this.nearMs = 0;
+    this.asking = null;
+    this.usb = '';
+    $('wifi-here').textContent = '';
+    this.note('Another board is plugged in by USB now. Reading what it holds...');
+    this.render();
+    if (!(await this.step(fetch(`/api/wifi/${encodeURIComponent(this.sourceId)}`))) || !this.pluggedIn) return false;
+    if (boardKey(this.seenBoard ?? null) !== boardKey(heardBy)) {
+      this.note('Another board is plugged in by USB now. Look for networks again.');
+      return false;
+    }
+    this.note('Another board is plugged in by USB now. These are the networks it holds and hears.');
+    return true;
   }
 
   // Asks the gateway what it can hear. Each list is kept apart from the saved ones until it is shown.
@@ -133,8 +159,8 @@ export class WifiPanel {
       if (!response.ok) {
         this.note(body?.detail ?? 'The gateway did not answer. Try again.');
       } else if (body.plugged_in) {
-        this.adopt(body.usb ?? null);   // heard by this board: anything of another's is let go first
-        this.boardChanged = false;
+        const heardBy = boardOf(body.usb ?? null);
+        if (boardKey(heardBy) !== boardKey(this.seenBoard ?? null) && !(await this.reread(heardBy))) return;
         this.near = body.networks;
         this.nearMs = Date.now();
       } else {
@@ -194,10 +220,11 @@ export class WifiPanel {
   }
 
   row(network) {
+    const board = this.seenBoard ?? null;   // what this row shows is this board's, and so is what it changes
     const item = Object.assign(document.createElement('li'), {className: `net${network.connected ? ' on' : ''}`});
     const pick = Object.assign(document.createElement('button'), {type: 'button', className: 'net-pick'});
     pick.disabled = Boolean(this.joining) || network.connected || Boolean(network.blocked);
-    pick.addEventListener('click', () => this.pick(network));
+    pick.addEventListener('click', () => this.pick(network, board));
     const words = document.createElement('span');
     words.className = 'net-words';
     words.append(Object.assign(document.createElement('b'), {textContent: network.ssid}));
@@ -209,15 +236,15 @@ export class WifiPanel {
     if (network.saved && this.saved.length > 1) {
       const forget = Object.assign(document.createElement('button'), {type: 'button', className: 'button quiet', textContent: 'Forget'});
       forget.disabled = Boolean(this.joining);
-      forget.addEventListener('click', () => this.forget(network.ssid));
+      forget.addEventListener('click', () => this.forget(network.ssid, board));
       line.append(forget);
     }
     item.append(line);
-    if (network.ssid === this.asking) item.append(this.password(network));
+    if (network.ssid === this.asking) item.append(this.password(network, board));
     return item;
   }
 
-  password(network) {
+  password(network, board) {
     const form = Object.assign(document.createElement('form'), {className: 'net-join', autocomplete: 'off'});
     const box = Object.assign(document.createElement('input'), {id: 'wifi-password', type: 'password', maxLength: 64, autocomplete: 'new-password'});
     const field = Object.assign(document.createElement('label'), {className: 'field', textContent: `Password for ${network.ssid}`});
@@ -234,46 +261,46 @@ export class WifiPanel {
     });
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      this.join(network.ssid);
+      this.join(network.ssid, board);
     });
     form.append(field, shown, join, cancel);
     return form;
   }
 
-  pick(network) {
+  pick(network, board) {
     this.note('');
     if (network.saved) {
       this.asking = null;
-      this.use(network.ssid);
+      this.use(network.ssid, board);
     } else if (network.open) {
-      this.join(network.ssid);
+      this.join(network.ssid, board);
     } else {
       this.asking = network.ssid;
       this.render();
     }
   }
 
-  async join(ssid) {
+  async join(ssid, board) {
     const box = $('wifi-password');
     const password = box ? box.value : '';
     if (box) box.value = '';
     this.watch = null;
     this.note('Telling the gateway...');
-    if (await this.step(this.send('', {ssid, password}))) {
+    if (await this.step(this.send('', {ssid, password}, board))) {
       this.asking = null;
       this.moved(ssid);
     }
   }
 
-  async use(ssid) {
+  async use(ssid, board) {
     this.watch = null;
     this.note('Telling the gateway...');
-    if (await this.step(this.send('/use', {ssid}))) this.moved(ssid);
+    if (await this.step(this.send('/use', {ssid}, board))) this.moved(ssid);
   }
 
-  async forget(ssid) {
+  async forget(ssid, board) {
     this.watch = null;
-    if (await this.step(this.send('/forget', {ssid}))) this.note(`The gateway has forgotten ${ssid}.`);
+    if (await this.step(this.send('/forget', {ssid}, board))) this.note(`The gateway has forgotten ${ssid}.`);
   }
 
   ask(id) {
