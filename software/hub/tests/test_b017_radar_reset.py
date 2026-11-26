@@ -1442,6 +1442,18 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
+    def test_up_a_while_then_the_number_away_and_back_sitting_is_no_getting_up(self):
+        """Review of P3BQ: low with a drop just inside the sofa from 0 s; read sitting there 8.6 to 10 s (1.4 s, under
+        RISE_MS); 10.0 and 10.1 s the same number low 2.35 m off; at 10.2 s back just outside, read sitting a frame; then
+        low there. Before B-017 the floor watch let go of the time read up while the number was away, and the frame
+        sitting began it again: 20 s and 60 s. Kept, the frame made them up: 50.2 s and 130.2 s."""
+        t_ms = self.frames(0, 8_600, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
+        t_ms = self.frames(t_ms, 10_000, [standing(track=7, x=.25, y=1.85)], "sit", area=sofa)
+        t_ms = self.frames(t_ms, 10_200, [standing(track=7, x=2.6, y=1.85)], "floor", area=sofa)
+        t_ms = self.frames(t_ms, 10_300, [standing(track=7, x=.15, y=1.85)], "sit", area=sofa)
+        self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
     def test_lying_there_the_number_away_and_back_read_sitting_a_frame_keeps_the_clock(self):
         """Review of P3BP: low with a drop just inside the sofa from 0 s; 10.0 to 10.2 s the same number low 2.35 m off;
         at 10.3 s back near where they lay, just outside, read sitting for a frame; then low there. Before B-017 the

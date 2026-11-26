@@ -1249,6 +1249,9 @@ class CareWatch:
                     watch.low_far_ms = (watch.low_far_ms or t_ms) if spot > SAME_PLACE_M else None
                 away = [since for since in (watch.low_jump_ms, watch.low_far_ms) if since is not None]
                 if away:
+                    # away, for now: what was read of getting up before it is over, as a floor watch then let go of
+                    # it (_still_down); kept, 1.4 s up before a jump and one frame sitting back made them up (P3BQ)
+                    watch.low_risen_ms = watch.low_up_seen = None
                     if all(t_ms - since < HOLD_MS for since in away):
                         continue
                     notes += self._moved(track, watch, x, y, t_ms)
