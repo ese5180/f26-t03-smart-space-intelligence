@@ -256,6 +256,18 @@ foreach ($p in $target) {
             continue
         }
         $was = Model-Loaded $base $name
+        # a load of it not waited out by the Hub may still come for 300 s (LmStudio.SETTLE_S): till then, off the list
+        # says nothing of it (review of P3BD)
+        $pending = $null
+        if ($m.PSObject.Properties.Name -contains 'pending_since' -and $null -ne $m.pending_since) {
+            try { $pending = [double]$m.pending_since } catch { $pending = 0 }
+        }
+        $unsettled = $null -ne $pending -and ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $pending) -lt 300
+        if ($was -eq $false -and $unsettled) {
+            Note "The language model $name was still being loaded and may yet come in LM Studio, so its record is kept."
+            $keep = $true
+            continue
+        }
         if ($was -eq $false) { continue }
         if ($null -eq $was) {
             Note "LM Studio's list at $base could not be read: the language model $name may still be loaded there."

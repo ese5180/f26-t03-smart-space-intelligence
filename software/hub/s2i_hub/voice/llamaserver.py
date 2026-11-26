@@ -394,6 +394,11 @@ def let_go(backend, url, model):
     return backend.release(url, model)
 
 
+# A load of LM Studio's not waited out (under way, its wait failed, its time ran out) may still come this long after:
+# till then, its name not on LM Studio's list says nothing of it. stop.ps1 holds to the same.
+SETTLE_S = 300
+
+
 class LmStudio:
     """LM Studio, as before: the address the settings give, and its own lms tool. A loading and a letting go never run
     at once, as with LlamaServer: a release beside a loading under way found nothing loaded yet, and the loading then
@@ -421,6 +426,9 @@ class LmStudio:
         self._life = threading.Lock()
         self._held_lock = threading.Lock()
         self._held = []          # (url, name of its own), in the order asked
+        # (url, name) -> since when (time.time()) a load of it may still come: under way, or given up before it ended.
+        # Kept with the record, so switching, closing and stop.ps1 all hold to it (review of P3BD)
+        self._pending = {}
         self._serving = {}       # (url, model) -> the name its requests go to: its own, or the model's when borrowed
         self.record = Path(record) if record is not None else None
         self.started = process_started()
@@ -452,10 +460,29 @@ class LmStudio:
                 self._held.append(key)
             elif not on and key in self._held:
                 self._held.remove(key)
+                self._pending.pop(key, None)
                 self._serving = {k: v for k, v in self._serving.items() if (k[0], v) != key}
             else:
                 return
             self._write()
+
+    def _mark(self, url, name, since):
+        """since: from when a load of it may still come; None: it has ended, and the list says what became of it."""
+        with self._held_lock:
+            key = (url, name)
+            if key not in self._held:
+                return
+            if since is None:
+                self._pending.pop(key, None)
+            else:
+                self._pending[key] = since
+            self._write()
+
+    def _unsettled(self, url, name):
+        """A load of it may still come: its name off the list says nothing yet."""
+        with self._held_lock:
+            since = self._pending.get((url, name))
+        return since is not None and time.time() - since < SETTLE_S
 
     def _serve(self, url, model, name):
         with self._held_lock:
@@ -469,8 +496,9 @@ class LmStudio:
             if self._held:
                 import json
                 part = self.record.with_name(self.record.name + ".part")
+                models = [{"url": u, "model": m, "pending_since": self._pending.get((u, m))} for u, m in self._held]
                 part.write_text(json.dumps({"pid": os.getpid(), "started": self.started, "run": self.run,
-                                            "models": [{"url": u, "model": m} for u, m in self._held]}), encoding="utf-8")
+                                            "models": models}), encoding="utf-8")
                 os.replace(part, self.record)
             else:
                 self.record.unlink(missing_ok=True)
@@ -478,9 +506,12 @@ class LmStudio:
             print(f"llm: what is loaded in LM Studio could not be written down: {exc!r}", flush=True)
 
     def _let_go_of(self, url, name):
-        """One of its own names let go, with _life held. True, False (it was not loaded) or None (not known)."""
+        """One of its own names let go, with _life held. True, False (it was not loaded) or None (not known). Off the
+        list while a load of it may still come is not known: it could come after (review of P3BD)."""
         from . import lmstudio
         result = lmstudio.release(url, name)
+        if result is False and self._unsettled(url, name):
+            result = None
         if result is not None:
             self._hold(url, name, False)
         return result
@@ -508,6 +539,7 @@ class LmStudio:
                     fresh.append(True)
                 started.append(True)
                 self._hold(url, own, True)
+                self._mark(url, own, time.time())   # under way: if the Hub stops now, it may still come
 
             def not_started():
                 # Windows made no lms load process: what this call put on the account comes off again (review of P3BA)
@@ -518,12 +550,17 @@ class LmStudio:
                                       finished=lambda: ended.append(True))
             if problem is None:
                 self._hold(url, own, True)   # loaded under this run's own name: this run's, however it came to be
+                self._mark(url, own, None)
                 self._serve(url, model, own)
-            elif started and ended and lmstudio.loaded(url, own) is False:
-                # lms load ended, waited out, and the list read says it is not there: nothing of its own to let go.
-                # Not waited out (its wait failed, or its time ran out), a list without it said nothing: the load could
-                # still come (review of P3BC)
-                self._hold(url, own, False)
+            elif started and ended:
+                self._mark(url, own, None)   # lms load ended and was waited out: the list says what became of it
+                if lmstudio.loaded(url, own) is False:
+                    self._hold(url, own, False)   # not there: nothing of its own to let go
+            elif started:
+                # not waited out (its wait failed, or its time ran out): it may still come, and until SETTLE_S has
+                # passed a list without it says nothing, here, at switching and closing, and in stop.ps1 (reviews of
+                # P3BC, P3BD)
+                self._mark(url, own, time.time())
             return problem
 
     def release(self, url, model):

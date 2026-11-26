@@ -359,7 +359,7 @@ class LmStudioAccount(unittest.TestCase):
         self.assertTrue(self.own("a").startswith(f"s2i-hub-{os.getpid()}-{self.backend.run}-"))
         self.assertEqual(self.backend.name_for(self.URL, "a"), self.own("a"), "its requests go to that name")
         self.assertEqual(self.written(), {"pid": os.getpid(), "started": self.backend.started, "run": self.backend.run,
-                                          "models": [{"url": self.URL, "model": self.own("a")}]})
+                                          "models": [{"url": self.URL, "model": self.own("a"), "pending_since": None}]})
         self.assertIs(self.backend.release_held(), True)
         self.assertEqual(self.released, [self.own("a")])
         self.assertIsNone(self.written(), "nothing held, no record")
@@ -428,7 +428,8 @@ class LmStudioAccount(unittest.TestCase):
             seen.append(self.written())   # as lms load runs
         with mock.patch.object(lmstudio, "ensure", ensure):
             self.backend.ensure(self.URL, "a")
-        self.assertEqual(seen[0]["models"], [{"url": self.URL, "model": self.own("a")}])
+        self.assertEqual([m["model"] for m in seen[0]["models"]], [self.own("a")])
+        self.assertIsNotNone(seen[0]["models"][0]["pending_since"], "under way: it may still come if the Hub stops now")
 
     def test_a_model_this_hub_loaded_stays_its_own_when_asked_again(self):
         self.backend.ensure(self.URL, "a")
@@ -531,6 +532,41 @@ class LmStudioAccount(unittest.TestCase):
         with mock.patch.object(lmstudio, "ensure", ensure):   # the list read: it is not there (yet)
             self.backend.ensure(self.URL, "a")
         self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
+
+    def gave_up(self):
+        """A load of "a" given up before it ended (its wait failed): on the account, pending."""
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
+            before_load()
+            return "lms load was started, and waiting for it failed"
+        with mock.patch.object(lmstudio, "ensure", ensure):
+            self.backend.ensure(self.URL, "a")
+
+    def test_a_load_given_up_stays_pending_through_switching_and_closing(self):
+        """Review of P3BD: pending lived only inside ensure(): switching and closing let it go at the next list without
+        it, and the load could still come after."""
+        self.gave_up()
+        self.assertIsNotNone(self.written()["models"][0]["pending_since"])
+        problem = self.backend.ensure(self.URL, "b")   # switching at once
+        self.assertIn("could not be known to be let go", problem)
+        self.assertEqual(self.loads, [], "b not loaded beside it")
+        self.assertIsNone(self.backend.release_held(), "closing at once: not known")
+        self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
+
+    def test_a_load_given_up_that_comes_later_is_let_go(self):
+        self.gave_up()
+        self.loaded.add(self.own("a"))   # it came after all
+        self.assertIs(self.backend.release_held(), True)
+        self.assertIn(self.own("a"), self.released)
+        self.assertEqual(self.backend.held(), [])
+
+    def test_a_load_given_up_and_never_come_is_gone_once_settled(self):
+        from s2i_hub.voice import llamaserver
+        self.gave_up()
+        later = llamaserver.time.time() + llamaserver.SETTLE_S + 1
+        with mock.patch.object(llamaserver.time, "time", return_value=later):
+            self.assertIs(self.backend.release_held(), False)
+            self.assertIsNone(self.backend.ensure(self.URL, "b"), "and switching goes on")
+        self.assertEqual(self.backend.held(), [(self.URL, self.own("b"))])
 
     def test_a_load_that_ended_and_is_not_listed_comes_off_the_account(self):
         def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
