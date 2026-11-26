@@ -153,6 +153,9 @@ MOVED_MM = 800        # how far a doubtful track must get from where it began
 RETURN_MM = 1000      # the tracker loses people who keep still, and finds them again about here
 RETURN_MS = 30_000
 FORGET_MS = 1500      # after this the tracker may give the id to something else
+BACK_MS = 1000        # the clock this much behind the last frame was put back (postures.BACK_MS): since goes back too
+BACK_KEPT_MS = 30_000 # a number back this soon where someone was kept as down is shown that frame (_back): as long as
+                      # the posture rules keep a track gone, for one begun there to take over (postures.FORGET_MS)
 HEARD_FRAMES, HEARD_POINTS = 10, 2   # this many frames with this many points on a track is a body
 HEARD_REACH_MM = 1600 # false tracks further out than this can carry points too
 APART_MM = 1300       # closer to someone than this, it may be the same person
@@ -406,9 +409,11 @@ class People:
         # those the posture rules held on the floor as of the last frame, heard going down or by their own points, which
         # the caller says before each: {id: (t_ms, x_mm, y_mm) since when under that number, and where} (_held)
         self.sunk = {}
-        self.since = {}    # id: since when the radar has had it in every frame that came (_held)
+        self.since = {}    # id: since when the radar has had it in every frame that came (_held, Postures.since)
         self.frame_ms = None   # when the last frame came
         self.kept = set()  # those shown this frame because they are down (_held), whatever the filters said
+        self.kept_ms = {}  # id: when it was last so (_back)
+        self.came_ms = {}  # id: the last frame that came with it, before this one (_back)
         self.bodies = set()   # those of this frame the radar moves as a body, with points of their own (_moving), shown
                               # or not: a helper hidden as part of someone is one, a track left behind is not (Postures)
 
@@ -494,12 +499,38 @@ class People:
         and two in three of them more than 0.8 m from where they had been. So a number missing from one frame that came is
         someone else from then on. Frames that did not come at all (a lost packet, the link stalled) say nothing of any
         number for as long as People keeps a track (FORGET_MS): 50 of those gaps were longer, and after one every number
-        starts again here, as every track does in People."""
+        starts again here, as every track does in People.
+
+        Review of P3BH: the walls of a drawn room chose before any of this, and someone held down against a wall, their
+        track a little past its margin, was dropped there while anyone else was inside (state._in_the_room); they are
+        kept there too, on this same hold (holds). A number that starts again here starts again in the posture rules
+        and the body's still points as well (Postures.since, state._observe), so that what someone read before a break
+        is not taken up by whoever has that number after it."""
         key = target["id"]
         since, held = self.since.get(key), self.sunk.get(key)
         x_mm, y_mm = spot(target)
         return (since is not None and held is not None and held[0] is not None and since <= held[0]
                 and math.hypot(x_mm - held[1], y_mm - held[2]) <= MOVED_MM)
+
+    def _back(self, target, t_ms):
+        """Is this number, back in this frame after a break (since), one kept as down in the last frame that came with
+        it (came_ms), within BACK_KEPT_MS, and no further than a walk from where they were held? Shown in this frame, so
+        that the posture rules see it: they take it for a track begun where it is (Postures._lapse), and whether the
+        hold goes on under it from now is theirs to say, by what else is near (Postures._handovers). Hidden, it was
+        never seen there: someone down whose number one frame left out stayed hidden as hollow, and after the link
+        stalled, as part of someone nearer the radar whose number came back too (review of P3BH)."""
+        key = target["id"]
+        held, kept_ms = self.sunk.get(key), self.kept_ms.get(key)
+        x_mm, y_mm = spot(target)
+        return (held is not None and kept_ms is not None and kept_ms == self.came_ms.get(key)
+                and t_ms - kept_ms <= BACK_KEPT_MS and math.hypot(x_mm - held[1], y_mm - held[2]) <= MOVED_MM)
+
+    def holds(self, target, t_ms):
+        """Would this frame's target, at t_ms, be someone down whom no filter hides (_held, _back), before this frame is
+        had? For the room's walls, which choose before People does (state._in_the_room): as since will have it once
+        this frame is had, the number going on with no break, or back after one."""
+        going_on = self.frame_ms is not None and t_ms - self.frame_ms <= FORGET_MS and target["id"] in self.since
+        return self._held(target) if going_on else self._back(target, t_ms)
 
     def _split(self, shown, t_ms):
         """One person held as two tracks, one of them on a raised arm or the head.
@@ -634,6 +665,13 @@ class People:
         self.raw = {target["id"]: spot(target) for target in raw or targets}
         if self.frame_ms is not None and t_ms - self.frame_ms > FORGET_MS:
             self.since = {}   # no frame for longer than People keeps a track: every number starts again (_held)
+        elif self.frame_ms is not None and t_ms < self.frame_ms - BACK_MS:
+            # the clock was put back: so are the posture rules' times (Postures._put_back), and kept as it was, every
+            # number held down was taken for one begun after its hold, and for one back after a break (Postures.since)
+            by = self.frame_ms - t_ms
+            self.since = {key: start - by for key, start in self.since.items()}
+            self.kept_ms = {key: seen_ms - by for key, seen_ms in self.kept_ms.items()}
+            self.came_ms = {key: seen_ms - by for key, seen_ms in self.came_ms.items()}
         self.frame_ms = t_ms
         self.since = {key: self.since.get(key, t_ms) for key in self.raw}
         here = {target["id"] for target in targets}
@@ -677,7 +715,12 @@ class People:
             [target for target in targets if self.tracks[target["id"]].person], t_ms), t_ms), t_ms)), t_ms), t_ms)
         # someone down stays shown whatever any filter said (_held, review of P3BG): every filter chose for the others as
         # before, with them in or out of its list as before, and they are put back where they were in the frame
-        self.kept = {target["id"] for target in targets if self._held(target)}
+        self.kept = {target["id"] for target in targets
+                     if self._held(target) or (self.since.get(target["id"]) == t_ms and self._back(target, t_ms))}
+        self.kept_ms = {key: seen_ms for key, seen_ms in self.kept_ms.items() if t_ms - seen_ms <= BACK_KEPT_MS}
+        self.kept_ms.update(dict.fromkeys(self.kept, t_ms))
+        self.came_ms = {key: seen_ms for key, seen_ms in self.came_ms.items() if t_ms - seen_ms <= BACK_KEPT_MS}
+        self.came_ms.update(dict.fromkeys(self.raw, t_ms))
         self.bodies = {target["id"] for target in targets if self._moving(self.tracks[target["id"]])}
         ids = {target["id"] for target in shown} | self.kept
         return [target for target in targets if target["id"] in ids]

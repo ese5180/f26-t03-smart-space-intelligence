@@ -816,6 +816,10 @@ class GatewayState:
         self.routines.forget_tracks()
         self.renumber_notes += self.care.renumbered()   # handed on first with the packet's notes (_one, tick)
         self.postures.forget()
+        # and every number starts again for People's hold and the body's still points, as a break starts one (review of
+        # P3BH: the still points kept under a number were someone else's after it)
+        self.people.since = {}
+        self.bodies.forget(list(self.bodies.still))
         # Who was seen together stays, to go by its own time: a pair of numbers seen together before only keeps one lost
         # in bed from being taken for found, the safe side for the night in bed. Cleared here, a new link said late
         # cleared what was seen in the new run, and the resident was taken for up (review 35A).
@@ -843,23 +847,32 @@ class GatewayState:
         wall while they sat there. A walk round the room can miss a corner too. Losing a person is worse than keeping a
         ghost, so a track that has been inside stays in wherever it goes, as does one that begins where such a track ended.
         Until someone is inside: at 19:19 that day the reflection held the room while the person sat at the desk under a new
-        track. Someone past a wall the walk missed is lost while another person is inside, which is the smaller mistake."""
+        track. Someone past a wall the walk missed is lost while another person is inside, which is the smaller mistake.
+        But never someone the posture rules hold on the floor while it is plainly their track (People.holds, as no filter
+        after this hides them): down against a wall, their track a little past its margin, they went while someone else
+        was inside, from the posture rules, the page and care (review of P3BH). Only that track: any other past the
+        walls goes as before."""
         if not self.outline or self.tracing:
             return targets
         tracks = {target["id"] for target in targets}
-        inside, followed = [], []
+        inside, followed, outside = [], [], []
         for target in targets:
             spot = placed(target, self.radar_pose)
             x, y = spot["x_mm"] / 1000, spot["y_mm"] / 1000
             if in_room(self.outline, x, y, WALL_MARGIN_M):
                 inside.append((target, x, y))
-            elif self._followed(target["id"], x, y, now_ms, tracks):
+                continue
+            if self._followed(target["id"], x, y, now_ms, tracks):
                 followed.append((target, x, y))
+            outside.append((target, x, y))
         kept = inside or followed
+        chosen = {id(target) for target, _, _ in kept}
+        kept = kept + [one for one in outside if id(one[0]) not in chosen and self.people.holds(one[0], now_ms)]
         for target, x, y in kept:
             self.indoors[target["id"]] = (now_ms, x, y)
         self.indoors = {track: seen for track, seen in self.indoors.items() if abs(now_ms - seen[0]) <= FOLLOWED_MS}
-        return [target for target, _, _ in kept]
+        chosen = {id(target) for target, _, _ in kept}
+        return [target for target in targets if id(target) in chosen]   # in the frame's order, as they came
 
     def _learned(self):
         """The trained presence model while Settings has it on, for the real radar and replays. The practice person has
@@ -941,6 +954,14 @@ class GatewayState:
         # our own tracks (tracking.own_tracker) are people already, held where their points are: Steady and the learned
         # check, which choose among the chip's, let them by
         steady = AS_GIVEN if p.get("own") else self.steady
+        # who the posture rules held on the floor as of the last frame, heard going down or by their own points (as
+        # _fill has it), since when under that number and where: People shows them through every filter while the
+        # radar has had that number in every frame since, there (reviews of P3BF and P3BG), and so do the walls (review
+        # of P3BH), which choose first. Their numbers start again with the posture rules' (_new_tracks), so none is
+        # carried to someone else under an old number
+        self.people.sunk = {track: (entry.held_ms, entry.held_at[0] * 1000, entry.held_at[1] * 1000)
+                            for track, entry in self.postures.tracks.items()
+                            if entry.posture == FLOOR and (entry.sunk or entry.down_heard) and entry.held_ms is not None}
         inside = self._in_the_room(steady.among(p["targets"], now_ms, p.get("motion"), set(self.hands.up)), now_ms)
         told = motions   # every track's points, held or not: one held where it was, with none, is nobody (People._hollow)
         if motions:
@@ -953,14 +974,12 @@ class GatewayState:
         self.people.heard_down = self.postures.heard_down = bool(self.settings["tracking"].get("heard_down"))
         self.people.found_down = bool(self.settings["tracking"].get("found_down"))
         self.postures.fall_within_ms = self.settings["care"].get("fall_within_s", 0) * 1000 or None
-        # who the posture rules held on the floor as of the last frame, heard going down or by their own points (as
-        # _fill has it), since when under that number and where: People shows them through every filter while the
-        # radar has had that number in every frame since, there (reviews of P3BF and P3BG). Their numbers start again
-        # with the posture rules' (_new_tracks), so none is carried to someone else under an old number
-        self.people.sunk = {track: (entry.held_ms, entry.held_at[0] * 1000, entry.held_at[1] * 1000)
-                            for track, entry in self.postures.tracks.items()
-                            if entry.posture == FLOOR and (entry.sunk or entry.down_heard) and entry.held_ms is not None}
         people = self.people.among(inside, now_ms, told, p["targets"])
+        # a number the radar left out of a frame that came, or back after a break, starts again here (People.since):
+        # in the posture rules as a track begun where it is (Postures.since), and with none of the still points kept
+        # under it before (review of P3BH: past a break a number may be someone else, and they took up the old reading)
+        self.postures.since = self.people.since
+        self.bodies.forget(key for key, start in self.people.since.items() if start == now_ms)
         if not p.get("own"):
             self.presence.trees = self._learned()
             chosen = self.presence.frame([placed(target, self.radar_pose) for target in p["targets"]], inside, people, now_ms,
@@ -977,7 +996,7 @@ class GatewayState:
                              for target in [*p["targets"], *inside] if target["id"] in counted]
         notes = self.postures.frame(people, self._rules_m(), now_ms, self._first_tops(people, motions, p["frame"]), self._arm_up,
                                     lambda track: self.bodies.height(track, self._rules_m()), self.people.walked,
-                                    lambda track: self.bodies.seen.get(track))
+                                    self.bodies.seen.get, self.bodies.since.get)
         self.statures.frame(people, {motion["track"]: motion for motion in told}, self.postures.of, lambda track: track in self.hands.up,
                             now_ms)
         targets = [{**placed(target, self.radar_pose), "posture": self.postures.of(target["id"]),

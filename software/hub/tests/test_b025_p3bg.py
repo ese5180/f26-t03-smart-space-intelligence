@@ -197,19 +197,23 @@ class EveryFilter(unittest.TestCase):
         self.assertLessEqual(alert - landed_ms, 126_000)
         self.assertTrue(room.s.open_concerns(), "the concern about them is still open")
 
-    def test_their_number_back_after_frames_came_without_it_is_not_kept_as_them(self):
+    def test_their_number_back_after_frames_came_without_it_is_a_track_begun_where_it_is(self):
         """Their number goes from the frames for 4 s and comes back half a metre off with no points, someone with
-        points standing 1.8 m away: it may be anyone, and is hidden as hollow as any track with no points is. The radar
-        never gave a number back within 3 s in 37 recordings (people._held)."""
+        points standing 1.8 m away. The radar never gave a number back within 3 s in 37 recordings (people._held): it
+        may be anyone, and is a track begun where it is (review of P3BH, Postures._lapse). With nobody else near where
+        they were, it takes over from theirs as a track begun on the spot does, the hold from when it came back. Until
+        that review it was hidden as hollow, the posture rules having taken it up under the same number as it was."""
         room = Room()
         down(room)
         room.play(3, LYING, walking_in(2, 1.8, 2.0))
         shown = room.play(10, QUIET, standing(2, 1.8, 2.0))
         self.assertTrue(all(seen == FLOOR for seen in posture_of(shown, 1)), "kept shown and down while it is theirs")
         room.play(4, {**QUIET, "absent": True}, standing(2, 1.8, 2.0))
+        back_ms = room.t_ms
         shown = room.play(10, {**QUIET, "x": .5}, standing(2, 1.8, 2.0))
-        self.assertTrue(all(1 not in frame for _, frame in shown[50:]), "hidden as hollow")
-        self.assertNotIn(1, getattr(room.s.people, "kept", set()))
+        self.assertTrue(all(frame.get(1, (None,))[0] == FLOOR for _, frame in shown), "shown on the floor where it is")
+        self.assertIn(1, getattr(room.s.people, "kept", set()))
+        self.assertGreaterEqual(getattr(room.s.postures.tracks[1], "held_ms", None) or 0, back_ms, "held from then on")
 
     def test_their_track_begun_again_on_the_spot_alone_is_kept_shown_and_down(self):
         """With nobody else near, a new track begun where theirs ended is them: it takes the hold (_handovers), and

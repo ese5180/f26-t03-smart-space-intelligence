@@ -172,11 +172,14 @@ their points up throughout FLOOR_HELD_MS, in most of its frames and now, and the
 tell, in a whole cloud seen since (review of P3BG: a helper People hid was not seen, and the body last read in a whole
 cloud stood for every frame while parts of the clouds since were lost). A new track takes what the points said of the
 floor only from the one track it can be (_handovers), and People hides nobody held down while it is plainly the same
-track (people._held). A track gone further than DESCENT_M from where they went down is let go to its own height, and
-so is read as before (review of P3BF: the floor let go on a helper's points after 120 s, and held on a track walking off,
-it took care's concern along). Nothing here takes anyone off the floor sooner than before. None of it has been tried on
-a recording of anyone sliding down slowly or going down beside someone else, and someone down with a person standing
-over them has that person's points in every summary of theirs, so it does not see them down either.
+track (people._held), nor do the walls of a drawn room (state._in_the_room). Review of P3BH: a number back after a break
+in the frames is a track begun where it is (_lapse), and the body is dated by the clouds with still points near them,
+its oldest point too (Bodies.seen, Bodies.since). A track gone further than DESCENT_M from where they went down is
+let go to its own height, and so is read as before (review of P3BF: the floor let go on a helper's points after 120 s,
+and held on a track walking off, it took care's concern along). Nothing here takes anyone off the floor sooner than
+before. None of it has been tried on a recording of anyone sliding down slowly or going down beside someone else, and
+someone down with a person standing over them has that person's points in every summary of theirs, so it does not see
+them down either.
 
 Their points put someone down whose track says otherwise only on the 32-step grid where heights land on lines no more
 than HEAD_STEP_M apart (to 2.2 m off), and never nearer than BODY_FROM_M (1.1 m, _body_reads): not at all on the
@@ -236,6 +239,10 @@ CROWD_KEPT_MS = FORGET_MS   # nor for this long after an upright track ended wit
                          # the spot and begun again within this is the same person, so they may be there still
 UP_WHERE_M = .45         # and then only with the track no further than this from where they went down (care.STILL_M, a
                          # resting track's wander); further than DESCENT_M it is let go to its height (_by_own_points)
+# what a track keeps of the floor by its points (Track), which a number back after a break takes up only alone
+# (_take_up); the last three, when its cloud was, the hold and where, start again under it whatever
+FLOOR_BY_POINTS = ("sink", "sunk", "sunk_at", "sunk_ms", "crowd_ms", "body_low_ms", "body_up_ms", "body_up_from_ms",
+                   "handed_from", "body_cloud", "held_ms", "held_at")
 SEAT_LINE_M = 1.12       # the highest point is below this when sitting close by
 SEAT_STEPS = 1.5         # and the line under standing falls 1.5 elevation steps for each metre away, .1875 m on 16 bins
 SEAT_MARGIN = .025       # the margin around it, for each metre away
@@ -387,6 +394,7 @@ class Track:
         self.body_low_ms = None  # when the body's still points last read under FLOOR_BODY_M, where they tell: when the
                                  # cloud they came from was seen, not when they were asked for (review of P3BG)
         self.body_up_ms = None   # and when they last read at it or over
+        self.body_up_from_ms = None   # and when the oldest of the still points in that reading came (review of P3BH)
         self.body_cloud = None   # the time of that cloud, on the caller's clock as it said, so that each counts once
         self.held_ms = None      # since when this number has been held on the floor by these rules, heard going down or
                                  # by their points (sunk), here or handed on from the track before it on the spot (People,
@@ -405,12 +413,17 @@ class Postures:
     raw = ()   # every track People shows this frame and every one it hides that it sees the radar moving as a body (People.
                # bodies): (number, x, y) in metres, as the targets are, which the caller says before each frame (_crowded,
                # review of P3BG); a number may come twice
+    since = None   # {number: since when People has had it in every frame that came} (People.since), which the caller
+                   # says before each frame: a number with a record from before then is back after a break (_lapse)
 
     def __init__(self):
         self.tracks = {}
         # tracks a new one began beside with someone else there too (_new_track): they handed on what they read and no
         # more, and are kept FORGET_MS, out of the way of the rules, as tracks that ended there (_ended_beside)
         self.handed = {}
+        # {(number, when last seen): record} of numbers back after a break (_lapse): ended where they were, as any
+        # track gone is, for a track begun there to take over (_handovers), the number itself first, FORGET_MS
+        self.lapsed = {}
         self.raw_last = {}   # number: (t_ms, [(x, y), ...], read low) when and where it was last among raw, and whether
                              # the rules then read it on the floor (_ended_beside)
         self.t_ms = 0
@@ -426,6 +439,7 @@ class Postures:
         up (review of P3M)."""
         self.tracks.clear()
         self.handed.clear()
+        self.lapsed.clear()
         self.raw_last.clear()
         self.hints.clear()
         self.said.clear()
@@ -436,7 +450,7 @@ class Postures:
         who then went down to the floor read sitting until their sitting readings were old by the new clock (review of
         11/23, B-156; replays across a restart, the live Hub's clock being monotonic)."""
         self.raw_last = {key: (seen_ms - by_ms, *rest) for key, (seen_ms, *rest) in self.raw_last.items()}
-        for entry in [*self.tracks.values(), *self.handed.values()]:
+        for entry in [*self.tracks.values(), *self.handed.values(), *self.lapsed.values()]:
             for name, value in vars(entry).items():
                 if name.endswith("_ms") and isinstance(value, (int, float)) and not isinstance(value, bool):
                     setattr(entry, name, value - by_ms)
@@ -538,17 +552,18 @@ class Postures:
         """Notes a track that may have been someone else's and has ended within CROWD_M of this one since their points
         put them down: its person may be there still, with no track of their own and their points in this one's, or the
         radar may have given them this track's number. One that walked off, its track still seen, is further off by its
-        last place. Those the rules read upright, and those a new track began beside with someone else there too
-        (handed); and every other number that was among raw there (raw_last): one People showed, or one it hid that it
-        saw the radar moving as a body (review of P3BG: a helper People hid was never seen here). Not one the rules read
-        on the floor when it ended: on 11/4 the second track of a body lying down, ended a metre off, held someone
-        getting up on the floor 30 s (replays of 11/25), and a helper kneeling beside them whose track ends as they
-        kneel is not counted for it. Nor their own number, nor those whose hold their track took on the spot
-        (handed_from), up to then."""
+        last place. Those the rules read upright, those a new track began beside with someone else there too
+        (handed), and those whose number came back after a break (lapsed, review of P3BH: it may be someone else's
+        now, and whoever had it may still be here); and every other number that was among raw there (raw_last): one
+        People showed, or one it hid that it saw the radar moving as a body (review of P3BG: a helper People hid was
+        never seen here). Not one the rules read on the floor when it ended: on 11/4 the second track of a body lying
+        down, ended a metre off, held someone getting up on the floor 30 s (replays of 11/25), and a helper kneeling
+        beside them whose track ends as they kneel is not counted for it. Nor their own number, nor those whose hold
+        their track took on the spot (handed_from), up to then."""
         x, y = entry.last[1:]
         since, until = entry.sunk_ms, self.t_ms - TWIN_NOW_MS
-        ended = [other.last[0] for other in [*self.tracks.values(), *self.handed.values()] if other is not entry
-                 and other.last and other.posture in UPRIGHT and since <= other.last[0] < until
+        ended = [other.last[0] for other in [*self.tracks.values(), *self.handed.values(), *self.lapsed.values()]
+                 if other is not entry and other.last and other.posture in UPRIGHT and since <= other.last[0] < until
                  and math.hypot(other.last[1] - x, other.last[2] - y) < CROWD_M]
         theirs = {}
         for handed_ms, key in entry.handed_from:
@@ -625,7 +640,10 @@ class Postures:
         FLOOR_BODY_M or over within BODY_HELD_MS and not under it since, nor over FLOOR_HELD_MS, by when the cloud they
         came from was seen (frame): an arm raised on the floor lifts the mean and not the body, no body read at all says
         nothing either way, and neither does the last body read while parts of every cloud since were lost (review of
-        P3BG: the Hub keeps what it last read of the body, and it was taken as new each frame).
+        P3BG: the Hub keeps what it last read of the body, and it was taken as new each frame). Every still point in that
+        reading within BODY_HELD_MS, the oldest too (body_up_from_ms): a body reads the still points of BODY_MS, and
+        whole clouds with none near them since say nothing new, where they were taken for a new sight of the old ones,
+        a helper's who had stood there among them, and kept them up to BODY_MS longer (review of P3BH).
         Where the body does not tell, the points alone, as before: nearer the radar than BODY_FROM_M (1.1 m), where the
         body read 1.02 m sitting at a desk 0.75 m off, too near the line to tell, and on the 16-step grid of the older
         profiles, where it is not used. Nobody is put down by their points there (_sank asks for the body), so this is
@@ -657,7 +675,7 @@ class Postures:
             return False
         if not self._body_reads(math.hypot(x, y)):
             return True
-        return (entry.body_up_ms is not None and t_ms - entry.body_up_ms <= BODY_HELD_MS and (
+        return (entry.body_up_ms is not None and t_ms - entry.body_up_from_ms <= BODY_HELD_MS and (
             entry.body_low_ms is None or (entry.body_low_ms < entry.body_up_ms and t_ms - entry.body_low_ms > FLOOR_HELD_MS)))
 
     def _beside_upright(self, entry, within_m=TWIN_M):
@@ -1057,50 +1075,82 @@ class Postures:
         can be the one it began on: the one track gone near it, near no other new track, and no other track of now,
         nor one gone in the last TWIN_NOW_MS, within SAME_PLACE_M of where that one was. Decided one new track at a
         time, the first to come took the latest track gone and the next was left the other, as if alone (review of
-        P3BG: someone walking past a person down, both tracks begun again in one frame, could take their history)."""
+        P3BG: someone walking past a person down, both tracks begun again in one frame, could take their history).
+
+        A number back after a break is a new track too, and its old record a track gone where it was (_lapse). Back
+        within SAME_PLACE_M of where it was, it takes that record up first (the latest of its own there), before any
+        new track takes over from it: the same number where it was, as it would have gone on before (e671cb4); what
+        their points said of the floor only as above, alone (_take_up). Back anywhere else, it takes over from whatever
+        ended where it is now, as any new track does, and from nothing elsewhere (review of P3BH: the number came back
+        two metres off on someone else, and took up the floor, the hold and the body)."""
         fresh = list(dict.fromkeys(target["id"] for target in targets if target["id"] not in self.tracks))
         if not fresh:
             return {}
+        pool = {**self.tracks, **self.lapsed}   # the tracks gone, and the numbers back after a break as they were
 
         def near(track, others):
             # <=: two frames can arrive in the same millisecond, and one not in this frame has ended all the same. On
             # 11/9 a track handed on that way left the new one with nothing known, read standing from a stray point, and
             # seated and still they stayed standing 147 s
             x, y = where[track]
-            return [other for other in others if self.tracks[other].last and self.tracks[other].last[0] <= t_ms
-                    and math.hypot(self.tracks[other].last[1] - x, self.tracks[other].last[2] - y) <= SAME_PLACE_M]
+            return [other for other in others if pool[other].last and pool[other].last[0] <= t_ms
+                    and math.hypot(pool[other].last[1] - x, pool[other].last[2] - y) <= SAME_PLACE_M]
 
-        every = {track: near(track, set(self.tracks) - seen) for track in fresh}
+        every = {track: near(track, set(pool) - seen) for track in fresh}
         # one by one, each taking theirs, as the tracks were then (e671cb4): the same numbers in the same order, so that
         # of two gone as lately the same one is taken
-        then = dict.fromkeys(self.tracks)
+        then = dict.fromkeys(pool)
         plan = {}
         for track in fresh:
+            own = [key for key in every[track] if isinstance(key, tuple) and key[0] == track]
+            if own:
+                plan[track] = max(own, key=lambda key: pool[key].last[0])
+                del then[plan[track]]
+        for track in fresh:
+            if track in plan:
+                continue
             gone = near(track, set(then) - seen)
             then[track] = None
             if not gone:
                 continue
-            previous = max(gone, key=lambda other: self.tracks[other].last[0])
+            previous = max(gone, key=lambda other: pool[other].last[0])
             del then[previous]
-            px, py = self.tracks[previous].last[1:]
+            plan[track] = previous
+        for track, previous in plan.items():
+            px, py = pool[previous].last[1:]
             now = [spot for other, spot in where.items() if other != track] + [
-                other.last[1:] for key, other in self.tracks.items() if key not in seen and key != previous and other.last
+                other.last[1:] for key, other in pool.items() if key not in seen and key != previous and other.last
                 and t_ms - other.last[0] <= TWIN_NOW_MS]
             alone = (every[track] == [previous] and not any(previous in every[other] for other in fresh if other != track)
                      and all(math.hypot(ox - px, oy - py) > SAME_PLACE_M for ox, oy in now))
             plan[track] = (previous, alone)
         return plan
 
+    def _lapse(self, targets):
+        """Takes out of the tracks every number of this frame that has a record from before People last had it in every
+        frame that came (since): it was left out of a frame, or no frame came for longer than People keeps a track, and
+        may be anyone now (review of P3BH: the radar never gave a number back within 3 s of leaving it out of a frame
+        in 37 recordings, and two in three came back more than 0.8 m off; people._held). The record stays where it
+        was, as a track gone (lapsed), under its number and when it was last seen."""
+        for key in dict.fromkeys(target["id"] for target in targets):
+            entry, start = self.tracks.get(key), (self.since or {}).get(key)
+            if entry is not None and entry.last and start is not None and entry.last[0] < start:
+                self.lapsed[(key, entry.last[0])] = self.tracks.pop(key)
+
     def _new_track(self, track, t_ms, handover):
         """A track the radar has just begun, from the one it takes over from (_handovers), if any. Where it may be
         someone else's, what the other read of the floor stays with that one's record (handed), which counts as a track
         that ended there for anyone held down beside it (_ended_beside), and the new one goes by what it shows itself,
         as it did before (e671cb4); taken out of the tracks all the same, as it was, so that the number coming back, or
-        another new track, does not take it up again."""
-        entry = Track()
+        another new track, does not take it up again. A number back after a break where it was takes up its own record
+        (_take_up)."""
         previous, alone = handover or (None, False)
+        if previous in self.lapsed and previous[0] == track:
+            entry = self.tracks[track] = self._take_up(self.lapsed.pop(previous), alone)
+            return entry
+        entry = Track()
         if previous is not None:
-            before = self.tracks.pop(previous)
+            before = self.tracks.pop(previous) if previous in self.tracks else self.lapsed.pop(previous)
             entry.posture, entry.dropped_ms = before.posture, before.dropped_ms
             if alone:
                 # what their points said of the floor, so that a track handed on as they slid down still sees them come
@@ -1108,10 +1158,24 @@ class Postures:
                 entry.sink, entry.sunk, entry.sunk_at = before.sink, before.sunk, before.sunk_at
                 entry.sunk_ms, entry.crowd_ms = before.sunk_ms, before.crowd_ms
                 entry.body_low_ms, entry.body_up_ms = before.body_low_ms, before.body_up_ms
-                entry.handed_from = [(t_ms, previous), *before.handed_from]
+                entry.body_up_from_ms = before.body_up_from_ms
+                number = previous[0] if isinstance(previous, tuple) else previous   # (lapsed: by number and time)
+                entry.handed_from = [(t_ms, number), *before.handed_from]
             else:
                 self.handed[previous] = before
         self.tracks[track] = entry
+        return entry
+
+    @staticmethod
+    def _take_up(entry, alone):
+        """A number back after a break where it was, taking up its own record (_handovers): all it read of standing,
+        sitting and the floor goes on, as it would have before (e671cb4), so that someone still where they were is read
+        no later for the break; what their points said of the floor (_by_own_points) only alone, as for any track
+        begun on the spot, as it may be someone else's now. The hold starts again from now under it, as People's does
+        (people._held), and the body's times with the still points kept from now (Bodies.forget)."""
+        blank = Track()
+        for name in (FLOOR_BY_POINTS[-3:] if alone else FLOOR_BY_POINTS):
+            setattr(entry, name, getattr(blank, name))
         return entry
 
     @staticmethod
@@ -1121,12 +1185,14 @@ class Postures:
                 and abs(t_ms - entry.swapped_ms) < SWAP_MS)
 
     def frame(self, targets, radar_height_m, t_ms, motion=None, hand_up=lambda track: False, body=lambda track: None,
-              walked=lambda track: None, body_seen=None):
+              walked=lambda track: None, body_seen=None, body_since=None):
         """targets are this frame's tracks, motion the radar node's summary of one track or a list with one per track,
         hand_up(track id) says if a raised hand is drawn for it, body(track id) the median height of its still points
         (Bodies) and walked(track id) when the track walked off upright from where it began (People), or None.
-        body_seen(track id) is when the cloud that body came from was seen (Bodies.seen), or None; without it the body
-        is taken as seen in this frame. Areas play no part. Returns a note for each track whose posture changed.
+        body_seen(track id) is when the last cloud with still points near it was seen (Bodies.seen), or None; without it
+        the body is taken as seen in this frame. body_since(track id) is when the oldest still point in that body came
+        (Bodies.since); without it, when body_seen says. Areas play no part. Returns a note for each track whose
+        posture changed.
 
         On 11/4 someone got up from a desk and walked 1.3 m to a mat in a track begun at the desk, which took on the
         sitting posture there and walked too little in its first 3 s for a sitter's 1.2 m: read sitting 20 s, standing.
@@ -1146,6 +1212,7 @@ class Postures:
         reach = max(self.grid * (radar_height_m - FLOOR_TOP_M - LINE_MARGIN_M), FLOOR_MEASURED_M)
         where = {target["id"]: (target.get("x_mm", 0) / 1000, target.get("y_mm", 0) / 1000) for target in targets}
         seen = set(where)
+        self._lapse(targets)
         plan = self._handovers(targets, where, seen, t_ms)
         for target in targets:
             track = target["id"]
@@ -1165,7 +1232,9 @@ class Postures:
                     if entry.body < FLOOR_BODY_M:
                         entry.body_low_ms = cloud_ms
                     else:
+                        oldest = None if body_since is None else body_since(track)
                         entry.body_up_ms = cloud_ms
+                        entry.body_up_from_ms = cloud_ms if oldest is None else min(oldest, cloud_ms)
             z_m = target.get("z_mm", 0) / 1000
             entry.has_height = entry.has_height or z_m != 0
             if not entry.has_height:
@@ -1232,6 +1301,7 @@ class Postures:
             self.raw_last[key] = (t_ms, at, low)
         self.raw_last = {key: last for key, last in self.raw_last.items() if t_ms - last[0] <= FORGET_MS}
         self.handed = {key: entry for key, entry in self.handed.items() if t_ms - entry.last[0] <= FORGET_MS}
+        self.lapsed = {key: entry for key, entry in self.lapsed.items() if t_ms - entry.last[0] <= FORGET_MS}
         self.tracks = {track: entry for track, entry in self.tracks.items() if entry.last and t_ms - entry.last[0] <= FORGET_MS}
         self.hints = {track: hint for track, hint in self.hints.items() if track in self.tracks}
         self.said = {track: said for track, said in self.said.items() if track in self.tracks}
@@ -1248,9 +1318,11 @@ class Bodies:
 
     def __init__(self):
         self.still = {}   # track id: deque of (t_ms, [heights of still points from the radar, in mm])
-        # track id: when the last whole cloud that had it came, which is when what height() says of it was seen: it says
-        # the same until the next, however long that is (Postures.frame's body_seen, review of P3BG)
+        # track id: when the last whole cloud that had still points near it came, which is when what height() says of
+        # it was last seen: a cloud with none there says nothing new of them, and the reading stays as old as it was
+        # (Postures.frame's body_seen, reviews of P3BG and P3BH)
         self.seen = {}
+        self.since = {}   # and when the oldest of the still points that reading sums up came (body_since)
 
     def frame(self, targets, points, t_ms):
         for target in targets:
@@ -1261,10 +1333,24 @@ class Bodies:
             kept.append((t_ms, heights))
             while t_ms - kept[0][0] > BODY_MS:
                 kept.popleft()
-            self.seen[target["id"]] = t_ms
+            # review of P3BH: a whole cloud with nothing still near them was taken as a new sight of the body, and the
+            # still points of up to BODY_MS before, a helper's who had stood there, read as theirs now, seconds later
+            if any(h <= CEILING_M * 1000 for h in heights):
+                self.seen[target["id"]] = t_ms
+                self.since[target["id"]] = next(seen_ms for seen_ms, frame in kept
+                                                if any(h <= CEILING_M * 1000 for h in frame))
         tracks = {target["id"] for target in targets}
         self.still = {track: kept for track, kept in self.still.items() if track in tracks}
         self.seen = {track: seen_ms for track, seen_ms in self.seen.items() if track in tracks}
+        self.since = {track: since_ms for track, since_ms in self.since.items() if track in tracks}
+
+    def forget(self, tracks):
+        """These numbers start again (state._observe, _new_tracks): the still points kept under them were someone's
+        before, and may be nobody's now."""
+        for track in list(tracks):
+            self.still.pop(track, None)
+            self.seen.pop(track, None)
+            self.since.pop(track, None)
 
     def height(self, track, radar_height_m, ceiling_m=CEILING_M):
         """Off the floor, or None with too few still points."""
