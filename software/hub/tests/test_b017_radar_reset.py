@@ -1415,6 +1415,24 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, both, "floor", area=sofa)
         self.assertEqual((self.times("care.check", 9)[:1], self.times("care.alert", 9)[:1]), ([20_000], [60_000]))
 
+    def test_lying_down_slowly_at_the_edge_and_out_within_the_grace_keeps_the_clock(self):
+        """Read low just inside the sofa's near edge from its first frame there, slowly (no drop, no stop); at 3 s out on
+        the floor, either with a step of 0.46 m (under JUMP_M_S) or after one frame read sitting. Before B-017 that was a
+        floor watch, kept SOFA_GRACE_MS in the area and out on the floor as one: asked about at 40 s, told of at 120 s,
+        on a slow fall's waits from 0 s. Made afresh by the step or the frame, it began again at 3 s."""
+        for how in ("a step", "a frame sitting"):
+            with self.subTest(how=how):
+                self.setUp()
+                t_ms = self.frames(0, 2_900, [standing(x=.5, y=1.85)], "floor", area=sofa)
+                t_ms = self.frames(t_ms, 3_000, [standing(x=.61, y=1.85)], "floor", area=sofa)
+                if how == "a frame sitting":
+                    t_ms = self.frames(t_ms, 3_100, [standing(x=.61, y=1.85)], "sit", area=sofa)
+                    out = standing(x=.61, y=1.75)
+                else:
+                    out = standing(x=.15, y=1.85)
+                self.frames(t_ms, 200_000, [out], "floor", area=sofa)
+                self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([40_000], [120_000]))
+
     def test_a_drop_first_said_at_the_end_of_the_entering_time_only_lends_its_clock(self):
         """Review of P3BM: low in the sofa area from 0 s with no stop, the posture rules first saying their points fell
         fast at exactly 300 ms (AREA_ENTER_MS), lost at 10 s; at 12 s, in one frame, someone standing there takes it over

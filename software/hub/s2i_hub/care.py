@@ -144,6 +144,9 @@ class Watch:
         # the area's from the start, as before, and the clock kept for it only borrowed by whoever is found beside it
         # (_found_down_there, review of P3BL)
         self.low_in_base = False
+        # read low first within AREA_ENTER_MS of coming in, fall seen or not: before B-017 a floor watch, kept there
+        # SOFA_GRACE_MS (or for good with a fall seen), and out on the floor as one, however they came out (_still_down)
+        self.low_in_first = False
         # read up while lying there as a floor watch kept them before B-017 (low_in_base): since when, without a break,
         # and the last such frame. Only RISE_MS of it ends lying there, as it ended that floor watch (_still_down)
         self.low_risen_ms = None
@@ -720,7 +723,7 @@ class CareWatch:
             # their number jumped off faster than a floor track crosses (JUMP_M_S, frame): someone else's now, and where
             # they lay stays a place, as that floor watch before B-017 was kept apart where they went down (_still_down,
             # _keep_apart), and the one found low there after took its clock
-            self._lying_left(watch, taken=watch.low_in_down)
+            self._lying_left(watch, taken=watch.low_in_down or watch.low_in_first)
             watch.x, watch.y, watch.still_ms = x, y, t_ms
             watch.began_ms = t_ms
             watch.abrupt = watch.floor = watch.dropped = watch.waved_off = watch.wave_noted = watch.said_fine = False
@@ -729,6 +732,7 @@ class CareWatch:
             watch.related, watch.waved_ms, watch.floor_from_ms, watch.own_fell = [], None, None, False
             watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
             watch.low_in_base = False
+            watch.low_in_first = False
             watch.low_risen_ms = watch.low_up_seen = None
             return []
         watch.moved_ms = watch.moved_ms or t_ms
@@ -1000,13 +1004,14 @@ class CareWatch:
             self._lying_left(watch)
             watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
             watch.low_in_base = False
+            watch.low_in_first = False
             watch.low_risen_ms = watch.low_up_seen = None
             return False
         if low:
             watch.low_in_found = False   # it shows them lying there again
         if low and watch.low_in_ms is None:
             watch.low_in_ms = t_ms
-            watch.low_in_base = inside_ms < AREA_ENTER_MS
+            watch.low_in_base = watch.low_in_first = inside_ms < AREA_ENTER_MS
             # a stop just before counts as it did with the floor read then (ABRUPT_CARRY_MS, B-024)
             watch.low_in_abrupt = watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS
         if watch.low_in_ms is None:
@@ -1026,19 +1031,21 @@ class CareWatch:
         if watch.low_in_down or inside_ms < SOFA_GRACE_MS:
             return True
         # lying there that long with no fall seen: made afresh, as before
-        watch.low_in_ms, watch.low_in_abrupt, watch.low_in_base = None, False, False
+        watch.low_in_ms, watch.low_in_abrupt, watch.low_in_base, watch.low_in_first = None, False, False, False
         watch.low_risen_ms = watch.low_up_seen = None
         return False
 
     @staticmethod
     def _still_lying(watch, up, t_ms):
-        """Lying in a drawn area as a floor watch kept them before B-017 (low_in_base), read up in this frame: are they
+        """Lying in a drawn area as a floor watch kept them before B-017 (low_in_first: read low within AREA_ENTER_MS,
+        kept SOFA_GRACE_MS or, with a fall seen, for good), or with a fall seen there (low_in_down), read up in this
+        frame: are they
         still lying there? That floor watch ended only when read up, without a break of more than RISE_GAP_MS, for
         RISE_MS (_still_down): one frame read sitting as they slid off the sofa made the watch afresh, its clock and
         its stop lost. Not up, the time read up starts again. Not for a track that took them over and has not shown
         them low since (low_in_found): up there it may be someone else, and the place is left for whoever is found on
         the floor beside it, as that floor watch was kept apart from it (_keep_apart, _lying_left)."""
-        if not (watch.low_in_ms is not None and watch.low_in_base) or watch.low_in_found:
+        if not (watch.low_in_ms is not None and (watch.low_in_first or watch.low_in_down)) or watch.low_in_found:
             return False
         if not up:
             watch.low_risen_ms = watch.low_up_seen = None
@@ -1217,7 +1224,8 @@ class CareWatch:
             # track crossing the line, judged as one is (_still_down, JUMP_M_S), not by a resting one's wander. Before
             # B-017 that was a floor watch, and its first frame outside, 0.46 m on at 1.17 m/s, took the new place with
             # its clock and its stop; made afresh as moving, it was asked about 30 s later (review of P3BN)
-            lying_out = watch.low_in_ms is not None and watch.low_in_down and not area and crossed <= JUMP_M_S
+            lying_out = (watch.low_in_ms is not None and (watch.low_in_down or watch.low_in_first) and not area
+                         and crossed <= JUMP_M_S)
             if lying_out and self._still_lying(watch, up, t_ms):
                 continue   # read up a moment outside as they slid out, as a floor watch then kept them (RISE_MS)
             if lying_out and not up:
@@ -1260,6 +1268,7 @@ class CareWatch:
                     watch.abrupt = True
                 watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
                 watch.low_in_base = False
+                watch.low_in_first = False
                 watch.low_risen_ms = watch.low_up_seen = None
             watch.dropped = watch.dropped or dropped(track)
             if first_floor:
