@@ -16,8 +16,15 @@ def _lms(*args, timeout=120):
                           timeout=timeout, creationflags=flags)
 
 
+# What CreateProcess itself answers when it makes no process: the file or its folder not found, no access, not a
+# program Windows can run, run as administrator needed, blocked by policy. Popen also raises after a process is made
+# (closing the parent's pipe and thread handles: the handle is invalid, and the like), and then what became of the
+# load is not known (review of P3BB).
+NOT_STARTED = {2, 3, 5, 193, 216, 740, 1260}
+
+
 def _start_lms(*args):
-    """An lms process started, not waited for: an OSError here is Windows making no process at all, told apart from
+    """An lms process started, not waited for: an error here may be Windows making no process at all, told apart from
     one met while waiting for it (review of P3BB: subprocess.run raised both alike)."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     return subprocess.Popen([str(LMS), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -79,8 +86,8 @@ def ensure(url, model, identifier=None, before_load=None, not_started=None):
     try:
         process = _start_lms("load", model, "--context-length", str(CONTEXT), "--gpu", "max", "--identifier", name, "-y")
     except OSError as exc:
-        if not_started is not None:
-            not_started()   # Windows made no lms load process: nothing of it can be loaded
+        if getattr(exc, "winerror", None) in NOT_STARTED and not_started is not None:
+            not_started()   # CreateProcess made no lms load process: nothing of it can be loaded
         return f"lms load could not be run: {exc}"
     # made: from here on, whatever goes wrong, what became of the load is not known, and it stays on the account
     try:

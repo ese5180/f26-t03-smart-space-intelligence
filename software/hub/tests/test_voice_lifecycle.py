@@ -242,7 +242,11 @@ class LmStudioListAndAddress(unittest.TestCase):
         made = mock.Mock()
         waits_failing = mock.Mock(**{"communicate.side_effect": OSError(6, "The handle is invalid")})
         waits_too_long = mock.Mock(**{"communicate.side_effect": [lmstudio.subprocess.TimeoutExpired("lms", 120), ("", "")]})
-        cases = ((PermissionError(5, "Access is denied"), ["before", "not started"]),
+        # OSError(0, text, None, winerror) is what Windows' CreateProcess and handle calls raise
+        cases = ((OSError(0, "Access is denied", None, 5), ["before", "not started"]),
+                 (OSError(0, "The system cannot find the file specified", None, 2), ["before", "not started"]),
+                 (OSError(0, "The handle is invalid", None, 6), ["before"]),   # Popen past CreateProcess: not known
+                 (OSError("no winerror"), ["before"]),
                  (waits_failing, ["before"]),
                  (waits_too_long, ["before"]))
         with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: True)), \
