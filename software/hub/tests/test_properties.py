@@ -702,10 +702,18 @@ class CareMachine(RuleBasedStateMachine):
     @rule()
     def someone_looks(self):
         # Only what was being asked about or told of: someone else on the floor not yet asked about is not silenced, and
-        # someone still on the floor is asked about again ACK_HOLD_MS on (B-050)
+        # someone still on the floor is asked about again ACK_HOLD_MS on (B-050). With more than one concern open the
+        # look is for the room: one asked about only on a clock brought back to a place, before its own clock came to
+        # it, may be someone else than whoever was looked at, and goes back to its own clock as before B-017, not quiet
+        # (review of P3BJ)
+        active = [watch for watch in self.care.watches.values() if watch.stage != OK]
+        crowded = len(active) > 1 or self.care.called_ms is not None
+        early = {track for track, watch in self.care.watches.items()
+                 if crowded and watch.stage != OK and self.care._asked_early(watch, self.now)}
         self.quiet = {**{track: held for track, held in self.quiet.items() if track in self.care.watches},
                       **{track: (watch.x, watch.y, self.now, "ack", self.now + ACK_HOLD_MS if watch.floor else None)
-                         for track, watch in self.care.watches.items() if not watch.lost and watch.stage != OK}}
+                         for track, watch in self.care.watches.items()
+                         if not watch.lost and watch.stage != OK and track not in early}}
         self.take(self.care.acknowledge(t_ms=self.now))
 
     @precondition(lambda self: self.in_view)
