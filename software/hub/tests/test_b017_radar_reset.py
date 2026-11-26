@@ -6,9 +6,10 @@ new run numbers its tracks and frames from the start. A concern about someone do
 of on time under any track found where they were, or none (B-002..B-004, P3N, P3O). Someone who went down just before,
 still read upright, was dropped with their track: found again, a new track on the floor asked about from then and with
 a slow fall's waits, the drop seen before forgotten; never found again, never asked about. That is put right here: a
-fall seen as the radar went blind is a concern from then (CareWatch._fell_unseen), and someone found on the floor where a
-person was as it went blind is counted from then (CareWatch._found_down_there). Nothing may come later or less often
-than with the radar running on, nor than before B-017."""
+fall seen as the radar went blind is a concern from then, its event's own, which nothing a track found after does and
+nobody's voice ends, only someone looking (CareWatch._fell_unseen); and someone found on the floor where a person was as
+it went blind is counted from then (CareWatch._found_down_there). Either is asked about before staff are told, however
+late the Hub comes to it. Nothing may come later or less often than with the radar running on, nor than before B-017."""
 import unittest
 
 from s2i_hub import protocol as p
@@ -41,6 +42,44 @@ def fall(t_ms, again):
     if t_ms < 10_500:
         return [{"id": 1, "x_mm": 100, "y_mm": 2000, "z_mm": int(-170 - 870 * (t_ms - 10_000) / 500), "vz_mm_s": -1700}]
     return [{"id": 1, **ON_FLOOR}]
+
+
+def stop_short(t_ms, again=False):
+    """Stands at (0.1, 5.0) until 8 s, walks in at 1.5 m/s, stops short at (0.1, 2.0) at 10 s and goes down in 0.5 s:
+    still read standing for a few seconds after, with the stop seen, as a fall is (B-024)."""
+    if t_ms < 8_000:
+        return [{"id": 1, "x_mm": 100, "y_mm": 5000, "z_mm": -170}]
+    if t_ms < 10_000:
+        return [{"id": 1, "x_mm": 100, "y_mm": 2000 + (10_000 - t_ms) * 3 // 2, "z_mm": -170, "vy_mm_s": -1500}]
+    return fall(t_ms, again)
+
+
+def stalled(people, last_ms, late_ms, until_ms, check_s=20, alert_s=60):
+    """A GatewayState fed as run() feeds it until last_ms, with the waits after a fall check_s and alert_s. Then the Hub
+    stalls (the computer asleep, the process held up): nothing at all comes, not even its tick, until late_ms, and from
+    then a tick each second, with no frames, until until_ms. Returns the care notes as (t_ms, kind, detail)."""
+    settings = {**DEFAULTS, "care": {**DEFAULTS["care"], "abrupt_check_s": check_s, "abrupt_alert_s": alert_s}}
+    state = GatewayState("gw-1", "gateway", "x", [], settings, {**DEFAULT_RADAR, "height": 1.63})
+    state.connection(True, 0)
+    notes, count = [], {"gateway": 0}
+
+    def send(packet, t_ms):
+        count["gateway"] += 1
+        notes.extend((t_ms, kind, detail) for kind, detail in state.packet(
+            {**packet, "gateway_boot_id": 1, "gateway_seq": count["gateway"], "gateway_uptime_ms": 1000 + t_ms}, t_ms))
+
+    for t_ms in range(0, last_ms + 1, 100):
+        if t_ms % 1000 == 0:
+            send({"kind": p.BLE_DIAGNOSTICS, "role": "radar", "link": "subscribed", "source": "live_radar", "mtu": 247,
+                  **dict.fromkeys(p.DIAG_FIELDS, 0), "link_epoch": 1}, t_ms)
+        frame = t_ms // 100 + 1
+        send({"kind": p.TARGETS, "source": "live_radar", "seq": frame & 0xFFFF, "frame": frame,
+              "targets": people(t_ms)}, t_ms)
+        if t_ms % 1000 == 0:
+            notes.extend((t_ms, kind, detail) for kind, detail in state.tick(t_ms))
+    for t_ms in range(late_ms, until_ms, 1000):
+        notes.extend((t_ms, kind, detail) for kind, detail in state.tick(t_ms))
+    return [(t_ms, kind, detail) for t_ms, kind, detail in notes if kind.startswith("care.")]
 
 
 def run(people, until_s, reset_s=None, blind_s=12, link_lost=True):
@@ -137,6 +176,42 @@ class RadarStartedAgain(unittest.TestCase):
             self.assertNotIn("unasked", alert)
 
 
+class AskedFirstHoweverLate(unittest.TestCase):
+    """A concern new to the Hub is asked about before staff are told, however late the Hub comes to it: through
+    GatewayState, its tick seeing the frames gone (review of P3BG)."""
+
+    def asked_then_told(self, notes):
+        """The first question and the first alert, (t_ms, detail) each, after checking they are of one event."""
+        asks = [(t_ms, detail) for t_ms, kind, detail in notes if kind == "care.check"]
+        alerts = [(t_ms, detail) for t_ms, kind, detail in notes if kind == "care.alert"]
+        self.assertEqual((len(asks), len(alerts)), (1, 1), notes)
+        question, alert = asks[0][1], alerts[0][1]
+        self.assertEqual((question["lineage"], question["watch_id"]), (alert["lineage"], alert["watch_id"]))
+        self.assertNotIn("unasked", alert)
+        return asks[0], alerts[0]
+
+    def test_short_waits_and_a_late_tick_ask_first_and_tell_after(self):
+        """Stopped short at 10 s, still read standing, then nothing came until a tick at 40 s, with waits of 20 s and
+        21 s after a fall. The stop made it a concern about someone down from when they were last seen, and both waits
+        had passed by that tick: asked and told in that one pass, staff told unasked. Asked then, told 1 s after."""
+        (asked, question), (told, alert) = self.asked_then_told(stalled(stop_short, 11_000, 40_000, 50_000, 20, 21))
+        self.assertEqual((asked, told), (40_000, 41_000))
+        self.assertTrue(question.get("blind_fall") and alert.get("blind_fall"))
+        with self.subTest("down before the stall keeps its own timing"):
+            # read on the floor before nothing came: its own question was due long before the tick, and B-004 tells
+            # staff then, saying nobody was asked first
+            notes = stalled(lambda t_ms: lying(t_ms, False), 11_000, 60_000, 62_000, 20, 21)
+            self.assertEqual([(t_ms, kind) for t_ms, kind, _ in notes if kind in ("care.check", "care.alert")],
+                             [(60_000, "care.check"), (60_000, "care.alert")])
+            self.assertTrue(next(detail for _, kind, detail in notes if kind == "care.alert")["unasked"])
+
+    def test_default_waits_and_a_30_s_stall_leave_the_whole_time_to_answer(self):
+        """The default 20 s and 60 s, nothing for 30 s after the last frame: asked at the tick that came (41 s) and told
+        40 s after that, not 30 s after it, at 60 s from when they were last seen."""
+        (asked, _), (told, _) = self.asked_then_told(stalled(stop_short, 11_000, 41_000, 100_000))
+        self.assertEqual((asked, told), (41_000, 81_000))
+
+
 def standing(track=1, x=.1, y=2.0, vx=0.0):
     return {"id": track, "x_mm": int(x * 1000), "y_mm": int(y * 1000), "vx_mm_s": int(vx * 1000), "vy_mm_s": 0}
 
@@ -146,6 +221,16 @@ def bed(x, y):
     return "bed" if .2 <= x <= 1.2 and 1.8 <= y <= 2.8 else None
 
 
+def sofa(x, y):
+    """A drawn sofa where bed() has its bed."""
+    return "sofa" if bed(x, y) else None
+
+
+def door(x, y):
+    """A way out of the room beside (0.1, 2.0)."""
+    return abs(x - .1) <= .3 and abs(y - 2.0) <= .3
+
+
 class Care(unittest.TestCase):
     """CareWatch on its own: the posture and the drop as the posture rules would say them."""
 
@@ -153,15 +238,17 @@ class Care(unittest.TestCase):
         self.care = CareWatch(check_s=900, alert_s=1800, abrupt_check_s=20, abrupt_alert_s=60)
         self.notes = []
 
-    def frames(self, t_ms, until_ms, targets, posture, dropped=False, area=None):
+    def frames(self, t_ms, until_ms, targets, posture, dropped=False, area=None, leaving=None):
         """A frame every 100 ms from t_ms until until_ms. posture and dropped are every track's, or each track's by a
-        dict; area(x, y) is the drawn bed or sofa area a point is in. Returns where it stopped."""
+        dict; area(x, y) is the drawn bed or sofa area a point is in, leaving(x, y) whether it is by a way out. Returns
+        where it stopped."""
         def by(value):
             return (lambda track: value.get(track)) if isinstance(value, dict) else (lambda track: value)
         while t_ms < until_ms:
             self.notes += [(t_ms, kind, detail) for kind, detail in self.care.frame(
                 targets(t_ms) if callable(targets) else targets, None, lambda track: False, t_ms,
-                posture=by(posture), dropped=by(dropped), lying_area=area or (lambda x, y: None))]
+                leaving=leaving or (lambda x, y: False), posture=by(posture), dropped=by(dropped),
+                lying_area=area or (lambda x, y: None))]
             t_ms += 100
         return t_ms
 
@@ -172,9 +259,10 @@ class Care(unittest.TestCase):
             t_ms += 1000
         return t_ms
 
-    def blind(self, t_ms):
-        """The frames stop and the radar's numbers start again."""
-        self.notes += [(t_ms, kind, detail) for kind, detail in self.care.no_data() + self.care.renumbered()]
+    def blind(self, t_ms, renumber=True):
+        """The frames stop, and with renumber the radar's numbers start again."""
+        notes = self.care.no_data() + (self.care.renumbered() if renumber else [])
+        self.notes += [(t_ms, kind, detail) for kind, detail in notes]
 
     def times(self, kind, track="any"):
         return [t_ms for t_ms, k, detail in self.notes if k == kind and track in ("any", detail.get("track"))]
@@ -182,24 +270,45 @@ class Care(unittest.TestCase):
     def detail(self, kind):
         return next(detail for _, k, detail in self.notes if k == kind)
 
-    def stand_then_blind(self, dropped=False, until_ms=10_000):
-        """Up at (0.1, 2.0), the points falling fast in the last 1.5 s if dropped, then the frames stop and the radar's
-        numbers start again. Returns when they were last seen."""
+    def stand_then_blind(self, dropped=False, until_ms=10_000, renumber=True):
+        """Up at (0.1, 2.0), the points falling fast in the last 1.5 s if dropped, then the frames stop and, with
+        renumber, the radar's numbers start again. Returns when they were last seen."""
         t_ms = self.frames(0, until_ms - 1500, [standing()], "stand")
         t_ms = self.frames(t_ms, until_ms, [standing()], "stand", dropped)
-        self.blind(t_ms)
+        self.blind(t_ms, renumber)
         return t_ms - 100
+
+    def the_fall(self, kind):
+        """When the concern about a fall seen as the radar went blind (blind_fall) had notes of this kind."""
+        return [t_ms for t_ms, k, detail in self.notes if k == kind and detail.get("blind_fall")]
+
+    def found_there(self, kind, track):
+        """When the concern of the track found after had notes of this kind: its own, not the fall's."""
+        return [t_ms for t_ms, k, detail in self.notes
+                if k == kind and detail.get("track") == track and not detail.get("blind_fall")]
+
+    def assert_the_fall(self, check_ms, alert_ms):
+        """The fall's concern asked about at check_ms and told of at alert_ms, both of one event (its lineage, as when it
+        began), staff told after it was asked, and nothing of it cleared."""
+        self.assertEqual((self.the_fall("care.check"), self.the_fall("care.alert")), ([check_ms], [alert_ms]))
+        events = {detail["lineage"] for _, k, detail in self.notes if detail.get("blind_fall")}
+        self.assertEqual(len(events), 1, events)
+        self.assertNotIn("unasked", next(d for _, k, d in self.notes if k == "care.alert" and d.get("blind_fall")))
+        self.assertEqual([k for _, k, d in self.notes if k == "care.cleared" and d.get("lineage") in events], [])
 
 
 class FoundDownThere(Care):
     """Someone found on the floor where a person was as the radar went blind, with no fall seen."""
 
     def test_a_drop_seen_just_before_the_frames_stopped_keeps_the_short_waits_and_the_clock(self):
-        """Without it, asked 40 s after they were found (22 s) and told 120 s after: 62 s and 142 s, not 30 s and 70 s."""
+        """Without it, asked 40 s after they were found (22 s) and told 120 s after: 62 s and 142 s, not 30 s and 70 s.
+        The fall is a concern of its own (FellAsTheRadarWentBlind); the track found on the floor where it was seen is
+        asked about and told of with it, on a fall's waits from when they were last seen."""
         seen = self.stand_then_blind(dropped=True)
         self.frames(22_000, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
-        self.assertEqual(self.times("care.check"), [seen + 20_000])
-        self.assertEqual(self.times("care.alert"), [seen + 60_000])
+        self.assert_the_fall(seen + 20_000, seen + 60_000)
+        self.assertEqual((self.found_there("care.check", 0), self.found_there("care.alert", 0)),
+                         ([seen + 20_000], [seen + 60_000]))
 
     def test_an_abrupt_stop_seen_just_before_keeps_the_short_waits(self):
         def walk(t_ms):   # 1.5 m/s along x to (0.1, 2.0), stopped there from 8 s
@@ -208,8 +317,9 @@ class FoundDownThere(Care):
         self.care.no_data()
         seen = t_ms - 100
         self.frames(22_000, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
-        self.assertEqual(self.times("care.check"), [seen + 20_000])
-        self.assertTrue(self.detail("care.check")["abrupt"])
+        self.assert_the_fall(seen + 20_000, seen + 60_000)
+        self.assertTrue(next(d for _, k, d in self.notes if k == "care.check" and d.get("blind_fall"))["abrupt"])
+        self.assertEqual(self.found_there("care.check", 0), [seen + 20_000])
 
     def test_the_wait_counts_from_when_they_were_last_seen(self):
         """No fall seen: a slow fall's waits, from 10 s rather than from when the radar found them (22 s)."""
@@ -224,7 +334,8 @@ class FoundDownThere(Care):
         t_ms = self.frames(t_ms, 10_000, [standing()], "stand", dropped=True)
         self.care.renumbered()
         self.frames(t_ms, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
-        self.assertEqual(self.times("care.check"), [t_ms - 100 + 20_000])
+        self.assert_the_fall(t_ms - 100 + 20_000, t_ms - 100 + 60_000)
+        self.assertEqual(self.found_there("care.check", 0), [t_ms - 100 + 20_000])
 
     def test_found_long_after_they_are_still_asked_before_staff_are_told(self):
         """Found 45 s after: asked at once, and told the question's wait after, never told unasked."""
@@ -343,16 +454,48 @@ class FoundDownThere(Care):
         self.assertEqual(times(beside=True), ([20_000], [60_000]))
         self.assertEqual(times(beside=False), ([20_000], [60_000]))
 
-    def test_after_someone_looks_the_place_does_not_count_again(self):
-        """Asked about from the place, then "They are OK": another track on them down there was asked about at once,
-        inside the 5 minutes someone looking keeps the floor quiet for (B-050, review of P3BF)."""
+    def test_after_someone_looks_the_wait_they_keep_is_the_one_looked_at(self):
+        """Asked about from the place, then "They are OK": the 5 minutes someone looking keeps the floor quiet for are
+        that watch's (B-050). Another track down there may be anyone, them or not: it still counts from the place (review
+        of P3BG), asked about at once and told 80 s after; cleared with the look, it was asked 40 s after it was found."""
         seen = self.stand_then_blind()
         t_ms = self.frames(22_000, 50_000, [standing(track=0, x=.3, y=2.2)], "floor")
         self.assertEqual(self.times("care.check"), [seen + 40_000])
         self.care.acknowledge("acknowledged", t_ms)
-        self.frames(t_ms, 120_000, [standing(track=0, x=.3, y=2.2), standing(track=5, x=.2, y=2.1)], "floor")
-        self.assertEqual(self.times("care.check", 5), [t_ms + 40_000])
+        self.frames(t_ms, 200_000, [standing(track=0, x=.3, y=2.2), standing(track=5, x=.2, y=2.1)], "floor")
+        self.assertEqual((self.times("care.check", 5), self.times("care.alert", 5)), ([t_ms], [t_ms + 80_000]))
         self.assertEqual(self.times("care.check", 0), [seen + 40_000])
+
+    def test_looking_at_one_leaves_the_place_of_someone_else_0_8_m_away(self):
+        """Two people in view as the radar went blind, 0.8 m apart. The first is found on the floor where they were,
+        asked about and looked at; the second, found on the floor 0.6 m from where they were 5 s later, 1.4 m from the
+        first, counts from when they were last seen. Clearing every place within 1 m of what was looked at took the
+        second's with it, and they were asked about 40 s after they were found (review of P3BG)."""
+        two = [standing(track=1), standing(track=2, x=.9)]
+        t_ms = self.frames(0, 10_000, two, "stand")
+        self.blind(t_ms)
+        t_ms = self.frames(22_000, 50_000, [standing(track=0)], "floor")
+        self.assertEqual(self.times("care.check", 0), [9_900 + 40_000])
+        self.care.acknowledge("acknowledged", t_ms)
+        t_ms = self.frames(t_ms, 55_000, [standing(track=0)], "floor")
+        self.frames(t_ms, 200_000, [standing(track=0), standing(track=5, x=1.5)], "floor")
+        self.assertEqual((self.times("care.check", 5), self.times("care.alert", 5)), ([55_000], [55_000 + 80_000]))
+        self.assertEqual(self.times("care.check", 0), [9_900 + 40_000])
+
+    def test_two_places_at_one_spot_both_outlast_someone_looking(self):
+        """Seen there as the radar went blind twice, 20 s apart, and someone found on the floor there looked at: a track
+        found down there after counts from the earlier while it is kept, then from the later."""
+        self.stand_then_blind()
+        t_ms = self.frames(22_000, 30_000, [standing(track=0)], "stand")
+        self.blind(t_ms)   # places from 9.9 s and 29.9 s
+        t_ms = self.frames(35_000, 50_000, [standing(track=0)], "floor")
+        self.assertEqual(self.times("care.check", 0), [9_900 + 40_000])
+        self.care.acknowledge("acknowledged", t_ms)
+        t_ms = self.frames(t_ms, 60_000, [standing(track=0)], "floor")
+        t_ms = self.frames(t_ms, 75_000, [standing(track=0), standing(track=5, x=.2, y=2.1)], "floor")
+        self.frames(t_ms, 200_000, [standing(track=0), standing(track=5, x=.2, y=2.1), standing(track=6, x=0)], "floor")
+        self.assertEqual(self.times("care.check", 5), [60_000])   # 50.1 s since 9.9 s, past its 40 s
+        self.assertEqual(self.times("care.check", 6), [75_000])   # 9.9 s gone at 69.9 s: 45.1 s since 29.9 s
 
     def test_a_place_alone_starts_and_ends_nothing(self):
         """Nobody found there: nothing is said of the place (a fall seen there is another thing, FellAsTheRadarWentBlind)."""
@@ -411,13 +554,14 @@ class FellAsTheRadarWentBlind(Care):
         self.assertEqual((snapshot["stage"], snapshot["lost"], snapshot.get("blind_fall")), (ALERT, True, True))
 
     def test_found_again_on_the_floor_the_clock_goes_on(self):
-        """Asked at 30 s with the radar still away, found on the floor at 36 s: told at 69.9 s, 60 s from when last
-        seen, under the new track, and not asked again."""
-        seen = self.stand_then_blind(dropped=True)
+        """Asked at the tick at 30 s with the radar still away, found on the floor at 36 s: told at 70 s, the 40 s
+        between a question and an alert after it was asked, and not asked again. The track found there is a concern of
+        its own, as down since they were last seen after a fall: asked about when found, and told of 40 s after."""
+        self.stand_then_blind(dropped=True)
         t_ms = self.ticks(10_000, 36_000)
         self.frames(t_ms, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
-        self.assert_told_of_a_fall(30_000, seen + 60_000)
-        self.assertEqual(self.care.snapshot(200_000)["track"], 0)
+        self.assert_the_fall(30_000, 70_000)
+        self.assertEqual((self.found_there("care.check", 0), self.found_there("care.alert", 0)), ([36_000], [76_000]))
 
     def test_found_again_up_after_new_numbers_only_someone_looking_ends_it(self):
         """Read standing where they were once the radar is back: nothing says that track is them (P3N, P3O)."""
@@ -445,8 +589,8 @@ class FellAsTheRadarWentBlind(Care):
             t_ms = self.frames(t_ms, 301_000, [], None)
             self.blind(t_ms)
             self.ticks(t_ms, 400_000)
-            # still for 5 minutes: asked at once from the last frame seen (299.9 s), never told unasked
-            self.assert_told_of_a_fall(301_000, 340_000)
+            # still for 5 minutes: asked when the Hub comes to it (301 s), and told the 40 s between after, never unasked
+            self.assert_told_of_a_fall(301_000, 341_000)
 
     def test_lost_sight_of_well_before_the_gap_is_left_as_before(self):
         """Lost more than LOST_IN_VIEW_MS before the frames stopped: not lost to what stopped them, as before B-017."""
@@ -493,6 +637,221 @@ class FellAsTheRadarWentBlind(Care):
         self.blind(t_ms)
         self.ticks(t_ms, 100_000)
         self.assertEqual([k for _, k, _ in self.notes], [])
+
+    def test_a_drop_or_a_stop_seen_100_ms_into_a_sofa_area_is_lying_down_there(self):
+        """Into a drawn sofa area at 9.8 s, new numbers at 10 s: not yet the 300 ms in it after which lying there is
+        the area's, and the drop or the stop seen there counted as a fall, asked about and told of (review of P3BG). The
+        frame it was first seen in says: in the area, nothing; beside it, a fall, the track in the area by then or not."""
+        def walk(stop_ms, x, y):   # 1.5 m/s along x for 2 s, stopping at (x, y) at stop_ms
+            def at(t_ms):
+                if t_ms >= stop_ms:
+                    return [standing(x=x, y=y)]
+                return [standing(x=x - 1.5 * min(stop_ms - t_ms, 2_000) / 1000, y=y, vx=1.5)]
+            return at
+        in_sofa = standing(x=.3, y=2.2)
+        for what in ("a drop", "a stop"):
+            for beside, checks in ((False, []), (True, [30_000])):
+                with self.subTest(what, first_seen_beside_it=beside):
+                    self.setUp()
+                    if what == "a drop":   # first said at 9.8 s in the sofa, or at 9.6 s beside it
+                        t_ms = self.frames(0, 9_600, [standing()], "stand", area=sofa)
+                        t_ms = self.frames(t_ms, 9_800, [standing()], "stand", dropped=beside, area=sofa)
+                        t_ms = self.frames(t_ms, 10_000, [in_sofa], "stand", dropped=True, area=sofa)
+                    elif beside:           # stopped short at 9.6 s beside it, then in it
+                        t_ms = self.frames(0, 9_800, walk(9_600, .1, 2.0), "stand", area=sofa)
+                        t_ms = self.frames(t_ms, 10_000, [in_sofa], "stand", area=sofa)
+                    else:                  # stopped short at 9.8 s in it
+                        t_ms = self.frames(0, 10_000, walk(9_800, .3, 2.2), "stand", area=sofa)
+                    self.notes += [(t_ms, k, d) for k, d in self.care.renumbered()]
+                    self.ticks(t_ms, 100_000)
+                    self.assertEqual(self.times("care.check"), checks)
+
+    def test_walked_out_by_a_door_just_before_the_gap_is_not_a_fall(self):
+        """Gone by a way out in the frame before the frames stopped: they walked out, whatever the posture rules said of
+        their points (review of P3BG). The same away from any way out is a fall seen as the radar went blind."""
+        for leaving, checks in ((door, []), (None, [30_000])):
+            with self.subTest(by_a_door=leaving is not None):
+                self.setUp()
+                t_ms = self.frames(0, 8_500, [standing()], "stand", leaving=leaving)
+                t_ms = self.frames(t_ms, 10_000, [standing()], "stand", dropped=True, leaving=leaving)
+                t_ms = self.frames(t_ms, 10_100, [], None, leaving=leaving)
+                self.blind(t_ms)
+                self.ticks(11_000, 100_000)
+                self.assertEqual(self.times("care.check"), checks)
+
+    def test_frames_with_nobody_in_them_count_for_3_s_before_the_gap_and_no_longer(self):
+        """Frame after frame with nobody in it, from just after they were last seen to the last frame before the gap:
+        in view as the radar went blind if that last frame came no more than LOST_IN_VIEW_MS after they were last seen,
+        and not if it came 100 ms later. Let go as passing (read upright) and kept as lost (still a long while, no
+        posture) alike (review of P3BG)."""
+        for kept, posture, until_ms, asked_ms in (("let go as passing", "stand", 10_000, 30_000),
+                                                  ("kept as lost", None, 300_000, 304_000)):
+            seen = until_ms - 100
+            for last_ms, checks in ((seen + LOST_IN_VIEW_MS, [asked_ms]), (seen + LOST_IN_VIEW_MS + 100, [])):
+                with self.subTest(kept, after_ms=last_ms - seen):
+                    self.setUp()
+                    t_ms = self.frames(0, until_ms - 1500, [standing()], posture)
+                    t_ms = self.frames(t_ms, until_ms, [standing()], posture, dropped=True)
+                    t_ms = self.frames(t_ms, last_ms + 100, [], None)
+                    self.blind(t_ms)
+                    self.ticks((t_ms // 1000 + 1) * 1000, until_ms + 100_000)
+                    self.assertEqual(self.times("care.check"), checks)
+
+
+class ABlindFallIsItsOwn(Care):
+    """A fall seen as the radar went blind belongs to its event: no track found after takes it over, so nothing a track
+    does ends it, nor its wave, nor anyone's voice; only someone looking does. After a short gap the radar may give the
+    old number to anyone, and after new numbers any number may be anyone (review of P3BG)."""
+
+    GAPS = (("a short gap", False), ("new numbers", True))
+
+    def fallen(self, renumber):
+        """Down fast at (0.1, 2.0) just before the frames stopped (9.9 s), still read standing, and with renumber the
+        radar's numbers started again. Returns the number the radar gives first after: 1 again after a short gap, 0
+        after new numbers."""
+        self.stand_then_blind(dropped=True, renumber=renumber)
+        return 0 if renumber else 1
+
+    def test_only_a_bystander_back_where_they_fell(self):
+        """Someone else standing where they fell, under the number the person had or another after a short gap, or a new
+        one after new numbers, and the person never found again: the bystander up there ended it at once, under either
+        number after a short gap (review of P3BG)."""
+        for gap, renumber, other in (*((gap, renumber, None) for gap, renumber in self.GAPS),
+                                     ("a short gap, another number", False, 5)):
+            with self.subTest(gap):
+                self.setUp()
+                number = self.fallen(renumber)
+                self.frames(22_000, 200_000, [standing(track=other if other is not None else number, x=.3, y=2.2)], "stand")
+                self.assert_the_fall(29_900, 69_900)
+
+    def test_the_one_down_and_a_bystander_in_one_frame_either_way_round(self):
+        """The person on the floor where they fell and someone standing beside them, in one frame, listed either way
+        round, the bystander with the number the person had. Whichever came first took the fall over: the bystander
+        ended it, or kept it under a track that never shows the person, and the person's own track counted from when it
+        was found (review of P3BG). The fall is asked about and told of on its own clock, and the track down there is
+        asked about and told of with it; the bystander is nobody's concern."""
+        for gap, renumber in self.GAPS:
+            for first in ("bystander", "down"):
+                with self.subTest(gap, first=first):
+                    self.setUp()
+                    number = self.fallen(renumber)
+                    people = {"bystander": standing(track=number, x=.2, y=1.6), "down": standing(track=7, x=.3, y=2.2)}
+                    order = [people[first], people["down" if first == "bystander" else "bystander"]]
+                    self.frames(22_000, 200_000, order, {number: "stand", 7: "floor"})
+                    self.assert_the_fall(29_900, 69_900)
+                    self.assertEqual((self.found_there("care.check", 7), self.found_there("care.alert", 7)),
+                                     ([29_900], [69_900]))
+                    self.assertEqual(self.times("care.check", number), [])
+
+    def test_up_there_for_longer_than_getting_up_takes_ends_nothing(self):
+        """The track where they fell read on the floor, then standing there, RISE_MS and UP_MS over, once they had been
+        asked about: under the old number, that ended the fall as getting up (review of P3BG). It may be them up, or
+        someone else there: the fall goes on to staff. The track's own concern, from its own readings, ends."""
+        for gap, renumber in self.GAPS:
+            with self.subTest(gap):
+                self.setUp()
+                number = self.fallen(renumber)
+                t_ms = self.frames(22_000, 32_000, [standing(track=number, x=.3, y=2.2)], "floor")
+                self.frames(t_ms, 200_000, [standing(track=number, x=.3, y=2.2)], "stand")
+                self.assert_the_fall(29_900, 69_900)
+                self.assertEqual(self.found_there("care.cleared", number), [32_000 + care.UP_MS])
+
+    def test_a_wave_from_a_track_back_there_is_its_own(self):
+        """A track where they fell, with no height to go by, waves once they have been asked about: under the old
+        number the wave ended the question, and under new numbers it was asked again at the next frame (review of
+        P3BG)."""
+        for gap, renumber in self.GAPS:
+            with self.subTest(gap):
+                self.setUp()
+                number = self.fallen(renumber)
+                t_ms = self.frames(22_000, 35_000, [standing(track=number, x=.3, y=2.2)], None)
+                self.notes += [(t_ms, k, d) for k, d in self.care.waved(number)]
+                self.frames(t_ms, 200_000, [standing(track=number, x=.3, y=2.2)], None)
+                self.assert_the_fall(29_900, 69_900)
+
+    def test_someone_in_the_room_saying_fine_is_passed_on(self):
+        """The speaker node cannot tell who spoke: "fine" ended the question about the fall, whoever said it (review of
+        P3BG). It is passed on, and staff are told when they would have been, that someone said they were fine."""
+        for gap, renumber in self.GAPS:
+            with self.subTest(gap):
+                self.setUp()
+                self.fallen(renumber)
+                t_ms = self.frames(22_000, 35_000, [], None)
+                self.notes += [(t_ms, k, d) for k, d in self.care.said("fine", t_ms)]
+                self.frames(t_ms, 200_000, [], None)
+                self.assert_the_fall(29_900, 69_900)
+                self.assertEqual(self.the_fall("care.said_fine"), [35_000])
+                self.assertTrue(self.detail("care.alert")["said_fine"])
+
+    def test_only_someone_looking_ends_it(self):
+        """"They are OK" before it is asked about leaves it to be asked (B-050: that look was at nothing of this); once
+        it has been asked about, it ends it, and nothing more is said of it."""
+        for gap, renumber in self.GAPS:
+            with self.subTest(gap):
+                self.setUp()
+                self.fallen(renumber)
+                t_ms = self.ticks(10_000, 15_000)
+                self.notes += [(t_ms, k, d) for k, d in self.care.acknowledge("acknowledged", t_ms)]
+                t_ms = self.ticks(t_ms, 40_000)
+                self.notes += [(t_ms, k, d) for k, d in self.care.acknowledge("acknowledged", t_ms)]
+                self.ticks(t_ms, 200_000)
+                self.assertEqual((self.the_fall("care.check"), self.the_fall("care.cleared")), ([30_000], [40_000]))
+                self.assertEqual(self.the_fall("care.alert"), [])
+                self.assertIsNone(self.care.snapshot(200_000))
+
+
+class KeptOverNewNumbers(Care):
+    """A question kept over new numbers (renumbered), under the track that took it over: nothing says that track, or
+    the voice, is the person it is about. Its wave, or "fine" from anyone, ended the question, and its next frame asked
+    it again (review of P3BG; a fault from before B-017). Each is passed on, as one from the floor is."""
+
+    def test_a_wave_or_fine_ends_nothing_and_it_is_asked_once(self):
+        for answer in ("fine", "wave"):
+            with self.subTest(answer):
+                self.setUp()
+                self.care = CareWatch(check_s=60, alert_s=600, abrupt_check_s=20, abrupt_alert_s=60)
+                t_ms = self.frames(0, 70_000, [standing()], None)   # still, with no height: asked about at a minute
+                self.notes += [(t_ms, k, d) for k, d in self.care.renumbered()]
+                t_ms = self.frames(t_ms, 80_000, [standing(track=0)], None)
+                said = self.care.said("fine", t_ms) if answer == "fine" else self.care.waved(0)
+                self.notes += [(t_ms, k, d) for k, d in said]
+                self.frames(t_ms, 610_000, [standing(track=0)], None)
+                self.assertEqual(self.times("care.check"), [60_000])
+                self.assertEqual([k for _, k, _ in self.notes if k == "care.cleared"], [])
+                self.assertEqual(self.times("care.alert"), [600_000])
+                self.assertEqual(self.times("care.said_fine" if answer == "fine" else "care.waved"), [80_000])
+
+
+class AskedFirst(Care):
+    """A concern made or put back with no question of its own before is asked about first, when the Hub comes to it,
+    and staff are told the waits between a question and an alert after, never later than with no place (review of
+    P3BG). CareWatch on its own; AskedFirstHoweverLate goes through GatewayState."""
+
+    def test_still_a_while_then_a_fall_as_the_frames_stopped_and_a_late_tick(self):
+        """Still from 70 s with no height, a fast drop over the last 1.5 s before the frames stopped at 100 s, waits of
+        20 s and 21 s after a fall, and the Hub came to it at 102.5 s. Put on to 20 s before it was last seen (79.9 s),
+        both waits had passed: asked and told in that one tick, unasked. Asked then, told 1 s after (review of P3BG)."""
+        self.care = CareWatch(900, 1800, 20, 21)
+        t_ms = self.frames(70_000, 98_500, [standing()], None)
+        t_ms = self.frames(t_ms, 100_000, [standing()], None, dropped=True)
+        self.blind(t_ms, renumber=False)
+        for tick_ms in (102_500, 103_500, 104_500):
+            self.notes += [(tick_ms, k, d) for k, d in self.care.tick(tick_ms)]
+        self.assertEqual((self.times("care.check"), self.times("care.alert")), ([102_500], [103_500]))
+        self.assertNotIn("unasked", self.detail("care.alert"))
+        self.assertEqual(self.detail("care.check")["lineage"], self.detail("care.alert")["lineage"])
+
+    def test_put_back_then_its_waits_come_down_and_it_is_told_no_later_than_with_no_place(self):
+        """Last seen at 119.9 s as the radar went blind, a track found on the floor there at 130 s with no fall seen:
+        put back, it is asked about at 159.9 s rather than 170 s. A drop read at 175 s brings its waits down to 20 s and
+        60 s: told at 190 s, 60 s from when it was found, as with no place (held to 40 s after its question, 199.9 s, it
+        was later than before B-017); not by the place's clock alone, 20 s after the question."""
+        t_ms = self.frames(110_000, 120_000, [standing()], "stand")
+        self.blind(t_ms)
+        t_ms = self.frames(130_000, 175_000, [standing(track=0, x=.3, y=2.2)], "floor")
+        self.frames(t_ms, 300_000, [standing(track=0, x=.3, y=2.2)], "floor", dropped=True)
+        self.assertEqual((self.times("care.check"), self.times("care.alert")), ([159_900], [190_000]))
+        self.assertNotIn("unasked", self.detail("care.alert"))
 
 
 if __name__ == "__main__":
