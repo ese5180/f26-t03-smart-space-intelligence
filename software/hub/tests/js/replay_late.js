@@ -14,19 +14,64 @@ function take(name) {
   return rest.slice(0, end + rest.slice(end).indexOf('\n'));
 }
 
+// Also runs against the old page, to check that the same delayed reply then loses the live event.
+const mergeRecent = /^function mergeRecent\b/m.test(src) ? take('mergeRecent') : '';
+
 async function late(chosenAgain) {
   const ctx = {asks: [], shown: [], selected: 'replay', selects: 1, timeline: []};
   vm.createContext(ctx);
   vm.runInContext(`${take('TIMELINE_LIMIT')}
 function fetch(url) { return new Promise(answer => asks.push(answer)); }
 function renderEvents() {}
-function renderRecent() { shown.push(timeline.slice()); }
+function renderRecent() { shown.push(timeline.map((entry) => entry.text)); }
+${mergeRecent}
 ${take('loadTimeline')}`, ctx);
   const old = vm.runInContext('loadTimeline()', ctx);
   if (chosenAgain) vm.runInContext('selects += 1', ctx);   // as selectSource does, on a reset
-  ctx.asks[0]({ok: true, json: async () => ['Someone entered Bed']});
+  ctx.asks[0]({ok: true, json: async () => [{id: 1, text: 'Someone entered Bed'}]});
   await old;
-  return {timeline: ctx.timeline, shown: ctx.shown};
+  return {timeline: ctx.timeline.map((entry) => entry.text), shown: ctx.shown};
+}
+
+async function recentWhileReading() {
+  const ctx = {asks: [], selected: 'replay', selects: 1, timeline: [], events: [], page: 'home',
+               HISTORY_EVENTS: new Set(), location: {host: 'localhost'}};
+  class Socket {
+    constructor() { this.listeners = {}; ctx.socket = this; }
+    addEventListener(name, handle) { this.listeners[name] = handle; }
+  }
+  ctx.WebSocket = Socket;
+  vm.createContext(ctx);
+  vm.runInContext(`${take('TIMELINE_LIMIT')}
+let liveSocket;
+function fetch() { return new Promise((answer) => asks.push(answer)); }
+function renderEvents() {} function renderRecent() {} function announce() {}
+function shownInEvents() { return false; }
+${mergeRecent}
+${take('loadTimeline')}
+${take('connect')}
+connect();`, ctx);
+
+  const event = (id, text = '', gateway = 'replay') => ({id, text, gateway, kind: 'flag'});
+  const push = (entry) => ctx.socket.listeners.message({data: JSON.stringify({type: 'timeline', entry})});
+  const old = vm.runInContext('loadTimeline()', ctx);
+  let readOld;
+  ctx.asks[0]({ok: true, json: () => new Promise((done) => { readOld = done; })});
+  for (let i = 0; i < 10; i++) await null;
+  push(event(301, 'live'));
+  push(event(999, 'another room', 'gw-other'));
+  const current = vm.runInContext('loadTimeline()', ctx);
+  const stored = Array.from({length: 300}, (_, i) => event(i + 1));
+  ctx.asks[1]({ok: true, json: async () => [...stored.slice(1), event(301, 'read')]});
+  await current;
+  readOld(stored);
+  await old;
+  const afterReplies = {first: ctx.timeline[0].id, last: ctx.timeline.at(-1), count: ctx.timeline.length};
+  push(event(302, 'newer'));
+  push(event(300, 'repeated'));
+  const afterPushes = {first: ctx.timeline[0].id, last: ctx.timeline.at(-1), count: ctx.timeline.length,
+                       copies: ctx.timeline.filter((entry) => entry.id === 300).length};
+  return {afterReplies, afterPushes};
 }
 
 function versions() {
@@ -118,6 +163,7 @@ ${take('loadHistory')}`, ctx);
 
 (async () => {
   process.stdout.write(JSON.stringify({late: await late(true), same: await late(false), versions: versions(),
+                                       recent: await recentWhileReading(),
                                        alertsLate: await alerts(true), alertsSame: await alerts(false),
                                        failedFetch: await chosen('fetch'), failedRead: await chosen('json'),
                                        hanging: await chosen('hang'), histories: await histories()}));

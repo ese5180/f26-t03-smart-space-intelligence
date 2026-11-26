@@ -425,6 +425,14 @@ async function backToLive() {
   await selectSource(liveSource()?.id ?? REPLAY_TAB);
 }
 
+function mergeRecent(entries) {
+  // The same event can arrive in a read and over the socket. Keep what this page has already heard, in the store's
+  // order; an older answer must not take a newly pushed event out of Recent (B-165).
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  for (const entry of timeline) byId.set(entry.id, entry);
+  timeline = [...byId.values()].sort((a, b) => a.id - b.id).slice(-TIMELINE_LIMIT);
+}
+
 async function loadTimeline() {
   // only the answer for the choice still shown: the replay let go of and chosen again is the same room, and the
   // answer asked before came after the new one and put its bed events back in Recent (review of P3P). Not answered,
@@ -440,8 +448,8 @@ async function loadTimeline() {
   } catch {
     return;
   }
-  if (asked !== selected || choice !== selects) return;
-  timeline = entries;
+  if (asked !== selected || choice !== selects || !Array.isArray(entries)) return;
+  mergeRecent(entries);
   renderEvents();
   renderRecent();
 }
@@ -2509,8 +2517,7 @@ function connect() {
     } else if (message.type === 'points' && message.gateway === selected && !stateStale) {
       stage.setPoints(message);
     } else if (message.type === 'timeline' && message.entry.gateway === selected) {
-      timeline.push(message.entry);
-      if (timeline.length > TIMELINE_LIMIT) timeline.shift();
+      mergeRecent([message.entry]);
       renderRecent();
       announce(message.entry);
       if (shownInEvents(message.entry) && !events.some((e) => e.id === message.entry.id)) addEvent(message.entry);
