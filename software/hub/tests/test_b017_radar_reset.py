@@ -1442,6 +1442,20 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], "floor", area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
+    def test_lying_there_lost_and_seen_again_out_with_no_height_is_not_yet_shown_down(self):
+        """Review of P3BR: low with a drop just inside the sofa from 0 s; the track not in the frames 10 to 11.9 s; at
+        12 s back just outside, 0.41 m off, with no posture; standing there from 12.1 s (someone else, maybe); from 14 s a
+        track low just outside where they lay. Before B-017 the floor watch, lost, had to show them down again: the
+        standing kept it apart where they were, and the track low there took it, 20 s and 60 s. Taken as shown, the
+        standing ended it, and the track low there began on its own clock: 54 s and 134 s."""
+        t_ms = self.frames(0, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
+        t_ms = self.frames(t_ms, 12_000, [], None, area=sofa)
+        t_ms = self.frames(t_ms, 12_100, [standing(track=7, x=.15, y=2.25)], None, area=sofa)
+        t_ms = self.frames(t_ms, 14_000, [standing(track=7, x=.15, y=2.25)], "stand", area=sofa)
+        both = [standing(track=7, x=.15, y=2.25), standing(track=9, x=.15, y=1.85)]
+        self.frames(t_ms, 200_000, both, {7: "stand", 9: "floor"}, area=sofa)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
     def test_lying_there_and_out_with_no_height_read_is_on_the_floor(self):
         """Low with a drop just inside the sofa from 0 s; from 10 s just outside with no posture read (no height),
         and either so from then on or low again from 30 s. Before B-017 the floor watch went on with its clock: asked

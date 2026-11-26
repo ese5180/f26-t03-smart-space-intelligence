@@ -1302,6 +1302,11 @@ class CareWatch:
             if first_floor:
                 watch.floor, watch.floor_ms = True, t_ms
                 watch.floor_from_ms = t_ms if watch.low_in_ms is None else watch.low_in_ms
+                if watch.low_in_found and not low:
+                    # lying there, lost and seen again (low_in_found), out with no height: the track has not shown
+                    # them down since, as a floor watch then, lost, had to again (_unseen, _still_down). Taken as
+                    # shown, someone standing there next got it up and ended it (review of P3BR)
+                    watch.confirmed = False
                 if watch.low_in_abrupt or (watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS):
                     watch.abrupt = True
                 watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
