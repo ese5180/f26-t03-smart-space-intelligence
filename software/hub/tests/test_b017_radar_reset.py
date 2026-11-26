@@ -1456,6 +1456,16 @@ class LyingInADrawnArea(Care):
         self.frames(t_ms, 200_000, both, {7: "stand", 9: "floor"}, area=sofa)
         self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
+    def test_lying_there_a_wave_is_from_the_floor(self):
+        """Low with a drop just inside the sofa from 0 s, a wave at 5 s, out just outside with no posture read from
+        10 s. Before B-017 the wave came from a floor watch and was passed on, and the watch went on with its clock:
+        20 s and 60 s. Taken as fine, the clock started again at every frame and they were never asked about."""
+        t_ms = self.frames(0, 5_000, [standing(track=7, x=.25, y=1.85)], "floor", dropped=True, area=sofa, at=0)
+        self.notes += [(t_ms, k, d) for k, d in self.care.waved(7)]
+        t_ms = self.frames(t_ms, 10_000, [standing(track=7, x=.25, y=1.85)], "floor", area=sofa)
+        self.frames(t_ms, 200_000, [standing(track=7, x=.15, y=1.85)], None, area=sofa)
+        self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
+
     def test_lying_there_and_out_with_no_height_read_is_on_the_floor(self):
         """Low with a drop just inside the sofa from 0 s; from 10 s just outside with no posture read (no height),
         and either so from then on or low again from 30 s. Before B-017 the floor watch went on with its clock: asked

@@ -620,7 +620,11 @@ class CareWatch:
         watch = self.watches.get(track)
         if watch is None:
             return []
-        if watch.floor or watch.stage == ALERT or self._kept(watch):
+        # someone lying in a drawn area (a floor watch kept them before B-017), or with a fall seen there, waves from
+        # the floor: taken as fine, out of the area with no posture read their clock started again at every frame
+        # and they were never asked about (found looking over P3BR's path)
+        lying = watch.low_in_ms is not None and (watch.low_in_first or watch.low_in_down)
+        if watch.floor or watch.stage == ALERT or self._kept(watch) or lying:
             if watch.stage == OK and watch.floor and watch.still_ms > watch.seen_ms:
                 # after someone looked (acknowledge), a wave from the floor ends the wait: they are asked about again at
                 # the next frame, rather than ACK_HOLD_MS on (B-050)
