@@ -139,6 +139,11 @@ class Watch:
         # but the watch, its clock and what it saw of a fall are kept, for should they be read on the floor outside it,
         # as they were before B-017 (_lying_there, review of P3BH)
         self.low_in_ms = None
+        # read low first within AREA_ENTER_MS of coming into the area, with a drop, a stop or a question by then: a floor
+        # watch before B-017 would have kept them (kept_down), and the clock kept for it was the track's own. Otherwise
+        # the area's from the start, as before, and the clock kept for it only borrowed by whoever is found beside it
+        # (_found_down_there, review of P3BL)
+        self.low_in_base = False
         self.low_in_down = False   # what kept such a reading to the floor rules then: a drop, a stop, a question
         self.low_in_abrupt = False  # the abrupt stop among it, kept here, not as abrupt, while they lie there
         self.low_in_found = False  # lost while lying there and found again: whoever it is now has not shown them down
@@ -433,7 +438,7 @@ class CareWatch:
             fell, since = fell or watch.dropped or watch.low_in_abrupt, self._lying_since(watch)
             if watch.lost and self.last_frame_ms is not None:
                 seen = max(seen, self.last_frame_ms)
-        self.blind_spots.append((*self._last_place(watch), seen, fell, since, lying))
+        self.blind_spots.append((*self._last_place(watch), seen, fell, since, lying and watch.low_in_base))
 
     def _found_down_there(self, watch, x, y, t_ms):
         """A watch begun since the frames stopped or the numbers started again, read on the floor for the first time,
@@ -491,9 +496,11 @@ class CareWatch:
         if watch.own_still_ms is None:
             watch.own_still_ms = watch.still_ms
         if lay:
-            # where someone lay in a drawn area, not yet on the floor outside it: before B-017 their floor watch was
-            # taken over by the track found beside the area, clock, drop and all. That is this one's own clock, then,
-            # and its own waits: held to its question, it was told 40 s after both waits had passed (review of P3BJ)
+            # where someone lay in a drawn area, not yet on the floor outside it, as a floor watch before B-017 kept
+            # them (low_in_base): their floor watch was taken over by the track found beside the area, clock, drop and
+            # all. That is this one's own clock, then, and its own waits: held to its question, it was told 40 s after
+            # both waits had passed (review of P3BJ). Lying there as the area's from the start, the clock is only
+            # borrowed: asked sooner, and put back to its own when a look may have been at someone else (P3BL)
             watch.own_still_ms = min(watch.own_still_ms, min(since_ms for since_ms, _ in lay))
             watch.own_fell = watch.own_fell or any(fell for _, fell in lay)
         watch.still_ms = min(watch.still_ms, since)
@@ -713,6 +720,7 @@ class CareWatch:
             watch.floor_ms, watch.jump, watch.own_still_ms, watch.asked_ms = None, 0.0, None, None
             watch.related, watch.waved_ms, watch.floor_from_ms, watch.own_fell = [], None, None, False
             watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
+            watch.low_in_base = False
             return []
         watch.moved_ms = watch.moved_ms or t_ms
         if t_ms - watch.moved_ms < CLEAR_MS:
@@ -975,11 +983,13 @@ class CareWatch:
         if up:
             self._lying_left(watch)
             watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
+            watch.low_in_base = False
             return False
         if low:
             watch.low_in_found = False   # it shows them lying there again
         if low and watch.low_in_ms is None:
             watch.low_in_ms = t_ms
+            watch.low_in_base = inside_ms < AREA_ENTER_MS
             # a stop just before counts as it did with the floor read then (ABRUPT_CARRY_MS, B-024)
             watch.low_in_abrupt = watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS
         if watch.low_in_ms is None:
@@ -990,10 +1000,12 @@ class CareWatch:
         watch.abrupt = False
         watch.dropped = watch.dropped or dropped
         watch.low_in_down = watch.low_in_down or watch.dropped or watch.low_in_abrupt or watch.stage != OK
+        if watch.low_in_base and inside_ms >= AREA_ENTER_MS and not watch.low_in_down:
+            watch.low_in_base = False   # before B-017 the area's from here: made afresh, no floor watch kept
         if watch.low_in_down or inside_ms < SOFA_GRACE_MS:
             return True
         # lying there that long with no fall seen: made afresh, as before
-        watch.low_in_ms, watch.low_in_abrupt = None, False
+        watch.low_in_ms, watch.low_in_abrupt, watch.low_in_base = None, False, False
         return False
 
     @staticmethod
@@ -1010,7 +1022,7 @@ class CareWatch:
         it."""
         if watch.low_in_ms is not None and (taken or watch.low_in_found):
             self.blind_spots.append((watch.x, watch.y, self.last_frame_ms, watch.dropped or watch.low_in_abrupt,
-                                     self._lying_since(watch), True))
+                                     self._lying_since(watch), watch.low_in_base))
 
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
               dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None, raw=0,
@@ -1190,6 +1202,7 @@ class CareWatch:
                 if watch.low_in_abrupt or (watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS):
                     watch.abrupt = True
                 watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt, watch.low_in_found = None, False, False, False
+                watch.low_in_base = False
             watch.dropped = watch.dropped or dropped(track)
             if first_floor:
                 # this frame's drop in: its waits are final (review of P3BF)

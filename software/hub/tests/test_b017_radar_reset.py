@@ -1325,6 +1325,23 @@ class LyingInADrawnArea(Care):
                 self.frames(t_ms, 200_000, both if first == "standing" else both[::-1], {5: "stand", 9: "floor"}, area=sofa)
                 self.assertEqual((self.times("care.check")[:1], self.times("care.alert")[:1]), ([20_000], [60_000]))
 
+    def test_lying_there_only_after_coming_in_lends_its_clock_and_a_look_elsewhere_takes_it_back(self):
+        """Review of P3BL: in the sofa area from 0 s, first read low there at 1 s with a drop, lost at 10 s; at 12 s,
+        in one frame, someone standing in the area takes it over and a track is low just outside; at 25 s staff look at
+        another concern, a bed's. Before B-017 the area had them from the start, no floor watch was kept, and the track
+        beside it was its own from 12 s: asked about at 52 s, told of at 132 s. Its clock is only lent: asked about
+        sooner, and back to its own when the look may have been at someone else, so told of at 132 s, not held."""
+        t_ms = self.frames(0, 1_000, [standing(track=7, x=.25, y=2.2)], "stand", area=sofa)
+        t_ms = self.frames(t_ms, 10_000, [standing(track=7, x=.25, y=2.2)], "floor", dropped=True, area=sofa, at=1_000)
+        t_ms = self.frames(t_ms, 12_000, [], None, area=sofa)
+        both = [standing(track=5, x=.6, y=2.4), standing(track=9, x=.15, y=2.2)]
+        t_ms = self.frames(t_ms, 25_000, both, {5: "stand", 9: "floor"}, area=sofa)
+        self.assertTrue(self.times("care.check", 9), "asked about sooner, on the lent clock")
+        self.notes += [(25_000, k, d) for k, d in self.care.acknowledge(t_ms=25_000, others=True)]
+        self.frames(25_000, 200_000, both, {5: "stand", 9: "floor"}, area=sofa)
+        self.assertEqual(self.times("care.check", 9)[-1:], [52_000])
+        self.assertEqual(self.times("care.alert", 9), [132_000])
+
 
 class LyingInADrawnAreaInTheHub(unittest.TestCase):
     """Through GatewayState and its bed and sofa rules (rest.py), by day, with a sofa drawn: the posture rules read a
