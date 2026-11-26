@@ -483,16 +483,19 @@ class FoundDownThere(Care):
         self.assertEqual(times(beside=False), ([20_000], [60_000]))
 
     def test_after_someone_looks_the_wait_they_keep_is_the_one_looked_at(self):
-        """Asked about from the place, then "They are OK": the 5 minutes someone looking keeps the floor quiet for are
-        that watch's (B-050). Another track down there may be anyone, them or not: it still counts from the place (review
-        of P3BG), asked about at once and told 80 s after; cleared with the look, it was asked 40 s after it was found."""
+        """Asked about from the place, then "They are OK": the wait someone looking keeps is that watch's (B-050).
+        Another track down there may be anyone, them or not: it still counts from the place (review of P3BG), asked
+        about at once and told 80 s after; cleared with the look, it was asked 40 s after it was found. The one looked
+        at had been asked about only from the place, its own clock not there yet: back to its own clock, it is asked
+        again at 62 s, 40 s after it was found, as before B-017; held 5 minutes, that was minutes later (review of
+        P3BI)."""
         seen = self.stand_then_blind()
         t_ms = self.frames(22_000, 50_000, [standing(track=0, x=.3, y=2.2)], "floor")
         self.assertEqual(self.times("care.check"), [seen + 40_000])
         self.care.acknowledge("acknowledged", t_ms)
         self.frames(t_ms, 200_000, [standing(track=0, x=.3, y=2.2), standing(track=5, x=.2, y=2.1)], "floor")
         self.assertEqual((self.times("care.check", 5), self.times("care.alert", 5)), ([t_ms], [t_ms + 80_000]))
-        self.assertEqual(self.times("care.check", 0), [seen + 40_000])
+        self.assertEqual(self.times("care.check", 0), [seen + 40_000, 22_000 + 40_000])
 
     def test_looking_at_one_leaves_the_place_of_someone_else_0_8_m_away(self):
         """Two people in view as the radar went blind, 0.8 m apart. The first is found on the floor where they were,
@@ -508,7 +511,8 @@ class FoundDownThere(Care):
         t_ms = self.frames(t_ms, 55_000, [standing(track=0)], "floor")
         self.frames(t_ms, 200_000, [standing(track=0), standing(track=5, x=1.5)], "floor")
         self.assertEqual((self.times("care.check", 5), self.times("care.alert", 5)), ([55_000], [55_000 + 80_000]))
-        self.assertEqual(self.times("care.check", 0), [9_900 + 40_000])
+        # the one looked at, asked about from the place only, back to its own clock: 40 s after it was found (P3BI)
+        self.assertEqual(self.times("care.check", 0), [9_900 + 40_000, 22_000 + 40_000])
 
     def test_two_places_at_one_spot_both_outlast_someone_looking(self):
         """Seen there as the radar went blind twice, 20 s apart, and someone found on the floor there looked at: a track
@@ -667,7 +671,13 @@ class FellAsTheRadarWentBlind(Care):
                     detail = next(d for _, k, d in self.notes if k == kind and d.get("track") == 0)
                     self.assertEqual(detail.get("related"), [{"watch_id": fall["watch_id"], "lineage": fall["lineage"]}], kind)
                     self.assertNotEqual(detail["lineage"], fall["lineage"], "a concern of its own")
-                self.assertNotIn("unasked", next(d for _, k, d in self.notes if k == "care.alert" and d.get("track") == 0))
+                alert = next(d for _, k, d in self.notes if k == "care.alert" and d.get("track") == 0)
+                if found < told:
+                    self.assertNotIn("unasked", alert)   # asked about at 50 s, itself
+                else:
+                    # told in the pass it was first asked about: nobody asked it first, whoever was asked about the fall
+                    # it may be (review of P3BI: "asked A" read as "asked B")
+                    self.assertEqual((alert.get("unasked"), alert.get("related_asked")), (True, True))
 
     def test_found_again_up_after_new_numbers_only_someone_looking_ends_it(self):
         """Read standing where they were once the radar is back: nothing says that track is them (P3N, P3O)."""
@@ -992,6 +1002,57 @@ class StoppedShortAndFell(Care):
         self.assertTrue(self.detail("care.alert")["unasked"])
 
 
+class LookedAtForTheRoom(Care):
+    """"They are OK" on the Hub's screen is for the room (Hub.acknowledge_care), not for one concern (B-168). A track
+    asked about only on a clock brought back to a place, or to a fall seen as the radar went blind, may be someone
+    other than whoever was looked at: it goes back to its own clock, as before B-017, and is asked about and told of no
+    later than then. One asked about on its own clock is held as ever (B-050; review of P3BI)."""
+
+    def look_through_the_hub(self, t_ms):
+        """They are OK, pressed on the Hub's screen at t_ms: Hub.acknowledge_care as the page calls it, this CareWatch
+        the room's. The notes it gives go with the others."""
+        import tempfile
+        from unittest import mock
+        from tests.test_notes_isolated import hub_in
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            state = GatewayState("gw-1", "gateway", "x", [], DEFAULTS, {**DEFAULT_RADAR, "height": 1.63})
+            state.care = self.care
+            hub.states[state.id] = state
+            hub._notes = lambda st, notes, now: self.notes.extend((now, kind, detail) for kind, detail in notes)
+            with mock.patch("s2i_hub.hub.wall_ms", return_value=t_ms):
+                hub.acknowledge_care(state.id, by="Night staff")
+
+    def test_looking_at_another_concern_leaves_one_found_down_where_a_fall_was_to_its_own_clock(self):
+        """A down fast just before the radar went blind, a fall seen as it did (asked about at 30 s); C on the floor
+        2.8 m away since 0 s (asked about at 40 s); B read on the floor 0.28 m from A at 50 s, no drop of their own.
+        Before B-017 B was asked about at 90 s and told of at 170 s. Now B is asked about at once, on A's clock, and
+        staff looking at C at 60 s, for the room, held B 5 minutes as looked at: not told of at 170 s (review of P3BI).
+        Back to its own clock: asked about at 90 s and told of at 170 s, as before."""
+        people, posture = [standing(track=1), standing(track=2, x=2.5, y=3.5)], {1: "stand", 2: "floor"}
+        t_ms = self.frames(0, 8_500, people, posture)
+        t_ms = self.frames(t_ms, 10_000, people, posture, dropped={1: True})
+        self.blind(t_ms)
+        self.ticks(10_000, 50_000)
+        self.frames(50_000, 60_000, [standing(track=0, x=.3, y=2.2)], "floor")
+        self.look_through_the_hub(60_000)
+        self.frames(60_000, 200_000, [standing(track=0, x=.3, y=2.2)], "floor")
+        self.assertEqual(self.times("care.check", 0)[-1:], [90_000])
+        self.assertEqual(self.times("care.alert", 0), [170_000])
+        cleared = [(t, d.get("by")) for t, k, d in self.notes if k == "care.cleared" and d.get("x") == 2.5]
+        self.assertEqual(cleared, [(60_000, "Night staff")], "C, looked at")
+
+    def test_asked_about_on_its_own_clock_it_is_held_as_ever(self):
+        """A track found on the floor at 22 s where someone was last seen at 9.9 s: asked about at 49.9 s from the
+        place, and its own clock came to its question at 62 s. Looked at at 70 s, after that: held 5 minutes, as before
+        B-017 (B-050), and asked again at 410 s."""
+        self.stand_then_blind()
+        self.frames(22_000, 70_000, [standing(track=0, x=.3, y=2.2)], "floor")
+        self.look_through_the_hub(70_000)
+        self.frames(70_000, 420_000, [standing(track=0, x=.3, y=2.2)], "floor")
+        self.assertEqual(self.times("care.check", 0)[-1:], [410_000])
+
+
 class KeptOverNewNumbers(Care):
     """A question kept over new numbers (renumbered), under the track that took it over: nothing says that track, or
     the voice, is the person it is about. Its wave, or "fine" from anyone, ended the question, and its next frame asked
@@ -1110,6 +1171,27 @@ class LyingInADrawnArea(Care):
                 self.assertEqual(self.times("care.cleared"), [])
 
 
+    def test_low_in_the_area_then_on_the_floor_beside_it_goes_on_from_the_area(self):
+        """Review of P3BI: read low just inside a drawn sofa's line from 0 s, a drop seen, and on the floor just outside
+        it from 2 s. Before B-017, asked about at 20 s and told of at 60 s; made afresh at every frame in the area from
+        300 ms on, 2 s later than that. The watch is kept while they lie there, its clock and its drop with it, and
+        nothing is said in the area: 20 s and 60 s. With no drop, 40 s and 120 s; over the line within 200 ms, as ever.
+        In the area 8 s with no fall seen, it is made afresh, as it was before; 30 s with a drop, the time there counts,
+        and it is asked about as they are read beside it, at 30 s, and told of at 60 s, as before B-017 (which asked at
+        20 s, in the area)."""
+        def crossing(out_ms):   # at (0.25, 2.2), in the sofa by 5 cm, until out_ms, then (0.15, 2.2), 5 cm outside
+            return lambda t_ms: [standing(track=7, x=.25 if t_ms < out_ms else .15, y=2.2)]
+        for what, out_ms, drop, asked, told in (("low 2 s in it, a drop", 2_000, True, 20_000, 60_000),
+                                                ("low 2 s in it, no drop", 2_000, False, 40_000, 120_000),
+                                                ("over the line in 200 ms", 200, True, 20_000, 60_000),
+                                                ("low 8 s in it, no drop", 8_000, False, 47_900, 127_900),
+                                                ("low 30 s in it, a drop", 30_000, True, 30_000, 60_000)):
+            with self.subTest(what):
+                self.setUp()
+                self.frames(0, 200_000, crossing(out_ms), "floor", dropped=drop, area=sofa, at=0 if drop else None)
+                self.assertEqual((self.times("care.check", 7), self.times("care.alert", 7)), ([asked], [told]))
+
+
 class LyingInADrawnAreaInTheHub(unittest.TestCase):
     """Through GatewayState and its bed and sofa rules (rest.py), by day, with a sofa drawn: the posture rules read a
     new number on the floor from its first frame, as when they hand it a hidden track's reading (review of P3BH; on
@@ -1150,6 +1232,10 @@ class LyingInADrawnAreaInTheHub(unittest.TestCase):
                              [("sudden", "sofa")])
         with self.subTest("beside it, crawling in"):
             notes = self.run_room(0, [(2, 2.0)] + [(2 + i, 2.0 + .1 * i) for i in range(1, 9)] + [(150, 2.8)])
+            self.assertEqual(self.floor(notes), [(20.0, "care.check"), (60.0, "care.alert")])
+        with self.subTest("low in it, then on the floor beside it"):
+            # 10 cm inside its line with the drop for 2 s, then 10 cm outside: from 0 s, as before B-017 (P3BI)
+            notes = self.run_room(0, [(2, 2.4), (150, 2.2)])
             self.assertEqual(self.floor(notes), [(20.0, "care.check"), (60.0, "care.alert")])
 
 

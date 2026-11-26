@@ -135,6 +135,12 @@ class Watch:
         self.said_fine = False   # said out loud they were fine while this could not end it
         self.lost = False
         self.floor_ms = None     # when they were first read on the floor, outside every drawn bed and sofa area
+        # read low in a drawn bed or sofa area, and not yet on the floor outside: since when. Lying there is the area's,
+        # but the watch, its clock and what it saw of a fall are kept, for should they be read on the floor outside it,
+        # as they were before B-017 (_lying_there, review of P3BH)
+        self.low_in_ms = None
+        self.low_in_down = False   # what kept such a reading to the floor rules then: a drop, a stop, a question
+        self.low_in_abrupt = False  # the abrupt stop among it, kept here, not as abrupt, while they lie there
         self.low_out_ms = None   # when last read low outside every drawn bed and sofa area
         self.renumbered = False  # kept over the radar's numbers starting again: only someone looking ends it
         self.abrupt_ms = None    # when an abrupt stop was seen, carried to the watch that follows an upright reading
@@ -268,7 +274,9 @@ class CareWatch:
         notes = self._sight_lost()
         self.in_area.clear()   # unseen is a break
         for track, watch in list(self.watches.items()):
-            if watch.stage == ALERT or self._down(watch):
+            # lying in a drawn bed or sofa area is kept too, with its clock, as a floor reading there was before B-017:
+            # found again on the floor outside it, it goes on from then (_lying_there); nothing is said of it meanwhile
+            if watch.stage == ALERT or self._down(watch) or (watch.low_in_ms is not None and watch.stage == OK):
                 watch.lost = True
                 watch.blind = True
                 self._unseen(watch)
@@ -440,7 +448,8 @@ class CareWatch:
         the very pass it is asked in, both go out together and the alert says nobody was asked first, as they did before
         B-017: holding the alert would tell staff later than that (review of P3BH: someone last seen at 100 s, a track
         found there at 110 s, first read on the floor with a fast drop at 145 s, waits of 20 s and 30 s). It only ever
-        brings a question and an alert sooner: nothing here starts a concern, ends one or puts one off."""
+        brings a question and an alert sooner: nothing here starts a concern, ends one or puts one off. Someone looking,
+        for the whole room, before its own clock would have asked it, puts it back to its own clock (acknowledge)."""
         if watch.stage != OK:
             return
         spots = [(seen_ms, fell) for spot_x, spot_y, seen_ms, fell in self.blind_spots
@@ -476,7 +485,15 @@ class CareWatch:
         not yet asked about was silenced with it (review of 11/23, B-050). Someone still on the floor is asked about
         again from ACK_HOLD_MS on, as if they had just gone down: "They are OK" pressed by mistake, or staff gone to
         call an ambulance, kept the floor quiet for as long as they lay there. Others are quiet until they move.
-        Switched off (reason "off"), every track is quiet until it moves."""
+        Switched off (reason "off"), every track is quiet until it moves.
+
+        It is pressed for the room, not for one concern. A concern asked about only because its clock was brought back
+        to a place or a fall seen as the radar went blind (own_still_ms), which its own clock and its own waits, as
+        before B-017, had not yet come to, may be someone else than whoever was looked at. Before B-017 it was not asked
+        yet, so this passed it by: held ACK_HOLD_MS, it was asked and told of minutes later than that (review of P3BH: a
+        third concern looked at, 1 m away, put off someone found down at 50 s from being told at 170 s). So it goes back
+        to just that, its own clock and waits, with nothing borrowed, and is asked and told of when it would have been
+        (_own_clock). Asked about on its own clock, it is held as above."""
         notes = []
         if self.called_ms is not None:
             notes.append(("care.cleared", {**self._voice_detail(), "reason": reason}))
@@ -503,6 +520,9 @@ class CareWatch:
                 continue
             if watch.stage != OK:
                 notes.append(("care.cleared", {**self._detail(track, watch), "reason": reason}))
+                if reason != "off" and self._asked_early(watch, watch.seen_ms if t_ms is None else t_ms):
+                    self._own_clock(watch)   # not held, not let go even if out of sight: as before B-017
+                    continue
                 watch.stage = OK
             watch.acked = True
             if watch.floor and reason != "off":
@@ -521,6 +541,21 @@ class CareWatch:
                 # which is asked about as anyone on the floor is
                 del self.watches[track]
         return notes
+
+    def _asked_early(self, watch, t_ms):
+        """Asked about (or told of) only on a clock brought back to a place or a fall seen as sight was lost: by its own
+        clock and its own waits, as before B-017 (own_still_ms, _limits own), its question was not yet due at t_ms."""
+        return watch.own_still_ms is not None and t_ms - watch.own_still_ms < self._limits(watch, own=True)[0]
+
+    @staticmethod
+    def _own_clock(watch):
+        """Back to what its own readings say, as before B-017: not asked about, on its own clock and its own waits, with
+        no place, no fall it may be, and no time to answer borrowed from either (acknowledge)."""
+        watch.stage = OK
+        watch.still_ms, watch.own_still_ms = watch.own_still_ms, None
+        watch.ask_first, watch.asked_ms, watch.fell_there, watch.related = False, None, False, []
+        watch.up_ms = watch.moved_ms = None
+        watch.said_fine = watch.wave_noted = False
 
     def waved(self, track):
         """A wave from someone upright says they are fine. From the floor, or once staff have been told, it may be a call
@@ -636,6 +671,7 @@ class CareWatch:
             watch.acked = watch.rose = watch.blind_fall = watch.fell_there = watch.ask_first = False
             watch.floor_ms, watch.jump, watch.own_still_ms, watch.asked_ms = None, 0.0, None, None
             watch.related, watch.waved_ms = [], None
+            watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt = None, False, False
             return []
         watch.moved_ms = watch.moved_ms or t_ms
         if t_ms - watch.moved_ms < CLEAR_MS:
@@ -656,10 +692,11 @@ class CareWatch:
         exceptions, each because holding the alert back would tell staff later than they were told before: when its own
         clock and its own waits, as they were before B-017 (own_still_ms), say staff are told by now, they are, and in
         the very pass of its question the alert says nobody was asked first, as B-004 does after a stall; and a track
-        found on the floor where a fall was seen as sight was lost (related) is told of no later than that fall. A
-        concern on its own clock keeps it, asked about yet or not: both waits passed at once, a Hub stalled or its waits
-        brought down by a fast drop on someone still a while, it asks and tells in one pass, unasked (B-004), as it
-        always did."""
+        found on the floor where a fall was seen as sight was lost (related) is told of no later than that fall, and in
+        the pass of its own first question it says nobody was asked first all the same, and that the fall was asked
+        about (related_asked): asking about the one is not asking about the other. A concern on its own clock keeps it,
+        asked about yet or not: both waits passed at once, a Hub stalled or its waits brought down by a fast drop on
+        someone still a while, it asks and tells in one pass, unasked (B-004), as it always did."""
         check_ms, alert_ms = self._limits(watch)
         still_ms = t_ms - watch.still_ms
         notes = []
@@ -681,11 +718,14 @@ class CareWatch:
                 return notes
             watch.stage = ALERT
             alert = {**self._detail(track, watch), "still_s": round(still_ms / 1000)}
-            if asked_now and not any(fall.stage != OK for fall in self._falls(watch)):
+            if asked_now:
                 # Both times passed while nothing ran (the computer asleep, the Hub stalled), or its waits came down
                 # past both: the alert is not held back, but it says nobody was asked first (review of 11/23, B-004).
-                # Not for a track found down where a fall already asked about was: the room was asked, about that fall
+                # So too for a track found down where a fall already asked about was: that question was about someone
+                # who may be them or not, and the alert says only that (related_asked; review of P3BH)
                 alert["unasked"] = True
+                if any(fall.stage != OK for fall in self._falls(watch)):
+                    alert["related_asked"] = True
             notes.append(("care.alert", alert))
         elif due and watch.lost:
             # Asked about, then out of sight, off the floor and not stopped abruptly: by the time an alert would come it
@@ -879,6 +919,36 @@ class CareWatch:
         self.watches[track] = kept
         return [self._carried(track, kept, key)] if kept.stage != OK else []
 
+    @staticmethod
+    def _lying_there(watch, low, up, dropped, t_ms, inside_ms):
+        """In a drawn bed or sofa area, by the frame's point, and not yet read on the floor outside it: is this someone
+        lying there, whose watch is kept as it is (frame)? Read low there, they are, from then on, and nothing of the
+        floor's is said while they stay. Kept so as long as a floor reading there was kept to the floor rules before
+        B-017: for good with a drop, an abrupt stop or a question open (low_in_down), otherwise SOFA_GRACE_MS into the
+        area. Read on the floor outside it then, the floor rules go on from the watch's own clock, with that evidence,
+        as they did before (review of P3BH); later, the watch is made afresh as it was before. Sat or stood up there,
+        lying there is over, and so is the clock kept for it. inside_ms: how long the track has been in the area."""
+        if up:
+            watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt = None, False, False
+            return False
+        if low and watch.low_in_ms is None:
+            watch.low_in_ms = t_ms
+            # a stop just before counts as it did with the floor read then (ABRUPT_CARRY_MS, B-024)
+            watch.low_in_abrupt = watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS
+        if watch.low_in_ms is None:
+            return False
+        # an abrupt stop is kept with the lying, not on the watch: as it is, the watch is someone down, kept over a gap
+        # and told of without frames (tick), lying in the area
+        watch.low_in_abrupt = watch.low_in_abrupt or watch.abrupt
+        watch.abrupt = False
+        watch.dropped = watch.dropped or dropped
+        watch.low_in_down = watch.low_in_down or watch.dropped or watch.low_in_abrupt or watch.stage != OK
+        if watch.low_in_down or inside_ms < SOFA_GRACE_MS:
+            return True
+        # lying there that long with no fall seen: made afresh, as before
+        watch.low_in_ms, watch.low_in_abrupt = None, False
+        return False
+
     def frame(self, targets, motion, resting, t_ms, leaving=lambda x, y: False, posture=lambda track: None,
               dropped=lambda track: False, heard=lambda track: True, lying_area=lambda x, y: None, raw=0,
               dropped_at=lambda track: None):
@@ -958,6 +1028,20 @@ class CareWatch:
             # down outside an area for SOFA_GRACE_MS: what was read outside it, not time spent in it (review of P3L)
             kept_down = watch.floor and (watch.stage != OK or watch.dropped or watch.abrupt or (
                 watch.low_out_ms is not None and watch.low_out_ms - watch.floor_ms >= SOFA_GRACE_MS))
+            if area and not watch.floor and self._lying_there(watch, posture(track) == FLOOR,
+                                                              posture(track) in OFF_THE_FLOOR and heard(track),
+                                                              dropped(track), t_ms, t_ms - inside_since):
+                # Read low in the area, and not on the floor outside it: lying there, which the bed and sofa rules see
+                # to, and nothing of the floor's is said, however long. The watch is kept, its clock and what it saw of
+                # a fall with it: made afresh at every frame from AREA_ENTER_MS on, someone low across the line, there
+                # at 0 s with a drop and outside at 2 s, was asked about and told of 2 s later than before B-017, from
+                # when they crossed (review of P3BH). A question open as they lay down there is the area's now.
+                if t_ms - inside_since >= AREA_ENTER_MS and watch.stage != OK:
+                    notes.append(("care.cleared", {**self._detail(track, watch), "reason": "in_bed" if area == "bed" else "on_sofa"}))
+                    watch.stage, watch.asked_ms, watch.up_ms, watch.moved_ms = OK, None, None, None
+                if posture(track) == FLOOR:
+                    watch.x, watch.y = x, y   # where they are lying, should they be read on the floor beside it
+                continue
             if area and t_ms - inside_since >= AREA_ENTER_MS and not kept_down:
                 if watch.floor and t_ms - inside_since < SOFA_GRACE_MS:
                     # Read low outside the line moments ago, and in the area since for less than SOFA_GRACE_MS: what was
@@ -1024,12 +1108,14 @@ class CareWatch:
             # sofa area (review of P3BH; 11/21 23:57). Someone read on the floor outside, who then drifts in, keeps them
             # as ever (B-006). This is rarer than before, in the drawn areas only, as the user chose: "沙发区一律不按地上算"
             # (11/21), and for beds on 11/24. Their clock goes on: read on the floor once outside, they are asked about
-            # and told of from when they stopped, the time in the area counted.
+            # and told of from when they stopped, the time in the area counted, with the drop or stop seen there, as
+            # before B-017 (_lying_there).
             first_floor = posture(track) == FLOOR and not watch.floor and not area
             if first_floor:
                 watch.floor, watch.floor_ms = True, t_ms
-                if watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS:
+                if watch.low_in_abrupt or (watch.abrupt_ms is not None and t_ms - watch.abrupt_ms <= ABRUPT_CARRY_MS):
                     watch.abrupt = True
+                watch.low_in_ms, watch.low_in_down, watch.low_in_abrupt = None, False, False
             watch.dropped = watch.dropped or dropped(track)
             if first_floor:
                 # this frame's drop in: its waits are final (review of P3BF)
@@ -1047,6 +1133,12 @@ class CareWatch:
                 watch.lost = True
                 if t_ms - watch.seen_ms > RETURN_MS:
                     del self.watches[track]
+                continue
+            if watch.low_in_ms is not None and watch.stage == OK:
+                # lying in a drawn bed or sofa area as the track went: kept, with its clock, as a floor reading there
+                # was before B-017, for should they be found on the floor outside it (its number back, _adopt); nothing
+                # is said of it meanwhile (_lying_there)
+                watch.lost = True
                 continue
             passing = watch.stage == OK and not self._down(watch) and t_ms - watch.still_ms < self._limits(watch)[0] / 4
             # by a way out: walked out. Never someone read on the floor, nor someone stopped abruptly once asked about:
