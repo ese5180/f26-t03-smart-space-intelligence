@@ -16,10 +16,11 @@ def _lms(*args, timeout=120):
                           timeout=timeout, creationflags=flags)
 
 
-# What CreateProcess itself answers when it makes no process: the file or its folder not found, no access, not a
-# program Windows can run, run as administrator needed, blocked by policy. Popen also raises after a process is made
-# (closing the parent's pipe and thread handles: the handle is invalid, and the like), and then what became of the
-# load is not known (review of P3BB).
+# The Windows errors that, from Popen, are taken to mean no process was made: the file or its folder not found, no
+# access, not a program Windows can run, run as administrator needed, blocked by policy. A guard on how CPython makes
+# a process on Windows now, not a mark of where the error came from: Popen also raises after a process is made
+# (closing the parent's pipe and thread handles: the handle is invalid, and the like), and any other error leaves what
+# became of the load not known (reviews of P3BB, P3BC).
 NOT_STARTED = {2, 3, 5, 193, 216, 740, 1260}
 
 
@@ -62,11 +63,25 @@ def loaded(url, model):
     return False
 
 
-def ensure(url, model, identifier=None, before_load=None, not_started=None):
+def _stop_waiting(process):
+    """An lms process not waited out: told to stop, and read for at most 5 s more. Whatever goes wrong here is let be:
+    what became of the load stays not known, and an error here ended the voice's model task (review of P3BC)."""
+    try:
+        process.kill()
+    except OSError:
+        pass
+    try:
+        process.communicate(timeout=5)
+    except Exception:   # noqa: BLE001 - its time out, its pipes closed, or the wait failed again
+        pass
+
+
+def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
     """Starts LM Studio's server and loads the model on the GPU, under identifier (the model's own name if none), if it
     is not loaded under it. Returns None, or what went wrong. Only at this computer's own LM Studio: a model already
-    loaded at another address is used as it is. before_load is called just before lms load is run, and only then; and
-    not_started after it when Windows made no lms load process at all (review of P3BA)."""
+    loaded at another address is used as it is. before_load is called just before lms load is run, and only then;
+    not_started after it when Windows made no lms load process at all (review of P3BA); finished once lms load has
+    ended and been waited out, and only then is what LM Studio's list says the end of it (review of P3BC)."""
     name = identifier or model
     if loaded(url, name) is True:
         return None
@@ -93,14 +108,13 @@ def ensure(url, model, identifier=None, before_load=None, not_started=None):
     try:
         out, err = process.communicate(timeout=120)
     except subprocess.TimeoutExpired as exc:
-        process.kill()
-        try:
-            process.communicate(timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        _stop_waiting(process)
         return f"LM Studio did not answer: {exc}"
     except OSError as exc:
+        _stop_waiting(process)
         return f"lms load was started, and waiting for it failed: {exc}"
+    if finished is not None:
+        finished()
     return None if loaded(url, name) is True else (err or out or "the model did not load").strip()[-200:]
 
 

@@ -501,7 +501,7 @@ class LmStudio:
             # it. Where lms does not load, with no lms, or with LM Studio's server not starting, nothing is loaded by this
             # Hub, and nothing goes on its account: such a record could never be let go, and stopped every loading
             # after it (review of P3AZ)
-            started, fresh = [], []
+            started, fresh, ended = [], [], []
 
             def loading():
                 if (url, own) not in self.held():
@@ -514,12 +514,16 @@ class LmStudio:
                 started.clear()
                 if fresh:
                     self._hold(url, own, False)
-            problem = lmstudio.ensure(url, model, identifier=own, before_load=loading, not_started=not_started)
+            problem = lmstudio.ensure(url, model, identifier=own, before_load=loading, not_started=not_started,
+                                      finished=lambda: ended.append(True))
             if problem is None:
                 self._hold(url, own, True)   # loaded under this run's own name: this run's, however it came to be
                 self._serve(url, model, own)
-            elif started and lmstudio.loaded(url, own) is False:
-                self._hold(url, own, False)   # none of it loaded: nothing of its own to let go
+            elif started and ended and lmstudio.loaded(url, own) is False:
+                # lms load ended, waited out, and the list read says it is not there: nothing of its own to let go.
+                # Not waited out (its wait failed, or its time ran out), a list without it said nothing: the load could
+                # still come (review of P3BC)
+                self._hold(url, own, False)
             return problem
 
     def release(self, url, model):

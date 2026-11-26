@@ -265,6 +265,31 @@ class LmStudioListAndAddress(unittest.TestCase):
                 self.assertEqual(calls, said, start)
         waits_too_long.kill.assert_called_once()   # a load past its time is stopped, as subprocess.run did
 
+    def test_a_load_is_said_finished_only_once_waited_out_and_its_stopping_never_escapes(self):
+        """Review of P3BC: kill() raising left the load function, and ended the voice's model task; and the second
+        wait running out too, or failing, is let be. finished() comes only once lms load was waited out."""
+        ended = mock.Mock(**{"communicate.return_value": ("", "")})
+        kill_fails = mock.Mock(**{"communicate.side_effect": [lmstudio.subprocess.TimeoutExpired("lms", 120), ("", "")],
+                                  "kill.side_effect": OSError(5, "Access is denied")})
+        both_time_out = mock.Mock(**{"communicate.side_effect": lmstudio.subprocess.TimeoutExpired("lms", 5)})
+        wait_fails_twice = mock.Mock(**{"communicate.side_effect": OSError(6, "The handle is invalid")})
+        cases = ((ended, ["before", "finished"]), (kill_fails, ["before"]), (both_time_out, ["before"]),
+                 (wait_fails_twice, ["before"]))
+        with mock.patch.object(lmstudio, "LMS", mock.Mock(exists=lambda: True)), \
+                mock.patch.object(lmstudio, "loaded", return_value=False), \
+                mock.patch.object(lmstudio, "_lms", return_value=mock.Mock()):
+            for process, said in cases:
+                calls = []
+                with mock.patch.object(lmstudio.subprocess, "Popen", return_value=process):
+                    problem = lmstudio.ensure(self.URL, "m", identifier="s2i-hub-1-r-m",
+                                              before_load=lambda: calls.append("before"),
+                                              not_started=lambda: calls.append("not started"),
+                                              finished=lambda: calls.append("finished"))
+                self.assertIsInstance(problem, str)
+                self.assertEqual(calls, said, process)
+        kill_fails.kill.assert_called_once()
+        wait_fails_twice.kill.assert_called_once()   # a wait that failed is stopped too
+
     def test_this_computers_own_lm_studio_is_127_0_0_1_or_localhost_at_1234(self):
         self.assertTrue(lmstudio.this_computers("http://127.0.0.1:1234/v1"))
         self.assertTrue(lmstudio.this_computers("http://localhost:1234"))
@@ -300,11 +325,13 @@ class LmStudioAccount(unittest.TestCase):
         self.offline = set()     # addresses where nothing can be read
         self.released, self.loads = [], []
 
-        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
             if before_load is not None:
                 before_load()
             self.loads.append(identifier or model)
             self.loaded.add(identifier or model)
+            if finished is not None:
+                finished()
 
         def release(url, name):
             self.released.append(name)
@@ -396,7 +423,7 @@ class LmStudioAccount(unittest.TestCase):
         nothing else is loaded under (review of P3AY)."""
         seen = []
 
-        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
             before_load()
             seen.append(self.written())   # as lms load runs
         with mock.patch.object(lmstudio, "ensure", ensure):
@@ -435,7 +462,7 @@ class LmStudioAccount(unittest.TestCase):
         self.offline.add(other)                    # that LM Studio not running: nothing can be read there
         real = lmstudio.this_computers
 
-        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
             if not real(url):
                 return "the Hub loads models only into this computer's own LM Studio"
             before_load()
@@ -463,7 +490,7 @@ class LmStudioAccount(unittest.TestCase):
         stayed on the account when the list could not be read, and stopped every loading after it."""
         self.offline.add(self.URL)
 
-        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
             before_load()
             not_started()
             return "lms load could not be run: [WinError 5] Access is denied"
@@ -477,7 +504,7 @@ class LmStudioAccount(unittest.TestCase):
         self.loaded.discard(self.own("a"))
         self.offline.add(self.URL)
 
-        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
             before_load()
             not_started()
             return "lms load could not be run"
@@ -495,10 +522,30 @@ class LmStudioAccount(unittest.TestCase):
         with mock.patch.object(llamaserver, "process_started", return_value=None):
             self.assertIsNone(llamaserver.record_name(), "no start read, no record")
 
+    def test_a_load_not_waited_out_stays_on_the_account_whatever_the_list_says(self):
+        """Review of P3BC: its wait failed or its time ran out, and a list read without it took it off the account; the
+        load could still come after."""
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
+            before_load()
+            return "lms load was started, and waiting for it failed"   # no finished()
+        with mock.patch.object(lmstudio, "ensure", ensure):   # the list read: it is not there (yet)
+            self.backend.ensure(self.URL, "a")
+        self.assertEqual(self.backend.held(), [(self.URL, self.own("a"))])
+
+    def test_a_load_that_ended_and_is_not_listed_comes_off_the_account(self):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
+            before_load()
+            finished()
+            return "the model did not load"
+        with mock.patch.object(lmstudio, "ensure", ensure):
+            self.backend.ensure(self.URL, "a")
+        self.assertEqual(self.backend.held(), [])
+        self.assertIsNone(self.written())
+
     def test_an_lms_load_run_whose_end_is_not_known_stays_on_the_account(self):
         self.offline.add(self.URL)
 
-        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
             before_load()
             return "LM Studio did not answer: timed out"   # lms load ran, and what became of it is not known
         with mock.patch.object(lmstudio, "ensure", ensure):
@@ -518,7 +565,7 @@ class LmStudioOneAtATime(unittest.TestCase):
         backend = LmStudio()
         gate, said = threading.Event(), []
 
-        def ensure(url, model, identifier=None, before_load=None, not_started=None):
+        def ensure(url, model, identifier=None, before_load=None, not_started=None, finished=None):
             before_load()
             said.append("loading")
             gate.wait(2)
