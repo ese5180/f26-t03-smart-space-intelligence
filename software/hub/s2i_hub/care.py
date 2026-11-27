@@ -657,6 +657,10 @@ class CareWatch:
         never relaxed the floor rules: someone at a desk, read as on the floor, said "我没事", was told "你好像还在地上"
         and asked again, the alert still to come ("我说了我没事，他还一直再报警"). others: as for acknowledge.
 
+        Whoever says it: the node cannot tell, and "I'm fine" from anyone in the room ends the concerns of everyone in it,
+        someone else down and not answering included. That is the user's decision (11/27, on being told exactly that
+        in the review of P3CO: "这个是我要的"): someone in the room who speaks for it is there with them.
+
         "help" tells staff at once about everyone being asked after, and with nobody of concern on the radar it raises an
         alert of its own, since the radar may simply not see them."""
         notes = []

@@ -93,6 +93,8 @@ class Assistant:
         self.unprompted_ms = None    # when it last asked that about a call said to nobody in particular
         self.refused_ms = None       # when the answer to it was no
         self.confirm_pending = None  # that question is to be said; the wait for its answer starts once it has been
+        self.confirm_in_question = False   # the model heard a call while it asked after someone: the next question is
+                                           # "shall I call the staff?", and it is asked even if the concern ends first
         self.stretch_ms = None       # when the stretch of speech being heard (or last heard) began
         self.quiet_ms = 0            # when that speech stopped; None while someone is speaking
         self.stopped_ms = None       # when someone last stopped speaking, if anyone has
@@ -169,6 +171,7 @@ class Assistant:
     def _raise_alarm(self, now):
         """"Staff are told", then the siren."""
         self.alarm, self.siren_on = True, False
+        self.confirm_in_question = False   # staff are told: "shall I call the staff?" is not asked after the alarm
         self.keyword_ms = None   # a name heard just before says nothing over "staff are told"
         self.question_ms = None   # a question this cuts off is asked again once the alarm is quiet (see _maybe_ask)
         # A question said before keeps its wait: it is asked again once the siren is over, never under it (fourteenth
@@ -218,6 +221,7 @@ class Assistant:
         self.siren_ms = self.told_ms = self.question_ms = None
         self.remind_pending = False
         self.check_seen_ms = self.confirm_saying_ms = None
+        self.confirm_in_question = False
         self.asked_about, self.question_about, self.announced = set(), set(), set()
 
     def sync(self, open_now, now):
@@ -244,7 +248,14 @@ class Assistant:
         alerts = {key for key, stage in self.concerns.items() if stage == "alert"}
         self.announced &= alerts
         if not self.concerns:
+            unasked = self.confirm_in_question and self.confirming_ms is None
             self._calm()
+            if unasked and self.voice["enabled"]:
+                # The model heard a call while it asked, and the concern ended (up, moving) before "shall I call the
+                # staff?" was said: getting up takes nothing back, so it is asked now, once, as for a call said to
+                # nobody (review of P3CO). Said already, its answer is waited for there (confirming_ms, _heard).
+                self.unprompted_ms, self.confirm_pending = now, True
+                self._say_pieces([("confirm_help", None)], self._lang())
             return
         if self.alarm and not alerts:
             loud = self._loud(now)
@@ -282,25 +293,30 @@ class Assistant:
         self.answered, self.asks = False, 0
         self._ask(now)
 
-    def _ask(self, now, key=None):
-        """key: what is asked, if not the question or the question again ("confirm_help": _care_answer)."""
+    def _ask(self, now):
+        """The question, the question again, or, once the model heard a call in an answer, "shall I call the staff?"
+        (confirm_in_question, _care_answer)."""
         self.question_about = {key for key, stage in self.concerns.items() if stage == "check"}
         self.question_ms = now
         self._interrupt()
         self.keyword_ms = None   # a name heard just before says nothing over the question
         self.asks += 1
         self.asked_ms = None
-        key = key or ("ask" if self.asks == 1 else "ask_again")
+        confirm = self.confirm_in_question
+        key = "confirm_help" if confirm else "ask" if self.asks == 1 else "ask_again"
         self.act.warm()   # the answer may need the language model, loaded when asking in energy saving (11/25)
-        self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked, quiet=self.asking_softly)
+        self.act.say(key, self._lang(), chime=self.asks == 1, then=lambda: self._asked(confirm), quiet=self.asking_softly)
 
-    def _asked(self):
+    def _asked(self, confirm=False):
         """Called once the question has been said; the wait for an answer starts then, and only now are its checks
-        asked about."""
+        asked about. confirm: it was "shall I call the staff?", whose yes ("好", "嗯", "叫吧") is waited for from now,
+        as after one said to nobody (CONFIRM_MS), even if the concern ends meanwhile."""
         self.asked_about |= self.question_about & set(self.concerns)
         self.question_ms = None
         if self.asking:
             self.asked_ms = self._clock
+        if confirm and self.confirm_in_question:
+            self.confirming_ms = self._clock
 
     def _answered(self):
         """An answer came, or a call: nothing more is asked about the concerns open now."""
@@ -754,6 +770,7 @@ class Assistant:
         and the siren then speak for it. Said over them, "help" cut "told" off and the siren never came (fifth review:
         the Hub turns a spoken call into an alert at once)."""
         raises = self.raises
+        self.confirm_in_question = False   # staff are being told: nothing left to confirm, even once the concern ends
         self.act.spoken("help")
         self._answered()
         self.confirming_ms = self.confirm_pending = None
@@ -801,6 +818,14 @@ class Assistant:
 
     async def _care_answer(self, said, text, lang, reply_lang, woke, now):
         """What was said while the Hub asks after someone (or has called staff): an answer, which needs no name."""
+        confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
+        if confirming and not self.alarm and self._yes_or_no(said).kind == U.HELP:
+            # yes to "shall I call the staff?", asked because the model heard a call: "好", "嗯", "叫吧", as after one
+            # said to nobody, not only the question's narrower yes (review of P3CO)
+            meaning = U.Meaning(U.HELP)
+            self._note(meaning, text, lang, woke)
+            self._call_for_help(reply_lang)
+            return meaning
         meaning = U.by_rules(said, asking=True)
         by_rules = meaning.kind
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:
@@ -813,21 +838,22 @@ class Assistant:
                 meaning = better
         retired = getattr(self.act, "retired", None)
         if (meaning.kind == U.HELP and by_rules != U.HELP and not self.alarm and self.asking
-                and (self.question_ms is not None or self.asks < self.voice["max_asks"])
-                and not (callable(retired) and retired() is True)):
+                and self.asks < self.voice["max_asks"] and not (callable(retired) and retired() is True)):
             # Only the model heard a call in it: asked whether to call staff, as for one said to nobody (confirm_help),
             # not told at once. "那我要走腿。", said to someone else in the room, raised the alarm (11/27). A call is never
-            # let go this way: unanswered, the Hub tells staff when the question's own wait is over (care.py); with no
-            # question left to ask, or none that can be asked here any more (the speaker moved on: act.retired), it
-            # tells them, as before.
+            # let go this way: the next question is that one, after the one being said now, or once they stop speaking,
+            # or as soon as the concern ends (_settle); unanswered, the Hub tells staff when the question's own wait is
+            # over (care.py). With no question left to ask, or none that can be asked here any more (the speaker moved
+            # on: act.retired), it tells them, as before.
             asked = U.Meaning(U.UNCLEAR, source="llm_help")
             self._note(asked, text, lang, woke)
+            self.confirm_in_question = True
             if self.question_ms is not None:
-                return asked   # said before the question now being said, which asks it anyway
+                return asked   # said before the question now being said: asked after it (_ask)
             if not self._quiet(now) or self._reminding(now):
-                self.asked_ms = now - ANSWER_WAIT_MS   # asked again as soon as they stop speaking
+                self.asked_ms = now - ANSWER_WAIT_MS   # asked as soon as they stop speaking
             else:
-                self._ask(now, key="confirm_help")
+                self._ask(now)
             return asked
         self._note(meaning, text, lang, woke)
         if meaning.kind == U.HELP:
@@ -967,6 +993,8 @@ class Assistant:
             # An answer: the Hub ends every question and alarm in the room (Hub._end_concerns, 11/27), and the alarm here
             # with them (care, _settle), so whether there was one is taken first
             was_alarm = self.alarm
+            # a "shall I call the staff?" waiting for its answer has it: no, and not asked again once the concern ends
+            self.confirm_in_question, self.confirming_ms, self.confirm_pending = False, None, None
             notes = self.act.spoken("fine")
             ended = [detail for kind, detail in notes if kind == "care.cleared"]
             if self.alarm:

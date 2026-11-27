@@ -987,7 +987,7 @@ class Hub:
         the day's insights failing (a full disk at midnight) skipped the rest of the batch, and staff were never told of an
         alert, nor told again (review of 11/23, B-009)."""
         director = self.directors.get(state.id)
-        fine_told = False   # staff told once that "I'm fine" ended the alarms they had, however many it ended
+        fine_told = []   # whether each alarm "I'm fine" ended was the rehearsal's: staff are told once, after the batch
         for kind, detail in notes:
             if kind == "care.cleared" and detail.get("alert") is None:
                 # the end of a concern an alert was sent for says which alert it ended: looked at, a later fall's had
@@ -1035,11 +1035,9 @@ class Hub:
                 steps.append(("routine", self._send_routine, state, kind, detail))
             if kind == "care.waved":
                 steps.append(("wave", self._send_wave, state))
-            if (kind == "care.cleared" and detail.get("reason") == "said_fine" and detail.get("alert") is not None
-                    and not fine_told):
+            if kind == "care.cleared" and detail.get("reason") == "said_fine" and detail.get("alert") is not None:
                 # staff were told, and the person said out loud they are fine, which ended the alarm (_end_concerns)
-                fine_told = True
-                steps.append(("staff", self._send_fine, state, rehearsal))
+                fine_told.append(rehearsal)
             if calling:
                 steps.append(("spoken", self._send_spoken, state, "They are still calling for help.", True, now, raised))
             if self.voice and kind.startswith("care."):
@@ -1056,6 +1054,10 @@ class Hub:
                 steps.append(("drill", self.drill.care, kind, now))
             for part, work, *args in steps:
                 self._guarded(f"{kind} ({part})", work, *args)
+        if fine_told:
+            # once for all the alarms "I'm fine" ended, as a rehearsal's only if every one of them was: the first one's
+            # kind decided it, and a real alarm ended beside a rehearsal's was told of as the rehearsal (review of P3CO)
+            self._guarded("care.cleared (staff)", self._send_fine, state, all(fine_told))
 
     def _call_again_due(self, gateway_id, now):
         """Whether staff are told again that someone is still calling: at most once every CALLED_AGAIN_EVERY_MS for a
@@ -1101,10 +1103,11 @@ class Hub:
             # the person rehearsing, under the track the care watch gave them: in this room and this rehearsal only,
             # another room's track of the same number was taken for them (review 12, B-038)
             self.drill_person = detail.get("track")
-        if detail.get("voice") == "help" or kind == "care.called_again":
+        if (detail.get("voice") == "help" and kind not in ("care.cleared", "care.unknown")) or kind == "care.called_again":
             # a call for help out loud: everyone in this room being asked after or told of, or down, is real from now on
             # to the end of their concern; it said nothing of whom. Told again, the rehearsal's alarm stayed the
-            # rehearsal's, and its reminder went out as one (review of P3Z)
+            # rehearsal's, and its reminder went out as one (review of P3Z). Not its end: ended by "I'm fine", it was
+            # opened again, and the page stayed in the alarm (review of P3CO)
             self._make_real(state)
             self.help_open.add(state.id)
             owners[key] = False
@@ -1118,9 +1121,9 @@ class Hub:
         owned = owners.get(key, False)
         if kind in ("care.cleared", "care.unknown"):
             owners.pop(key, None)
-        if kind == "care.cleared" and detail.get("reason") == "acknowledged":
-            # someone looked: a call for help is answered. A rule switched off is not: the night rule off ended it,
-            # and the fall after went out as the rehearsal's (review of P3AC)
+        if kind == "care.cleared" and detail.get("reason") in ("acknowledged", "said_fine"):
+            # someone looked, or said out loud they are fine: a call for help is answered. A rule switched off is not:
+            # the night rule off ended it, and the fall after went out as the rehearsal's (review of P3AC)
             self.help_open.discard(state.id)
             self.help_raised.pop(state.id, None)
         return owned

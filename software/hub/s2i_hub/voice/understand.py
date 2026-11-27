@@ -191,9 +191,11 @@ LEADING_YES_NO = re.compile(r"^(\s*\b(no(?!\s+(worries|necesito|se|te|pasa|need|
 # Saying again that they are fine, as they said before: "我说了我没事", "我都说了没事了", "我说：“我没事。”", "I said I'm
 # fine", "I told you I'm okay". Only at the start and only them saying it: "谁说我没事", "我没说我没事" and "我说他没事"
 # are not plainly fine, and "我说没事是骗你的" is a call (RETRACT, before this). On 11/27 "我说：“我没事。”" was no answer,
-# and the question went on.
-SAID_ALREADY = re.compile(r"^\s*我?(都|刚|刚才|刚刚|已经|早就|早)?(跟你|和你|对你)?(说|讲)(了|过)?(了)?|"
-                          r"^\s*(i\s+)?(already\s+|just\s+)?(said|told\s+you)(\s+that)?(?=\s)", re.I)
+# and the question went on. What follows must be them, or the words for fine themselves: "我说你没事", "我说，你现在没事"
+# speak of someone else (review of P3CO).
+_SAID_THEM = r"(?=\s*(我|没事|没关系|不要紧|没问题|还行|还好|挺好|好着呢|好得很|不用|不需要|起来))"
+SAID_ALREADY = re.compile(r"^\s*我?(都|刚|刚才|刚刚|已经|早就|早)?(跟你|和你|对你)?(说|讲)(了|过)?(了)?" + _SAID_THEM + "|"
+                          r"^\s*(i\s+)?(already\s+|just\s+)?(said|told\s+you)(\s+that)?(?=\s+(i'?m|i\s+am|i\b|fine|okay|ok\b))", re.I)
 
 
 def only_fine(said):

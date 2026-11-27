@@ -555,6 +555,38 @@ class SpokenAnswerHubTests(unittest.TestCase):
             self.assertEqual(len(sent), 2)
         self.assertEqual(sorted(entry["kind"] for entry in self.hub.timeline.list("gw-1")), ["care.alert", "care.cleared"])
 
+    def test_fine_ends_a_call_for_help_left_open_after_its_concern(self):
+        """Review of P3CO: a call during a question, the concern then ended by getting up, the call still open; "I'm
+        fine" ended it, and its own end note opened it again, the page left in the alarm."""
+        state = self.hub.states["gw-1"]
+        state.care.watches[1] = Watch(1.0, 2.0, 0)
+        state.care.watches[1].stage = CHECK
+        with mock.patch.object(state, "kind", "gateway"), \
+                mock.patch.object(self.hub, "_deliver", lambda *args, **kwargs: None):
+            self.hub.spoken("gw-1", "help")
+            ended = [("care.cleared", {**state.care._detail(1, state.care.watches[1]), "reason": "upright"})]
+            del state.care.watches[1]
+            now = self.hub._clock(state, 0)
+            self.hub._notes(state, ended, now)
+            self.assertIn("gw-1", self.hub.help_open, "a call is not taken back by getting up")
+            for _ in range(2):
+                self.hub.spoken("gw-1", "fine")
+                self.assertNotIn("gw-1", self.hub.help_open)
+                self.assertIsNone(self.hub._room_snapshot(state, now)["care"])
+
+    def test_a_real_alarm_ended_beside_a_rehearsals_is_told_of_as_real(self):
+        """Review of P3CO: the first alarm's kind decided the one update; a real one beside a rehearsal's went as the
+        rehearsal's."""
+        state = self.hub.states["gw-1"]
+        for order in ((True, False), (False, True), (True, True)):
+            with self.subTest(order):
+                sent = []
+                notes = [("care.cleared", {"track": n, "floor": True, "reason": "said_fine", "alert": 10 + n}) for n in (1, 2)]
+                with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=list(order)), \
+                        mock.patch.object(self.hub, "_send_fine", lambda state, rehearsal: sent.append(rehearsal)):
+                    self.hub._notes(state, notes, self.hub._clock(state, 0))
+                self.assertEqual(sent, [all(order)])
+
     def test_fine_before_staff_were_told_sends_them_nothing(self):
         """A question ended by "I'm fine": nothing was sent, so nothing is sent of its end."""
         sent = []

@@ -445,7 +445,8 @@ class NotFineTests(unittest.TestCase):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
     def test_what_only_sounds_like_saying_it_again_is_not(self):
-        for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警"):
+        for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警",
+                     "我说你没事", "我说，你现在没事", "我说你已经起来了", "我说你没事，你别报警", "I said you're fine"):
             self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
         for said in ("我说没事是骗你的", "我说没事才怪", "我说了我没事，就是腿疼", "我说我没事，其实我起不来", "我说我没事，我晕倒了",
                      "I said I'm not fine", "I said I am fine but I can't get up", "我说没事，快叫人"):
@@ -1993,14 +1994,67 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(act.done[-2:], [("spoken", "fine"), ("say", "fine", "zh")])
 
     def test_yes_to_the_models_call_tells_staff(self):
+        """Review of P3CO: "好", "嗯", "叫吧" after "shall I call the staff?" were no answer."""
+        for yes in ("要", "好", "好的", "嗯", "叫吧", "可以"):
+            with self.subTest(yes):
+                a, act = self.assistant(understand_with_llm=True)
+                act.llm_answer = U.Meaning(U.HELP, source="llm")
+                a.care("care.check", CHECK, 0)
+                hear(a, "我有点不对劲", 5000)
+                self.assertEqual(self.says(act)[-1], "confirm_help")
+                act.llm_answer = None
+                hear(a, yes, 9000)
+                self.assertIn(("spoken", "help"), act.done)
+
+    def test_the_models_call_heard_while_someone_speaks_is_confirmed_once_they_stop(self):
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        a.hearing(True, 4000)   # still speaking
+        hear(a, "我有点不对劲", 5000)
+        self.assertEqual(self.says(act), ["ask"])
+        a.hearing(False, 6000)
+        a.tick(12_000)
+        self.assertEqual(self.says(act)[-1], "confirm_help", "not the plain question again")
+
+    def test_getting_up_takes_back_no_call_the_model_heard(self):
+        """Review of P3CO: the concern ending (up, moving) while "shall I call the staff?" waited left nothing to ask."""
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        a.hearing(True, 4000)
+        hear(a, "我有点不对劲", 5000)
+        a.hearing(False, 5500)
+        a.care("care.cleared", {**CHECK, "reason": "upright"}, 6000)   # up before it was asked
+        a.tick(8000)
+        self.assertEqual(self.says(act)[-1], "confirm_help", "asked once the concern ended")
+        act.llm_answer = None
+        hear(a, "好", 9000)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_yes_after_the_concern_ended_still_tells_staff(self):
         a, act = self.assistant(understand_with_llm=True)
         act.llm_answer = U.Meaning(U.HELP, source="llm")
         a.care("care.check", CHECK, 0)
         hear(a, "我有点不对劲", 5000)
         self.assertEqual(self.says(act)[-1], "confirm_help")
+        a.care("care.cleared", {**CHECK, "reason": "upright"}, 7000)
+        self.assertEqual(self.says(act).count("confirm_help"), 1, "asked already: not again")
         act.llm_answer = None
-        hear(a, "要", 9000)
+        hear(a, "嗯", 9000)
         self.assertIn(("spoken", "help"), act.done)
+
+    def test_no_to_the_models_call_ends_it_and_nothing_is_asked_after(self):
+        a, act = self.assistant(Act(notes={"fine": [("care.cleared", {**CHECK, "reason": "said_fine"})]}),
+                                understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我有点不对劲", 5000)
+        act.llm_answer = None
+        hear(a, "不用了", 9000)
+        a.care("care.cleared", {**CHECK, "reason": "said_fine"}, 9000)
+        self.assertEqual(self.says(act), ["ask", "confirm_help", "fine"])
+        self.assertNotIn(("spoken", "help"), act.done)
 
     def test_a_call_the_rules_hear_in_an_answer_still_tells_staff_at_once(self):
         a, act = self.assistant(understand_with_llm=True)
