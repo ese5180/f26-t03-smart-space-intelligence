@@ -311,6 +311,7 @@ class Hub:
         self.waived = {}          # gateway id -> this link taken with no IDENTITY: older software, or none in time (B-028)
         self.held = {}            # gateway id -> its packets before its IDENTITY, used once it is taken (B-028)
         self.held_handshake = {}  # gateway id -> its GATEWAY_INFO, BOOT_KEY and RADAR_STATE meanwhile, never pushed out
+        self.coming = set()   # links with an IDENTITY in the read in hand (identity_coming)
         self.arrivals = 0         # numbers every packet as it comes: what is held goes back in that order (B-028), and
                                   # a frame held from before watching came back on is not one of this round's
         self.update_target = None # (gateway id, image) of the last update started over the air
@@ -404,6 +405,8 @@ class Hub:
         self.waived.pop(gateway_id, None)
         self.held.pop(gateway_id, None)
         self.held_handshake.pop(gateway_id, None)
+        state.info_held = False   # answered on the last link, not this one (review of P3CE)
+        self.coming.discard(gateway_id)
         self.gateway_ble.pop(gateway_id, None)   # its address too: the last link's board's (review 11, B-057)
         self.gateway_nodes.pop(gateway_id, None)   # and which nodes it has: the last link's may be another board's (B-154)
         self.unidentified.pop(gateway_id, None)
@@ -536,7 +539,7 @@ class Hub:
         if old and (bound or searching):
             return self._pass_unnamed(state, now)
         if not old and (bound or searching):
-            if searching and now - state.connected_ms >= IDENTITY_SEARCH_MS:
+            if searching and now - state.connected_ms >= IDENTITY_SEARCH_MS and state.id not in self.coming:
                 # one that talks and never says who it is held a searching link for good (review of P3CC)
                 return self._pass_unnamed(state, now, old=False)
             self._keep_held(state, packet, now)
@@ -915,9 +918,16 @@ class Hub:
         # asked again until the link says which board it is: the gateway sends its IDENTITY with every answer, so one
         # lost, or late behind a status, does not keep the room waiting a period or more (review of P3CD). Only one that
         # has answered: an image that does not know the request is asked once, as before, each costing it a rejection
-        if state.kind == "gateway" and not self._link_accepted(state) and state.info_held:
-            return True
+        if state.kind == "gateway" and not self._link_accepted(state):
+            # nor, until it does, by what the last link said: its version asked a BOOT_KEY again of a board that
+            # had not answered on this one (review of P3CE)
+            return bool(state.info_held)
         return state.wants_info()
+
+    def identity_coming(self, gateway_id):
+        """The link has an IDENTITY in the read in hand: it is not passed by for want of one, however the packets ahead
+        of it in that read fall on the wait (review of P3CE)."""
+        self.coming.add(gateway_id)
 
     def _replayed(self, state, packet):
         """What a replay shows of a recorded packet. A recording written by this Hub kept nobody in an area not agreed

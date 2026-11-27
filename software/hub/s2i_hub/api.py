@@ -833,6 +833,16 @@ def create_app(hub):
             if self.writing and board is None and not who.get("serial"):
                 raise gateway_wifi.WifiError("The gateway plugged in by USB did not say which board it is, so it cannot be "
                                              "told from another room's. Nothing was changed. Try again")
+            if self.writing:
+                # a change takes the board for this room before anything is written: another room took it meanwhile by
+                # its IDENTITY over Wi-Fi, and the change still went to a board that room was using (review of P3CE).
+                # Taken here, in one step with that room's taking (Boards.claim), that room is refused it instead
+                if board is None:
+                    board, _ = hub.boards.seen("gateway", who["serial"], int(wall_ms()),
+                                               **({"usb": who["jlink"]} if who.get("jlink") else {}))
+                if not hub.boards.claim(self.gateway, board["id"]):
+                    raise gateway_wifi.WifiError(f"{board.get('name') or 'That gateway'} is another room's gateway. "
+                                                 "Choose that room above to set it up. Nothing was changed")
             super().update(who)
 
     async def wifi_step(gateway, work, kind=None, ssid=""):

@@ -302,6 +302,94 @@ class AskedUntilNamed(unittest.TestCase):
         self.assertGreaterEqual(getattr(H, "IDENTITY_SEARCH_MS", 0), 2 * 10_000 + 5_000)
 
 
+class TakenWhileChanged(unittest.TestCase):
+    """Review of P3CE: room gw-2 changed, over USB, a board no room had; meanwhile room gw-1 took it by its IDENTITY, and
+    the change still went to it."""
+
+    def run_forget(self, taken_first):
+        from fastapi.testclient import TestClient
+        from s2i_hub import gateway_wifi
+        from s2i_hub.api import create_app
+        from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
+        took = []
+
+        class Says(PracticeShell):
+            def __init__(self):
+                super().__init__([Network("Common", "WPA2-PSK", "p1"), Network("Other", "WPA2-PSK", "p2")])
+                self.typed = []
+
+            def run(self, command, answer_s=None, until=None):
+                self.typed.append(command)
+                if command == "s2i diagnostics":
+                    return "Device=AAAA0001 type=s2i-gateway version=0.3.22\r\nuart:~$ "
+                if command == "wifi cred list" and not took:
+                    took.append(hub.boards.claim("gw-1", "gateway:AAAA0001"))   # gw-1 hears its IDENTITY now
+                return super().run(command, answer_s, until)
+        shell = Says()
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            for gid in ("gw-1", "gw-2"):
+                hub.states[gid] = GatewayState(gid, "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            hub.boards.seen("gateway", "AAAA0001", 1)
+            if taken_first:
+                hub.boards.claim("gw-1", "gateway:AAAA0001")
+                took.append(True)
+            hub.wifi = GatewayWifi(lambda: shell)
+            with mock.patch.object(gateway_wifi, "computer_network", lambda: None):
+                answer = TestClient(create_app(hub)).post("/api/wifi/gw-2/forget", json={"ssid": "Common", "seen_serial": "AAAA0001"})
+            slot = hub.boards.boards["gateway:AAAA0001"].get("slot")
+        return answer.status_code, took, slot, 'wifi cred delete "Common"' in shell.typed
+
+    def test_the_room_changing_it_takes_it_first_and_the_other_is_refused_it(self):
+        self.assertEqual(self.run_forget(taken_first=False), (200, [False], "gw-2", True))
+
+    def test_one_another_room_took_first_is_not_changed(self):
+        self.assertEqual(self.run_forget(taken_first=True), (409, [True], "gw-1", False))
+
+
+class ThisLinksWord(unittest.TestCase):
+    def packet(self):
+        from s2i_hub import protocol
+        return {"kind": protocol.GATEWAY_INFO, "version": "0.3.22", "build_id": "3d216da0148aaceebf1f51dcfe4d2180069ffeb3",
+                "confirmed": True, "boot_id": 1, "uptime_s": 5}
+
+    def test_an_identity_in_the_read_in_hand_is_not_lost_to_the_wait(self):
+        """Review of P3CE: at the wait's end, a status read ahead of the IDENTITY in the same batch had it passed by."""
+        from s2i_hub import hub as H
+        refused = []
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            gateways(hub)
+            state = hub.states["gw-2"]
+            hub.sources["gw-2"] = SimpleNamespace(searching=True, refuse=lambda *a: refused.append(a), send=lambda *a, **k: True)
+            state.connected_ms = 0
+            late = getattr(H, "IDENTITY_SEARCH_MS", 10_000) + 1
+            coming = getattr(hub, "identity_coming", None)
+            if coming is None:
+                self.fail("the Hub is not told of an IDENTITY in the read in hand")
+            coming("gw-2")
+            kept = hub._hold(state, self.packet(), late)
+            told_first = list(refused)
+            hub._connection("gw-2", True, "", late)   # a new link: what the last one had in hand is not this one's
+            state.connected_ms = 0
+            hub._hold(state, self.packet(), late)
+        self.assertIsNone(kept)
+        self.assertEqual(told_first, [], "held, not passed by")
+        self.assertEqual(len(refused), 1, "a new link with none in hand is passed by at the wait's end")
+
+    def test_a_new_link_is_asked_again_only_by_its_own_answers(self):
+        """Review of P3CE: the last link's answer, or its version, asked a new link that had not answered."""
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            gateways(hub)
+            state = hub.states["gw-2"]
+            state.info_held, state.version, state.boot_key, state.key_asks = True, "0.3.22", None, 0
+            hub._connection("gw-2", False, "", 1)
+            hub._connection("gw-2", True, "", 2)
+            asked = hub.wants_info("gw-2")
+        self.assertFalse(asked)
+
+
 class SearchedLinksTakeOnlyNamedGateways(unittest.IsolatedAsyncioTestCase):
     """Review of P3CB: with two rooms searching, a gateway that never says which board it is was taken by whichever
     found it, into a room that had another board too."""

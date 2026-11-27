@@ -173,7 +173,11 @@ class GatewaySource:
                     return f"No data for {IDLE_TIMEOUT_S} s"
                 if not data:
                     return "Gateway closed the TCP stream" if announced else BUSY
-                for packet in decoder.feed(data):
+                packets = list(decoder.feed(data))
+                coming = getattr(self.sink, "identity_coming", None)
+                if coming and any(p.get("kind") == protocol.IDENTITY and "invalid" not in p and p.get("serial") for p in packets):
+                    coming(self.gateway_id)   # one later in this read is not lost to the wait (review of P3CE)
+                for packet in packets:
                     if not announced:
                         announced = True
                         self.spoke = True

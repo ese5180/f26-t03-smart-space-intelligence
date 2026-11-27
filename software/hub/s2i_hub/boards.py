@@ -17,6 +17,7 @@ This stops a board being used because it runs S²I's software. It does not stop 
 Bluetooth address: that needs pairing keys on the nodes."""
 import json
 import logging
+import threading
 from pathlib import Path
 
 from . import protocol
@@ -46,6 +47,9 @@ class Boards:
         self.looking = {}     # (gateway board id, kind) -> until when it looks for a new node of that kind
         self.sent = {}        # (gateway state id, kind) -> (binding, sent at)
         self.noted = {}       # (gateway board id, node board id) -> when last noted as waiting or refused
+        # a board is taken for a room by its IDENTITY on the event loop, and by a change over USB on a worker thread:
+        # each look-and-take is one step, so two rooms never both have it (review of P3CE)
+        self.lock = threading.RLock()
         try:
             stored = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
             for board in stored.get("boards", []):
@@ -72,6 +76,10 @@ class Boards:
 
     def seen(self, kind, key, now, **extra):
         """The board of this kind with this key, made and named if it is new. Returns (board, new)."""
+        with self.lock:
+            return self._seen(kind, key, now, **extra)
+
+    def _seen(self, kind, key, now, **extra):
         found = self.boards.get(board_id(kind, key))
         new = found is None
         if new:
@@ -117,6 +125,10 @@ class Boards:
     def claim(self, state_id, gateway):
         """Whether this gateway may be on this link: it is the link's own, or the link has none and the gateway is no
         other link's, and then it becomes the link's own. Forgetting a gateway (Devices, Boards) frees its link."""
+        with self.lock:
+            return self._claim(state_id, gateway)
+
+    def _claim(self, state_id, gateway):
         board = self.boards[gateway]
         own = self.slot_of(state_id)
         if own == gateway:
