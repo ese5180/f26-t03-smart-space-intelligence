@@ -6,6 +6,7 @@
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
 #include <zephyr/mgmt/mcumgr/transport/smp_bt.h>
 #include <zephyr/net/net_event.h>
 #include <zephyr/net/net_if.h>
@@ -54,6 +55,11 @@ static struct k_thread wifi_thread;
 static atomic_t peripheral_connected;
 static atomic_t coex_requested;
 static atomic_t wifi_paused;
+/* Set when this check let go of Wi-Fi to rejoin it and the request was taken; cleared by the next IPv4 address (any
+ * thread), by a pause of the stored-network reconnect, or once the gateway is seen back with an address. Only while it
+ * is set does being offline count towards a restart: a rejoin that came back with an address left probe_misses past
+ * PROBE_MISSES_REJOIN, and a later ordinary drop restarted the gateway (review of P3CI, A2). */
+static atomic_t rejoin_waiting;
 static atomic_t network_ready;
 static atomic_t wifi_connected_once;
 static atomic_t wifi_reconnects;
@@ -135,6 +141,7 @@ enum slot_holder { SLOT_FREE, SLOT_CLOUD, SLOT_HUB };
 #define HUB_SLOT_HOLD_MS (5 * 60 * 1000)   /* a Hub holds it this long after its last image command */
 static K_MUTEX_DEFINE(slot_lock);
 static enum slot_holder slot_holder;
+static bool restart_decided;        /* the router check is restarting the gateway: no image command is taken now */
 static int64_t hub_slot_ms;          /* the Hub's last image command, k_uptime_get() */
 
 #ifdef CONFIG_MEMFAULT_ZEPHYR_FOTA_BACKEND_NCS
@@ -190,16 +197,21 @@ static enum mgmt_cb_return hub_image_command(uint32_t event, enum mgmt_cb_return
 	}
 	bool refused = false;
 
+	bool restarting = false;
+
 	k_mutex_lock(&slot_lock, K_FOREVER);
 	if (slot_holder == SLOT_CLOUD) {
 		refused = true;
+	} else if (restart_decided) {
+		refused = restarting = true;   /* the router check is restarting the gateway (router_restart) */
 	} else {
 		slot_holder = SLOT_HUB;
 		hub_slot_ms = k_uptime_get();
 	}
 	k_mutex_unlock(&slot_lock);
 	if (refused) {
-		LOG_WRN("Hub image command %u refused: a Memfault release is downloading into the second slot", cmd->id);
+		LOG_WRN("Hub image command %u refused: %s", cmd->id,
+			restarting ? "the gateway is restarting" : "a Memfault release is downloading into the second slot");
 		*rc = MGMT_ERR_EBUSY;
 		return MGMT_CB_ERROR_RC;
 	}
@@ -474,6 +486,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 		char text[NET_IPV4_ADDR_LEN];
 		if (addr != NULL) {
 			atomic_set(&network_ready, 1);
+			atomic_clear(&rejoin_waiting);   /* back with an address: a rejoin the router check began is over */
 #ifdef CONFIG_S2I_TRANSPORT
 			s2i_transport_network_state(1);
 #endif
@@ -735,7 +748,9 @@ static uint16_t probe_seq;
 static int64_t next_probe;
 static atomic_t router_rejoins;
 static int rejoin_rounds;   /* rounds the rejoin this check began has waited without an address (B-172) */
-#define HUB_UPLOAD_QUIET_MS 30000   /* a Hub's image upload over Bluetooth is under way while its commands come this often */
+/* A Hub's image upload over Bluetooth counts as under way while its last image command is this recent: longer than the
+ * Hub's 90 s wait for the first answer (ota.py, first_timeout_s=90; review of P3CI, A1). */
+#define HUB_UPLOAD_QUIET_MS 120000
 
 /* Whether the Hub's session was heard within the last round: the network works (B-172). */
 static bool router_hub_heard(void)
@@ -747,20 +762,50 @@ static bool router_hub_heard(void)
 #endif
 }
 
-/* Whether a Hub is writing the second slot over Bluetooth just now: that needs no Wi-Fi, and a restart would cut it. */
+/* Called with slot_lock held. */
+static bool hub_uploading_locked(void)
+{
+	return slot_holder == SLOT_HUB && k_uptime_get() - hub_slot_ms < HUB_UPLOAD_QUIET_MS;
+}
+
+/* Whether a Hub is writing the second slot over Bluetooth just now: that needs no Wi-Fi, a rejoin takes away the
+ * Wi-Fi the update's check comes back on, and a restart would cut it. */
 static bool hub_uploading(void)
 {
 	k_mutex_lock(&slot_lock, K_FOREVER);
-	bool busy = slot_holder == SLOT_HUB && k_uptime_get() - hub_slot_ms < HUB_UPLOAD_QUIET_MS;
+	bool busy = hub_uploading_locked();
 	k_mutex_unlock(&slot_lock);
 	return busy;
 }
 
-static void router_restart(const char *why, int count)
+/* Restarts the gateway for the router check, unless a Hub is writing the second slot over Bluetooth: then false, and
+ * it is tried again at a later round. Decided under slot_lock, which every image command takes too: once decided, no
+ * new image command is taken (hub_image_command), so none starts between the decision and the restart (review of
+ * P3CI, A1). */
+static bool router_restart(const char *why, int count)
 {
+	k_mutex_lock(&slot_lock, K_FOREVER);
+	bool busy = hub_uploading_locked();
+	if (!busy) { restart_decided = true; }
+	k_mutex_unlock(&slot_lock);
+	if (busy) {
+		LOG_WRN("%s (%d), but a Hub is writing the second slot over Bluetooth: not restarting yet", why, count);
+		return false;
+	}
 	LOG_ERR("%s (%d); restarting", why, count);
+	LOG_PANIC();   /* the line is out before the restart (review of P3CI) */
 	MEMFAULT_REBOOT_MARK_RESET_IMMINENT(kMfltRebootReason_SoftwareReset);
 	sys_reboot(SYS_REBOOT_COLD);
+	return true;
+}
+
+/* The check starts over: Wi-Fi was paused by hand, to change networks or the like (review of P3CI, A2). Worker only. */
+static void router_forget(void)
+{
+	probe_misses = 0;
+	probe_pending = false;
+	rejoin_rounds = 0;
+	atomic_clear(&rejoin_waiting);
 }
 
 static enum net_verdict probe_reply(struct net_icmp_ctx *ctx, struct net_pkt *pkt, struct net_icmp_ip_hdr *ip_hdr,
@@ -779,15 +824,22 @@ static void router_check(struct net_if *iface)
 	next_probe = now + PROBE_EVERY_MS;
 	if (!atomic_get(&network_ready) || !atomic_get(&wifi_joined)) {
 		probe_pending = false;  /* a rejoin under way: its misses so far still count */
-		/* one this check began (misses past PROBE_MISSES_REJOIN) has PROBE_REJOIN_ROUNDS rounds to be back: a
-		 * supplicant hung in it brings nothing back by itself (B-172). Not while a Hub writes the second slot over
-		 * Bluetooth, which needs no Wi-Fi: it is counted once that is done. */
-		if (probe_misses > PROBE_MISSES_REJOIN && !hub_uploading() && ++rejoin_rounds >= PROBE_REJOIN_ROUNDS) {
+		/* a rejoin this check began, and has not got an address since, has PROBE_REJOIN_ROUNDS rounds to be back: a
+		 * supplicant hung in it brings nothing back by itself (B-172). Not counted while a Hub writes the second slot
+		 * over Bluetooth, which needs no Wi-Fi. */
+		if (atomic_get(&rejoin_waiting) && !hub_uploading() && ++rejoin_rounds >= PROBE_REJOIN_ROUNDS) {
 			router_restart("Wi-Fi not back after the rejoin, rounds", rejoin_rounds);
 		}
 		return;
 	}
 	rejoin_rounds = 0;
+	atomic_clear(&rejoin_waiting);
+	if (hub_uploading()) {
+		/* not judged while a Hub writes the second slot over Bluetooth: neither a rejoin nor a restart then (review
+		 * of P3CI, A1). Looked at again once the upload is done. */
+		probe_pending = false;
+		return;
+	}
 	bool heard = router_hub_heard();
 	if ((probe_pending && atomic_get(&probe_answered)) || heard) {
 		if (probe_misses >= PROBE_MISSES_REJOIN) { LOG_INF("Router%s answers again", heard ? " or Hub" : ""); }
@@ -796,15 +848,21 @@ static void router_check(struct net_if *iface)
 		probe_misses++;
 	}
 	probe_pending = false;
-	if (probe_misses >= PROBE_MISSES_RESTART) {
-		router_restart("Router silent after a rejoin, probes", probe_misses);
+	if (probe_misses >= PROBE_MISSES_RESTART && router_restart("Router silent after a rejoin, probes", probe_misses)) {
+		return;
 	}
 	if (probe_misses == PROBE_MISSES_REJOIN) {
 		LOG_WRN("Router silent for %d probes while joined, no Hub heard; rejoining Wi-Fi", probe_misses);
 		atomic_inc(&router_rejoins);
 		probe_misses++;  /* rejoin once; the next probe that fails counts on towards a restart */
 		rejoin_rounds = 0;
-		net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
+		int err = net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
+		if (err == 0) {
+			atomic_set(&rejoin_waiting, 1);
+		} else {
+			/* still joined: the misses count on towards PROBE_MISSES_RESTART */
+			LOG_WRN("Wi-Fi did not take the rejoin: %d", err);
+		}
 		return;
 	}
 	struct in_addr router = net_if_ipv4_get_gw(iface);
@@ -822,7 +880,10 @@ static void wifi_worker(void *a, void *b, void *c)
 	while (true) {
 		bool asked = k_sem_take(&wifi_connect_requested, WIFI_CHECK) == 0;
 
-		if (atomic_get(&wifi_paused)) { continue; }
+		if (atomic_get(&wifi_paused)) {
+			router_forget();
+			continue;
+		}
 		struct net_if *iface = net_if_get_wifi_sta();
 		if (iface == NULL) {
 			LOG_ERR("Wi-Fi STA interface missing");

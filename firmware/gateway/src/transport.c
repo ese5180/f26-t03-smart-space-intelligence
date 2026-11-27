@@ -731,16 +731,20 @@ static void close_client(void)
 	tail_waiting = false;
 }
 
+/* Kept as the time plus one, so that 0 can mean no receiver; the one time in 49 days that would come out 0 is kept as 1
+ * (a millisecond early, never late: review of P3CI). */
 static void hub_heard(void)
 {
-	atomic_set(&hub_heard_ms, (atomic_val_t)(k_uptime_get_32() | 1U));
+	uint32_t kept = k_uptime_get_32() + 1U;
+
+	atomic_set(&hub_heard_ms, (atomic_val_t)(kept != 0U ? kept : 1U));
 }
 
 bool s2i_transport_hub_heard(uint32_t within_ms)
 {
-	uint32_t heard = (uint32_t)atomic_get(&hub_heard_ms);
+	uint32_t kept = (uint32_t)atomic_get(&hub_heard_ms);
 
-	return heard != 0U && k_uptime_get_32() - heard <= within_ms;
+	return kept != 0U && k_uptime_get_32() - (kept - 1U) <= within_ms;
 }
 
 static int open_listener(void)
