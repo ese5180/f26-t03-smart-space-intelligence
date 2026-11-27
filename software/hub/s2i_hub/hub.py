@@ -493,6 +493,11 @@ class Hub:
     def _link_accepted(self, state):
         return state.id in self.identified or bool(self.waived.get(state.id))
 
+    def accepted(self, gateway_id):
+        """Whether the link's gateway was taken as this room's: asked by a link that searches, as its session ends."""
+        state = self.states.get(gateway_id)
+        return state is not None and self._link_accepted(state)
+
     def _hold(self, state, packet, now):
         """A link's packets before it has said which board it is: nothing of them is used, its version and restarts
         included, until it is known to be this room's gateway. Used before, another room's gateway found by the search
@@ -527,6 +532,9 @@ class Hub:
         if old and (bound or searching):
             return self._pass_unnamed(state, now)
         if not old and (bound or searching):
+            if searching and now - state.connected_ms >= IDENTITY_WAIT_MS:
+                # one that talks and never says who it is held a searching link for good (review of P3CC)
+                return self._pass_unnamed(state, now, old=False)
             self._keep_held(state, packet, now)
             return None
         if old or now - state.connected_ms >= IDENTITY_WAIT_MS:
@@ -538,7 +546,7 @@ class Hub:
         self._keep_held(state, packet, now)
         return None
 
-    def _pass_unnamed(self, state, now):
+    def _pass_unnamed(self, state, now, old=True):
         """A gateway too old to say which board it is (before 0.3.16), on a link that searches or in a room with a board
         of its own: it cannot be told from another room's, so what it sent goes and it is searched past. Only a link
         given its address, in a room with no board yet, still takes one on its word (review of P3CB)."""
@@ -548,10 +556,11 @@ class Hub:
         source = self.sources.get(state.id)
         if source is not None and hasattr(source, "refuse"):
             source.refuse("This gateway's software is from before 0.3.16 and does not say which board it is, so it is not "
-                          "taken for this room. Update it over USB")
+                          "taken for this room. Update it over USB" if old else
+                          "This gateway did not say which board it is, so it was passed by")
         if now - self.skipped.get((state.id, "unnamed"), -SKIP_NOTE_MS) >= SKIP_NOTE_MS:
             self.skipped[(state.id, "unnamed")] = now
-            self._notes(state, [("gateway.unnamed", {})], now)
+            self._notes(state, [("gateway.unnamed", {"old": old})], now)
         return None
 
     def _keep_held(self, state, packet, now):

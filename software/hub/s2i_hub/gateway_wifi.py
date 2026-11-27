@@ -369,7 +369,8 @@ class GatewayWifi:
         """expect: the device serial of the gateway chosen, when known: with several on USB, its board is the one used
         (usb_shell). seen: a dict of the caller's own, filled with who the board is (identify) through this same shell,
         so that what a result is shown with is the board it came from: kept on this object, shared by every room, it
-        was read after another call had put another board there (review of P3BX)."""
+        was read after another call had put another board there (review of P3BX). It is filled before work runs, and
+        may refuse the board as it is told who it is (raising WifiError): then nothing is asked of it (api.Seen)."""
         with self.lock:
             if jlink and self.takes_jlink:
                 shell = self.open_shell(expect=expect, jlink=jlink)

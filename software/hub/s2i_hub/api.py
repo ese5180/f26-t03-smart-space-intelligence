@@ -811,11 +811,31 @@ def create_app(hub):
         except OSError as error:
             raise HTTPException(409, "Lost the gateway's USB connection. Check the cable and try again") from error
 
+    class Seen(dict):
+        """Who the board on USB is, as the shell says it before anything is asked of the board or written to it
+        (GatewayWifi._with_shell), and another room's board refused right there: a J-Link the Hub knew for no board yet
+        could be chosen in a room with none, and a Forget went to another room's gateway, which said who it was on that
+        same shell (review of P3CC)."""
+
+        def __init__(self, gateway):
+            super().__init__()
+            self.gateway = gateway
+
+        def update(self, who=(), **more):
+            who = dict(who, **more)
+            board = hub.usb_gateway(who.get("serial"), who.get("jlink"))
+            if board is not None and board.get("slot") not in (None, self.gateway):
+                raise gateway_wifi.WifiError(f"{board.get('name') or 'That gateway'} is another room's gateway. Choose "
+                                             "that room above to set it up. Nothing was changed")
+            super().update(who)
+
     async def wifi_step(gateway, work, kind=None, ssid=""):
         """work(wifi, seen): seen is this request's own, filled with who the board is through the same shell its
         networks came from; read back from the one object every room shares, after the computer's network was asked
-        for, a room's networks went out with the board another request had read meanwhile (review of P3BX)."""
-        seen = {}
+        for, a room's networks went out with the board another request had read meanwhile (review of P3BX). For a
+        real gateway's room it refuses another room's board as it is told who it is (Seen)."""
+        state = hub.states.get(gateway)
+        seen = Seen(gateway) if state is not None and state.kind == "gateway" else {}
         networks = await ask_gateway(gateway, lambda wifi: work(wifi, seen))
         computer = await asyncio.to_thread(gateway_wifi.computer_network)
         if networks is None:

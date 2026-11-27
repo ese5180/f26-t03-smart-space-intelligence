@@ -194,7 +194,8 @@ const TIMELINE_TEXT = {
   'wifi.chosen': (d) => `Gateway told to join ${d.ssid}`,
   'board.new': (d) => `${d.name} seen for the first time`,
   'gateway.skipped': (d) => `Found ${d.name}, but this room's gateway is ${d.own ?? 'another'}, so it was passed by`,
-  'gateway.unnamed': () => 'Passed by a gateway whose software, from before 0.3.16, does not say which board it is. Update it over USB to use it here',
+  'gateway.unnamed': (d) => (d.old === false ? 'Passed by a gateway that did not say which board it is within 10 seconds'
+    : 'Passed by a gateway whose software, from before 0.3.16, does not say which board it is. Update it over USB to use it here'),
   'board.waiting': (d) => `${d.name} is not certified${d.gateway ? `, so ${d.gateway} does not use it` : ', so it is not used'}`,
   'board.certified': (d) => `${d.name} certified for ${d.gateway}`,
   'board.uncertified': (d) => `${d.name} is no longer certified`,

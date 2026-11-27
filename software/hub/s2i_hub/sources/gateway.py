@@ -141,9 +141,10 @@ class GatewaySource:
                     self.host = None
                 self.refused = None
                 self.busy = 0
-            elif self.searching and not self.spoke:
+            elif self.searching and not (self.spoke and getattr(self.sink, "accepted", lambda _: True)(self.gateway_id)):
                 # closed, reset or silent before a first packet: held by another receiver, or no gateway of ours
-                # that will talk; a reset or a silence kept the link on it as long as the closing did (review of P3CB)
+                # that will talk; a reset or a silence kept the link on it as long as the closing did (review of P3CB);
+                # or ended before the Hub took it as this room's: one that answered HELLO and closed did (review of P3CC)
                 self.busy += 1
                 if self.busy >= BUSY_TRIES:
                     self.avoid[self.host] = time.monotonic() + BUSY_AVOID_S

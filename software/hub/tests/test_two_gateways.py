@@ -49,10 +49,17 @@ class HeldGateway(unittest.IsolatedAsyncioTestCase):
     async def test_a_gateway_that_resets_before_its_first_packet_is_searched_past(self):
         await self.held(reset=True)
 
-    async def held(self, reset):
+    async def test_a_gateway_that_closes_before_it_is_taken_is_searched_past(self):
+        """Review of P3CC: one that answered HELLO and closed, again and again, kept the searching link on it."""
+        await self.held(reset=False, talks=True)
+
+    async def held(self, reset, talks=False):
         from s2i_hub.sources import gateway as g
 
         class Sink:
+            def accepted(self, gateway_id):
+                return source.host != "192.168.1.70"
+
             def on_connection(self, *args):
                 pass
 
@@ -86,6 +93,9 @@ class HeldGateway(unittest.IsolatedAsyncioTestCase):
 
         async def session(reader, writer):
             if source.host == "192.168.1.70":
+                if talks:
+                    source.spoke = True   # its HELLO answered, then closed before it said which board it is
+                    return "Gateway closed the TCP stream"
                 if reset:   # review of P3CB: a reset before the first packet kept the link on it as well
                     raise ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
                 return g.BUSY
@@ -204,6 +214,43 @@ class RoomWithNoGatewayWrites(unittest.TestCase):
         self.assertEqual(calls, [("Shared", "F4CE360016BC", G2)], "the board shown, and only on its own J-Link")
 
 
+class ShellSaysWhoItIs(unittest.TestCase):
+    def test_another_rooms_board_found_on_the_shell_is_changed_nowhere_else(self):
+        """Review of P3CC: the Hub knew no J-Link for Gateway A, room gw-1's; chosen by its J-Link in room gw-2, it said on
+        the shell who it was, and a Forget went to it all the same."""
+        from fastapi.testclient import TestClient
+        from s2i_hub import gateway_wifi
+        from s2i_hub.api import create_app
+        from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
+
+        class Says(PracticeShell):
+            def __init__(self):
+                super().__init__([Network("Common", "WPA2-PSK", "p1"), Network("Other", "WPA2-PSK", "p2")])
+                self.typed = []
+
+            def run(self, command, answer_s=None, until=None):
+                self.typed.append(command)
+                if command == "s2i diagnostics":
+                    return "Device=AAAA0001 type=s2i-gateway version=0.3.22\r\nuart:~$ "
+                return super().run(command, answer_s, until)
+        shell = Says()
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            for gid in ("gw-1", "gw-2"):
+                hub.states[gid] = GatewayState(gid, "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+            hub.boards.boards["gateway:AAAA0001"] = {"id": "gateway:AAAA0001", "kind": "gateway", "key": "AAAA0001",
+                                                      "name": "Gateway A", "first_ms": 1, "last_ms": 1, "owner": None,
+                                                      "slot": "gw-1"}   # its J-Link never seen
+            hub.wifi = GatewayWifi(lambda: shell)
+            with mock.patch.object(gateway_wifi, "computer_network", lambda: None):
+                client = TestClient(create_app(hub))
+                read = client.get("/api/wifi/gw-2?jlink=101")
+                forget = client.post("/api/wifi/gw-2/forget", json={"ssid": "Common", "seen_jlink": "101"})
+        self.assertEqual((read.status_code, forget.status_code), (409, 409))
+        self.assertIn("another room", forget.json()["detail"])
+        self.assertEqual([c for c in shell.typed if c != "s2i diagnostics"], [], "nothing asked of it, nothing written")
+
+
 class SearchedLinksTakeOnlyNamedGateways(unittest.IsolatedAsyncioTestCase):
     """Review of P3CB: with two rooms searching, a gateway that never says which board it is was taken by whichever
     found it, into a room that had another board too."""
@@ -243,13 +290,17 @@ class SearchedLinksTakeOnlyNamedGateways(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.hub.waived.get("gw-1"))
         self.assertIn("gateway.unnamed", [e["kind"] for e in self.hub.timeline.list("gw-1")])
 
-    async def test_one_that_never_says_is_never_taken(self):
+    async def test_one_that_never_says_is_never_taken_and_is_passed_by(self):
+        """Review of P3CC: one that talked and never said who it was held the searching link for good."""
         from s2i_hub import hub as H
+        from tests.test_boards import wait_for
         await self.start((0, 3, 18))
-        with mock.patch.object(H, "IDENTITY_WAIT_MS", 0):
-            await asyncio.sleep(1.5)
+        with mock.patch.object(H, "IDENTITY_WAIT_MS", 300):
+            await wait_for(lambda: "127.0.0.1" in self.hub.sources["gw-1"].avoid)
         self.assertFalse(self.hub.waived.get("gw-1"))
         self.assertIsNone(self.state.frame, "nothing it sends is used")
+        unnamed = [e for e in self.hub.timeline.list("gw-1") if e["kind"] == "gateway.unnamed"]
+        self.assertEqual([e["detail"].get("old") for e in unnamed], [False])
 
 
 class PanelChoosesBoard(unittest.TestCase):
@@ -285,6 +336,21 @@ class PanelChoosesBoard(unittest.TestCase):
                          ("202", ["B-saved", "Shared"], {"serial": "BBBB0002", "jlink": "202"}))
         self.assertEqual(out["other_rooms_alone"]["asked"], ["GET /api/wifi/gw-2/boards"], "another room's board is not read")
         self.assertTrue(out["other_rooms_alone"]["choosing"])
+
+    def test_a_list_that_changes_the_board_lets_go_of_the_last_ones_answers(self):
+        """Review of P3CC: A chosen, its list slow; Devices again had only B to choose; A's list came last and the page,
+        and a Forget, went back to A. Before the list of boards came, Look asked a board anyway."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        from tests.test_review15 import run_js
+        out = run_js("wifi_board_list_changed.js", "wifi-panel.js")
+        self.assertEqual(out["list_changed"]["asked"], ["GET /api/wifi/gw-2/boards", "GET /api/wifi/gw-2?jlink=101",
+                                                        "GET /api/wifi/gw-2/boards", "GET /api/wifi/gw-2?jlink=202",
+                                                        "POST /api/wifi/gw-2/forget 202"])
+        self.assertEqual((out["list_changed"]["jlink"], out["list_changed"]["saved"], out["list_changed"]["seen"]),
+                         ("202", ["B-saved", "Shared"], {"serial": "BBBB0002", "jlink": "202"}))
+        self.assertEqual(out["while_listing"], {"asked": ["GET /api/wifi/gw-2/boards"], "choosing": True})
 
 
 if __name__ == "__main__":

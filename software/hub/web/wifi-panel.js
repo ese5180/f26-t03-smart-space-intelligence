@@ -73,11 +73,29 @@ export class WifiPanel {
     return this.jlink ? `?jlink=${encodeURIComponent(this.jlink)}` : '';
   }
 
+  // The gateway on USB this sets up, changed here alone: whatever changes it, a choice or a list that no longer has it,
+  // lets go of what was shown, heard and typed for the last one, and of every answer asked for under it. Changed by the
+  // list without that, a late list of the board chosen before took the page, and a Forget, back to it (review of P3CC)
+  target(jlink) {
+    if (jlink === this.jlink) return;
+    this.epoch += 1;
+    this.jlink = jlink;
+    this.seenBoard = null;
+    this.saved = [];
+    this.near = null;
+    this.nearMs = 0;
+    this.asking = null;
+    this.render();
+  }
+
   // Which gateway on USB this sets up. A room with a gateway of its own finds it by asking each board, and one board
   // alone is the one; with several and the room having none yet, it is chosen here by its J-Link, another room's not
-  // offered: unplugging all but one was asked for (the user, 11/26). False while nothing is chosen.
+  // offered: unplugging all but one was asked for (the user, 11/26). False while nothing is chosen, and while the list
+  // is asked for: nothing is asked of a gateway before it is known which (review of P3CC).
   async pickBoard(id) {
     const epoch = this.epoch;
+    this.choosing = true;
+    this.render();
     let listed = null;
     try {
       const response = await fetch(`/api/wifi/${encodeURIComponent(id)}/boards`);
@@ -86,17 +104,22 @@ export class WifiPanel {
       listed = null;
     }
     if (id !== this.sourceId || epoch !== this.epoch) return false;
-    const boards = listed?.boards ?? [];
+    if (!listed) {
+      this.note('S²I Hub could not say which gateways are plugged in by USB. Open Devices again in a moment.');
+      return false;
+    }
+    const boards = listed.boards ?? [];
     const can = boards.filter((board) => board.can);
-    if (!listed || listed.own || !boards.length || (boards.length === 1 && can.length === 1)) {
+    if (listed.own || !boards.length || (boards.length === 1 && can.length === 1)) {
       // the room's own, found by asking each; none plugged in; or one alone that may be set up here, by its J-Link
-      this.jlink = listed && !listed.own && can.length === 1 ? can[0].jlink : null;
+      this.target(!listed.own && can.length === 1 ? can[0].jlink : null);
       this.choosing = false;
       $('wifi-board-line').hidden = true;
+      this.render();
       return true;
     }
-    if (this.jlink && !can.some((board) => board.jlink === this.jlink)) this.jlink = null;
-    if (!this.jlink && can.length === 1) this.jlink = can[0].jlink;
+    const kept = this.jlink && can.some((board) => board.jlink === this.jlink) ? this.jlink : null;
+    this.target(kept ?? (can.length === 1 ? can[0].jlink : null));
     const none = Object.assign(document.createElement('option'), {value: '', textContent: 'Choose a gateway', disabled: true, selected: !this.jlink});
     const options = boards.map((board) => Object.assign(document.createElement('option'), {
       value: board.jlink, disabled: !board.can, selected: board.jlink === this.jlink,
@@ -104,11 +127,8 @@ export class WifiPanel {
     $('wifi-board').replaceChildren(none, ...options);
     $('wifi-board-line').hidden = false;
     this.choosing = !this.jlink;
+    this.render();
     if (this.choosing) {
-      this.saved = [];
-      this.near = null;
-      this.asking = null;
-      this.render();
       this.note(can.length ? 'Several gateways are plugged in by USB. Choose the one to set up.'
         : "The gateway plugged in by USB is another room's. Choose that room above to set it up.");
       return false;
@@ -119,16 +139,9 @@ export class WifiPanel {
   // Another gateway chosen: what was shown and typed was the last one's, and is let go before its own is read
   async choose(jlink) {
     if (!jlink || jlink === this.jlink || this.joining) return;
-    this.epoch += 1;
-    this.jlink = jlink;
     this.choosing = false;
-    this.seenBoard = null;
-    this.saved = [];
-    this.near = null;
-    this.nearMs = 0;
-    this.asking = null;
+    this.target(jlink);
     this.note('');
-    this.render();
     await this.step(fetch(`/api/wifi/${encodeURIComponent(this.sourceId)}${this.query()}`));
   }
 
@@ -230,6 +243,7 @@ export class WifiPanel {
       let response = await this.send(`/scan${this.query()}`);
       if (response.status === 409) {   // it can turn away a scan straight after another one
         await pause(JOIN_LOOK_MS);
+        if (epoch !== this.epoch || id !== this.available()) return;   // asked again only of the gateway still chosen
         response = await this.send(`/scan${this.query()}`);
       }
       const body = await response.json().catch(() => null);
