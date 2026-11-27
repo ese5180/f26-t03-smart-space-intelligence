@@ -150,6 +150,8 @@ class Assistant:
                     if old in asked:
                         asked.add(key)
         elif kind in ("care.cleared", "care.unknown"):
+            if kind == "care.cleared" and detail.get("reason") in ("acknowledged", "said_fine", "off"):
+                self._drop_confirm()   # an answer for the room, not getting up: nothing is asked after it (_settle)
             self.concerns.pop(key, None)
         else:
             return
@@ -171,7 +173,7 @@ class Assistant:
     def _raise_alarm(self, now):
         """"Staff are told", then the siren."""
         self.alarm, self.siren_on = True, False
-        self.confirm_in_question = False   # staff are told: "shall I call the staff?" is not asked after the alarm
+        self._drop_confirm()   # staff are told: no "shall I call the staff?" after it, nor its yes (review of P3CP)
         self.keyword_ms = None   # a name heard just before says nothing over "staff are told"
         self.question_ms = None   # a question this cuts off is asked again once the alarm is quiet (see _maybe_ask)
         # A question said before keeps its wait: it is asked again once the siren is over, never under it (fourteenth
@@ -380,6 +382,18 @@ class Assistant:
         if self._confirms(key, kw):
             self.confirm_saying_ms = self._clock
         self.act.say(key, lang, **kw)
+
+    def _drop_confirm(self):
+        """Someone looked ("They are OK"), they said they are fine, watching was switched off, or staff are being told:
+        a "shall I call the staff?" still to be said, being said, or waiting for its yes is over, so a later "好" or "嗯"
+        calls nobody (review of P3CP: after They are OK, "好" raised a new alarm)."""
+        self.confirm_in_question = False
+        self.confirming_ms = self.confirm_pending = None
+        if self.held is not None and self._confirms(self.held[0], self.held[2]):
+            self.held = None
+        if self._confirm_saying(self._clock):
+            self.act.stop()
+            self.confirm_saying_ms = None
 
     def _confirm_saying(self, now):
         """"Shall I call the staff?" is being said: a lesser reply cut it off, and its yes was not heard (fourteenth
@@ -847,7 +861,9 @@ class Assistant:
             # on: act.retired), it tells them, as before.
             asked = U.Meaning(U.UNCLEAR, source="llm_help")
             self._note(asked, text, lang, woke)
-            self.confirm_in_question = True
+            # a new one: its yes is waited for once its own question is said, not by an earlier one's time, which left the
+            # concern's end thinking it said already (review of P3CP)
+            self.confirm_in_question, self.confirming_ms = True, None
             if self.question_ms is not None:
                 return asked   # said before the question now being said: asked after it (_ask)
             if not self._quiet(now) or self._reminding(now):

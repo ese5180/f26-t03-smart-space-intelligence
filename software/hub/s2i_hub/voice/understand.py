@@ -198,14 +198,19 @@ LEADING_YES_NO = re.compile(r"^(\s*\b(no(?!\s+(worries|necesito|se|te|pasa|need|
 # are not plainly fine, and "我说没事是骗你的" is a call (RETRACT, before this). On 11/27 "我说：“我没事。”" was no answer,
 # and the question went on. What follows must be them, or the words for fine themselves: "我说你没事", "我说，你现在没事"
 # speak of someone else (review of P3CO).
-_SAID_THEM = r"(?=\s*(我|没事|没关系|不要紧|没问题|还行|还好|挺好|好着呢|好得很|不用|不需要|起来))"
+_SAID_THEM = r"(?=\s*(已经|现在)?\s*(我|没事|没关系|不要紧|没问题|还行|还好|挺好|好着呢|好得很|不用|不需要|起来))"
 SAID_ALREADY = re.compile(r"^\s*我?(都|刚|刚才|刚刚|已经|早就|早)?(跟你|和你|对你)?(说|讲)(了|过)?(了)?" + _SAID_THEM + "|"
                           r"^\s*(i\s+)?(already\s+|just\s+)?(said|told\s+you)(\s+that)?(?=\s+(i'?m|i\s+am|i\b|fine|okay|ok\b))", re.I)
+# Fine said of someone else, to them: "你没事", "你现在没事", "你已经起来了", "您没事". Anyone in the room saying they
+# are fine answers for it (the user, 11/27), but this is said of another person, people talking to each other
+# (review of P3CP). "你放心，我没事" and "谢谢你，我没事" are still theirs.
+SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?\s*(现在|已经|真的?|都|也|应该|肯定|确实|是)*\s*"
+                                r"(没事|没关系|不要紧|没问题|还好|还行|挺好|很好|好着呢|好得很|(能|可以)?起来)")
 
 
 def only_fine(said):
     """Nothing but saying they are fine (and thanks, fillers, "don't worry", a fall denied), and said to its end."""
-    if UNFINISHED.search(said) or NEAR_MISS.search(said):
+    if UNFINISHED.search(said) or NEAR_MISS.search(said) or SECOND_PERSON_FINE.search(said):
         return False
     # "No, no, I'm fine", "Yeah, I'm fine", "Sure, I'm fine": a yes or no that begins the answer goes with "fine"; one after
     # it ("No, I'm fine... no") or "yes please" does not, nor the "no" of "No worries", "no help needed", "No necesito ayuda"

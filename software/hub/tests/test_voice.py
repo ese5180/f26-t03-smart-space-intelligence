@@ -441,6 +441,7 @@ class NotFineTests(unittest.TestCase):
         """11/27: "我说：“我没事。”" was no answer, and the question went on."""
         for said in ("我说：“我没事。”", "我说我没事", "我说了我没事", "我都说了我没事", "我说没事", "我刚说了我没事",
                      "我说了，我没事", "我早就说了我没事", "我没事，别报警了", "别问了，我没事", "我已经起来了", "我已经没事了",
+                     "我说了，已经没事了", "你放心，我没事", "谢谢你，我没事",
                      "I said I'm OK", "I told you I'm okay", "No, I said I'm fine"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
@@ -458,7 +459,8 @@ class NotFineTests(unittest.TestCase):
 
     def test_what_only_sounds_like_saying_it_again_is_not(self):
         for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警",
-                     "我说你没事", "我说，你现在没事", "我说你已经起来了", "我说你没事，你别报警", "I said you're fine"):
+                     "我说你没事", "我说，你现在没事", "我说你已经起来了", "我说你没事，你别报警", "I said you're fine",
+                     "你没事", "你现在没事", "你已经起来了", "你没事，别报警", "您没事", "你真的没事"):
             self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
         for said in ("我说没事是骗你的", "我说没事才怪", "我说了我没事，就是腿疼", "我说我没事，其实我起不来", "我说我没事，我晕倒了",
                      "I said I'm not fine", "I said I am fine but I can't get up", "我说没事，快叫人"):
@@ -2054,6 +2056,78 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(self.says(act).count("confirm_help"), 1, "asked already: not again")
         act.llm_answer = None
         hear(a, "嗯", 9000)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_they_are_ok_ends_a_confirmation_waiting_for_its_yes(self):
+        """Review of P3CP: after They are OK, a "好" answered the old "shall I call the staff?" and raised a new alarm."""
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我有点不对劲", 5000)
+        self.assertEqual(self.says(act)[-1], "confirm_help")
+        a.care("care.cleared", {**CHECK, "reason": "acknowledged"}, 6000)
+        act.llm_answer = None
+        hear(a, "好", 9000)
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_they_are_ok_before_the_confirmation_is_said_drops_it(self):
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        a.hearing(True, 4000)
+        hear(a, "我有点不对劲", 5000)
+        a.hearing(False, 5500)
+        for reason in ("acknowledged",):
+            a.care("care.cleared", {**CHECK, "reason": reason}, 6000)
+        a.tick(8000)
+        a.tick(20_000)
+        self.assertNotIn("confirm_help", self.says(act))
+        act.llm_answer = None
+        hear(a, "好", 21_000)
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_watching_switched_off_drops_a_confirmation(self):
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我有点不对劲", 5000)
+        a.care("care.cleared", {**CHECK, "reason": "off"}, 6000)
+        act.llm_answer = None
+        hear(a, "嗯", 9000)
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_an_alarm_drops_a_confirmation_and_its_yes(self):
+        """Review of P3CP: confirmed nothing, the concern's own wait raised the alarm; They are OK ended it, and a "好"
+        after called staff again."""
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我有点不对劲", 5000)
+        self.assertEqual(self.says(act)[-1], "confirm_help")
+        a.care("care.alert", CHECK, 7000)
+        a.care("care.cleared", {**CHECK, "reason": "acknowledged"}, 8000)
+        act.llm_answer = None
+        hear(a, "好", 9000)
+        self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_a_second_call_the_model_hears_is_confirmed_after_an_old_ones_time(self):
+        """Review of P3CP: the first confirmation's time, long past, made a later concern's end think the second one had
+        been said, and it never was."""
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我有点不对劲", 5000)
+        a.care("care.cleared", {**CHECK, "reason": "upright"}, 6000)
+        second = {"track": 2, "floor": False}
+        a.care("care.check", second, 30_000)
+        a.hearing(True, 34_000)
+        hear(a, "我又有点不对劲", 35_000)
+        a.hearing(False, 35_500)
+        a.care("care.cleared", {**second, "reason": "upright"}, 36_000)
+        a.tick(38_000)
+        self.assertEqual(self.says(act).count("confirm_help"), 2)
+        act.llm_answer = None
+        hear(a, "嗯", 41_000)
         self.assertIn(("spoken", "help"), act.done)
 
     def test_no_to_the_models_call_ends_it_and_nothing_is_asked_after(self):
