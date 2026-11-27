@@ -55,11 +55,14 @@ static struct k_thread wifi_thread;
 static atomic_t peripheral_connected;
 static atomic_t coex_requested;
 static atomic_t wifi_paused;
-/* One more for each IPv4 address the station gets (ip_event), taken with rejoin_lock held, as network_ready is set.
- * The router check's rejoin is waited out while the epoch is the one it began in: no new address since. A flag set by
- * the worker after the disconnect request returned and cleared by the IPv4 event could be set again after the address
- * had come, and one cleared at the next round on the old address's flags ended the wait early (review of P3CJ, A2). */
-static atomic_t ipv4_epoch;
+/* One more each time the station's link is lost (wifi_lost), with rejoin_lock held, as network_ready is cleared; and,
+ * as each IPv4 address comes (ip_event, rejoin_lock held, as network_ready is set), the link epoch it came in. The
+ * router check's rejoin is back only on an address of a link lost after the rejoin began: an address of the old link,
+ * told while the disconnect request ran, ended the wait in the IPv4-count form, and a supplicant hung after it was
+ * never restarted (review of P3CK, A2). A flag set by the worker after the request returned and cleared by the IPv4
+ * event could be set again after the address had come (review of P3CJ, A2). */
+static atomic_t link_epoch;
+static atomic_t addr_link_epoch;
 /* Orders an IPv4 address against the restart for a rejoin that never came back: the restart is decided, and done,
  * holding it, and ip_event takes it to count the new address, so the address comes either before the decision, which
  * then sees it, or not before the restart (review of P3CJ, A2). Never held across a driver call. */
@@ -447,7 +450,10 @@ BT_CONN_CB_DEFINE(gateway_connections) = {
 
 static void wifi_lost(struct net_if *iface)
 {
+	k_mutex_lock(&rejoin_lock, K_FOREVER);
+	atomic_inc(&link_epoch);   /* an address from now on is a new link's (rejoin_waiting) */
 	atomic_clear(&network_ready);
+	k_mutex_unlock(&rejoin_lock);
 	if (atomic_cas(&wifi_joined, 1, 0)) {
 		atomic_clear(&wifi_choice);  /* the list may have changed; its first network is preferred */
 	}
@@ -493,7 +499,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 		char text[NET_IPV4_ADDR_LEN];
 		if (addr != NULL) {
 			k_mutex_lock(&rejoin_lock, K_FOREVER);
-			atomic_inc(&ipv4_epoch);   /* a rejoin the router check began, in an earlier epoch, is over */
+			atomic_set(&addr_link_epoch, atomic_get(&link_epoch));   /* which link this address is of */
 			atomic_set(&network_ready, 1);
 			k_mutex_unlock(&rejoin_lock);
 #ifdef CONFIG_S2I_TRANSPORT
@@ -758,12 +764,12 @@ static int64_t next_probe;
 static atomic_t router_rejoins;
 static int rejoin_rounds;   /* rounds the rejoin this check began has waited without an address (B-172) */
 static bool rejoin_started;        /* worker only: this check let go of Wi-Fi to rejoin it, and the request was taken */
-static atomic_val_t rejoin_epoch;  /* worker only: ipv4_epoch when it began, read before the disconnect request */
+static atomic_val_t rejoin_epoch;  /* worker only: link_epoch when it began, read before the disconnect request */
 
-/* Whether the rejoin this check began is still waited for: no IPv4 address since it began. */
+/* Whether the rejoin this check began is still waited for: no address of a link lost since it began. */
 static bool rejoin_waiting(void)
 {
-	return rejoin_started && atomic_get(&ipv4_epoch) == rejoin_epoch;
+	return rejoin_started && atomic_get(&addr_link_epoch) <= rejoin_epoch;
 }
 /* A Hub's image upload over Bluetooth counts as under way while its last image command is this recent: longer than the
  * Hub's 90 s wait for the first answer (ota.py, first_timeout_s=90; review of P3CI, A1). */
@@ -804,9 +810,10 @@ static bool hub_uploading(void)
 static bool router_restart(const char *why, int count, bool for_rejoin)
 {
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
-	if (for_rejoin && (!rejoin_waiting() || atomic_get(&network_ready))) {
+	if (atomic_get(&wifi_paused) || (for_rejoin && (!rejoin_waiting() || atomic_get(&network_ready)))) {
+		/* Wi-Fi paused by hand meanwhile, which takes rejoin_lock to say so (review of P3CK), or an address come */
 		k_mutex_unlock(&rejoin_lock);
-		LOG_INF("%s (%d), but an address has come: not restarting", why, count);
+		LOG_INF("%s (%d), but Wi-Fi was paused or an address has come: not restarting", why, count);
 		return false;
 	}
 	k_mutex_lock(&slot_lock, K_FOREVER);
@@ -888,8 +895,8 @@ static void router_check(struct net_if *iface)
 		atomic_inc(&router_rejoins);
 		probe_misses++;  /* rejoin once; the next probe that fails counts on towards a restart */
 		rejoin_rounds = 0;
-		/* the epoch read before the request: an address that comes while it runs, or after, ends the wait */
-		rejoin_epoch = atomic_get(&ipv4_epoch);
+		/* the link epoch read before the request: only an address of a link lost after this ends the wait */
+		rejoin_epoch = atomic_get(&link_epoch);
 		rejoin_started = true;
 		int err = net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
 		if (err != 0) {
@@ -1132,8 +1139,10 @@ static int wifi_control(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	if (!strcmp(argv[1], "pause")) {
+		k_mutex_lock(&rejoin_lock, K_FOREVER);   /* before, or after, a restart the router check decides */
 		atomic_set(&wifi_paused, 1);
 		atomic_set(&wifi_pause_seen, 1);
+		k_mutex_unlock(&rejoin_lock);
 		k_work_cancel_delayable(&wifi_work);
 	} else if (!strcmp(argv[1], "resume")) {
 		atomic_clear(&wifi_paused);
