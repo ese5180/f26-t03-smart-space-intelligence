@@ -486,7 +486,6 @@ class HeldForTheChange(unittest.TestCase):
         """Cancelled while the shell read the networks, the request let go of its hold; gw-1 took the board, and the
         shell's thread still sent the change."""
         import threading
-        import httpx
         from s2i_hub import gateway_wifi
         from s2i_hub.api import create_app
         from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
@@ -516,19 +515,20 @@ class HeldForTheChange(unittest.TestCase):
                 hub = self.rooms(folder)
                 hub.wifi = GatewayWifi(lambda: shell)
                 app = create_app(hub)
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8785") as client:
-                    task = asyncio.create_task(client.post("/api/wifi/gw-2/forget", json={"ssid": "Common", "seen_serial": "AAAA0001"}))
-                    await asyncio.to_thread(reading.wait, 5)
-                    task.cancel()
-                    try:
-                        await task
-                    except asyncio.CancelledError:
-                        pass
-                    held_on = "gateway:AAAA0001" in hub.boards.holds
-                    took = hub.boards.claim("gw-1", "gateway:AAAA0001")   # gw-1 hears it meanwhile
-                    go.set()
-                    await asyncio.to_thread(finished.wait, 5)
-                    return held_on, took, hub.boards.boards["gateway:AAAA0001"].get("slot"), dict(hub.boards.holds)
+                forget = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/wifi/{gateway}/forget")
+                from s2i_hub.api import WifiChoice
+                task = asyncio.create_task(forget(gateway="gw-2", choice=WifiChoice(ssid="Common", seen_serial="AAAA0001")))
+                await asyncio.to_thread(reading.wait, 5)
+                task.cancel()   # the request goes; the shell's thread goes on
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                held_on = "gateway:AAAA0001" in hub.boards.holds
+                took = hub.boards.claim("gw-1", "gateway:AAAA0001")   # gw-1 hears it meanwhile
+                go.set()
+                await asyncio.to_thread(finished.wait, 5)
+                return held_on, took, hub.boards.boards["gateway:AAAA0001"].get("slot"), dict(hub.boards.holds)
         with mock.patch.object(gateway_wifi, "computer_network", lambda: None):
             held_on, took, slot, holds = asyncio.run(run())
         self.assertEqual((held_on, took), (True, False), "held until the shell is done, the request cancelled or not")
