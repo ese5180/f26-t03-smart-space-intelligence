@@ -821,6 +821,7 @@ def create_app(hub):
             super().__init__()
             self.gateway = gateway
             self.writing = writing
+            self.held = None   # the board held for this change (Boards.hold), let go when it is done
 
         def update(self, who=(), **more):
             who = dict(who, **more)
@@ -834,15 +835,17 @@ def create_app(hub):
                 raise gateway_wifi.WifiError("The gateway plugged in by USB did not say which board it is, so it cannot be "
                                              "told from another room's. Nothing was changed. Try again")
             if self.writing:
-                # a change takes the board for this room before anything is written: another room took it meanwhile by
-                # its IDENTITY over Wi-Fi, and the change still went to a board that room was using (review of P3CE).
-                # Taken here, in one step with that room's taking (Boards.claim), that room is refused it instead
+                # the board is held for this room before anything is written, until the change is done: another room
+                # took it meanwhile by its IDENTITY over Wi-Fi (review of P3CE), or after it was forgotten under
+                # Devices (review of P3CF), and the change went on to a board that room was using. Held, that room is
+                # refused it and it cannot be forgotten; it is this room's only once the change is done (wifi_step)
                 if board is None:
                     board, _ = hub.boards.seen("gateway", who["serial"], int(wall_ms()),
                                                **({"usb": who["jlink"]} if who.get("jlink") else {}))
-                if not hub.boards.claim(self.gateway, board["id"]):
+                if not hub.boards.hold(self.gateway, board["id"]):
                     raise gateway_wifi.WifiError(f"{board.get('name') or 'That gateway'} is another room's gateway. "
                                                  "Choose that room above to set it up. Nothing was changed")
+                self.held = board["id"]
             super().update(who)
 
     async def wifi_step(gateway, work, kind=None, ssid=""):
@@ -852,7 +855,13 @@ def create_app(hub):
         real gateway's room it refuses another room's board as it is told who it is (Seen)."""
         state = hub.states.get(gateway)
         seen = Seen(gateway, writing=kind is not None) if state is not None and state.kind == "gateway" else {}
-        networks = await ask_gateway(gateway, lambda wifi: work(wifi, seen))
+        done = False
+        try:
+            networks = await ask_gateway(gateway, lambda wifi: work(wifi, seen))
+            done = networks is not None
+        finally:
+            if getattr(seen, "held", None):
+                hub.boards.let_go(gateway, seen.held, keep=done)
         computer = await asyncio.to_thread(gateway_wifi.computer_network)
         if networks is None:
             return {"plugged_in": False, "networks": [], "computer": computer}
@@ -933,6 +942,8 @@ def create_app(hub):
             hub.forget_board(board)
         except KeyError:
             raise HTTPException(404, "No such board") from None
+        except ValueError as error:   # being set up over USB just now (Boards.hold)
+            raise HTTPException(409, str(error)) from None
         return hub.boards.snapshot()
 
     @app.post("/api/boards/{board}/certify")

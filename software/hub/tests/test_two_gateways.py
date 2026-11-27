@@ -306,7 +306,7 @@ class TakenWhileChanged(unittest.TestCase):
     """Review of P3CE: room gw-2 changed, over USB, a board no room had; meanwhile room gw-1 took it by its IDENTITY, and
     the change still went to it."""
 
-    def run_forget(self, taken_first):
+    def run_forget(self, taken_first, meanwhile=None, networks=None):
         from fastapi.testclient import TestClient
         from s2i_hub import gateway_wifi
         from s2i_hub.api import create_app
@@ -315,15 +315,15 @@ class TakenWhileChanged(unittest.TestCase):
 
         class Says(PracticeShell):
             def __init__(self):
-                super().__init__([Network("Common", "WPA2-PSK", "p1"), Network("Other", "WPA2-PSK", "p2")])
+                super().__init__(networks or [Network("Common", "WPA2-PSK", "p1"), Network("Other", "WPA2-PSK", "p2")])
                 self.typed = []
 
             def run(self, command, answer_s=None, until=None):
                 self.typed.append(command)
                 if command == "s2i diagnostics":
                     return "Device=AAAA0001 type=s2i-gateway version=0.3.22\r\nuart:~$ "
-                if command == "wifi cred list" and not took:
-                    took.append(hub.boards.claim("gw-1", "gateway:AAAA0001"))   # gw-1 hears its IDENTITY now
+                if command == "wifi cred list" and meanwhile and not took:
+                    took.append(meanwhile(hub))   # what the event loop does while the shell reads
                 return super().run(command, answer_s, until)
         shell = Says()
         with tempfile.TemporaryDirectory() as folder:
@@ -337,14 +337,37 @@ class TakenWhileChanged(unittest.TestCase):
             hub.wifi = GatewayWifi(lambda: shell)
             with mock.patch.object(gateway_wifi, "computer_network", lambda: None):
                 answer = TestClient(create_app(hub)).post("/api/wifi/gw-2/forget", json={"ssid": "Common", "seen_serial": "AAAA0001"})
-            slot = hub.boards.boards["gateway:AAAA0001"].get("slot")
+            slot = (hub.boards.boards.get("gateway:AAAA0001") or {}).get("slot")
+            self.held_after = dict(getattr(hub.boards, "holds", {}))
         return answer.status_code, took, slot, 'wifi cred delete "Common"' in shell.typed
 
     def test_the_room_changing_it_takes_it_first_and_the_other_is_refused_it(self):
-        self.assertEqual(self.run_forget(taken_first=False), (200, [False], "gw-2", True))
+        self.assertEqual(self.run_forget(taken_first=False, meanwhile=lambda hub: hub.boards.claim("gw-1", "gateway:AAAA0001")),
+                         (200, [False], "gw-2", True))   # gw-1 hears its IDENTITY meanwhile
 
     def test_one_another_room_took_first_is_not_changed(self):
         self.assertEqual(self.run_forget(taken_first=True), (409, [True], "gw-1", False))
+
+    def test_a_board_being_changed_cannot_be_forgotten_and_taken_by_another_room(self):
+        """Review of P3CF: forgotten under Devices while gw-2 changed it, gw-1 then took it, and the change went on."""
+        def forget_then_take(hub):
+            try:
+                hub.forget_board("gateway:AAAA0001")
+                forgot = True
+            except ValueError:
+                forgot = False
+            hub.boards.seen("gateway", "AAAA0001", 2)   # then heard again, by its IDENTITY on gw-1's link
+            return forgot, hub.boards.claim("gw-1", "gateway:AAAA0001")
+        status, took, slot, deleted = self.run_forget(taken_first=False, meanwhile=forget_then_take)
+        self.assertEqual((status, took, slot, deleted), (200, [(False, False)], "gw-2", True))
+        self.assertEqual(self.held_after, {}, "let go once done")
+
+    def test_a_change_that_fails_leaves_the_board_no_rooms(self):
+        """Review of P3CF: a Forget refused by the gateway check (its only network) still made the board gw-2's."""
+        from s2i_hub.gateway_wifi import Network
+        status, took, slot, deleted = self.run_forget(taken_first=False, networks=[Network("Common", "WPA2-PSK", "p1")])
+        self.assertEqual((status, slot, deleted), (409, None, False))
+        self.assertEqual(self.held_after, {})
 
 
 class ThisLinksWord(unittest.TestCase):
@@ -376,6 +399,45 @@ class ThisLinksWord(unittest.TestCase):
         self.assertIsNone(kept)
         self.assertEqual(told_first, [], "held, not passed by")
         self.assertEqual(len(refused), 1, "a new link with none in hand is passed by at the wait's end")
+
+    def test_an_identity_in_hand_is_so_for_that_read_alone(self):
+        """Review of P3CF: kept on after its read, an IDENTITY that failed kept every later read from the wait."""
+        from s2i_hub import protocol
+        from s2i_hub.sources import gateway as g
+        said = []
+
+        class Sink:
+            def on_connection(self, *args):
+                pass
+
+            def on_packet(self, gateway_id, packet):
+                said.append(("packet", packet["kind"]))
+
+            def wants_info(self, gateway_id):
+                return False
+
+            def identity_coming(self, gateway_id, coming=True):
+                said.append(("coming", coming))
+
+        reads = [b"batch", b""]
+
+        class Reader:
+            async def read(self, size):
+                return reads.pop(0)
+
+        class Writer:
+            def write(self, data):
+                pass
+
+            async def drain(self):
+                pass
+
+        source = g.GatewaySource("gw-2", None, g.PORT, Sink())
+        batch = [{"kind": protocol.RADAR_STATE}, {"kind": protocol.IDENTITY, "serial": "F4CE360016BC", "nodes": {}}]
+        with mock.patch.object(g.protocol, "StreamDecoder", lambda: SimpleNamespace(feed=lambda data: list(batch))):
+            asyncio.run(source._session(Reader(), Writer()))
+        self.assertIn(("coming", True), said)
+        self.assertEqual(said[-1], ("coming", False), "let go once that read is done")
 
     def test_a_new_link_is_asked_again_only_by_its_own_answers(self):
         """Review of P3CE: the last link's answer, or its version, asked a new link that had not answered."""

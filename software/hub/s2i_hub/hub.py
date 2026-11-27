@@ -924,10 +924,11 @@ class Hub:
             return bool(state.info_held)
         return state.wants_info()
 
-    def identity_coming(self, gateway_id):
+    def identity_coming(self, gateway_id, coming=True):
         """The link has an IDENTITY in the read in hand: it is not passed by for want of one, however the packets ahead
-        of it in that read fall on the wait (review of P3CE)."""
-        self.coming.add(gateway_id)
+        of it in that read fall on the wait (review of P3CE). Said again with False once that read is done: kept on,
+        an IDENTITY that failed kept every later read from the wait (review of P3CF)."""
+        (self.coming.add if coming else self.coming.discard)(gateway_id)
 
     def _replayed(self, state, packet):
         """What a replay shows of a recorded packet. A recording written by this Hub kept nobody in an area not agreed

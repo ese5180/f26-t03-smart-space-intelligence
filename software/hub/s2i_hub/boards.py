@@ -50,6 +50,8 @@ class Boards:
         # a board is taken for a room by its IDENTITY on the event loop, and by a change over USB on a worker thread:
         # each look-and-take is one step, so two rooms never both have it (review of P3CE)
         self.lock = threading.RLock()
+        self.save_lock = threading.Lock()   # one writer of boards.json at a time, never under self.lock
+        self.holds = {}       # gateway board id -> the room whose change over USB is under way on it (hold)
         try:
             stored = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
             for board in stored.get("boards", []):
@@ -61,11 +63,17 @@ class Boards:
     # Keeping them
 
     def save(self, now=0):
-        self.saved_ms = now
-        try:
-            write_whole(self.path, json.dumps({"boards": list(self.boards.values())}, indent=1))
-        except OSError as exc:
-            log.warning("boards.json could not be written (%s)", exc)
+        """Written by one writer at a time, the text made under the lock and written outside it: the event loop waited
+        on a disk write a worker thread made under the lock, and two writers met on the one .tmp (review of P3CF).
+        Never called with the lock held."""
+        with self.save_lock:
+            with self.lock:
+                self.saved_ms = max(self.saved_ms, now)
+                text = json.dumps({"boards": list(self.boards.values())}, indent=1)
+            try:
+                write_whole(self.path, text)
+            except OSError as exc:
+                log.warning("boards.json could not be written (%s)", exc)
 
     def _name_for(self, kind):
         taken = {board["name"].casefold() for board in self.boards.values()}
@@ -77,7 +85,10 @@ class Boards:
     def seen(self, kind, key, now, **extra):
         """The board of this kind with this key, made and named if it is new. Returns (board, new)."""
         with self.lock:
-            return self._seen(kind, key, now, **extra)
+            found, new, due = self._seen(kind, key, now, **extra)
+        if due:
+            self.save(now)
+        return found, new
 
     def _seen(self, kind, key, now, **extra):
         found = self.boards.get(board_id(kind, key))
@@ -88,9 +99,7 @@ class Boards:
                                                         "owner": None}
         changed = new or any(found.get(name) != value for name, value in extra.items())
         found.update(extra, last_ms=now)
-        if changed or now - self.saved_ms >= SAVE_SEEN_EVERY_MS:
-            self.save(now)
-        return found, new
+        return found, new, changed or now - self.saved_ms >= SAVE_SEEN_EVERY_MS
 
     def rename(self, wanted, name):
         """Raises KeyError for no such board and ValueError for a name that cannot be used."""
@@ -106,12 +115,16 @@ class Boards:
 
     def forget(self, wanted):
         """The board is no longer kept, nor certified: a gateway's nodes lose their certificate with it, and a board
-        seen again is named again and waits to be certified."""
-        board = self.boards.pop(wanted)
-        for other in self.boards.values():
-            if other.get("owner") == wanted:
-                other["owner"] = None
-        self.looking = {key: until for key, until in self.looking.items() if key[0] != wanted}
+        seen again is named again and waits to be certified. Raises ValueError for one being changed over USB just
+        now (hold): forgotten meanwhile, another room took it and the change went on to it (review of P3CF)."""
+        with self.lock:
+            if wanted in self.holds:
+                raise ValueError("This gateway is being set up over USB just now. Try again when that is done")
+            board = self.boards.pop(wanted)
+            for other in self.boards.values():
+                if other.get("owner") == wanted:
+                    other["owner"] = None
+            self.looking = {key: until for key, until in self.looking.items() if key[0] != wanted}
         self.save(board["last_ms"])
         return board
 
@@ -126,18 +139,47 @@ class Boards:
         """Whether this gateway may be on this link: it is the link's own, or the link has none and the gateway is no
         other link's, and then it becomes the link's own. Forgetting a gateway (Devices, Boards) frees its link."""
         with self.lock:
-            return self._claim(state_id, gateway)
+            taken, changed = self._claim(state_id, gateway)
+        if changed:
+            self.save(self.boards[gateway]["last_ms"])
+        return taken
 
     def _claim(self, state_id, gateway):
+        """(taken, changed), with the lock held. Not a board another room is changing over USB (hold)."""
         board = self.boards[gateway]
         own = self.slot_of(state_id)
         if own == gateway:
-            return True
-        if own is not None or board.get("slot") not in (None, state_id):
-            return False
+            return True, False
+        if own is not None or board.get("slot") not in (None, state_id) or self.holds.get(gateway, state_id) != state_id:
+            return False, False
         board["slot"] = state_id
-        self.save(board["last_ms"])
-        return True
+        return True, True
+
+    def hold(self, state_id, gateway):
+        """For a change over USB from this room: the board is held for it until the change is done (let_go), and
+        meanwhile no other room takes it and it is not forgotten. False for another room's board, one held for
+        another, or one when this room has another. Taken outright before, a change that failed left the board
+        this room's for good (review of P3CF)."""
+        with self.lock:
+            board = self.boards.get(gateway)
+            own = self.slot_of(state_id)
+            if (board is None or board.get("slot") not in (None, state_id) or own not in (None, gateway)
+                    or self.holds.get(gateway, state_id) != state_id):
+                return False
+            self.holds[gateway] = state_id
+            return True
+
+    def let_go(self, state_id, gateway, keep):
+        """The change over USB is done: held no longer, and, done well, the board is this room's from now, in the
+        same step, so no other room comes between."""
+        changed = False
+        with self.lock:
+            if self.holds.get(gateway) == state_id:
+                del self.holds[gateway]
+                if keep and gateway in self.boards:
+                    _, changed = self._claim(state_id, gateway)
+        if changed:
+            self.save(self.boards[gateway]["last_ms"])
 
     # Certificates
 

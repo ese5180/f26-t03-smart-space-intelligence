@@ -174,17 +174,24 @@ class GatewaySource:
                 if not data:
                     return "Gateway closed the TCP stream" if announced else BUSY
                 packets = list(decoder.feed(data))
+                # one later in this read is not lost to the wait (review of P3CE), for this read alone (review of P3CF)
                 coming = getattr(self.sink, "identity_coming", None)
-                if coming and any(p.get("kind") == protocol.IDENTITY and "invalid" not in p and p.get("serial") for p in packets):
-                    coming(self.gateway_id)   # one later in this read is not lost to the wait (review of P3CE)
-                for packet in packets:
-                    if not announced:
-                        announced = True
-                        self.spoke = True
-                        self.sink.on_connection(self.gateway_id, True)
-                    self.sink.on_packet(self.gateway_id, packet)
-                    if self.refused:
-                        return self.refused
+                if not any(p.get("kind") == protocol.IDENTITY and "invalid" not in p and p.get("serial") for p in packets):
+                    coming = None
+                try:
+                    for packet in packets:
+                        if not announced:
+                            announced = True
+                            self.spoke = True
+                            self.sink.on_connection(self.gateway_id, True)
+                        if coming:
+                            coming(self.gateway_id)
+                        self.sink.on_packet(self.gateway_id, packet)
+                        if self.refused:
+                            return self.refused
+                finally:
+                    if coming:
+                        coming(self.gateway_id, False)
         finally:
             requests.cancel()
 
