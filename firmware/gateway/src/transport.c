@@ -731,13 +731,13 @@ static void close_client(void)
 	tail_waiting = false;
 }
 
-/* Kept as the time plus one, so that 0 can mean no receiver; the one time in 49 days that would come out 0 is kept as 1
- * (a millisecond early, never late: review of P3CI). */
+/* Kept as the time plus one, so that 0 can mean no receiver; the one time in 49 days that would come out 0 is kept as
+ * UINT32_MAX, read back a millisecond early, never late (reviews of P3CI, P3CJ). */
 static void hub_heard(void)
 {
 	uint32_t kept = k_uptime_get_32() + 1U;
 
-	atomic_set(&hub_heard_ms, (atomic_val_t)(kept != 0U ? kept : 1U));
+	atomic_set(&hub_heard_ms, (atomic_val_t)(kept != 0U ? kept : UINT32_MAX));
 }
 
 bool s2i_transport_hub_heard(uint32_t within_ms)

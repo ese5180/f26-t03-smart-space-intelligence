@@ -55,11 +55,18 @@ static struct k_thread wifi_thread;
 static atomic_t peripheral_connected;
 static atomic_t coex_requested;
 static atomic_t wifi_paused;
-/* Set when this check let go of Wi-Fi to rejoin it and the request was taken; cleared by the next IPv4 address (any
- * thread), by a pause of the stored-network reconnect, or once the gateway is seen back with an address. Only while it
- * is set does being offline count towards a restart: a rejoin that came back with an address left probe_misses past
- * PROBE_MISSES_REJOIN, and a later ordinary drop restarted the gateway (review of P3CI, A2). */
-static atomic_t rejoin_waiting;
+/* One more for each IPv4 address the station gets (ip_event), taken with rejoin_lock held, as network_ready is set.
+ * The router check's rejoin is waited out while the epoch is the one it began in: no new address since. A flag set by
+ * the worker after the disconnect request returned and cleared by the IPv4 event could be set again after the address
+ * had come, and one cleared at the next round on the old address's flags ended the wait early (review of P3CJ, A2). */
+static atomic_t ipv4_epoch;
+/* Orders an IPv4 address against the restart for a rejoin that never came back: the restart is decided, and done,
+ * holding it, and ip_event takes it to count the new address, so the address comes either before the decision, which
+ * then sees it, or not before the restart (review of P3CJ, A2). Never held across a driver call. */
+static K_MUTEX_DEFINE(rejoin_lock);
+/* The pause of the stored-network reconnect, said by the shell and taken by the worker, which then starts the router
+ * check over: a pause and resume between two of its looks was not seen (review of P3CJ). */
+static atomic_t wifi_pause_seen;
 static atomic_t network_ready;
 static atomic_t wifi_connected_once;
 static atomic_t wifi_reconnects;
@@ -485,8 +492,10 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 		const struct in_addr *addr = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
 		char text[NET_IPV4_ADDR_LEN];
 		if (addr != NULL) {
+			k_mutex_lock(&rejoin_lock, K_FOREVER);
+			atomic_inc(&ipv4_epoch);   /* a rejoin the router check began, in an earlier epoch, is over */
 			atomic_set(&network_ready, 1);
-			atomic_clear(&rejoin_waiting);   /* back with an address: a rejoin the router check began is over */
+			k_mutex_unlock(&rejoin_lock);
 #ifdef CONFIG_S2I_TRANSPORT
 			s2i_transport_network_state(1);
 #endif
@@ -748,6 +757,14 @@ static uint16_t probe_seq;
 static int64_t next_probe;
 static atomic_t router_rejoins;
 static int rejoin_rounds;   /* rounds the rejoin this check began has waited without an address (B-172) */
+static bool rejoin_started;        /* worker only: this check let go of Wi-Fi to rejoin it, and the request was taken */
+static atomic_val_t rejoin_epoch;  /* worker only: ipv4_epoch when it began, read before the disconnect request */
+
+/* Whether the rejoin this check began is still waited for: no IPv4 address since it began. */
+static bool rejoin_waiting(void)
+{
+	return rejoin_started && atomic_get(&ipv4_epoch) == rejoin_epoch;
+}
 /* A Hub's image upload over Bluetooth counts as under way while its last image command is this recent: longer than the
  * Hub's 90 s wait for the first answer (ota.py, first_timeout_s=90; review of P3CI, A1). */
 #define HUB_UPLOAD_QUIET_MS 120000
@@ -781,17 +798,27 @@ static bool hub_uploading(void)
 /* Restarts the gateway for the router check, unless a Hub is writing the second slot over Bluetooth: then false, and
  * it is tried again at a later round. Decided under slot_lock, which every image command takes too: once decided, no
  * new image command is taken (hub_image_command), so none starts between the decision and the restart (review of
- * P3CI, A1). */
-static bool router_restart(const char *why, int count)
+ * P3CI, A1). For a rejoin (for_rejoin), decided holding rejoin_lock as well, and only if the rejoin is still waited for
+ * and no address has come: an address that came after the round looked is not restarted over (review of P3CJ, A2).
+ * Lock order: rejoin_lock, then slot_lock; image commands take slot_lock alone, ip_event rejoin_lock alone. */
+static bool router_restart(const char *why, int count, bool for_rejoin)
 {
+	k_mutex_lock(&rejoin_lock, K_FOREVER);
+	if (for_rejoin && (!rejoin_waiting() || atomic_get(&network_ready))) {
+		k_mutex_unlock(&rejoin_lock);
+		LOG_INF("%s (%d), but an address has come: not restarting", why, count);
+		return false;
+	}
 	k_mutex_lock(&slot_lock, K_FOREVER);
 	bool busy = hub_uploading_locked();
 	if (!busy) { restart_decided = true; }
 	k_mutex_unlock(&slot_lock);
 	if (busy) {
+		k_mutex_unlock(&rejoin_lock);
 		LOG_WRN("%s (%d), but a Hub is writing the second slot over Bluetooth: not restarting yet", why, count);
 		return false;
 	}
+	/* rejoin_lock stays held: an address now waits for the restart */
 	LOG_ERR("%s (%d); restarting", why, count);
 	LOG_PANIC();   /* the line is out before the restart (review of P3CI) */
 	MEMFAULT_REBOOT_MARK_RESET_IMMINENT(kMfltRebootReason_SoftwareReset);
@@ -805,7 +832,7 @@ static void router_forget(void)
 	probe_misses = 0;
 	probe_pending = false;
 	rejoin_rounds = 0;
-	atomic_clear(&rejoin_waiting);
+	rejoin_started = false;
 }
 
 static enum net_verdict probe_reply(struct net_icmp_ctx *ctx, struct net_pkt *pkt, struct net_icmp_ip_hdr *ip_hdr,
@@ -827,13 +854,18 @@ static void router_check(struct net_if *iface)
 		/* a rejoin this check began, and has not got an address since, has PROBE_REJOIN_ROUNDS rounds to be back: a
 		 * supplicant hung in it brings nothing back by itself (B-172). Not counted while a Hub writes the second slot
 		 * over Bluetooth, which needs no Wi-Fi. */
-		if (atomic_get(&rejoin_waiting) && !hub_uploading() && ++rejoin_rounds >= PROBE_REJOIN_ROUNDS) {
-			router_restart("Wi-Fi not back after the rejoin, rounds", rejoin_rounds);
+		if (!rejoin_waiting()) {
+			rejoin_started = false;
+			rejoin_rounds = 0;
+		} else if (!hub_uploading() && ++rejoin_rounds >= PROBE_REJOIN_ROUNDS) {
+			router_restart("Wi-Fi not back after the rejoin, rounds", rejoin_rounds, true);
 		}
 		return;
 	}
+	/* joined with an address: the old one, maybe, a disconnect not yet heard of. The rejoin's wait is not ended here,
+	 * only by a new address (rejoin_waiting); its offline rounds start again when it is seen offline (review of P3CJ) */
 	rejoin_rounds = 0;
-	atomic_clear(&rejoin_waiting);
+	if (!rejoin_waiting()) { rejoin_started = false; }
 	if (hub_uploading()) {
 		/* not judged while a Hub writes the second slot over Bluetooth: neither a rejoin nor a restart then (review
 		 * of P3CI, A1). Looked at again once the upload is done. */
@@ -848,7 +880,7 @@ static void router_check(struct net_if *iface)
 		probe_misses++;
 	}
 	probe_pending = false;
-	if (probe_misses >= PROBE_MISSES_RESTART && router_restart("Router silent after a rejoin, probes", probe_misses)) {
+	if (probe_misses >= PROBE_MISSES_RESTART && router_restart("Router silent after a rejoin, probes", probe_misses, false)) {
 		return;
 	}
 	if (probe_misses == PROBE_MISSES_REJOIN) {
@@ -856,11 +888,13 @@ static void router_check(struct net_if *iface)
 		atomic_inc(&router_rejoins);
 		probe_misses++;  /* rejoin once; the next probe that fails counts on towards a restart */
 		rejoin_rounds = 0;
+		/* the epoch read before the request: an address that comes while it runs, or after, ends the wait */
+		rejoin_epoch = atomic_get(&ipv4_epoch);
+		rejoin_started = true;
 		int err = net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
-		if (err == 0) {
-			atomic_set(&rejoin_waiting, 1);
-		} else {
+		if (err != 0) {
 			/* still joined: the misses count on towards PROBE_MISSES_RESTART */
+			rejoin_started = false;
 			LOG_WRN("Wi-Fi did not take the rejoin: %d", err);
 		}
 		return;
@@ -880,6 +914,7 @@ static void wifi_worker(void *a, void *b, void *c)
 	while (true) {
 		bool asked = k_sem_take(&wifi_connect_requested, WIFI_CHECK) == 0;
 
+		if (atomic_cas(&wifi_pause_seen, 1, 0)) { router_forget(); }
 		if (atomic_get(&wifi_paused)) {
 			router_forget();
 			continue;
@@ -1098,6 +1133,7 @@ static int wifi_control(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	if (!strcmp(argv[1], "pause")) {
 		atomic_set(&wifi_paused, 1);
+		atomic_set(&wifi_pause_seen, 1);
 		k_work_cancel_delayable(&wifi_work);
 	} else if (!strcmp(argv[1], "resume")) {
 		atomic_clear(&wifi_paused);
