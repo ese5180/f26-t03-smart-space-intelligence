@@ -822,10 +822,11 @@ static bool hub_uploading(void)
 static bool router_restart(const char *why, int count, bool for_rejoin)
 {
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
-	if (atomic_get(&wifi_paused) || atomic_get(&wifi_pause_seen) ||
-	    (for_rejoin && (!rejoin_waiting() || atomic_get(&network_ready)))) {
+	if (atomic_get(&wifi_paused) || atomic_get(&wifi_pause_seen) || (for_rejoin && !rejoin_waiting())) {
 		/* Wi-Fi paused by hand meanwhile, even paused and resumed already (reviews of P3CK, P3CL), which takes
-		 * rejoin_lock to say so; or an address come */
+		 * rejoin_lock to say so; or an address of a link that associated after the rejoin come. Not network_ready:
+		 * an ADD of the old address, told between wifi_lost and DHCP's removing it, set it and kept it set, and the
+		 * hung gateway was never restarted (review of P3CM) */
 		k_mutex_unlock(&rejoin_lock);
 		LOG_INF("%s (%d), but Wi-Fi was paused or an address has come: not restarting", why, count);
 		return false;
@@ -916,8 +917,13 @@ static void router_check(struct net_if *iface)
 		rejoin_epoch = atomic_get(&link_epoch);
 		rejoin_started = true;
 		int err = net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
-		if (err != 0) {
-			/* still joined: the misses count on towards PROBE_MISSES_RESTART */
+		if (err == -ETIMEDOUT) {
+			/* the supplicant sent the disconnect and then timed out waiting for it to be done: the link may well have
+			 * changed, so the rejoin is still waited for, and a hung one restarted (review of P3CM). If it did not
+			 * change, the link answers or the misses count on towards PROBE_MISSES_RESTART */
+			LOG_WRN("Wi-Fi rejoin: the disconnect timed out; waited for all the same");
+		} else if (err != 0) {
+			/* not taken, still joined: the misses count on towards PROBE_MISSES_RESTART */
 			rejoin_started = false;
 			LOG_WRN("Wi-Fi did not take the rejoin: %d", err);
 		}
