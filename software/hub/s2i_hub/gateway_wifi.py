@@ -199,6 +199,15 @@ def identify(shell):
     return {"serial": found[1] if found else None, "jlink": jlink}
 
 
+def usb_jlinks():
+    """The serial numbers of the J-Links plugged in by USB, one for each board, for the page to choose among."""
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        return []
+    return sorted({p.serial_number for p in list_ports.comports() if p.vid == SEGGER_VID and p.serial_number})
+
+
 def jlink_ports(serial=None):
     """The J-Link serial ports, or only those of the J-Link with this serial number (leading zeros aside)."""
     from serial.tools import list_ports
@@ -456,15 +465,16 @@ class GatewayWifi:
             raise WifiError("The gateway could not listen just now. It may be joining a network. Try again in a moment")
         self.heard[self._board(shell)] = {network["ssid"]: network for network in parse_scan(answer)}
 
-    def scan(self, expect=None, seen=None):
-        """The Wi-Fi networks the gateway can hear. None when it is not plugged in."""
+    def scan(self, expect=None, seen=None, jlink=None):
+        """The Wi-Fi networks the gateway can hear. None when it is not plugged in. jlink: only that board (the
+        page's choice, with several plugged in and the room having none of its own yet)."""
         def work(shell):
             self._listen(shell)
             return [self._heard(network) for network in self.heard.get(self._board(shell), {}).values()]
 
-        return self._with_shell(work, expect, seen=seen)
+        return self._with_shell(work, expect, jlink, seen)
 
-    def bluetooth(self, expect=None):
+    def bluetooth(self, expect=None, jlink=None):
         """What is connected to the gateway and what it can hear. None when it is not plugged in."""
         def work(shell):
             if "nearby" not in FOLDS.sub("", shell.run("s2i_ble")):
@@ -474,7 +484,7 @@ class GatewayWifi:
                 raise WifiError("The gateway did not finish listening. Try again")
             return {"supported": True, **parse_nearby(answer)}
 
-        return self._with_shell(work, expect)
+        return self._with_shell(work, expect, jlink)
 
     def report(self, expect=None):
         """Have the gateway send its health report to the cloud. How many bytes went, or None when it is not plugged in."""
@@ -504,13 +514,13 @@ class GatewayWifi:
 
         return self._with_shell(work, expect)
 
-    def list(self, expect=None, seen=None):
+    def list(self, expect=None, seen=None, jlink=None):
         """None when the gateway is not plugged in. Asks which gateway it is too, so the page can say which board this
         acts on (sixth review, 11/21: it acted on the one plugged in, whichever was chosen)."""
         def work(shell):
             return self._shown(self._read(shell), joined(shell.run("wifi status")))
 
-        return self._with_shell(work, expect, seen=seen)
+        return self._with_shell(work, expect, jlink, seen)
 
     def add(self, ssid, password, expect=None, jlink=None, seen=None):
         """Add a network and make it the one the gateway joins. Saying it again replaces the password. expect: the

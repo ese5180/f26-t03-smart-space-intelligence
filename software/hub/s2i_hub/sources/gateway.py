@@ -21,6 +21,9 @@ SEARCH_PAUSE_S = 3
 FORGET_AFTER = 3         # failed connections before a found address is searched for again
 KNOWN = 8                # addresses a gateway answered at, tried first: a hotspot or router tends to hand one out again
 AVOID_S = 120            # a gateway found that is not this room's is not tried again for this long (hub._identity)
+BUSY_TRIES = 3           # sessions a gateway closed at once, before a searching link looks elsewhere for a while
+BUSY_AVOID_S = 10        # it has a receiver already, another room's link most likely: two searching links that found one
+                         # gateway at once kept the second on it for good, and the other gateway was never connected (11/26)
 BUSY = "Gateway closed the connection; another receiver may be connected"
 log = logging.getLogger(__name__)
 
@@ -40,6 +43,7 @@ class GatewaySource:
         self.more = asyncio.Event()   # something is waiting to be sent
         self.avoid = {}          # host -> until when it is not tried: another room's gateway
         self.refused = None      # why the gateway on the link now is let go, said by the Hub
+        self.busy = 0            # sessions in a row the gateway closed before saying anything
 
     def refuse(self, reason):
         """The Hub's word that this is not the gateway for this link: the session ends and the search goes past it."""
@@ -135,6 +139,15 @@ class GatewaySource:
                     self.known = [host for host in self.known if host != self.host]
                     self.host = None
                 self.refused = None
+                self.busy = 0
+            elif reason == BUSY and self.searching:
+                self.busy += 1
+                if self.busy >= BUSY_TRIES:
+                    self.avoid[self.host] = time.monotonic() + BUSY_AVOID_S
+                    self.host = None
+                    self.busy = 0
+            else:
+                self.busy = 0
             self.sink.on_connection(self.gateway_id, False, reason)
             await asyncio.sleep(RETRY_S)
 

@@ -13,6 +13,8 @@ from .api import create_app
 from .hub import AUTO, Config, Hub
 from .single import AlreadyRunning, hold, hold_live
 
+AUTO_LINKS = 2   # rooms an installed Hub searches for: Gateway 1 and Gateway 2 at once (11/26)
+
 
 PRIVATE = Path.home() / ".s2i" / "private"
 ALREADY_RUNNING = 3   # the exit code that tells supervise.py not to start this Hub again
@@ -45,6 +47,8 @@ def arguments(argv=None):
     parser.add_argument("--gateway", action="append", default=[],
                         help="Gateway host or host:port, or 'auto' to search the local networks. Repeat for more")
     parser.add_argument("--simulate", action="store_true", help="Also run a built-in gateway tagged synthetic")
+    parser.add_argument("--auto-links", type=int, default=AUTO_LINKS,
+                        help="With only 'auto' given: how many gateways are searched for, each its own room")
     parser.add_argument("--recordings", action="append", type=Path, default=[], help="Extra folder of JSONL recordings")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".s2i" / "hub",
                         help="Timeline and records; keep it outside Git")
@@ -72,6 +76,10 @@ def arguments(argv=None):
         args.images = [PRIVATE / "releases"]
     if not args.gateway and not args.simulate:
         args.gateway = [AUTO]
+    # Each gateway its own room, both heard at once (the user, 11/26: "hub要能同时收到gw1和2的信息"): the installed
+    # Hub, started with one 'auto', searches for this many, each link keeping the board it first heard (boards.py)
+    if args.gateway and all(gateway.partition(":")[0] == AUTO for gateway in args.gateway):
+        args.gateway += [args.gateway[0]] * max(0, args.auto_links - len(args.gateway))
     return args
 
 

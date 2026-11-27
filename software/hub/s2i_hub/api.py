@@ -921,9 +921,26 @@ def create_app(hub):
             raise HTTPException(409, str(error)) from None
         return hub.boards.snapshot()
 
+    def chosen(jlink):
+        """The J-Link the page chose, for a read: only that board is opened (usb_shell), and the room's own still
+        has to be it."""
+        if jlink is not None and not re.fullmatch(r"[0-9]{1,20}", jlink):
+            raise HTTPException(422, "No such J-Link")
+        return {"jlink": jlink} if jlink else {}
+
+    @app.get("/api/wifi/{gateway}/boards")
+    async def wifi_boards(gateway: str):
+        """The gateways plugged in by USB, for the panel to choose among (hub.wifi_boards)."""
+        if gateway not in hub.states or hub.states[gateway].kind == "replay":
+            raise HTTPException(404, "No such gateway")
+        if hub.states[gateway].kind != "gateway":
+            return {"own": False, "boards": []}
+        return await asyncio.to_thread(hub.wifi_boards, gateway)
+
     @app.get("/api/wifi/{gateway}")
-    async def wifi_list(gateway: str):
-        return await wifi_step(gateway, lambda wifi, seen: wifi.list(expected_serial(gateway), seen=seen))
+    async def wifi_list(gateway: str, jlink: str | None = None):
+        more = chosen(jlink)
+        return await wifi_step(gateway, lambda wifi, seen: wifi.list(expected_serial(gateway), seen=seen, **more))
 
     @app.post("/api/wifi/{gateway}")
     async def wifi_add(gateway: str, choice: WifiChoice):
@@ -932,12 +949,14 @@ def create_app(hub):
                                choice.ssid)
 
     @app.post("/api/wifi/{gateway}/scan")
-    async def wifi_scan(gateway: str):
-        return await wifi_step(gateway, lambda wifi, seen: wifi.scan(expected_serial(gateway), seen=seen))
+    async def wifi_scan(gateway: str, jlink: str | None = None):
+        more = chosen(jlink)
+        return await wifi_step(gateway, lambda wifi, seen: wifi.scan(expected_serial(gateway), seen=seen, **more))
 
     @app.post("/api/bluetooth/{gateway}/scan")
-    async def bluetooth_scan(gateway: str):
-        found = await ask_gateway(gateway, lambda wifi: wifi.bluetooth(expected_serial(gateway)))
+    async def bluetooth_scan(gateway: str, jlink: str | None = None):
+        more = chosen(jlink)
+        found = await ask_gateway(gateway, lambda wifi: wifi.bluetooth(expected_serial(gateway), **more))
         return {"plugged_in": found is not None, **(found or {"supported": True, "links": [], "heard": []})}
 
     @app.post("/api/wifi/{gateway}/use")

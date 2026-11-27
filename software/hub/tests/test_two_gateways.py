@@ -1,0 +1,183 @@
+"""Two gateways, each its own room, heard at once (the user, 11/26: "网关1 2要进行切换，之后每个网关可能对应的就是一个
+房间，所以hub要能同时收到gw1和2的信息"): the installed Hub searches for two; a searching link that finds a gateway another
+link holds looks elsewhere; the Wi-Fi panel chooses which gateway on USB it sets up instead of asking for all but one to
+be unplugged."""
+import asyncio
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from s2i_hub.rooms import DEFAULT_RADAR  # noqa: E402
+from s2i_hub.state import GatewayState  # noqa: E402
+from tests.test_notes_isolated import hub_in  # noqa: E402
+
+G1, G2, NEW = "001050764645", "001050785123", "1050700003"
+
+
+class TwoRoomsSearched(unittest.TestCase):
+    def test_the_installed_hub_searches_for_two_gateways(self):
+        from s2i_hub.__main__ import arguments
+        self.assertEqual(arguments(["--gateway", "auto", "--simulate"]).gateway, ["auto", "auto"])
+        self.assertEqual(arguments([]).gateway, ["auto", "auto"])
+
+    def test_addresses_given_are_left_as_they_are(self):
+        from s2i_hub.__main__ import arguments
+        self.assertEqual(arguments(["--gateway", "192.168.1.70"]).gateway, ["192.168.1.70"])
+        self.assertEqual(arguments(["--gateway", "auto", "--auto-links", "1"]).gateway, ["auto"])
+        self.assertEqual(arguments(["--simulate"]).gateway, [])
+
+
+class Stop(Exception):
+    pass
+
+
+class HeldGateway(unittest.IsolatedAsyncioTestCase):
+    async def test_a_gateway_another_link_holds_is_searched_past(self):
+        """Two searching links found one gateway at once: the second, closed at once each time (BUSY), tried it for good,
+        and the other gateway was never connected."""
+        from s2i_hub.sources import gateway as g
+
+        class Sink:
+            def on_connection(self, *args):
+                pass
+
+            def on_address(self, *args):
+                pass
+
+            def on_packet(self, *args):
+                pass
+
+            def wants_info(self, gateway_id):
+                return False
+
+        source = g.GatewaySource("gw-2", None, g.PORT, Sink())
+        tried = []
+
+        async def find_first(hosts, port):
+            return hosts[0] if hosts else None
+
+        class Writer:
+            def get_extra_info(self, name):
+                return SimpleNamespace(setsockopt=lambda *args: None)
+
+            def close(self):
+                pass
+
+        async def open_connection(host, port):
+            tried.append(host)
+            if len(tried) >= 6:
+                raise Stop
+            return None, Writer()
+
+        async def session(reader, writer):
+            return g.BUSY if source.host == "192.168.1.70" else "No data for 4 s"
+
+        async def networks():
+            return []
+
+        with mock.patch.object(g.discover, "find_first", find_first), \
+                mock.patch.object(g.discover, "hosts_of", lambda networks, first=(): ["192.168.1.70", "192.168.1.170"]), \
+                mock.patch.object(g.discover, "reachable", lambda host, networks=None: True), \
+                mock.patch.object(g.asyncio, "open_connection", open_connection), \
+                mock.patch.object(g, "RETRY_S", 0), mock.patch.object(g, "SEARCH_PAUSE_S", 0), \
+                mock.patch.object(source, "_session", session), mock.patch.object(source, "_networks", networks):
+            with self.assertRaises(Stop):
+                await source._connect_forever()
+        self.assertEqual(tried[:5], ["192.168.1.70"] * 3 + ["192.168.1.170"] * 2)
+
+
+def gateways(hub):
+    """Gateway 1 is room gw-1's; Gateway 2 has been plugged in by USB but is in no room yet."""
+    hub.boards.boards["gateway:F4CE36001658"] = {"id": "gateway:F4CE36001658", "kind": "gateway", "key": "F4CE36001658",
+                                                 "name": "Gateway 1", "first_ms": 1, "last_ms": 1, "owner": None,
+                                                 "usb": G1, "slot": "gw-1"}
+    hub.boards.boards["gateway:F4CE360016BC"] = {"id": "gateway:F4CE360016BC", "kind": "gateway", "key": "F4CE360016BC",
+                                                 "name": "Gateway 2", "first_ms": 1, "last_ms": 1, "owner": None,
+                                                 "usb": G2}
+    for gid in ("gw-1", "gw-2"):
+        hub.states[gid] = GatewayState(gid, "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+    hub.gateway_boards["gw-1"] = "gateway:F4CE36001658"
+
+
+class BoardsOnUsb(unittest.TestCase):
+    def test_a_room_with_no_gateway_is_offered_every_board_but_another_rooms(self):
+        from s2i_hub import gateway_wifi
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            gateways(hub)
+            with mock.patch.object(gateway_wifi, "usb_jlinks", lambda: [G1, G2, NEW]):
+                second, first = hub.wifi_boards("gw-2"), hub.wifi_boards("gw-1")
+        self.assertEqual(second, {"own": False, "boards": [
+            {"jlink": G1, "gateway": "Gateway 1", "this": False, "can": False},
+            {"jlink": G2, "gateway": "Gateway 2", "this": False, "can": True},
+            {"jlink": NEW, "gateway": None, "this": False, "can": True}]})
+        self.assertEqual(first, {"own": True, "boards": [
+            {"jlink": G1, "gateway": "Gateway 1", "this": True, "can": True},
+            {"jlink": G2, "gateway": "Gateway 2", "this": False, "can": False},
+            {"jlink": NEW, "gateway": None, "this": False, "can": False}]})
+
+    def test_reads_open_the_board_chosen_and_nothing_else(self):
+        from fastapi.testclient import TestClient
+        from s2i_hub import gateway_wifi
+        from s2i_hub.api import create_app
+        calls = []
+
+        def listed(expect=None, seen=None, jlink=None):
+            calls.append(("list", expect, jlink))
+            seen.update({"serial": "F4CE360016BC", "jlink": G2})
+            return [{"ssid": "Fei-House", "open": False, "first": True, "connected": True}]
+
+        def scanned(expect=None, seen=None, jlink=None):
+            calls.append(("scan", expect, jlink))
+            return []
+
+        def heard(expect=None, jlink=None):
+            calls.append(("bluetooth", expect, jlink))
+            return {"supported": True, "links": [], "heard": []}
+
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            gateways(hub)
+            hub.wifi_for = lambda gateway: SimpleNamespace(list=listed, scan=scanned, bluetooth=heard)
+            with mock.patch.object(gateway_wifi, "computer_network", lambda: None), \
+                    mock.patch.object(gateway_wifi, "usb_jlinks", lambda: [G1, G2]):
+                client = TestClient(create_app(hub))
+                boards = client.get("/api/wifi/gw-2/boards").json()
+                answer = client.get(f"/api/wifi/gw-2?jlink={G2}").json()
+                client.post(f"/api/wifi/gw-2/scan?jlink={G2}")
+                client.post(f"/api/bluetooth/gw-2/scan?jlink={G2}")
+                bad = client.get("/api/wifi/gw-2?jlink=G2").status_code
+                plain = client.get("/api/wifi/gw-1").status_code
+        self.assertEqual([b["can"] for b in boards["boards"]], [False, True])
+        self.assertEqual(answer["usb"]["jlink"], G2)
+        self.assertEqual(calls, [("list", None, G2), ("scan", None, G2), ("bluetooth", None, G2),
+                                 ("list", "F4CE36001658", None)])
+        self.assertEqual((bad, plain), (422, 200))
+
+
+class PanelChoosesBoard(unittest.TestCase):
+    def test_the_panel_asks_which_gateway_and_keeps_to_it(self):
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        from tests.test_review15 import run_js
+        out = run_js("wifi_choose_board.js", "wifi-panel.js")
+        self.assertEqual(out["unchosen"]["asked"], ["GET /api/wifi/gw-2/boards"], "nothing read before one is chosen")
+        self.assertEqual((out["unchosen"]["shown"], out["unchosen"]["jlink"]), (True, None))
+        self.assertTrue(out["unchosen"]["said"].startswith("Several gateways are plugged in by USB"))
+        self.assertEqual([o[:2] for o in out["unchosen"]["options"]],
+                         [["", True], [G1, True], [G2, False], [NEW, False]], "another room's gateway is not offered")
+        self.assertEqual(out["chosen"]["asked"], [f"GET /api/wifi/gw-2?jlink={G2}", f"POST /api/wifi/gw-2/scan?jlink={G2} {G2}",
+                                                  f"POST /api/wifi/gw-2/forget {G2}"])
+        self.assertEqual(out["chosen"]["saved"], ["Fei-House", "Fei_House_No.2"])
+        self.assertEqual(out["one_left"], {"asked": ["GET /api/wifi/gw-2/boards", f"GET /api/wifi/gw-2?jlink={G2}"], "jlink": G2})
+        self.assertEqual(out["own"], {"asked": ["GET /api/wifi/gw-2/boards", "GET /api/wifi/gw-2"], "jlink": None, "shown": False})
+
+
+if __name__ == "__main__":
+    unittest.main()

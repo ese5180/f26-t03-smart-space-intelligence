@@ -25,7 +25,9 @@ export class WifiPanel {
     this.asking = null;      // the network whose password is being asked for
     this.joining = null;     // the network the gateway is moving to
     this.looking = false;
+    this.jlink = null;       // the gateway on USB chosen here, when several are plugged in and the room has none yet
     $('wifi-look').addEventListener('click', () => this.listen());
+    $('wifi-board').addEventListener('change', () => this.choose($('wifi-board').value));
     $('nearby-look').addEventListener('click', () => this.look());
   }
 
@@ -47,6 +49,7 @@ export class WifiPanel {
     $('nearby-note').textContent = '';
     if (id !== this.sourceId) {
       this.sourceId = id;
+      this.jlink = null;
       this.seenBoard = null;
       this.watch = null;
       this.joining = this.asking = this.near = null;
@@ -55,9 +58,65 @@ export class WifiPanel {
       this.render();
     }
     if (!id || this.joining) return;
-    await this.step(fetch(`/api/wifi/${encodeURIComponent(id)}`));
+    if (!(await this.pickBoard(id))) return;
+    await this.step(fetch(`/api/wifi/${encodeURIComponent(id)}${this.query()}`));
     // No listening just for opening Devices: a scan takes the gateway off its channel for seconds while it streams the
     // radar to the Hub (UI review, 11/21). The Look button asks for one.
+  }
+
+  // The board chosen, for a read: only that one is opened
+  query() {
+    return this.jlink ? `?jlink=${encodeURIComponent(this.jlink)}` : '';
+  }
+
+  // Which gateway on USB this sets up. A room with a gateway of its own finds it by asking each board, and one board
+  // alone is the one; with several and the room having none yet, it is chosen here by its J-Link, another room's not
+  // offered: unplugging all but one was asked for (the user, 11/26). False while nothing is chosen.
+  async pickBoard(id) {
+    let listed = null;
+    try {
+      const response = await fetch(`/api/wifi/${encodeURIComponent(id)}/boards`);
+      listed = response.ok ? await response.json() : null;
+    } catch {
+      listed = null;
+    }
+    if (id !== this.sourceId) return false;
+    const boards = listed?.boards ?? [];
+    if (!listed || listed.own || boards.length < 2) {
+      this.jlink = null;
+      $('wifi-board-line').hidden = true;
+      return true;
+    }
+    const can = boards.filter((board) => board.can);
+    if (this.jlink && !can.some((board) => board.jlink === this.jlink)) this.jlink = null;
+    if (!this.jlink && can.length === 1) this.jlink = can[0].jlink;
+    const none = Object.assign(document.createElement('option'), {value: '', textContent: 'Choose a gateway', disabled: true, selected: !this.jlink});
+    const options = boards.map((board) => Object.assign(document.createElement('option'), {
+      value: board.jlink, disabled: !board.can, selected: board.jlink === this.jlink,
+      textContent: `${board.gateway ?? 'A gateway S²I has not seen on Wi-Fi yet'} (J-Link ${board.jlink})${board.can ? '' : ", another room's"}`}));
+    $('wifi-board').replaceChildren(none, ...options);
+    $('wifi-board-line').hidden = false;
+    if (!this.jlink) {
+      this.saved = [];
+      this.render();
+      this.note('Several gateways are plugged in by USB. Choose the one to set up.');
+      return false;
+    }
+    return true;
+  }
+
+  // Another gateway chosen: what was shown and typed was the last one's, and is let go before its own is read
+  async choose(jlink) {
+    if (!jlink || jlink === this.jlink || this.joining) return;
+    this.jlink = jlink;
+    this.seenBoard = null;
+    this.saved = [];
+    this.near = null;
+    this.nearMs = 0;
+    this.asking = null;
+    this.note('');
+    this.render();
+    await this.step(fetch(`/api/wifi/${encodeURIComponent(this.sourceId)}${this.query()}`));
   }
 
   // a change goes with the board the panel showed, so that it goes to that board or nowhere (review of P3BW); from a
@@ -133,7 +192,7 @@ export class WifiPanel {
     $('wifi-here').textContent = '';
     this.note('Another board is plugged in by USB now. Reading what it holds...');
     this.render();
-    if (!(await this.step(fetch(`/api/wifi/${encodeURIComponent(this.sourceId)}`))) || !this.pluggedIn) return false;
+    if (!(await this.step(fetch(`/api/wifi/${encodeURIComponent(this.sourceId)}${this.query()}`))) || !this.pluggedIn) return false;
     if (boardKey(this.seenBoard ?? null) !== boardKey(heardBy)) {
       this.note('Another board is plugged in by USB now. Look for networks again.');
       return false;
@@ -149,10 +208,10 @@ export class WifiPanel {
     this.looking = true;
     this.render();
     try {
-      let response = await this.send('/scan');
+      let response = await this.send(`/scan${this.query()}`);
       if (response.status === 409) {   // it can turn away a scan straight after another one
         await pause(JOIN_LOOK_MS);
-        response = await this.send('/scan');
+        response = await this.send(`/scan${this.query()}`);
       }
       const body = await response.json().catch(() => null);
       if (id !== this.available()) return;
@@ -304,7 +363,7 @@ export class WifiPanel {
   }
 
   ask(id) {
-    return fetch(`/api/wifi/${encodeURIComponent(id)}`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+    return fetch(`/api/wifi/${encodeURIComponent(id)}${this.query()}`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
   }
 
   finish(body, words) {
@@ -362,7 +421,7 @@ export class WifiPanel {
   // Null when it could not ask, having said why.
   async hear(path) {
     try {
-      const response = await fetch(`/api/${path}/${encodeURIComponent(this.available())}/scan`, {method: 'POST'});
+      const response = await fetch(`/api/${path}/${encodeURIComponent(this.available())}/scan${this.query()}`, {method: 'POST'});
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         $('nearby-note').textContent = body?.detail ?? 'The gateway did not answer. Try again.';

@@ -1674,6 +1674,23 @@ class Hub:
             found.append({"jlink": serial, "gateway": name, "this": this, "can": this or (not own and not name)})
         return found
 
+    def wifi_boards(self, gateway_id):
+        """The gateways plugged in by USB, for the Wi-Fi panel to choose which one it sets up when several are and the
+        room has no board of its own yet (the user, 11/26: unplugging all but one was asked for): each by its J-Link
+        with the name the Hub knows it by, whether it is this room's, and whether it can be chosen here, which another
+        room's gateway cannot. Listed by the serial ports, as the panel opens them: no nrfutil is needed."""
+        same = lambda serial: str(serial).lstrip("0")
+        by_usb = {same(b["usb"]): b for b in self.boards.boards.values() if b.get("kind") == "gateway" and b.get("usb")}
+        own = self.gateway_boards.get(gateway_id) or self.boards.slot_of(gateway_id)
+        found = []
+        for serial in gateway_wifi.usb_jlinks():
+            board = by_usb.get(same(serial)) or {}
+            this = bool(own) and board.get("id") == own
+            other = board.get("slot") not in (None, gateway_id)
+            found.append({"jlink": serial, "gateway": board.get("name"), "this": this,
+                          "can": this if own else not other})
+        return {"own": bool(own), "boards": found}
+
     def start_software(self, gateway_id, job, image, whole, new_board=False, jlink=None):
         """Returns why it cannot start, or None once it has. A job over Bluetooth needs the address the gateway says, as
         for start_update. new_board: the person has said on the page that the board on the cable is a new one to set
