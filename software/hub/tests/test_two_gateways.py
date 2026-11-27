@@ -164,7 +164,7 @@ class BoardsOnUsb(unittest.TestCase):
             calls.append(("scan", expect, jlink))
             return []
 
-        def heard(expect=None, jlink=None):
+        def heard(expect=None, jlink=None, seen=None):
             calls.append(("bluetooth", expect, jlink))
             return {"supported": True, "links": [], "heard": []}
 
@@ -450,6 +450,130 @@ class ThisLinksWord(unittest.TestCase):
             hub._connection("gw-2", True, "", 2)
             asked = hub.wants_info("gw-2")
         self.assertFalse(asked)
+
+
+class HeldForTheChange(unittest.TestCase):
+    """Review of P3CG: the hold for a change over USB lived with the request, not with the shell doing the change."""
+
+    def rooms(self, folder):
+        hub = hub_in(folder)
+        for gid in ("gw-1", "gw-2"):
+            hub.states[gid] = GatewayState(gid, "gateway", "x", [], hub.settings.values, {**DEFAULT_RADAR, "height": 1.63})
+        hub.boards.seen("gateway", "AAAA0001", 1)
+        hub.boards.seen("gateway", "BBBB0002", 1)
+        return hub
+
+    def test_a_hold_is_its_changes_own_and_keeps_the_rooms_slot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.rooms(folder)
+            boards = hub.boards
+            first = boards.hold("gw-2", "gateway:AAAA0001")
+            second = boards.hold("gw-2", "gateway:AAAA0001")   # another change of the same room, the same board
+            other = boards.hold("gw-2", "gateway:BBBB0002")    # the room's slot is kept for A meanwhile
+            b_taken = boards.claim("gw-2", "gateway:BBBB0002")  # B's IDENTITY on gw-2's link meanwhile
+            stranger = object()
+            try:
+                boards.let_go(stranger, keep=False)             # another change's word lets go of nothing
+            except TypeError:
+                self.fail("a hold has no token of its own")
+            still = getattr(boards, "being_set_up", lambda board: board in boards.holds)("gateway:AAAA0001")
+            taken = boards.let_go(first, keep=True)
+            slot = boards.boards["gateway:AAAA0001"].get("slot")
+        self.assertIsNotNone(first)
+        self.assertEqual((second, other, b_taken, still, taken, slot), (None, None, False, True, True, "gw-2"))
+
+    def test_a_cancelled_request_does_not_let_go_while_the_shell_still_writes(self):
+        """Cancelled while the shell read the networks, the request let go of its hold; gw-1 took the board, and the
+        shell's thread still sent the change."""
+        import threading
+        import httpx
+        from s2i_hub import gateway_wifi
+        from s2i_hub.api import create_app
+        from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
+        reading, go, finished = threading.Event(), threading.Event(), threading.Event()
+
+        class Slow(PracticeShell):
+            def __init__(self):
+                super().__init__([Network("Common", "WPA2-PSK", "p1"), Network("Other", "WPA2-PSK", "p2")])
+                self.typed = []
+
+            def run(self, command, answer_s=None, until=None):
+                self.typed.append(command)
+                if command == "s2i diagnostics":
+                    return "Device=AAAA0001 type=s2i-gateway version=0.3.22\r\nuart:~$ "
+                if command == "wifi cred list" and not reading.is_set():
+                    reading.set()
+                    go.wait(5)
+                return super().run(command, answer_s, until)
+
+            def close(self):
+                super().close()
+                finished.set()
+        shell = Slow()
+
+        async def run():
+            with tempfile.TemporaryDirectory() as folder:
+                hub = self.rooms(folder)
+                hub.wifi = GatewayWifi(lambda: shell)
+                app = create_app(hub)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8785") as client:
+                    task = asyncio.create_task(client.post("/api/wifi/gw-2/forget", json={"ssid": "Common", "seen_serial": "AAAA0001"}))
+                    await asyncio.to_thread(reading.wait, 5)
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    held_on = "gateway:AAAA0001" in hub.boards.holds
+                    took = hub.boards.claim("gw-1", "gateway:AAAA0001")   # gw-1 hears it meanwhile
+                    go.set()
+                    await asyncio.to_thread(finished.wait, 5)
+                    return held_on, took, hub.boards.boards["gateway:AAAA0001"].get("slot"), dict(hub.boards.holds)
+        with mock.patch.object(gateway_wifi, "computer_network", lambda: None):
+            held_on, took, slot, holds = asyncio.run(run())
+        self.assertEqual((held_on, took), (True, False), "held until the shell is done, the request cancelled or not")
+        self.assertIn('wifi cred delete "Common"', shell.typed)
+        self.assertEqual((slot, holds), ("gw-2", {}), "the change done, the board gw-2's, the hold let go by the shell's thread")
+
+    def test_bluetooth_asks_no_other_rooms_board(self):
+        """Nearby asked a board room gw-1 had, from gw-2, by a J-Link the Hub knew for no board."""
+        from fastapi.testclient import TestClient
+        from s2i_hub import gateway_wifi
+        from s2i_hub.api import create_app
+        from s2i_hub.gateway_wifi import GatewayWifi, PracticeShell
+
+        class Says(PracticeShell):
+            def __init__(self):
+                super().__init__([])
+                self.typed = []
+
+            def run(self, command, answer_s=None, until=None):
+                self.typed.append(command)
+                if command == "s2i diagnostics":
+                    return "Device=AAAA0001 type=s2i-gateway version=0.3.22\r\nuart:~$ "
+                return super().run(command, answer_s, until)
+        shell = Says()
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.rooms(folder)
+            hub.boards.claim("gw-1", "gateway:AAAA0001")
+            hub.wifi = GatewayWifi(lambda: shell)
+            with mock.patch.object(gateway_wifi, "computer_network", lambda: None):
+                answer = TestClient(create_app(hub)).post("/api/bluetooth/gw-2/scan?jlink=101")
+        self.assertEqual(answer.status_code, 409)
+        self.assertNotIn("s2i_ble nearby", shell.typed)
+
+    def test_a_board_being_set_up_is_looked_for_again_soon_by_the_other_room(self):
+        """Held for gw-2's change over USB, it was taken by gw-1's search for another room's, and passed by for 120 s."""
+        from s2i_hub import hub as H
+        refused = []
+        with tempfile.TemporaryDirectory() as folder:
+            hub = self.rooms(folder)
+            token = hub.boards.hold("gw-2", "gateway:AAAA0001")
+            hub.sources["gw-1"] = SimpleNamespace(searching=True, refuse=lambda *a: refused.append(a), send=lambda *a, **k: True)
+            taken = hub._identity(hub.states["gw-1"], {"serial": "AAAA0001", "nodes": {}}, 1000)
+        self.assertFalse(taken)
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0][1:], (getattr(H, "UNNAMED_AVOID_S", None),), "tried again soon, not in 120 s")
 
 
 class SearchedLinksTakeOnlyNamedGateways(unittest.IsolatedAsyncioTestCase):

@@ -614,6 +614,11 @@ class Hub:
             where = "" if getattr(source, "searching", False) else f" at {getattr(source, 'host', '')}"
             reason = (f"{board['name']}{where} is not this room's gateway" + (f": {own['name']} is" if own else "") +
                       ". To use it here, forget the other under Devices, Boards")
+            if board.get("slot") in (None, state.id) and own is None and self.boards.being_set_up(board["id"]):
+                # held for a change over USB just now, not another room's: looked for again soon (review of P3CG)
+                source.refuse(f"{board['name']} is being set up over USB just now", UNNAMED_AVOID_S)
+                self._notes(state, notes, now)
+                return False
             source.refuse(reason)
             if now - self.skipped.get((state.id, board["id"]), -SKIP_NOTE_MS) >= SKIP_NOTE_MS:
                 self.skipped[(state.id, board["id"])] = now

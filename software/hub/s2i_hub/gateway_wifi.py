@@ -370,7 +370,9 @@ class GatewayWifi:
         (usb_shell). seen: a dict of the caller's own, filled with who the board is (identify) through this same shell,
         so that what a result is shown with is the board it came from: kept on this object, shared by every room, it
         was read after another call had put another board there (review of P3BX). It is filled before work runs, and
-        may refuse the board as it is told who it is (raising WifiError): then nothing is asked of it (api.Seen)."""
+        may refuse the board as it is told who it is (raising WifiError): then nothing is asked of it (api.Seen); and
+        it is told how work went (seen.finish) while the shell and the lock are still held, by this thread: a request
+        cancelled meanwhile let go of what it held while the shell went on writing (review of P3CG)."""
         with self.lock:
             if jlink and self.takes_jlink:
                 shell = self.open_shell(expect=expect, jlink=jlink)
@@ -378,13 +380,19 @@ class GatewayWifi:
                 shell = self.open_shell(expect=expect) if expect and self.takes_expect else self.open_shell()
             if shell is None:
                 return None
+            done = False
             try:
                 self.who = None
                 if seen is not None:
                     seen.clear()
                     seen.update(self._whose(shell))
-                return work(shell)
+                result = work(shell)
+                done = True
+                return result
             finally:
+                finish = getattr(seen, "finish", None)
+                if finish is not None:
+                    finish(done)
                 shell.close()
 
     def _check(self, shell, expect):
@@ -475,7 +483,7 @@ class GatewayWifi:
 
         return self._with_shell(work, expect, jlink, seen)
 
-    def bluetooth(self, expect=None, jlink=None):
+    def bluetooth(self, expect=None, jlink=None, seen=None):
         """What is connected to the gateway and what it can hear. None when it is not plugged in."""
         def work(shell):
             if "nearby" not in FOLDS.sub("", shell.run("s2i_ble")):
@@ -485,7 +493,7 @@ class GatewayWifi:
                 raise WifiError("The gateway did not finish listening. Try again")
             return {"supported": True, **parse_nearby(answer)}
 
-        return self._with_shell(work, expect, jlink)
+        return self._with_shell(work, expect, jlink, seen)
 
     def report(self, expect=None):
         """Have the gateway send its health report to the cloud. How many bytes went, or None when it is not plugged in."""

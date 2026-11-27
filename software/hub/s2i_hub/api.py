@@ -821,7 +821,7 @@ def create_app(hub):
             super().__init__()
             self.gateway = gateway
             self.writing = writing
-            self.held = None   # the board held for this change (Boards.hold), let go when it is done
+            self.token = None   # the hold this change has (Boards.hold), let go by the shell's thread (finish)
 
         def update(self, who=(), **more):
             who = dict(who, **more)
@@ -842,11 +842,19 @@ def create_app(hub):
                 if board is None:
                     board, _ = hub.boards.seen("gateway", who["serial"], int(wall_ms()),
                                                **({"usb": who["jlink"]} if who.get("jlink") else {}))
-                if not hub.boards.hold(self.gateway, board["id"]):
-                    raise gateway_wifi.WifiError(f"{board.get('name') or 'That gateway'} is another room's gateway. "
-                                                 "Choose that room above to set it up. Nothing was changed")
-                self.held = board["id"]
+                self.token = hub.boards.hold(self.gateway, board["id"])
+                if self.token is None:
+                    raise gateway_wifi.WifiError(f"{board.get('name') or 'That gateway'} is another room's gateway, or is "
+                                                 "being set up just now. Choose that room above to set it up. Nothing "
+                                                 "was changed")
             super().update(who)
+
+        def finish(self, done):
+            """How the change went, said by the thread that held the shell, with it still held: done well, the board is
+            this room's from now; else only let go (Boards.let_go)."""
+            token, self.token = self.token, None
+            if token is not None:
+                hub.boards.let_go(token, keep=done)
 
     async def wifi_step(gateway, work, kind=None, ssid=""):
         """work(wifi, seen): seen is this request's own, filled with who the board is through the same shell its
@@ -855,13 +863,7 @@ def create_app(hub):
         real gateway's room it refuses another room's board as it is told who it is (Seen)."""
         state = hub.states.get(gateway)
         seen = Seen(gateway, writing=kind is not None) if state is not None and state.kind == "gateway" else {}
-        done = False
-        try:
-            networks = await ask_gateway(gateway, lambda wifi: work(wifi, seen))
-            done = networks is not None
-        finally:
-            if getattr(seen, "held", None):
-                hub.boards.let_go(gateway, seen.held, keep=done)
+        networks = await ask_gateway(gateway, lambda wifi: work(wifi, seen))   # its hold let go by the shell's thread
         computer = await asyncio.to_thread(gateway_wifi.computer_network)
         if networks is None:
             return {"plugged_in": False, "networks": [], "computer": computer}
@@ -1009,7 +1011,10 @@ def create_app(hub):
     @app.post("/api/bluetooth/{gateway}/scan")
     async def bluetooth_scan(gateway: str, jlink: str | None = None):
         more = chosen(jlink)
-        found = await ask_gateway(gateway, lambda wifi: wifi.bluetooth(expected_serial(gateway), **more))
+        # the board on the shell checked as for Wi-Fi: Nearby asked another room's board (review of P3CG)
+        state = hub.states.get(gateway)
+        seen = Seen(gateway) if state is not None and state.kind == "gateway" else None
+        found = await ask_gateway(gateway, lambda wifi: wifi.bluetooth(expected_serial(gateway), seen=seen, **more))
         return {"plugged_in": found is not None, **(found or {"supported": True, "links": [], "heard": []})}
 
     @app.post("/api/wifi/{gateway}/use")

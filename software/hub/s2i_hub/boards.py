@@ -51,7 +51,8 @@ class Boards:
         # each look-and-take is one step, so two rooms never both have it (review of P3CE)
         self.lock = threading.RLock()
         self.save_lock = threading.Lock()   # one writer of boards.json at a time, never under self.lock
-        self.holds = {}       # gateway board id -> the room whose change over USB is under way on it (hold)
+        self.holds = {}       # gateway board id -> (room, token): a change over USB under way on it (hold)
+        self.room_holds = {}  # room -> the gateway board its empty slot is kept for while that board is held
         try:
             stored = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
             for board in stored.get("boards", []):
@@ -150,36 +151,53 @@ class Boards:
         own = self.slot_of(state_id)
         if own == gateway:
             return True, False
-        if own is not None or board.get("slot") not in (None, state_id) or self.holds.get(gateway, state_id) != state_id:
+        if own is not None or board.get("slot") not in (None, state_id):
             return False, False
+        if self.holds.get(gateway, (state_id,))[0] != state_id or self.room_holds.get(state_id) not in (None, gateway):
+            return False, False   # held for another room's change, or this room's slot kept for another board
         board["slot"] = state_id
         return True, True
 
     def hold(self, state_id, gateway):
         """For a change over USB from this room: the board is held for it until the change is done (let_go), and
-        meanwhile no other room takes it and it is not forgotten. False for another room's board, one held for
-        another, or one when this room has another. Taken outright before, a change that failed left the board
-        this room's for good (review of P3CF)."""
+        meanwhile no other room takes it and it is not forgotten; this room's empty slot is kept for it, so no other
+        board takes that meanwhile (review of P3CG). Returns the token let_go takes, the change's own, or None for
+        another room's board, a board held already, or one when this room has another or keeps its slot for another.
+        Taken outright before, a change that failed left the board this room's for good (review of P3CF)."""
         with self.lock:
             board = self.boards.get(gateway)
             own = self.slot_of(state_id)
             if (board is None or board.get("slot") not in (None, state_id) or own not in (None, gateway)
-                    or self.holds.get(gateway, state_id) != state_id):
-                return False
-            self.holds[gateway] = state_id
-            return True
+                    or gateway in self.holds or self.room_holds.get(state_id) not in (None, gateway)):
+                return None
+            token = object()
+            self.holds[gateway] = (state_id, token)
+            if own is None:
+                self.room_holds[state_id] = gateway
+            return token
 
-    def let_go(self, state_id, gateway, keep):
-        """The change over USB is done: held no longer, and, done well, the board is this room's from now, in the
-        same step, so no other room comes between."""
-        changed = False
+    def let_go(self, token, keep):
+        """The change over USB that holds this token is done: held no longer, and, done well, the board is its
+        room's from now, in the same step, so no other room or board comes between. Another change's token lets go
+        of nothing (review of P3CG). Whether the board is the room's now."""
+        changed = taken = False
         with self.lock:
-            if self.holds.get(gateway) == state_id:
-                del self.holds[gateway]
-                if keep and gateway in self.boards:
-                    _, changed = self._claim(state_id, gateway)
+            gateway = next((g for g, (_, mine) in self.holds.items() if mine is token), None)
+            if gateway is None:
+                return False
+            state_id, _ = self.holds.pop(gateway)
+            if self.room_holds.get(state_id) == gateway:
+                del self.room_holds[state_id]
+            if keep and gateway in self.boards:
+                taken, changed = self._claim(state_id, gateway)
         if changed:
             self.save(self.boards[gateway]["last_ms"])
+        return taken
+
+    def being_set_up(self, gateway):
+        """Whether a change over USB holds this board just now (hold)."""
+        with self.lock:
+            return gateway in self.holds
 
     # Certificates
 
