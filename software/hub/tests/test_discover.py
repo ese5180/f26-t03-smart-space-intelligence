@@ -91,7 +91,8 @@ class Probe(unittest.IsolatedAsyncioTestCase):
 
 class Search(unittest.IsolatedAsyncioTestCase):
     async def test_source_finds_the_gateway_and_reports_its_address(self):
-        fake = FakeGateway(hz=20)
+        # one that says which board it is: a searching link takes no other (review of P3CB)
+        fake = FakeGateway(version=(0, 3, 16), hz=20, serial="GW-A")
         await fake.start()
         folder = tempfile.TemporaryDirectory()
         hub = Hub(Config(Path(folder.name)))
