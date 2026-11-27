@@ -410,7 +410,8 @@ class CareTests(unittest.TestCase):
 
 
 class SpokenAnswerTests(unittest.TestCase):
-    """What the speaker node heard said, 11/18 rules: a voice ends a question only about someone off the floor."""
+    """What the speaker node heard said. Since 11/27 "fine" is an answer wherever they are, and ends what was asked or
+    told of (11/18 rules: a voice ended a question only about someone off the floor)."""
 
     @staticmethod
     def asked(stage_s, posture=None, check_s=1, alert_s=30):
@@ -425,36 +426,43 @@ class SpokenAnswerTests(unittest.TestCase):
         self.assertEqual([(k, d["reason"]) for k, d in watch.said("fine", 2000)], [("care.cleared", "said_fine")])
         self.assertIsNone(watch.snapshot(2000))
 
-    def test_fine_from_the_floor_cancels_nothing_and_the_alert_still_comes(self):
+    def test_fine_from_the_floor_ends_the_question_and_they_are_asked_again_later(self):
+        """11/27: "我说了我没事，他还一直再报警". An answer ends the question on the floor too, as "They are OK" does; still
+        down FINE_HOLD_MS later they are asked again, and staff are told only if they do not answer then."""
+        from s2i_hub.care import FINE_HOLD_MS
         watch = self.asked(3, "floor")
         self.assertEqual(watch.watches[1].stage, CHECK)
         notes = watch.said("fine", 3000)
-        self.assertEqual(kinds(notes), ["care.said_fine"])
-        self.assertEqual(watch.watches[1].stage, CHECK)
+        self.assertEqual([(k, d["reason"], d["floor"]) for k, d in notes], [("care.cleared", "said_fine", True)])
+        self.assertIsNone(watch.snapshot(3000))
         later = []
-        for i in range(30, 60):
-            later += watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=lambda track: "floor",
-                                 dropped=lambda track: True)
-        self.assertEqual(kinds(later), ["care.alert"])
-        self.assertTrue(later[0][1]["said_fine"])
+        end = 3000 + FINE_HOLD_MS + 10_000
+        for i in range(30, end // FRAME_MS):
+            later += [(i * FRAME_MS, k) for k, d in watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS,
+                                                                  posture=lambda track: "floor", dropped=lambda track: True)]
+        self.assertEqual([k for _, k in later], ["care.check", "care.alert"])
+        asked_ms, told_ms = later[0][0], later[1][0]
+        self.assertGreaterEqual(asked_ms, 3000 + FINE_HOLD_MS)
+        self.assertEqual(told_ms - asked_ms, 3000, "the alert's wait after the question, as for any fall (5 s - 2 s)")
 
-    def test_the_page_hears_they_said_they_were_fine(self):
-        """UI review, 11/21: the card could not say "they said they were fine but have not got up"."""
-        watch = self.asked(3, "floor")
-        self.assertFalse(watch.snapshot(3000)["said_fine"])
-        watch.said("fine", 3000)
-        self.assertTrue(watch.snapshot(3000)["said_fine"])
-
-    def test_fine_is_passed_on_once(self):
+    def test_fine_again_ends_nothing_more(self):
         watch = self.asked(3, "floor")
         watch.said("fine", 3000)
         self.assertEqual(watch.said("fine", 3500), [])
 
-    def test_fine_cannot_undo_telling_staff(self):
+    def test_fine_after_staff_were_told_ends_the_alarm(self):
+        """11/27: the alarm went on after "我没事". Staff are told it ended (Hub._send_fine)."""
         watch = self.asked(4, alert_s=3)
         self.assertEqual(watch.watches[1].stage, ALERT)
-        self.assertEqual(kinds(watch.said("fine", 4000)), ["care.said_fine"])
-        self.assertEqual(watch.watches[1].stage, ALERT)
+        self.assertEqual([(k, d["reason"]) for k, d in watch.said("fine", 4000)], [("care.cleared", "said_fine")])
+        self.assertIsNone(watch.snapshot(4000))
+
+    def test_fine_ends_a_call_for_help_with_nobody_on_the_radar(self):
+        watch = CareWatch()
+        watch.said("help", 1000)
+        self.assertEqual([(k, d["track"], d["reason"]) for k, d in watch.said("fine", 2000)],
+                         [("care.cleared", None, "said_fine")])
+        self.assertIsNone(watch.snapshot(2000))
 
     def test_fine_with_nobody_asked_about_does_nothing(self):
         self.assertEqual(CareWatch().said("fine", 0), [])
@@ -489,13 +497,13 @@ class SpokenAnswerTests(unittest.TestCase):
         self.assertEqual([(k, d["track"], d["reason"]) for k, d in watch.acknowledge()], [("care.cleared", None, "acknowledged")])
         self.assertIsNone(watch.snapshot(9000))
 
-    def test_moving_on_forgets_that_they_said_they_were_fine(self):
+    def test_getting_up_after_fine_on_the_floor_ends_the_wait(self):
         watch = self.asked(3, "floor")
         watch.said("fine", 3000)
         for i in range(30, 70):
             watch.frame([target(1, 2)], None, lambda track: False, i * FRAME_MS, posture=lambda track: "stand")
         self.assertIsNone(watch.snapshot(7000))
-        self.assertFalse(watch.watches[1].said_fine)
+        self.assertFalse(watch.watches[1].floor)
 
 
 class SpokenAnswerHubTests(unittest.TestCase):
@@ -526,6 +534,38 @@ class SpokenAnswerHubTests(unittest.TestCase):
 
     def test_fine_with_nothing_asked_changes_nothing(self):
         self.assertEqual(self.hub.spoken("gw-1", "fine"), [])
+
+    def test_fine_after_the_alarm_ends_it_and_staff_hear_so_once(self):
+        """11/27: "我说了我没事，他还一直再报警". "I'm fine" ends the alarm as "They are OK" does, and staff, told of the
+        alarm, are told it ended that way; said again, nothing more is sent."""
+        sent = []
+        state = self.hub.states["gw-1"]
+        with mock.patch.object(state, "kind", "gateway"), \
+                mock.patch.object(self.hub, "_deliver", lambda state, title, message, urgent, **kwargs: sent.append(message)):
+            self.hub.spoken("gw-1", "help")
+            self.assertIn("gw-1", self.hub.help_open)
+            notes = self.hub.spoken("gw-1", "fine")
+            self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "said_fine")])
+            self.assertEqual(len(sent), 2, sent)
+            self.assertIn("said out loud", sent[1])
+            self.assertIn("alarm there has stopped", sent[1])
+            self.assertNotIn("gw-1", self.hub.help_open)
+            self.assertIsNone(state.concern(self.hub._clock(state, 0) + 10 ** 12))
+            self.assertEqual(self.hub.spoken("gw-1", "fine"), [])
+            self.assertEqual(len(sent), 2)
+        self.assertEqual(sorted(entry["kind"] for entry in self.hub.timeline.list("gw-1")), ["care.alert", "care.cleared"])
+
+    def test_fine_before_staff_were_told_sends_them_nothing(self):
+        """A question ended by "I'm fine": nothing was sent, so nothing is sent of its end."""
+        sent = []
+        state = self.hub.states["gw-1"]
+        state.care.watches[1] = Watch(1.0, 2.0, 0)
+        state.care.watches[1].stage = CHECK
+        with mock.patch.object(state, "kind", "gateway"), \
+                mock.patch.object(self.hub, "_deliver", lambda state, title, message, urgent, **kwargs: sent.append(message)):
+            notes = self.hub.spoken("gw-1", "fine")
+        self.assertEqual([(kind, detail["reason"]) for kind, detail in notes], [("care.cleared", "said_fine")])
+        self.assertEqual(sent, [])
 
 
 class ServiceTests(unittest.TestCase):

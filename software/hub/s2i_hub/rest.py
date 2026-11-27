@@ -413,20 +413,9 @@ class RestWatch:
         return notes
 
     def said_fine(self, t_ms):
-        """Someone said out loud they are fine. The speaker node cannot tell who, but nobody here is on the floor, so it
-        answers every question being asked, as a wave from each of them would. Once staff have been told it is passed on
-        and the concern stays until someone has looked."""
-        notes = []
-        for stay in self.stays.values():
-            if stay.stage == ALERT and not stay.said_fine:
-                stay.said_fine = True
-                notes.append(("care.said_fine", {**self._detail(stay, t_ms), "stage": ALERT}))
-            elif stay.stage == CHECK:
-                notes += self._answered(stay, "said_fine", t_ms)
-        if self.up and self.up["stage"] == CHECK:
-            notes.append(("care.cleared", {**self._up_detail(t_ms), "reason": "said_fine"}))
-            self.up["stage"] = "answered"
-        return notes
+        """Someone said out loud they are fine: an answer, so every question and alarm here ends, as for "They are OK"
+        (Hub._end_concerns, 11/27). Until then an alarm only passed it on, and stayed until someone had looked."""
+        return self.acknowledge(t_ms, "said_fine")
 
     def acknowledge(self, t_ms, reason="acknowledged"):
         """Someone has looked, or said they are fine. Each wait starts again from now."""

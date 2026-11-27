@@ -36,7 +36,7 @@ SPEECH_WAIT_S = 30           # a first phrase may wait for the speech model to l
 ALERT_VOLUME = 60            # the question, "staff are told", "help" and the siren are never quieter than this
 QUIET_VOLUME = 35            # the question about someone up at night: soft, and still heard (the user, 11/24, B-039)
 ALERT_KEYS = ("ask", "ask_again", "told", "help", "fine_floor", "fine_told", "confirm_help", "help_unset", "told_unset",
-              "help_trying", "told_trying", "told_sent", "fine_noted")
+              "help_trying", "told_trying", "told_sent", "fine_noted", "fine_stopped", "fine_stopped_quiet")
 PIECE_WAIT_S = 30            # and then each piece: with a slow GPU a later clause can take this long
 HISTORY_S = 120              # earlier exchanges this recent are given to the brain, so that follow-ups make sense
 LLM_CHECK_S = 60             # after the model fails to answer, LM Studio is checked (and the model loaded) this often
@@ -109,6 +109,11 @@ class Retired:
 
     def heard_back(self, text):
         return self.service.heard_back(text)
+
+    @staticmethod
+    def retired():
+        """Nothing can be asked from here: a call only the model heard is told of, not asked about (Assistant._care_answer)."""
+        return True
 
     def __getattr__(self, name):
         return lambda *args, **kwargs: None   # say, stop, sound, later, lights...
@@ -685,10 +690,11 @@ class VoiceService:
 
     # What it says of telling staff, by what is known of this alert's message (hub.alert_state): never that they are on
     # their way, which nothing here can know (review of 11/23, B-153; review of 6f366f7)
-    SAYS = {"none": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"},
-            "failed": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset"},
-            "sent": {"help": "help_trying", "told": "told_sent", "fine_told": "fine_noted"},
-            "trying": {"help": "help_trying", "told": "told_trying", "fine_told": "fine_noted"}}
+    # ("I'm fine" that ended the alarm says staff will hear of it only when they can: Hub._send_fine)
+    SAYS = {"none": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset", "fine_stopped": "fine_stopped_quiet"},
+            "failed": {"help": "help_unset", "told": "told_unset", "fine_told": "told_unset", "fine_stopped": "fine_stopped_quiet"},
+            "sent": {"help": "help_trying", "told": "told_sent", "fine_told": "fine_noted", "fine_stopped": "fine_stopped"},
+            "trying": {"help": "help_trying", "told": "told_trying", "fine_told": "fine_noted", "fine_stopped": "fine_stopped"}}
 
     ECHO_S = 15   # its own words heard back this long after it began them
 
@@ -895,6 +901,16 @@ class VoiceService:
                 return []
             return self.hub.spoken(room, "help")
         return self.hub.spoken(gateway, answer) if gateway else []
+
+    def retired(self):
+        """What is being acted on was heard before the stream changed, or another room named in Voice waits for it to be
+        done (gateway, review 21A): nothing can be asked of whoever said it here, so a call only the model heard in it is
+        told of, not asked about (Assistant._care_answer)."""
+        heard_in = HEARD_IN.get()
+        if heard_in is not None and heard_in != self.stream:
+            return True
+        wanted = self.settings["gateway"]
+        return wanted != "auto" and wanted in self.hub.states and wanted != getattr(self, "_voice_room", None)
 
     def lights(self, change):
         """Applies a spoken light command to the Lights page's scene. Returns whether a strip is there to show it."""

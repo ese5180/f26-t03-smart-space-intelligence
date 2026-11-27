@@ -987,6 +987,7 @@ class Hub:
         the day's insights failing (a full disk at midnight) skipped the rest of the batch, and staff were never told of an
         alert, nor told again (review of 11/23, B-009)."""
         director = self.directors.get(state.id)
+        fine_told = False   # staff told once that "I'm fine" ended the alarms they had, however many it ended
         for kind, detail in notes:
             if kind == "care.cleared" and detail.get("alert") is None:
                 # the end of a concern an alert was sent for says which alert it ended: looked at, a later fall's had
@@ -1034,8 +1035,11 @@ class Hub:
                 steps.append(("routine", self._send_routine, state, kind, detail))
             if kind == "care.waved":
                 steps.append(("wave", self._send_wave, state))
-            if kind == "care.said_fine" and detail.get("stage") == "alert":
-                steps.append(("spoken", self._send_spoken, state, "They have since said out loud that they are fine. Please still go and look."))
+            if (kind == "care.cleared" and detail.get("reason") == "said_fine" and detail.get("alert") is not None
+                    and not fine_told):
+                # staff were told, and the person said out loud they are fine, which ended the alarm (_end_concerns)
+                fine_told = True
+                steps.append(("staff", self._send_fine, state, rehearsal))
             if calling:
                 steps.append(("spoken", self._send_spoken, state, "They are still calling for help.", True, now, raised))
             if self.voice and kind.startswith("care."):
@@ -1471,6 +1475,20 @@ class Hub:
         room = self.settings["room_name"]
         self._deliver(state, f"{'Practice: ' if practice else ''}Please check on {room}", f"Someone in {room} may need help. {words}",
                       urgent=not practice, care=True, alert=alert, settles=settles)
+
+    def _send_fine(self, state, rehearsal=False):
+        """Staff were told, and the person has since said out loud that they are fine, which ended the alarm in the room
+        (_end_concerns): they are told so, and still asked to look. It is about an alarm that has ended, so it settles
+        nothing of that alarm's own message."""
+        practice = state.kind == "simulator"
+        if state.kind == "replay" or (practice and not self.settings["notify"]["practice"]):
+            return
+        room = self.settings["room_name"]
+        title = f"{'Practice: ' if practice else 'Rehearsal: ' if rehearsal else ''}Update on {room}"
+        message = f"They said out loud in {room} that they are fine, so the alarm there has stopped. Please still go and look when you can."
+        if rehearsal:
+            message = f"{REHEARSAL_WORDS.format(room=room)} {message}"
+        self._deliver(state, title, message, urgent=not (practice or rehearsal), care=True, settles=False)
 
     def _deliver(self, state, title, message, urgent, care=False, alert=None, settles=True):
         task = asyncio.create_task(self._send(state, title, message, urgent, care, alert, settles))
@@ -1981,11 +1999,12 @@ class Hub:
     def spoken(self, gateway_id, answer):
         """An answer the speaker node heard, "fine" or "help", for the care rules (care.py and rest.py say what each can
         end). Returns the notes it made, so the assistant knows what to say back."""
+        if answer == "fine":
+            # an answer: whatever was being asked about or told of ends, as for "They are OK" (11/27, care.py said)
+            return self._end_concerns(gateway_id, "said_fine")
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
         notes = state.care.said(answer, now)
-        if answer == "fine":
-            notes += state.rest.said_fine(now)
         self._notes(state, notes, now)
         return notes
 
@@ -2235,13 +2254,22 @@ class Hub:
 
     def acknowledge_care(self, gateway_id, by=""):
         """They are OK, from the Hub's screen; by is whoever says so, kept with it for whoever asks later (SEC-03)."""
+        self._end_concerns(gateway_id, "acknowledged", by)
+
+    def _end_concerns(self, gateway_id, reason, by=""):
+        """"They are OK" pressed (acknowledged), or "I'm fine" said out loud (said_fine, spoken): every question and alarm
+        open in the room ends, a call for help out loud as well. Someone still on the floor is asked about again later
+        (CareWatch.acknowledge). Returns the notes."""
         state = self.states[gateway_id]
         now = self._clock(state, wall_ms())
         # a bed or sofa concern open as well, or a call for help the Hub still holds after its concern ended: the look
         # may have been at it, and not at a question care asked only on a borrowed clock, which goes back to its own
         # (CareWatch.acknowledge, reviews of P3BJ, P3BK)
         others = state.rest.snapshot(now) is not None or gateway_id in self.help_open
-        notes = state.care.acknowledge(t_ms=now, others=others) + state.rest.acknowledge(now)
+        if reason == "said_fine":
+            notes = state.care.said("fine", now, others=others) + state.rest.acknowledge(now, "said_fine")
+        else:
+            notes = state.care.acknowledge(t_ms=now, others=others) + state.rest.acknowledge(now)
         was_raised = gateway_id in self.help_raised
         raised = self.help_raised.pop(gateway_id, None)
         if gateway_id in self.help_open:
@@ -2249,19 +2277,20 @@ class Hub:
                 # told again as a real alarm of its own: its answer ends its own row, under its own id, whatever else
                 # this ends (reviews of P3AG, P3AH: its answer said a later fall's id)
                 notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "raised": True,
-                                               "reason": "acknowledged", "alert": raised}))
+                                               "reason": reason, "alert": raised}))
             elif not any(kind == "care.cleared" for kind, _ in notes):
                 # only a call for help open, up and out of the concern it came with: its answer was kept nowhere, who
                 # looked nor when (review of P3AF). Once, beside what the care watch and the rest rules end themselves
-                notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "reason": "acknowledged",
+                notes.append(("care.cleared", {**state.care._voice_detail(), "voice": "help", "reason": reason,
                                                "alert": (self.told.get(gateway_id) or {}).get("alert")}))
         # every alert of the room since it was last looked at, which this ends: only the latest was, and an earlier one
         # was tried again (review 11, B-102). One after this is new.
         self.looked.extend(self.room_alerts.pop(gateway_id, []))
-        self.help_open.discard(gateway_id)   # a call for help is answered by someone looking
+        self.help_open.discard(gateway_id)   # a call for help is answered by someone looking, or by their "I'm fine"
         if by:
             notes = [(kind, {**detail, "by": by}) if kind == "care.cleared" else (kind, detail) for kind, detail in notes]
         self._notes(state, notes, now)
+        return notes
 
     def _spot(self, kind):
         zone = next((z for z in self.rooms.current()["zones"] if z["kind"] == kind), None)

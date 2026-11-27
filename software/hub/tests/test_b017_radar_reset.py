@@ -919,9 +919,10 @@ class ABlindFallIsItsOwn(Care):
                 self.frames(t_ms, 200_000, [standing(track=number, x=.3, y=2.2)], None)
                 self.assert_the_fall(29_900, 69_900)
 
-    def test_someone_in_the_room_saying_fine_is_passed_on(self):
-        """The speaker node cannot tell who spoke: "fine" ended the question about the fall, whoever said it (review of
-        P3BG). It is passed on, and staff are told when they would have been, that someone said they were fine."""
+    def test_someone_in_the_room_saying_fine_ends_it(self):
+        """The speaker node cannot tell who spoke. Until 11/27 "fine" was passed on and staff told all the same (review of
+        P3BG); since, it is an answer, and ends the fall seen as the radar went blind as "They are OK" does
+        (test_only_someone_looking_ends_it): "我说了我没事，他还一直再报警"."""
         for gap, renumber in self.GAPS:
             with self.subTest(gap):
                 self.setUp()
@@ -929,9 +930,10 @@ class ABlindFallIsItsOwn(Care):
                 t_ms = self.frames(22_000, 35_000, [], None)
                 self.notes += [(t_ms, k, d) for k, d in self.care.said("fine", t_ms)]
                 self.frames(t_ms, 200_000, [], None)
-                self.assert_the_fall(29_900, 69_900)
-                self.assertEqual(self.the_fall("care.said_fine"), [35_000])
-                self.assertTrue(self.detail("care.alert")["said_fine"])
+                self.assertEqual((self.the_fall("care.check"), self.the_fall("care.cleared")), ([29_900], [35_000]))
+                self.assertEqual(self.detail("care.cleared")["reason"], "said_fine")
+                self.assertEqual(self.the_fall("care.alert"), [])
+                self.assertIsNone(self.care.snapshot(200_000))
 
     def test_only_someone_looking_ends_it(self):
         """"They are OK" before it is asked about leaves it to be asked (B-050: that look was at nothing of this); once
@@ -1127,21 +1129,28 @@ class KeptOverNewNumbers(Care):
     the voice, is the person it is about. Its wave, or "fine" from anyone, ended the question, and its next frame asked
     it again (review of P3BG; a fault from before B-017). Each is passed on, as one from the floor is."""
 
-    def test_a_wave_or_fine_ends_nothing_and_it_is_asked_once(self):
-        for answer in ("fine", "wave"):
-            with self.subTest(answer):
-                self.setUp()
-                self.care = CareWatch(check_s=60, alert_s=600, abrupt_check_s=20, abrupt_alert_s=60)
-                t_ms = self.frames(0, 70_000, [standing()], None)   # still, with no height: asked about at a minute
-                self.notes += [(t_ms, k, d) for k, d in self.care.renumbered()]
-                t_ms = self.frames(t_ms, 80_000, [standing(track=0)], None)
-                said = self.care.said("fine", t_ms) if answer == "fine" else self.care.waved(0)
-                self.notes += [(t_ms, k, d) for k, d in said]
-                self.frames(t_ms, 610_000, [standing(track=0)], None)
-                self.assertEqual(self.times("care.check"), [60_000])
-                self.assertEqual([k for _, k, _ in self.notes if k == "care.cleared"], [])
-                self.assertEqual(self.times("care.alert"), [600_000])
-                self.assertEqual(self.times("care.said_fine" if answer == "fine" else "care.waved"), [80_000])
+    def kept_then(self, answer):
+        self.care = CareWatch(check_s=60, alert_s=600, abrupt_check_s=20, abrupt_alert_s=60)
+        t_ms = self.frames(0, 70_000, [standing()], None)   # still, with no height: asked about at a minute
+        self.notes += [(t_ms, k, d) for k, d in self.care.renumbered()]
+        t_ms = self.frames(t_ms, 80_000, [standing(track=0)], None)
+        self.notes += [(t_ms, k, d) for k, d in answer(t_ms)]
+        self.frames(t_ms, 610_000, [standing(track=0)], None)
+
+    def test_a_wave_ends_nothing_and_it_is_asked_once(self):
+        self.kept_then(lambda t_ms: self.care.waved(0))
+        self.assertEqual(self.times("care.check"), [60_000])
+        self.assertEqual([k for _, k, _ in self.notes if k == "care.cleared"], [])
+        self.assertEqual(self.times("care.alert"), [600_000])
+        self.assertEqual(self.times("care.waved"), [80_000])
+
+    def test_fine_ends_it_and_whoever_is_there_is_their_own_concern_after(self):
+        """Until 11/27 "fine" was passed on as a wave is; since, it is an answer (care.py said): the concern ends, and the
+        track there, still keeping still, is asked about on its own clock from then, a minute later."""
+        self.kept_then(lambda t_ms: self.care.said("fine", t_ms))
+        self.assertEqual(self.times("care.check"), [60_000, 140_000])
+        self.assertEqual([(t_ms, d["reason"]) for t_ms, k, d in self.notes if k == "care.cleared"], [(80_000, "said_fine")])
+        self.assertEqual(self.times("care.alert"), [])
 
 
 class AskedFirst(Care):

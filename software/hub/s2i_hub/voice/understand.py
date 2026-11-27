@@ -160,6 +160,8 @@ FINE_EXTRA = re.compile(r"嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|�
                         r"(不好|不想|不用|不要)(老|总|一直)?(麻烦|打扰)(你们|你|大家|别人)?|不好意思|关心|关照|你忙你的|忙你的|你去忙吧|你忙吧|"
                         r"做饭|睡觉|睡着|睡呢|快要?睡了?|要睡了|准备睡了?|儿|no se preocupe|no te preocupes|no pasa nada|"
                         r"好的|好|行|对|放心|别担心|不用担心|擔心|担心|不用麻烦|不麻烦|不用|不需要|别叫人|不用叫人|不要叫人|没什么|没啥|一切|"
+                        # the question or the alarm sent away beside it ("我没事，别报警了", "我已经起来了": 11/27)
+                        r"已经|现在|别再?问|不用再?问|别再?响|别报警|不用报警|不要报警|关掉警报|把警报关掉?|"
                         # what they are doing, said plainly ("没事没事，我在看电视"); never the floor
                         r"刚才|刚刚|只是|就是|只|一会儿?|在|看|电视|书|报纸|手机|休息|躺着?|坐着?|歇着?|捡东西|找东西|拿东西|"
                         r"です|ます|ありがとう|ございます|저는|전|요|아요|어요|습니다|감사합니다|merci|danke|gracias|grazie|"
@@ -186,6 +188,12 @@ NEAR_MISS = re.compile(r"(差点|差一点|险些|快要)(儿)?\S{0,3}(摔|跌|�
 
 LEADING_YES_NO = re.compile(r"^(\s*\b(no(?!\s+(worries|necesito|se|te|pasa|need|problem|thanks|thank|help))|nope|nah|yes|yeah|yep|"
                             r"yup|sure|right|oh|ok|okay|sí|si)\b)+", re.I)
+# Saying again that they are fine, as they said before: "我说了我没事", "我都说了没事了", "我说：“我没事。”", "I said I'm
+# fine", "I told you I'm okay". Only at the start and only them saying it: "谁说我没事", "我没说我没事" and "我说他没事"
+# are not plainly fine, and "我说没事是骗你的" is a call (RETRACT, before this). On 11/27 "我说：“我没事。”" was no answer,
+# and the question went on.
+SAID_ALREADY = re.compile(r"^\s*我?(都|刚|刚才|刚刚|已经|早就|早)?(跟你|和你|对你)?(说|讲)(了|过)?(了)?|"
+                          r"^\s*(i\s+)?(already\s+|just\s+)?(said|told\s+you)(\s+that)?(?=\s)", re.I)
 
 
 def only_fine(said):
@@ -195,6 +203,7 @@ def only_fine(said):
     # "No, no, I'm fine", "Yeah, I'm fine", "Sure, I'm fine": a yes or no that begins the answer goes with "fine"; one after
     # it ("No, I'm fine... no") or "yes please" does not, nor the "no" of "No worries", "no help needed", "No necesito ayuda"
     left = LEADING_YES_NO.sub(" ", said)
+    left = SAID_ALREADY.sub(" ", left, count=1)
     left = FINE_WORDS.sub(" ", denials_out(left))
     return not FINE_EXTRA.sub(" ", DENIED_FALL.sub(" ", left)).strip()
 

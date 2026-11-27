@@ -437,6 +437,20 @@ class NotFineTests(unittest.TestCase):
                      "不用了，谢谢"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
+    def test_saying_again_that_they_are_fine_is_fine(self):
+        """11/27: "我说：“我没事。”" was no answer, and the question went on."""
+        for said in ("我说：“我没事。”", "我说我没事", "我说了我没事", "我都说了我没事", "我说没事", "我刚说了我没事",
+                     "我说了，我没事", "我早就说了我没事", "我没事，别报警了", "别问了，我没事", "我已经起来了", "我已经没事了",
+                     "I said I'm OK", "I told you I'm okay", "No, I said I'm fine"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+
+    def test_what_only_sounds_like_saying_it_again_is_not(self):
+        for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警"):
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("我说没事是骗你的", "我说没事才怪", "我说了我没事，就是腿疼", "我说我没事，其实我起不来", "我说我没事，我晕倒了",
+                     "I said I'm not fine", "I said I am fine but I can't get up", "我说没事，快叫人"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+
 
 class EighthReviewRuleTests(unittest.TestCase):
     def test_a_denied_fall_beside_a_symptom_is_help(self):
@@ -659,10 +673,37 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(a.state(3000), "idle")
 
     def test_fine_from_the_floor_is_answered_as_such(self):
-        a, act = self.assistant(Act(notes={"fine": [("care.said_fine", {"stage": "check"})]}))
+        """Ended, and still read as on the floor in view: they are told they will be asked again (care.FINE_HOLD_MS)."""
+        a, act = self.assistant(Act(notes={"fine": [("care.cleared", {**FLOOR, "lost": False, "reason": "said_fine"})]}))
         a.care("care.check", FLOOR, 0)
         hear(a, "我没关系", 3000)
         self.assertEqual(act.done[-1], ("say", "fine_floor", "zh"))
+
+    def test_fine_about_a_fall_out_of_view_is_plain_fine(self):
+        """11/27: someone sitting at a desk, read as on the floor where the radar lost them, said "我没事": the concern
+        ends, and nobody in view is on the floor, so nothing is said of being on the floor."""
+        a, act = self.assistant(Act(notes={"fine": [("care.cleared", {**FLOOR, "lost": True, "reason": "said_fine"})]}))
+        a.care("care.check", FLOOR, 0)
+        hear(a, "我说了我没事", 3000)
+        self.assertEqual(act.done[-1], ("say", "fine", "zh"))
+
+    def test_fine_during_the_alarm_ends_it_and_says_so(self):
+        """11/27: "我说了我没事，他还一直再报警". The Hub ends the alarm (Hub._end_concerns); it says the alarm is off."""
+        class Ends(Act):
+            def spoken(self, answer):
+                self.done.append(("spoken", answer))
+                if answer == "fine":
+                    self.assistant.care("care.cleared", {**FLOOR, "lost": False, "reason": "said_fine"}, self.assistant._clock)
+                return [("care.cleared", {**FLOOR, "lost": False, "reason": "said_fine"})]
+        act = Ends()
+        a, act = self.assistant(act)
+        act.assistant = a
+        a.care("care.alert", FLOOR, 0)
+        self.assertEqual(a.state(1000), "alarm")
+        hear(a, "我没事", 5000)
+        self.assertEqual(act.done[-1], ("say", "fine_stopped", "zh"))
+        self.assertNotIn(("sound", "alarm"), act.done[act.done.index(("spoken", "fine")):], "no siren after it")
+        self.assertEqual(a.state(5000), "idle")
 
     def test_help_tells_staff(self):
         a, act = self.assistant()
@@ -1935,6 +1976,44 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn(("spoken", "fine"), act.done)
         act.llm_answer = U.Meaning(U.HELP, source="llm")
         hear(a, "我那个……快点过来呀", 40_000)
+        self.assertIn(("spoken", "help"), act.done, "no question left to ask about it: told, as before 11/27")
+
+    def test_a_call_only_the_model_hears_in_an_answer_is_asked_about_first(self):
+        """11/27: "那我要走腿。", said to someone else in the room while it asked, was the model's call for help and
+        raised the alarm. Asked whether to call staff: "不用了" ends it, and no answer leaves it to the Hub's wait."""
+        a, act = self.assistant(Act(notes={"fine": [("care.cleared", {**CHECK, "reason": "said_fine"})]}),
+                                understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        self.assertEqual(hear(a, "那我要走腿。", 5000).kind, U.UNCLEAR)
+        self.assertNotIn(("spoken", "help"), act.done)
+        self.assertEqual(self.says(act), ["ask", "confirm_help"])
+        act.llm_answer = None
+        hear(a, "不用了", 9000)
+        self.assertEqual(act.done[-2:], [("spoken", "fine"), ("say", "fine", "zh")])
+
+    def test_yes_to_the_models_call_tells_staff(self):
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我有点不对劲", 5000)
+        self.assertEqual(self.says(act)[-1], "confirm_help")
+        act.llm_answer = None
+        hear(a, "要", 9000)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_a_call_the_rules_hear_in_an_answer_still_tells_staff_at_once(self):
+        a, act = self.assistant(understand_with_llm=True)
+        a.care("care.check", CHECK, 0)
+        hear(a, "我起不来了", 5000)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_the_models_call_during_the_alarm_is_passed_on(self):
+        """Staff are told already: the model's call goes to them as before."""
+        a, act = self.assistant(understand_with_llm=True)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.alert", FLOOR, 0)
+        hear(a, "那我要走腿。", 5000)
         self.assertIn(("spoken", "help"), act.done)
 
     def test_an_answer_cut_at_a_pause_is_not_asked_over(self):

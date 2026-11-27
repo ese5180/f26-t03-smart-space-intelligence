@@ -282,14 +282,15 @@ class Assistant:
         self.answered, self.asks = False, 0
         self._ask(now)
 
-    def _ask(self, now):
+    def _ask(self, now, key=None):
+        """key: what is asked, if not the question or the question again ("confirm_help": _care_answer)."""
         self.question_about = {key for key, stage in self.concerns.items() if stage == "check"}
         self.question_ms = now
         self._interrupt()
         self.keyword_ms = None   # a name heard just before says nothing over the question
         self.asks += 1
         self.asked_ms = None
-        key = "ask" if self.asks == 1 else "ask_again"
+        key = key or ("ask" if self.asks == 1 else "ask_again")
         self.act.warm()   # the answer may need the language model, loaded when asking in energy saving (11/25)
         self.act.say(key, self._lang(), chime=self.asks == 1, then=self._asked, quiet=self.asking_softly)
 
@@ -801,6 +802,7 @@ class Assistant:
     async def _care_answer(self, said, text, lang, reply_lang, woke, now):
         """What was said while the Hub asks after someone (or has called staff): an answer, which needs no name."""
         meaning = U.by_rules(said, asking=True)
+        by_rules = meaning.kind
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:
             better = await self.act.llm(said, True)
             if better is not None and better.kind == U.FINE:
@@ -809,6 +811,24 @@ class Assistant:
                 better = None
             if better is not None and better.kind not in (U.NONE,):
                 meaning = better
+        retired = getattr(self.act, "retired", None)
+        if (meaning.kind == U.HELP and by_rules != U.HELP and not self.alarm and self.asking
+                and (self.question_ms is not None or self.asks < self.voice["max_asks"])
+                and not (callable(retired) and retired() is True)):
+            # Only the model heard a call in it: asked whether to call staff, as for one said to nobody (confirm_help),
+            # not told at once. "那我要走腿。", said to someone else in the room, raised the alarm (11/27). A call is never
+            # let go this way: unanswered, the Hub tells staff when the question's own wait is over (care.py); with no
+            # question left to ask, or none that can be asked here any more (the speaker moved on: act.retired), it
+            # tells them, as before.
+            asked = U.Meaning(U.UNCLEAR, source="llm_help")
+            self._note(asked, text, lang, woke)
+            if self.question_ms is not None:
+                return asked   # said before the question now being said, which asks it anyway
+            if not self._quiet(now) or self._reminding(now):
+                self.asked_ms = now - ANSWER_WAIT_MS   # asked again as soon as they stop speaking
+            else:
+                self._ask(now, key="confirm_help")
+            return asked
         self._note(meaning, text, lang, woke)
         if meaning.kind == U.HELP:
             self._call_for_help(reply_lang, again=U.by_rules(said).kind == U.HELP)
@@ -944,12 +964,17 @@ class Assistant:
             # answers nothing. Taken as an answer it cut the question off, or used up its asking again (fourteenth review).
             return meaning
         if meaning.kind == U.FINE:
+            # An answer: the Hub ends every question and alarm in the room (Hub._end_concerns, 11/27), and the alarm here
+            # with them (care, _settle), so whether there was one is taken first
+            was_alarm = self.alarm
             notes = self.act.spoken("fine")
-            kinds = {kind: detail for kind, detail in notes}
-            if self.alarm or kinds.get("care.said_fine", {}).get("stage") == "alert":
-                key = "fine_told"   # staff were told and still come: never "glad you're okay" over the alarm (seventh review)
-            elif "care.said_fine" in kinds:
-                key = "fine_floor"
+            ended = [detail for kind, detail in notes if kind == "care.cleared"]
+            if self.alarm:
+                key = "fine_told"   # an alarm still open: never "glad you're okay" over it (seventh review)
+            elif was_alarm:
+                key = "fine_stopped"   # the alarm it ended, said so: not "glad you're okay" as if none had sounded
+            elif any(detail.get("floor") and not detail.get("lost") for detail in ended):
+                key = "fine_floor"   # still read as on the floor: asked again in a few minutes (care.FINE_HOLD_MS)
             else:
                 key = "fine"
             self._answered()

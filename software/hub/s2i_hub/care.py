@@ -63,6 +63,7 @@ RISE_MS = 1500           # read up, near where they were down, this long before 
 REJOIN_MS = 3000         # a track back where it jumped from within this was a spike, and takes its concern back
 HOLD_MS = 300            # a jump away holds this long before the concern is left where they were (one-frame spikes do not)
 ACK_HOLD_MS = 5 * 60_000 # after "They are OK", someone still on the floor is asked about again from this long on (B-050)
+FINE_HOLD_MS = 2 * 60_000   # after "I'm fine" said out loud, the same, sooner: nobody has looked (11/27)
 RISE_GAP_MS = 500        # getting up is read frame by frame: the radar sends about 10 a second, and a gap past this (four
                          # frames lost) starts it again
 BLIND_FOUND_MS = 60_000  # read on the floor this soon after someone was last seen there, as the frames stopped or the
@@ -526,13 +527,14 @@ class CareWatch:
                 notes += [(kind, {**detail, "radar_silent": True}) for kind, detail in self._escalate(track, watch, t_ms)]
         return notes
 
-    def acknowledge(self, reason="acknowledged", t_ms=None, others=False):
+    def acknowledge(self, reason="acknowledged", t_ms=None, others=False, hold_ms=ACK_HOLD_MS):
         """Someone has looked. What was being asked about or told of is cleared, and only that: someone else on the floor
         not yet asked about was silenced with it (review of 11/23, B-050). Someone still on the floor is asked about
-        again from ACK_HOLD_MS on, as if they had just gone down: "They are OK" pressed by mistake, or staff gone to
+        again from hold_ms on, as if they had just gone down: "They are OK" pressed by mistake, or staff gone to
         call an ambulance, kept the floor quiet for as long as they lay there. Others are quiet until they move.
         Switched off (reason "off"), every track is quiet until it moves. others: a concern this watch does not keep,
-        the bed and sofa rules', was being asked about or told of too, so the look may have been at that.
+        the bed and sofa rules', was being asked about or told of too, so the look may have been at that. "I'm fine" said
+        out loud ends them the same way (said), with someone still on the floor asked again sooner (FINE_HOLD_MS).
 
         It is pressed for the room, not for one concern. A concern asked about only because its clock was brought back
         to a place or a fall seen as the radar went blind (own_still_ms), which its own clock and its own waits, as
@@ -585,7 +587,7 @@ class CareWatch:
                 # took the place of the concern, and nobody was asked again (review of 6a5bf7f)
                 watch.acked = False
                 watch.waved_off = False
-                watch.still_ms = (watch.seen_ms if t_ms is None else t_ms) + ACK_HOLD_MS
+                watch.still_ms = (watch.seen_ms if t_ms is None else t_ms) + hold_ms
                 watch.own_still_ms, watch.ask_first, watch.asked_ms = None, False, None   # asked, and looked at
                 watch.wave_noted = False
             else:
@@ -645,32 +647,21 @@ class CareWatch:
             del self.watches[track]
         return notes
 
-    def said(self, answer, t_ms):
+    def said(self, answer, t_ms, others=False):
         """A spoken answer heard by the speaker node: "fine" or "help". The node cannot tell who in the room spoke.
 
-        "fine" ends a question about someone off the floor, as a wave does. From someone on the floor, or once staff have
-        been told, it is passed on and nothing is cancelled: a voice never relaxes the floor rules, so the alert comes
-        when it would have, saying they said they were fine. So for a concern only someone looking ends (_kept), whose
-        person nothing says is the one who spoke: a fall seen as the radar went blind was ended by anyone in the room,
-        and one kept over new numbers was ended and asked about again at its next frame (review of P3BG). "help" tells
-        staff at once about everyone being asked after, and with nobody of concern on the radar it raises an alert of
-        its own, since the radar may simply not see them."""
+        "fine" is an answer, and the question and the alarm are for someone who does not answer (the user's rule, 11/4:
+        "都要先问，然后没回复就报警"). So it ends every concern being asked about or told of, as "They are OK" does
+        (acknowledge), on the floor or not, kept over new numbers or seen as the radar went blind. Someone still on the
+        floor is asked about again from FINE_HOLD_MS on, and told of only if they do not answer then. Until 11/27 a voice
+        never relaxed the floor rules: someone at a desk, read as on the floor, said "我没事", was told "你好像还在地上"
+        and asked again, the alert still to come ("我说了我没事，他还一直再报警"). others: as for acknowledge.
+
+        "help" tells staff at once about everyone being asked after, and with nobody of concern on the radar it raises an
+        alert of its own, since the radar may simply not see them."""
         notes = []
         if answer == "fine":
-            for track, watch in list(self.watches.items()):
-                if watch.stage == OK:
-                    continue
-                if watch.floor or watch.stage == ALERT or self._kept(watch):
-                    if not watch.said_fine:
-                        watch.said_fine = True
-                        notes.append(("care.said_fine", {**self._detail(track, watch), "stage": watch.stage}))
-                    continue
-                notes.append(("care.cleared", {**self._detail(track, watch), "reason": "said_fine"}))
-                watch.stage = OK
-                watch.waved_off, watch.waved_ms = True, t_ms
-                if watch.lost:
-                    del self.watches[track]
-            return notes
+            return self.acknowledge("said_fine", t_ms, others=others, hold_ms=FINE_HOLD_MS)
         if answer != "help":
             return notes
         asked = [(track, watch) for track, watch in self.watches.items() if watch.stage == CHECK]
