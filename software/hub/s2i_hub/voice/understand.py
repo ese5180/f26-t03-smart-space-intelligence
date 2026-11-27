@@ -162,6 +162,8 @@ FINE_EXTRA = re.compile(r"嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|�
                         r"好的|好|行|对|放心|别担心|不用担心|擔心|担心|不用麻烦|不麻烦|不用|不需要|别叫人|不用叫人|不要叫人|没什么|没啥|一切|"
                         # the question or the alarm sent away beside it ("我没事，别报警了", "我已经起来了": 11/27)
                         r"已经|现在|别再?问|不用再?问|别再?响|别报警|不用报警|不要报警|关掉警报|把警报关掉?|"
+                        # a rehearsal or a demonstration, said beside it ("我没事，测试一下", "I'm OK, it's a demo")
+                        r"测试一?下?|试一下|演示一?下?|演习|练习|"
                         # what they are doing, said plainly ("没事没事，我在看电视"); never the floor
                         r"刚才|刚刚|只是|就是|只|一会儿?|在|看|电视|书|报纸|手机|休息|躺着?|坐着?|歇着?|捡东西|找东西|拿东西|"
                         r"です|ます|ありがとう|ございます|저는|전|요|아요|어요|습니다|감사합니다|merci|danke|gracias|grazie|"
@@ -169,7 +171,10 @@ FINE_EXTRA = re.compile(r"嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|�
                         r"almost done( here)?|"
                         r"i'?m|i am|i|okay|ok|thanks|thank you|really|just|totally|honestly|seriously|"
                         r"all|good|fine|everything|it'?s|is|don'?t worry|no need|no thanks|resting|relaxing|reading|"
-                        r"watching tv|taking a rest|a bit|tired|oh|dear|asleep|sleeping)\b", re.I)
+                        r"watching tv|taking a rest|a bit|tired|oh|dear|asleep|sleeping|now|"
+                        # sitting down, and the alarm or the question sent away, or a demonstration, beside it (11/27)
+                        r"sat down|sitting( down)?|stop the (alarm|siren)|turn (off )?the (alarm|siren)( off)?|"
+                        r"(just )?testing|(just )?a test|(it'?s )?(just )?a demo|demo(nstration)?)\b", re.I)
 
 
 # A fall or a faint denied, beside "fine": "我没有跌倒，我没事", "I didn't faint, I'm fine". Only here: taken out of the
@@ -288,7 +293,9 @@ NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女�
                             r"nitro|heart|stroke|chok|bleed|daughter|\bson\b|wife|husband|carer|caregiver", re.I)
 FINE_WORDS = re.compile(r"没事儿|没事|没关系|不要紧|没问题|还行|没啥事|没什么事|没什么大碍|没大碍|不碍事|好得很|我很好|我挺好|还好|挺好|好着呢|不用(了|担心)?|不需要|别担心|放心|"
                         r"(?<![不法能站坐爬扶])我?(自己)?(能|可以)?起来(了)?(?!不)|我在(休息|躺着|看)|"
-                        r"i'?m (fine|okay|ok|alright|all right|good)|i am (fine|okay|ok|alright|all right|good)|"
+                        r"i'?m (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
+                        r"i am (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
+                        r"i'?m (back )?up\b|i got (back )?up\b|i'?m (back )?on my feet|"
                         r"no,? thanks|no need|all good|it'?s (okay|ok|fine)|never ?mind|nothing('?s| is)? wrong|don'?t worry( about me)?|"
                         r"i feel (fine|okay|ok|alright|all right|good)|i'?m doing (fine|okay|ok|alright|all right|good|well)|"
                         r"doing (fine|okay|ok|well)|no worries|i'?m alright-?ish|"

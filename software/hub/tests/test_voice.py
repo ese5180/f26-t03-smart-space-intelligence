@@ -444,6 +444,18 @@ class NotFineTests(unittest.TestCase):
                      "I said I'm OK", "I told you I'm okay", "No, I said I'm fine"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
+    def test_the_demos_english_answers_are_fine(self):
+        """11/27, before the MVP demo: answers a presenter gives were asked about again."""
+        for said in ("I'm totally fine", "I'm really okay", "I'm OK, I just sat down", "I'm okay now", "I'm up", "I got up",
+                     "I'm back on my feet", "I'm fine, stop the alarm", "I'm fine, turn off the alarm",
+                     "I'm fine, just testing", "I'm OK, it's a demo", "我没事，测试一下"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("I'm not totally fine", "I'm upset", "I'm fine, I just fell", "I'm fine, just sitting on the floor"):
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("I'm up but my leg hurts", "I got up but I feel dizzy", "It's a demo, help", "Help, this is not a test",
+                     "我摔倒了，测试一下", "I fell, testing", "I'm sitting on the floor and can't get up"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+
     def test_what_only_sounds_like_saying_it_again_is_not(self):
         for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警",
                      "我说你没事", "我说，你现在没事", "我说你已经起来了", "我说你没事，你别报警", "I said you're fine"):
