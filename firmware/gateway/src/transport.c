@@ -107,6 +107,11 @@ static uint32_t tcp_closes, tcp_tails; /* sessions this end closed, and batches 
 static uint32_t gateway_boot, tx_seq;
 static int fd = -1;
 static int listener = -1, client = -1;
+/* k_uptime_get_32() when the TCP receiver last sent anything or connected, never 0; 0 with none. Read by the Wi-Fi
+ * worker's router check (services.c), so one atomic word, not client_heard_ms: on 11/27 Gateway 1, its three nodes
+ * busy, lost four pings to the router in a row while the Hub's session went on, let go of Wi-Fi to rejoin it, and the
+ * supplicant hung there (B-172). A Hub heard is the network working. */
+static atomic_t hub_heard_ms;
 static bool tcp_registered;
 static uint8_t tcp_input[2 * (LAN_HEADER + TCP_PAYLOAD_MAX)];
 static size_t tcp_used;
@@ -386,6 +391,7 @@ static void end_session(void)
 	batch_dropped();
 	zsock_close(client);
 	client = -1;
+	atomic_clear(&hub_heard_ms);
 	tcp_registered = false;
 	tcp_used = 0;
 	tail_waiting = false;
@@ -719,9 +725,22 @@ static void close_client(void)
 	if (client >= 0) { zsock_close(client); }
 	batch_dropped();   /* never went (B-115) */
 	client = -1;
+	atomic_clear(&hub_heard_ms);
 	tcp_registered = false;
 	tcp_used = 0;
 	tail_waiting = false;
+}
+
+static void hub_heard(void)
+{
+	atomic_set(&hub_heard_ms, (atomic_val_t)(k_uptime_get_32() | 1U));
+}
+
+bool s2i_transport_hub_heard(uint32_t within_ms)
+{
+	uint32_t heard = (uint32_t)atomic_get(&hub_heard_ms);
+
+	return heard != 0U && k_uptime_get_32() - heard <= within_ms;
 }
 
 static int open_listener(void)
@@ -835,6 +854,7 @@ static void accept_client(void)
 	}
 	client = accepted;
 	client_heard_ms = k_uptime_get();
+	hub_heard();
 	tcp_used = 0;
 	tcp_registered = false;
 	batch_dropped();
@@ -847,6 +867,7 @@ static void tcp_incoming(void)
 	int n = zsock_recv(client, tcp_input + tcp_used, sizeof(tcp_input) - tcp_used, 0);
 	if (n <= 0) { close_client(); return; }
 	client_heard_ms = k_uptime_get();
+	hub_heard();
 	tcp_used += n;
 	while (tcp_used >= LAN_HEADER) {
 		size_t payload = sys_get_be16(tcp_input + 18);

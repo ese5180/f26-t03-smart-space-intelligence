@@ -89,10 +89,16 @@ static const struct bt_data sd[] = {
  * answered, DNS failed with -101 and the Hub could not find it, until a restart. Nothing above notices that, since the
  * link itself looks fine. So the router is pinged: two minutes without an answer rejoin Wi-Fi, which fetches a new
  * lease, and five restart the gateway. A network with no router reachable at all is not this case and is left alone:
- * only probes sent while joined with an address count. */
+ * only probes sent while joined with an address count.
+ * On 11/27 (B-172) Gateway 1, its three nodes busy on the shared antenna, lost four pings in a row while the Hub's
+ * session went on; it let go of Wi-Fi to rejoin, the supplicant hung there ("REMOVE_NETWORK all" timed out), and since
+ * misses were counted only while joined, nothing restarted it: the room was gone until a restart by hand. So a round
+ * in which the Hub's session was heard counts as answered (the network works, whatever the router's pings say), and a
+ * rejoin this check began has PROBE_REJOIN_ROUNDS rounds to be back with an address before the gateway restarts. */
 #define PROBE_EVERY_MS       30000
 #define PROBE_MISSES_REJOIN  4
 #define PROBE_MISSES_RESTART 10
+#define PROBE_REJOIN_ROUNDS  3   /* 30 s each; a rejoin takes about 20 s (association 14 s, DHCP 4 s) */
 #define HEARD_MAX 24         /* networks remembered from one scan, strongest kept */
 #define SCAN_WAIT K_SECONDS(12)
 #define BLIND_EVERY 3        /* with no stored network heard, every this many tries one is tried anyway: a hidden one */
@@ -728,6 +734,34 @@ static int probe_misses;
 static uint16_t probe_seq;
 static int64_t next_probe;
 static atomic_t router_rejoins;
+static int rejoin_rounds;   /* rounds the rejoin this check began has waited without an address (B-172) */
+#define HUB_UPLOAD_QUIET_MS 30000   /* a Hub's image upload over Bluetooth is under way while its commands come this often */
+
+/* Whether the Hub's session was heard within the last round: the network works (B-172). */
+static bool router_hub_heard(void)
+{
+#ifdef CONFIG_S2I_TRANSPORT
+	return s2i_transport_hub_heard(PROBE_EVERY_MS);
+#else
+	return false;
+#endif
+}
+
+/* Whether a Hub is writing the second slot over Bluetooth just now: that needs no Wi-Fi, and a restart would cut it. */
+static bool hub_uploading(void)
+{
+	k_mutex_lock(&slot_lock, K_FOREVER);
+	bool busy = slot_holder == SLOT_HUB && k_uptime_get() - hub_slot_ms < HUB_UPLOAD_QUIET_MS;
+	k_mutex_unlock(&slot_lock);
+	return busy;
+}
+
+static void router_restart(const char *why, int count)
+{
+	LOG_ERR("%s (%d); restarting", why, count);
+	MEMFAULT_REBOOT_MARK_RESET_IMMINENT(kMfltRebootReason_SoftwareReset);
+	sys_reboot(SYS_REBOOT_COLD);
+}
 
 static enum net_verdict probe_reply(struct net_icmp_ctx *ctx, struct net_pkt *pkt, struct net_icmp_ip_hdr *ip_hdr,
 				    struct net_icmp_hdr *icmp_hdr, void *user_data)
@@ -745,24 +779,31 @@ static void router_check(struct net_if *iface)
 	next_probe = now + PROBE_EVERY_MS;
 	if (!atomic_get(&network_ready) || !atomic_get(&wifi_joined)) {
 		probe_pending = false;  /* a rejoin under way: its misses so far still count */
+		/* one this check began (misses past PROBE_MISSES_REJOIN) has PROBE_REJOIN_ROUNDS rounds to be back: a
+		 * supplicant hung in it brings nothing back by itself (B-172). Not while a Hub writes the second slot over
+		 * Bluetooth, which needs no Wi-Fi: it is counted once that is done. */
+		if (probe_misses > PROBE_MISSES_REJOIN && !hub_uploading() && ++rejoin_rounds >= PROBE_REJOIN_ROUNDS) {
+			router_restart("Wi-Fi not back after the rejoin, rounds", rejoin_rounds);
+		}
 		return;
 	}
-	if (probe_pending && atomic_get(&probe_answered)) {
-		if (probe_misses >= PROBE_MISSES_REJOIN) { LOG_INF("Router answers again"); }
+	rejoin_rounds = 0;
+	bool heard = router_hub_heard();
+	if ((probe_pending && atomic_get(&probe_answered)) || heard) {
+		if (probe_misses >= PROBE_MISSES_REJOIN) { LOG_INF("Router%s answers again", heard ? " or Hub" : ""); }
 		probe_misses = 0;
 	} else if (probe_pending) {
 		probe_misses++;
 	}
 	probe_pending = false;
 	if (probe_misses >= PROBE_MISSES_RESTART) {
-		LOG_ERR("Router silent for %d probes after a rejoin; restarting", probe_misses);
-		MEMFAULT_REBOOT_MARK_RESET_IMMINENT(kMfltRebootReason_SoftwareReset);
-		sys_reboot(SYS_REBOOT_COLD);
+		router_restart("Router silent after a rejoin, probes", probe_misses);
 	}
 	if (probe_misses == PROBE_MISSES_REJOIN) {
-		LOG_WRN("Router silent for %d probes while joined; rejoining Wi-Fi", probe_misses);
+		LOG_WRN("Router silent for %d probes while joined, no Hub heard; rejoining Wi-Fi", probe_misses);
 		atomic_inc(&router_rejoins);
 		probe_misses++;  /* rejoin once; the next probe that fails counts on towards a restart */
+		rejoin_rounds = 0;
 		net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
 		return;
 	}
@@ -772,7 +813,7 @@ static void router_check(struct net_if *iface)
 	struct net_icmp_ping_params params = {.identifier = 0x5332, .sequence = probe_seq++};
 	atomic_clear(&probe_answered);
 	probe_pending = net_icmp_send_echo_request(&probe_ctx, iface, (void *)&to, &params, NULL) == 0;
-	if (!probe_pending) { probe_misses++; }
+	if (!probe_pending && !heard) { probe_misses++; }
 }
 
 static void wifi_worker(void *a, void *b, void *c)
