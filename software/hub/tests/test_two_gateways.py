@@ -291,12 +291,14 @@ class AskedUntilNamed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             gateways(hub)
-            hub.states["gw-2"].version, hub.states["gw-2"].confirmed = "0.3.22", True
+            state = hub.states["gw-2"]
+            state.version, state.confirmed, state.boot_key, state.key_asks = "0.3.22", True, b"k", 99
+            silent = hub.wants_info("gw-2")   # it has not answered: an image that may not know the request
+            state.info_held = True              # it has answered, and not said which board it is
             asked = hub.wants_info("gw-2")
             hub.identified["gw-2"] = "gateway:F4CE360016BC"
-            hub.states["gw-2"].boot_key, hub.states["gw-2"].key_asks = b"k", 99
             after = hub.wants_info("gw-2")
-        self.assertEqual((asked, after), (True, False))
+        self.assertEqual((silent, asked, after), (False, True, False))
         self.assertGreaterEqual(getattr(H, "IDENTITY_SEARCH_MS", 0), 2 * 10_000 + 5_000)
 
 

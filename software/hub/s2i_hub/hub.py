@@ -913,8 +913,9 @@ class Hub:
     def wants_info(self, gateway_id):
         state = self.states[gateway_id]
         # asked again until the link says which board it is: the gateway sends its IDENTITY with every answer, so one
-        # lost, or late behind a status, does not keep the room waiting a period or more (review of P3CD)
-        if state.kind == "gateway" and not self._link_accepted(state):
+        # lost, or late behind a status, does not keep the room waiting a period or more (review of P3CD). Only one that
+        # has answered: an image that does not know the request is asked once, as before, each costing it a rejection
+        if state.kind == "gateway" and not self._link_accepted(state) and state.info_held:
             return True
         return state.wants_info()
 
