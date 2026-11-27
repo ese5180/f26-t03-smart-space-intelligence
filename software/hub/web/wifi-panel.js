@@ -80,6 +80,8 @@ export class WifiPanel {
     if (jlink === this.jlink) return;
     this.epoch += 1;
     this.jlink = jlink;
+    this.watch = null;       // a join being watched was the last one's
+    this.joining = null;
     this.seenBoard = null;
     this.saved = [];
     this.near = null;
@@ -138,7 +140,12 @@ export class WifiPanel {
 
   // Another gateway chosen: what was shown and typed was the last one's, and is let go before its own is read
   async choose(jlink) {
-    if (!jlink || jlink === this.jlink || this.joining) return;
+    if (!jlink || jlink === this.jlink || this.joining) {
+      // the list shows the gateway set up, not one asked for and refused: shown as B while a network was joined on A,
+      // a Forget after went to A (review of P3CD)
+      $('wifi-board').value = this.jlink ?? '';
+      return;
+    }
     this.choosing = false;
     this.target(jlink);
     this.note('');
@@ -279,6 +286,7 @@ export class WifiPanel {
     const typed = $('wifi-password')?.value;   // a list arriving must not wipe what is being typed
     const look = $('wifi-look');
     look.disabled = this.looking || Boolean(this.joining) || this.choosing || !this.available();
+    $('wifi-board').disabled = Boolean(this.joining);   // not another gateway while one joins a network
     look.textContent = this.looking ? 'Looking...' : this.near ? 'Look again' : 'Look for networks';
     const rows = this.networks().map((network) => this.row(network));
     if (this.looking && !this.near) rows.push(this.waiting());
@@ -429,7 +437,9 @@ export class WifiPanel {
         return;
       }
     }
-    this.finish(await this.ask(id), `The gateway has not joined ${ssid}. Check the password, and that the network is switched on and nearby.`);
+    const last = await this.ask(id);
+    if (watch !== this.watch) return;
+    this.finish(last, `The gateway has not joined ${ssid}. Check the password, and that the network is switched on and nearby.`);
   }
 
   // It has joined. It shows up here once this computer can reach it, so say so until it does.

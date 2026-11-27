@@ -46,9 +46,11 @@ class GatewaySource:
         self.busy = 0            # sessions in a row the gateway closed before saying anything
         self.spoke = False       # whether the gateway of the last session sent anything at all
 
-    def refuse(self, reason):
-        """The Hub's word that this is not the gateway for this link: the session ends and the search goes past it."""
+    def refuse(self, reason, avoid_s=AVOID_S):
+        """The Hub's word that this is not the gateway for this link: the session ends and the search goes past it, for
+        avoid_s."""
         self.refused = reason
+        self.refused_for = avoid_s
 
     def send(self, kind, payload=b""):
         """Queue a message for the gateway, sent at once if a session is up. False if too many are waiting. The speaker
@@ -136,7 +138,7 @@ class GatewaySource:
                 writer.close()
             if self.refused:
                 if self.searching:
-                    self.avoid[self.host] = time.monotonic() + AVOID_S
+                    self.avoid[self.host] = time.monotonic() + getattr(self, "refused_for", AVOID_S)
                     self.known = [host for host in self.known if host != self.host]
                     self.host = None
                 self.refused = None

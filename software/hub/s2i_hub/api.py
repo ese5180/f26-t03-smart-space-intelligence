@@ -817,9 +817,10 @@ def create_app(hub):
         could be chosen in a room with none, and a Forget went to another room's gateway, which said who it was on that
         same shell (review of P3CC)."""
 
-        def __init__(self, gateway):
+        def __init__(self, gateway, writing=False):
             super().__init__()
             self.gateway = gateway
+            self.writing = writing
 
         def update(self, who=(), **more):
             who = dict(who, **more)
@@ -827,6 +828,11 @@ def create_app(hub):
             if board is not None and board.get("slot") not in (None, self.gateway):
                 raise gateway_wifi.WifiError(f"{board.get('name') or 'That gateway'} is another room's gateway. Choose "
                                              "that room above to set it up. Nothing was changed")
+            # a change to a board that does not say which it is, by a J-Link the Hub knows for no board: it cannot be
+            # told from another room's, and one was changed (review of P3CD)
+            if self.writing and board is None and not who.get("serial"):
+                raise gateway_wifi.WifiError("The gateway plugged in by USB did not say which board it is, so it cannot be "
+                                             "told from another room's. Nothing was changed. Try again")
             super().update(who)
 
     async def wifi_step(gateway, work, kind=None, ssid=""):
@@ -835,7 +841,7 @@ def create_app(hub):
         for, a room's networks went out with the board another request had read meanwhile (review of P3BX). For a
         real gateway's room it refuses another room's board as it is told who it is (Seen)."""
         state = hub.states.get(gateway)
-        seen = Seen(gateway) if state is not None and state.kind == "gateway" else {}
+        seen = Seen(gateway, writing=kind is not None) if state is not None and state.kind == "gateway" else {}
         networks = await ask_gateway(gateway, lambda wifi: work(wifi, seen))
         computer = await asyncio.to_thread(gateway_wifi.computer_network)
         if networks is None:

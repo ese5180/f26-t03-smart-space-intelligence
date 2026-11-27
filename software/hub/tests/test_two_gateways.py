@@ -251,6 +251,55 @@ class ShellSaysWhoItIs(unittest.TestCase):
         self.assertEqual([c for c in shell.typed if c != "s2i diagnostics"], [], "nothing asked of it, nothing written")
 
 
+class BoardThatDoesNotSay(unittest.TestCase):
+    def test_a_board_that_does_not_say_which_it_is_is_read_but_not_changed(self):
+        """Review of P3CD: a board whose shell said no serial, by a J-Link the Hub knew for no board, was changed in a room
+        with none, though it could have been another room's."""
+        from fastapi.testclient import TestClient
+        from s2i_hub import gateway_wifi
+        from s2i_hub.api import create_app
+        from s2i_hub.gateway_wifi import GatewayWifi, Network, PracticeShell
+
+        class Silent(PracticeShell):
+            def __init__(self):
+                super().__init__([Network("Common", "WPA2-PSK", "p1"), Network("Other", "WPA2-PSK", "p2")])
+                self.typed = []
+
+            def run(self, command, answer_s=None, until=None):
+                self.typed.append(command)
+                if command == "s2i diagnostics":
+                    return "uptime_s=1 network_ready=1\r\nuart:~$ "
+                return super().run(command, answer_s, until)
+        shell = Silent()
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            gateways(hub)
+            hub.wifi = GatewayWifi(lambda: shell)
+            with mock.patch.object(gateway_wifi, "computer_network", lambda: None):
+                client = TestClient(create_app(hub))
+                read = client.get("/api/wifi/gw-2?jlink=101")
+                forget = client.post("/api/wifi/gw-2/forget", json={"ssid": "Common", "seen_jlink": "101"})
+        self.assertEqual((read.status_code, forget.status_code), (200, 409))
+        self.assertNotIn('wifi cred delete "Common"', shell.typed)
+
+
+class AskedUntilNamed(unittest.TestCase):
+    def test_a_link_is_asked_which_board_it_is_until_it_says(self):
+        """Review of P3CD: at 10 s a status read ahead of the IDENTITY in the same batch had a good gateway passed by. It
+        is asked again meanwhile, and has over two of the gateway's own periods."""
+        from s2i_hub import hub as H
+        with tempfile.TemporaryDirectory() as folder:
+            hub = hub_in(folder)
+            gateways(hub)
+            hub.states["gw-2"].version, hub.states["gw-2"].confirmed = "0.3.22", True
+            asked = hub.wants_info("gw-2")
+            hub.identified["gw-2"] = "gateway:F4CE360016BC"
+            hub.states["gw-2"].boot_key, hub.states["gw-2"].key_asks = b"k", 99
+            after = hub.wants_info("gw-2")
+        self.assertEqual((asked, after), (True, False))
+        self.assertGreaterEqual(getattr(H, "IDENTITY_SEARCH_MS", 0), 2 * 10_000 + 5_000)
+
+
 class SearchedLinksTakeOnlyNamedGateways(unittest.IsolatedAsyncioTestCase):
     """Review of P3CB: with two rooms searching, a gateway that never says which board it is was taken by whichever
     found it, into a room that had another board too."""
@@ -295,8 +344,11 @@ class SearchedLinksTakeOnlyNamedGateways(unittest.IsolatedAsyncioTestCase):
         from s2i_hub import hub as H
         from tests.test_boards import wait_for
         await self.start((0, 3, 18))
-        with mock.patch.object(H, "IDENTITY_WAIT_MS", 300):
-            await wait_for(lambda: "127.0.0.1" in self.hub.sources["gw-1"].avoid)
+        source = self.hub.sources["gw-1"]
+        with mock.patch.object(H, "IDENTITY_SEARCH_MS", 300, create=True):
+            await wait_for(lambda: "127.0.0.1" in source.avoid)
+        import time
+        self.assertLessEqual(source.avoid["127.0.0.1"] - time.monotonic(), getattr(H, "UNNAMED_AVOID_S", 0), "tried again soon: it may only be slow")
         self.assertFalse(self.hub.waived.get("gw-1"))
         self.assertIsNone(self.state.frame, "nothing it sends is used")
         unnamed = [e for e in self.hub.timeline.list("gw-1") if e["kind"] == "gateway.unnamed"]
@@ -351,6 +403,19 @@ class PanelChoosesBoard(unittest.TestCase):
         self.assertEqual((out["list_changed"]["jlink"], out["list_changed"]["saved"], out["list_changed"]["seen"]),
                          ("202", ["B-saved", "Shared"], {"serial": "BBBB0002", "jlink": "202"}))
         self.assertEqual(out["while_listing"], {"asked": ["GET /api/wifi/gw-2/boards"], "choosing": True})
+
+    def test_the_gateway_on_usb_is_not_changed_while_a_network_is_joined(self):
+        """Review of P3CD: while A joined a network the list could be set to B; the page went on acting on A, and a
+        Forget after went to A with B shown."""
+        from tests.test_care_words import runtime
+        if runtime() is None:
+            self.skipTest("no Node here (nor VS Code to borrow it from)")
+        from tests.test_review15 import run_js
+        out = run_js("wifi_board_while_joining.js", "wifi-panel.js")
+        self.assertEqual(out["while_joining"], {"locked": True, "shown": "101", "jlink": "101"},
+                         "locked, and a choice refused shows the gateway set up")
+        self.assertEqual(out["after"], {"unlocked": True})
+        self.assertEqual(out["forget"], ["POST /api/wifi/gw-2/forget 101"], "to A, the gateway shown")
 
 
 if __name__ == "__main__":

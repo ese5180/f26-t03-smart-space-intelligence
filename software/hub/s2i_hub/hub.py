@@ -124,6 +124,10 @@ TASK_AGAIN_S = 5         # a loop of the Hub's own that failed is started again 
 RECORD_IDLE_S = 600      # a recording file nothing has been written to for this long is closed (B-149)
 IDENTITY_WAIT_MS = 10_000   # a new link's nodes wait this long for its IDENTITY before what they send is used (B-154)
 IDENTITY_FROM = (0, 3, 16)  # the first gateway software that says which nodes it has
+IDENTITY_SEARCH_MS = 25_000  # a searching link's gateway has this long to say which board it is: over two of its own
+                             # periods (10 s), and asked again meanwhile (wants_info). At 10 s, a status read in the same
+                             # batch ahead of its IDENTITY had it passed by (review of P3CD)
+UNNAMED_AVOID_S = 10        # and one that did not is tried again this soon: it may only have been slow
 HOLD_PACKETS = 64           # a link's packets kept until it says which board it is (B-028)
 CALLED_AGAIN_EVERY_MS = 60_000   # staff told again that someone is still calling at most this often (B-068)
 HANDSHAKE = (protocol.GATEWAY_INFO, protocol.BOOT_KEY, protocol.RADAR_STATE)   # held apart from the frames
@@ -532,7 +536,7 @@ class Hub:
         if old and (bound or searching):
             return self._pass_unnamed(state, now)
         if not old and (bound or searching):
-            if searching and now - state.connected_ms >= IDENTITY_WAIT_MS:
+            if searching and now - state.connected_ms >= IDENTITY_SEARCH_MS:
                 # one that talks and never says who it is held a searching link for good (review of P3CC)
                 return self._pass_unnamed(state, now, old=False)
             self._keep_held(state, packet, now)
@@ -555,9 +559,11 @@ class Hub:
         state.info_held = False
         source = self.sources.get(state.id)
         if source is not None and hasattr(source, "refuse"):
-            source.refuse("This gateway's software is from before 0.3.16 and does not say which board it is, so it is not "
-                          "taken for this room. Update it over USB" if old else
-                          "This gateway did not say which board it is, so it was passed by")
+            if old:
+                source.refuse("This gateway's software is from before 0.3.16 and does not say which board it is, so it is "
+                              "not taken for this room. Update it over USB")
+            else:
+                source.refuse("This gateway did not say which board it is, so it was passed by", UNNAMED_AVOID_S)
         if now - self.skipped.get((state.id, "unnamed"), -SKIP_NOTE_MS) >= SKIP_NOTE_MS:
             self.skipped[(state.id, "unnamed")] = now
             self._notes(state, [("gateway.unnamed", {"old": old})], now)
@@ -905,7 +911,12 @@ class Hub:
         self.states[gateway_id].address = address
 
     def wants_info(self, gateway_id):
-        return self.states[gateway_id].wants_info()
+        state = self.states[gateway_id]
+        # asked again until the link says which board it is: the gateway sends its IDENTITY with every answer, so one
+        # lost, or late behind a status, does not keep the room waiting a period or more (review of P3CD)
+        if state.kind == "gateway" and not self._link_accepted(state):
+            return True
+        return state.wants_info()
 
     def _replayed(self, state, packet):
         """What a replay shows of a recorded packet. A recording written by this Hub kept nobody in an area not agreed
