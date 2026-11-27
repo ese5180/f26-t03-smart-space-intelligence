@@ -202,14 +202,30 @@ class OnTheLink(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((kinds.count("board.waiting"), kinds.count("board.certified")), (2, 2))
 
     async def test_a_gateway_from_before_0_3_16_still_works_unnamed(self):
-        """Software before 0.3.16 says its version and never which nodes it has: used at once, on its own link's word."""
-        await wait_for(lambda: self.state.connected)
+        """Software before 0.3.16 says its version and never which nodes it has: used at once, on its own link's word,
+        on a link given its address in a room with no board yet (review of P3CB: only there)."""
+        await wait_for(lambda: self.state.connected and self.hub.boards.slot_of("gw-1"))
+        own = self.hub.boards.slot_of("gw-1")
+        lost = lambda: [e["kind"] for e in self.hub.timeline.list("gw-1")].count("link.lost")
+        before = lost()
         self.fake.serial, self.fake.version = None, (0, 3, 15)
         self.fake.drop_client()   # a new link, with that software
-        await wait_for(lambda: "link.lost" in [e["kind"] for e in self.hub.timeline.list("gw-1")])
+        await wait_for(lambda: lost() > before)   # every packet of the last link taken, its IDENTITY too
+        self.hub.forget_board(own)   # and the room with no board of its own again
         await wait_for(lambda: self.state.connected and self.state.version == "0.3.15")
         await wait_for(lambda: self.state.frame)
         self.assertTrue(self.hub.node_ok("gw-1", "radar"))
+
+    async def test_a_room_with_a_board_takes_no_gateway_too_old_to_say_which_it_is(self):
+        """Review of P3CB: a room that had Gateway A took a gateway on 0.3.15, which never says which board it is, its
+        version and frames as this room's."""
+        await wait_for(lambda: self.state.connected and self.hub.boards.slot_of("gw-1"))
+        self.fake.serial, self.fake.version = None, (0, 3, 15)
+        self.fake.drop_client()
+        await wait_for(lambda: "gateway.unnamed" in [e["kind"] for e in self.hub.timeline.list("gw-1")])
+        await asyncio.sleep(.5)
+        self.assertNotEqual(self.state.version, "0.3.15")
+        self.assertFalse(self.hub._link_accepted(self.state))
 
     async def test_the_last_links_version_does_not_let_the_next_boards_frames_through(self):
         """Review 10: a first link said 0.3.15, and the next board's first frames were used before it said anything."""

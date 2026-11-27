@@ -850,8 +850,14 @@ def create_app(hub):
                 raise HTTPException(409, "The gateway this room keeps is not the board shown on the page any more. Look "
                                          "at it again first. Nothing was changed")
             return expect, choice.seen_jlink   # with a J-Link said, only that board, and it must be the room's
+        # nor another room's board: a list from a board chosen before, come late, was on the page, and a Forget on it
+        # went to that board though another room had it (review of P3CB). The J-Link said goes too: only that one opens
+        other = hub.usb_gateway(choice.seen_serial, choice.seen_jlink)
+        if other is not None and other.get("slot") not in (None, gateway):
+            raise HTTPException(409, f"{other.get('name') or 'That gateway'} is another room's gateway. Choose that room "
+                                     "above to change it. Nothing was changed")
         if choice.seen_serial:
-            return choice.seen_serial, None
+            return choice.seen_serial, choice.seen_jlink
         if choice.seen_jlink:
             return None, choice.seen_jlink
         raise HTTPException(409, "Look at the gateway plugged in by USB again first, so the Hub knows which board it "

@@ -44,6 +44,7 @@ class GatewaySource:
         self.avoid = {}          # host -> until when it is not tried: another room's gateway
         self.refused = None      # why the gateway on the link now is let go, said by the Hub
         self.busy = 0            # sessions in a row the gateway closed before saying anything
+        self.spoke = False       # whether the gateway of the last session sent anything at all
 
     def refuse(self, reason):
         """The Hub's word that this is not the gateway for this link: the session ends and the search goes past it."""
@@ -140,7 +141,9 @@ class GatewaySource:
                     self.host = None
                 self.refused = None
                 self.busy = 0
-            elif reason == BUSY and self.searching:
+            elif self.searching and not self.spoke:
+                # closed, reset or silent before a first packet: held by another receiver, or no gateway of ours
+                # that will talk; a reset or a silence kept the link on it as long as the closing did (review of P3CB)
                 self.busy += 1
                 if self.busy >= BUSY_TRIES:
                     self.avoid[self.host] = time.monotonic() + BUSY_AVOID_S
@@ -158,6 +161,7 @@ class GatewaySource:
         requests = asyncio.create_task(self._requests(writer))
         decoder = protocol.StreamDecoder()
         announced = False
+        self.spoke = False
         try:
             while True:
                 try:
@@ -169,6 +173,7 @@ class GatewaySource:
                 for packet in decoder.feed(data):
                     if not announced:
                         announced = True
+                        self.spoke = True
                         self.sink.on_connection(self.gateway_id, True)
                     self.sink.on_packet(self.gateway_id, packet)
                     if self.refused:

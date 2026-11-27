@@ -519,8 +519,14 @@ class Hub:
         # early only on this link's word that it is too old to say: a GATEWAY_INFO from before 0.3.16. Silence is no
         # word (a modern gateway's INFO may come late): it waits IDENTITY_WAIT_MS, and is noted (review 11)
         # a room with a board of its own takes nothing until it says it is that board: taken after the wait, another
-        # board's late IDENTITY came after its version and frames were this room's (review 12, B-028, B-062)
-        if not old and self.boards.slot_of(state.id) is not None:
+        # board's late IDENTITY came after its version and frames were this room's (review 12, B-028, B-062). Nor
+        # does a link that searches: with two rooms searching, either could take a gateway that never says which it
+        # is, and one too old to say was taken into a room that had another board (review of P3CB)
+        bound = self.boards.slot_of(state.id) is not None
+        searching = bool(getattr(self.sources.get(state.id), "searching", False))
+        if old and (bound or searching):
+            return self._pass_unnamed(state, now)
+        if not old and (bound or searching):
             self._keep_held(state, packet, now)
             return None
         if old or now - state.connected_ms >= IDENTITY_WAIT_MS:
@@ -530,6 +536,22 @@ class Hub:
             self._let_held_go(state)
             return "go"
         self._keep_held(state, packet, now)
+        return None
+
+    def _pass_unnamed(self, state, now):
+        """A gateway too old to say which board it is (before 0.3.16), on a link that searches or in a room with a board
+        of its own: it cannot be told from another room's, so what it sent goes and it is searched past. Only a link
+        given its address, in a room with no board yet, still takes one on its word (review of P3CB)."""
+        self.held.pop(state.id, None)
+        self.held_handshake.pop(state.id, None)
+        state.info_held = False
+        source = self.sources.get(state.id)
+        if source is not None and hasattr(source, "refuse"):
+            source.refuse("This gateway's software is from before 0.3.16 and does not say which board it is, so it is not "
+                          "taken for this room. Update it over USB")
+        if now - self.skipped.get((state.id, "unnamed"), -SKIP_NOTE_MS) >= SKIP_NOTE_MS:
+            self.skipped[(state.id, "unnamed")] = now
+            self._notes(state, [("gateway.unnamed", {})], now)
         return None
 
     def _keep_held(self, state, packet, now):
@@ -1673,6 +1695,14 @@ class Hub:
             name = known.get(same(serial))
             found.append({"jlink": serial, "gateway": name, "this": this, "can": this or (not own and not name)})
         return found
+
+    def usb_gateway(self, serial=None, jlink=None):
+        """The gateway board the Hub knows by this device serial, or else by this J-Link, or None."""
+        if serial:
+            return self.boards.boards.get(f"gateway:{serial}")
+        same = lambda number: str(number).lstrip("0")
+        return next((b for b in self.boards.boards.values() if b.get("kind") == "gateway" and b.get("usb")
+                     and same(b["usb"]) == same(jlink)), None) if jlink else None
 
     def wifi_boards(self, gateway_id):
         """The gateways plugged in by USB, for the Wi-Fi panel to choose which one it sets up when several are and the

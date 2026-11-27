@@ -26,6 +26,8 @@ export class WifiPanel {
     this.joining = null;     // the network the gateway is moving to
     this.looking = false;
     this.jlink = null;       // the gateway on USB chosen here, when several are plugged in and the room has none yet
+    this.choosing = false;   // a gateway on USB has to be chosen before anything is asked of one
+    this.epoch = 0;          // one for each room and gateway chosen: an answer asked for under another is let go
     $('wifi-look').addEventListener('click', () => this.listen());
     $('wifi-board').addEventListener('change', () => this.choose($('wifi-board').value));
     $('nearby-look').addEventListener('click', () => this.look());
@@ -49,7 +51,9 @@ export class WifiPanel {
     $('nearby-note').textContent = '';
     if (id !== this.sourceId) {
       this.sourceId = id;
+      this.epoch += 1;
       this.jlink = null;
+      this.choosing = false;
       this.seenBoard = null;
       this.watch = null;
       this.joining = this.asking = this.near = null;
@@ -73,6 +77,7 @@ export class WifiPanel {
   // alone is the one; with several and the room having none yet, it is chosen here by its J-Link, another room's not
   // offered: unplugging all but one was asked for (the user, 11/26). False while nothing is chosen.
   async pickBoard(id) {
+    const epoch = this.epoch;
     let listed = null;
     try {
       const response = await fetch(`/api/wifi/${encodeURIComponent(id)}/boards`);
@@ -80,14 +85,16 @@ export class WifiPanel {
     } catch {
       listed = null;
     }
-    if (id !== this.sourceId) return false;
+    if (id !== this.sourceId || epoch !== this.epoch) return false;
     const boards = listed?.boards ?? [];
-    if (!listed || listed.own || boards.length < 2) {
-      this.jlink = null;
+    const can = boards.filter((board) => board.can);
+    if (!listed || listed.own || !boards.length || (boards.length === 1 && can.length === 1)) {
+      // the room's own, found by asking each; none plugged in; or one alone that may be set up here, by its J-Link
+      this.jlink = listed && !listed.own && can.length === 1 ? can[0].jlink : null;
+      this.choosing = false;
       $('wifi-board-line').hidden = true;
       return true;
     }
-    const can = boards.filter((board) => board.can);
     if (this.jlink && !can.some((board) => board.jlink === this.jlink)) this.jlink = null;
     if (!this.jlink && can.length === 1) this.jlink = can[0].jlink;
     const none = Object.assign(document.createElement('option'), {value: '', textContent: 'Choose a gateway', disabled: true, selected: !this.jlink});
@@ -96,10 +103,14 @@ export class WifiPanel {
       textContent: `${board.gateway ?? 'A gateway S²I has not seen on Wi-Fi yet'} (J-Link ${board.jlink})${board.can ? '' : ", another room's"}`}));
     $('wifi-board').replaceChildren(none, ...options);
     $('wifi-board-line').hidden = false;
-    if (!this.jlink) {
+    this.choosing = !this.jlink;
+    if (this.choosing) {
       this.saved = [];
+      this.near = null;
+      this.asking = null;
       this.render();
-      this.note('Several gateways are plugged in by USB. Choose the one to set up.');
+      this.note(can.length ? 'Several gateways are plugged in by USB. Choose the one to set up.'
+        : "The gateway plugged in by USB is another room's. Choose that room above to set it up.");
       return false;
     }
     return true;
@@ -108,7 +119,9 @@ export class WifiPanel {
   // Another gateway chosen: what was shown and typed was the last one's, and is let go before its own is read
   async choose(jlink) {
     if (!jlink || jlink === this.jlink || this.joining) return;
+    this.epoch += 1;
     this.jlink = jlink;
+    this.choosing = false;
     this.seenBoard = null;
     this.saved = [];
     this.near = null;
@@ -131,10 +144,11 @@ export class WifiPanel {
   // Practice's list with the real gateway's networks (sixth review, 11/21).
   async step(request) {
     const asked = this.sourceId;
+    const epoch = this.epoch;
     try {
       const response = await request;
       const body = await response.json().catch(() => null);
-      if (asked !== this.sourceId) return false;
+      if (asked !== this.sourceId || epoch !== this.epoch) return false;
       if (!response.ok) {
         this.note(body?.detail ?? 'The gateway did not answer. Try again.');
         return false;
@@ -205,6 +219,11 @@ export class WifiPanel {
   async listen() {
     const id = this.available();
     if (!id || this.looking || this.joining) return;
+    if (this.choosing) {
+      this.note('Choose the gateway on USB first.');
+      return;
+    }
+    const epoch = this.epoch;
     this.looking = true;
     this.render();
     try {
@@ -214,7 +233,7 @@ export class WifiPanel {
         response = await this.send(`/scan${this.query()}`);
       }
       const body = await response.json().catch(() => null);
-      if (id !== this.available()) return;
+      if (id !== this.available() || epoch !== this.epoch) return;
       if (!response.ok) {
         this.note(body?.detail ?? 'The gateway did not answer. Try again.');
       } else if (body.plugged_in) {
@@ -245,7 +264,7 @@ export class WifiPanel {
   render() {
     const typed = $('wifi-password')?.value;   // a list arriving must not wipe what is being typed
     const look = $('wifi-look');
-    look.disabled = this.looking || Boolean(this.joining) || !this.available();
+    look.disabled = this.looking || Boolean(this.joining) || this.choosing || !this.available();
     look.textContent = this.looking ? 'Looking...' : this.near ? 'Look again' : 'Look for networks';
     const rows = this.networks().map((network) => this.row(network));
     if (this.looking && !this.near) rows.push(this.waiting());
@@ -438,11 +457,16 @@ export class WifiPanel {
   async look() {
     const id = this.available();
     if (!id) return;
+    if (this.choosing) {
+      $('nearby-note').textContent = 'Choose the gateway on USB first, under Gateway Wi-Fi.';
+      return;
+    }
+    const epoch = this.epoch;
     $('nearby-look').disabled = true;
     $('nearby-bluetooth').replaceChildren();
     $('nearby-note').textContent = 'Listening for Bluetooth...';
     const bluetooth = await this.hear('bluetooth');
-    if (bluetooth && this.available() === id) {
+    if (bluetooth && this.available() === id && epoch === this.epoch) {
       $('nearby-lists').hidden = false;
       this.heardBluetooth(bluetooth);
       $('nearby-note').textContent = '';
