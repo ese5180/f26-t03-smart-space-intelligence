@@ -24,11 +24,15 @@ class TwoRoomsSearched(unittest.TestCase):
         from s2i_hub.__main__ import arguments
         self.assertEqual(arguments(["--gateway", "auto", "--simulate"]).gateway, ["auto", "auto"])
         self.assertEqual(arguments([]).gateway, ["auto", "auto"])
+        try:
+            one = arguments(["--gateway", "auto", "--auto-links", "1"]).gateway
+        except SystemExit:
+            self.fail("how many are searched for cannot be said")
+        self.assertEqual(one, ["auto"])
 
     def test_addresses_given_are_left_as_they_are(self):
         from s2i_hub.__main__ import arguments
         self.assertEqual(arguments(["--gateway", "192.168.1.70"]).gateway, ["192.168.1.70"])
-        self.assertEqual(arguments(["--gateway", "auto", "--auto-links", "1"]).gateway, ["auto"])
         self.assertEqual(arguments(["--simulate"]).gateway, [])
 
 
@@ -110,8 +114,11 @@ class BoardsOnUsb(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             hub = hub_in(folder)
             gateways(hub)
-            with mock.patch.object(gateway_wifi, "usb_jlinks", lambda: [G1, G2, NEW]):
-                second, first = hub.wifi_boards("gw-2"), hub.wifi_boards("gw-1")
+            listed = getattr(hub, "wifi_boards", None)
+            if listed is None:
+                self.fail("the Hub does not list the gateways on USB")
+            with mock.patch.object(gateway_wifi, "usb_jlinks", lambda: [G1, G2, NEW], create=True):
+                second, first = listed("gw-2"), listed("gw-1")
         self.assertEqual(second, {"own": False, "boards": [
             {"jlink": G1, "gateway": "Gateway 1", "this": False, "can": False},
             {"jlink": G2, "gateway": "Gateway 2", "this": False, "can": True},
@@ -145,7 +152,7 @@ class BoardsOnUsb(unittest.TestCase):
             gateways(hub)
             hub.wifi_for = lambda gateway: SimpleNamespace(list=listed, scan=scanned, bluetooth=heard)
             with mock.patch.object(gateway_wifi, "computer_network", lambda: None), \
-                    mock.patch.object(gateway_wifi, "usb_jlinks", lambda: [G1, G2]):
+                    mock.patch.object(gateway_wifi, "usb_jlinks", lambda: [G1, G2], create=True):
                 client = TestClient(create_app(hub))
                 boards = client.get("/api/wifi/gw-2/boards").json()
                 answer = client.get(f"/api/wifi/gw-2?jlink={G2}").json()
@@ -153,8 +160,8 @@ class BoardsOnUsb(unittest.TestCase):
                 client.post(f"/api/bluetooth/gw-2/scan?jlink={G2}")
                 bad = client.get("/api/wifi/gw-2?jlink=G2").status_code
                 plain = client.get("/api/wifi/gw-1").status_code
-        self.assertEqual([b["can"] for b in boards["boards"]], [False, True])
-        self.assertEqual(answer["usb"]["jlink"], G2)
+        self.assertEqual([b["can"] for b in boards.get("boards", [])], [False, True])
+        self.assertEqual((answer.get("usb") or {}).get("jlink"), G2)
         self.assertEqual(calls, [("list", None, G2), ("scan", None, G2), ("bluetooth", None, G2),
                                  ("list", "F4CE36001658", None)])
         self.assertEqual((bad, plain), (422, 200))
