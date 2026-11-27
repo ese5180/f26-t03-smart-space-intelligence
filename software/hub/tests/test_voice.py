@@ -460,7 +460,8 @@ class NotFineTests(unittest.TestCase):
     def test_what_only_sounds_like_saying_it_again_is_not(self):
         for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警",
                      "我说你没事", "我说，你现在没事", "我说你已经起来了", "我说你没事，你别报警", "I said you're fine",
-                     "你没事", "你现在没事", "你已经起来了", "你没事，别报警", "您没事", "你真的没事"):
+                     "你没事", "你现在没事", "你已经起来了", "你没事，别报警", "您没事", "你真的没事",
+                     "你，现在，已经没事了", "你 现在 已经 没事", "你是 现在 没事", "你还没事", "你呀没事的"):
             self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
         for said in ("我说没事是骗你的", "我说没事才怪", "我说了我没事，就是腿疼", "我说我没事，其实我起不来", "我说我没事，我晕倒了",
                      "I said I'm not fine", "I said I am fine but I can't get up", "我说没事，快叫人"):
@@ -2129,6 +2130,60 @@ class AssistantTests(unittest.TestCase):
         act.llm_answer = None
         hear(a, "嗯", 41_000)
         self.assertIn(("spoken", "help"), act.done)
+
+    def test_a_call_the_model_hears_after_someone_looked_raises_nothing(self):
+        """Review of P3CQ: They are OK (or watching switched off, or the alarm) while the model still thought about an
+        answer, and its "help", coming back with nobody saying anything since, raised a new alarm."""
+        for ended in ("acknowledged", "off", "alert"):
+            with self.subTest(ended):
+                a, act = self.assistant(understand_with_llm=True)
+                a.care("care.check", CHECK, 0)
+
+                async def llm(text, asking, a=a, ended=ended):
+                    if ended == "alert":
+                        a.care("care.alert", CHECK, 6000)
+                        a.care("care.cleared", {**CHECK, "reason": "acknowledged"}, 6500)
+                    else:
+                        a.care("care.cleared", {**CHECK, "reason": ended}, 6000)
+                    return U.Meaning(U.HELP, source="llm")
+                act.llm = llm
+                self.assertEqual(hear(a, "那我要走腿。", 5000).kind, U.NONE)
+                a.tick(20_000)
+                self.assertNotIn(("spoken", "help"), act.done)
+                self.assertNotIn("confirm_help", self.says(act))
+                act.llm = Act().llm
+                hear(a, "救命", 21_000)
+                self.assertIn(("spoken", "help"), act.done, "a call said after it is heard as any is")
+
+    def test_a_call_the_model_hears_as_they_get_up_is_asked_about(self):
+        a, act = self.assistant(understand_with_llm=True)
+        a.care("care.check", CHECK, 0)
+
+        async def llm(text, asking):
+            a.care("care.cleared", {**CHECK, "reason": "upright"}, 6000)
+            return U.Meaning(U.HELP, source="llm")
+        act.llm = llm
+        hear(a, "我有点不对劲", 5000)
+        a.tick(8000)
+        self.assertEqual(self.says(act)[-1], "confirm_help")
+        self.assertNotIn(("spoken", "help"), act.done)
+        act.llm = Act().llm
+        hear(a, "好", 10_000)
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_an_alarm_with_its_sound_off_ends_a_confirmation(self):
+        """Review of P3CQ: with the alarm sound off, the alarm never ran _raise_alarm, and a "好" after called again."""
+        a, act = self.assistant(understand_with_llm=True, alarm_sound=False)
+        act.llm_answer = U.Meaning(U.HELP, source="llm")
+        a.care("care.check", CHECK, 0)
+        hear(a, "我有点不对劲", 5000)
+        self.assertEqual(self.says(act)[-1], "confirm_help")
+        a.care("care.alert", CHECK, 7000)
+        act.llm_answer = None
+        hear(a, "好", 9000)
+        a.care("care.cleared", {**CHECK, "reason": "acknowledged"}, 10_000)
+        hear(a, "好", 11_000)
+        self.assertNotIn(("spoken", "help"), act.done)
 
     def test_no_to_the_models_call_ends_it_and_nothing_is_asked_after(self):
         a, act = self.assistant(Act(notes={"fine": [("care.cleared", {**CHECK, "reason": "said_fine"})]}),

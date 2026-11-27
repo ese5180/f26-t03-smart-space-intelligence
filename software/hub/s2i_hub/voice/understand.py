@@ -204,7 +204,9 @@ SAID_ALREADY = re.compile(r"^\s*我?(都|刚|刚才|刚刚|已经|早就|早)?(�
 # Fine said of someone else, to them: "你没事", "你现在没事", "你已经起来了", "您没事". Anyone in the room saying they
 # are fine answers for it (the user, 11/27), but this is said of another person, people talking to each other
 # (review of P3CP). "你放心，我没事" and "谢谢你，我没事" are still theirs.
-SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?\s*(现在|已经|真的?|都|也|应该|肯定|确实|是)*\s*"
+# Pauses and the small words between are allowed as FINE_EXTRA allows them ("你，现在，已经没事了", "你还没事": review
+# of P3CQ).
+SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?(\s|现在|已经|还|真的?|都|也|就|很|挺|应该|肯定|确实|是|啊|呀|呢|吧|嘛|哦|嗯)*"
                                 r"(没事|没关系|不要紧|没问题|还好|还行|挺好|很好|好着呢|好得很|(能|可以)?起来)")
 
 

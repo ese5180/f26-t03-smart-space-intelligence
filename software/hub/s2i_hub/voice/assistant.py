@@ -95,6 +95,7 @@ class Assistant:
         self.confirm_pending = None  # that question is to be said; the wait for its answer starts once it has been
         self.confirm_in_question = False   # the model heard a call while it asked after someone: the next question is
                                            # "shall I call the staff?", and it is asked even if the concern ends first
+        self.looked = 0              # counts each time a confirmation was ended by someone looking, "fine", off or an alarm
         self.stretch_ms = None       # when the stretch of speech being heard (or last heard) began
         self.quiet_ms = 0            # when that speech stopped; None while someone is speaking
         self.stopped_ms = None       # when someone last stopped speaking, if anyone has
@@ -142,6 +143,9 @@ class Assistant:
             self.concerns[key] = "check"
         elif kind == "care.alert":
             self.concerns[key] = "alert"
+            # staff are told, with the alarm sound on or off: no "shall I call the staff?" after it, nor its yes (review
+            # of P3CQ: with the sound off, _raise_alarm never ran and a later "好" called again)
+            self._drop_confirm()
         elif kind == "care.adopted":   # the same person under a new track: the concern goes with them
             old = concern_key({**detail, "track": detail.get("was")})
             if old in self.concerns:
@@ -386,7 +390,10 @@ class Assistant:
     def _drop_confirm(self):
         """Someone looked ("They are OK"), they said they are fine, watching was switched off, or staff are being told:
         a "shall I call the staff?" still to be said, being said, or waiting for its yes is over, so a later "好" or "嗯"
-        calls nobody (review of P3CP: after They are OK, "好" raised a new alarm)."""
+        calls nobody (review of P3CP: after They are OK, "好" raised a new alarm). They are OK is for the room: a call said
+        to nobody, waiting for its yes, ends with it too. looked: what the model is still thinking about from before is
+        let go when it comes back (_care_answer)."""
+        self.looked += 1
         self.confirm_in_question = False
         self.confirming_ms = self.confirm_pending = None
         if self.held is not None and self._confirms(self.held[0], self.held[2]):
@@ -842,6 +849,7 @@ class Assistant:
             return meaning
         meaning = U.by_rules(said, asking=True)
         by_rules = meaning.kind
+        looked = self.looked
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:
             better = await self.act.llm(said, True)
             if better is not None and better.kind == U.FINE:
@@ -851,6 +859,22 @@ class Assistant:
             if better is not None and better.kind not in (U.NONE,):
                 meaning = better
         retired = getattr(self.act, "retired", None)
+        model_help = meaning.kind == U.HELP and by_rules != U.HELP
+        if model_help and self.looked != looked:
+            # Someone looked (They are OK), they said they are fine, watching was switched off, or the alarm came while
+            # the model thought: its call was an answer to a question that is over, and nothing is told or asked from it,
+            # with nobody saying anything since (review of P3CQ: a new alarm). What is said after is heard as any is.
+            dropped = U.Meaning(U.NONE, source="llm_after_look")
+            self._note(dropped, text, lang, woke)
+            return dropped
+        if (model_help and not self.alarm and not self.asking and not (callable(retired) and retired() is True)):
+            # the concern ended of itself (up, moving) while the model thought: getting up takes back no call, so it is
+            # asked whether to call staff, as for one said to nobody, not told at once (review of P3CQ)
+            asked = U.Meaning(U.UNCLEAR, source="llm_help")
+            self._note(asked, text, lang, woke)
+            self.unprompted_ms, self.confirm_pending, self.confirming_ms = now, True, None
+            self._say_pieces([("confirm_help", None)], reply_lang)
+            return asked
         if (meaning.kind == U.HELP and by_rules != U.HELP and not self.alarm and self.asking
                 and self.asks < self.voice["max_asks"] and not (callable(retired) and retired() is True)):
             # Only the model heard a call in it: asked whether to call staff, as for one said to nobody (confirm_help),
