@@ -475,22 +475,35 @@ class NotFineTests(unittest.TestCase):
     def test_the_alarm_sent_away_is_fine_and_help_beside_it_is_help(self):
         """B-179 (the user, 11/28: "要，语音方面要智能识别"): "关掉警报" and "False alarm" were nothing at all, while "不用报警"
         and "No need" were fine."""
-        for said in ("关掉警报", "把警报关了", "警报可以关了", "误报", "假警报", "取消报警", "False alarm.", "It's a false alarm.",
-                     "Turn off the alarm.", "Turn the alarm off.", "Stop the alarm.", "Cancel the alarm.", "It's only a test.",
-                     "我没事，关掉警报吧", "I'm OK, turn off the alarm."):
+        for said in ("关掉警报", "把警报关了", "警报可以关了", "请关掉警报", "误报", "是误报", "假警报", "取消报警", "False alarm.",
+                     "It's a false alarm.", "Turn off the alarm.", "Turn the alarm off.", "Stop the alarm.", "Cancel the alarm.",
+                     "It's only a test.", "我没事，关掉警报吧", "I'm OK, turn off the alarm.",
+                     # polite (review P3DA): the whole sentence is still nothing but the alarm sent away
+                     "Turn the alarm off please.", "Please turn off the alarm.", "Cancel the alarm please."):
             for asking in (False, True):
                 self.assertEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
-        for said in ("关掉警报，我起不来", "误报，但是我腿好痛", "Turn off the alarm, I can't get up.", "Help, turn off the alarm."):
-            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
-        for said in ("警报", "报警", "别报警"):
-            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        # a fall or a call beside it stays one (review P3DA: "关掉警报，我摔倒了" was asked about again, staff not told)
+        for said in ("关掉警报，我起不来", "误报，但是我腿好痛", "Turn off the alarm, I can't get up.", "Help, turn off the alarm.",
+                     "这不是误报，我摔倒了", "关掉警报，我摔倒了", "It's not a false alarm, I fell."):
+            for asking in (False, True):
+                self.assertEqual(U.by_rules(said, asking=asking).kind, U.HELP, (said, asking))
+        # half said, or denied (review P3DA: "Turn the alarm." ended a real alarm)
+        for said in ("警报", "报警", "别报警", "Turn the alarm.", "Switch the alarm.", "Shut the alarm.", "这不是误报",
+                     "It's not a false alarm.", "别关警报", "不要关警报", "Don't turn off the alarm.", "Do not stop the alarm."):
+            for asking in (False, True):
+                self.assertNotEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
 
     def test_i_am_fine_as_the_recogniser_mishears_it_is_fine(self):
         """B-179 (the user, 11/28: "我是在说我没事 但是一直回复我没听清"): written down as words that are no words."""
         for said in ("我没是", "我美食", "我没似啊", "没是没是", "我真的没是", "我没视"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
-        for said in ("我没试过", "美食节目", "我想吃美食", "他没是", "你没是"):
+        for said in ("我没试过", "美食节目", "我想吃美食", "他没是", "你没是", "我美食节目"):
             self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        # only ever read so when the whole of it is then fine: a fall beside it is a fall, and the words are not changed for
+        # anything else, echoes compared on them included (review P3DA)
+        for asking in (False, True):
+            self.assertEqual(U.by_rules("没是，我摔倒了", asking=asking).kind, U.HELP)
+        self.assertEqual(U.clean("我美食节目"), "我美食节目")
 
     def test_what_only_sounds_like_saying_it_again_is_not(self):
         for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警",
@@ -757,6 +770,40 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(act.done[-1], ("say", "fine_stopped", "zh"))
         self.assertNotIn(("sound", "alarm"), act.done[act.done.index(("spoken", "fine")):], "no siren after it")
         self.assertEqual(a.state(5000), "idle")
+
+    def test_the_alarm_sent_away_ends_the_alarm_and_a_fall_beside_it_tells_staff(self):
+        """B-179 with review P3DA: "Turn the alarm off please" ends a real alarm; "Turn the alarm." does not; a fall said
+        beside the alarm sent away, or beside "not a false alarm", tells staff at once."""
+        class Ends(Act):
+            def spoken(self, answer):
+                self.done.append(("spoken", answer))
+                if answer == "fine":
+                    self.assistant.care("care.cleared", {**FLOOR, "lost": False, "reason": "said_fine"}, self.assistant._clock)
+                return [("care.cleared", {**FLOOR, "lost": False, "reason": "said_fine"})] if answer == "fine" else []
+        for said, lang in (("Turn the alarm off please.", "en"), ("Please turn off the alarm.", "en"), ("关掉警报", "zh"),
+                           ("是误报", "zh"), ("我没是", "zh")):
+            act = Ends()
+            a, act = self.assistant(act)
+            act.assistant = a
+            a.care("care.alert", FLOOR, 0)
+            hear(a, said, 5000, lang=lang)
+            self.assertEqual(act.done.count(("spoken", "fine")), 1, said)
+            self.assertEqual(a.state(5000), "idle", said)
+        for said, lang in (("Turn the alarm.", "en"), ("Switch the alarm.", "en")):
+            act = Ends()
+            a, act = self.assistant(act)
+            act.assistant = a
+            a.care("care.alert", FLOOR, 0)
+            hear(a, said, 5000, lang=lang)
+            self.assertNotIn(("spoken", "fine"), act.done, said)
+            self.assertEqual(a.state(5000), "alarm", said)
+        for said, lang in (("这不是误报，我摔倒了", "zh"), ("关掉警报，我摔倒了", "zh"), ("没是，我摔倒了", "zh"),
+                           ("It's not a false alarm, I fell.", "en")):
+            a, act = self.assistant()
+            a.care("care.check", FLOOR, 0)
+            hear(a, said, 3000, lang=lang)
+            self.assertIn(("spoken", "help"), act.done, said)
+            self.assertNotIn(("spoken", "fine"), act.done, said)
 
     def test_help_tells_staff(self):
         a, act = self.assistant()

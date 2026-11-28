@@ -201,10 +201,17 @@ export class SoftwarePage {
     return {...last, words: `${last.words} (on a gateway not recorded)`};
   }
 
-  showNow(software, update) {
+  showNow(software, update, gateway) {
     const job = software.job;
     $('software-now').hidden = !job;
     if (!job) return;
+    // another gateway's job: its progress and log are on its own page; here, only why the buttons wait (B-178)
+    if (software.gateway && software.gateway !== gateway?.id) {
+      $('software-stage').textContent = 'Busy with another gateway. Its own page shows how it is going.';
+      $('software-bar').hidden = true;
+      $('software-log').hidden = true;
+      return;
+    }
     const sending = update.stage === 'sending' && update.proof;
     const step = software.step;
     $('software-stage').textContent = sending ? `Sending it: ${Math.round(update.sent / update.total * 100)}%` : software.stage;
@@ -221,7 +228,7 @@ export class SoftwarePage {
     const busy = Boolean(software.job) || !AT_REST.has(update.stage);
     if (this.running && !software.job) this.open();
     this.running = software.job ?? null;
-    this.showNow(software, update);
+    this.showNow(software, update, gateway);
     const live = gateway?.kind === 'gateway' && gateway.connected;
     $('software-sum').textContent = this.details?.sdk === false ? 'Building needs the nRF Connect SDK v3.4.0 on this computer.' : 'What the teaching team asks to see, on the real gateway.';
     for (const row of ROWS) {

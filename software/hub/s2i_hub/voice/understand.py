@@ -222,7 +222,7 @@ def only_fine(said):
     # it ("No, I'm fine... no") or "yes please" does not, nor the "no" of "No worries", "no help needed", "No necesito ayuda"
     left = LEADING_YES_NO.sub(" ", said)
     left = SAID_ALREADY.sub(" ", left, count=1)
-    left = FINE_WORDS.sub(" ", denials_out(left))
+    left = ALARM_OFF.sub(" ", FINE_WORDS.sub(" ", denials_out(left)))
     return not FINE_EXTRA.sub(" ", DENIED_FALL.sub(" ", left)).strip()
 
 
@@ -302,15 +302,7 @@ NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女�
                             r"nurse|doctor|staff|someone|somebody|ambulance|get up|stand up|floor|fell|fall|bathroom|toilet|"
                             r"breath|hurt|pain|dizzy|move|ground|out of bed|tub|bath|inhaler|stuck|rail|chair|i can'?t\b|"
                             r"nitro|heart|stroke|chok|bleed|daughter|\bson\b|wife|husband|carer|caregiver", re.I)
-# The alarm sent away, or a false one, on its own: an answer that nothing is wrong (B-179, the user 11/28: "要，语音方面要智能
-# 识别"). "关掉警报" and "False alarm" were nothing at all, while "不用报警" and "No need" were fine. Help beside it wins, as
-# with any fine word (by_rules looks for help first). "别报警" alone stays no answer, as reviewed before (someone hurt may
-# say it too): beside a fine word it is one (FINE_EXTRA).
-_ALARM_OFF = (r"关(掉|了|闭)?(这个|那个)?(警报|报警)(吧|了)?|把(这个|那个)?(警报|报警)(给)?关(掉|了|上|闭)?|"
-              r"(警报|报警)(可以|能)?关(掉|了|闭)|误报|假警报|报错警|取消(报警|警报)|"
-              r"(turn|switch|shut) (off )?the (alarm|siren)( off)?|stop the (alarm|siren)|cancel the (alarm|siren)|"
-              r"false alarm|it'?s a (false alarm|test|drill)|(just|only) a (test|drill)")
-FINE_WORDS = re.compile(_ZH_FINE + r"|" + _ALARM_OFF + r"|我很好|我挺好|不用(了|担心)?|不需要|别担心|放心|"
+FINE_WORDS = re.compile(_ZH_FINE + r"|我很好|我挺好|不用(了|担心)?|不需要|别担心|放心|"
                         r"(?<![不法能站坐爬扶])我?" + _ZH_UP + r"|我在(休息|躺着|看)|"
                         r"i'?m (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
                         r"i am (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
@@ -320,6 +312,24 @@ FINE_WORDS = re.compile(_ZH_FINE + r"|" + _ALARM_OFF + r"|我很好|我挺好|�
                         r"doing (fine|okay|ok|well)|no worries|i'?m alright-?ish|"
                         r"大丈夫|だいじょうぶ|平気|問題ない|괜찮|冇事|冇嘢|唔使|唔洗|唔駛|冇問題|"
                         r"estoy bien|todo bien|no necesito|ça va|je vais bien|pas besoin|mir geht'?s gut|alles gut", re.I)
+# The alarm sent away, or a false one, said whole: an answer that nothing is wrong (B-179, the user 11/28: "要，语音方面要智能
+# 识别"). "关掉警报" and "False alarm" were nothing at all, while "不用报警" and "No need" were fine. Not a fine word: beside a
+# fall it quietened the fall ("关掉警报，我摔倒了" asked again instead of telling staff: review P3DA), so it is fine only when
+# the sentence is nothing else (only_fine). Said whole: "Turn the alarm." is no answer; denied, it is none ("这不是误报",
+# "It's not a false alarm", "别关警报", "Don't turn off the alarm"). "别报警" alone stays no answer, as reviewed before.
+_NOT_EN = r"(?<!don't )(?<!dont )(?<!do not )(?<!never )(?<!not )"
+ALARM_OFF = re.compile(
+    r"(?<!别)(?<!不要)(?<!不能)(?<!不用)(请|麻烦你?|快)?关(掉|了|闭)?(这个|那个)?(警报|报警)(吧|了)?|"
+    r"(?<!别)(?<!不要)(请|麻烦你?|快)?把(这个|那个)?(警报|报警)(给)?关(掉|了|上|闭)(吧)?|(警报|报警)(可以|能)?关(掉|了|闭)(吧)?|"
+    r"(?<!不是)(?<!不算)(?<!并非)(?<!没有)(是)?(误报|假警报)(吧|了)?|取消(报警|警报)(吧)?|"
+    + _NOT_EN + r"(please )?(turn|switch|shut) off the (alarm|siren)( please)?|"
+    + _NOT_EN + r"(please )?(turn|switch|shut) the (alarm|siren) off( please)?|"
+    + _NOT_EN + r"(please )?(stop|cancel) the (alarm|siren)( please)?|"
+    r"(?<!not )(?<!not a )false alarm|it'?s a (false alarm|test|drill)|(just|only) a (test|drill)", re.I)
+# "我没事" as the recogniser writes it down now and then, said from the floor (the user 11/28: "我是在说我没事 但是一直回复我没听清"):
+# no word of their own. Read so only when the whole sentence is then nothing but fine (by_rules), never in place of what
+# was said: "没是，我摔倒了" is a fall, and echoes are compared on the words as written (review P3DA).
+MISHEARD_FINE = re.compile(r"没是|没似|没视|(?<=我)美食")
 # "好" and "ok" are left out: after "are you all right? do you need help?" they could answer either question.
 YES_WORDS = re.compile(r"^(是|是的|对|对的|要|需要|yes|yeah|yep|yup|please|はい|네|예|sí|si|oui|ja)(啊|呀)?( please| 谢谢| 吧)?$", re.I)
 NO_WORDS = re.compile(r"^(不|不是|不要|不用|不需要|没有|no|nope|nah|いいえ|아니|아니요|no gracias|non|nein)( thanks| 谢谢| 了)?$", re.I)
@@ -380,14 +390,8 @@ def clauses(text):
     return [part for part in parts if part and not filler(part)] or ([text] if text and not filler(text) else [])
 
 
-# "我没事" as the recogniser writes it down now and then, said from the floor (the user 11/28: "我是在说我没事 但是一直回复我没听清"):
-# no word of their own, so nothing else is taken for it. "没试" is left: "我没试过" is a sentence of its own (B-179).
-MISHEARD_FINE = re.compile(r"没是|没似|没视|(?<=我)美食")
-
-
 def clean(text):
-    said = PUNCTUATION.sub(" ", (text or "").replace("’", "'").replace("‘", "'")).strip().lower()
-    return MISHEARD_FINE.sub("没事", said)
+    return PUNCTUATION.sub(" ", (text or "").replace("’", "'").replace("‘", "'")).strip().lower()
 
 
 def light_change(text):
@@ -692,7 +696,19 @@ NO_ESTOY_BIEN = re.compile(r"\bno\s+(no\s+)?estoy bien|\bestoy bien\s*\?\s*no\b"
 
 
 def by_rules(text, asking=False):
-    """asking: the Hub has just asked whether they need help, so a bare yes or no answers that."""
+    """asking: the Hub has just asked whether they need help, so a bare yes or no answers that. A sentence that is no
+    answer as written, and is nothing but fine once "我没事" misheard is read as it (MISHEARD_FINE), is fine (B-179)."""
+    meaning = _by_rules(text, asking)
+    if meaning.kind not in (UNCLEAR, NONE):
+        return meaning
+    said = clean(text)
+    heard = MISHEARD_FINE.sub("没事", said)
+    if heard != said and only_fine(heard) and _by_rules(heard, asking).kind == FINE:
+        return Meaning(FINE)
+    return meaning
+
+
+def _by_rules(text, asking=False):
     if asking and (NO_ESTOY_BIEN.search(text or "") or ANSWER_CALLS.search(clean(text))):
         return Meaning(HELP)
     said = clean(text)
@@ -733,6 +749,8 @@ def by_rules(text, asking=False):
         return Meaning(HELP)
     if not asking and DISMISS_WORDS.fullmatch(said):
         return Meaning(DISMISS)
+    # the alarm sent away is not a fine word, so a fall beside it was a fall above; on its own it is fine (B-179)
+    fine = fine or (ALARM_OFF.search(said) and only_fine(said))
     if fine and asking and not only_fine(said):
         return Meaning(UNCLEAR)   # fine beside anything else: the model, or the question again (eleventh review)
     if fine:
