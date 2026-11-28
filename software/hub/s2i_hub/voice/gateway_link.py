@@ -168,7 +168,6 @@ class GatewayLink(NodeLink):
                 self.parts.extend([bytes(len(pcm))] * lost)
             self.heard_frames += 1
             self.mic_seq, self.mic_at = seq, time.monotonic()
-            self.mic_mark(flags)
             self.parts.append(pcm)
             self.flags |= flags & (MIC_GAP | MIC_PLAYING)   # what the assistant knows of
             if len(self.parts) >= BLOCK_FRAMES:
@@ -244,7 +243,7 @@ class GatewayLink(NodeLink):
         status = self.status or {}
         heard, sent = status.get("mic_heard"), status.get("mic_sent")
         return {"port": self.port if self.connected else None, "connected": self.connected, "error": error,
-                "status": self.status, "uncertified": False, "ends_unconfirmed": self.ends_unconfirmed,
+                "status": self.status, "uncertified": False,
                 "frames": {"up": self.heard_frames, "up_gaps": self.heard_gaps, "down": self.sent_frames,
                            "mic_mode": ("off", "always", "speech")[self.mic_mode],
                            "mic_sent_share": round(sent / heard, 3) if heard else None}}

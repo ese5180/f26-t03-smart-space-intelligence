@@ -27,10 +27,13 @@ LINK_INTERFACE = "x.2"   # the node's second USB serial port; the radar node's X
 CHUNK_MS = 40            # speech goes down in pieces this long...
 LEAD_S = .25             # ...kept this far ahead of real time, inside the node's one-second buffer
 PART_WAIT_S = 40         # how long a reply in parts waits for its next part (the Hub gives up on one after 30 s)
-# After a reply's estimated end, until the node says it has played it out, at most this long. The node starts a stream
-# only once 300 ms of it is there (B-174), and each underrun puts its end later still: what follows the reply (the siren
-# after "staff are told", the time to answer a question) cut its last words short (review P3CV)
-PLAYED_WAIT_S = 1.5
+# A reply is taken as heard this long after its estimated end. It was 0.2 s when the node began a stream with 120 ms of it
+# there; it begins at 300 ms now (B-174, firmware/audio_node speaker.c START_MS), 0.18 s later, and its end comes that
+# much later too: at 0.2 s what follows a reply (the siren after "staff are told", the time to answer a question) cut
+# its last words (review P3CV). Waiting for the node's own word that it had played out was tried and set aside: with
+# its status late, an answer after the question was dropped (P3CW), and the microphone's took a pause inside speech for
+# the end (P3CX).
+END_MARGIN_S = .2 + (.3 - .12)
 
 
 def _table():
@@ -194,10 +197,6 @@ class NodeLink:
         self.error = None
         self.wanted_volume = None
         self.lead_s = LEAD_S
-        # When a microphone frame last came marked as heard while the node played, and last came unmarked: played, then
-        # unmarked, the node has stopped, and what follows is an answer the assistant must take (review P3CW)
-        self.playing_at = self.quiet_at = 0.0
-        self.ends_unconfirmed = 0   # replies ended at PLAYED_WAIT_S, with no word that the node had played them out
 
     @staticmethod
     def _open(port):
@@ -240,7 +239,6 @@ class NodeLink:
                     data = self.serial.read(8192)
                     for frame in parser.feed(data) if data else ():
                         if frame[0] == "mic":
-                            self.mic_mark(frame[2])
                             self.on_mic(frame[1], frame[2], frame[3])
                         else:
                             self.status, self.status_at = frame[2], time.monotonic()
@@ -301,7 +299,6 @@ class NodeLink:
         self.cancel_speech()
         self.speech_stop = stop = threading.Event()
         sent = [0, 0.0]   # samples of the part going out, and when it started
-        ended = [(None, 0.0)]   # the node's count of sounds played as the last part's end went down, and when
 
         def play(pcm, last=True):
             chunk = RATE * CHUNK_MS // 1000 * 2
@@ -321,9 +318,8 @@ class NodeLink:
             sent[0] += len(pcm) // 2
             if not last:
                 return True
-            ended[0] = ((self.status or {}).get("played"), time.monotonic())
             self.send(END)
-            stop.wait(max(0.0, sent[0] / RATE - (time.monotonic() - sent[1])) + .2)
+            stop.wait(max(0.0, sent[0] / RATE - (time.monotonic() - sent[1])) + END_MARGIN_S)
             sent[0] = 0
             return not stop.is_set()
 
@@ -345,42 +341,11 @@ class NodeLink:
             if sent[0] and not stop.is_set() and not play(b"", True):
                 return
             if done and not stop.is_set():
-                self.wait_played(stop, *ended[0])
-            if done and not stop.is_set():
                 done()
 
         self.speech = threading.Thread(target=run, name="voice-speech", daemon=True)
         self.speech.start()
 
-    def mic_mark(self, flags):
-        """A microphone frame came: marked as heard while the node played (MIC_PLAYING), or not."""
-        if flags & MIC_PLAYING:
-            self.playing_at = time.monotonic()
-        else:
-            self.quiet_at = time.monotonic()
-
-    def wait_played(self, stop, played, at):
-        """Until the node has played out what went down before its end went down (at, when its count of sounds played
-        was played): its status says so (the count has gone on, as it does once a sound has drained from its speaker,
-        and it is not speaking), or its microphone does (a frame marked as heard while it played came after the end
-        went down, and an unmarked one after that). The microphone's word counts as well because an answer can only
-        come unmarked: with the status late, "我没事" said once the node had stopped was taken for one from before the
-        question ended, and dropped (review P3CW). At most PLAYED_WAIT_S, counted in ends_unconfirmed; at once when the
-        node had said no count (no status yet). True when the node said so."""
-        if played is None:
-            return False
-        deadline = time.monotonic() + PLAYED_WAIT_S
-        while not stop.is_set() and time.monotonic() < deadline:
-            status = self.status or {}
-            if status.get("played") != played and status.get("state") != "speaking":
-                return True
-            if self.playing_at > at and self.quiet_at > self.playing_at:
-                return True
-            stop.wait(.02)
-        if not stop.is_set():
-            self.ends_unconfirmed += 1
-        return False
-
     def snapshot(self):
         return {"port": self.port, "connected": self.connected, "error": self.error, "status": self.status,
-                "uncertified": self.uncertified, "ends_unconfirmed": self.ends_unconfirmed}
+                "uncertified": self.uncertified}

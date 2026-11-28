@@ -96,47 +96,19 @@ class LinkTests(unittest.TestCase):
         self.assertTrue(done.wait(2))
         self.assertEqual(sent, [L.PCM, L.PCM, L.END], "no end between the pieces")
 
-    def test_the_end_of_a_reply_waits_for_the_node_to_have_played_it(self):
-        """Review P3CV: the node starts 300 ms in (B-174), so the siren after "staff are told", started at the estimated
-        end, cut its last words."""
+    def test_a_reply_is_heard_once_the_node_has_had_time_to_play_it_out(self):
+        """B-174 with review P3CV: the node begins a stream once 300 ms of it is there, 0.18 s later than at 120 ms, and
+        what follows a reply (the siren after "staff are told") came 0.2 s past its estimated end, cutting it short."""
+        self.assertAlmostEqual(L.END_MARGIN_S, .38)
         link = L.NodeLink()
         link.send = lambda kind, payload=b"": True
-        link.status = {"played": 5, "state": "speaking"}
         parts, done = queue.Queue(), threading.Event()
+        started = time.monotonic()
         link.speak_parts(parts, done=done.set)
-        parts.put(b"\x01\x00" * 160)
+        parts.put(b"\x01\x00" * 1600)   # 0.1 s
         parts.put(None)
-        self.assertFalse(done.wait(.5), "past the estimate, but the node still speaking")
-        link.status = {"played": 6, "state": "speaking"}
-        self.assertFalse(done.wait(.1), "the count went on for what was before; it is speaking still")
-        link.status = {"played": 6, "state": "idle"}
-        self.assertTrue(done.wait(.5))
-
-    def test_a_reply_ends_after_the_longest_wait_with_no_word_from_the_node(self):
-        link = L.NodeLink()
-        link.send = lambda kind, payload=b"": True
-        link.status = {"played": 5, "state": "speaking"}
-        parts, done = queue.Queue(), threading.Event()
-        with mock.patch.object(L, "PLAYED_WAIT_S", .3):
-            started = time.monotonic()
-            link.speak_parts(parts, done=done.set)
-            parts.put(b"\x01\x00" * 160)
-            parts.put(None)
-            self.assertTrue(done.wait(2))
-        self.assertGreater(time.monotonic() - started, .45, "the estimate, then the wait")
-
-    def test_a_reply_cut_short_while_it_waits_for_the_node_never_says_it_finished(self):
-        link = L.NodeLink()
-        link.send = lambda kind, payload=b"": True
-        link.status = {"played": 5, "state": "speaking"}
-        parts, done = queue.Queue(), threading.Event()
-        link.speak_parts(parts, done=done.set)
-        parts.put(b"\x01\x00" * 160)
-        parts.put(None)
-        time.sleep(.4)
-        link.cancel_speech()
-        link.status = {"played": 6, "state": "idle"}
-        self.assertFalse(done.wait(.3))
+        self.assertTrue(done.wait(2))
+        self.assertGreaterEqual(time.monotonic() - started, .1 + L.END_MARGIN_S - .02)
 
     def test_a_reply_in_parts_cut_short_never_says_it_finished(self):
         link = L.NodeLink()
@@ -662,101 +634,6 @@ class SafetyPhraseTable(unittest.TestCase):
             self.assertIsNotNone(Assistant._call_after_fine(said), said)
         for said in self.NOT_TAKEN_BACK:
             self.assertIsNone(Assistant._call_after_fine(said), said)
-
-
-class AnswerAfterTheQuestionTests(unittest.TestCase):
-    """Review P3CW: the end of a question waits for the node to have played it out (B-174). With its status late, "我没事"
-    said once the node had stopped came while the question was still taken as being said, and was dropped. The
-    microphone says the node has stopped too: a frame heard while it played after the end went down, then one not."""
-
-    class FakeSerial:
-        def __init__(self):
-            self.data = queue.Queue()
-
-        def read(self, size):
-            try:
-                return self.data.get(timeout=.05)
-            except queue.Empty:
-                return b""
-
-        def write(self, data):
-            return len(data)
-
-        def close(self):
-            pass
-
-    def asking_through(self, link):
-        """An assistant asking after someone, its question played through link; returns it, its act, and what the
-        Hub's loop is handed once the question is over."""
-        act = Act()
-        handed, over = [], threading.Event()
-
-        def say(key, lang, chime=False, then=None, text=None, parts=None, quiet=False):
-            act.done.append(("say", key, lang))
-            speech = queue.Queue()
-            speech.put(b"\x01\x00" * 1600)   # 0.1 s
-            speech.put(None)
-            link.speak_parts(speech, done=lambda: (handed.append(then), over.set()))
-        act.say = say
-        a = Assistant(settings(), act)
-        link.status = {"played": 5, "state": "speaking"}   # and so it stays: its status late
-        a.care("care.check", CHECK, 0)
-        self.assertEqual(act.done, [("say", "ask", "zh")])
-        self.assertIsNotNone(a.question_ms)
-        return a, act, handed, over
-
-    def answer(self, a, act, handed, over):
-        self.assertTrue(over.wait(1.2), "over before the longest wait, the status still saying speaking")
-        for then in handed:
-            then()   # on the Hub's loop, as call_soon_threadsafe hands it
-        self.assertIsNone(a.question_ms)
-        hear(a, "我没事", 3000)
-        self.assertEqual(act.done.count(("spoken", "fine")), 1)
-
-    def test_through_the_gateway(self):
-        from s2i_hub.voice.gateway_link import MIC_HEADER, MIC_SAMPLES, UP_MIC, GatewayLink
-        link = GatewayLink(types.SimpleNamespace(sources={}, gateway_nodes={}), lambda: "gw-1")
-        link.send = lambda kind, payload=b"": True
-        seq = [0]
-
-        def frame(flags):
-            seq[0] += 1
-            link.feed(MIC_HEADER.pack(UP_MIC, seq[0], flags, 0, 0) + bytes(MIC_SAMPLES // 2), stream="speaker")
-        a, act, handed, over = self.asking_through(link)
-        time.sleep(.05)
-        frame(0)   # someone heard before the node began: not its end
-        self.assertFalse(over.wait(.4))
-        frame(L.MIC_PLAYING)
-        time.sleep(.05)
-        frame(0)
-        self.answer(a, act, handed, over)
-        self.assertEqual(link.snapshot()["ends_unconfirmed"], 0)
-
-    def test_over_usb(self):
-        fake = self.FakeSerial()
-        link = L.NodeLink(port="COM1", finder=lambda wanted: "COM1", opener=lambda port: fake)
-        link.send = lambda kind, payload=b"": True
-        link.start()
-        self.addCleanup(link.stop)
-        a, act, handed, over = self.asking_through(link)
-        time.sleep(.1)
-        fake.data.put(mic_frame(1, [0] * 160, L.MIC_PLAYING))
-        time.sleep(.1)
-        fake.data.put(mic_frame(2, [0] * 160))
-        self.answer(a, act, handed, over)
-        self.assertEqual(link.snapshot()["ends_unconfirmed"], 0)
-
-    def test_with_no_word_from_the_node_the_question_ends_at_the_longest_wait_and_is_counted(self):
-        link = L.NodeLink()
-        link.send = lambda kind, payload=b"": True
-        with mock.patch.object(L, "PLAYED_WAIT_S", .4):
-            a, act, handed, over = self.asking_through(link)
-            self.assertFalse(over.wait(.5))
-            self.assertTrue(over.wait(1))
-        self.assertEqual(link.snapshot()["ends_unconfirmed"], 1)
-        handed[0]()
-        hear(a, "我没事", 3000)
-        self.assertEqual(act.done.count(("spoken", "fine")), 1)
 
 
 class AssistantTests(unittest.TestCase):
