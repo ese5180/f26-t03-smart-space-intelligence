@@ -495,9 +495,16 @@ class NotFineTests(unittest.TestCase):
         # the alarm kept, said as no need to send it away: no answer while asked or in the alarm (review P3DB); away from
         # them, "不用" is fine as ever and does nothing
         for said in ("不用关闭警报", "不用取消警报", "不需要关这个警报", "用不着关警报", "没必要关警报", "甭关警报",
-                     "No need to turn off the alarm.", "You don't need to turn off the alarm.", "You don't have to stop the alarm."):
-            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
-        self.assertEqual(U.by_rules("不用关闭警报，我起不来", asking=True).kind, U.HELP)
+                     "No need to turn off the alarm.", "You don't need to turn off the alarm.", "You don't have to stop the alarm.",
+                     # the denial further off, or the rest taken out word by word (review P3DC)
+                     "不用现在关闭警报", "不需要现在关闭警报", "不用现在取消报警", "不用关掉警报", "不需要关掉警报", "别把警报关了",
+                     "Don't turn the alarm off.", "No need to cancel the alarm now."):
+            for asking in (False, True):
+                self.assertNotEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
+        for said in ("不用关闭警报，我起不来", "不用关闭警报，我摔倒了", "不用现在关闭警报，我摔倒了"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+        for said in ("现在请关闭警报", "不用叫人，我没事", "No need, I'm fine.", "I'm fine, no need to call anyone."):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
     def test_i_am_fine_as_the_recogniser_mishears_it_is_fine(self):
         """B-179 (the user, 11/28: "我是在说我没事 但是一直回复我没听清"): written down as words that are no words."""
@@ -798,7 +805,8 @@ class AssistantTests(unittest.TestCase):
         # half said, or the alarm kept: "不用关闭警报" became fine once "不用" was taken out first (review P3DB)
         for said, lang in (("Turn the alarm.", "en"), ("Switch the alarm.", "en"), ("不用关闭警报", "zh"), ("不用取消警报", "zh"),
                            ("不需要关这个警报", "zh"), ("No need to turn off the alarm.", "en"),
-                           ("You don't have to stop the alarm.", "en")):
+                           ("You don't have to stop the alarm.", "en"), ("不用现在关闭警报", "zh"), ("不用关掉警报", "zh"),
+                           ("不需要现在关闭警报", "zh")):
             act = Ends()
             a, act = self.assistant(act)
             act.assistant = a
@@ -807,12 +815,21 @@ class AssistantTests(unittest.TestCase):
             self.assertNotIn(("spoken", "fine"), act.done, said)
             self.assertEqual(a.state(5000), "alarm", said)
         for said, lang in (("这不是误报，我摔倒了", "zh"), ("关掉警报，我摔倒了", "zh"), ("没是，我摔倒了", "zh"),
-                           ("It's not a false alarm, I fell.", "en")):
+                           ("It's not a false alarm, I fell.", "en"), ("不用关闭警报，我摔倒了", "zh")):
             a, act = self.assistant()
             a.care("care.check", FLOOR, 0)
             hear(a, said, 3000, lang=lang)
             self.assertIn(("spoken", "help"), act.done, said)
             self.assertNotIn(("spoken", "fine"), act.done, said)
+
+    def test_the_alarm_kept_said_to_a_question_leaves_it_open(self):
+        """Review P3DC: "不用现在关闭警报" said to the question ended the concern."""
+        for said in ("不用现在关闭警报", "不用关掉警报", "Don't turn the alarm off."):
+            a, act = self.assistant()
+            a.care("care.check", FLOOR, 0)
+            hear(a, said, 3000, lang="en" if said[0].isascii() else "zh")
+            self.assertNotIn(("spoken", "fine"), act.done, said)
+            self.assertIn(a.state(3000), ("asking", "listening"), said)
 
     def test_help_tells_staff(self):
         a, act = self.assistant()
