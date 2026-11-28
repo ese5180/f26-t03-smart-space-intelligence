@@ -2,6 +2,11 @@
 would say them, not written ones: the user found the first, formal wording mechanical (11/19). Cantonese is answered in
 Mandarin, which has no Cantonese voice yet; a language with no table at all is answered in the room's own."""
 
+# The replies whose kept speech may be made again nearer its voice (worker.tidy, B-175). Only everyday ones: the question
+# after someone, calling for help, what staff were told, the alarm and "那就好" are never replaced, since a take that
+# dropped one word ("联系不上" said as "联系上") would say the opposite of what happened (review P3CV).
+RETAKE_KEYS = ("awake", "abilities", "ok", "lights_away", "not_understood", "thinking", "bye", "test")
+
 REPLIES = {
     "zh": {
         "help_unset": "好，我已经发出求助警报，但现在联系不上工作人员。请你大声呼救，或者打电话找人帮忙。",

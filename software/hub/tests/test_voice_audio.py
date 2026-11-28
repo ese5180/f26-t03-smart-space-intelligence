@@ -354,18 +354,30 @@ class KeptPhraseTests(unittest.TestCase):
         self.worker.mark_checked(self.worker.phrase_path(self.texts[0], "zh").name)
         phrases = [(t, "zh") for t in self.texts + [self.OFF]] + [(t + "!", "en") for t in self.texts[:5]] + \
             [("never made", "zh")]
-        self.worker.learn_voices(phrases)
-        self.assertAlmostEqual(self.worker.usual["zh"] / 252.5, 1, delta=.03)
+        care = (self.texts[2], "zh")   # the question after someone, say: judged by, never made again (review P3CV)
+        retakable = [p for p in phrases if p != care]
+        self.worker.learn_voices(phrases, retakable)
+        self.assertAlmostEqual(self.worker.usual["zh"] / 252.5, 1, delta=.03, msg="from all kept phrases, care too")
         self.assertNotIn("en", self.worker.usual)
-        self.assertEqual(list(self.worker.untidy), [(t, "zh") for t in self.texts[1:] + [self.OFF]])
-        self.worker.learn_voices(phrases)
-        self.assertEqual(len(self.worker.untidy), 9, "not queued twice")
+        self.assertEqual(list(self.worker.untidy), [(t, "zh") for t in self.texts[1:] + [self.OFF]
+                                                    if (t, "zh") != care])
+        self.worker.learn_voices(phrases, retakable)
+        self.assertEqual(len(self.worker.untidy), 8, "not queued twice")
+
+    def test_with_no_phrase_that_may_be_made_again_nothing_is_read(self):
+        for i, text in enumerate(self.texts):
+            self.keep(text, 245 + i)
+        self.keep(self.OFF, 330)
+        self.worker.learn_voices([(t, "zh") for t in self.texts + [self.OFF]], [])
+        self.assertFalse(self.worker.untidy)
+        self.assertNotIn("zh", self.worker.usual)
 
     def prepared(self, off_hz=330):
         for i, text in enumerate(self.texts):
             self.keep(text, 245 + i)
         self.keep(self.OFF, off_hz)
-        self.worker.learn_voices([(t, "zh") for t in self.texts + [self.OFF]])
+        phrases = [(t, "zh") for t in self.texts + [self.OFF]]
+        self.worker.learn_voices(phrases, phrases)
 
     def takes(self, *hz):
         made = []
@@ -420,9 +432,23 @@ class KeptPhraseTests(unittest.TestCase):
         while self.worker.untidy:
             self.worker.tidy()
         again = self.new_worker()
-        again.learn_voices([(t, "zh") for t in self.texts + [self.OFF]])
+        phrases = [(t, "zh") for t in self.texts + [self.OFF]]
+        again.learn_voices(phrases, phrases)
         self.assertFalse(again.untidy)
         self.assertNotIn("zh", again.usual, "a language all checked is not read again")
+
+    def test_a_take_says_its_words_only_when_they_are_written_down_exactly(self):
+        """Review P3CV: at 0.9 alike, "联系不上工作人员" said as "联系上工作人员" (0.99) was taken."""
+        w = self.worker
+        words = "好，我已经发出求助警报，但现在联系不上工作人员。"
+        for heard, says in (("好我已经发出求助警报但现在联系不上工作人员", True),
+                            ("好，我已经发出求助警报，但现在联系上工作人员。", False), ("好，没问题", False), ("", False)):
+            self.heard = [heard]
+            self.assertEqual(w.says_it(pcm(tone(1.0)), words), says, heard)
+        self.heard = ["Okay, I HAVEN'T reached the staff."]
+        self.assertTrue(w.says_it(pcm(tone(1.0)), "Okay, I haven't reached the staff"), "case and punctuation aside")
+        self.heard = ["Okay, I have reached the staff."]
+        self.assertFalse(w.says_it(pcm(tone(1.0)), "Okay, I haven't reached the staff"))
 
     def test_a_take_that_does_not_say_its_words_is_not_kept(self):
         """A take can drop a word: "好，没问" near the usual pitch is no better than the phrase as it was."""

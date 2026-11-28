@@ -134,11 +134,11 @@ SLOW_S_PER_CHAR = .42         # speech slower than this per character (after pau
 # 24 Chinese ones kept on 11/27, the medians ran from 208 to 320 Hz, and "好，没问题" was low and the slowest of all
 # (0.52 s a character, the rest 0.16-0.39; the user, 11/28: "有时候回复我好 没问题 声音变成另一种了"). So the kept
 # phrases are checked against their voice's usual pitch and pace, only while nothing is waiting to be said, and one far
-# from either is made again, a take at a time, the best of it and its takes kept (B-175).
+# from either is made again, a take at a time, the best of it and its takes kept (B-175). Only everyday replies are
+# (the Hub's replies.RETAKE_KEYS), and a take only when the recogniser writes down exactly its words (review P3CV).
 PITCH_BAND = .15              # a kept phrase's median pitch this far from its voice's usual is made again...
 RETAKES = 3                   # ...up to this many times
 PRINT_MIN = 8                 # a voice's usual pitch is the median of at least this many of its kept phrases
-SAYS_IT = .9                  # a take is kept only if what the recogniser writes down of it is this like its words
 CHECKED = "checked.json"      # in the phrases folder: the kept phrases checked already, by file name
 STREAM_CHUNK = 8              # codec frames per streamed piece: first sound in 0.3-0.4 s, pieces of about 0.6 s
 STREAM_GAIN = 2.9             # streamed speech cannot be scaled to its peak; the voice's own peaks are about 0.3
@@ -712,7 +712,8 @@ class Worker:
                 self.keep_voice = bool(message[1])
                 continue
             if kind == "prepare":
-                self.speech_jobs.put(("prepare", message[1]))
+                # with the phrases that may be made again (B-175): none, from a Hub that does not say
+                self.speech_jobs.put(("prepare", message[1], message[2] if len(message) > 2 else []))
                 continue
             if kind == "far":
                 if not self.far and time.perf_counter() - self.near_at < .5:
@@ -951,14 +952,14 @@ class Worker:
         return off
 
     def says_it(self, pcm, text):
-        """Whether a take says its words: what the recogniser writes down of it, letters and digits only, matches them
-        at least SAYS_IT of the way. A take can drop or garble a word, and a kept phrase is said from then on."""
-        from difflib import SequenceMatcher
+        """Whether a take says its words: what the recogniser writes down of it is them exactly, letters and digits
+        only. A take can drop or garble a word, and a kept phrase is said from then on: a likeness of 0.98 let "联系不上"
+        said as "联系上" through (review P3CV). A good take the recogniser mishears is only not taken."""
         heard, _ = self.recognise(self.np.frombuffer(pcm, "<i2").astype(self.np.float32) / 32768, note=False)
 
         def plain(words):
             return "".join(ch for ch in words.lower() if ch.isalnum())
-        return SequenceMatcher(None, plain(heard), plain(text)).ratio() >= SAYS_IT
+        return bool(plain(text)) and plain(heard) == plain(text)
 
     def checked_names(self):
         if self.checked is None:
@@ -976,17 +977,19 @@ class Worker:
         part.write_text(json.dumps(sorted(self.checked)), "utf-8")
         os.replace(part, self.cache / CHECKED)
 
-    def learn_voices(self, phrases):
-        """After the kept phrases are made: each language's usual pitch, from its kept phrases, and those of them not
-        checked yet queued for tidy(). A language all checked is not read again."""
+    def learn_voices(self, phrases, retakable):
+        """After the kept phrases are made: each language's usual pitch, from all its kept phrases, and those of them
+        that may be made again (retakable, the Hub's RETAKE_KEYS) and are not checked yet queued for tidy(). A language
+        with none of those left is not read again."""
         checked = self.checked_names()
+        retakable = set(retakable)
         kept = collections.defaultdict(list)
         for text, lang in phrases:
             path = self.phrase_path(text, lang)
             if path.exists():
                 kept[lang].append((text, path))
         for lang, theirs in kept.items():
-            if all(path.name in checked for _, path in theirs):
+            if all(path.name in checked or (text, lang) not in retakable for text, path in theirs):
                 continue
             pitches = [p for p in (self.pitch_of(path.read_bytes()) for _, path in theirs) if p]
             if len(pitches) < PRINT_MIN:
@@ -994,7 +997,7 @@ class Worker:
             self.usual[lang] = float(self.np.median(pitches))
             queued = set(self.untidy)
             self.untidy.extend((text, lang) for text, path in theirs
-                               if path.name not in checked and (text, lang) not in queued)
+                               if (text, lang) in retakable and path.name not in checked and (text, lang) not in queued)
 
     def tidy(self):
         """One step in checking the kept phrases, taken only when nothing has waited to be said for a while: a phrase far
@@ -1282,7 +1285,7 @@ class Worker:
                         self.free_tts()
                     if self.gpu_voice:
                         try:
-                            self.learn_voices(job[1])
+                            self.learn_voices(job[1], job[2] if len(job) > 2 else [])
                         except Exception as exc:   # noqa: BLE001 - not checked this time; they are as they were
                             print(f"kept phrases not checked: {exc!r}", file=sys.stderr, flush=True)
                     self.send("prepared", {"made": made, "seconds": round(time.perf_counter() - started, 1),

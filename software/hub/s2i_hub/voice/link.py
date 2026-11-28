@@ -27,6 +27,10 @@ LINK_INTERFACE = "x.2"   # the node's second USB serial port; the radar node's X
 CHUNK_MS = 40            # speech goes down in pieces this long...
 LEAD_S = .25             # ...kept this far ahead of real time, inside the node's one-second buffer
 PART_WAIT_S = 40         # how long a reply in parts waits for its next part (the Hub gives up on one after 30 s)
+# After a reply's estimated end, until the node says it has played it out, at most this long. The node starts a stream
+# only once 300 ms of it is there (B-174), and each underrun puts its end later still: what follows the reply (the siren
+# after "staff are told", the time to answer a question) cut its last words short (review P3CV)
+PLAYED_WAIT_S = 1.5
 
 
 def _table():
@@ -292,6 +296,7 @@ class NodeLink:
         self.cancel_speech()
         self.speech_stop = stop = threading.Event()
         sent = [0, 0.0]   # samples of the part going out, and when it started
+        ended = [None]    # the node's count of sounds played as the last part's end went down
 
         def play(pcm, last=True):
             chunk = RATE * CHUNK_MS // 1000 * 2
@@ -311,6 +316,7 @@ class NodeLink:
             sent[0] += len(pcm) // 2
             if not last:
                 return True
+            ended[0] = (self.status or {}).get("played")
             self.send(END)
             stop.wait(max(0.0, sent[0] / RATE - (time.monotonic() - sent[1])) + .2)
             sent[0] = 0
@@ -334,10 +340,25 @@ class NodeLink:
             if sent[0] and not stop.is_set() and not play(b"", True):
                 return
             if done and not stop.is_set():
+                self.wait_played(stop, ended[0])
+            if done and not stop.is_set():
                 done()
 
         self.speech = threading.Thread(target=run, name="voice-speech", daemon=True)
         self.speech.start()
+
+    def wait_played(self, stop, played):
+        """Until the node says it has played out what went down before its count of sounds played was this: the count
+        has gone on (it goes on once a sound or stream has drained from its speaker) and it is not speaking. At most
+        PLAYED_WAIT_S; at once when it had not said a count (no status yet)."""
+        if played is None:
+            return
+        deadline = time.monotonic() + PLAYED_WAIT_S
+        while not stop.is_set() and time.monotonic() < deadline:
+            status = self.status or {}
+            if status.get("played") != played and status.get("state") != "speaking":
+                return
+            stop.wait(.02)
 
     def snapshot(self):
         return {"port": self.port, "connected": self.connected, "error": self.error, "status": self.status,

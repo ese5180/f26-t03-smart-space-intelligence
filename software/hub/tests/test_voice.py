@@ -96,6 +96,48 @@ class LinkTests(unittest.TestCase):
         self.assertTrue(done.wait(2))
         self.assertEqual(sent, [L.PCM, L.PCM, L.END], "no end between the pieces")
 
+    def test_the_end_of_a_reply_waits_for_the_node_to_have_played_it(self):
+        """Review P3CV: the node starts 300 ms in (B-174), so the siren after "staff are told", started at the estimated
+        end, cut its last words."""
+        link = L.NodeLink()
+        link.send = lambda kind, payload=b"": True
+        link.status = {"played": 5, "state": "speaking"}
+        parts, done = queue.Queue(), threading.Event()
+        link.speak_parts(parts, done=done.set)
+        parts.put(b"\x01\x00" * 160)
+        parts.put(None)
+        self.assertFalse(done.wait(.5), "past the estimate, but the node still speaking")
+        link.status = {"played": 6, "state": "speaking"}
+        self.assertFalse(done.wait(.1), "the count went on for what was before; it is speaking still")
+        link.status = {"played": 6, "state": "idle"}
+        self.assertTrue(done.wait(.5))
+
+    def test_a_reply_ends_after_the_longest_wait_with_no_word_from_the_node(self):
+        link = L.NodeLink()
+        link.send = lambda kind, payload=b"": True
+        link.status = {"played": 5, "state": "speaking"}
+        parts, done = queue.Queue(), threading.Event()
+        with mock.patch.object(L, "PLAYED_WAIT_S", .3):
+            started = time.monotonic()
+            link.speak_parts(parts, done=done.set)
+            parts.put(b"\x01\x00" * 160)
+            parts.put(None)
+            self.assertTrue(done.wait(2))
+        self.assertGreater(time.monotonic() - started, .45, "the estimate, then the wait")
+
+    def test_a_reply_cut_short_while_it_waits_for_the_node_never_says_it_finished(self):
+        link = L.NodeLink()
+        link.send = lambda kind, payload=b"": True
+        link.status = {"played": 5, "state": "speaking"}
+        parts, done = queue.Queue(), threading.Event()
+        link.speak_parts(parts, done=done.set)
+        parts.put(b"\x01\x00" * 160)
+        parts.put(None)
+        time.sleep(.4)
+        link.cancel_speech()
+        link.status = {"played": 6, "state": "idle"}
+        self.assertFalse(done.wait(.3))
+
     def test_a_reply_in_parts_cut_short_never_says_it_finished(self):
         link = L.NodeLink()
         link.send = lambda kind, payload=b"": True
@@ -3235,6 +3277,21 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(s.cache[("我在呢，怎么啦？", "zh")], b"\x05\x00", "no other phrase is touched")
 
         asyncio.run(go())
+
+    def test_only_everyday_kept_phrases_may_be_made_again(self):
+        """Review P3CV: a take that dropped "不" from "联系不上" would say the opposite: care, help, what staff were told
+        and the alarm are never made again."""
+        from s2i_hub.voice import replies
+        from s2i_hub.voice.service import ALERT_KEYS
+        self.service._handle(("ready", {}))
+        prepare = next(c.args[0] for c in self.worker.send.call_args_list if c.args[0][0] == "prepare")
+        self.assertEqual(prepare[1], self.service.phrases())
+        retakable = set(prepare[2])
+        for lang, table in replies.REPLIES.items():
+            for key, text in table.items():
+                self.assertEqual((text, lang) in retakable, key in replies.RETAKE_KEYS, (lang, key))
+        self.assertFalse(set(replies.RETAKE_KEYS) & (set(ALERT_KEYS) | {"fine"}))
+        self.assertIn(("好，没问题。", "zh"), retakable)
 
     def test_a_new_worker_is_told_the_speed_before_anything_is_made(self):
         self.service.settings["speed"] = 1.2

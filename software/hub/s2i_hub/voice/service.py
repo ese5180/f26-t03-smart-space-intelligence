@@ -573,7 +573,7 @@ class VoiceService:
             self.worker.send(("speed", self.settings["speed"]))
             # performance: the voice stays put, said before its phrases are made, whose end let it go (review of P3AR)
             self.worker.send(("keep", bool(self.settings.get("keep_loaded"))))
-            self.worker.send(("prepare", self.phrases()))
+            self.worker.send(("prepare", self.phrases(), self.retakable()))
             self.worker.send(("reset", self.stream))   # a new worker counts from where the Hub is
         elif kind == "wake" and message[1].get("barge"):
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
@@ -624,6 +624,12 @@ class VoiceService:
     @staticmethod
     def phrases():
         return [(text, lang) for lang, table in replies.REPLIES.items() for text in table.values()]
+
+    @staticmethod
+    def retakable():
+        """The kept phrases the worker may make again nearer its voice: everyday replies only (RETAKE_KEYS)."""
+        return [(table[key], lang) for lang, table in replies.REPLIES.items() for key in replies.RETAKE_KEYS
+                if key in table]
 
     # The Hub's loop
 
