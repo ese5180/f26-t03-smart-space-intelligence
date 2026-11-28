@@ -27,14 +27,19 @@ PROMPT = """You read one sentence that someone said out loud in their room, in a
 room's assistant. Reply with JSON only.
 intent:
 - "help": they are hurt, in pain, cannot get up, feel unwell, or ask for help or for someone to come.
-- "fine": they clearly say they are all right or need no help. Never guess "fine"; if in doubt it is "unclear".
+- "fine": they clearly say they are all right or need no help, or that the alarm can go off because nothing is wrong ("turn
+  off the alarm", "false alarm", "it's only a test"). A bare "好", "ok" or "嗯" could answer either question: "unclear".
+  Never guess "fine"; if in doubt it is "unclear".
 - "light": they ask to change the light strip (on, off, a colour, brighter, dimmer, an effect).
 - "stop": they ask the assistant to stop talking or stop the sound.
 - "unclear": it may be an answer but you cannot tell which.
 - "none": it is not meant for the assistant at all.
 If both pain or help and fine are said, it is "help".
+The sentence was written down by speech recognition and may have words misheard; take what they most likely said (in
+Chinese "我没事" can come out as "我没是", "我美食" or "我没似").
 {context}"""
-ASKING = "The assistant has just asked them: are you all right, do you need help?"
+ASKING = ("The assistant has just asked them: are you all right, do you need help? Someone may be on the floor, and an "
+          "alarm may be sounding; this may be their answer.")
 AWAKE = "They have just called the assistant by name, so the sentence is meant for it."
 
 

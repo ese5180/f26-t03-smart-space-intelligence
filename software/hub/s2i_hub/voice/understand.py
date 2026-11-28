@@ -302,7 +302,15 @@ NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女�
                             r"nurse|doctor|staff|someone|somebody|ambulance|get up|stand up|floor|fell|fall|bathroom|toilet|"
                             r"breath|hurt|pain|dizzy|move|ground|out of bed|tub|bath|inhaler|stuck|rail|chair|i can'?t\b|"
                             r"nitro|heart|stroke|chok|bleed|daughter|\bson\b|wife|husband|carer|caregiver", re.I)
-FINE_WORDS = re.compile(_ZH_FINE + r"|我很好|我挺好|不用(了|担心)?|不需要|别担心|放心|"
+# The alarm sent away, or a false one, on its own: an answer that nothing is wrong (B-179, the user 11/28: "要，语音方面要智能
+# 识别"). "关掉警报" and "False alarm" were nothing at all, while "不用报警" and "No need" were fine. Help beside it wins, as
+# with any fine word (by_rules looks for help first). "别报警" alone stays no answer, as reviewed before (someone hurt may
+# say it too): beside a fine word it is one (FINE_EXTRA).
+_ALARM_OFF = (r"关(掉|了|闭)?(这个|那个)?(警报|报警)(吧|了)?|把(这个|那个)?(警报|报警)(给)?关(掉|了|上|闭)?|"
+              r"(警报|报警)(可以|能)?关(掉|了|闭)|误报|假警报|报错警|取消(报警|警报)|"
+              r"(turn|switch|shut) (off )?the (alarm|siren)( off)?|stop the (alarm|siren)|cancel the (alarm|siren)|"
+              r"false alarm|it'?s a (false alarm|test|drill)|(just|only) a (test|drill)")
+FINE_WORDS = re.compile(_ZH_FINE + r"|" + _ALARM_OFF + r"|我很好|我挺好|不用(了|担心)?|不需要|别担心|放心|"
                         r"(?<![不法能站坐爬扶])我?" + _ZH_UP + r"|我在(休息|躺着|看)|"
                         r"i'?m (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
                         r"i am (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
@@ -372,8 +380,14 @@ def clauses(text):
     return [part for part in parts if part and not filler(part)] or ([text] if text and not filler(text) else [])
 
 
+# "我没事" as the recogniser writes it down now and then, said from the floor (the user 11/28: "我是在说我没事 但是一直回复我没听清"):
+# no word of their own, so nothing else is taken for it. "没试" is left: "我没试过" is a sentence of its own (B-179).
+MISHEARD_FINE = re.compile(r"没是|没似|没视|(?<=我)美食")
+
+
 def clean(text):
-    return PUNCTUATION.sub(" ", (text or "").replace("’", "'").replace("‘", "'")).strip().lower()
+    said = PUNCTUATION.sub(" ", (text or "").replace("’", "'").replace("‘", "'")).strip().lower()
+    return MISHEARD_FINE.sub("没事", said)
 
 
 def light_change(text):

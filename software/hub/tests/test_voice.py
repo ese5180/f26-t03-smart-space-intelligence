@@ -472,6 +472,26 @@ class NotFineTests(unittest.TestCase):
                      "我摔倒了，测试一下", "I fell, testing", "I'm sitting on the floor and can't get up"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
 
+    def test_the_alarm_sent_away_is_fine_and_help_beside_it_is_help(self):
+        """B-179 (the user, 11/28: "要，语音方面要智能识别"): "关掉警报" and "False alarm" were nothing at all, while "不用报警"
+        and "No need" were fine."""
+        for said in ("关掉警报", "把警报关了", "警报可以关了", "误报", "假警报", "取消报警", "False alarm.", "It's a false alarm.",
+                     "Turn off the alarm.", "Turn the alarm off.", "Stop the alarm.", "Cancel the alarm.", "It's only a test.",
+                     "我没事，关掉警报吧", "I'm OK, turn off the alarm."):
+            for asking in (False, True):
+                self.assertEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
+        for said in ("关掉警报，我起不来", "误报，但是我腿好痛", "Turn off the alarm, I can't get up.", "Help, turn off the alarm."):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+        for said in ("警报", "报警", "别报警"):
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+
+    def test_i_am_fine_as_the_recogniser_mishears_it_is_fine(self):
+        """B-179 (the user, 11/28: "我是在说我没事 但是一直回复我没听清"): written down as words that are no words."""
+        for said in ("我没是", "我美食", "我没似啊", "没是没是", "我真的没是", "我没视"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("我没试过", "美食节目", "我想吃美食", "他没是", "你没是"):
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+
     def test_what_only_sounds_like_saying_it_again_is_not(self):
         for said in ("谁说我没事", "我没说我没事", "我说他没事", "他说他没事", "我说我没事，但是", "我说你没事吧", "别报警",
                      "我说你没事", "我说，你现在没事", "我说你已经起来了", "我说你没事，你别报警", "I said you're fine",
