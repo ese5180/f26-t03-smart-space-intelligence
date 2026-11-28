@@ -608,6 +608,11 @@ class VoiceService:
         elif kind == "prepared":
             self.prepared = message[1]
             self.loop.create_task(self._remember_replies())
+        elif kind == "retaken":
+            # a kept phrase made again, nearer its voice's usual way (worker.tidy, B-175): the new one, kept in memory
+            # in its place, is the one said from now on
+            self.cache.pop((message[1], message[2]), None)
+            self.loop.create_task(self._speech(message[1], message[2]))
         elif kind == "echo":
             self.echo = {**message[1], "t": wall_ms() / 1000}
 

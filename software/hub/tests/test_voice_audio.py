@@ -295,6 +295,169 @@ class ListenTests(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy is in the voice environment only")
+class KeptPhraseTests(unittest.TestCase):
+    """B-175: a kept phrase that came out as if in another voice ("好，没问题" lower and slower than the rest, 11/28) is
+    made again, while nothing waits to be said, and the take nearest the voice's usual way is kept."""
+
+    OFF = "好，没问题。"
+
+    def setUp(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.sent = []
+        sent = self.sent
+
+        class Conn:
+            def send(self, message):
+                sent.append(message)
+        self.worker = self.new_worker(Conn())
+        self.texts = [f"第{i}句话，说给你听。" for i in range(9)]
+        self.heard = []   # what the recogniser writes down of each take checked by its words: the words, unless set
+
+    def new_worker(self, conn=None):
+        w = W.Worker(conn, self.folder, "full", tts="1.7B", speaker="vivian")
+        w.np = np
+        w.recognise = lambda samples, note=True: (self.heard.pop(0) if self.heard else self.OFF, "zh")             if not note else self.fail("tidy's words were taken for the writer's sentence")
+        return w
+
+    def keep(self, text, hz, seconds=1.0, lang="zh"):
+        self.worker.phrase_path(text, lang).write_bytes(pcm(tone(seconds, hz)))
+
+    def kept_pitch(self, text, lang="zh"):
+        return self.worker.pitch_of(self.worker.phrase_path(text, lang).read_bytes())
+
+    def test_the_pitch_of_a_voice_is_found(self):
+        for hz in (180.0, 250.0, 320.0):
+            self.assertAlmostEqual(self.worker.pitch_of(pcm(tone(1.0, hz))) / hz, 1, delta=.03)
+        self.assertIsNone(self.worker.pitch_of(pcm(np.zeros(RATE, np.float32))), "silence has no pitch")
+        self.assertIsNone(self.worker.pitch_of(pcm(tone(.05))), "too short to tell")
+
+    def test_a_phrase_is_off_when_slow_or_far_from_the_usual_pitch(self):
+        w = self.worker
+        self.assertAlmostEqual(w.slow_limit(self.OFF, "zh"), W.SLOW_S_PER_CHAR * 4 + 2 * W.EDGE_KEEP_S)
+        self.assertEqual(w.off_voice(pcm(tone(1.0, 250)), self.OFF, "zh", 250), 0)
+        self.assertEqual(w.off_voice(pcm(tone(1.0, 280)), self.OFF, "zh", 250), 0, "within the band")
+        self.assertGreater(w.off_voice(pcm(tone(1.0, 330)), self.OFF, "zh", 250), 0)
+        self.assertGreater(w.off_voice(pcm(tone(1.0, 200)), self.OFF, "zh", 250), 0)
+        self.assertGreater(w.off_voice(pcm(tone(2.5, 250)), self.OFF, "zh", 250), 0, "slow")
+        self.assertGreater(w.off_voice(pcm(tone(1.0, 330)), self.OFF, "zh", 250),
+                           w.off_voice(pcm(tone(1.0, 300)), self.OFF, "zh", 250), "further is more off")
+
+    def test_the_usual_pitch_is_the_median_and_unchecked_phrases_are_queued(self):
+        for i, text in enumerate(self.texts):
+            self.keep(text, 240 + 2.5 * i)
+        self.keep(self.OFF, 330)
+        for text in self.texts[:5]:
+            self.keep(text + "!", 250, lang="en")   # fewer than PRINT_MIN: not judged
+        self.worker.mark_checked(self.worker.phrase_path(self.texts[0], "zh").name)
+        phrases = [(t, "zh") for t in self.texts + [self.OFF]] + [(t + "!", "en") for t in self.texts[:5]] + \
+            [("never made", "zh")]
+        self.worker.learn_voices(phrases)
+        self.assertAlmostEqual(self.worker.usual["zh"] / 252.5, 1, delta=.03)
+        self.assertNotIn("en", self.worker.usual)
+        self.assertEqual(list(self.worker.untidy), [(t, "zh") for t in self.texts[1:] + [self.OFF]])
+        self.worker.learn_voices(phrases)
+        self.assertEqual(len(self.worker.untidy), 9, "not queued twice")
+
+    def prepared(self, off_hz=330):
+        for i, text in enumerate(self.texts):
+            self.keep(text, 245 + i)
+        self.keep(self.OFF, off_hz)
+        self.worker.learn_voices([(t, "zh") for t in self.texts + [self.OFF]])
+
+    def takes(self, *hz):
+        made = []
+        takes = iter(hz)
+
+        def synthesise(text, lang):
+            made.append(text)
+            return pcm(tone(1.0, next(takes)))
+        self.worker.synthesise = synthesise
+        return made
+
+    def test_an_off_phrase_is_made_again_a_take_a_step_and_the_good_take_kept(self):
+        self.prepared()
+        made = self.takes(320, 255)
+        self.worker.tidy()
+        self.assertEqual(made, [self.OFF], "the phrases found fine passed at once; one take for the off one")
+        self.assertEqual(self.sent, [])
+        self.worker.tidy()
+        self.assertEqual(made, [self.OFF, self.OFF], "the second take was near the usual pitch: no third")
+        self.assertAlmostEqual(self.kept_pitch(self.OFF) / 255, 1, delta=.03)
+        self.assertEqual(self.sent, [("retaken", self.OFF, "zh")])
+        self.assertFalse(self.worker.untidy)
+        self.assertIsNone(self.worker.retake)
+        checked = self.new_worker().checked_names()
+        self.assertEqual(checked, {self.worker.phrase_path(t, "zh").name for t in self.texts + [self.OFF]},
+                         "kept on the disk")
+
+    def test_with_no_better_take_the_phrase_is_kept_as_it_was(self):
+        self.prepared(off_hz=320)
+        before = self.worker.phrase_path(self.OFF, "zh").read_bytes()
+        made = self.takes(400, 410, 420, 430)
+        for _ in range(5):
+            if self.worker.untidy:
+                self.worker.tidy()
+        self.assertEqual(len(made), W.RETAKES)
+        self.assertEqual(self.worker.phrase_path(self.OFF, "zh").read_bytes(), before)
+        self.assertEqual(self.sent, [])
+        self.assertIn(self.worker.phrase_path(self.OFF, "zh").name, self.worker.checked_names())
+
+    def test_a_better_take_still_off_is_kept_after_the_last_take(self):
+        self.prepared(off_hz=360)
+        self.takes(330, 400, 340)
+        for _ in range(4):
+            if self.worker.untidy:
+                self.worker.tidy()
+        self.assertAlmostEqual(self.kept_pitch(self.OFF) / 330, 1, delta=.03, msg="the nearest of the three")
+        self.assertEqual(self.sent, [("retaken", self.OFF, "zh")])
+
+    def test_checked_phrases_are_not_checked_again_after_a_restart(self):
+        self.prepared()
+        self.takes(250)
+        while self.worker.untidy:
+            self.worker.tidy()
+        again = self.new_worker()
+        again.learn_voices([(t, "zh") for t in self.texts + [self.OFF]])
+        self.assertFalse(again.untidy)
+        self.assertNotIn("zh", again.usual, "a language all checked is not read again")
+
+    def test_a_take_that_does_not_say_its_words_is_not_kept(self):
+        """A take can drop a word: "好，没问" near the usual pitch is no better than the phrase as it was."""
+        self.prepared()
+        made = self.takes(250, 252, 400)
+        self.heard = ["好，没问", "好没问题"]
+        for _ in range(4):
+            if self.worker.untidy:
+                self.worker.tidy()
+        self.assertEqual(len(made), 2, "the first take was not taken, so a second was made; that one said it")
+        self.assertAlmostEqual(self.kept_pitch(self.OFF) / 252, 1, delta=.03)
+        self.assertEqual(self.sent, [("retaken", self.OFF, "zh")])
+
+    def test_with_every_take_garbled_the_phrase_is_kept_as_it_was(self):
+        self.prepared()
+        before = self.worker.phrase_path(self.OFF, "zh").read_bytes()
+        self.takes(250, 251, 252)
+        self.heard = ["好", "没问", "问题"]
+        for _ in range(5):
+            if self.worker.untidy:
+                self.worker.tidy()
+        self.assertEqual(self.worker.phrase_path(self.OFF, "zh").read_bytes(), before)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(self.worker.untidy)
+
+    def test_a_phrase_gone_meanwhile_is_passed(self):
+        self.prepared()
+        self.worker.phrase_path(self.OFF, "zh").unlink()
+        self.takes()
+        self.worker.tidy()
+        self.assertFalse(self.worker.untidy)
+        self.assertEqual(self.sent, [])
+
+
+@unittest.skipIf(np is None, "numpy is in the voice environment only")
 class SpeakingOnTheProcessor(unittest.TestCase):
     """With no voice on the graphics card (light, or no CUDA), a sentence not made before had no voice at all; Kokoro
     now speaks it on the processor (packaging plan, section 5)."""

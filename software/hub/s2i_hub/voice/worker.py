@@ -130,6 +130,16 @@ PAUSE_MAX_S = .45             # a pause longer than this inside speech is cut do
 PAUSE_KEEP_S = .35            # little slower" the 1.7B voice left up to 1.4 s between sentences (11/20)
 EDGE_KEEP_S = .06             # silence kept before and after speech
 SLOW_S_PER_CHAR = .42         # speech slower than this per character (after pauses are cut) is made again, once
+# A phrase kept for good is one take at TTS_TEMPERATURE, and now and then a take came out as if in another voice: of the
+# 24 Chinese ones kept on 11/27, the medians ran from 208 to 320 Hz, and "好，没问题" was low and the slowest of all
+# (0.52 s a character, the rest 0.16-0.39; the user, 11/28: "有时候回复我好 没问题 声音变成另一种了"). So the kept
+# phrases are checked against their voice's usual pitch and pace, only while nothing is waiting to be said, and one far
+# from either is made again, a take at a time, the best of it and its takes kept (B-175).
+PITCH_BAND = .15              # a kept phrase's median pitch this far from its voice's usual is made again...
+RETAKES = 3                   # ...up to this many times
+PRINT_MIN = 8                 # a voice's usual pitch is the median of at least this many of its kept phrases
+SAYS_IT = .9                  # a take is kept only if what the recogniser writes down of it is this like its words
+CHECKED = "checked.json"      # in the phrases folder: the kept phrases checked already, by file name
 STREAM_CHUNK = 8              # codec frames per streamed piece: first sound in 0.3-0.4 s, pieces of about 0.6 s
 STREAM_GAIN = 2.9             # streamed speech cannot be scaled to its peak; the voice's own peaks are about 0.3
 STREAM_MARGIN_S = .3          # held speech is let go this much before it would otherwise run out
@@ -377,6 +387,7 @@ class Worker:
         # touched the GPU meanwhile, if recognition runs at the same time: the worker died that way on 11/19 when the
         # user spoke just after waking it. Both hold this lock.
         self.gpu_lock = threading.Lock()
+        self.asr_lock = threading.Lock()   # one sentence at a time through the recogniser: the writer's, or tidy's
         self.aec = None                   # WebRTC AEC3, if pywebrtc-audio is installed
         self.asr_cpu = self.asr = self.sensevoice = None
         self.speaker = None               # who is speaking, if the speaker model is there
@@ -386,6 +397,10 @@ class Worker:
         self.echo_in = self.echo_out = 0.0   # energy into and out of the echo canceller, for its report
         self.cache = self.models / "phrases"
         self.cache.mkdir(parents=True, exist_ok=True)
+        self.usual = {}                    # language: its voice's usual pitch (Hz), from its kept phrases (B-175)
+        self.untidy = collections.deque()  # (text, language): kept phrases still to be checked against it
+        self.retake = None                 # the one being made again: how far off the best so far is, it, takes made
+        self.checked = None                # names of the kept phrases checked already (CHECKED), once read
         # Sentences are written down in a thread of their own (see writing), and the Hub is told someone is being
         # heard from the start of a sentence until what was heard has been sent
         self.heard = collections.deque()   # (time.monotonic(), job): HEARD_KEPT a stream, HEARD_ALL in all (hand_on)
@@ -509,9 +524,16 @@ class Worker:
         size = float(np.linalg.norm(e))
         return [round(float(x), 4) for x in e / size] if size > 0 else None
 
-    def recognise(self, samples):
+    def recognise(self, samples, note=True):
+        """What was said, and its language. note: whether it is the sentence the writer is writing down, for whom
+        cut_short is kept; a kept phrase checked by its words (tidy) is not, and its turn waits for the writer's."""
+        with self.asr_lock:
+            return self._recognise(samples, note)
+
+    def _recognise(self, samples, note):
         np = self.np
-        self.cut_short = False
+        if note:
+            self.cut_short = False
         if self.asr_cpu is not None:
             s = self.asr_cpu.create_stream()
             s.accept_waveform(RATE, np.asarray(samples, np.float32))
@@ -523,7 +545,8 @@ class Worker:
             inputs = self.processor.apply_transcription_request(audio=samples).to(self.asr.device, self.asr.dtype)
             with self.gpu_lock, torch.inference_mode():
                 out = self.asr.generate(**inputs, max_new_tokens=ASR_TOKENS, do_sample=False)
-            self.cut_short = out.shape[1] - inputs["input_ids"].shape[1] >= ASR_TOKENS
+            if note:
+                self.cut_short = out.shape[1] - inputs["input_ids"].shape[1] >= ASR_TOKENS
             parsed = self.processor.decode(out[:, inputs["input_ids"].shape[1]:], return_format="parsed")[0]
             lang = (parsed.get("language") or "").strip().lower()
             return (parsed.get("transcription") or "").strip(), ASR_LANGUAGES.get(lang, lang[:2])
@@ -866,8 +889,7 @@ class Worker:
                 kept.write_bytes(pcm)
             return pcm
         pcm = self.tighten(self.synthesise(text, lang))
-        units = len(text.split()) * 2.5 if lang in ("en", "es", "fr", "de") else sum(ch.isalnum() for ch in text)
-        if len(pcm) / 2 / RATE > SLOW_S_PER_CHAR * max(units, 4) + 2 * EDGE_KEEP_S:
+        if len(pcm) / 2 / RATE > self.slow_limit(text, lang):
             # Now and then the voice drags a sentence out; a second take is nearly always natural
             again = self.tighten(self.synthesise(text, lang))
             pcm = min(pcm, again, key=len)
@@ -889,6 +911,137 @@ class Worker:
         if peak > 0:
             a = a * (.9 / peak)
         return (np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()
+
+    @staticmethod
+    def slow_limit(text, lang):
+        """Seconds beyond which a sentence (its pauses cut) is said slower than the voice says it."""
+        units = len(text.split()) * 2.5 if lang in ("en", "es", "fr", "de") else sum(ch.isalnum() for ch in text)
+        return SLOW_S_PER_CHAR * max(units, 4) + 2 * EDGE_KEEP_S
+
+    def pitch_of(self, pcm):
+        """The median pitch (Hz) of speech's voiced 40 ms frames, each by its autocorrelation; None when too little of
+        it is voiced to tell."""
+        np = self.np
+        a = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+        frame, hop = RATE // 25, RATE // 100
+        n = 1 + (len(a) - frame) // hop if len(a) >= frame else 0
+        level = float(np.sqrt(np.mean(np.square(a)))) if len(a) else 0.0
+        if n < 5 or level <= 0:
+            return None
+        frames = a[hop * np.arange(n)[:, None] + np.arange(frame)[None, :]] * np.hanning(frame).astype(np.float32)
+        frames = frames[np.sqrt(np.mean(np.square(frames), axis=1)) >= .5 * level]
+        if len(frames) < 5:
+            return None
+        ac = np.fft.irfft(np.square(np.abs(np.fft.rfft(frames, 2 * frame, axis=1))), axis=1)[:, :frame]
+        lo, hi = RATE // 500, RATE // 70
+        lag = lo + np.argmax(ac[:, lo:hi], axis=1)
+        clear = ac[np.arange(len(lag)), lag] > .45 * np.maximum(ac[:, 0], 1e-12)
+        if clear.sum() < 5:
+            return None
+        return float(np.median(RATE / lag[clear]))
+
+    def off_voice(self, pcm, text, lang, usual):
+        """How far a phrase is from its voice's usual way of saying things: 0 when it is not slow and its pitch is
+        within PITCH_BAND of usual, more the further it is past either."""
+        import math
+        off = max(0.0, len(pcm) / 2 / RATE / self.slow_limit(text, lang) - 1)
+        f0 = self.pitch_of(pcm)
+        if f0 and usual:
+            off += max(0.0, abs(math.log(f0 / usual)) - math.log(1 + PITCH_BAND))
+        return off
+
+    def says_it(self, pcm, text):
+        """Whether a take says its words: what the recogniser writes down of it, letters and digits only, matches them
+        at least SAYS_IT of the way. A take can drop or garble a word, and a kept phrase is said from then on."""
+        from difflib import SequenceMatcher
+        heard, _ = self.recognise(self.np.frombuffer(pcm, "<i2").astype(self.np.float32) / 32768, note=False)
+
+        def plain(words):
+            return "".join(ch for ch in words.lower() if ch.isalnum())
+        return SequenceMatcher(None, plain(heard), plain(text)).ratio() >= SAYS_IT
+
+    def checked_names(self):
+        if self.checked is None:
+            import json
+            try:
+                self.checked = set(json.loads((self.cache / CHECKED).read_text("utf-8")))
+            except (OSError, ValueError, TypeError):
+                self.checked = set()
+        return self.checked
+
+    def mark_checked(self, name):
+        import json
+        self.checked_names().add(name)
+        part = self.cache / (CHECKED + ".part")
+        part.write_text(json.dumps(sorted(self.checked)), "utf-8")
+        os.replace(part, self.cache / CHECKED)
+
+    def learn_voices(self, phrases):
+        """After the kept phrases are made: each language's usual pitch, from its kept phrases, and those of them not
+        checked yet queued for tidy(). A language all checked is not read again."""
+        checked = self.checked_names()
+        kept = collections.defaultdict(list)
+        for text, lang in phrases:
+            path = self.phrase_path(text, lang)
+            if path.exists():
+                kept[lang].append((text, path))
+        for lang, theirs in kept.items():
+            if all(path.name in checked for _, path in theirs):
+                continue
+            pitches = [p for p in (self.pitch_of(path.read_bytes()) for _, path in theirs) if p]
+            if len(pitches) < PRINT_MIN:
+                continue
+            self.usual[lang] = float(self.np.median(pitches))
+            queued = set(self.untidy)
+            self.untidy.extend((text, lang) for text, path in theirs
+                               if path.name not in checked and (text, lang) not in queued)
+
+    def tidy(self):
+        """One step in checking the kept phrases, taken only when nothing has waited to be said for a while: a phrase far
+        from its voice's usual way is made again, a take a step, and the best of it and up to RETAKES takes is kept.
+        The Hub is told, so that it says the new one from then on. Phrases found fine are passed in the same step, for up
+        to a second."""
+        until = time.monotonic() + 1
+        while self.retake is None:
+            if not self.untidy or time.monotonic() > until:
+                return
+            text, lang = self.untidy[0]
+            path = self.phrase_path(text, lang)
+            usual = self.usual.get(lang)
+            if usual is None or not path.exists():
+                self.untidy.popleft()
+                continue
+            off = self.off_voice(path.read_bytes(), text, lang, usual)
+            if off:
+                self.retake = [off, None, 0]
+            else:
+                self.untidy.popleft()
+                self.mark_checked(path.name)
+        text, lang = self.untidy[0]
+        path = self.phrase_path(text, lang)
+        usual = self.usual.get(lang)
+        take = self.tighten(self.synthesise(text, lang))
+        best = self.retake
+        best[2] += 1
+        off = self.off_voice(take, text, lang, usual)
+        if off < best[0] and self.says_it(take, text):
+            best[0], best[1] = off, take
+        elif off < best[0]:
+            off = best[0]   # nearer, but it did not say the words: no better than what is kept, and not taken
+            print(f"kept phrase {path.name}: a take that did not say its words was not taken", file=sys.stderr,
+                  flush=True)
+        if off and best[2] < RETAKES:
+            return
+        self.untidy.popleft()
+        self.retake = None
+        if best[1] is not None:
+            part = path.with_suffix(".part")
+            part.write_bytes(best[1])
+            os.replace(part, path)
+            self.send("retaken", text, lang)
+        print(f"kept phrase {path.name}: {best[2]} takes, {'a new one kept' if best[1] is not None else 'kept as it was'}"
+              f" ({best[0]:.2f} off)", file=sys.stderr, flush=True)
+        self.mark_checked(path.name)
 
     @staticmethod
     def expected_s(text, lang):
@@ -1088,7 +1241,15 @@ class Worker:
             try:
                 job = self.speech_jobs.get(timeout=5)
             except queue.Empty:
-                if self.tts is not None and not self.keep_voice and time.monotonic() - self.tts_used > TTS_IDLE_S:
+                if self.untidy and self.gpu_voice:
+                    try:
+                        self.tidy()
+                    except Exception as exc:   # noqa: BLE001 - that phrase is left as it is; the rest are still checked
+                        self.retake = None
+                        if self.untidy:
+                            self.untidy.popleft()
+                        print(f"kept phrase not checked: {exc!r}", file=sys.stderr, flush=True)
+                elif self.tts is not None and not self.keep_voice and time.monotonic() - self.tts_used > TTS_IDLE_S:
                     self.free_tts()
                 elif self.tts_parked is not None and time.monotonic() - self.warm_at > KEEP_WARM_S:
                     self.keep_warm()
@@ -1119,8 +1280,13 @@ class Worker:
                         self.load_tts()
                     if not self.keep_voice:   # performance keeps it on the graphics card (review of P3AR)
                         self.free_tts()
+                    if self.gpu_voice:
+                        try:
+                            self.learn_voices(job[1])
+                        except Exception as exc:   # noqa: BLE001 - not checked this time; they are as they were
+                            print(f"kept phrases not checked: {exc!r}", file=sys.stderr, flush=True)
                     self.send("prepared", {"made": made, "seconds": round(time.perf_counter() - started, 1),
-                                           "gpu_gb": self.gpu_gb()})
+                                           "gpu_gb": self.gpu_gb(), "to_check": len(self.untidy)})
                     continue
                 job_id, text, lang = job[:3]
                 keep = job[3] if len(job) > 3 else True

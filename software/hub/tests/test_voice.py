@@ -3216,6 +3216,26 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.worker.send.call_args.args[0], ("speed", 1.3))
         self.assertEqual(self.service.cache, {})
 
+    def test_a_kept_phrase_made_again_is_said_new_from_then_on(self):
+        """B-175: the worker made "好，没问题。" again, nearer its voice; the Hub had the old one in memory."""
+        async def go():
+            s = self.service
+            s.loop = asyncio.get_running_loop()
+            self.worker.ready = True
+            s.cache[("好，没问题。", "zh")] = b"\x01\x00"
+            s.cache[("我在呢，怎么啦？", "zh")] = b"\x05\x00"
+            s._handle(("retaken", "好，没问题。", "zh"))
+            await asyncio.sleep(.05)
+            asked = self.worker.send.call_args.args[0]
+            self.assertEqual((asked[0], asked[2], asked[3]), ("speak", "好，没问题。", "zh"), "asked for the new one")
+            self.assertNotIn(("好，没问题。", "zh"), s.cache, "the old one is not said meanwhile")
+            s._handle(("speech", asked[1], b"\x02\x00"))
+            await asyncio.sleep(.05)
+            self.assertEqual(s.cache[("好，没问题。", "zh")], b"\x02\x00")
+            self.assertEqual(s.cache[("我在呢，怎么啦？", "zh")], b"\x05\x00", "no other phrase is touched")
+
+        asyncio.run(go())
+
     def test_a_new_worker_is_told_the_speed_before_anything_is_made(self):
         self.service.settings["speed"] = 1.2
         self.service._handle(("ready", {}))
