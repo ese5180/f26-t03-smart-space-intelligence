@@ -863,6 +863,9 @@ class Assistant:
                 meaning = better
         retired = getattr(self.act, "retired", None)
         model_help = meaning.kind == U.HELP and by_rules != U.HELP
+        # in the alarm: staff told of someone here, the alarm sounding or not (its sound only says whether it plays: review
+        # of P3CT, a silent rehearsal's alarm beside a question had the call asked about, and never told)
+        alerting = self.alarm or any(stage == "alert" for stage in self.concerns.values())
         if model_help and self.looked != looked:
             # Someone looked (They are OK), they said they are fine, or watching was switched off while the model
             # thought: its call was an answer to a question that is over, and nothing is told or asked from it, with
@@ -871,7 +874,7 @@ class Assistant:
             dropped = U.Meaning(U.NONE, source="llm_after_look")
             self._note(dropped, text, lang, woke)
             return dropped
-        if model_help and not self.alarm and not self.concerns and not (callable(retired) and retired() is True):
+        if model_help and not alerting and not self.concerns and not (callable(retired) and retired() is True):
             # the concern ended of itself (up, moving) while the model thought, and nothing else is open: getting up takes
             # back no call, so it is asked whether to call staff, as for one said to nobody, not told at once (review of
             # P3CQ). An alarm still open, its sound off or not, is not that: the call goes to staff (review of P3CS)
@@ -880,7 +883,7 @@ class Assistant:
             self.unprompted_ms, self.confirm_pending, self.confirming_ms = now, True, None
             self._say_pieces([("confirm_help", None)], reply_lang)
             return asked
-        if (meaning.kind == U.HELP and by_rules != U.HELP and not self.alarm and self.asking
+        if (model_help and not alerting and self.asking
                 and self.asks < self.voice["max_asks"] and not (callable(retired) and retired() is True)):
             # Only the model heard a call in it: asked whether to call staff, as for one said to nobody (confirm_help),
             # not told at once. "那我要走腿。", said to someone else in the room, raised the alarm (11/27). A call is never

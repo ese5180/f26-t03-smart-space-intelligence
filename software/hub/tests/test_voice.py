@@ -2187,6 +2187,24 @@ class AssistantTests(unittest.TestCase):
                 hear(a, "我有点不对劲", 5000)
                 self.assertIn(("spoken", "help"), act.done)
 
+    def test_an_alarm_beside_a_question_keeps_a_late_call_with_its_sound_off(self):
+        """Review of P3CT: a silent alarm (a rehearsal's) beside another question still open, and the call the model heard
+        meanwhile was only asked about, never told: the siren's setting decided it."""
+        for sound in (True, False):
+            with self.subTest(sound=sound):
+                a, act = self.assistant(understand_with_llm=True, alarm_sound=sound)
+                a.care("care.check", CHECK, 0)
+                other = {"track": 2, "floor": True}
+                a.care("care.check", other, 0)
+
+                async def llm(text, asking, a=a, other=other):
+                    a.care("care.alert", other, 5500)
+                    return U.Meaning(U.HELP, source="llm")
+                act.llm = llm
+                hear(a, "我有点不对劲", 5000)
+                self.assertIn(("spoken", "help"), act.done)
+                self.assertNotIn("confirm_help", self.says(act))
+
     def test_a_call_the_model_hears_as_they_get_up_is_asked_about(self):
         a, act = self.assistant(understand_with_llm=True)
         a.care("care.check", CHECK, 0)
