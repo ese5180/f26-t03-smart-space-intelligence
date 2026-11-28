@@ -51,7 +51,12 @@ LOG_MODULE_REGISTER(speaker, LOG_LEVEL_INF);
 #define IO_TIMEOUT_MS 500U
 
 #define STREAM_BYTES   (32U * 1024U)  /* about one second of speech */
-#define START_MS       120U           /* a stream starts with this much waiting, to ride out USB hiccups */
+/* A stream starts with this much waiting. 120 ms rode out USB hiccups; through Wi-Fi, the gateway and Bluetooth (the
+ * gateway's one 2.4 GHz radio shared with Wi-Fi, the radar and the light, the microphone going up all the while) speech
+ * arrives at about the rate it is played, so what is waiting at the start is the margin for the whole sentence: at 120 ms
+ * a 6 s sentence ran dry 14 times in its first 3 s (11/28, B-174). The Hub keeps 300 ms ahead (gateway_link.py LEAD_S),
+ * so this much is there as soon as the Bluetooth link has carried it. */
+#define START_MS       300U
 #define STREAM_IDLE_MS 400U           /* a stream with nothing new for this long has ended */
 #define ECHO_TAIL_MS   300U           /* the room still rings this long after the last sound */
 #define FADE_SAMPLES   (OUT_RATE_HZ * 5U / 1000U)
