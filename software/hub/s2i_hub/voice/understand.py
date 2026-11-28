@@ -216,7 +216,7 @@ SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?(" + _ZH_BETWEEN + r")*(" + _ZH
 
 def only_fine(said):
     """Nothing but saying they are fine (and thanks, fillers, "don't worry", a fall denied), and said to its end."""
-    if UNFINISHED.search(said) or NEAR_MISS.search(said) or SECOND_PERSON_FINE.search(said) or ALARM_KEPT.search(said):
+    if UNFINISHED.search(said) or NEAR_MISS.search(said) or SECOND_PERSON_FINE.search(said):
         return False
     # "No, no, I'm fine", "Yeah, I'm fine", "Sure, I'm fine": a yes or no that begins the answer goes with "fine"; one after
     # it ("No, I'm fine... no") or "yes please" does not, nor the "no" of "No worries", "no help needed", "No necesito ayuda"
@@ -330,15 +330,34 @@ ALARM_OFF = re.compile(
     + _NOT_EN + r"(please )?(turn|switch|shut) the (alarm|siren) off( please)?|"
     + _NOT_EN + r"(please )?(stop|cancel) the (alarm|siren)( please)?|"
     r"(?<!not )(?<!not a )false alarm|it'?s a (false alarm|test|drill)|(just|only) a (test|drill)", re.I)
-# The alarm kept: a denial anywhere before "关" or "取消" in the same clause ("不用现在关闭警报", "不用关掉警报", "别把警报
-#关了") or before turning the alarm off ("Don't turn the alarm off", "No need to cancel the alarm"). Looked for on the whole
-# sentence before any word is taken out: a denial next to the verb was not enough, and the words around it, taken out one
-# by one, left the sentence empty, so fine (reviews P3DB, P3DC). A sentence with it is never fine, and its denial ("不用")
-# is no fine word: "不用关闭警报，我摔倒了" is a fall. Chinese clauses are whole words between spaces once cleaned.
-ALARM_KEPT = re.compile(
-    r"(别|甭|不要|不能|不用|不必|无需|不需要|用不着|没必要)\S{0,6}?(关|取消)|"
-    r"\b(don'?t|do not|never|not|no need to)\b(\s+\S+){0,4}?\s+(turn|switch|shut|stop|cancel)\b(\s+\S+){0,3}?\s+(alarm|siren)\b",
-    re.I)
+# The alarm kept: a clause in which a denial comes, however far, before turning the alarm off ("不用现在把这个警报关掉",
+# "不用关掉警报", "别把警报关了", "Don't turn the alarm off", "No need to cancel the alarm"). Clauses as said, between the
+# recogniser's punctuation, found before any word is taken out: a denial within so many characters of the verb missed
+# one further off, the words around it taken out one by one left nothing, so fine, and once the punctuation was gone
+# "Don't worry. Please turn off the alarm." had its "don't" put on the alarm (reviews P3DB to P3DD). A sentence with such a
+# clause is never fine, and that clause's denial ("不用") is no fine word: "不用关闭警报，我摔倒了" is a fall.
+_CLAUSES = re.compile(r"[，。！？；、,.!?;…\n]+")
+_KEPT_ZH = re.compile(r"(别|甭|不要|不能|不用|不必|无需|不需要|用不着|没必要)[^，。！？；、,.!?;…\n]*?(关|取消)")
+_KEPT_EN = re.compile(r"\b(don'?t|do not|never|not|no need to|needn'?t)\b[^,.!?;\n]*?\b(turn|switch|shut|stop|cancel)\b"
+                      r"[^,.!?;\n]*?\b(alarm|siren)\b", re.I)
+
+
+def _clauses(text):
+    return _CLAUSES.split((text or "").replace("’", "'").replace("‘", "'").lower())
+
+
+def _keeps(clause):
+    return bool(_KEPT_ZH.search(clause) or _KEPT_EN.search(clause))
+
+
+def alarm_kept(text):
+    """Whether a clause of what was said, as written down with its punctuation, keeps the alarm."""
+    return any(_keeps(clause) for clause in _clauses(text))
+
+
+def _kept_out(text):
+    """What was said without the clauses that keep the alarm."""
+    return " ".join(clause for clause in _clauses(text) if not _keeps(clause))
 # "我没事" as the recogniser writes it down now and then, said from the floor (the user 11/28: "我是在说我没事 但是一直回复我没听清"):
 # no word of their own. Read so only when the whole sentence is then nothing but fine (by_rules), never in place of what
 # was said: "没是，我摔倒了" is a fall, and echoes are compared on the words as written (review P3DA).
@@ -712,7 +731,7 @@ def by_rules(text, asking=False):
     """asking: the Hub has just asked whether they need help, so a bare yes or no answers that. A sentence that is no
     answer as written, and is nothing but fine once "我没事" misheard is read as it (MISHEARD_FINE), is fine (B-179)."""
     meaning = _by_rules(text, asking)
-    if meaning.kind not in (UNCLEAR, NONE):
+    if meaning.kind not in (UNCLEAR, NONE) or alarm_kept(text):
         return meaning
     said = clean(text)
     heard = MISHEARD_FINE.sub("没事", said)
@@ -757,14 +776,16 @@ def _by_rules(text, asking=False):
         return Meaning(HELP)
     if asking and UNSURE.search(said) and not FALLEN.search(rest):
         return Meaning(UNCLEAR)
-    # a denial that keeps the alarm ("不用关闭警报") says nothing of being fine: its "不用" is no fine word (review P3DC)
-    fine = FINE_WORDS.search(ALARM_KEPT.sub(" ", said)) or (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
+    # a clause that keeps the alarm ("不用关闭警报") says nothing of being fine: its "不用" is no fine word (review P3DC)
+    kept = alarm_kept(text)
+    fine = FINE_WORDS.search(clean(_kept_out(text)) if kept else said) or \
+        (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)
     if not asking and DISMISS_WORDS.fullmatch(said):
         return Meaning(DISMISS)
     # the alarm sent away is not a fine word, so a fall beside it was a fall above; on its own it is fine (B-179)
-    fine = fine or (ALARM_OFF.search(said) and only_fine(said))
+    fine = not kept and (fine or (ALARM_OFF.search(said) and only_fine(said)))   # the alarm kept is never fine
     if fine and asking and not only_fine(said):
         return Meaning(UNCLEAR)   # fine beside anything else: the model, or the question again (eleventh review)
     if fine:
