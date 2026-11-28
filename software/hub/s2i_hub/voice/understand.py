@@ -204,10 +204,12 @@ SAID_ALREADY = re.compile(r"^\s*我?(都|刚|刚才|刚刚|已经|早就|早)?(�
 # Fine said of someone else, to them: "你没事", "你现在没事", "你已经起来了", "您没事". Anyone in the room saying they
 # are fine answers for it (the user, 11/27), but this is said of another person, people talking to each other
 # (review of P3CP). "你放心，我没事" and "谢谢你，我没事" are still theirs.
-# Pauses and the small words between are allowed as FINE_EXTRA allows them ("你，现在，已经没事了", "你还没事": review
-# of P3CQ).
-SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?(\s|现在|已经|还|真的?|都|也|就|很|挺|应该|肯定|确实|是|啊|呀|呢|吧|嘛|哦|嗯)*"
-                                r"(没事|没关系|不要紧|没问题|还好|还行|挺好|很好|好着呢|好得很|(能|可以)?起来)")
+# The words for being fine in Chinese are one list for both, FINE_WORDS (theirs) and this (someone else's), so a phrase
+# taken as fine is guarded here too ("你没啥事", "你不碍事": review of P3CR); between "你" and them, pauses, fillers and
+# the small words FINE_EXTRA lets stand ("你，现在，已经没事了", "你还没事", "你，呃，没事": reviews of P3CQ, P3CR).
+_ZH_FINE = r"没事儿|没事|没关系|不要紧|没问题|还行|没啥事|没什么事|没什么大碍|没大碍|不碍事|好得很|还好|挺好|好着呢"
+_ZH_BETWEEN = r"\s|现在|已经|还|真的?|都|也|就|很|挺|应该|肯定|确实|是|嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|诶|哇|唉|哎|呃"
+SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?(" + _ZH_BETWEEN + r")*(" + _ZH_FINE + r"|很好|(能|可以)?起来)")
 
 
 def only_fine(said):
@@ -298,7 +300,7 @@ NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女�
                             r"nurse|doctor|staff|someone|somebody|ambulance|get up|stand up|floor|fell|fall|bathroom|toilet|"
                             r"breath|hurt|pain|dizzy|move|ground|out of bed|tub|bath|inhaler|stuck|rail|chair|i can'?t\b|"
                             r"nitro|heart|stroke|chok|bleed|daughter|\bson\b|wife|husband|carer|caregiver", re.I)
-FINE_WORDS = re.compile(r"没事儿|没事|没关系|不要紧|没问题|还行|没啥事|没什么事|没什么大碍|没大碍|不碍事|好得很|我很好|我挺好|还好|挺好|好着呢|不用(了|担心)?|不需要|别担心|放心|"
+FINE_WORDS = re.compile(_ZH_FINE + r"|我很好|我挺好|不用(了|担心)?|不需要|别担心|放心|"
                         r"(?<![不法能站坐爬扶])我?(自己)?(能|可以)?起来(了)?(?!不)|我在(休息|躺着|看)|"
                         r"i'?m (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
                         r"i am (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"

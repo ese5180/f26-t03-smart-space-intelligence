@@ -95,7 +95,7 @@ class Assistant:
         self.confirm_pending = None  # that question is to be said; the wait for its answer starts once it has been
         self.confirm_in_question = False   # the model heard a call while it asked after someone: the next question is
                                            # "shall I call the staff?", and it is asked even if the concern ends first
-        self.looked = 0              # counts each time a confirmation was ended by someone looking, "fine", off or an alarm
+        self.looked = 0              # counts each time someone answered for the room: They are OK, "fine", switched off
         self.stretch_ms = None       # when the stretch of speech being heard (or last heard) began
         self.quiet_ms = 0            # when that speech stopped; None while someone is speaking
         self.stopped_ms = None       # when someone last stopped speaking, if anyone has
@@ -144,8 +144,9 @@ class Assistant:
         elif kind == "care.alert":
             self.concerns[key] = "alert"
             # staff are told, with the alarm sound on or off: no "shall I call the staff?" after it, nor its yes (review
-            # of P3CQ: with the sound off, _raise_alarm never ran and a later "好" called again)
-            self._drop_confirm()
+            # of P3CQ: with the sound off, _raise_alarm never ran and a later "好" called again). A call the model is
+            # still thinking about is kept: this alarm may be a rehearsal's, or another concern's (review of P3CR)
+            self._drop_confirm(looked=False)
         elif kind == "care.adopted":   # the same person under a new track: the concern goes with them
             old = concern_key({**detail, "track": detail.get("was")})
             if old in self.concerns:
@@ -177,7 +178,7 @@ class Assistant:
     def _raise_alarm(self, now):
         """"Staff are told", then the siren."""
         self.alarm, self.siren_on = True, False
-        self._drop_confirm()   # staff are told: no "shall I call the staff?" after it, nor its yes (review of P3CP)
+        self._drop_confirm(looked=False)   # staff are told: no "shall I call the staff?" after it, nor its yes (P3CP)
         self.keyword_ms = None   # a name heard just before says nothing over "staff are told"
         self.question_ms = None   # a question this cuts off is asked again once the alarm is quiet (see _maybe_ask)
         # A question said before keeps its wait: it is asked again once the siren is over, never under it (fourteenth
@@ -387,13 +388,15 @@ class Assistant:
             self.confirm_saying_ms = self._clock
         self.act.say(key, lang, **kw)
 
-    def _drop_confirm(self):
+    def _drop_confirm(self, looked=True):
         """Someone looked ("They are OK"), they said they are fine, watching was switched off, or staff are being told:
         a "shall I call the staff?" still to be said, being said, or waiting for its yes is over, so a later "好" or "嗯"
         calls nobody (review of P3CP: after They are OK, "好" raised a new alarm). They are OK is for the room: a call said
-        to nobody, waiting for its yes, ends with it too. looked: what the model is still thinking about from before is
-        let go when it comes back (_care_answer)."""
-        self.looked += 1
+        to nobody, waiting for its yes, ends with it too. looked: someone answered for the room (not an alarm), so what
+        the model is still thinking about from before is let go when it comes back (_care_answer). An alarm keeps it:
+        a rehearsal's alarm, or another concern's, took the call away and staff never heard of it (review of P3CR)."""
+        if looked:
+            self.looked += 1
         self.confirm_in_question = False
         self.confirming_ms = self.confirm_pending = None
         if self.held is not None and self._confirms(self.held[0], self.held[2]):
@@ -861,9 +864,10 @@ class Assistant:
         retired = getattr(self.act, "retired", None)
         model_help = meaning.kind == U.HELP and by_rules != U.HELP
         if model_help and self.looked != looked:
-            # Someone looked (They are OK), they said they are fine, watching was switched off, or the alarm came while
-            # the model thought: its call was an answer to a question that is over, and nothing is told or asked from it,
-            # with nobody saying anything since (review of P3CQ: a new alarm). What is said after is heard as any is.
+            # Someone looked (They are OK), they said they are fine, or watching was switched off while the model
+            # thought: its call was an answer to a question that is over, and nothing is told or asked from it, with
+            # nobody saying anything since (review of P3CQ: a new alarm). What is said after is heard as any is. An
+            # alarm meanwhile is no answer: the call goes on as before it (review of P3CR).
             dropped = U.Meaning(U.NONE, source="llm_after_look")
             self._note(dropped, text, lang, woke)
             return dropped
