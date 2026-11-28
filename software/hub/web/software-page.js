@@ -19,6 +19,8 @@ const ROWS = [
   {id: 'radar', title: 'Radar node software', note: 'Writes a file to the radar\'s XIAO. Needs its USB cable. About 30 seconds.', button: 'Write', pick: 'radar_images'},
 ];
 const AT_REST = new Set(['idle', 'done', 'failed']);
+// Results are each gateway's own, but for a build's (B-178: Gateway 2's update showed as Gateway 1's)
+const GATEWAY_FREE = new Set(['build']);
 
 function versionKey(text) {
   return text.split('.').map(Number);
@@ -178,13 +180,25 @@ export class SoftwarePage {
     if (row.id === 'link-wifi') {
       return {state: gateway?.connected ? 'good' : 'idle', words: gateway?.connected ? `Connected at ${gateway.address}` : 'Not connected right now'};
     }
-    if (row.id === 'update' && !update.proof && !AT_REST.has(update.stage)) return {state: 'idle', words: 'Running'};
+    // an update is shown on its own gateway's page only (B-178)
+    const ours = row.id === 'update' && !update.proof && (!update.gateway || update.gateway === gateway?.id);
+    if (ours && !AT_REST.has(update.stage)) return {state: 'idle', words: 'Running'};
     // a build with no build id is known only by its version: said so, not shown as checked (review 9, B-057)
-    if (row.id === 'update' && !update.proof && update.stage === 'done' && update.unchecked) return {state: 'idle', words: update.unchecked};
-    if (row.id === 'update' && !update.proof && update.stage === 'done') return {state: 'good', words: `Updated to ${update.version}`};
-    if (row.id === 'update' && !update.proof && update.stage === 'failed') return {state: 'bad', words: update.error};
-    const last = software.results?.[row.id];
+    if (ours && update.stage === 'done' && update.unchecked) return {state: 'idle', words: update.unchecked};
+    if (ours && update.stage === 'done') return {state: 'good', words: `Updated to ${update.version}`};
+    if (ours && update.stage === 'failed') return {state: 'bad', words: update.error};
+    const last = this.lastResult(software, row.id, gateway);
     return last ? {state: last.good ? 'good' : 'bad', words: `${last.words}. ${when(last.t_ms)}`, log: last.log} : {state: 'idle', words: ''};
+  }
+
+  // This gateway's own last result; one kept from before results said whose, said so; another gateway's, none (B-178)
+  lastResult(software, id, gateway) {
+    if (GATEWAY_FREE.has(id)) return software.results?.[id];
+    const own = software.results?.by_gateway?.[gateway?.id]?.[id];
+    if (own) return own;
+    const last = software.results?.[id];
+    if (!last || last.gateway) return null;
+    return {...last, words: `${last.words} (on a gateway not recorded)`};
   }
 
   showNow(software, update) {

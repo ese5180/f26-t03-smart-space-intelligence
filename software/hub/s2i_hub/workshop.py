@@ -70,6 +70,9 @@ UF2_WAIT_S = 20
 RADAR_LOG = re.compile(rb"rx_bytes=\d+ frames=\d+ parse_err=\d+")   # the radar node's own log line (radar_node/src/main.c)
 RADAR_LISTEN_S = 6                                                  # it logs that line every 5 s
 JOBS = ("slots", "report", "crash", "damaged", "signature", "faulty", "recover", "build", "install", "radar")
+# Jobs whose result is no one gateway's. Every other one's is kept for the gateway it ran on, and each gateway's page shows
+# its own: one result for all made Gateway 1's page say "Updated to 0.3.29" after Gateway 2 was (11/28, B-178).
+GATEWAY_FREE = ("build",)
 
 
 class Tools:
@@ -431,11 +434,14 @@ class Workshop:
                 "build": self._build,
                 "install": lambda: self._install(gateway, image, whole, expect),
                 "radar": lambda: self._radar(image)}[job]
-        self.state = {"job": job, "stage": "Starting", "log": []}
-        self.task = asyncio.create_task(self._run(job, work))
+        whose = None if job in GATEWAY_FREE else getattr(gateway, "id", None)
+        self.state = {"job": job, "gateway": whose, "stage": "Starting", "log": []}
+        self.task = asyncio.create_task(self._run(job, work, whose))
         return None
 
-    async def _run(self, job, work):
+    async def _run(self, job, work, whose=None):
+        """whose: the gateway it ran on, kept with its result and under its own in results["by_gateway"] (B-178);
+        results[job] stays the last of any, as before."""
         try:
             good, words, *extra = await work()
         except Exception as error:  # Whatever it was, the page must not wait for ever.
@@ -443,6 +449,9 @@ class Workshop:
         self.results[job] = {"good": good, "words": words, "t_ms": int(wall_ms()), **(extra[0] if extra else {})}
         if not good:
             self.results[job]["log"] = self.state.get("log", [])  # the tool's own last words are the useful part
+        if whose is not None:
+            self.results[job]["gateway"] = whose
+            self.results.setdefault("by_gateway", {}).setdefault(whose, {})[job] = self.results[job]
         self.state = {"job": None}
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)

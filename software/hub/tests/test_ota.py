@@ -312,6 +312,20 @@ class Proof(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(made), 2, "the restart told again")
         self.assertIn("did not restart", updater.state["error"])
 
+    async def test_an_update_and_a_test_say_whose_gateway_they_are(self):
+        """B-178: Gateway 2's update showed on Gateway 1's page as "Updated to 0.3.29"."""
+        gateway = Gateway()
+        gateway.id, gateway.connected = "gw-2", True
+        for start in (lambda u: u.start({"name": "0.2.2", "version": "0.2.2", "hash": read_image_hash(signed())}, signed(),
+                                        gateway, Link),
+                      lambda u: u.prove("Damaged", ota.damaged(signed()), read_image_hash(signed()), gateway, Link)):
+            updater = Updater()
+            start(updater)
+            self.assertEqual(updater.state["gateway"], "gw-2")
+            updater.task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await updater.task
+
     async def test_the_next_update_does_not_trust_what_a_test_left_in_the_slot(self):
         updater, gateway = Updater(), Gateway()
         link = Link()

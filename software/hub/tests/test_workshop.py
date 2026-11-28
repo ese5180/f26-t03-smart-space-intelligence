@@ -398,6 +398,25 @@ class Jobs(Bench):
         self.assertIn("slots", again.results)
         self.assertEqual(self.done[0][0], "slots")
 
+    async def test_each_gateway_keeps_its_own_results(self):
+        """B-178: one result for all showed Gateway 2's on Gateway 1's page."""
+        one, two = Live(), Live()
+        one.id, two.id = "gw-1", "gw-2"
+        bench = self.workshop()
+        reason = bench.begin("slots", one, ota.Updater(), Link, None)
+        self.assertIsNone(reason)
+        self.assertEqual(bench.state["gateway"], "gw-1", "the running job says whose it is")
+        await bench.task
+        first = bench.results["slots"]
+        second = await self.finish(bench, "slots", two)
+        self.assertEqual((first["gateway"], second["gateway"]), ("gw-1", "gw-2"))
+        self.assertIs(bench.results["by_gateway"]["gw-1"]["slots"], first)
+        self.assertIs(bench.results["by_gateway"]["gw-2"]["slots"], second)
+        self.assertIs(bench.results["slots"], second, "the last of any, as before")
+        again = self.workshop()
+        self.assertEqual(again.results["by_gateway"]["gw-1"]["slots"]["gateway"], "gw-1", "kept on the disk")
+        self.assertIn("build", workshop.GATEWAY_FREE)
+
     async def test_a_job_that_blows_up_still_ends(self):
         class Broken(Link):
             async def open(self):

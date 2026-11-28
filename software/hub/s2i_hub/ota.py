@@ -546,13 +546,15 @@ class Updater:
     def start(self, image, data, gateway, link_factory, allow_older=False):
         # the board it starts on, by its IDENTITY: the one that must come back with the build (review 9, B-057)
         self.state = {"stage": CHECKING, "name": image["name"], "version": image["version"], "total": len(data), "sent": 0,
-                      "error": None, "before": gateway.version, "board": getattr(gateway, "board", None)}
+                      "error": None, "before": gateway.version, "board": getattr(gateway, "board", None),
+                      "gateway": getattr(gateway, "id", None)}   # whose page it is shown on (B-178)
         self.task = asyncio.create_task(self._run(image, data, gateway, link_factory, allow_older))
 
     def prove(self, name, data, image_hash, gateway, link_factory, at_least_s=0):
         """Offer the gateway something it must not keep, and see that it stays on what it was running. Software that is
         meant to run and fail has to take at_least_s to come back, or the bootloader refused it and it never ran."""
-        self.state = {"stage": CHECKING, "name": name, "version": None, "total": len(data), "sent": 0, "error": None, "before": gateway.version, "proof": True}
+        self.state = {"stage": CHECKING, "name": name, "version": None, "total": len(data), "sent": 0, "error": None, "before": gateway.version, "proof": True,
+                      "gateway": getattr(gateway, "id", None)}
         self.slot_suspect = True
         self.task = asyncio.create_task(self._prove({"name": name, "version": None, "hash": image_hash}, data, gateway, link_factory, at_least_s))
 
