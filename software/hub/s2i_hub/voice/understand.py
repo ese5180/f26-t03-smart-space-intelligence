@@ -222,7 +222,8 @@ def only_fine(said):
     # it ("No, I'm fine... no") or "yes please" does not, nor the "no" of "No worries", "no help needed", "No necesito ayuda"
     left = LEADING_YES_NO.sub(" ", said)
     left = SAID_ALREADY.sub(" ", left, count=1)
-    left = ALARM_OFF.sub(" ", FINE_WORDS.sub(" ", denials_out(left)))
+    # the alarm sent away taken out first, on the whole sentence: taken out after "不用", "不用关闭警报" became fine (P3DB)
+    left = FINE_WORDS.sub(" ", ALARM_OFF.sub(" ", denials_out(left)))
     return not FINE_EXTRA.sub(" ", DENIED_FALL.sub(" ", left)).strip()
 
 
@@ -317,11 +318,14 @@ FINE_WORDS = re.compile(_ZH_FINE + r"|我很好|我挺好|不用(了|担心)?|�
 # fall it quietened the fall ("关掉警报，我摔倒了" asked again instead of telling staff: review P3DA), so it is fine only when
 # the sentence is nothing else (only_fine). Said whole: "Turn the alarm." is no answer; denied, it is none ("这不是误报",
 # "It's not a false alarm", "别关警报", "Don't turn off the alarm"). "别报警" alone stays no answer, as reviewed before.
-_NOT_EN = r"(?<!don't )(?<!dont )(?<!do not )(?<!never )(?<!not )"
+_NOT_EN = (r"(?<!don't )(?<!dont )(?<!do not )(?<!never )(?<!not )(?<!no need to )(?<!not need to )(?<!don't need to )"
+           r"(?<!dont need to )(?<!don't have to )(?<!not have to )")
+# denied before it: "不用关闭警报", "不需要关这个警报" (review P3DB), "别关", "甭关"
+_NOT_ZH = r"(?<!别)(?<!甭)(?<!不要)(?<!不能)(?<!不用)(?<!不必)(?<!无需)(?<!不需要)(?<!用不着)(?<!没必要)"
 ALARM_OFF = re.compile(
-    r"(?<!别)(?<!不要)(?<!不能)(?<!不用)(请|麻烦你?|快)?关(掉|了|闭)?(这个|那个)?(警报|报警)(吧|了)?|"
-    r"(?<!别)(?<!不要)(请|麻烦你?|快)?把(这个|那个)?(警报|报警)(给)?关(掉|了|上|闭)(吧)?|(警报|报警)(可以|能)?关(掉|了|闭)(吧)?|"
-    r"(?<!不是)(?<!不算)(?<!并非)(?<!没有)(是)?(误报|假警报)(吧|了)?|取消(报警|警报)(吧)?|"
+    _NOT_ZH + r"(请|麻烦你?|快)?关(掉|了|闭)?(这个|那个)?(警报|报警)(吧|了)?|"
+    + _NOT_ZH + r"(请|麻烦你?|快)?把(这个|那个)?(警报|报警)(给)?关(掉|了|上|闭)(吧)?|(警报|报警)(可以|能)?关(掉|了|闭)(吧)?|"
+    r"(?<!不是)(?<!不算)(?<!并非)(?<!没有)(是)?(误报|假警报)(吧|了)?|" + _NOT_ZH + r"取消(报警|警报)(吧)?|"
     + _NOT_EN + r"(please )?(turn|switch|shut) off the (alarm|siren)( please)?|"
     + _NOT_EN + r"(please )?(turn|switch|shut) the (alarm|siren) off( please)?|"
     + _NOT_EN + r"(please )?(stop|cancel) the (alarm|siren)( please)?|"

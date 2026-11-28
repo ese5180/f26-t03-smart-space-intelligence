@@ -158,10 +158,11 @@ export class SoftwarePage {
       this.say('Choose which board is the new one first, by its J-Link number.');
       return;
     }
-    const started = await this.post('/api/software', {gateway: this.gateway()?.id, job, image: entry.pick?.value ?? null,
+    const gateway = this.gateway()?.id;   // whose it is, as it was asked for: the page may be on another by the answer
+    const started = await this.post('/api/software', {gateway, job, image: entry.pick?.value ?? null,
       whole: entry.whole?.checked ?? false, jlink: chosen}, 'That could not start.');
     if (started) {  // the next update of the page is up to a second away, and a second click must not get through
-      this.software = {...this.software, job, stage: 'Starting', log: []};
+      this.software = {...this.software, job, gateway: GATEWAY_FREE.has(job) ? null : gateway, stage: 'Starting', log: []};
       this.render();
     }
   }
