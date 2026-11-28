@@ -442,6 +442,7 @@ class NotFineTests(unittest.TestCase):
         for said in ("我说：“我没事。”", "我说我没事", "我说了我没事", "我都说了我没事", "我说没事", "我刚说了我没事",
                      "我说了，我没事", "我早就说了我没事", "我没事，别报警了", "别问了，我没事", "我已经起来了", "我已经没事了",
                      "我说了，已经没事了", "你放心，我没事", "谢谢你，我没事", "你看，我没事", "我没啥事", "我不碍事",
+                     "我自己能起来了", "我能起来了",
                      "I said I'm OK", "I told you I'm okay", "No, I said I'm fine"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
@@ -462,7 +463,8 @@ class NotFineTests(unittest.TestCase):
                      "我说你没事", "我说，你现在没事", "我说你已经起来了", "我说你没事，你别报警", "I said you're fine",
                      "你没事", "你现在没事", "你已经起来了", "你没事，别报警", "您没事", "你真的没事",
                      "你，现在，已经没事了", "你 现在 已经 没事", "你是 现在 没事", "你还没事", "你呀没事的",
-                     "你，呃，没事", "你没啥事", "你没什么事", "你没什么大碍", "你不碍事", "您没事儿"):
+                     "你，呃，没事", "你没啥事", "你没什么事", "你没什么大碍", "你不碍事", "您没事儿",
+                     "你自己起来了", "你自己能起来了", "你自己可以起来了", "你能起来了"):
             self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
         for said in ("我说没事是骗你的", "我说没事才怪", "我说了我没事，就是腿疼", "我说我没事，其实我起不来", "我说我没事，我晕倒了",
                      "I said I'm not fine", "I said I am fine but I can't get up", "我说没事，快叫人"):
@@ -2169,6 +2171,21 @@ class AssistantTests(unittest.TestCase):
         act.llm = llm
         hear(a, "我有点不对劲", 5000)
         self.assertIn(("spoken", "help"), act.done)
+
+    def test_an_alarm_with_its_sound_off_while_the_model_thinks_keeps_its_call(self):
+        """Review of P3CS: with the alarm sound off the voice never went into the alarm, the open alert looked like a
+        concern that had ended, and the call was only asked about; nobody answering, staff heard nothing of it."""
+        for sound in (True, False):
+            with self.subTest(sound=sound):
+                a, act = self.assistant(understand_with_llm=True, alarm_sound=sound)
+                a.care("care.check", CHECK, 0)
+
+                async def llm(text, asking, a=a):
+                    a.care("care.alert", CHECK, 5500)
+                    return U.Meaning(U.HELP, source="llm")
+                act.llm = llm
+                hear(a, "我有点不对劲", 5000)
+                self.assertIn(("spoken", "help"), act.done)
 
     def test_a_call_the_model_hears_as_they_get_up_is_asked_about(self):
         a, act = self.assistant(understand_with_llm=True)

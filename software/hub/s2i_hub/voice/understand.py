@@ -209,7 +209,9 @@ SAID_ALREADY = re.compile(r"^\s*我?(都|刚|刚才|刚刚|已经|早就|早)?(�
 # the small words FINE_EXTRA lets stand ("你，现在，已经没事了", "你还没事", "你，呃，没事": reviews of P3CQ, P3CR).
 _ZH_FINE = r"没事儿|没事|没关系|不要紧|没问题|还行|没啥事|没什么事|没什么大碍|没大碍|不碍事|好得很|还好|挺好|好着呢"
 _ZH_BETWEEN = r"\s|现在|已经|还|真的?|都|也|就|很|挺|应该|肯定|确实|是|嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|诶|哇|唉|哎|呃"
-SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?(" + _ZH_BETWEEN + r")*(" + _ZH_FINE + r"|很好|(能|可以)?起来)")
+# getting up, as FINE_WORDS has it: "我自己能起来了" is theirs, "你自己能起来了" is someone else's (review of P3CS)
+_ZH_UP = r"(自己)?(能|可以)?起来(了)?(?!不)"
+SECOND_PERSON_FINE = re.compile(r"(你|您)(们)?(" + _ZH_BETWEEN + r")*(" + _ZH_FINE + r"|很好|" + _ZH_UP + r")")
 
 
 def only_fine(said):
@@ -301,7 +303,7 @@ NEEDS_A_PERSON = re.compile(r"人|护士|医生|大夫|工作人员|家人|女�
                             r"breath|hurt|pain|dizzy|move|ground|out of bed|tub|bath|inhaler|stuck|rail|chair|i can'?t\b|"
                             r"nitro|heart|stroke|chok|bleed|daughter|\bson\b|wife|husband|carer|caregiver", re.I)
 FINE_WORDS = re.compile(_ZH_FINE + r"|我很好|我挺好|不用(了|担心)?|不需要|别担心|放心|"
-                        r"(?<![不法能站坐爬扶])我?(自己)?(能|可以)?起来(了)?(?!不)|我在(休息|躺着|看)|"
+                        r"(?<![不法能站坐爬扶])我?" + _ZH_UP + r"|我在(休息|躺着|看)|"
                         r"i'?m (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
                         r"i am (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
                         r"i'?m (back )?up\b|i got (back )?up\b|i'?m (back )?on my feet|"

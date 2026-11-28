@@ -871,9 +871,10 @@ class Assistant:
             dropped = U.Meaning(U.NONE, source="llm_after_look")
             self._note(dropped, text, lang, woke)
             return dropped
-        if (model_help and not self.alarm and not self.asking and not (callable(retired) and retired() is True)):
-            # the concern ended of itself (up, moving) while the model thought: getting up takes back no call, so it is
-            # asked whether to call staff, as for one said to nobody, not told at once (review of P3CQ)
+        if model_help and not self.alarm and not self.concerns and not (callable(retired) and retired() is True):
+            # the concern ended of itself (up, moving) while the model thought, and nothing else is open: getting up takes
+            # back no call, so it is asked whether to call staff, as for one said to nobody, not told at once (review of
+            # P3CQ). An alarm still open, its sound off or not, is not that: the call goes to staff (review of P3CS)
             asked = U.Meaning(U.UNCLEAR, source="llm_help")
             self._note(asked, text, lang, woke)
             self.unprompted_ms, self.confirm_pending, self.confirming_ms = now, True, None
