@@ -614,6 +614,18 @@ static void coex_apply(struct net_if *iface)
 	LOG_INF("Wi-Fi/BLE coexistence shared antenna band=%u result=%d", status.band, err);
 }
 
+/* Wi-Fi power save off, on every association (B-177). In it (legacy, woken at each DTIM, 200 ms at home) the access
+ * point held what the Hub sent until the gateway woke, then gave it all at once: the speaker node's speech came late
+ * and in bursts that filled the audio queue. Ten sentences 11/28: 515 underruns with it, 113 with "wifi ps off" on the
+ * same firmware, and 84 frames dropped against 23. */
+static void power_save_off(struct net_if *iface)
+{
+	struct wifi_ps_params ps = {.enabled = WIFI_PS_DISABLED, .type = WIFI_PS_PARAM_STATE};
+	int err = net_mgmt(NET_REQUEST_WIFI_PS, iface, &ps, sizeof(ps));
+
+	LOG_INF("Wi-Fi power save off result=%d", err);
+}
+
 struct stored_pick {
 	size_t wanted;
 	size_t seen;
@@ -964,6 +976,7 @@ static void wifi_worker(void *a, void *b, void *c)
 		}
 		if (atomic_cas(&coex_requested, 1, 0)) {
 			coex_apply(iface);
+			power_save_off(iface);
 			continue;
 		}
 		if (atomic_get(&wifi_joined)) { continue; }
