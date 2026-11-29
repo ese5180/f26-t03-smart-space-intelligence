@@ -549,10 +549,21 @@ class NotFineTests(unittest.TestCase):
                            ("我没事么", U.NONE), ("不用叫人吧", U.NONE), ("好吧", U.HELP), ("No? Yes please.", U.HELP),
                            ("不用？请叫工作人员。", U.HELP), ("What? Yes.", U.HELP), ("No. Yes please.", U.HELP),
                            ("No. Please call the staff.", U.HELP), ("No. No.", U.FINE), ("No? No.", U.NONE),
-                           ("不用。不用？", U.NONE), ("No. Thanks.", U.FINE), ("不用。是的。", U.HELP)):
+                           ("不用。不用？", U.NONE), ("No. Thanks.", U.FINE), ("不用。是的。", U.HELP),
+                           # a yes taken back, a thank-you after a no, a hesitation before a yes (review P3DL)
+                           ("Yes. Actually, don't call anyone.", U.FINE), ("Yes. Wait, don't call the staff.", U.FINE),
+                           ("是的。不用了。", U.FINE), ("No thanks. Okay.", U.FINE), ("不用。好的。", U.FINE),
+                           ("好的。不用。", U.FINE), ("请叫工作人员。算了，不用叫了。", U.FINE), ("嗯？叫吧。", U.HELP),
+                           ("呃？叫吧。", U.HELP), ("Uh? Yes please.", U.HELP), ("不用。还是叫吧。", U.HELP),
+                           ("I fell. No thanks.", U.HELP), ("我好痛。不用叫人。", U.HELP), ("救命。不用了。", U.HELP),
+                           ("不用…是的。", U.HELP), ("No… yes please.", U.HELP), ("No, yes please.", U.HELP),
+                           ("不用，还是叫吧。", U.HELP), ("No.Yes please.", U.HELP), ("不用，谢谢。", U.FINE),
+                           ("不用，好的。", U.FINE), ("我没事…我摔倒了。", U.HELP)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         self.assertEqual(U.clauses("No. Yes please.", as_said=True, full_stops=True), ["No.", "Yes please."])
-        self.assertEqual(U.clauses("No... Yes 3.5.", as_said=True, full_stops=True), ["No... Yes 3.5."])
+        self.assertEqual(U.clauses("No... Yes 3.5.", as_said=True, full_stops=True), ["No...", "Yes 3.5."])
+        self.assertEqual(U.clauses("I'm fine... 3.5 Mr. Lee", as_said=True, full_stops=True), ["I'm fine...", "3.5 Mr.", "Lee"])
+        self.assertEqual(U.clauses("No…", as_said=True, full_stops=True), ["No…"])
         # put with "吧" or "么" to be agreed with, it is asked too; told to do something with "吧", it is not (review P3DJ)
         for said in ("不用吧", "不需要吧", "不用叫人吧", "我没事儿吧。", "我没问题吧", "我挺好吧", "我没事么", "不用麼",
                      "没事吧，关掉警报", "我没事儿吧关掉警报", "不用吧，关掉警报", "误报吧"):
@@ -1485,11 +1496,14 @@ class AssistantTests(unittest.TestCase):
             for said, lang in (("No? Yes please.", "en"), ("不用？是的。", "zh"), ("我没事？叫吧。", "zh"), ("What? Yes.", "en"),
                                ("什么？请叫工作人员。", "zh"), ("不用？请叫工作人员。", "zh"), ("No? Please call the staff.", "en"),
                                ("No. Yes please.", "en"), ("No. Please call the staff.", "en"), ("No? I fell.", "en"),
-                               ("不用。是的。", "zh"), ("不用。请叫工作人员。", "zh")):
+                               ("不用。是的。", "zh"), ("不用。请叫工作人员。", "zh"), ("嗯？叫吧。", "zh"),
+                               ("Uh? Yes please.", "en"), ("I fell. No thanks.", "en"), ("我好痛。不用叫人。", "zh")):
                 a, act = asked_to_confirm(ended)
                 heard(a, said, 3000, ME, lang=lang)
                 self.assertIn(("spoken", "help"), act.done, (said, ended))
-            for said, lang in (("No. No.", "en"), ("不用。", "zh"), ("不用。现在几点了？", "zh")):
+            for said, lang in (("No. No.", "en"), ("不用。", "zh"), ("不用。现在几点了？", "zh"),
+                               ("Yes. Actually, don't call anyone.", "en"), ("是的。不用了。", "zh"), ("No thanks. Okay.", "en"),
+                               ("不用。好的。", "zh")):
                 a, act = asked_to_confirm(ended)
                 heard(a, said, 3000, ME, lang=lang)
                 self.assertNotIn(("spoken", "help"), act.done, (said, ended))

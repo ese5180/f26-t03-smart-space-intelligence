@@ -399,9 +399,11 @@ MISHEARD_FINE = re.compile(r"没是|没似|没视|(?<=我)美食")
 YES_WORDS = re.compile(r"^(是|是的|对|对的|要|需要|yes|yeah|yep|yup|please|はい|네|예|sí|si|oui|ja)(啊|呀)?( please| 谢谢| 吧)?$", re.I)
 NO_WORDS = re.compile(r"^(不|不是|不要|不用|不需要|没有|no|nope|nah|いいえ|아니|아니요|no gracias|non|nein)( thanks| 谢谢| 了)?$", re.I)
 # A yes to "shall I call the staff?": a plain "嗯" or "好啊" answers that question, though not "are you all right?"
-CONFIRM_YES = re.compile(r"^(那就)?(好|好的|好吧|行|可以|叫吧|叫|快叫|要|要的|要吧|需要|是|是的|对|对的|嗯|嗯嗯|嗯好|快点|快|"
+CONFIRM_YES = re.compile(r"^(那就|那还是|还是)?(好|好的|好吧|行|可以|叫吧|叫|快叫|要|要的|要吧|需要|是|是的|对|对的|嗯|嗯嗯|嗯好|快点|快|"
                          r"sure|ok|okay|please do|go ahead|do it|yes|yes please|yeah|yep|uh huh|mm hmm|of course)"
                          r"(啊|呀|吧|的)?( please| 谢谢| 吧)?$", re.I)
+# A plain "ok" said after a no is a thank-you, not a yes ("No thanks. Okay.", "不用。好的。": review P3DL)
+POLITE_YES = re.compile(r"^(好|好的|好吧|行|可以|嗯|嗯嗯|嗯好|ok|okay|sure)(啊|呀|吧|的)?( 谢谢| thanks| thank you)?$", re.I)
 STOP_WORDS = re.compile(r"^(停|停下|停止|别响了|别说了|安静|闭嘴|关掉声音|stop|quiet|be quiet|shut up|enough|やめて|그만|basta)$", re.I)
 
 LIGHT_OFF = re.compile(r"关灯|把灯关|关掉灯|灯关|灯熄|熄灯|lights? off|turn (off|out) the lights?|switch off the lights?|"
@@ -453,15 +455,16 @@ _CLAUSE = re.compile(r"([^。？！?!；;\n]+)([。？！?!；;\n]*)")
 
 
 # An English full stop ending a sentence, with more said after it: not "...", "3.5" or one at the very end
-_FULL_STOP = re.compile(r"(?<![.\d])\.(?![.\d])(?=\s+\S)")
+_FULL_STOP = re.compile(r"(?<![.\d])\.(?![.\d])(?=\s+\S|[A-Z])|(…+|\.{3,})(?=\s*\S)")
 
 
 def clauses(text, as_said=False, full_stops=False):
     """What was said, one sentence at a time: "呃，不需要。现在几点了？" is two requests. As said, each keeps the marks
-    that end it, so a "No?" is still asked (review P3DJ). With full_stops, an English full stop ends a sentence too:
-    "No. Yes please." is a no taken back by a yes (review P3DK)."""
+    that end it, so a "No?" is still asked (review P3DJ). With full_stops, an English full stop ends a sentence too,
+    and so does trailing off with more said after it: "No. Yes please.", "不用…是的。" are a no taken back by a yes
+    (reviews P3DK, P3DL)."""
     if full_stops:
-        text = _FULL_STOP.sub(".\n", text or "")
+        text = _FULL_STOP.sub(lambda m: m.group(0) + "\n", text or "")
     parts = [(m.group(1).strip(), m.group(0).strip()) for m in _CLAUSE.finditer(text or "")]
     parts = [(bare, whole) for bare, whole in parts if bare and not filler(bare)]
     if not parts and text and not filler(text):

@@ -38,6 +38,10 @@ REPLY_HOLD_MOST_MS = 4_000   # and at most this long: with the television on, so
 FIRST_ASK_WAIT_MS = 6_000    # the first question waits this long at most for someone speaking (perhaps calling) to stop
 CONFIRM_SAY_MS = 10_000      # how long "shall I call the staff?" may take to say: nothing lesser is said over it
 VOICE_CALL = concern_key({"track": None})   # the concern a call heard out loud opens (Care's called_ms)
+# Asking for someone to be called, with nothing of how they are ("请叫工作人员", "Please call the staff"): a yes to
+# "shall I call the staff?", which a later no takes back (review P3DL)
+STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|个|一个)?(工作人员|护士|护工|医生|人)(过来|来)?(吧)?|"
+                         r"\b(call|get|fetch)\b[^.!?]{0,12}\b(staff|nurse|someone|somebody)\b", re.I)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -691,6 +695,7 @@ class Assistant:
         pieces, first, dismissed, asked_back = [], None, False, False
         parts = U.clauses(said)
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
+        overall = self._yes_or_no(" ".join(as_said)).kind if confirming else None
         for n, clause in enumerate(parts):
             if self.interrupts != epoch or self.goodbyes != goodbyes:
                 # Something that matters more took the speaker, or another sentence sent it away, while a clause waited
@@ -720,6 +725,11 @@ class Assistant:
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
                 # a help word in it is no answer (review of 6f366f7)
                 answer = self._yes_or_no(as_said[n])
+                if answer.kind in (U.HELP, U.FINE) and overall != answer.kind:
+                    # taken back by the rest of what was said ("是的。不用了。", "不用。是的。", "No? No."): all of it
+                    # answers, as it does once the conversation is over (reviews P3DK, P3DL)
+                    asked_back = True
+                    continue
                 if answer.kind == U.HELP:
                     self.confirming_ms = self.confirm_pending = None
                     self.act.spoken("help")
@@ -727,11 +737,6 @@ class Assistant:
                     if not self.alarm:   # "staff are told" and the siren speak for it (see _call_for_help)
                         pieces.append(("help", None))
                     break
-                if answer.kind == U.FINE and self._yes_or_no(" ".join(as_said)).kind != U.FINE:
-                    # taken back by the rest of what was said ("不用。是的。", "No? No.", "不用。不用？"): all of it
-                    # answers, as it does once the conversation is over (review P3DK)
-                    asked_back = True
-                    continue
                 if answer.kind == U.FINE:
                     self._refused()
                     first = answer
@@ -846,23 +851,53 @@ class Assistant:
 
     @staticmethod
     def _yes_or_no(said):
-        """The answer to "shall I call the staff?", each sentence of it in turn, as said: a yes or a call in any of them
-        is HELP ("No? Yes please.", "不用？请叫工作人员。": review P3DK); otherwise a no or fine asked back in any of them
-        ("不用？", "没事吧。关掉警报") leaves it unanswered, as it keeps the alarm; otherwise a no in them is FINE."""
-        whole = Assistant._one_answer(said)
+        """The answer to "shall I call the staff?", all of it, one sentence after another as said (reviews P3DK, P3DL).
+        A fall, distress or a clear call in any sentence is HELP, whatever else is said ("I fell. No thanks."). Otherwise
+        the last yes or no decides: "No. Yes please." is a yes, "Yes. Actually, don't call anyone." a no, and a plain
+        "ok" after a no is a thank-you ("不用。好的。"). A no or fine asked back ("不用？", "没事吧。关掉警报") leaves it
+        unanswered, as it keeps the alarm, unless a yes is the last word ("No? Yes please.")."""
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
-        if whole.kind == U.HELP or len(parts) < 2:
-            return whole
-        fine = asked = None
-        for part in parts:
+        parts = [piece for part in parts for piece in Assistant._yes_said_last(part)]
+        last, asked = None, False
+        for part in parts:   # a sound of hesitation is left out: "嗯？叫吧。" is "叫吧" (review P3DL)
             one = Assistant._one_answer(part)
             if one.kind == U.HELP:
-                return one
-            if one.kind == U.FINE:
-                fine = one
+                if Assistant._cannot_wait(part):
+                    return one
+                if last != U.FINE or not U.POLITE_YES.match(U.clean(part)):
+                    last = U.HELP
+            elif one.kind == U.FINE:
+                last = U.FINE
             elif Assistant._asked_back(part):
-                asked = U.Meaning(U.NONE)
-        return asked or fine or whole
+                asked = True
+        if last == U.HELP:
+            return U.Meaning(U.HELP)
+        if asked:
+            return U.Meaning(U.NONE)
+        if last == U.FINE:
+            return U.Meaning(U.FINE)
+        return Assistant._one_answer(said)
+
+    @staticmethod
+    def _yes_said_last(part):
+        """A sentence ending in a plain yes after a comma ("不用，还是叫吧", "No, yes please"): the yes is a sentence of its
+        own, so it is the last word (review P3DL). Anything else stays whole: "快来，吃饭了" is no call."""
+        head, sep, tail = max(part.rpartition(","), part.rpartition("，"), key=lambda cut: len(cut[0]))
+        bare = U.clean(tail)
+        if sep and head.strip() and U.CONFIRM_YES.match(bare) and not U.POLITE_YES.match(bare):
+            return [head + sep, tail]
+        return [part]
+
+    @staticmethod
+    def _cannot_wait(said):
+        """A fall, distress in its own words or a clear call ("救命", "我好痛", "I fell."): staff are told, however the
+        rest of the answer goes. Asking for the staff ("请叫工作人员") is a yes, which a later no takes back (review P3DL)."""
+        bare = U.clean(said)
+        if U.call_level(said) == "tell":
+            return True
+        if U.FALLEN.search(bare) and U.by_rules(said, asking=True).kind == U.HELP:
+            return True
+        return U.distress_only(said) and U.by_rules(STAFF_ASKED.sub(" ", U.CALLS.sub(" ", bare)), asking=True).kind == U.HELP
 
     @staticmethod
     def _asked_back(said):
