@@ -936,6 +936,7 @@ For the MVP the radar node, light node, speaker node and gateway run in one room
 | At least two devices showing the functions below | Two gateways run our signed firmware, report to Memfault and took signed updates over the air. Since November 26 one Hub connects to both. In the room, the radar node, the light node, the speaker node and Gateway 1 work together | [Two gateways, one Hub](#two-gateways-one-hub), [Product Function](#product-function), [Light node](#light-node-the-rooms-light-strip), [Speaker node](#speaker-node-asking-out-loud) |
 | Key data from the devices to a cloud server | Working | Memfault counts every check-in and staff alert and receives each alert within seconds, beside the room's track counts and device health every hour. Tested on November 17 with gateway 0.3.14; alerts from the Hub reached Memfault's Issues page up to November 27, on 0.3.26: [Check-ins and alerts in Memfault](#check-ins-and-alerts-in-memfault) |
 | Over-the-air updates with signed images | Working on both gateways | Built and signed on the Hub, installed from it over Bluetooth at the address the gateway reports: Gateway 2 from 0.3.26 to 0.3.27 on November 27 (4 min 36 s) and from 0.3.28 to 0.3.29 on November 28 (4 min 25 s). Release 0.3.15 from Memfault over Wi-Fi to both gateways on November 18: [Signed updates over Bluetooth](#signed-updates-over-bluetooth), [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
+| Git hooks or CI running unit tests | CI working until November 21; paused since | Firmware CI builds the three firmware applications and runs their unit tests on every push; its last run passed on November 21. The Hub's 2,800 tests pass on our computer: [Tests and CI](#tests-and-ci) |
 | Closed Loop AI development | Done on the light node | [Closed Loop Development](#closed-loop-development) |
 | Memfault for managing devices | Working on both gateways, one cohort | On November 28 Memfault listed Gateway 1 on 0.3.28 and Gateway 2 on 0.3.29, with both builds' ELFs in Symbol Files, and received heartbeats from Gateway 1 at 19:54 and from Gateway 2 at 20:07: [Two gateways, one Hub](#two-gateways-one-hub), [Fleet Management](#fleet-management) |
 | Peripheral devices | Working | The light strip and the speaker node: [Light node](#light-node-the-rooms-light-strip), [Speaker node](#speaker-node-asking-out-loud) |
@@ -1093,6 +1094,27 @@ Each release was built from the repository's sources and signed with the team's 
 On November 16 the gateway stayed joined to Wi-Fi, with an address, for hours while nothing reached it or left it, until it was restarted. From 0.3.13 it pings the router every 30 s while joined. Four missed answers in a row make it rejoin Wi-Fi, which also fetches a new address lease, and ten restart it. `s2i diagnostics` shows `router_misses` and `router_rejoins`.
 
 On November 27 Gateway 1 lost Wi-Fi during a voice conversation and did not come back: four missed pings made it rejoin while the Hub's session was still busy, the rejoin hung, and the restart counted only while it was joined. From 0.3.26 a round in which the Hub's session was heard counts as an answer, no check runs during an update over Bluetooth, and a rejoin the check started that gets no address within about 90 s restarts the gateway.
+
+### Tests and CI
+
+**Firmware CI.** Every push and pull request that changes `firmware/`, `software/`, `tests/` or `.github/` runs [`firmware-ci.yml`](.github/workflows/firmware-ci.yml) in GitHub Actions, inside the official Zephyr CI container. A stage that fails fails the run, and the HEX files, logs and a summary are kept as an artifact.
+
+| Stage | What it does |
+| --- | --- |
+| CI checks | Unit tests of the CI's own failure handling (`.github/ci/tests`) |
+| setup | Fetches nRF Connect SDK v3.4.0 at the revisions pinned in `.github/ci/west.yml` |
+| radar_node, light_node | Builds both XIAO applications |
+| gateway | Builds the gateway with MCUboot, signs it with a key made for that run, and checks the signature with `imgtool verify` |
+| zephyr-unit-tests | Twister runs our ztest suites on QEMU: the gateway's parser for the radar stream (`rx_stream`), the radar node's TI frame parser (`ti_frame`) and the light strip (`light_strip`) |
+| python-unit-tests | The computer monitor's protocol tests |
+
+The last run, [#148](https://github.com/ese5180/f26-t03-smart-space-intelligence/actions/runs/44948039525) on commit 2ad21c6 (November 21), passed all six stages in 18 min 1 s. Runs #124 to #147 show as cancelled: each was replaced by the next push, because the workflow cancels a run still going on the same branch.
+
+**The Hub's tests.** `software/hub/tests` holds 75 test files run with Python's `unittest`: the care and fall rules, posture, people counting, the gateway protocol, updates over Bluetooth, voice and the page scripts, and property tests that try many random rooms and timelines. We run them all before each code review. On commit 8b9055b (November 28), the build the Hub runs, the full run passed 2,800 tests.
+
+**Since November 21.** Pushes have been paused since November 21, so later commits stay on our computers and CI has not run since. They also widen CI: Firmware CI builds the radar node's deployed profiles and the speaker node and requires the light-effects suite as well, and a second workflow, Hub CI, runs the Hub's tests on Windows on every change to `software/hub`.
+
+We use no Git hooks.
 
 ### Code
 
