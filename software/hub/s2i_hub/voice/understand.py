@@ -330,26 +330,26 @@ ALARM_OFF = re.compile(
     + _NOT_EN + r"(please )?(turn|switch|shut) the (alarm|siren) off( please)?|"
     + _NOT_EN + r"(please )?(stop|cancel) the (alarm|siren)( please)?|"
     r"(?<!not )(?<!not a )false alarm|it'?s a (false alarm|test|drill)|(just|only) a (test|drill)", re.I)
-# The alarm kept: a denial anywhere before turning the alarm off, in the whole of what was said, whatever the punctuation
-# between ("不用现在，关掉警报", "不用现在把这个警报关掉", "别把警报关了", "Do not, please, turn off the alarm", "It's not a false
-# alarm"). Clause by clause, a pause written as a comma split the denial from what it denied; within so many characters,
-# one further off was missed; words taken out one by one left nothing, so fine (reviews P3DB to P3DE). So it errs this way:
-# a sentence that may keep the alarm is never fine, and the alarm goes on until "我没事" or "They are OK". Not a denial:
-# reassurance ("别担心", "不要紧", "不用叫人", "Don't worry", "No worries"), and "不用", "不需要", "no need" and the like said
-# as an answer on their own, before a pause or the end ("不需要，关掉警报"). Reassurance too only said whole: "别担心，关掉警报"
-# is, "不要麻烦你关掉警报" is not. Only the alarm counts: "不用关灯" is the light.
+# The alarm sent away counts only as a plain request (B-179): "关掉警报", "请把警报关了", "是误报", "Please turn off the
+# alarm". Anything else said with it keeps the alarm: a question ("警报关了？", "是误报？", "Turn off the alarm?"), or a
+# denial or a taking back anywhere in it, before or after ("不用现在，关掉警报", "不要麻烦你关掉警报", "关掉警报？不用了。",
+# "Turn off the alarm? No need.", "Do not, please, turn off the alarm"). Seven reviews found a denial missed each time its
+# place was looked for (P3DB to P3DG), so its place is not: it errs towards keeping the alarm, which "我没事", "I'm OK" or
+# "They are OK" still end. Reassurance said whole is no denial ("别担心，", "不用叫人，", "Don't worry."). Only the alarm
+# counts: "不用关灯" is the light.
 _PAUSE = r"[，。！？；、,.!?;…\n]"
-# reassurance said whole, before a pause or the end: "不要麻烦你关掉警报" goes on to deny the alarm (review P3DF)
-_REASSURE = re.compile(r"(别担心|不用担心|不要担心|别怕|不要紧|不碍事|(别|不用|不要)(再)?(叫人|麻烦|管我)|"
+# ("不要麻烦" is left out: a comma the recogniser put into "不要麻烦你关掉警报" would turn it around: review P3DG)
+_REASSURE = re.compile(r"(别担心|不用担心|不要担心|别怕|不要紧|不碍事|(别|不用|不要)(再)?(叫人|管我)|"
                        r"don'?t worry|do not worry|no worries|not to worry|no need to worry)(了|啦|啊|哦|呀)?"
                        r"(?=\s*(" + _PAUSE + r"|$))", re.I)
-_DENY = re.compile(r"别|甭|不要|不能|不是|并非|\bdon'?t\b|\bdo not\b|\bnever\b|\bnot\b|\bneedn'?t\b|"
-                   r"(不用|不必|无需|不需要|用不着|没必要)(?!了?\s*(" + _PAUSE + r"|$))|\bno need\b(?!\s*(" + _PAUSE + r"|$))",
-                   re.I)
+_DENY = re.compile(r"别|甭|不要|不能|不是|并非|不用|不必|无需|不需要|用不着|没必要|算了|不了|(?<![没])不(?=\s*(" + _PAUSE + r"|$))|"
+                   r"\bdon'?t\b|\bdo not\b|\bnever\b|\bnot\b|\bneedn'?t\b|\bno\b|\bnope\b|\bwait\b|\bhold on\b", re.I)
+_QUESTION = re.compile(r"[?？]|吗|是不是|要不要|能不能|可不可以|可以不|有没有|好不好|行不行|\bis it\b|\bshould\b|\bcan you\b|"
+                       r"\bcould you\b|\bwill you\b|\bwould you\b|\bshall\b|\bdid you\b|\bhave you\b|\bis the\b", re.I)
 _ALARM_OFF_ANY = re.compile(r"(关|取消)[^，。！？；、,.!?;…\n]{0,6}?(警报|报警)|把[^，。！？；、,.!?;…\n]{0,6}?(警报|报警)[^，。！？；、,.!?;…\n]{0,4}?关|"
                             r"(警报|报警)[^，。！？；、,.!?;…\n]{0,3}?关|误报|假警报|"
                             r"\b(turn|switch|shut)\b[^,.!?;\n]{0,16}?\b(alarm|siren)\b|\b(stop|cancel)\b[^,.!?;\n]{0,10}?\b(alarm|siren)\b|"
-                            r"false alarm", re.I)
+                            r"false alarm|\b(a|only|just) (a )?(test|drill)\b|测试|演示|演习", re.I)
 
 
 def _lowered(text):
@@ -357,18 +357,17 @@ def _lowered(text):
 
 
 def alarm_kept(text):
-    """Whether what was said, as written down with its punctuation, may keep the alarm: a denial anywhere before turning it
-    off, reassurance and an answer of "no need" on its own aside."""
+    """Whether what was said, as written down with its punctuation, turns the alarm off but not as a plain request: asked,
+    or with a denial or a taking back anywhere in it, reassurance said whole aside."""
     said = _REASSURE.sub(" ", _lowered(text))
-    offs = [off.start() for off in _ALARM_OFF_ANY.finditer(said)]
-    # found in the whole sentence, so that "不用" before "关闭警报" is not taken for "不用" said on its own
-    return bool(offs) and any(deny.start() < max(offs) for deny in _DENY.finditer(said))
+    return bool(_ALARM_OFF_ANY.search(said)) and bool(_QUESTION.search(said) or _DENY.search(said))
 
 
 def _kept_out(text):
-    """What was said without the alarm kept: its denials and its turning off taken out, so neither is a fine word ("不用")
-    and a fall said with it is a fall."""
-    return _ALARM_OFF_ANY.sub(" ", _DENY.sub(" ", _REASSURE.sub(" ", _lowered(text))))
+    """What was said without the alarm kept: its denials, questions and turning off taken out, so none is a fine word
+    ("不用") and a fall said with it is a fall."""
+    said = _REASSURE.sub(" ", _lowered(text))
+    return _ALARM_OFF_ANY.sub(" ", _QUESTION.sub(" ", _DENY.sub(" ", said)))
 
 
 # "我没事" as the recogniser writes it down now and then, said from the floor (the user 11/28: "我是在说我没事 但是一直回复我没听清"):

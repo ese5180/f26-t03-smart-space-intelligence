@@ -505,16 +505,23 @@ class NotFineTests(unittest.TestCase):
                      "不用现在，关掉警报", "不需要现在，关掉警报", "不用现在、关掉警报", "不用现在……关掉警报", "不用现在，取消报警",
                      "Do not, please, turn off the alarm.", "It's not a false alarm.",
                      # reassurance not said whole goes on to deny the alarm (review P3DF)
-                     "不要麻烦你关掉警报", "不要麻烦你现在关掉警报", "不用麻烦你关掉警报"):
+                     "不要麻烦你关掉警报", "不要麻烦你现在关掉警报", "不用麻烦你关掉警报",
+                     # asked, or taken back after, or "no need" with it however placed: a plain request only (review P3DG)
+                     "警报关了？", "你关掉警报了？", "报警可以关了？", "是误报？", "False alarm?", "Turn off the alarm?",
+                     "关掉警报？不用了。", "关掉警报，不需要了。", "Turn off the alarm? No need.", "Turn off the alarm? No thanks.",
+                     "Turn off the alarm. Never mind.", "关掉警报，算了", "不用，现在关掉警报", "不要麻烦，你关掉警报",
+                     "不需要，关掉警报", "No need, turn off the alarm.", "Can you turn off the alarm?", "能关掉警报吗",
+                     "Just a test?", "It's a test?", "是测试吗？"):
             for asking in (False, True):
                 self.assertNotEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
         for said in ("不用关闭警报，我起不来", "不用关闭警报，我摔倒了", "不用现在关闭警报，我摔倒了", "不用现在把这个警报关掉，我摔倒了",
-                     "不用现在，关掉警报，我摔倒了", "不用麻烦你关掉警报，我摔倒了", "不要麻烦你关掉警报，我摔倒了"):
+                     "不用现在，关掉警报，我摔倒了", "不用麻烦你关掉警报，我摔倒了", "不要麻烦你关掉警报，我摔倒了",
+                     "关掉警报？不用了，我摔倒了", "Turn off the alarm? No need, I fell."):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
         # a denial in another clause is not the alarm's (review P3DD: "Don't worry. Please turn off the alarm." kept it)
         for said in ("现在请关闭警报", "不用叫人，我没事", "No need, I'm fine.", "I'm fine, no need to call anyone.",
                      "Don't worry. Please turn off the alarm.", "Don't worry, I'm fine, turn off the alarm.", "别担心，关掉警报吧",
-                     "现在请把这个警报关掉", "不需要，关掉警报", "No need, turn off the alarm.", "我没事，不用叫人，关掉警报吧"):
+                     "现在请把这个警报关掉", "我没事，不用叫人，关掉警报吧"):
             for asking in (False, True):
                 self.assertEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
 
@@ -821,7 +828,8 @@ class AssistantTests(unittest.TestCase):
                            ("You don't have to stop the alarm.", "en"), ("不用现在关闭警报", "zh"), ("不用关掉警报", "zh"),
                            ("不需要现在关闭警报", "zh"), ("不用现在把这个警报关掉", "zh"), ("不需要现在把这个警报关掉", "zh"),
                            ("不用现在，关掉警报", "zh"), ("不用现在，取消报警", "zh"), ("Do not, please, turn off the alarm.", "en"),
-                           ("不要麻烦你关掉警报", "zh"), ("不要麻烦你现在关掉警报", "zh")):
+                           ("不要麻烦你关掉警报", "zh"), ("不要麻烦你现在关掉警报", "zh"), ("警报关了？", "zh"), ("是误报？", "zh"),
+                           ("Turn off the alarm?", "en"), ("关掉警报？不用了。", "zh"), ("Turn off the alarm? No need.", "en")):
             act = Ends()
             a, act = self.assistant(act)
             act.assistant = a
@@ -832,7 +840,7 @@ class AssistantTests(unittest.TestCase):
         for said, lang in (("这不是误报，我摔倒了", "zh"), ("关掉警报，我摔倒了", "zh"), ("没是，我摔倒了", "zh"),
                            ("It's not a false alarm, I fell.", "en"), ("不用关闭警报，我摔倒了", "zh"),
                            ("不用现在把这个警报关掉，我摔倒了", "zh"), ("不用现在，关掉警报，我摔倒了", "zh"),
-                           ("不用麻烦你关掉警报，我摔倒了", "zh")):
+                           ("不用麻烦你关掉警报，我摔倒了", "zh"), ("关掉警报？不用了，我摔倒了", "zh")):
             a, act = self.assistant()
             a.care("care.check", FLOOR, 0)
             hear(a, said, 3000, lang=lang)
@@ -842,7 +850,7 @@ class AssistantTests(unittest.TestCase):
     def test_the_alarm_kept_said_to_a_question_leaves_it_open(self):
         """Review P3DC: "不用现在关闭警报" said to the question ended the concern."""
         for said in ("不用现在关闭警报", "不用关掉警报", "Don't turn the alarm off.", "不用现在把这个警报关掉", "不用现在，关掉警报",
-                     "不要麻烦你关掉警报"):
+                     "不要麻烦你关掉警报", "是误报？", "关掉警报？不用了。"):
             a, act = self.assistant()
             a.care("care.check", FLOOR, 0)
             hear(a, said, 3000, lang="en" if said[0].isascii() else "zh")
