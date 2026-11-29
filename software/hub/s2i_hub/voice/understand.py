@@ -330,34 +330,44 @@ ALARM_OFF = re.compile(
     + _NOT_EN + r"(please )?(turn|switch|shut) the (alarm|siren) off( please)?|"
     + _NOT_EN + r"(please )?(stop|cancel) the (alarm|siren)( please)?|"
     r"(?<!not )(?<!not a )false alarm|it'?s a (false alarm|test|drill)|(just|only) a (test|drill)", re.I)
-# The alarm kept: a clause in which a denial comes, however far, before turning the alarm off ("不用现在把这个警报关掉",
-# "不用关掉警报", "别把警报关了", "Don't turn the alarm off", "No need to cancel the alarm"). Clauses as said, between the
-# recogniser's punctuation, found before any word is taken out: a denial within so many characters of the verb missed
-# one further off, the words around it taken out one by one left nothing, so fine, and once the punctuation was gone
-# "Don't worry. Please turn off the alarm." had its "don't" put on the alarm (reviews P3DB to P3DD). A sentence with such a
-# clause is never fine, and that clause's denial ("不用") is no fine word: "不用关闭警报，我摔倒了" is a fall.
-_CLAUSES = re.compile(r"[，。！？；、,.!?;…\n]+")
-_KEPT_ZH = re.compile(r"(别|甭|不要|不能|不用|不必|无需|不需要|用不着|没必要)[^，。！？；、,.!?;…\n]*?(关|取消)")
-_KEPT_EN = re.compile(r"\b(don'?t|do not|never|not|no need to|needn'?t)\b[^,.!?;\n]*?\b(turn|switch|shut|stop|cancel)\b"
-                      r"[^,.!?;\n]*?\b(alarm|siren)\b", re.I)
+# The alarm kept: a denial anywhere before turning the alarm off, in the whole of what was said, whatever the punctuation
+# between ("不用现在，关掉警报", "不用现在把这个警报关掉", "别把警报关了", "Do not, please, turn off the alarm", "It's not a false
+# alarm"). Clause by clause, a pause written as a comma split the denial from what it denied; within so many characters,
+# one further off was missed; words taken out one by one left nothing, so fine (reviews P3DB to P3DE). So it errs this way:
+# a sentence that may keep the alarm is never fine, and the alarm goes on until "我没事" or "They are OK". Not a denial:
+# reassurance ("别担心", "不要紧", "不用叫人", "Don't worry", "No worries"), and "不用", "不需要", "no need" and the like said
+# as an answer on their own, before a pause or the end ("不需要，关掉警报"). Only the alarm counts: "不用关灯" is the light.
+_PAUSE = r"[，。！？；、,.!?;…\n]"
+_REASSURE = re.compile(r"别担心|不用担心|不要担心|别怕|不要紧|不碍事|(别|不用|不要)(再)?(叫人|麻烦|管我)|"
+                       r"don'?t worry|do not worry|no worries|not to worry|no need to worry", re.I)
+_DENY = re.compile(r"别|甭|不要|不能|不是|并非|\bdon'?t\b|\bdo not\b|\bnever\b|\bnot\b|\bneedn'?t\b|"
+                   r"(不用|不必|无需|不需要|用不着|没必要)(?!了?\s*(" + _PAUSE + r"|$))|\bno need\b(?!\s*(" + _PAUSE + r"|$))",
+                   re.I)
+_ALARM_OFF_ANY = re.compile(r"(关|取消)[^，。！？；、,.!?;…\n]{0,6}?(警报|报警)|把[^，。！？；、,.!?;…\n]{0,6}?(警报|报警)[^，。！？；、,.!?;…\n]{0,4}?关|"
+                            r"(警报|报警)[^，。！？；、,.!?;…\n]{0,3}?关|误报|假警报|"
+                            r"\b(turn|switch|shut)\b[^,.!?;\n]{0,16}?\b(alarm|siren)\b|\b(stop|cancel)\b[^,.!?;\n]{0,10}?\b(alarm|siren)\b|"
+                            r"false alarm", re.I)
 
 
-def _clauses(text):
-    return _CLAUSES.split((text or "").replace("’", "'").replace("‘", "'").lower())
-
-
-def _keeps(clause):
-    return bool(_KEPT_ZH.search(clause) or _KEPT_EN.search(clause))
+def _lowered(text):
+    return (text or "").replace("’", "'").replace("‘", "'").lower()
 
 
 def alarm_kept(text):
-    """Whether a clause of what was said, as written down with its punctuation, keeps the alarm."""
-    return any(_keeps(clause) for clause in _clauses(text))
+    """Whether what was said, as written down with its punctuation, may keep the alarm: a denial anywhere before turning it
+    off, reassurance and an answer of "no need" on its own aside."""
+    said = _REASSURE.sub(" ", _lowered(text))
+    offs = [off.start() for off in _ALARM_OFF_ANY.finditer(said)]
+    # found in the whole sentence, so that "不用" before "关闭警报" is not taken for "不用" said on its own
+    return bool(offs) and any(deny.start() < max(offs) for deny in _DENY.finditer(said))
 
 
 def _kept_out(text):
-    """What was said without the clauses that keep the alarm."""
-    return " ".join(clause for clause in _clauses(text) if not _keeps(clause))
+    """What was said without the alarm kept: its denials and its turning off taken out, so neither is a fine word ("不用")
+    and a fall said with it is a fall."""
+    return _ALARM_OFF_ANY.sub(" ", _DENY.sub(" ", _REASSURE.sub(" ", _lowered(text))))
+
+
 # "我没事" as the recogniser writes it down now and then, said from the floor (the user 11/28: "我是在说我没事 但是一直回复我没听清"):
 # no word of their own. Read so only when the whole sentence is then nothing but fine (by_rules), never in place of what
 # was said: "没是，我摔倒了" is a fall, and echoes are compared on the words as written (review P3DA).
