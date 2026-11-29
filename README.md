@@ -14,7 +14,7 @@ S²I Fall Alert puts two radar nodes, two night-path light nodes and a small gat
 | --- | --- |
 | Why would a site care? | Someone who falls alone may wait on the floor until the next round. S²I alerts staff one to two minutes after a fall, without a pendant to press or a camera in the room, and lights the path at night to help prevent falls. |
 | What makes S²I different? | Posture comes from radar heights, not from where someone is. Being on the floor is a concern anywhere, and beds and sofas have their own, longer waits. Everything runs on the site's own network; staff messages name only the room, and the cloud sees only device health and how many check-ins and alerts each room had. |
-| What works today? | One radar node, one light node, one gateway and the Hub on a laptop read posture and the floor, check in and alert staff in rehearsals. The light strip breathes amber while the Hub checks in and blinks red while it calls staff, and each check-in and alert is counted in Memfault. It has not been tested on a real fall or with several people. |
+| What works today? | One radar node, one light node, one speaker node, one gateway and the Hub on a laptop read posture and the floor, check in and alert staff in rehearsals. The speaker node asks "Are you OK?" out loud and hears the answer, the light strip breathes amber while the Hub checks in and blinks red while it calls staff, staff get a push message on their phone, and each check-in and alert is counted in Memfault. It has not been tested on a real fall or with several people. |
 
 **ESE 5180, Team T03, Velo**
 
@@ -34,7 +34,7 @@ The cost model, power budget and both BOMs are in one spreadsheet: [S²I BOM and
 
 **S²I Fall Alert** watches a room with 60 GHz radar instead of a camera. Two **radar nodes** high on the wall, one in the living or sleeping area and one in the bathroom, follow each person as a moving point and tell whether they are standing, sitting or on the floor. Two **light nodes** light a low path from the bed to the bathroom at night. A **gateway** in the room links the nodes to the **Hub**, our software on the site's own computer. When someone is on the floor and does not get up, or stays still in bed or on a sofa far longer than usual, S²I checks in first and then tells staff which room to go to.
 
-The radar records no images and no sound, so it can cover the bathroom. Everything runs on the site's network. Only device health, and how many check-ins and staff alerts each room had, leave the building; positions, radar points and names do not. Larger rooms can add radar or light nodes.
+The radar records no images and no sound, so it can cover the bathroom. The spoken check-in needs a microphone: the speaker node sends sound only while someone is speaking, through the gateway to the site's computer, which recognises it there and does not save the sound. Everything runs on the site's network. Only device health, and how many check-ins and staff alerts each room had, leave the building; positions, radar points, sound and names do not. Radar recordings stay on the site's computer and are kept 90 days by default; the Hub asks before it deletes older ones. Larger rooms can add radar or light nodes.
 
 ### Product Function
 
@@ -70,7 +70,7 @@ Floor times count from when the Hub first reads someone on the floor. Getting up
 
 #### What works today and what is planned
 
-| Function | Status on November 17 | Evidence or note |
+| Function | Status on November 28 | Evidence or note |
 | --- | --- | --- |
 | Radar node → BLE → gateway → Wi-Fi → Hub | Working prototype | IWRL6432BOOST and XIAO nRF52840 radar node, nRF7002 DK gateway, Hub on a Windows laptop. 602 radar frames in 60 s on Oct 24; recorded daily since Nov 4 |
 | Hub → gateway → light node | Working prototype | XIAO nRF52840 and a 1 m, 30-LED WS2812B strip. 11 test commands from the Hub all answered OK in 106–204 ms on Nov 16 (see [MVP Demo](#mvp-demo)) |
@@ -79,9 +79,9 @@ Floor times count from when the Hub first reads someone on the floor. Getting up
 | Beds and sofas: long stillness, sleep and getting up at night | Built on Nov 10 | Waits as in the table above, learned within limits. No real bed or sofa measured yet |
 | Several people in one room | Rules built, not proven | In two class recordings of three people standing close together, all three were shown in only 6–14% of frames. Needs a 2–3 person recording on the current radar profile |
 | Night path and alert light | Built | The Hub picks what the strip shows: red blink while it calls staff, amber breathing while it checks in, a scene chosen on its Lights page, or a warm night path that follows the person along the strip. The schedule by time of day is planned |
-| Check-in prompt | On the Hub screen and the light strip | A chime and voice prompt from the gateway is planned |
-| Staff alert | Built | Push message (ntfy) or webhook from the Hub. Nurse-call integration is planned |
-| Device health and signed updates | Working on the gateway | Memfault heartbeats and a test coredump (Oct 25); signed BLE updates with rollback (Oct 24 and 28) and a watchdog (Oct 31) |
+| Check-in prompt | On the Hub screen, the light strip and the speaker node | Since Nov 21 the speaker node asks out loud and the Hub understands the answer; "I'm OK" ends the check-in (Nov 27). In the product the speaker sits in the gateway |
+| Staff alert | Working on one phone | Push message (ntfy) from the Hub, marked urgent for a real alert. A test message reached a team member's phone on Nov 28. Webhook built. Nurse-call integration is planned |
+| Device health and signed updates | Working on the gateway | Memfault heartbeats and a test coredump (Oct 25); signed BLE updates with rollback (Oct 24 and 28) and a watchdog (Oct 31); signed updates from the Hub over Bluetooth to both gateways (Nov 22, 27 and 28; see [MVP Demo](#mvp-demo)) |
 | Check-ins and alerts in the cloud | Working | From gateway 0.3.14 each check-in and alert is counted in Memfault, and each alert arrives within seconds (Nov 17) |
 | Single radar board, product cases, add-on nodes | Planned | Product design in the BOM below |
 
@@ -271,10 +271,10 @@ All three devices run from 5 V USB-C wall adapters. Every current comes from a d
 
 ### Security Requirements Specification
 
-| ID | Requirement | Status on November 7 |
+| ID | Requirement | Status on November 28 |
 | --- | --- | --- |
-| SEC-01 | Only paired devices join a room. BLE links use LE Secure Connections with bonding, the gateway-to-Hub link uses TLS, and cloud links check certificates. | Memfault uses HTTPS with certificate checks. The prototype BLE link and the gateway-to-Hub TCP link are not encrypted yet |
-| SEC-02 | No camera or microphone in the product. Positions and radar points stay on the site network. Staff messages carry only the room and the kind of concern. Memfault receives device health, and for each room the number of check-ins and staff alerts and the kind of each alert; never a position, a name or how long someone lay still. | Built in the Hub and gateway |
+| SEC-01 | Only paired devices join a room. BLE links use LE Secure Connections with bonding, the gateway-to-Hub link uses TLS, and cloud links check certificates. | Memfault uses HTTPS with certificate checks. Since Nov 21 a gateway connects only to the nodes the Hub has certified for it, by Bluetooth address, and keeps that list in flash; the Hub drops data from any other board. A board that copies a certified address is not stopped, which needs pairing. The BLE links and the gateway-to-Hub TCP link are not encrypted yet |
+| SEC-02 | No camera in the product. The speaker's microphone sends sound only while someone is speaking, and only to the site's computer, which does not save it. Positions, radar points and sound stay on the site network. Staff messages carry only the room and the kind of concern. Memfault receives device health, and for each room the number of check-ins and staff alerts and the kind of each alert; never a position, a name or how long someone lay still. | Built in the Hub and gateway |
 | SEC-03 | Staff sign in to the Hub with their own accounts. Only a supervisor can change bed and sofa areas, alert settings or the light schedule, and every alert and acknowledgement is logged. | Planned. The Hub listens only on its own computer and has no accounts yet |
 | SEC-04 | Every device accepts only firmware signed with our key, tests a new image before confirming it, and goes back to the old one if the new one fails. | Built for the gateway (MCUboot, ECDSA P-256, watchdog). The radar node still updates over a USB bootloader without a signature |
 | SEC-05 | A device that stops reporting is never read as an empty room. Staff are told within 5 minutes when a room's nodes stop reporting. | Built in the Hub |
@@ -639,7 +639,7 @@ Competitor and stakeholder references appear beside the relevant entries. Hardwa
 
 ## Wireless Demo & Secure Firmware Updates
 
-All Nordic firmware uses Zephyr through nRF Connect SDK **v3.4.0**. Source: [radar node](https://github.com/ese5180/ese5180f26-iot-venture-t03/tree/main/firmware/radar_node) · [gateway](https://github.com/ese5180/ese5180f26-iot-venture-t03/tree/main/firmware/gateway) · [shared BLE interface](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/common/s2i_ble.h) · [computer monitor](https://github.com/ese5180/ese5180f26-iot-venture-t03/tree/main/software/monitor)
+All Nordic firmware uses Zephyr through nRF Connect SDK **v3.4.0**. Source: [radar node](https://github.com/ese5180/f26-t03-smart-space-intelligence/tree/main/firmware/radar_node) · [gateway](https://github.com/ese5180/f26-t03-smart-space-intelligence/tree/main/firmware/gateway) · [shared BLE interface](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/common/s2i_ble.h) · [computer monitor](https://github.com/ese5180/f26-t03-smart-space-intelligence/tree/main/software/monitor)
 
 ### Wireless demo
 
@@ -718,17 +718,17 @@ Serial recovery uses the UART, so MCUboot writes its log to RTT. Tests on Octobe
 
 | Requirement | Implementation |
 | --- | --- |
-| MCUboot bootloader | [`sysbuild.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/sysbuild.conf) enables MCUboot with ECDSA P-256 signatures and swap using scratch. [`sysbuild/mcuboot.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/sysbuild/mcuboot.conf) adds the SPI NOR driver and primary-slot validation. |
-| External Flash storage | [`app.overlay`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/app.overlay) places the secondary slot and scratch area in the mx25r64 SPI NOR Flash. |
+| MCUboot bootloader | [`sysbuild.conf`](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/gateway/sysbuild.conf) enables MCUboot with ECDSA P-256 signatures and swap using scratch. [`sysbuild/mcuboot.conf`](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/gateway/sysbuild/mcuboot.conf) adds the SPI NOR driver and primary-slot validation. |
+| External Flash storage | [`app.overlay`](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/gateway/app.overlay) places the secondary slot and scratch area in the mx25r64 SPI NOR Flash. |
 | Images signed with our own key | We generated the key with MCUboot imgtool. The build signs `zephyr.signed.bin` with it. The key file is passed in at build time from outside the repository. |
-| FOTA over a wireless protocol | [`g2.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/g2.conf) enables the MCUmgr image and OS groups over BLE. [`main.c`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/src/main.c) confirms a healthy image. |
-| Serial recovery (extra credit) | [`sysbuild/mcuboot.conf`](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/sysbuild/mcuboot.conf) enables MCUboot serial recovery on the UART, entered with Button 1 or when no valid image exists. |
+| FOTA over a wireless protocol | [`g2.conf`](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/gateway/g2.conf) enables the MCUmgr image and OS groups over BLE. [`main.c`](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/gateway/src/main.c) confirms a healthy image. |
+| Serial recovery (extra credit) | [`sysbuild/mcuboot.conf`](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/gateway/sysbuild/mcuboot.conf) enables MCUboot serial recovery on the UART, entered with Button 1 or when no valid image exists. |
 
-Commit [c76c145](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/c76c1454bf22d024b6afff8c76b9ff4bb505e54c) added the gateway with signed BLE updates. The [gateway README](https://github.com/ese5180/ese5180f26-iot-venture-t03/blob/main/firmware/gateway/README.md) gives the build commands, memory layout and update steps. On every push, [GitHub Actions](https://github.com/ese5180/ese5180f26-iot-venture-t03/actions) builds the radar node and gateway from a clean checkout with a temporary signing key.
+Commit [c76c145](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/c76c1454bf22d024b6afff8c76b9ff4bb505e54c) added the gateway with signed BLE updates. The [gateway README](https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/main/firmware/gateway/README.md) gives the build commands, memory layout and update steps. On every push, [GitHub Actions](https://github.com/ese5180/f26-t03-smart-space-intelligence/actions) builds the radar node and gateway from a clean checkout with a temporary signing key.
 
 ## Fleet Management
 
-We manage the gateways with Memfault, which is now part of nRF Cloud. Each gateway reports its health over Wi-Fi HTTPS, keeps a coredump when it crashes, records why it restarted, and installs firmware released to it in Memfault. Our fleet today is one nRF7002 DK gateway (device `F4CE36001658`, software type `s2i-gateway`, hardware version `nrf7002dk`, cohort `default`). The radar and light nodes are not Memfault devices yet; the gateway reports how much radar data reaches it.
+We manage the gateways with Memfault, which is now part of nRF Cloud. Each gateway reports its health over Wi-Fi HTTPS, keeps a coredump when it crashes, records why it restarted, and installs firmware released to it in Memfault. Our fleet today is one nRF7002 DK gateway (device `F4CE36001658`, software type `s2i-gateway`, hardware version `nrf7002dk`, cohort `default`); a second gateway joined on November 18 (see [Two gateways, one Hub](#two-gateways-one-hub)). The radar and light nodes are not Memfault devices yet; the gateway reports how much radar data reaches it.
 
 | Feature (manual 3.6) | Status on November 10 | What Memfault shows |
 | --- | --- | --- |
@@ -780,9 +780,9 @@ Releases on November 2, 2026:
 | Time | What happened | Evidence |
 | --- | --- | --- |
 | 19:53–20:00 | 0.3.5 started downloading the first 0.3.6 release and overflowed the download thread's 4 KB stack six times. We aborted that release | Memfault: six *Stack Overflow* restarts and coredumps on 0.3.5 |
-| 20:13 | 0.3.6, with an 8 KB download stack ([f9f9aae](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/f9f9aaed57f4f44b0517bf81d76f16517e3d2bf9)), installed over Bluetooth from the Hub | Hub request log (`POST /api/updates/start` with image 0.3.6, 20:08) and History page (0.3.5 to 0.3.6 at 20:13) |
+| 20:13 | 0.3.6, with an 8 KB download stack ([f9f9aae](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/f9f9aaed57f4f44b0517bf81d76f16517e3d2bf9)), installed over Bluetooth from the Hub | Hub request log (`POST /api/updates/start` with image 0.3.6, 20:08) and History page (0.3.5 to 0.3.6 at 20:13) |
 | 20:19 | Release 0.3.7 downloaded over Wi-Fi, swapped in and confirmed | Gateway log: `Memfault release check result=1`, then 0.3.7 boots and `Image confirmation result: 0` |
-| 20:45 | Release 0.3.8 installed. The first try, on 0.3.7, ran out of network buffers while the radar stream to the Hub was running; with the Hub stopped it finished. 0.3.8 enlarges the send pool and pauses point clouds during an upload ([bca8fab](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/bca8fab64d4a79a72478d5b97934a1b432c96937)) | Gateway log: 0.3.8 boots and confirms |
+| 20:45 | Release 0.3.8 installed. The first try, on 0.3.7, ran out of network buffers while the radar stream to the Hub was running; with the Hub stopped it finished. 0.3.8 enlarges the send pool and pauses point clouds during an upload ([bca8fab](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/bca8fab64d4a79a72478d5b97934a1b432c96937)) | Gateway log: 0.3.8 boots and confirms |
 | 20:56 | Release 0.3.9 installed with the Hub stream running | Gateway log: `release check result=1`, 0.3.9 boots and confirms |
 | 21:04 | 0.3.10 written over USB. It is not a Memfault release; its first release check returned 0, so Memfault does not move it back to 0.3.9 | Gateway log; Memfault shows 0.3.10 on the device |
 
@@ -851,7 +851,7 @@ From 0.3.14 the Hub also tells the gateway each time it checks in on someone and
 | MCUboot signature, encryption, downgrade check | [`sysbuild.conf`](firmware/gateway/sysbuild.conf), [`sysbuild/mcuboot.conf`](firmware/gateway/sysbuild/mcuboot.conf) |
 | Hub: build and sign, Send report | [`workshop.py`](software/hub/s2i_hub/workshop.py), [`gateway_wifi.py`](software/hub/s2i_hub/gateway_wifi.py) |
 
-Main commits: [fc1f895](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/fc1f89575323fcd4ad39cc5ce6bfdd78a2410bfa) health uploads and coredumps, [b20e5de](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/b20e5defae62d832004157502f6855a6c3319ef1) hourly uploads and room track counts, [1a844dd](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/1a844dda54146518e3c53c45199e00c49cee843d) updates from Memfault releases, [f9f9aae](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/f9f9aaed57f4f44b0517bf81d76f16517e3d2bf9) download stack and crash-loop guard.
+Main commits: [fc1f895](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/fc1f89575323fcd4ad39cc5ce6bfdd78a2410bfa) health uploads and coredumps, [b20e5de](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/b20e5defae62d832004157502f6855a6c3319ef1) hourly uploads and room track counts, [1a844dd](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/1a844dda54146518e3c53c45199e00c49cee843d) updates from Memfault releases, [f9f9aae](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/f9f9aaed57f4f44b0517bf81d76f16517e3d2bf9) download stack and crash-loop guard.
 
 ## Closed Loop Development
 
@@ -925,20 +925,20 @@ Standby current fell by 0.080 mA, or 2.6%, so the build did not meet our 10% tar
 | Standby firmware, both builds | [`src/main.c`](validation/hil-3.7/power-firmware/src/main.c), [`system-off.conf`](validation/hil-3.7/power-firmware/system-off.conf) |
 | PPK2 capture and comparison | [`tools/measure.py`](validation/hil-3.7/ppk2/tools/measure.py) |
 
-The firmware, tools and evidence were added in commit [63d47bb](https://github.com/ese5180/ese5180f26-iot-venture-t03/commit/63d47bbfd9ffe4f97a4f46ace51a0a7c8d8814ce).
+The firmware, tools and evidence were added in commit [63d47bb](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/63d47bbfd9ffe4f97a4f46ace51a0a7c8d8814ce).
 
 ## MVP Demo
 
-For the MVP the radar node, light node and gateway run in one room with the Hub on a laptop. The radar node finds the person, the Hub decides, the light node shows it in the room, and Memfault receives device health and the room's check-ins and alerts.
+For the MVP the radar node, light node, speaker node and gateway run in one room with the Hub on a laptop. The radar node finds the person, the Hub decides, the speaker node asks out loud, the light node shows it in the room, staff get a push message, and Memfault receives device health and the room's check-ins and alerts. A second gateway runs the same firmware on the same Hub.
 
-| Requirement (manual 3.11) | Status on November 18 | Evidence |
+| Requirement (manual 3.11) | Status on November 28 | Evidence |
 | --- | --- | --- |
-| At least two devices showing the functions below | Two gateways run the same signed firmware, report to Memfault and took the same release over the air. In the room, the radar node, the light node and a gateway work together | [Two gateways on one release](#two-gateways-on-one-release), [Product Function](#product-function), [Light node](#light-node-the-rooms-light-strip) |
-| Key data from the devices to a cloud server | Working | Memfault counts every check-in and staff alert and receives each alert within seconds, beside the room's track counts and device health every hour: [Check-ins and alerts in Memfault](#check-ins-and-alerts-in-memfault) |
-| Over-the-air updates with signed images | Working on both gateways | Release 0.3.15 from Memfault over Wi-Fi to both gateways on November 18, 21:28 to 21:36; 0.3.14 built and signed on the Hub and installed over Bluetooth from it on November 17: [Two gateways on one release](#two-gateways-on-one-release), [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
+| At least two devices showing the functions below | Two gateways run our signed firmware, report to Memfault and took signed updates over the air. Since November 26 one Hub connects to both. In the room, the radar node, the light node, the speaker node and Gateway 1 work together | [Two gateways, one Hub](#two-gateways-one-hub), [Product Function](#product-function), [Light node](#light-node-the-rooms-light-strip), [Speaker node](#speaker-node-asking-out-loud) |
+| Key data from the devices to a cloud server | Working | Memfault counts every check-in and staff alert and receives each alert within seconds, beside the room's track counts and device health every hour. Tested on November 17 with gateway 0.3.14; alerts from the Hub reached Memfault's Issues page up to November 27, on 0.3.26: [Check-ins and alerts in Memfault](#check-ins-and-alerts-in-memfault) |
+| Over-the-air updates with signed images | Working on both gateways | Built and signed on the Hub, installed from it over Bluetooth at the address the gateway reports: Gateway 2 from 0.3.26 to 0.3.27 on November 27 (4 min 36 s) and from 0.3.28 to 0.3.29 on November 28 (4 min 25 s). Release 0.3.15 from Memfault over Wi-Fi to both gateways on November 18: [Signed updates over Bluetooth](#signed-updates-over-bluetooth), [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
 | Closed Loop AI development | Done on the light node | [Closed Loop Development](#closed-loop-development) |
-| Memfault for managing devices | Working on both gateways, one cohort | [Two gateways on one release](#two-gateways-on-one-release), [Fleet Management](#fleet-management) |
-| Peripheral devices | Working | The light strip: [Light node](#light-node-the-rooms-light-strip) |
+| Memfault for managing devices | Working on both gateways, one cohort | On November 28 Memfault listed Gateway 1 on 0.3.28 and Gateway 2 on 0.3.29, with both builds' ELFs in Symbol Files, and received heartbeats from Gateway 1 at 19:54 and from Gateway 2 at 20:07: [Two gateways, one Hub](#two-gateways-one-hub), [Fleet Management](#fleet-management) |
+| Peripheral devices | Working | The light strip and the speaker node: [Light node](#light-node-the-rooms-light-strip), [Speaker node](#speaker-node-asking-out-loud) |
 
 ### Light node: the room's light strip
 
@@ -971,6 +971,43 @@ Measured on November 16:
 | Hub → gateway → light node | 11 commands, all answered OK, 106 to 204 ms from the Hub to the ACK back. The radar ran at 12.3 frames a second with no missing frame at the same time |
 | The eight effects | All answered OK. A Saleae Logic 8 on the data line for 2 s saw one frame for a steady colour, 92 for breathe and 94 for wave, about 47 a second |
 | A fall in the Hub's practice room | Amber breathing at the check-in, a red blink at the alert, and the chosen scene again once the person got up |
+
+### Speaker node: asking out loud
+
+The speaker node is a XIAO nRF52840 Sense with its own PDM microphone, a MAX98357A amplifier and a 4 Ω, 3 W speaker, powered over USB. Since November 21 it is the gateway's third Bluetooth node, beside the radar and light nodes: the gateway carries its sound to and from the Hub, and the computer does not connect to it. In the product the speaker sits in the gateway (HRS-07); the prototype keeps it on a node of its own.
+
+```mermaid
+flowchart LR
+    N["Speaker node<br/>microphone, amplifier, speaker"] -->|"BLE notify: 20 ms sound frames,<br/>only while someone speaks"| G["Gateway<br/>relays, does not decode"]
+    G -->|"Wi-Fi"| H["Hub<br/>name, words, meaning, reply"]
+    H -->|"Wi-Fi"| G
+    G -->|"BLE write: speech, chime, alarm"| N
+```
+
+| Part | What it does |
+| --- | --- |
+| Speaker node firmware | Sends the microphone as 16 kHz IMA ADPCM, 20 ms to a frame, only while someone is speaking: it starts 8 dB above the room's level, keeps 0.5 s from before, and stops 0.8 s after the speech ends. While it plays, it sends everything, so the Hub can cancel its own voice. It starts a reply once 300 ms of it has arrived, and makes its chime and alarm itself |
+| Gateway | From 0.3.17 it relays the node's frames both ways without decoding them, on a link at a 15 ms interval and the 1M PHY |
+| Hub | Listens for its names ("hi S2I", "你好小i"), finds where a sentence ends, writes it down and decides what it means: rules first, then a language model on the same computer. It answers in a voice of its own and keeps its usual replies ready on disk |
+
+| Step | Model or method | Runs on |
+| --- | --- | --- |
+| Its name | sherpa-onnx keyword spotter, zh-en, 3M | Processor |
+| End of a sentence | Silero VAD 6.2 | Processor |
+| Recognition | Qwen3-ASR-0.6B, int8 | Processor |
+| Meaning | Rules, then Qwen3.5-4B (Q4_K_M) with llama.cpp, 8 s at most | Graphics card |
+| Reply | Qwen3-TTS 1.7B | Graphics card |
+| Echo cancelling | WebRTC AEC3 | Processor |
+
+**In a check-in.** When the Hub checks in, the speaker node asks "Are you OK?". An answer such as "我没事" or "I'm OK" ends the check-in and the alert, as **They are OK** does on the Hub, whoever in the room says it. If the person is still on the floor, it asks again 2 minutes later. A call for help, such as "help" or "I can't get up", tells staff at once. Called by name, it also turns the light strip on and off or to a colour, and answers questions about the room.
+
+Measured on November 28:
+
+| Test | Result |
+| --- | --- |
+| 173 written sentences: fine, help, lights, chat | Rules alone placed 162, rules and the model 167. No call for help was taken as fine |
+| 20 replies through gateway 0.3.28: 10 made on the spot, 10 kept ready | No break in the sound. The gateway dropped 4 sound frames. With Wi-Fi power saving on and a 120 ms start, the 10 made on the spot broke up 515 times and the gateway dropped 84 frames |
+| From the Hub's request to the first sound | 0.20 s for a reply kept ready, 0.52 s for one made on the spot (medians) |
 
 ### Check-ins and alerts in Memfault
 
@@ -1007,9 +1044,9 @@ Where the person was, who they are, how long they lay still and the room's timel
 
 The heartbeat of the 23:08 test was lost because the ELF of 0.3.14 reached Memfault after it (see [OTA releases](#ota-releases-with-version-information)); its trace event was kept. Evidence: [gateway log 23:08](validation/mvp/care-events/gateway-log-2308.txt), [gateway log 23:12](validation/mvp/care-events/gateway-log-2312.txt), [Memfault heartbeat](validation/mvp/care-events/memfault-heartbeat-2313.jpg), [Memfault issue](validation/mvp/care-events/memfault-issue-2311.png).
 
-### Two gateways on one release
+### Two gateways, one Hub
 
-On November 18 a second nRF7002 DK (Memfault serial F4CE360016BC) was given the same 0.3.14 image as the first (F4CE36001658) over USB. It joined the Wi-Fi through the Hub's Gateway Wi-Fi card and appeared in Memfault's `default` cohort at its first upload. The Hub connects to both, with `--gateway` given once for each. The radar node stays with the first gateway, so the second one's Bluetooth receiver is stopped with `s2i_ble stop`.
+On November 18 a second nRF7002 DK (Memfault serial F4CE360016BC) was given the same 0.3.14 image as the first (F4CE36001658) over USB. It joined the Wi-Fi through the Hub's Gateway Wi-Fi card and appeared in Memfault's `default` cohort at its first upload. The Hub connected to both, with `--gateway` given once for each. The radar node stayed with the first gateway, so the second one's Bluetooth receiver was stopped with `s2i_ble stop`.
 
 Release 0.3.15 was built and signed on the Hub. Its ELF went to Symbol Files first, then it was released to the `default` cohort as in [OTA releases](#ota-releases-with-version-information). Each gateway found it at its next upload, downloaded it over Wi-Fi, restarted and confirmed itself:
 
@@ -1020,9 +1057,42 @@ Release 0.3.15 was built and signed on the Hub. Its ELF went to Symbol Files fir
 
 Memfault then listed both devices on 0.3.15, with Build ID 64c71eac…, and the release at 100% (2 of 2). 0.3.15 carries the same firmware as 0.3.14 under a new version number, so what this tested is the update itself. Evidence: gateway logs for [F4CE360016BC](validation/mvp/two-gateways/gw2-F4CE360016BC-log.txt) and [F4CE36001658](validation/mvp/two-gateways/gw1-F4CE36001658-log.txt), and Memfault's [release](validation/mvp/two-gateways/memfault-release-0.3.15-2of2.png) and [devices](validation/mvp/two-gateways/memfault-devices-both-0.3.15.png) pages.
 
+Since November 26 the Hub finds both gateways by itself and shows each as a room of its own, with Gateway 1, Gateway 2 and Practice at the top of every page. Each gateway reports which board it is (from 0.3.16), and the Hub keeps each room to the board it first heard there, so the two cannot swap places on a new network. Gateway 2 has no radar node, so the fall demonstration uses Gateway 1's room.
+
+### Signed updates over Bluetooth
+
+The Hub builds the gateway from the repository's sources with the next version number, signs it with the team's key and installs it over Bluetooth (Software page, **Signed update over Bluetooth**). Since November 24 it connects only to the Bluetooth address the gateway reports over Wi-Fi, never to a name, so a board that copies the gateway's name cannot take the update. Gateway software before 0.3.21 reports no address and is updated over USB instead. MCUboot checks the signature as for any update, the new image runs as a trial, and the Hub marks the update done only when the gateway returns with the new version and has confirmed itself.
+
+| Date | Gateway | Update | Connect and upload | Restart, back on Wi-Fi | Confirmed | Total |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Nov 22, 20:55 | Gateway 1 | 0.3.18 → 0.3.20 | about 2 min 04 s | 142 s | | 4 min 44 s |
+| Nov 27, 13:43 | Gateway 2 | 0.3.26 → 0.3.27 | 12 s + 114 s | 143 s | 2 s | 4 min 36 s |
+| Nov 28, 17:02 | Gateway 2 | 0.3.28 → 0.3.29 | 119 s | 144 s | 2 s | 4 min 25 s |
+
+The gateway stays on Wi-Fi, connected to the Hub, while the image uploads; on November 22, with Gateway 1's radar running, the room's data kept flowing until the restart. 0.3.27 and 0.3.29 differ from 0.3.26 and 0.3.28 only in the version number, so these runs test the update itself. The update of November 22 was made before the Hub reached gateways by address. Gateway 1 takes the same 0.3.29 at the MVP Demo.
+
+### Gateway releases since 0.3.15
+
+Each release was built from the repository's sources and signed with the team's key. The ELFs of 0.3.18 and of 0.3.20 to 0.3.29 are in Memfault's Symbol Files.
+
+| Version | Date | What changed |
+| --- | --- | --- |
+| 0.3.16 | Nov 21 | Reports which board it is and connects only to the nodes the Hub certified for it |
+| 0.3.17, 0.3.18 | Nov 21 | The speaker node is its third node; its sound is relayed between the node and the Hub. Up to four Bluetooth links, so 0.3.17 also changed the network core and went in over USB. The speaker link runs at a 15 ms interval on the 1M PHY: a 2M PHY build (0.3.19) made Wi-Fi fail 27 times in 30 s and cut the radar to 11.3 frames a second, so it was dropped |
+| 0.3.20 | Nov 22 | A send to the Hub that times out part-way finishes in the next round instead of closing the Hub's session. In the next hour the Hub saw no closed session, where 0.3.18 had 1 to 16 an hour |
+| 0.3.21 | Nov 24 | Reports its own Bluetooth address, so the Hub can reach it only there; keeps the Hub's radar switch over restarts |
+| 0.3.22 | Nov 26 | Installs a Memfault release by itself only when the Hub's switch allows it, off by default; a Memfault download and an update from the Hub take turns at the second slot |
+| 0.3.26 | Nov 27 | Network self-check fixed, below |
+| 0.3.28 | Nov 28 | Wi-Fi power saving off. With it on, the speaker node's sound arrived late and broke up |
+| 0.3.23, 0.3.27, 0.3.29 | Nov 26 to 28 | The same firmware as the release before, with a new version number, for update tests |
+
+0.3.24 was the first fix for the network self-check below. It ran on Gateway 1 for 50 minutes on November 27 and was replaced by 0.3.26 after review; 0.3.25 never ran.
+
 ### Gateway network self-check
 
 On November 16 the gateway stayed joined to Wi-Fi, with an address, for hours while nothing reached it or left it, until it was restarted. From 0.3.13 it pings the router every 30 s while joined. Four missed answers in a row make it rejoin Wi-Fi, which also fetches a new address lease, and ten restart it. `s2i diagnostics` shows `router_misses` and `router_rejoins`.
+
+On November 27 Gateway 1 lost Wi-Fi during a voice conversation and did not come back: four missed pings made it rejoin while the Hub's session was still busy, the rejoin hung, and the restart counted only while it was joined. From 0.3.26 a round in which the Hub's session was heard counts as an answer, no check runs during an update over Bluetooth, and a rejoin the check started that gets no address within about 90 s restarts the gateway.
 
 ### Code
 
@@ -1035,5 +1105,9 @@ On November 16 the gateway stayed joined to Wi-Fi, with an address, for hours wh
 | Shared command and ACK format | [`firmware/common/s2i_ble.h`](firmware/common/s2i_ble.h) |
 | Hub: what the strip shows, the strip on the wall, sending check-ins and alerts | [`lights.py`](software/hub/s2i_hub/lights.py), [`strips.py`](software/hub/s2i_hub/strips.py), [`hub.py`](software/hub/s2i_hub/hub.py), [`protocol.py`](software/hub/s2i_hub/protocol.py) |
 | Hub: Lights page | [`web/`](software/hub/web) |
+| Speaker node: microphone, speaker, Bluetooth sound | [`firmware/audio_node`](firmware/audio_node) |
+| Gateway: speaker relay, certified nodes, network self-check, power saving | [`src/ble_receiver.c`](firmware/gateway/src/ble_receiver.c), [`src/transport.c`](firmware/gateway/src/transport.c), [`src/services.c`](firmware/gateway/src/services.c) |
+| Hub: voice | [`s2i_hub/voice`](software/hub/s2i_hub/voice), [`care.py`](software/hub/s2i_hub/care.py) |
+| Hub: certified nodes, two gateways, updates over Bluetooth | [`boards.py`](software/hub/s2i_hub/boards.py), [`ota.py`](software/hub/s2i_hub/ota.py) |
 
 Main commits: [1c03841](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/1c038418acd0264ff391237d3d0f478a63c182ce) light node firmware, [fafee28](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/fafee28aa2998b955796c557c146b3e0bc79de0f) gateway link to the light node, [bf653f7](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/bf653f7bdaca0c8b5968a6b8cb0b402be70425d1) Hub light commands, [60bb401](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/60bb4015d33902592657131f5a92a4e378f8f619) effects on the node, [b92371d](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/b92371d26d1bae3be4142ffc8c9f165053986edb) gateway 0.3.13, [0e37146](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/0e3714663697d80dc3fe3369ad5918907ec3ed3f) what the strip shows, [d938b0a](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/d938b0a4c3a9e89ac681c12c7f2cad380b033adf) Lights page, [83c562c](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/83c562c58403a7126e390f10098a8305e46207bc) the strip on the wall, [060d920](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/060d9205d4ae2a00eb614c55e6723444d4b4ebab) and [d458b8f](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/d458b8f0f1414e4d46d9bbcfb13c3a6d970f5706) check-ins and alerts in Memfault.
