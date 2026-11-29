@@ -43,11 +43,16 @@ VOICE_CALL = concern_key({"track": None})   # the concern a call heard out loud 
 STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|个|一个|我的?)?(工作人员|护士|护工|医生|大夫|家人|儿子|女儿|老伴|人)"
                          r"(过来|来)?(吧)?|\b(call|get|fetch)\b[^.!?,，\d]{0,14}\b(staff|nurse|someone|somebody|doctor|"
                          r"caregiver|carer|aide|helper|family|daughter|son|wife|husband)\b", re.I)
-# An emergency number or service, wherever it is said: never a request a later no takes back (review P3DN)
-EMERGENCY = re.compile(r"\b(911|999|112)\b|(打|拨|叫)\s*(120|110|119)|\b(call|get)\b[^.!?]{0,10}\bambulance\b|(叫|打)\s*救护车", re.I)
-# The call itself said not to be made ("Don't call 911", "不要打120", "别叫救护车")
-NOT_CALLED = re.compile(r"\b(don'?t|do not|no need to|never|not)\s+(\w+\s+)?(call|dial|get)\b|"
-                        r"(不要|不用|别|甭|不必|没必要|不需要)(去|再)?(打|拨|叫)", re.I)
+# A call to an emergency number or service: never a request a later no takes back (review P3DN). The number only as
+# what is called, not a room or a telephone number ("I'm in room 112": review P3DO)
+EMERGENCY_CALL = re.compile(r"\b(call|dial|ring|phone)\b\s+(\w+\s+){0,2}?(911|999|112)\b|\b(call|get)\b[^.!?,，]{0,12}"
+                            r"\bambulances?\b|(打|拨|叫)\s*(个|一个|一下)?\s*(120|110|119|救护车)", re.I)
+# A no just before that call, in the same piece, is a no to it ("Don't call 911", "You don't have to call 911",
+# "不要打120"); one before another call ("Call 911, don't call my son") is not (review P3DO)
+NOT_BEFORE = re.compile(r"(\b(don'?t|do not|never|not|no need to)\b(\s+\w+){0,3}\s*|(不要|不用|别|甭|不必|没必要|不需要|无需)\s*"
+                        r"\S{0,4}\s*)$", re.I)
+# The number said on its own, as the whole of a request ("911, please.", "911!")
+NUMBER_ALONE = re.compile(r"\s*(911|999|112)(\s+(please|now|quick|quickly|hurry))*\s*", re.I)
 # What may end a piece that only takes it back or puts it off ("先等一下吧", "算了吧", "不用了啊")
 HELD_TAIL = re.compile(r"(吧|啊|呀|了|哦|嘛|呢)+$")
 # Said only to be polite beside taking it back or putting it off ("算了，谢谢。", "先等等，好吗？")
@@ -958,12 +963,24 @@ class Assistant:
         "Call 911, someone please.", "我头有点晕，不用叫人"): staff are told, however the rest of the answer goes. Only
         asking for someone to be called ("请叫护士", "Please call the staff", "Call my doctor", "快叫人") is a yes, which
         a later no takes back (reviews P3DL-P3DN)."""
-        bare = U.clean(said)
-        if EMERGENCY.search(bare) and not (U.denies(bare) or NOT_CALLED.search(bare)):
+        if Assistant._emergency_called(said):
             return True
         if U.call_level(STAFF_ASKED.sub(" ", said)) == "tell":
             return True
         return any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said) if piece.strip())
+
+    @staticmethod
+    def _emergency_called(said):
+        """An emergency number or an ambulance called for, with no "don't" before that call ("Call 911, someone
+        please.", "打120，别叫我儿子。"; not "Don't call 911.", "I'm in room 112.": reviews P3DN, P3DO)."""
+        text = (said or "").replace("’", "'").lower()
+        if any(NUMBER_ALONE.fullmatch(piece) for piece in re.split(r"[,.!?;:，。！？；：]", text) if piece.strip()):
+            return True
+        for found in EMERGENCY_CALL.finditer(text):
+            before = re.split(r"[,.!?;:，。！？；：]", text[:found.start()])[-1]
+            if not NOT_BEFORE.search(before):
+                return True
+        return False
 
     @staticmethod
     def _unwell(piece):
@@ -1023,13 +1040,16 @@ class Assistant:
             return meaning
         meaning = U.by_rules(said, asking=True)
         held = verdict is not None and verdict.source in ("taken_back", "wait")
-        if verdict is not None and (verdict.kind == U.FINE or verdict.source == "wait") and meaning.kind == U.HELP:
-            # the call asked for, taken back or put off ("Call the staff. No.", "请叫工作人员。算了，不用叫了。", "Please
-            # call the staff. Wait."), with nothing of a fall or feeling unwell in it (that is HELP above): staff are not
-            # told, and how they are is asked again (review P3DM)
+        if verdict is not None and verdict.kind != U.HELP and meaning.kind == U.HELP and not all(
+                U.call_alone(part) for part in U.clauses(said) or [said]):
+            # no yes to "shall I call the staff?": the call asked for, taken back, put off or asked back ("Call the staff.
+            # No.", "Please call the staff. Wait.", "Yes please. No?"), or said not to be made ("Don't call 911."), with
+            # nothing of a fall, feeling unwell or a cry for help in it (that is HELP above): staff are not told, and how
+            # they are is asked again (reviews P3DM, P3DO). A call and nothing else ("有人吗？"), from someone who may be
+            # down, still calls them, as before.
             if verdict.kind == U.FINE:
                 self._refused()
-            meaning = U.Meaning(U.UNCLEAR)
+            meaning, held = U.Meaning(U.UNCLEAR), True   # nor is the model asked to hear it again (review P3DO)
         by_rules = meaning.kind
         looked = self.looked
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said and not held:

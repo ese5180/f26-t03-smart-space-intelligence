@@ -579,7 +579,13 @@ class NotFineTests(unittest.TestCase):
                            ("Please call the staff. No, please don't.", U.FINE),
                            ("Please call the staff. No, I don't need anyone.", U.FINE), ("请叫工作人员。算了，谢谢。", U.FINE),
                            ("是的。先等等，好吗？", U.NONE), ("Yes. Hold on, let me think.", U.NONE), ("Yes. Not right now.", U.NONE),
-                           ("Call 911, I need a nurse. No.", U.HELP), ("算了吧？", U.NONE)):
+                           ("Call 911, I need a nurse. No.", U.HELP), ("算了吧？", U.NONE),
+                           # an emergency number as a room, a no on the emergency call only (review P3DO)
+                           ("I'm in room 112.", U.NONE), ("No. My room number is 911.", U.FINE),
+                           ("You don't have to call 911.", U.NONE), ("You don't need to call 911.", U.NONE),
+                           ("Call 911, don't call my son.", U.HELP), ("打120，别叫我儿子。", U.HELP), ("叫个救护车。", U.HELP),
+                           ("Someone call 911!", U.HELP), ("911, please.", U.HELP), ("现在不用马上打120。", U.NONE),
+                           ("不用让别人打120。", U.NONE), ("I saw 911 on the TV.", U.NONE)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules")):
             self.assertEqual(Assistant._yes_or_no(said).source, source, said)
@@ -1563,7 +1569,8 @@ class AssistantTests(unittest.TestCase):
                 self.assertIsNone(a.refused_ms, (said, ended))
         for said, lang in (("Call the staff. No.", "en"), ("请叫工作人员。算了，不用叫了。", "zh"), ("Please call the staff. No.", "en"),
                            ("请叫护士。算了，不用叫了。", "zh"), ("Yes. Wait.", "en"), ("Please call the staff. Wait.", "en"),
-                           ("Please call the staff. No, wait.", "en"), ("Call my doctor. Never mind.", "en")):
+                           ("Please call the staff. No, wait.", "en"), ("Call my doctor. Never mind.", "en"),
+                           ("Don't call 911.", "en"), ("不要打120。", "zh"), ("Yes please. No?", "en")):
             # the model hearing a call in it changes nothing: it is not asked (review P3DN)
             a, act = self.assistant(Act(llm=U.Meaning(U.HELP)), understand_with_llm=True)
             a.care("care.check", FLOOR, 0)
@@ -1574,7 +1581,8 @@ class AssistantTests(unittest.TestCase):
             self.assertEqual(a.state(2000), "asking", said)
             self.assertNotIn(said, act.llm_asked, said)
         for said, lang in (("No. Okay, please call the staff.", "en"), ("I fell. No thanks.", "en"),
-                           ("我头有点晕，不用叫人。", "zh"), ("Yes please.", "en"), ("Call 911, someone please. No.", "en")):
+                           ("我头有点晕，不用叫人。", "zh"), ("Yes please.", "en"), ("Call 911, someone please. No.", "en"),
+                           ("Call 911, don't call my son.", "en"), ("打120，别叫我儿子。", "zh")):
             a, act = self.assistant()
             a.care("care.check", FLOOR, 0)
             a.confirming_ms, a.confirm_pending = 1000, True
