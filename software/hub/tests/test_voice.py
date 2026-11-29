@@ -3934,6 +3934,9 @@ class ServiceTests(unittest.TestCase):
         for said in ("Change it back. Actually, don't close the curtains.", "Change it back, I don't like this one.",
                      "换回之前的颜色。"):
             self.assertFalse(U.back_taken_back(said), said)
+        for said in ("Change it back. Don't change it.", "Change it back. No, leave it as is.",
+                     "Change it back. No, keep the current color.", "Change it back. No, keep it as it is. Then dim the lights."):
+            self.assertTrue(U.back_taken_back(said), said)   # review P3EP
         for said in ("换回之前的颜色。", "Change it back please.", "恢复原来的颜色", "Change it back, I don't like this one.",
                      "Change it back. Actually, don't close the curtains."):
             self.assertEqual(U.light_change(said), {"back": True}, said)

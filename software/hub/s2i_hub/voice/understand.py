@@ -111,7 +111,10 @@ FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|
                     # with "just" a fall too, wherever it was ("in the living room", "to the floor", "down a flight of
                     # stairs"), unless an idiom follows: "fell into conversation", "fallen into a rut", "fell down a rabbit
                     # hole", "fell off the wagon", "fell over laughing" (reviews P3EF, P3EM, P3EN, P3EO)
-                    r"i('ve| have)? just (fell|fallen)(?! (asleep|for\b|in love|behind|short|out with|apart|through|into\b|"
+                    r"i('ve| have)? just (fell|fallen)(?! (asleep|for\b|in love|behind|short|out with|apart|through|victim|"
+                    r"back into|on hard times|(down|over),? laughing|off the (radar|map)|under the weather|on (my|his|her) sword|"
+                    r"into\b(?! (the|a|an|my) (shower|bath|bathtub|tub|hole|pool|ditch|toilet|river|"
+                    r"lake|water|stairwell|gap|table|wall|door|cabinet|chair|bed|sink|corner))|"
                     r"off the wagon|over laughing|in line|in step|down a rabbit hole|out of (touch|love|favou?r|fashion|step)|"
                     r"under (his|her|their|its|a|the) spell))|"
                     r"i (just )?fainted|i slipped|"
@@ -493,11 +496,15 @@ LIGHT_BACK = re.compile(r"(换|变|改|调|弄|切)回(去|来|之前|原来|刚
 LIGHT_BACK_NOT = re.compile(r"不要|别|不用|不必|无需|甭|没让你|不想|\b(don'?t|do not|no need to|never|not)\b", re.I)
 # ...and one taken back after it: "换回之前的颜色。算了，别换了。", "Change it back. Actually, don't." (review P3EM); "Change it
 # back, I don't like this one." is still one
-LIGHT_BACK_CANCEL = re.compile(r"算了|别换|不用换|不换了|别弄了|还是别|就这样吧|就这样|保持(原样|现在这样|这样)|"
-                               r"\b(actually|no|wait),? (don'?t|do not|no)( (change|do|switch|touch|put) (it|that|anything)( back)?)?"
-                               r"(\s*[.!,]?\s*(please|thanks|thank you))?\s*[.!]?\s*$|\bnever ?mind\b|\bforget it\b|\bscratch that\b|"
-                               r"\b(leave|keep) it( as it is| like this| the way it is)?(\s*[.!,]?\s*(please|thanks|thank you))?\s*[.!]?\s*$|"
-                               r"\bdon'?t\.?\s*$", re.I)
+# taken back in so many words anywhere after it ("Change it back. Don't change it. What time is it?", "... No, keep it
+# as it is. Then dim the lights."), or bare at the very end ("Change it back. Actually, don't."): what is said is read
+# without its marks, so the end of a sentence cannot be told inside it (reviews P3EO, P3EP)
+LIGHT_BACK_CANCEL = re.compile(r"算了|别换|不用换|不换了|别弄了|还是别|就这样|保持(原样|现在这样|这样)|颜色保持|"
+                               r"\b(don'?t|do not) (change|switch|touch|put|do) (it|that|anything)( back)?\b|"
+                               r"\b(leave|keep) (it|the (current )?colou?r|this colou?r) (as it is|as is|like this|the way it is)\b|"
+                               r"\b(leave|keep) (the (current )?colou?r|this colou?r)\b|\bnever ?mind\b|\bforget it\b|\bscratch that\b|"
+                               r"(\b(actually|no|wait),? (don'?t|do not|no)|\b(leave|keep) it|\bdon'?t)"
+                               r"(\s*[.!,]?\s*(please|thanks|thank you))?\s*[.!]?\s*$", re.I)
 
 
 def back_taken_back(text):
