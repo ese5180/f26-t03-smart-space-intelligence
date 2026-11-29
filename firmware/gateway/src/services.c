@@ -76,7 +76,6 @@ static atomic_t assoc_link_epoch;
 static bool had_address;
 static int64_t offline_since_ms;
 static int64_t evidence_ms;      /* the latest sign that a stored network is in range, 0 for none (rejoin_lock) */
-static atomic_t trying_heard;    /* the connect request under way is for a network the scan heard */
 static atomic_t scan_failed;     /* the last scan ended with an error status (SCAN_DONE) */
 static atomic_t worker_beat;     /* k_uptime_get_32() as the Wi-Fi worker last came round */
 static atomic_t worker_started;
@@ -122,7 +121,7 @@ static const struct bt_data sd[] = {
  * answered, DNS failed with -101 and the Hub could not find it, until a restart. Nothing above notices that, since the
  * link itself looks fine. So the router is pinged: two minutes without an answer rejoin Wi-Fi, which fetches a new
  * lease, and five restart the gateway. A network with no router reachable at all is not this case and is left alone:
- * only rounds while joined with an address count, one with no route or no probe sent among them (review of P3EH).
+ * only rounds while joined with an address count, one whose router went or with no probe sent among them (P3EH).
  * On 11/27 (B-172) Gateway 1, its three nodes busy on the shared antenna, lost four pings in a row while the Hub's
  * session went on; it let go of Wi-Fi to rejoin, the supplicant hung there ("REMOVE_NETWORK all" timed out), and since
  * misses were counted only while joined, nothing restarted it: the room was gone until a restart by hand. So a round
@@ -136,11 +135,11 @@ static const struct bt_data sd[] = {
  * timeout") until the supplicant had no memory left to try (-12): the room was gone until a restart by hand. The router
  * check restarts only for a rejoin it began itself, so nothing did. Now a gateway that had an address this boot and has
  * been without one for OFFLINE_RESTART_MS restarts while a stored network is in range by this outage's own evidence,
- * EVIDENCE_FRESH_MS old at most: a scan that ended well and heard one, an association (made, or failed on a network the
- * scan heard), or a connect request the gateway itself could not make (-ENOMEM and the like). Restarted, Gateway 1 was
- * on Wi-Fi in 14 s. Out of range of every stored network it is left alone, and after a restart it needs an address
- * before it can restart so again, so a network it cannot join does not restart it for ever. Gateway 2 took 52 s to join
- * after a reset, so two minutes is a join that is not coming; a failing join is tried about once a minute. */
+ * EVIDENCE_FRESH_MS old at most: a scan that ended well and heard one, or a connect request the gateway itself could not
+ * make (-ENOMEM and the like); or while it is associated again, with no address after it. A failing join is scanned for
+ * about once a minute (Gateway 1, 11/29), so its evidence stays fresh. Restarted, Gateway 1 was on Wi-Fi in 14 s. Out of
+ * range of every stored network it is left alone, and after a restart it needs an address before it can restart so
+ * again, so a network it cannot join does not restart it for ever. Gateway 2 took 52 s to join after a reset. */
 #define OFFLINE_RESTART_MS     (2 * 60 * 1000)
 #define OFFLINE_CHECK_EVERY_MS 15000
 #define EVIDENCE_FRESH_MS      90000
@@ -489,12 +488,15 @@ static bool offline_locked(void)
 }
 
 /* Called with rejoin_lock held: the link lost OFFLINE_RESTART_MS ago, not back, and a stored network in range by
- * evidence from this outage, fresh. Asked again where the restart is decided (router_restart), so a link that came back
- * and was lost again between the two looks is not restarted on the old one's time (review of P3EH, 1). */
+ * evidence from this outage, fresh, or associated since the loss and still with no address (DHCP never answered: review
+ * of P3EI). Asked again where the restart is decided (router_restart), so a link that came back and was lost again
+ * between the two looks is not restarted on the old one's time (review of P3EH, 1). */
 static bool offline_due_locked(int64_t now)
 {
-	return offline_locked() && now - offline_since_ms >= OFFLINE_RESTART_MS && evidence_ms >= offline_since_ms &&
-	       now - evidence_ms <= EVIDENCE_FRESH_MS;
+	bool associated = atomic_get(&assoc_link_epoch) == atomic_get(&link_epoch);
+	bool heard = evidence_ms >= offline_since_ms && now - evidence_ms <= EVIDENCE_FRESH_MS;
+
+	return offline_locked() && now - offline_since_ms >= OFFLINE_RESTART_MS && (associated || heard);
 }
 
 /* A sign, now, that a stored network is in range (B-182). */
@@ -534,7 +536,6 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			}
 			k_mutex_lock(&rejoin_lock, K_FOREVER);
 			atomic_set(&assoc_link_epoch, atomic_get(&link_epoch));   /* this link has associated */
-			evidence_ms = k_uptime_get();   /* the access point is there: a join with no address after it is stuck */
 			k_mutex_unlock(&rejoin_lock);
 			atomic_set(&wifi_joined, 1);
 			failed_len = 0;
@@ -547,9 +548,6 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			k_sem_give(&wifi_connect_requested);
 		} else {
 			LOG_WRN("Wi-Fi association failed; next stored network in 20 seconds");
-			if (atomic_get(&trying_heard)) {
-				evidence_now();   /* turned away, or timed out, by a network heard in range */
-			}
 			/* The supplicant retries by itself and reports each failure: seen four
 			 * times for one request, which would land back on the same network. */
 			if (atomic_cas(&wifi_trying, 1, 0)) {
@@ -819,7 +817,6 @@ static int connect_stored(struct net_if *iface)
 
 	LOG_INF("Joining one of %zu stored networks, %s", stored,
 		pick.score == INT_MIN ? "none heard: trying one in turn" : "the strongest heard");
-	atomic_set(&trying_heard, pick.score != INT_MIN);
 	atomic_set(&wifi_trying, 1);
 	return net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
 }
@@ -1028,11 +1025,18 @@ static void router_check(struct net_if *iface)
 		return;
 	}
 	struct in_addr router = net_if_ipv4_get_gw(iface);
+	static atomic_val_t route_link = -1;   /* the link epoch a router was last seen in */
+	atomic_val_t link = atomic_get(&link_epoch);
+
+	if (router.s_addr != 0) {
+		route_link = link;
+	}
 	if (!probe_ready || router.s_addr == 0) {
-		/* joined with an address, yet no router to ask or no way to ask it: a round no Hub was heard in counts as a
-		 * probe that went unanswered, so a link that holds on with its route gone still rejoins, and restarts
-		 * (review of P3EH, 3) */
-		if (!heard) { probe_misses++; }
+		/* joined with an address, yet no way to ask, or the router this link had gone: a round no Hub was heard in
+		 * counts as a probe that went unanswered, so a link that holds on with its route gone still rejoins, and
+		 * restarts (review of P3EH, 3). A network that never gave a router, a Hub on the same network, is left
+		 * alone as before (review of P3EI) */
+		if (!heard && (!probe_ready || route_link == link)) { probe_misses++; }
 		return;
 	}
 	struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr = router};
