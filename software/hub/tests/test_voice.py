@@ -2516,6 +2516,7 @@ class AssistantTests(unittest.TestCase):
                            ("I fell before breakfast. I'm fine now, no need to call the nurse.", False),
                            ("I fell, but I'm okay now. My leg hurts.", True), ("我摔倒了，不用叫人。", True),
                            ("我没事？我摔倒了。", True), ("I'm fine? I fell.", True), ("我没事。我摔倒了。", True),
+                           ("I fell and I can't walk. I'm fine to talk.", True), ("I fell. I'm okay with you calling the nurse.", True),
                            ("I was in pain two hours ago, but I feel fine now.", False),
                            ("我摔倒了，快叫人。", True), ("I fell. Please call the nurse.", True), ("我头晕，叫护士。", True)):
             for awake in (False, True):
@@ -2566,6 +2567,32 @@ class AssistantTests(unittest.TestCase):
                 self.assertIsNone(a.confirming_ms, (first, awake))
                 hear(a, after, 7000, lang)
                 self.assertNotIn(("spoken", "help"), act.done, (first, after, awake))
+
+    def test_a_no_to_calling_staff_while_asked_how_they_are_answers_it(self):
+        """Review of P3EB: asked how they are with "shall I call the staff?" waiting, "我没问题吧？不用。" was read unclear,
+        the question waited, and the "好的。" after it told staff; the installed Hub ended both."""
+        for said, after, lang in (("我没问题吧？不用。", "好的。", "zh"), ("我没问题吧？不用叫人。", "好的。", "zh"),
+                                  ("I'm okay? No need to call anyone.", "Okay.", "en")):
+            for model in (False, True):
+                a, act = self.assistant(understand_with_llm=model)
+                act.llm_answer = U.Meaning(U.HELP, source="llm") if model else None
+                a.care("care.check", CHECK, 0)
+                a.confirming_ms, a.confirm_pending = 4000, True
+                hear(a, said, 5000, lang)
+                self.assertIsNone(a.confirming_ms, (said, model))
+                self.assertNotIn(("spoken", "help"), act.done, (said, model))
+                self.assertIn(("spoken", "fine"), act.done, (said, model))   # the concern ends, as in the installed Hub
+                if model:
+                    continue   # (no Hub here ends it, and the stand-in model hears a call in every word, "好的" too)
+                hear(a, after, 7000, lang)
+                self.assertNotIn(("spoken", "help"), act.done, (said, after, model))
+        # a fall said, or staff asked for, still tells them
+        for said, lang in (("我摔倒了，不用。", "zh"), ("No, I fell.", "en"), ("不用？叫护士吧。", "zh")):
+            a, act = self.assistant()
+            a.care("care.check", CHECK, 0)
+            a.confirming_ms, a.confirm_pending = 4000, True
+            hear(a, said, 5000, lang)
+            self.assertIn(("spoken", "help"), act.done, said)
 
     def test_they_are_ok_before_the_confirmation_is_said_drops_it(self):
         a, act = self.assistant(understand_with_llm=True)

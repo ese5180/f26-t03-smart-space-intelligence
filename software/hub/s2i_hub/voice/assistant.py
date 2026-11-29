@@ -169,15 +169,15 @@ TIME_BEFORE = re.compile(r"\b(ago|earlier|this morning|last night|used to|before
 # Fine now, said of how they are ("I'm fine now", "我现在没事"): beside a fall, and no danger said now, the fall is one gone
 # by ("I fell last Friday. I'm fine now.", "I fell before breakfast. I'm fine now": review P3EA). A no to calling is not:
 # "我摔倒了，不用叫人" is still a fall
-FINE_NOW = re.compile(r"\bi'?m (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b|"
-                      r"\bi am (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b|"
+FINE_NOW = re.compile(r"\bi'?m (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b(?!\s+(to|with)\b)|"
+                      r"\bi am (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b(?!\s+(to|with)\b)|"
                       r"\bi feel (fine|ok|okay|better|good|alright|all right)\b|\bi got (back )?up\b|\bi'?m back up\b|"
                       r"(?<!不是)(?<!并非)没事|没关系|不要紧|没问题|没大碍|不碍事|(?<!不)还好|挺好|我很好|我挺好|好多了|起来了", re.I)
 # A piece of what was said with the mark that ends it ("我没事？", "I fell.")
 PIECE_MARKED = re.compile(r"[^,，、.。!！?？;；]+[,，、.。!！?？;；]*")
 # Danger said now ("I'm still on the floor", "I can't get up", "我还在地上", "起不来")
-STILL_DOWN = re.compile(r"\bstill (on the (floor|ground)|down|lying)|\b(can'?t|cannot|unable to) (get up|stand|move)\b|"
-                        r"还在地上|还躺在地|还倒在|起不来|站不起来|爬不起来|动不了", re.I)
+STILL_DOWN = re.compile(r"\bstill (on the (floor|ground)|down|lying)|\b(can'?t|cannot|unable to) (get up|stand|move|walk)\b|"
+                        r"还在地上|还躺在地|还倒在|起不来|站不起来|爬不起来|动不了|走不了|走不动", re.I)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -1327,6 +1327,19 @@ class Assistant:
             if verdict.kind == U.FINE:
                 self._refused()
             meaning, held = U.Meaning(U.UNCLEAR), True   # nor is the model asked to hear it again (review P3DO)
+        elif verdict is not None and verdict.kind == U.FINE and verdict.source != "as_before" and meaning.kind != U.HELP:
+            # (read as before, it is left as the installed Hub left it: "我没事？电视还开着。" then "叫吧。" tells staff)
+            # a no to "shall I call the staff?" answers that question, whatever the rules for how they are make of the
+            # rest ("我没问题吧？不用。", "I'm okay? No need to call anyone.": review P3EB), so no "好的" after it is a yes
+            # to it; how they are is still read by those rules, and asked again if they cannot place it, nor is the model
+            # asked to hear a call in what said no to one (it had "好的" after it tell staff). Said with how they are, fine
+            # ("我没问题吧？不用。", "I'm okay? No need to call anyone."), it ends the concern too, as the installed Hub heard
+            # it; a no of nothing about them ("不用找遥控器", "Don't call me by that name") only answers the question
+            self._refused()
+            held = True
+            if verdict.source != "taken_back" and meaning.kind in (U.UNCLEAR, U.NONE) and any(
+                    FINE_NOW.search(U.clean(piece)) for piece in PIECE_MARKED.findall(said)):
+                meaning = U.Meaning(U.FINE)
         by_rules = meaning.kind
         looked = self.looked
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said and not held:
