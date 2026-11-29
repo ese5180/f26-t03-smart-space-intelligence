@@ -159,8 +159,14 @@ AS_BEFORE = re.compile(r"\b(911|999|112|nine one one|9-1-1|9 1 1)\b|120|110|119|
                        r"救命|救我|救救|我需要帮助|快来人|来人|\b(drill|drills|exercise|training)\b|演练|演习|训练", re.I)
 # Words told of, not said now: from a video, a script or a lesson, or of another day ("In the video, the actor says, I
 # can't breathe.", "培训的时候，老师让我们说，我摔倒了。", "During yesterday's drill, I fell."): read as before too (P3DX)
-TOLD_OF = re.compile(r"\b(video|videos|movie|film|tv|television|actor|actress|script|yesterday|last (night|week|time|month|year)|"
-                     r"(days?|weeks?|months?|years?) ago)\b|视频|电视|电影|演员|台词|剧本|培训|课上|昨天|前天|上次|上回", re.I)
+TOLD_OF = re.compile(r"\b(video|videos|movie|film|tv|television|actor|actress|script|yesterday|last (night|week|time|month|year))\b|"
+                     r"视频|电视|电影|演员|台词|剧本|培训|课上|昨天|前天|上次|上回", re.I)
+# Some time before ("an hour ago", "earlier", "我一小时前", "早上"): read as before when said beside a fine or a no, and
+# no fall or feeling is said without it ("I fell an hour ago. I'm fine now.", but not "昨晚没事，我刚摔倒了。": P3DZ)
+TIME_BEFORE = re.compile(r"\b(ago|earlier|this morning|last night|used to|before lunch|before dinner)\b|昨晚|今早|早上|上午|"
+                         r"之前|以前|[0-9一二两三四五六七八九十几半]+\s*个?(秒钟?|分钟|小时|钟头|天|周|星期|月|年)(以|之)?前", re.I)
+# A piece of what was said with the mark that ends it ("No," of "No, I don't need anyone.", "No?")
+SAID_PIECE = re.compile(r"[^,，、.。!！?？;；]+[,，、.。!！?？;；]*")
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -817,6 +823,7 @@ class Assistant:
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
         overall = self._yes_or_no(" ".join(as_said)).kind if confirming else None
         as_before = self._read_as_before(said)
+        asked_first = False   # read as before, the first sentence asked: the sentences after it answer (review P3DZ)
         for n, clause in enumerate(parts):
             if self.interrupts != epoch or self.goodbyes != goodbyes:
                 # Something that matters more took the speaker, or another sentence sent it away, while a clause waited
@@ -842,12 +849,20 @@ class Assistant:
                     pieces = [("confirm_help", None)]
                     break
                 continue
-            if confirming and self.confirming_ms is not None and (n == 0 or not as_before):
+            if confirming and self.confirming_ms is not None and (n == 0 or not as_before or asked_first):
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
                 # a help word in it is no answer (review of 6f366f7). With an emergency number, a cry for help or a drill
                 # in it, or words told of, its first sentence is heard as before, asked as it was asked (review P3DY:
                 # "False alarm? The video is still playing." was no question, and the "Yes." after it told no one)
-                answer = self._as_before(as_said[n]) if as_before else self._yes_or_no(as_said[n])
+                if as_before and n > 0:   # after a first sentence asked, only a no answers, one piece at a time; a yes is
+                    # said to the question put again ("I'm fine? Help with the light." asks for the light: review P3DZ)
+                    answer = next((said for said in (self._as_before(piece) for piece in SAID_PIECE.findall(as_said[n]))
+                                   if said.kind == U.FINE), U.Meaning(U.NONE, source="as_before"))
+                else:
+                    answer = self._as_before(as_said[n]) if as_before else self._yes_or_no(as_said[n])
+                if as_before and n == 0 and answer.kind == U.NONE and U.asked(as_said[n]):
+                    asked_first = True   # "No? The video is on. No, don't call anyone.": the no after it answers
+                    asked_back = self._asked_back(as_said[n])   # "No?" with nothing after it: the question again
                 if answer.kind == U.NONE and answer.source == "wait":
                     put_off = True   # "Yes. Wait.": no answer yet, and nothing said to it (review P3DM)
                     continue
@@ -984,8 +999,8 @@ class Assistant:
         for someone ("No. Okay, please call the staff."); a no, or taking it back ("Please call the staff. No, don't
         bother.", "叫吧。算了。"), FINE with source "taken_back" after a yes; or putting it off ("Yes. Wait.", "No,
         wait.", "先等一下吧"), NONE with source "wait", which leaves it waiting. A plain "ok" after a no is a thank-you
-        ("不用。好的。"). A no or fine asked back ("不用？", "Yes please. No?") is no answer yet, unless a yes comes after it
-        ("No? Yes please.")."""
+        ("不用。好的。"). A no or fine asked back ("不用？", "Yes please. No?") is no answer yet, unless a clear yes or no
+        comes after it ("No? Yes please.", "不用？电视还开着。不用叫护士。": review P3DZ)."""
         if Assistant._read_as_before(said):
             return Assistant._as_before(said)
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
@@ -1023,7 +1038,7 @@ class Assistant:
             return U.Meaning(U.HELP)
         if last == "wait":
             return U.Meaning(U.NONE, source="wait")
-        if asked:
+        if last == "asked":
             return U.Meaning(U.NONE)
         if last == U.FINE:
             return U.Meaning(U.FINE, source="taken_back") if had_yes else U.Meaning(U.FINE)
@@ -1063,6 +1078,12 @@ class Assistant:
         said = said or ""
         if AS_BEFORE.search(said) or TOLD_OF.search(said) or QUOTE_AFTER.search(U.clean(said)):
             return True
+        if TIME_BEFORE.search(said):
+            pieces = [piece for piece in U.CLAUSE_BREAK.split(said) if piece.strip()]
+            if any(Assistant._one_answer(piece).kind == U.FINE or (U.FINE_WORDS.search(U.clean(piece)) and not U.asked(piece))
+                   for piece in pieces) and not any(
+                    Assistant._unwell(piece) and not TIME_BEFORE.search(piece) for piece in pieces):
+                return True   # "I fell an hour ago. I'm fine now.", "我一小时前摔倒了，现在没事，不用叫护士。"
         return any(Assistant._words_of_others(part) for part in U.clauses(said, as_said=True, full_stops=True))
 
     @staticmethod

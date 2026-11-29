@@ -552,7 +552,7 @@ class NotFineTests(unittest.TestCase):
                            ("不需要？我摔倒了", U.HELP), ("叫吧", U.HELP), ("快来，吃饭了", U.NONE), ("不用吧", U.NONE),
                            ("我没事么", U.NONE), ("不用叫人吧", U.NONE), ("好吧", U.HELP), ("No? Yes please.", U.HELP),
                            ("不用？请叫工作人员。", U.HELP), ("What? Yes.", U.HELP), ("No. Yes please.", U.HELP),
-                           ("No. Please call the staff.", U.HELP), ("No. No.", U.FINE), ("No? No.", U.NONE),
+                           ("No. Please call the staff.", U.HELP), ("No. No.", U.FINE), ("No? No.", U.FINE),
                            ("不用。不用？", U.NONE), ("No. Thanks.", U.FINE), ("不用。是的。", U.HELP),
                            # a yes taken back, a thank-you after a no, a hesitation before a yes (review P3DL)
                            ("Yes. Actually, don't call anyone.", U.FINE), ("Yes. Wait, don't call the staff.", U.FINE),
@@ -1624,6 +1624,7 @@ class AssistantTests(unittest.TestCase):
             for said, lang in (("No. No.", "en"), ("不用。", "zh"), ("不用。现在几点了？", "zh"),
                                ("Yes. Actually, don't call anyone.", "en"), ("是的。不用了。", "zh"), ("No thanks. Okay.", "en"),
                                ("不用。好的。", "zh"), ("Please call the staff. No.", "en"), ("请叫护士。算了，不用叫了。", "zh"),
+                               ("No? No.", "en"), ("不用？不用。", "zh"), ("不用？收音机还开着。不用叫护士。", "zh"),
                                ("Yes. Actually, no.", "en"), ("叫吧。算了。", "zh")):
                 a, act = asked_to_confirm(ended)
                 heard(a, said, 3000, ME, lang=lang)
@@ -1631,7 +1632,7 @@ class AssistantTests(unittest.TestCase):
                 self.assertIsNone(a.confirming_ms, (said, ended))
                 self.assertIsNotNone(a.refused_ms, (said, ended))
             # asked back, once the conversation is over too: asked again, and still waiting
-            for said, lang in (("不用？", "zh"), ("No?", "en"), ("不用。不用？", "zh"), ("No? No.", "en"), ("不用？不用。", "zh")):
+            for said, lang in (("不用？", "zh"), ("No?", "en"), ("不用。不用？", "zh")):
                 a, act = asked_to_confirm(ended)
                 before = len(act.done)
                 heard(a, said, 3000, ME, lang=lang)
@@ -2501,6 +2502,17 @@ class AssistantTests(unittest.TestCase):
                            ("I am not dizzy. No need to call 911.", False), ("I don't have trouble breathing. No ambulance.", False),
                            ("I am not dizzy. No need to call the nurse.", False), ("我不头晕。不用叫护士。", False),
                            ("In the video, the actor says, I can't breathe.", False), ("培训的时候，老师让我们说，我摔倒了。", False),
+                           # a fall gone by, fine now (review P3DZ)
+                           ("I fell an hour ago. I'm fine now.", False), ("I fell ten minutes ago. I'm okay now.", False),
+                           ("I fell an hour ago. I'm fine now. Please don't call the nurse.", False),
+                           ("I fell ten minutes ago. No need to call the nurse.", False),
+                           ("我一小时前摔倒了，现在没事，不用叫护士。", False), ("I fell earlier today. I'm fine now.", False),
+                           ("I fell an hour ago. I'm still on the floor.", True), ("I fell two days ago. Now I can't get up.", True),
+                           ("I used to get dizzy. I'm fine now.", False), ("我早上摔了一跤，现在没事了。", False),
+                           ("昨晚没事，我刚摔倒了。", True), ("I fell just a moment ago. I'm still down here.", True),
+                           ("I fell ten minutes ago. I still can't get up.", True),
+                           ("I fell a few minutes ago, but I'm okay now.", False), ("I fell a second ago. I'm up now and I'm fine.", False),
+                           ("I was in pain two hours ago, but I feel fine now.", False),
                            ("我摔倒了，快叫人。", True), ("I fell. Please call the nurse.", True), ("我头晕，叫护士。", True)):
             for awake in (False, True):
                 a, act = self.assistant()
@@ -2529,6 +2541,24 @@ class AssistantTests(unittest.TestCase):
                 self.assertIsNotNone(a.confirming_ms, (first, awake))
                 hear(a, yes, 7000, lang)
                 self.assertEqual(act.done.count(("spoken", "help")), 1, (first, yes, awake))
+        # asked back, then a no in the same breath: the no answers, and an "Okay." after it is no yes (review P3DZ)
+        for first, after in (("No? The video is on. No, don't call anyone.", "Okay."), ("不用？电视还开着。不用叫护士。", "好的。"),
+                             ("No? The video is on. No.", "Okay."), ("No? The TV is on. No, I don't need anyone.", "Okay."),
+                             ("不用？电视还开着。不用了。", "好的。"), ("No? The radio is on. No.", "Okay."),
+                             ("不用？收音机还开着。不用叫护士。", "好的。"), ("I'm fine? Help with the light.", None)):
+            for awake in (True,):
+                a, act = self.assistant()
+                a.confirming_ms, a.confirm_pending = 4000, True
+                if awake:
+                    a.awake_until = 20_000
+                lang = "en" if first.isascii() else "zh"
+                hear(a, first, 5000, lang)
+                if after is None:   # an errand after a question: no call (review P3DZ)
+                    self.assertNotIn(("spoken", "help"), act.done, first)
+                    continue
+                self.assertIsNone(a.confirming_ms, (first, awake))
+                hear(a, after, 7000, lang)
+                self.assertNotIn(("spoken", "help"), act.done, (first, after, awake))
 
     def test_they_are_ok_before_the_confirmation_is_said_drops_it(self):
         a, act = self.assistant(understand_with_llm=True)
