@@ -2572,7 +2572,9 @@ class AssistantTests(unittest.TestCase):
         """Review of P3EB: asked how they are with "shall I call the staff?" waiting, "我没问题吧？不用。" was read unclear,
         the question waited, and the "好的。" after it told staff; the installed Hub ended both."""
         for said, after, lang in (("我没问题吧？不用。", "好的。", "zh"), ("我没问题吧？不用叫人。", "好的。", "zh"),
-                                  ("I'm okay? No need to call anyone.", "Okay.", "en")):
+                                  ("I'm okay? No need to call anyone.", "Okay.", "en"),
+                                  ("I'm okay? Don't call my nurse.", "Okay.", "en"),      # review P3ED
+                                  ("I'm okay? No need to call my doctor.", "Okay.", "en")):
             for model in (False, True):
                 a, act = self.assistant(understand_with_llm=model)
                 act.llm_answer = U.Meaning(U.HELP, source="llm") if model else None
@@ -2591,7 +2593,11 @@ class AssistantTests(unittest.TestCase):
         for said, lang in (("I'm not sure I'm okay. Don't call anyone yet.", "en"),
                            ("I don't know if I'm okay. Don't call anyone yet.", "en"),
                            ("I'm okay? My legs feel weak. Don't call my daughter.", "en"), ("我没事吧？我也说不清。不用。", "zh"),
-                           ("不用找遥控器，我自己有。", "zh"), ("I'm fine, but don't call my daughter.", "en")):
+                           ("不用找遥控器，我自己有。", "zh"), ("I'm fine, but don't call my daughter.", "en"),
+                           # (review P3ED)
+                           ("I can't tell if I'm okay. No need to call anyone.", "en"),
+                           ("You think I'm fine? No need to call anyone.", "en"),
+                           ("I'm okay but my legs feel weak. Don't call anyone.", "en")):
             a, act = self.assistant()
             a.care("care.check", CHECK, 0)
             a.confirming_ms, a.confirm_pending = 4000, True
@@ -2605,6 +2611,22 @@ class AssistantTests(unittest.TestCase):
             a.confirming_ms, a.confirm_pending = 4000, True
             hear(a, said, 5000, lang)
             self.assertIn(("spoken", "help"), act.done, said)
+
+    def test_a_no_to_something_else_is_no_no_to_calling_staff(self):
+        """Reviews P3ED: "不用打开门，我自己开。", "不用打手电筒，我自己来。" and "不用找遥控器" were a no to "shall I call
+        the staff?", and the "叫吧。" after them told no one; the installed Hub told staff."""
+        for said in ("不用打开门，我自己开。", "不用打手电筒，我自己来。", "不用找遥控器，我自己有。"):
+            for awake in (True, False):
+                a, act = self.assistant()
+                a.confirming_ms, a.confirm_pending = 4000, True
+                if awake:
+                    a.awake_until = 20_000
+                hear(a, said, 5000, "zh")
+                self.assertIsNotNone(a.confirming_ms, (said, awake))
+                hear(a, "叫吧。", 7000, "zh")
+                self.assertIn(("spoken", "help"), act.done, (said, awake))
+        for said in ("不用打电话。", "不用给我打电话。", "别叫护士。", "不用找人。"):
+            self.assertEqual(Assistant._yes_or_no(said).kind, U.FINE, said)
 
     def test_they_are_ok_before_the_confirmation_is_said_drops_it(self):
         a, act = self.assistant(understand_with_llm=True)
