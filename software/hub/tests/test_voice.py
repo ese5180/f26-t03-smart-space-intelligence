@@ -546,8 +546,13 @@ class NotFineTests(unittest.TestCase):
         # and to "shall I call the staff?": asked back it still waits; a fall said outright is a yes
         for said, kind in (("不用？", U.NONE), ("No?", U.NONE), ("不用。", U.FINE), ("No.", U.FINE), ("No? I fell.", U.HELP),
                            ("不需要？我摔倒了", U.HELP), ("叫吧", U.HELP), ("快来，吃饭了", U.NONE), ("不用吧", U.NONE),
-                           ("我没事么", U.NONE), ("不用叫人吧", U.NONE), ("好吧", U.HELP)):
+                           ("我没事么", U.NONE), ("不用叫人吧", U.NONE), ("好吧", U.HELP), ("No? Yes please.", U.HELP),
+                           ("不用？请叫工作人员。", U.HELP), ("What? Yes.", U.HELP), ("No. Yes please.", U.HELP),
+                           ("No. Please call the staff.", U.HELP), ("No. No.", U.FINE), ("No? No.", U.NONE),
+                           ("不用。不用？", U.NONE), ("No. Thanks.", U.FINE), ("不用。是的。", U.HELP)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
+        self.assertEqual(U.clauses("No. Yes please.", as_said=True, full_stops=True), ["No.", "Yes please."])
+        self.assertEqual(U.clauses("No... Yes 3.5.", as_said=True, full_stops=True), ["No... Yes 3.5."])
         # put with "吧" or "么" to be agreed with, it is asked too; told to do something with "吧", it is not (review P3DJ)
         for said in ("不用吧", "不需要吧", "不用叫人吧", "我没事儿吧。", "我没问题吧", "我挺好吧", "我没事么", "不用麼",
                      "没事吧，关掉警报", "我没事儿吧关掉警报", "不用吧，关掉警报", "误报吧"):
@@ -1461,6 +1466,43 @@ class AssistantTests(unittest.TestCase):
             heard(a, "我感觉怪怪的", 1000, ME)
             heard(a, said, 3000, ME, lang=lang)
             self.assertIn(("spoken", "help"), act.done, said)
+
+    def test_a_yes_or_a_call_after_a_no_asked_back_tells_staff(self):
+        """Review P3DK: "No? Yes please." in one transcript was no answer, in the conversation and once it was over, and
+        "不用？请叫工作人员。" once it was over: staff were never told."""
+        thought = {"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""}
+
+        def asked_to_confirm(ended):
+            a, act = self.assistant(Act(thought=thought))
+            heard(a, "你好小i", 0, ME)
+            heard(a, "我感觉怪怪的", 1000, ME)
+            self.assertIsNotNone(a.confirming_ms)
+            act.thought = None   # the model heard that one call only
+            if ended:
+                a.awake_until = None   # the conversation is over; the question still waits
+            return a, act
+        for ended in (False, True):
+            for said, lang in (("No? Yes please.", "en"), ("不用？是的。", "zh"), ("我没事？叫吧。", "zh"), ("What? Yes.", "en"),
+                               ("什么？请叫工作人员。", "zh"), ("不用？请叫工作人员。", "zh"), ("No? Please call the staff.", "en"),
+                               ("No. Yes please.", "en"), ("No. Please call the staff.", "en"), ("No? I fell.", "en"),
+                               ("不用。是的。", "zh"), ("不用。请叫工作人员。", "zh")):
+                a, act = asked_to_confirm(ended)
+                heard(a, said, 3000, ME, lang=lang)
+                self.assertIn(("spoken", "help"), act.done, (said, ended))
+            for said, lang in (("No. No.", "en"), ("不用。", "zh"), ("不用。现在几点了？", "zh")):
+                a, act = asked_to_confirm(ended)
+                heard(a, said, 3000, ME, lang=lang)
+                self.assertNotIn(("spoken", "help"), act.done, (said, ended))
+                self.assertIsNone(a.confirming_ms, (said, ended))
+                self.assertIsNotNone(a.refused_ms, (said, ended))
+            # asked back, once the conversation is over too: asked again, and still waiting
+            for said, lang in (("不用？", "zh"), ("No?", "en"), ("不用。不用？", "zh"), ("No? No.", "en"), ("不用？不用。", "zh")):
+                a, act = asked_to_confirm(ended)
+                before = len(act.done)
+                heard(a, said, 3000, ME, lang=lang)
+                self.assertEqual([d[1] for d in act.done[before:] if d[0] == "say"], ["confirm_help"], (said, ended))
+                self.assertIsNotNone(a.confirming_ms, (said, ended))
+                self.assertIsNone(a.refused_ms, (said, ended))
 
     def test_waiting_for_yes_or_no_does_not_open_a_conversation(self):
         act = Act(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""})

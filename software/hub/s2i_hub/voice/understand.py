@@ -452,9 +452,16 @@ def filler(text):
 _CLAUSE = re.compile(r"([^。？！?!；;\n]+)([。？！?!；;\n]*)")
 
 
-def clauses(text, as_said=False):
+# An English full stop ending a sentence, with more said after it: not "...", "3.5" or one at the very end
+_FULL_STOP = re.compile(r"(?<![.\d])\.(?![.\d])(?=\s+\S)")
+
+
+def clauses(text, as_said=False, full_stops=False):
     """What was said, one sentence at a time: "呃，不需要。现在几点了？" is two requests. As said, each keeps the marks
-    that end it, so a "No?" is still asked (review P3DJ)."""
+    that end it, so a "No?" is still asked (review P3DJ). With full_stops, an English full stop ends a sentence too:
+    "No. Yes please." is a no taken back by a yes (review P3DK)."""
+    if full_stops:
+        text = _FULL_STOP.sub(".\n", text or "")
     parts = [(m.group(1).strip(), m.group(0).strip()) for m in _CLAUSE.finditer(text or "")]
     parts = [(bare, whole) for bare, whole in parts if bare and not filler(bare)]
     if not parts and text and not filler(text):

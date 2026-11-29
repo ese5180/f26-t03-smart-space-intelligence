@@ -716,7 +716,7 @@ class Assistant:
                     pieces = [("confirm_help", None)]
                     break
                 continue
-            if confirming and n == 0:
+            if confirming and self.confirming_ms is not None:
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
                 # a help word in it is no answer (review of 6f366f7)
                 answer = self._yes_or_no(as_said[n])
@@ -727,18 +727,24 @@ class Assistant:
                     if not self.alarm:   # "staff are told" and the siren speak for it (see _call_for_help)
                         pieces.append(("help", None))
                     break
+                if answer.kind == U.FINE and self._yes_or_no(" ".join(as_said)).kind != U.FINE:
+                    # taken back by the rest of what was said ("不用。是的。", "No? No.", "不用。不用？"): all of it
+                    # answers, as it does once the conversation is over (review P3DK)
+                    asked_back = True
+                    continue
                 if answer.kind == U.FINE:
                     self._refused()
                     first = answer
                     pieces.append(("ok", None))
                     continue
-                bare = U.clean(clause)
-                if U.asked(as_said[n]) and (U.FINE_WORDS.search(bare) or U.NO_WORDS.match(bare) or U.denies(bare)):
-                    # "不用？", "我没事吧": a no asked back is no answer, and it is not answered "好的" as talk either;
-                    # the question is put again below, unless the rest was answered (review P3DJ)
+                if self._asked_back(as_said[n]):
+                    # "不用？", "我没事吧": a no asked back is no answer, and it is not answered "好的" as talk either; the
+                    # next sentence is still heard as the answer ("No? Yes please.": review P3DK), and the question is
+                    # put again below unless the rest was answered (review P3DJ)
                     asked_back = True
                     continue
-                # anything else: the question still waits for its answer (sixth review)
+                # anything else: the question still waits for its answer, and the sentences after this one are heard
+                # as the answer too ("What? Yes.", "什么？请叫工作人员。": review P3DK; sixth review)
             if dismissed and U.by_rules(clause).kind not in AFTER_GOODBYE:
                 # After the goodbye only a call for help is heard; the model is asked only whether it is one
                 # ("拜拜。我胸口好闷": fourth review)
@@ -833,13 +839,42 @@ class Assistant:
         elif answer.kind == U.FINE:
             self._refused()
             self._say("ok", reply_lang)
+        elif any(self._asked_back(part) for part in U.clauses(said, as_said=True, full_stops=True)):
+            self.confirm_pending = True   # "不用？": asked back, the question is put again (review P3DK)
+            self._say_pieces([("confirm_help", None)], reply_lang, listen=False)
         return answer
 
     @staticmethod
     def _yes_or_no(said):
-        """The answer to "shall I call the staff?": yes, or nothing but distress, is HELP; fine or no is FINE; anything
-        else is no answer, and it still waits. Ordinary talk with a help word in it was a yes ("快来，吃饭了" after
-        "有人吗？", and after "不需要" too: review of 6f366f7)."""
+        """The answer to "shall I call the staff?", each sentence of it in turn, as said: a yes or a call in any of them
+        is HELP ("No? Yes please.", "不用？请叫工作人员。": review P3DK); otherwise a no or fine asked back in any of them
+        ("不用？", "没事吧。关掉警报") leaves it unanswered, as it keeps the alarm; otherwise a no in them is FINE."""
+        whole = Assistant._one_answer(said)
+        parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
+        if whole.kind == U.HELP or len(parts) < 2:
+            return whole
+        fine = asked = None
+        for part in parts:
+            one = Assistant._one_answer(part)
+            if one.kind == U.HELP:
+                return one
+            if one.kind == U.FINE:
+                fine = one
+            elif Assistant._asked_back(part):
+                asked = U.Meaning(U.NONE)
+        return asked or fine or whole
+
+    @staticmethod
+    def _asked_back(said):
+        """A no, or fine, asked back ("不用？", "我没事吧", "No?"): no answer to "shall I call the staff?" (review P3DJ)."""
+        bare = U.clean(said)
+        return U.asked(said) and bool(U.FINE_WORDS.search(bare) or U.NO_WORDS.match(bare) or U.denies(bare))
+
+    @staticmethod
+    def _one_answer(said):
+        """One sentence answering "shall I call the staff?": yes, or nothing but distress, is HELP; fine or no is FINE;
+        anything else is no answer, and it still waits. Ordinary talk with a help word in it was a yes ("快来，吃饭了"
+        after "有人吗？", and after "不需要" too: review of 6f366f7)."""
         if U.CONFIRM_YES.match(U.clean(said)) or U.distress_only(said):
             return U.Meaning(U.HELP)
         if U.FALLEN.search(U.clean(said)) and U.by_rules(said, asking=True).kind == U.HELP:
