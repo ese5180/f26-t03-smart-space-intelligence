@@ -82,20 +82,37 @@ ASIDE = re.compile(r"(\w+\s*){1,3}|[一-鿿]{1,4}", re.I)
 NO_IN_ASIDE = re.compile(r"\b(no|not|don'?t|never|nobody|nothing)\b|n'?t\b|[不别甭没]|\b(call|dial|ring|send|get)\b|[打拨叫喊派]", re.I)
 # Told of, not asked for: said after someone else's words ("The TV said, call 911.", "电视里有人喊，打120！",
 # "He said, please send an ambulance in the video.") (reviews P3DR-P3DT)
-QUOTE_END = re.compile(r"\b(said|says|say|yelled|yells|shouted|shouts|screamed|screams|told (me|us|him|her|them)|was like|goes|"
+QUOTE_END = re.compile(r"(原话是|原话|说的是|写的是)\s*$|\b(said|says|say|yelled|yells|shouted|shouts|screamed|screams|told (me|us|him|her|them)|was like|goes|"
                        r"asked|asks|read|reads|state|states|stated)\b(\s+\w+){0,8}\s*$|"
                        r"(喊|喊着|说|说着|说道|叫着|嚷|嚷着|写着|播|播着|问)\S{0,4}\s*$", re.I)
 # Urged on to call, the no in it no no to the call ("Don't wait to get a nurse.", "别犹豫，叫护士。")
 URGED = re.compile(r"\b(don'?t|do not)\s+(wait|hesitate|delay|take (too |so )?long|be (too |so )?(long|slow))\b|别犹豫|别等|不要犹豫|"
                    r"不要等|别拖|别耽误|别磨蹭", re.I)
 # The speaker getting someone themselves, not asking for it ("Don't wait here while I get my daughter.": review P3DT)
-BY_MYSELF = re.compile(r"(\b(i|i'?ll|i will|i'?m going to|i am going to|we|we'?ll|let me)\s*|\b(while|when|because|before|after|until)\b"
-                       r"[^,.!?]*|(?<![给帮让替叫])我(去|自己|来|先|要|会)?\s*)$", re.I)
+BY_MYSELF = re.compile(r"(\b(i|i'?ll|i will|i'?m going to|i am going to|we|we'?ll|let me)\s*|\b(while|when|because|before|after|until)\s+"
+                       r"(i|we)\b[^,.!?]*|(?<![给帮让替叫])我(去|自己|来|先|要|会)?\s*)$", re.I)
+# What makes the number a line, a room or a desk, after it in the same piece ("打110那边的分机", "120值班室")
+LINE_AFTER = re.compile(r"^\s*(那边的|这边的|那里的|的|号|这个|那个)?\s*(分机|房间|病房|值班室|号房|前台|总机|办公室|科室|护士站)|"
+                        r"^\s*(extension|ext|room|reception|desk|office|line)\b", re.I)
+# A no said before "and", which goes on to the next thing too ("Don't go and call 911.", "Don't pick up the phone and ...")
+NO_BEFORE_AND = re.compile(r"\b(don'?t|do not|never|no need to)\b|不要|不用|别(?![人的处])|甭|没|不会|不能", re.I)
+# Where they are, said beside a cry for help ("I need help. I'm in room 112.", "帮帮我，我在卫生间")
+WHERE_I_AM = re.compile(r"(i'?m|i am|we'?re|we are)\s+(in|at|on)\b.*|(我|我们)(现在)?在\S{1,8}", re.I)
 # Said to be a drill, in a piece of its own ("这是演练，打120。"); "not a drill" is no drill (review P3DT)
-A_DRILL = re.compile(r"(this is|it'?s|it is|that'?s)( just| only)? (a |an )?(drill|test|exercise|practice)|"
-                     r"(这是|这只是|只是|这是在)(演练|演习|测试|练习|训练)", re.I)
+A_DRILL = re.compile(r"(?!.*\b(not|no)\b)(?!.*n't)(?!.*不)((this is|it'?s|it is|that'?s)( just| only)? (a |an )?(fire |practice |training )?"
+                     r"(drill|test|exercise|practice)\b.*|we'?re (doing|having|running|in) (a |an )?(fire |practice )?"
+                     r"(drill|exercise|practice)\b.*|for the (training )?(exercise|drill|practice|demonstration|demo)\b.*|"
+                     r"(这是|这只是|只是|这是在|现在在|正在|我们在)(搞|做)?(演练|演习|测试|练习|训练).*)", re.I)
+# Someone else's words, said to be so after them ("Call 911. That's what he said.", "这是他说的")
+QUOTE_AFTER = re.compile(r"that'?s what (he|she|they|someone|somebody|the \w+) (said|says|told \w+|yelled)|"
+                         r"这是(他|她|别人|老师|医生|护士)\S{0,3}(说|喊)的", re.I)
+# A no about how to do it, not about the call after "and" ("Don't panic and call 911.", "Do not hang up and call 911.")
+CALM = re.compile(r"\b(panic|worry|hang up|freak out|rush|be afraid|be scared)\b|着急|慌|害怕|担心|紧张|挂", re.I)
+# Not now, but when something else happens ("When I ask, please call the nurse.", "等我说了再叫护士")
+LATER = re.compile(r"\s*((when|once|after|whenever|as soon as)\b[^,，]*[,，]|(等|等到|待会|明天|以后)[^，,]*[，,])", re.I)
 # A cry for help said on its own ("I need help, don't call my daughter.", "帮帮我"): staff are told (review P3DR)
-CRY = re.compile(r"((please|someone|somebody)\s+)*(help( me| us)?( please)?|i need help|i need some help|somebody help( me)?)|"
+CRY = re.compile(r"((please|someone|somebody)\s+)*(help( me| us)?( please)?|i need help|i need some help|i need your help|"
+                 r"can you help me|could you help me|somebody help( me)?)|救命啊?|"
                  r"帮帮我|救救我|救我|我需要帮助|快来人|来人啊?|快来人啊", re.I)
 QUOTE_BY_ME = re.compile(r"^\s*(i\s+(just\s+)?(said|say|told you|am saying|'m saying)|我\s*(刚才|刚|都)?\s*(说|说了|喊|跟你说))\s*$", re.I)
 # The number said on its own, as the whole of what is said, thanks or please beside it ("911, please.", "Please, 911.",
@@ -104,14 +121,15 @@ NUMBER_ALONE = re.compile(r"\W*((please|ok|okay)\W+)*(911|999|112|nine one one|9
                           r"((please|now|quick|quickly|hurry|thank you|thanks)\W*)*", re.I)
 # A call said not to be made, words between the no and the call ("别帮我打120", "不用由你帮我打120", "Don't get someone to
 # call 911": review P3DQ)
-NEG_CALL = re.compile(r"(不要|不用|别|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打|拨|叫|喊|派|找)|"
+NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打|拨|叫|喊|派|找)|"
                       r"\b(don'?t|do not|never|no need to)\b(?!\s+(forget|hesitate|wait|delay|take|be\s))[^,.!?]{0,30}?(\b(call|dial|ring)\b|"
                       r"\b(get|send|fetch)\s+(me\s+|us\s+)?(someone|somebody|anyone|anybody|a nurse|the nurse|nurses|the staff|"
                       r"staff|help|an ambulance|a doctor|the doctor|my \w+)\b)", re.I)
 # What may end a piece that only takes it back or puts it off ("先等一下吧", "算了吧", "不用了啊")
 HELD_TAIL = re.compile(r"(吧|啊|呀|了|哦|嘛|呢)+$")
 # Said only to be polite beside taking it back or putting it off ("算了，谢谢。", "先等等，好吗？")
-POLITE_TAG = re.compile(r"^(谢谢(你|您)?|谢了|多谢|thanks|thank you|thanks a lot|please|拜托|好吗|好不好|可以吗|行吗|行不行|"
+POLITE_TAG = re.compile(r"^(谢谢(你|您)?|谢了|多谢|thanks|thank you|thanks a lot|please|拜托(了|你了)?|求你了|求求你了?|好吗|好不好|"
+                        r"可以吗|行吗|行不行|"
                         r"ok|okay|alright|all right|好|好的|行)$", re.I)
 # Taking back the call, said on its own after a yes ("叫吧。算了。", "Yes. Actually, no."): a no (review P3DM)
 TAKEN_BACK = re.compile(r"^(那)?(算了|算了吧|还是算了|那就算了|先不用了|不叫了|别叫了)$|^(actually|no|wait|oh)?\s*(no|nope)\s*"
@@ -952,7 +970,18 @@ class Assistant:
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
         parts = [piece for part in parts for piece in Assistant._yes_said_last(part)]
         last, asked, had_yes = None, False, False
+        if any(A_DRILL.fullmatch(U.clean(part).strip()) for part in parts):
+            unwell = any(Assistant._unwell(piece) for part in parts for piece in U.CLAUSE_BREAK.split(part) if piece.strip())
+            return U.Meaning(U.HELP) if unwell else U.Meaning(U.NONE)   # "This is a drill. Call 911." (review P3DU)
+        if any(QUOTE_AFTER.search(U.clean(part)) for part in parts) and not any(
+                Assistant._unwell(piece) for part in parts for piece in U.CLAUSE_BREAK.split(part) if piece.strip()):
+            return U.Meaning(U.NONE)   # "Someone yelled. Call 911. That's what he said." (review P3DU)
+        before = None
         for part in parts:   # a sound of hesitation is left out: "嗯？叫吧。" is "叫吧" (review P3DL)
+            quoted = before is not None and Assistant._words_of_others(before)
+            before = part
+            if quoted and not any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(part) if piece.strip()):
+                continue   # "老师在课上说。打120。": what was said by someone else (review P3DU)
             if Assistant._cannot_wait(part, said):
                 return U.Meaning(U.HELP)
             if CRY.fullmatch(U.clean(part)):
@@ -1014,7 +1043,7 @@ class Assistant:
         bare = U.clean(tail)
         asks = (U.CONFIRM_YES.match(bare) and not U.POLITE_YES.match(bare)) or (
             STAFF_ASKED.search(tail) and not NEG_CALL.search(tail))   # "Don't call my son, call the staff." (review P3DQ)
-        asks = asks and (U.CONFIRM_YES.match(bare) or Assistant._asks_someone(tail))
+        asks = asks and (U.CONFIRM_YES.match(bare) or Assistant._asks_someone(tail)) and not LATER.match(head + sep)
         if sep and head.strip() and asks:
             return [head + sep, tail]
         return [part]
@@ -1044,13 +1073,21 @@ class Assistant:
         text = CALL_COMMA.sub(r"\1 ", (said or "").replace("’", "'").lower())
         for sentence in re.split(r"[.!?;。！？；]+", text):
             # each thing asked for in turn: "turn it off and call 911" (review P3DT)
-            pieces = re.split(r"\s*[,，、:：]\s*|\s+(?:and then|and|then)\s+|然后|再", sentence)
+            cut = re.split(r"(\s*[,，、:：]\s*|\s+(?:and then|and|then)\s+|然后)", sentence)
+            pieces, joins = cut[::2], [""] + cut[1::2]
             if any(A_DRILL.fullmatch(piece.strip()) for piece in pieces):
                 continue   # "这是演练，打120。" (review P3DT)
             for n, piece in enumerate(pieces):
-                if EMERGENCY_START.match(ASKING_PREFIX.sub("", piece.strip())) and not Assistant._left_open(pieces[:n]) \
-                        and not Assistant._quoted(pieces[:n]):
-                    return True
+                asked_for = ASKING_PREFIX.sub("", piece.strip())
+                found = EMERGENCY_START.match(asked_for)
+                if not found or LINE_AFTER.search(asked_for[found.end():]):
+                    continue   # "打110那边的分机。" (review P3DU)
+                if Assistant._left_open(pieces[:n]) or Assistant._quoted(pieces[:n]):
+                    continue
+                if n and not re.search(r"[,，、:：]", joins[n]) and NO_BEFORE_AND.search(pieces[n - 1]) \
+                        and not CALM.search(pieces[n - 1]):
+                    continue   # "Don't go and call 911.": one no for both (review P3DU)
+                return True
         return False
 
     @staticmethod
@@ -1060,7 +1097,7 @@ class Assistant:
             piece = piece.strip()
             if Assistant._aside(piece):
                 continue
-            return bool(NEG_OPEN.search(piece))
+            return bool(NEG_OPEN.search(piece)) and not CALM.search(piece)
         return False
 
     @staticmethod
@@ -1098,6 +1135,12 @@ class Assistant:
         return bool(parts) and all(U.call_alone(part) for part in parts)
 
     @staticmethod
+    def _words_of_others(sentence):
+        """A sentence ending in someone else's "said", "喊" and the like, not "I said", bringing in the next one."""
+        bare = U.clean(sentence).strip()
+        return bool(QUOTE_END.search(bare)) and not QUOTE_BY_ME.search(bare)
+
+    @staticmethod
     def _asks_someone(said):
         """Someone asked for by name or role, not got by the speaker themselves ("while I get my daughter": review P3DT)."""
         return any(not BY_MYSELF.search(said[:found.start()]) for found in STAFF_ASKED.finditer(said))
@@ -1111,7 +1154,15 @@ class Assistant:
         if not any(CRY.fullmatch(U.clean(piece)) for piece in pieces):
             return False
         return all(CRY.fullmatch(U.clean(piece)) or NEG_CALL.search(piece) or POLITE_TAG.match(U.clean(piece))
-                   or Assistant._unwell(piece) for piece in pieces)
+                   or Assistant._unwell(piece) or WHERE_I_AM.fullmatch(U.clean(piece)) or TAKEN_BACK.match(U.clean(piece))
+                   or U.CONFIRM_YES.match(U.clean(piece)) or Assistant._asks_someone(piece)
+                   or Assistant._plain_no(piece) for piece in pieces)
+
+    @staticmethod
+    def _plain_no(piece):
+        """A no or fine said on its own, with nothing else asked for in it ("不用了", "No thanks")."""
+        bare = U.clean(piece)
+        return bool(U.NO_WORDS.match(bare) or U.FINE_WORDS.fullmatch(bare) or U.by_rules(piece, asking=True).kind == U.FINE)
 
     @staticmethod
     def _unwell(piece):
@@ -1146,6 +1197,8 @@ class Assistant:
             return U.Meaning(U.FINE)   # "算了", "算了吧", "Actually, no.", "never mind", not asked (review P3DM)
         if Assistant._call_refused(core) and not U.asked(said):
             return U.Meaning(U.FINE)   # "别帮我打120。": the call said not to be made (review P3DQ)
+        if LATER.match(core):
+            return U.Meaning(U.NONE)   # "When I ask, please call the nurse.": not now (review P3DU)
         if STAFF_ASKED.search(core) and not Assistant._asks_someone(core) and not U.CONFIRM_YES.match(bare):
             return U.Meaning(U.NONE)   # "I'll call the nurse myself.": no yes to calling staff (review P3DT)
         if Assistant._asks_someone(core) and not NEG_CALL.search(core) and not U.asked(said) and URGED.search(core):

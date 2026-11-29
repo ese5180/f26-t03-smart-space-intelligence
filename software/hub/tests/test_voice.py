@@ -645,7 +645,23 @@ class NotFineTests(unittest.TestCase):
                            ("The caller said very quietly from the hallway, call 911, and hung up.", U.NONE),
                            ("Call 911 for the instructor in the training room.", U.HELP),
                            ("The video is on, turn it off and call 911.", U.HELP), ("不在演练，真的要打120！", U.HELP),
-                           ("别忘给我叫个护士。", U.HELP)):
+                           ("别忘给我叫个护士。", U.HELP),
+                           # one no for two things joined by "and", "再" as "again", a drill said in a sentence of its own,
+                           # a line further after the number, someone else doing it after "before", where they are (review P3DU)
+                           ("Don't go and call 911.", U.FINE), ("Don't pick up the phone and call 911.", U.FINE),
+                           ("我不会再打120。", U.NONE), ("我没让你再打120。", U.NONE), ("This is a drill. Call 911.", U.NONE),
+                           ("这是演练。打120。", U.NONE), ("打110那边的分机。", U.NONE), ("打120值班室。", U.NONE),
+                           ("Turn it off and call 911.", U.HELP), ("把灯打开，然后打120！", U.HELP),
+                           ("Before you leave please call the nurse.", U.HELP), ("I need help. I'm in room 112.", U.HELP),
+                           ("This is a drill. I fell and I can't get up.", U.HELP), ("请打120。", U.HELP),
+                           ("快打120我在卧室。", U.HELP), ("Do not hang up and call 911.", U.HELP),
+                           ("Don't panic and call 911.", U.HELP), ("不要着急然后打120。", U.HELP), ("帮帮我，拜托了。", U.HELP),
+                           ("We're doing a fire drill, call 911.", U.NONE), ("This is a drill with the new system, call 911.", U.NONE),
+                           ("For the training exercise, call 911.", U.NONE), ("现在在演练，打120。", U.NONE),
+                           ("We're not on a drill, please call 911.", U.HELP), ("That was a drill; this is real, call 911.", U.HELP),
+                           ("I need your help. Please close the curtains.", U.NONE), ("救命。帮我开灯。", U.NONE), ("救命！", U.HELP),
+                           ("When I ask, please call the nurse.", U.NONE), ("Someone yelled. Call 911. That's what he said.", U.NONE),
+                           ("别人的原话是：打120。", U.NONE), ("老师在课上说。打120。", U.NONE), ("Someone yelled. I fell.", U.HELP)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules")):
             self.assertEqual(Assistant._yes_or_no(said).source, source, said)
