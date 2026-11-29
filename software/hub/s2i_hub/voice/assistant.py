@@ -85,7 +85,7 @@ NO_IN_ASIDE = re.compile(r"\b(no|not|don'?t|never|nobody|nothing)\b|n'?t\b|[不�
 # "He said, please send an ambulance in the video.") (reviews P3DR-P3DT)
 QUOTE_END = re.compile(r"(原话是|原话|说的是|写的是)\s*$|\b(said|says|say|yelled|yells|shouted|shouts|screamed|screams|told (me|us|him|her|them)|was like|goes|"
                        r"asked|asks|read|reads|state|states|stated)\b(\s+\w+){0,8}\s*$|"
-                       r"(喊|喊着|说|说着|说道|叫着|嚷|嚷着|写着|播|播着|问(?!题))\S{0,4}\s*$", re.I)
+                       r"((喊|嚷)(着|道|了|起来)?|(说|说着|说道|叫着|写着|播|播着|问(?!题))\S{0,4})\s*$", re.I)
 # Urged on to call, the no in it no no to the call ("Don't wait to get a nurse.", "别犹豫，叫护士。")
 URGED = re.compile(r"\b(don'?t|do not)\s+(wait|hesitate|delay|take (too |so )?long|be (too |so )?(long|slow))\b|别犹豫|别等|不要犹豫|"
                    r"不要等|别拖|别耽误|别磨蹭", re.I)
@@ -127,7 +127,7 @@ NUMBER_ALONE = re.compile(r"\W*((please|ok|okay)\W+)*(911|999|112|nine one one|9
                           r"((please|now|quick|quickly|hurry|thank you|thanks)\W*)*", re.I)
 # A call said not to be made, words between the no and the call ("别帮我打120", "不用由你帮我打120", "Don't get someone to
 # call 911": review P3DQ)
-NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打(?!开|扫|字|针)(?=\S{0,3}(电话|手机|座机|总机|分机|给|1[012][09]|9\s*1\s*1|\d|人|护士|医生))|拨(?!开)(?=\S{0,3}(电话|手机|号|总机|分机|给|1[012][09]|9\s*1\s*1|\d))|叫|喊|派|找(?=\S{0,3}(人|护士|工作人员|医生|大夫|护工|家人|儿子|女儿|老伴)))|"
+NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打(?!开|扫|字|针)(?=\S{0,3}(电话|手机|座机|总机|分机|给|1[012][09]|9\s*1\s*1|\d|人|护士|医生))|拨(?!开)(?=\S{0,3}(电话|手机|号|总机|分机|给|1[012][09]|9\s*1\s*1|\d))|叫|喊(?=\S{0,3}(人|护士|工作人员|医生|大夫|护工|家人|儿子|女儿|老伴|救护车|120|110))|派|找(?=\S{0,3}(人|护士|工作人员|医生|大夫|护工|家人|儿子|女儿|老伴)))|"
                       r"\b(don'?t|do not|never|no need to)\b(?!\s+(forget|hesitate|wait|delay|take|be\s))[^,.!?]{0,30}?(\b(call|dial|ring)\b|"
                       r"\b(get|send|fetch)\s+(me\s+|us\s+)?(someone|somebody|anyone|anybody|a nurse|the nurse|nurses|the staff|"
                       r"staff|help|an ambulance|a doctor|the doctor|my \w+)\b)", re.I)
@@ -175,6 +175,10 @@ FINE_NOW = re.compile(r"\bi'?m (really |totally |actually |quite )?(fine|okay|ok
                       r"(?<!不是)(?<!并非)没事|没关系|不要紧|没问题|没大碍|不碍事|(?<!不)还好|挺好|我很好|我挺好|好多了|起来了", re.I)
 # A no that begins what is said ("不用？", "No?", "Don't?"): asked, it is a no asked back, not how they are (P3EE)
 REFUSAL_START = re.compile(r"^(不用|不要|不需要|不必|没必要|别|甭|no|nope|don'?t|do not|no need)\b|^(不用|不要|不需要|不必|没必要|别|甭)", re.I)
+# Nothing but how they are, asked of themselves ("I'm okay?", "Am I okay?", "我没事吧？", "我还好吗？"): with anything else
+# in it (a call, a wait, a fall) it is not left out (review P3EF)
+SELF_ONLY = re.compile(r"(so |then |and )?(i'?m|i am|am i) (really |still |actually )?(okay|ok|fine|alright|all right|good)( now)?"
+                       r"( right)?|(那|那么)?我?(现在)?(还|真的|应该)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢|吧吗)?", re.I)
 # How they are, asked of themselves ("Am I okay?", "我还好吗？")
 SELF_ASKED = re.compile(r"\bam i (really |still )?(okay|ok|fine|alright|all right|good)\b|我(还|真的)?好(吗|吧|么)|"
                         r"没事(吧|吗|么)|没问题(吧|吗|么)", re.I)
@@ -1116,8 +1120,7 @@ class Assistant:
         """A question about how they are themselves ("I'm okay?", "我没事吧？", "我还好吗？"), not a no asked back ("不用？",
         "No?") nor a call refused: it answers nothing about calling staff."""
         bare = U.clean(part)
-        return (U.asked(part) and bool(FINE_NOW.search(bare) or SELF_ASKED.search(bare)) and not U.NO_WORDS.match(bare)
-                and not NEG_CALL.search(part) and not REFUSAL_START.match(bare))
+        return U.asked(part) and bool(SELF_ONLY.fullmatch(bare))
 
     @staticmethod
     def _danger_now(piece):

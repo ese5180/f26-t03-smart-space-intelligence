@@ -106,7 +106,8 @@ HELP_WORDS = re.compile(r"(他|她|人|老人|奶奶|爷爷|姥姥|姥爷|外婆
 # Having fallen is a call only when nothing in the sentence says they are fine: "我摔了一下，没事" is an answer.
 FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|滑倒|晕倒|昏倒|滑了一跤|"
                     r"(我|他|她|老人|人)(还|一直)?(倒|躺|摔|在)在?地(上|板)|(床|椅子|沙发|凳子|马桶)上(摔|掉|滑)(下来|了)|"
-                    r"i fell(?! asleep| for| in love| behind)|i'?ve fallen|i have fallen|i fainted|i slipped|"
+                    r"i (just |have just |'ve just )?fell(?! asleep| for| in love| behind)|i'?ve (just )?fallen|i have (just )?fallen|"
+                    r"i (just )?fainted|i (just )?slipped|"
                     r"i('ve| have)? had a fall(?! (last|in|when|a few|years|months|weeks|ago|before|once))|"
                     r"i'?m (still |lying )?on the (floor|ground(?! floor))|i am (still |lying )?on the (floor|ground(?! floor))|"
                     r"転んだ|넘어졌", re.I)

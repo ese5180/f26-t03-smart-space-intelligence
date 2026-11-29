@@ -2629,6 +2629,28 @@ class AssistantTests(unittest.TestCase):
                 self.assertNotIn(("spoken", "help"), act.done, (said, awake))
         for said in ("Yes please. I'm okay?", "叫吧。我没事吧？"):
             self.assertEqual(Assistant._yes_or_no(said).kind, U.HELP, said)
+        # with anything else in it, a call, a fall or a wait still counts (review P3EF)
+        for said, yes in (("No need. I'm okay but can you call a nurse?", "Yes."), ("No need. I'm okay? I just fell.", "Yes."),
+                          ("No need. I'm okay after I fell, right?", "Yes."), ("不用喊我的名字，我听见了。", "叫吧。")):
+            for awake in (True, False):
+                a, act = self.assistant()
+                a.confirming_ms, a.confirm_pending = 4000, True
+                if awake:
+                    a.awake_until = 20_000
+                lang = "en" if said.isascii() else "zh"
+                hear(a, said, 5000, lang)
+                hear(a, yes, 7000, lang)
+                self.assertIn(("spoken", "help"), act.done, (said, awake))
+        for said, no in (("Yes please. I'm okay, can we wait?", "No."), ("叫吧。要是我现在还好就不用吧？", "不用。")):
+            for awake in (True, False):
+                a, act = self.assistant()
+                a.confirming_ms, a.confirm_pending = 4000, True
+                if awake:
+                    a.awake_until = 20_000
+                lang = "en" if said.isascii() else "zh"
+                hear(a, said, 5000, lang)
+                self.assertNotIn(("spoken", "help"), act.done, (said, awake))
+        self.assertEqual(Assistant._yes_or_no("不用喊护士。").kind, U.FINE)
         for said in ("不用。不用？", "Yes please. No?"):   # a no asked back is still no answer
             self.assertEqual(Assistant._yes_or_no(said).kind, U.NONE, said)
 
