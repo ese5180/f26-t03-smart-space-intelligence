@@ -575,25 +575,38 @@ class NotFineTests(unittest.TestCase):
                            ("Call my doctor. Never mind.", U.FINE), ("Call my caregiver. Never mind.", U.FINE),
                            ("Yes please. No?", U.NONE), ("叫吧。不用吧？", U.NONE), ("Please call the staff. No, I'm fine.", U.FINE),
                            ("No thanks, it's not an emergency.", U.NONE), ("Don't call an ambulance. I'm fine.", U.FINE),
-                           ("Don't call 911.", U.NONE), ("不要打120。", U.NONE),
+                           ("Don't call 911.", U.FINE), ("不要打120。", U.FINE),
                            ("Please call the staff. No, please don't.", U.FINE),
                            ("Please call the staff. No, I don't need anyone.", U.FINE), ("请叫工作人员。算了，谢谢。", U.FINE),
                            ("是的。先等等，好吗？", U.NONE), ("Yes. Hold on, let me think.", U.NONE), ("Yes. Not right now.", U.NONE),
                            ("Call 911, I need a nurse. No.", U.HELP), ("算了吧？", U.NONE),
                            # an emergency number as a room, a no on the emergency call only (review P3DO)
                            ("I'm in room 112.", U.NONE), ("No. My room number is 911.", U.FINE),
-                           ("You don't have to call 911.", U.NONE), ("You don't need to call 911.", U.NONE),
+                           ("You don't have to call 911.", U.FINE), ("You don't need to call 911.", U.FINE),
                            ("Call 911, don't call my son.", U.HELP), ("打120，别叫我儿子。", U.HELP), ("叫个救护车。", U.HELP),
-                           ("Someone call 911!", U.HELP), ("911, please.", U.HELP), ("现在不用马上打120。", U.NONE),
-                           ("不用让别人打120。", U.NONE), ("I saw 911 on the TV.", U.NONE),
+                           ("Someone call 911!", U.HELP), ("911, please.", U.HELP), ("现在不用马上打120。", U.FINE),
+                           ("不用让别人打120。", U.FINE), ("I saw 911 on the TV.", U.NONE),
                            # a room or a line by number, a no with a pause or words between (review P3DP)
                            ("Call room 112.", U.NONE), ("Dial extension 112.", U.NONE), ("Room number: 112.", U.NONE),
                            ("My room number is, 112.", U.NONE), ("我的房号是，112。", U.NONE),
                            ("Don't, please, call 911.", U.NONE), ("Do not, under any circumstances, call 911.", U.NONE),
-                           ("先不用你给我马上打120。", U.NONE), ("Don't call my son, call 911.", U.HELP),
+                           ("先不用你给我马上打120。", U.FINE), ("Don't call my son, call 911.", U.HELP),
                            ("Please send an ambulance.", U.HELP), ("快叫一辆救护车。", U.HELP), ("911!", U.HELP),
                            ("I'm in room... 112.", U.NONE), ("My room number? 112.", U.NONE), ("Please call, 911.", U.HELP),
-                           ("Call nine one one.", U.HELP), ("I don't think we need to call 911.", U.NONE)):
+                           ("Call nine one one.", U.HELP), ("I don't think we need to call 911.", U.FINE),
+                           # a call asked of someone else, a no on two calls, one only told of; a no left open before a
+                           # pause; the number with please or thanks (review P3DQ)
+                           ("Don't get someone to call 911.", U.FINE), ("不要叫人打120。", U.FINE), ("别派人叫救护车。", U.FINE),
+                           ("Do not call 911 or send an ambulance.", U.FINE),
+                           ("They promised to send an ambulance yesterday.", U.NONE), ("护士刚才说会派一辆救护车。", U.NONE),
+                           ("这里每天都来救护车。", U.NONE), ("You don't need to, right now, call 911.", U.NONE),
+                           ("不用由你帮我打120。", U.FINE), ("别帮我打120。", U.FINE), ("Don't call my son, call the staff.", U.HELP),
+                           ("Please, 911.", U.HELP), ("911! Thank you.", U.HELP),
+                           ("Call 9-1-1.", U.HELP), ("I don't know what to do, call 911!", U.HELP),
+                           ("I need you to call 911.", U.HELP), ("快派一辆救护车。", U.HELP),
+                           ("Get someone to call 911.", U.HELP), ("叫别人打120。", U.HELP), ("Call 911 Main Street.", U.NONE),
+                           ("Don't, if at all possible, call 911.", U.NONE), ("不要，打120。", U.NONE),
+                           ("不要叫我儿子，打120。", U.HELP)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules")):
             self.assertEqual(Assistant._yes_or_no(said).source, source, said)
