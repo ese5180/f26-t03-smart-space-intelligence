@@ -50,35 +50,55 @@ STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|�
 # and one only told of ("They promised to send an ambulance yesterday.", "护士刚才说会派一辆救护车。") are not (review
 # P3DQ).
 EMERGENCY_START = re.compile(r"^((call|dial|ring|phone)\s+(911|999|112|nine one one|9-1-1|9 1 1)"
-                             r"(?=\s*($|please|now|right now|quick|quickly|immediately|for me|and\b|or\b))|"
+                             r"(?=\s*($|please|now|right now|right away|asap|quick|quickly|immediately|for\b|and\b|or\b))|"
                              r"(call|get|send)\s+((me|us|her|him|them)\s+)?(an?\s+)?ambulances?\b|"
-                             r"(打|拨|叫|喊)\s*(个|一个|一辆|辆|一下)?\s*(120|110|119|救护车)|(派|送)\s*(一)?(辆|个)?\s*救护车)", re.I)
+                             r"(打|拨|叫|喊)\s*(个|一个|一辆|辆|一下)?\s*((120|110|119)(?![\d号房分室楼层间栋座床])|救护车)|"
+                             r"(派|送)\s*(一)?(辆|个)?\s*救护车)", re.I)
 # What asks it of someone, before the call ("please", "someone", "could you", "快", "帮我", "你")
 ASKING_PREFIX = re.compile(r"^((please|quick|quickly|hurry|someone|somebody|anyone|anybody|you|just|now|right now|go|ok|okay|"
                            r"so|then|can you|could you|would you|will you|can someone|could someone|would someone|"
                            r"will someone|i need you to|i want you to|you need to|you have to|you should|you must|快点|快|"
-                           r"get someone to|get somebody to|have someone|tell someone to|ask someone to|"
-                           r"赶紧|赶快|马上|立刻|现在|请|麻烦你|麻烦|帮我|帮忙|给我|你们|你|快去|去|先|能不能|可不可以|你能|"
+                           r"(ask|tell|get|have) (someone|somebody|anyone|anybody)( to)?|don'?t forget to|do not forget to|"
+                           r"remember to|don'?t hesitate to|feel free to|go ahead and|别忘了|别忘记|不要忘了|不要忘记|记得|"
+                           r"赶紧|赶快|马上|立刻|现在|请您|请|麻烦您|麻烦你|麻烦|劳驾|帮我|帮忙|给我|你们|您|你|快去|去|先|能不能|"
+                           r"可不可以|你能|"
                            r"我要你|拜托|叫别人|让别人|叫人|找人|让人|喊人)\s*)+", re.I)
 # "call, 911" is one call ("Please call, 911.")
 CALL_COMMA = re.compile(r"\b(call|dial|ring|phone)\s*,\s*(?=(911|999|112|nine one one|9-1-1|9 1 1)\b)", re.I)
 # A no left open before a pause, so the call after the pause is what it says no to ("Don't, please, call 911.", "Do not,
 # under any circumstances, call 911.", "You don't need to, right now, call 911."): not one said whole ("I don't know
 # what to do, call 911!", "I'm not sure, call 911.") (reviews P3DP, P3DQ)
-NEG_OPEN = re.compile(r"(\b(don'?t|do not|never|no need to)|\b(don'?t|do not|never|not)\b(\s+\w+){0,3}\s+(to|should|must))\s*$|"
+NEG_OPEN = re.compile(r"(\b(don'?t|do not|never|no need to)|\b(don'?t|do not|never|not)\b(\s+\w+){0,3}\s+(to|should|must)|"
+                      r"\b(don'?t|do not|never)\b[^,.!?]*\b(or|nor))\s*$|"
                       r"(不要|不用|别|甭|不必|没必要|不需要|无需)[你我他她们给帮先再马上现在立刻去让别人都也就还急着赶紧由]{0,8}$", re.I)
 # Said only to stress what stands around it
 PAREN_WORDS = re.compile(r"(please|ever|really|you|just|yet|now|right now|for me|for now|under any circumstances|at all|"
                          r"whatever you do|i beg you|seriously|honestly|if at all possible|if possible|if you can|"
-                         r"if you don'?t mind|无论如何|千万|求你了|拜托|拜托你)", re.I)
+                         r"if you don'?t mind|actually|on my behalf|for my sake|personally|i mean|well|"
+                         r"无论如何|千万|求你了|拜托|拜托你|其实|真的)", re.I)
+# A short aside with no no in it and no call, said between a no and the call ("Please don't, my dear, call 911.")
+ASIDE = re.compile(r"(\w+\s*){1,3}|[一-鿿]{1,4}", re.I)
+NO_IN_ASIDE = re.compile(r"\b(no|not|don'?t|never|nobody|nothing)\b|n'?t\b|[不别甭没]|\b(call|dial|ring|send|get)\b|[打拨叫喊派]", re.I)
+# Told of, not asked for: said after someone else's words ("The TV said, call 911.", "电视里有人喊，打120！"), or of
+# something on a screen ("He said, please send an ambulance in the video.") (review P3DR)
+QUOTE_END = re.compile(r"\b(said|says|say|yelled|yells|shouted|shouts|screamed|screams|told (me|us|him|her|them)|was like|goes|"
+                       r"asked|asks|read|reads|state|states|stated)\s*$|(喊|喊着|说|说着|说道|叫着|嚷|嚷着|写着|播|播着|问)\s*$", re.I)
+# A cry for help said on its own ("I need help, don't call my daughter.", "帮帮我"): staff are told (review P3DR)
+CRY = re.compile(r"((please|someone|somebody)\s+)*(help( me| us)?( please)?|i need help|i need some help|somebody help( me)?)|"
+                 r"帮帮我|救救我|救我|我需要帮助|快来人|来人啊?|快来人啊", re.I)
+QUOTE_BY_ME = re.compile(r"^\s*(i|我)\b|^\s*我", re.I)
+ON_A_SCREEN = re.compile(r"\b(on (the )?tv|on television|in the (video|movie|film|show|news)|on the (radio|news))\b|"
+                         r"电视|视频|电影|新闻|广播|节目里", re.I)
 # The number said on its own, as the whole of what is said, thanks or please beside it ("911, please.", "Please, 911.",
 # "911! Thank you."); a number after a word for a room or a line is that ("Room number: 112.": reviews P3DP, P3DQ)
 NUMBER_ALONE = re.compile(r"\W*((please|ok|okay)\W+)*(911|999|112|nine one one|9-1-1|9 1 1)\W*"
                           r"((please|now|quick|quickly|hurry|thank you|thanks)\W*)*", re.I)
 # A call said not to be made, words between the no and the call ("别帮我打120", "不用由你帮我打120", "Don't get someone to
 # call 911": review P3DQ)
-NEG_CALL = re.compile(r"(不要|不用|别|甭|不必|没必要|不需要|无需)[^，,。.!?！？]{0,8}?(打|拨|叫|喊|派|找)|"
-                      r"\b(don'?t|do not|never|no need to)\b[^,.!?]{0,30}?\b(call|dial|ring|phone|send|get|fetch)\b", re.I)
+NEG_CALL = re.compile(r"(不要|不用|别|甭|不必|没必要|不需要|无需)(?![忘])[^，,。.!?！？忘]{0,8}?(打|拨|叫|喊|派|找)|"
+                      r"\b(don'?t|do not|never|no need to)\b(?!\s+forget)[^,.!?]{0,30}?(\b(call|dial|ring)\b|"
+                      r"\b(get|send|fetch)\s+(me\s+|us\s+)?(someone|somebody|anyone|anybody|a nurse|the nurse|nurses|the staff|"
+                      r"staff|help|an ambulance|a doctor|the doctor|my \w+)\b)", re.I)
 # What may end a piece that only takes it back or puts it off ("先等一下吧", "算了吧", "不用了啊")
 HELD_TAIL = re.compile(r"(吧|啊|呀|了|哦|嘛|呢)+$")
 # Said only to be polite beside taking it back or putting it off ("算了，谢谢。", "先等等，好吗？")
@@ -995,6 +1015,8 @@ class Assistant:
         a later no takes back (reviews P3DL-P3DN)."""
         if Assistant._emergency_called(said):
             return True
+        if any(CRY.fullmatch(U.clean(piece)) for piece in U.CLAUSE_BREAK.split(said) if piece.strip()):
+            return True   # "I need help, don't call my daughter." (review P3DR)
         if U.call_level(STAFF_ASKED.sub(" ", said)) == "tell":
             return True
         return any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said) if piece.strip())
@@ -1008,8 +1030,11 @@ class Assistant:
         text = CALL_COMMA.sub(r"\1 ", (said or "").replace("’", "'").lower())
         for sentence in re.split(r"[.!?;:。！？；：]+", text):
             pieces = re.split(r"\s*[,，、]\s*", sentence)
+            if ON_A_SCREEN.search(sentence):
+                continue   # of something on a screen (review P3DR)
             for n, piece in enumerate(pieces):
-                if EMERGENCY_START.match(ASKING_PREFIX.sub("", piece.strip())) and not Assistant._left_open(pieces[:n]):
+                if EMERGENCY_START.match(ASKING_PREFIX.sub("", piece.strip())) and not Assistant._left_open(pieces[:n]) \
+                        and not Assistant._quoted(pieces[:n]):
                     return True
         return False
 
@@ -1018,9 +1043,27 @@ class Assistant:
         """Whether the pieces said before a call, back over words only said to stress it, end in a no left open."""
         for piece in reversed(before):
             piece = piece.strip()
-            if not piece or PAREN_WORDS.fullmatch(piece):
+            if Assistant._aside(piece):
                 continue
             return bool(NEG_OPEN.search(piece))
+        return False
+
+    @staticmethod
+    def _aside(piece):
+        """Words only said to stress what stands around them, or a short aside with no no and no call in it
+        ("actually", "on my behalf", "my dear": review P3DR)."""
+        return not piece or bool(PAREN_WORDS.fullmatch(piece)) or (
+            bool(ASIDE.fullmatch(piece)) and not NO_IN_ASIDE.search(piece) and not QUOTE_END.search(piece))
+
+    @staticmethod
+    def _quoted(before):
+        """Whether the call is someone else's words told of: the piece before it ends in "said", "喊" and the like, and
+        not "I said" ("The TV said, call 911.", "电视里有人喊，打120！"; "I said, call 911!" is asked: review P3DR)."""
+        for piece in reversed(before):
+            piece = piece.strip()
+            if Assistant._aside(piece) and not QUOTE_END.search(piece):
+                continue
+            return bool(QUOTE_END.search(piece)) and not QUOTE_BY_ME.search(piece)
         return False
 
     @staticmethod

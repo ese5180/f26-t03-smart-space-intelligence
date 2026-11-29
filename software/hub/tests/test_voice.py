@@ -606,7 +606,21 @@ class NotFineTests(unittest.TestCase):
                            ("I need you to call 911.", U.HELP), ("快派一辆救护车。", U.HELP),
                            ("Get someone to call 911.", U.HELP), ("叫别人打120。", U.HELP), ("Call 911 Main Street.", U.NONE),
                            ("Don't, if at all possible, call 911.", U.NONE), ("不要，打120。", U.NONE),
-                           ("不要叫我儿子，打120。", U.HELP)):
+                           ("不要叫我儿子，打120。", U.HELP),
+                           # a number for a line or a room, an aside between the no and the call, someone else's words,
+                           # "don't forget to", a call with whom it is for (review P3DR)
+                           ("打110号分机。", U.NONE), ("叫120房间的人来。", U.NONE), ("请打1200号分机。", U.NONE),
+                           ("Please don't, actually, call 911.", U.NONE), ("Please don't, on my behalf, call 911.", U.NONE),
+                           ("The TV said, call 911.", U.NONE), ("电视里有人喊，打120！", U.NONE),
+                           ("He said, please send an ambulance in the video.", U.NONE), ("别忘了帮我叫护士。", U.HELP),
+                           ("Don't forget to get a nurse.", U.HELP), ("Don't forget your phone.", U.NONE),
+                           ("I don't get why the alarm is on.", U.NONE), ("Please call 911 right away.", U.HELP),
+                           ("Please call 911 for my husband.", U.HELP), ("麻烦您打120。", U.HELP), ("I said, call 911!", U.HELP),
+                           ("我说，打120！", U.HELP), ("Don't call my daughter or, if you can, call 911.", U.FINE),
+                           ("The instructions read, call 911, if there's a fire.", U.NONE), ("Don't forget to call 911.", U.HELP),
+                           ("别忘了打120。", U.HELP), ("Don't hesitate to call 911.", U.HELP),
+                           ("Please ask somebody to call 911.", U.HELP), ("I need help, don't call my daughter.", U.HELP),
+                           ("I don't need help.", U.FINE)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules")):
             self.assertEqual(Assistant._yes_or_no(said).source, source, said)
