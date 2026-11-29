@@ -43,7 +43,8 @@ VOICE_CALL = concern_key({"track": None})   # the concern a call heard out loud 
 # "shall I call the staff?", which a later no takes back (review P3DL)
 STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|个|一个|我的?)?(工作人员|护士|护工|医生|大夫|家人|儿子|女儿|老伴|人)"
                          r"(过来|来)?(吧)?|\b(call|get|fetch)\b[^.!?,，\d]{0,14}\b(staff|nurse|someone|somebody|doctor|"
-                         r"caregiver|carer|aide|helper|family|daughter|son|wife|husband)\b", re.I)
+                         r"caregiver|carer|aide|helper|family|daughter|son|wife|husband|mom|mum|mother|mommy|dad|father|daddy|"
+                         r"grandson|granddaughter)\b", re.I)
 # A call to an emergency number or service, asked for (review P3DN): a sentence, or a piece of one between commas, that
 # begins with it once only asking words are taken off ("Call 911, someone please.", "Someone call an ambulance.",
 # "快叫一辆救护车。"). So a number for a room or a line ("Call room 112": review P3DP), a call said not to be made or
@@ -239,8 +240,9 @@ NOBODY_ALONE = re.compile(r"(nobody|no one)( else)?( at all)?( please| thanks| t
 # cancel asked for, of this call or said bare: not one told of ("My appointment was cancelled.", "我今天的检查取消了"),
 # nor of something else ("cancel my appointment", "cancel the alarm": review P3EV)
 # "Cancel that appointment" is not of the call: it, that or this only said bare (review P3EW)
-CANCEL = re.compile(r"\b(cancel(ling)?|stop|abort|end)\s+(calling|(the|that|this|my|your)\s+(call|request|alert|help|nurse|staff|message|"
+CANCEL = re.compile(r"\bcancel(ling)?\s+(calling|(the|that|this|my|your)\s+(call|request|alert|help|nurse|staff|message|"
                     r"notification)s?)\b|"
+                    r"\b(stop|abort|end)\s+(calling|(the|that|this|my|your)\s+(call|request|alert|message|notification)s?)\b|"
                     r"\bcancel(ling)?(\s+(it|that|this|everything))?(?=(\s+(please|now|then|thanks|thank you|for now|instead|"
                     r"too|anyway|actually|it all|after all|already|for me|altogether))*\s*[,.;!?]*\s*$)|"
                     r"\bcall it off\b|\bignore (that|this|the|my) (request|call)\b|\bignore (that|it)(?=\s*[,.;!?]*\s*$)", re.I)
@@ -250,9 +252,14 @@ CANCEL_ZH = re.compile(r"(那|那就|还是|就|请|帮我|你|先|麻烦你?|�
                        r"(取消|撤回|撤销)(掉|一下)?(呼叫|通知|求助|叫人|请求|这个|那个|它|刚才的?(呼叫|请求|通知)?)?(吧|了|啊|呀|哦)*"
                        r"((因为|由于|既然|反正).*)?")
 # After a cancel, the call wanted after all: "Cancel that, actually go ahead with the call.", "取消，还是叫吧" (review P3EV)
-# ..."go ahead and turn on the lights" is no call (review P3EW)
-CALL_AFTER_ALL = re.compile(r"\bgo ahead\b(?!\s+(and|to)\s+(?!(call|get|ring|phone|tell|notify)\b))|\bmake the call\b|\bkeep (it|the call|the request)\b|\bcall (them|her|him|someone|"
-                            r"somebody|anyway)\b|还是叫|照样叫|继续叫|叫吧", re.I)
+# ..."go ahead and turn on the lights" is no call (review P3EW); only the call itself or staff asked for again: "go ahead"
+# said last, "go ahead and call the nurse"; not "go ahead and get me some water", "go ahead, turn on the lights" (P3EX)
+CALL_AFTER_ALL = re.compile(r"\bgo ahead( with (it|the call|calling|the request))?(\s+(please|then|anyway|actually|now))*\s*$|"
+                            r"\bgo ahead and (call|get|notify|tell|ring|phone) (the |a )?(nurse|nurses|staff|doctor|someone|"
+                            r"somebody|help|them)\b|\bmake the call\b|\bkeep (it|the call|the request)\b|"
+                            r"\bcall (them|someone|somebody|anyway)\b|"
+                            r"^\s*((yes|yeah|okay|ok)\s+)*(please\s+)?(call|make the call)(\s+(them|now|anyway|please|after all))*\s*$|"
+                            r"还是叫(吧|人|护士|工作人员)?|照样叫|继续叫|(可以|现在|快)叫人|^\s*(那)?叫吧", re.I)
 # ...said not to be done: "I don't want you to cancel the request.", "Please don't cancel.", "别取消": the yes stands.
 # "Don't forget to cancel" is one; "I wasn't asking you to cancel the call." is one not to be done (review P3EV)
 CANCEL_NOT = re.compile(r"(\b(don't|do not|didn't|did not|never|not|no need to|needn't|shouldn't|won't|wouldn't|mustn't|"
@@ -261,8 +268,17 @@ CANCEL_NOT = re.compile(r"(\b(don't|do not|didn't|did not|never|not|no need to|n
                         r"(别|不要|不用|不必|无需|没有?|不想|不准|不许|甭)(让你|你|我)?)\s*$", re.I)
 # A cancel for later is none now: "Cancel the call once the nurse arrives.", "If she gets here first, cancel the call."
 # (review P3EW)
-CANCEL_LATER = re.compile(r"^\s*(once|when|after|if|until|till|as soon as|the moment|whenever|in case|before)\b", re.I)
-CANCEL_IF = re.compile(r"^\s*((if|once|when|after|as soon as|until|whenever|in case)\b|(如果|要是|假如|万一|一旦|等))", re.I)
+# ...in any words: "Cancel the call later.", "...in five minutes", "...only if my daughter gets here", "In a few minutes,
+# cancel the call." (review P3EX)
+_LATER = (r"later|in (a|an|one|two|three|five|ten|fifteen|twenty|thirty|a few|a couple( of)?|\d+)\b|only if|if|unless|once|"
+          r"when|after(?! all)|until|till|as soon as|the moment|whenever|in case|before|tomorrow|tonight|this (evening|afternoon)|"
+          r"at \d|at (noon|night)|soon|eventually|in a (bit|while|moment|minute|second|sec)")
+CANCEL_LATER = re.compile(r"^\s*(" + _LATER + r")\b", re.I)
+CANCEL_IF = re.compile(r"^\s*((" + _LATER + r")\b|(如果|要是|假如|万一|一旦|等|过|晚点|待会|一会))", re.I)
+CANCEL_ZH_LATER = re.compile(r"(等|过|晚点|待会|一会|以后|之后|(?<!然)后|到了|来了)[^，。,.!?！？]{0,12}?(再)?(取消|撤回|撤销)")
+# A call after a cancel that is for another day is no call now: "go ahead and call my doctor for tomorrow" (review P3EX)
+CALL_LATER = re.compile(r"\b(tomorrow|tonight|next (week|month|time)|later|in the morning|this (evening|afternoon)|"
+                        r"for (tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b|明天|下周|晚点|以后|改天", re.I)
 # Who a call is of, by kind: "叫护士吧。我还没准备好叫医生。" is not ready for the doctor, not the nurse asked for (review P3EU)
 STAFF_KINDS = (("nurse", re.compile(r"护士|护工|\b(nurse|nurses|aide|caregiver)\b", re.I)),
                ("doctor", re.compile(r"医生|大夫|\b(doctor|doctors)\b", re.I)),
@@ -1143,6 +1159,7 @@ class Assistant:
             return U.Meaning(U.NONE)   # "Someone yelled. Call 911. That's what he said." (review P3DU)
         before = None
         asked_for = ""   # the calls asked for so far, for whom a wait is of; not who was talked of (reviews P3EU, P3EV)
+        asked_cancelled = ""   # ...of the call just cancelled, brought back with it (review P3EX)
         cancelled = None   # the sentence a cancel was just said in, which a "don't cancel" right after takes back
         for at, part in enumerate(parts):   # a sound of hesitation is left out: "嗯？叫吧。" is "叫吧" (review P3DL)
             quoted = before is not None and Assistant._words_of_others(before)
@@ -1168,12 +1185,13 @@ class Assistant:
                 part = FAMILY_NOT.sub(" ", part)
                 if not U.clean(part).strip():
                     continue
-            cancel, rest, after = Assistant._cancels(part)
+            cancel, rest, after = Assistant._cancels(part, asked_for or asked_cancelled)
             if cancel in ("keep", "later"):
                 if cancel == "keep" and cancelled == at - 1 and last == U.FINE and had_yes:
                     # "Yes please. Cancel it. Actually, don't cancel." (review P3EV); not after a no said since ("Cancel
-                    # the call. No, don't call anyone. Don't cancel the appointment.": review P3EW)
-                    last = U.HELP
+                    # the call. No, don't call anyone. Don't cancel the appointment.": review P3EW). Its nurse with it:
+                    # "叫护士吧。取消。还是别取消了。我还没准备好叫医生。" (review P3EX)
+                    last, asked_for = U.HELP, asked_cancelled
                 cancelled = None
                 part = rest   # "Yes please. I don't want you to cancel the request.": the yes stands (review P3EU)
                 if not U.clean(part).strip():
@@ -1181,13 +1199,16 @@ class Assistant:
             elif cancel == "cancel":
                 if not Assistant._calls_after(after):
                     last, cancelled = U.FINE, at   # "Yes please. Please cancel the call.": the question ended (P3EU)
-                    asked_for = ""   # a call cancelled is not the one a wait is of (review P3EW)
+                    # a call cancelled is not the one a wait is of (review P3EW)
+                    asked_cancelled, asked_for = asked_for or asked_cancelled, ""
                     continue
                 asked_for = ""
                 part = after   # "Cancel that, call the nurse instead.", "Cancel that, actually go ahead with the call."
-            if (last == U.FINE and cancelled is not None and WAIT_OTHER.search(U.clean(part))
-                    and not STAFF_WORD.search(U.clean(part))):
-                continue   # "Cancel the call, go ahead and call my daughter instead.": family, not staff (review P3EW)
+            elif (last == U.FINE and cancelled is not None and not Assistant._calls_after(part)
+                    and Assistant._one_answer(part).kind == U.HELP):
+                # after a cancel, only staff or the call itself asked for again bring it back: "Cancel the call. Go ahead
+                # and get me some water.", "...call my daughter instead." (reviews P3EW, P3EX)
+                continue
             if last == U.HELP and Assistant._puts_off(part, asked_for):
                 last = "wait"   # "Yes please. Hold off a minute.", "叫吧。晚点再叫。" (reviews P3EO, P3EP)
                 continue
@@ -1202,7 +1223,7 @@ class Assistant:
             one = Assistant._one_answer(part)
             if one.kind == U.HELP:
                 if last != U.FINE or not U.POLITE_YES.match(U.clean(part)):
-                    last, had_yes = U.HELP, True
+                    last, had_yes, cancelled = U.HELP, True, None
                     asked_for += " " + part
             elif one.kind == U.FINE:
                 last = U.FINE
@@ -1228,14 +1249,14 @@ class Assistant:
                    if U.clean(piece))
 
     @staticmethod
-    def _cancels(part):
+    def _cancels(part, asked_for=""):
         """The last word in a sentence on cancelling the call, in the order said: cancelled ("cancel"), said not to be
         ("keep"), or none (None); with the sentence once those pieces are taken out, and what was said after the last
         (reviews P3EU, P3EV: "Don't cancel, actually cancel the call.", "取消，还是别取消了。")."""
         text = (part or "").replace("’", "'")
         kind, kept, after, before, later = None, [], "", "", False
         for found in re.finditer(r"[^,.;!?，。；！？、]+[,.;!?，。；！？、]*", text):
-            said = Assistant._cancel_said(found.group())
+            said = Assistant._cancel_said(found.group(), asked_for)
             if said == "cancel" and CANCEL_IF.match(before):
                 said = "later"   # "If she gets here first, cancel the call." (review P3EW)
             before = found.group()
@@ -1243,6 +1264,8 @@ class Assistant:
                 kept.append(found.group())
             elif said == "later":
                 later = True   # for later: no word on it now, and the piece is not heard as a no (review P3EW)
+                if kind == "cancel":
+                    kind = None   # "取消求助，等护士到了再取消。": the later one is the last word (review P3EX)
             else:
                 kind, after = said, text[found.end():]
         if kind is None:
@@ -1255,20 +1278,24 @@ class Assistant:
         that, actually go ahead with the call." (review P3EV); not a call of family ("Cancel the call, go ahead and call my
         daughter instead.") nor something else to go ahead with ("go ahead and turn on the lights": review P3EW)."""
         bare = U.clean(after)
-        if not bare.strip() or (WAIT_OTHER.search(bare) and not STAFF_WORD.search(bare)):
+        if not bare.strip() or (WAIT_OTHER.search(bare) and not STAFF_WORD.search(bare)) or CALL_LATER.search(after):
             return False
-        return bool((Assistant._one_answer(after).kind == U.HELP and (STAFF_WORD.search(after) or ANY_CALL.search(bare)))
+        return bool((Assistant._one_answer(after).kind == U.HELP and STAFF_WORD.search(after))
                     or (CALL_AFTER_ALL.search(bare) and not NEG_CALL.search(after)))
 
     @staticmethod
-    def _cancel_said(piece):
+    def _cancel_said(piece, asked_for=""):
         """A piece of what was said on cancelling the call: "cancel", "keep", or None. A cancel of a call of family
         ("cancel the call to my mom", "cancel calling my daughter") is not of this one; one because of family is
         ("cancel the call because my daughter is here": review P3EV), nor is one to "Mom" (review P3EW). One for later
-        ("Cancel the call once the nurse arrives.") is "later"."""
+        ("Cancel the call once the nurse arrives.") is "later". A call with someone is another call ("End my call with the
+        doctor."), as is one of staff other than those asked for ("Call the nurse. Cancel the call to the doctor.": review
+        P3EX)."""
         zh = CANCEL_ZH.fullmatch(re.sub(r"[\s,.;!?，。；！？、]+", "", piece))
         if zh:
             return "keep" if zh.group("neg") else "cancel"
+        if CANCEL_ZH_LATER.search(piece):
+            return "later"
         for found in CANCEL.finditer(piece):
             rest = piece[found.end():]
             if re.match(r"('s|s'|')", rest):
@@ -1278,6 +1305,11 @@ class Assistant:
             if (re.match(r"\s*(to|for|about|with|from|regarding)\b(?!\s+(now|the moment|today|tonight|a bit|a while|help)\b)",
                          rest, re.I) and not STAFF_WORD.search(rest) and not re.search(r"\bhelp\b", rest, re.I)):
                 continue   # "Cancel the call for my appointment.": that call, not this one (review P3EW)
+            if re.match(r"\s*(with|from)\b", rest, re.I):
+                continue   # "End my call with the doctor.", "Stop my call with the doctor." (review P3EX)
+            named, asked = Assistant._kinds_named(rest), Assistant._kinds_named(asked_for)
+            if re.match(r"\s*(to|for)\b", rest, re.I) and named and asked and not (named & asked) and "staff" not in named | asked:
+                continue   # "Call the nurse. Cancel the call to the doctor." (review P3EX)
             if CANCEL_NOT.search(piece[:found.start()]):
                 return "keep"
             return "later" if CANCEL_LATER.match(rest) else "cancel"
