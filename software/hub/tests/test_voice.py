@@ -511,7 +511,10 @@ class NotFineTests(unittest.TestCase):
                      "关掉警报？不用了。", "关掉警报，不需要了。", "Turn off the alarm? No need.", "Turn off the alarm? No thanks.",
                      "Turn off the alarm. Never mind.", "关掉警报，算了", "不用，现在关掉警报", "不要麻烦，你关掉警报",
                      "不需要，关掉警报", "No need, turn off the alarm.", "Can you turn off the alarm?", "能关掉警报吗",
-                     "Just a test?", "It's a test?", "是测试吗？"):
+                     "Just a test?", "It's a test?", "是测试吗？",
+                     # asked to be confirmed, guessed, or trailing off (review P3DH)
+                     "警报关了对吧。", "你关掉警报了对吧", "是误报对吧", "警报关了吧", "是误报吧。", "关掉警报…",
+                     "Please turn off the alarm…", "Turn off, the alarm?", "False, alarm?", "Turn off the, alarm. No need."):
             for asking in (False, True):
                 self.assertNotEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
         for said in ("不用关闭警报，我起不来", "不用关闭警报，我摔倒了", "不用现在关闭警报，我摔倒了", "不用现在把这个警报关掉，我摔倒了",
@@ -524,6 +527,15 @@ class NotFineTests(unittest.TestCase):
                      "现在请把这个警报关掉", "我没事，不用叫人，关掉警报吧"):
             for asking in (False, True):
                 self.assertEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
+
+    def test_i_am_fine_asked_is_no_answer(self):
+        """Review P3DH: "我没事？", "I'm fine?" and "我没事对吧" said to the question, or in the alarm, ended it."""
+        for said in ("我没事？", "I'm fine?", "我没事对吧", "我没事了吧", "我没事吧", "我没是？", "我没事吗"):
+            for asking in (False, True):
+                self.assertNotEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
+        for said in ("我没事", "我没事。", "我没事！", "I'm OK.", "I'm fine.", "好吧，我没事", "我是真的没事"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        self.assertEqual(U.by_rules("我没事？我摔倒了", asking=True).kind, U.HELP)
 
     def test_i_am_fine_as_the_recogniser_mishears_it_is_fine(self):
         """B-179 (the user, 11/28: "我是在说我没事 但是一直回复我没听清"): written down as words that are no words."""
@@ -829,7 +841,8 @@ class AssistantTests(unittest.TestCase):
                            ("不需要现在关闭警报", "zh"), ("不用现在把这个警报关掉", "zh"), ("不需要现在把这个警报关掉", "zh"),
                            ("不用现在，关掉警报", "zh"), ("不用现在，取消报警", "zh"), ("Do not, please, turn off the alarm.", "en"),
                            ("不要麻烦你关掉警报", "zh"), ("不要麻烦你现在关掉警报", "zh"), ("警报关了？", "zh"), ("是误报？", "zh"),
-                           ("Turn off the alarm?", "en"), ("关掉警报？不用了。", "zh"), ("Turn off the alarm? No need.", "en")):
+                           ("Turn off the alarm?", "en"), ("关掉警报？不用了。", "zh"), ("Turn off the alarm? No need.", "en"),
+                           ("警报关了对吧。", "zh"), ("我没事？", "zh"), ("I'm fine?", "en"), ("我没是？", "zh")):
             act = Ends()
             a, act = self.assistant(act)
             act.assistant = a
