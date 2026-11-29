@@ -59,7 +59,17 @@ static void watchdog_start(void)
  * Feeding proves the system workqueue is alive as well as this thread. */
 static void watchdog_feed(void)
 {
-	if (watchdog_channel >= 0 && atomic_cas(&workqueue_answered, 1, 0)) {
+	bool worker = true;
+#ifdef CONFIG_S2I_SERVICES
+	static bool told;
+	/* and the Wi-Fi worker: stuck in a driver call, it keeps every Wi-Fi check from running (review of P3EH) */
+	worker = s2i_services_worker_alive();
+	if (!worker && !told) {
+		LOG_ERR("Wi-Fi worker silent; the watchdog restarts the gateway");
+		told = true;
+	}
+#endif
+	if (watchdog_channel >= 0 && worker && atomic_cas(&workqueue_answered, 1, 0)) {
 		wdt_feed(watchdog, watchdog_channel);
 	}
 	k_work_submit(&alive_work);

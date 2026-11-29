@@ -75,6 +75,11 @@ static atomic_t assoc_link_epoch;
  * loss (review of P3CM). */
 static bool had_address;
 static int64_t offline_since_ms;
+static int64_t evidence_ms;      /* the latest sign that a stored network is in range, 0 for none (rejoin_lock) */
+static atomic_t trying_heard;    /* the connect request under way is for a network the scan heard */
+static atomic_t scan_failed;     /* the last scan ended with an error status (SCAN_DONE) */
+static atomic_t worker_beat;     /* k_uptime_get_32() as the Wi-Fi worker last came round */
+static atomic_t worker_started;
 /* Orders an IPv4 address against the restart for a rejoin that never came back: the restart is decided, and done,
  * holding it, and ip_event takes it to count the new address, so the address comes either before the decision, which
  * then sees it, or not before the restart (review of P3CJ, A2). Never held across a driver call. */
@@ -130,12 +135,19 @@ static const struct bt_data sd[] = {
 /* On 11/29 (B-182) Gateway 1 lost Wi-Fi when its Wi-Fi chip was reset, then failed every join for hours ("Connection
  * timeout") until the supplicant had no memory left to try (-12): the room was gone until a restart by hand. The router
  * check restarts only for a rejoin it began itself, so nothing did. Now a gateway that had an address this boot and has
- * been without one for OFFLINE_RESTART_MS restarts, if a stored network was heard in the last scan or the connect
- * request itself failed: restarted, Gateway 1 was on Wi-Fi in 14 s. Out of range of every stored network it is left
- * alone, and after a restart it needs an address before it can restart so again, so a network it cannot join does not
- * restart it for ever. Gateway 2 took 52 s to join after a reset, so two minutes is a join that is not coming. */
+ * been without one for OFFLINE_RESTART_MS restarts while a stored network is in range by this outage's own evidence,
+ * EVIDENCE_FRESH_MS old at most: a scan that ended well and heard one, an association (made, or failed on a network the
+ * scan heard), or a connect request the gateway itself could not make (-ENOMEM and the like). Restarted, Gateway 1 was
+ * on Wi-Fi in 14 s. Out of range of every stored network it is left alone, and after a restart it needs an address
+ * before it can restart so again, so a network it cannot join does not restart it for ever. Gateway 2 took 52 s to join
+ * after a reset, so two minutes is a join that is not coming; a failing join is tried about once a minute. */
 #define OFFLINE_RESTART_MS     (2 * 60 * 1000)
 #define OFFLINE_CHECK_EVERY_MS 15000
+#define EVIDENCE_FRESH_MS      90000
+/* The Wi-Fi worker comes round every WIFI_CHECK, or after one scan and connect request; one that has not for this long
+ * is stuck in a driver call, and the checks above are stuck with it. main.c then stops feeding the hardware watchdog,
+ * which restarts the gateway (review of P3EH). */
+#define WORKER_STALL_MS        (2 * 60 * 1000)
 #define HEARD_MAX 24         /* networks remembered from one scan, strongest kept */
 #define SCAN_WAIT K_SECONDS(12)
 #define BLIND_EVERY 3        /* with no stored network heard, every this many tries one is tried anyway: a hidden one */
@@ -476,6 +488,23 @@ static bool offline_locked(void)
 	return had_address && atomic_get(&addr_link_epoch) != atomic_get(&link_epoch);
 }
 
+/* Called with rejoin_lock held: the link lost OFFLINE_RESTART_MS ago, not back, and a stored network in range by
+ * evidence from this outage, fresh. Asked again where the restart is decided (router_restart), so a link that came back
+ * and was lost again between the two looks is not restarted on the old one's time (review of P3EH, 1). */
+static bool offline_due_locked(int64_t now)
+{
+	return offline_locked() && now - offline_since_ms >= OFFLINE_RESTART_MS && evidence_ms >= offline_since_ms &&
+	       now - evidence_ms <= EVIDENCE_FRESH_MS;
+}
+
+/* A sign, now, that a stored network is in range (B-182). */
+static void evidence_now(void)
+{
+	k_mutex_lock(&rejoin_lock, K_FOREVER);
+	evidence_ms = k_uptime_get();
+	k_mutex_unlock(&rejoin_lock);
+}
+
 static void wifi_lost(struct net_if *iface)
 {
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
@@ -505,6 +534,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			}
 			k_mutex_lock(&rejoin_lock, K_FOREVER);
 			atomic_set(&assoc_link_epoch, atomic_get(&link_epoch));   /* this link has associated */
+			evidence_ms = k_uptime_get();   /* the access point is there: a join with no address after it is stuck */
 			k_mutex_unlock(&rejoin_lock);
 			atomic_set(&wifi_joined, 1);
 			failed_len = 0;
@@ -517,6 +547,9 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			k_sem_give(&wifi_connect_requested);
 		} else {
 			LOG_WRN("Wi-Fi association failed; next stored network in 20 seconds");
+			if (atomic_get(&trying_heard)) {
+				evidence_now();   /* turned away, or timed out, by a network heard in range */
+			}
 			/* The supplicant retries by itself and reports each failure: seen four
 			 * times for one request, which would land back on the same network. */
 			if (atomic_cas(&wifi_trying, 1, 0)) {
@@ -557,6 +590,9 @@ static void scan_event(struct net_mgmt_event_callback *cb, uint64_t event, struc
 {
 	ARG_UNUSED(iface);
 	if (event == NET_EVENT_WIFI_SCAN_DONE) {
+		const struct wifi_status *status = cb->info;
+		/* a scan that ended in an error proves nothing heard, nor anything missing (review of P3EH, 2) */
+		atomic_set(&scan_failed, status != NULL && status->status != 0);
 		k_sem_give(&scan_done);
 		return;
 	}
@@ -698,18 +734,17 @@ static void strongest_heard_visit(void *arg, const char *ssid, size_t ssid_len)
 	}
 }
 
-/* Worker only (B-182): the last scan that ran heard a stored network, and the last connect request failed, other than
- * for none in range or none stored. */
-static bool stored_heard;
-static bool connect_failing;
-
 static int scan_nearby(struct net_if *iface)
 {
 	heard_count = 0;
 	k_sem_reset(&scan_done);
+	atomic_clear(&scan_failed);
 	int err = net_mgmt(NET_REQUEST_WIFI_SCAN, iface, NULL, 0);
 	if (err == 0 && k_sem_take(&scan_done, SCAN_WAIT) != 0) {
 		err = -ETIMEDOUT;
+	}
+	if (err == 0 && atomic_get(&scan_failed)) {
+		err = -EIO;
 	}
 	return err;
 }
@@ -728,12 +763,18 @@ static int connect_stored(struct net_if *iface)
 		return -ENOENT;
 	}
 	size_t stored = pick.seen;
-	bool scanned = scan_nearby(iface) == 0;
+	int scan_err = scan_nearby(iface);
+	bool scanned = scan_err == 0;
 
+	if (scan_err == -ENOMEM) {
+		evidence_now();   /* the gateway itself is out of memory: nothing will join until it restarts */
+	}
 	pick = (struct stored_pick){.score = INT_MIN};
 	if (scanned) {
 		wifi_credentials_for_each_ssid(strongest_heard_visit, &pick);
-		stored_heard = pick.score != INT_MIN;
+		if (pick.score != INT_MIN) {
+			evidence_now();
+		}
 	}
 	if (pick.score == INT_MIN) {
 		if (scanned && ++unheard_tries % BLIND_EVERY != 0) {
@@ -778,6 +819,7 @@ static int connect_stored(struct net_if *iface)
 
 	LOG_INF("Joining one of %zu stored networks, %s", stored,
 		pick.score == INT_MIN ? "none heard: trying one in turn" : "the strongest heard");
+	atomic_set(&trying_heard, pick.score != INT_MIN);
 	atomic_set(&wifi_trying, 1);
 	return net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
 }
@@ -792,13 +834,15 @@ static bool wifi_stranded(struct net_if *iface)
 	static int checks;
 	struct wifi_iface_status status = {0};
 
-	if (!net_if_is_dormant(iface) ||
-	    net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status)) != 0) {
+	if (!net_if_is_dormant(iface)) {
 		checks = 0;
 		return false;
 	}
+	/* a status that cannot be read says nothing against the driver's word that the link is down: the interface is
+	 * taken as idle, and counted as when the chip says so (review of P3EH, 3) */
+	bool known = net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status)) == 0;
 	bool joined = atomic_get(&wifi_joined);
-	bool idle = status.state <= WIFI_STATE_INACTIVE && !k_work_delayable_is_pending(&wifi_work);
+	bool idle = (!known || status.state <= WIFI_STATE_INACTIVE) && !k_work_delayable_is_pending(&wifi_work);
 
 	if (!joined && !idle) {
 		checks = 0;
@@ -870,7 +914,7 @@ static bool router_restart(const char *why, int count, enum restart_for reason)
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
 	/* for a link lost, decided holding rejoin_lock, as for a rejoin: an address come since is not restarted over */
 	if (atomic_get(&wifi_paused) || atomic_get(&wifi_pause_seen) || (reason == FOR_REJOIN && !rejoin_waiting()) ||
-	    (reason == FOR_OFFLINE && !offline_locked())) {
+	    (reason == FOR_OFFLINE && !offline_due_locked(k_uptime_get()))) {
 		/* Wi-Fi paused by hand meanwhile, even paused and resumed already (reviews of P3CK, P3CL), which takes
 		 * rejoin_lock to say so; or an address of a link that associated after the rejoin come. Not network_ready:
 		 * an ADD of the old address, told between wifi_lost and DHCP's removing it, set it and kept it set, and the
@@ -903,11 +947,12 @@ static void router_forget(void)
 	probe_pending = false;
 	rejoin_rounds = 0;
 	rejoin_started = false;
-	/* and the wait of a lost link (B-182): Wi-Fi paused by hand is not a join that failed */
+	/* and the wait of a lost link (B-182): Wi-Fi paused by hand is not a join that failed, and what was heard before
+	 * the pause is not this outage's */
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
 	offline_since_ms = k_uptime_get();
+	evidence_ms = 0;
 	k_mutex_unlock(&rejoin_lock);
-	connect_failing = false;
 }
 
 static enum net_verdict probe_reply(struct net_icmp_ctx *ctx, struct net_pkt *pkt, struct net_icmp_ip_hdr *ip_hdr,
@@ -922,7 +967,7 @@ static void router_check(struct net_if *iface)
 {
 	int64_t now = k_uptime_get();
 
-	if (!probe_ready || now < next_probe) { return; }
+	if (now < next_probe) { return; }
 	next_probe = now + PROBE_EVERY_MS;
 	if (!atomic_get(&network_ready) || !atomic_get(&wifi_joined)) {
 		probe_pending = false;  /* a rejoin under way: its misses so far still count */
@@ -983,7 +1028,13 @@ static void router_check(struct net_if *iface)
 		return;
 	}
 	struct in_addr router = net_if_ipv4_get_gw(iface);
-	if (router.s_addr == 0) { return; }
+	if (!probe_ready || router.s_addr == 0) {
+		/* joined with an address, yet no router to ask or no way to ask it: a round no Hub was heard in counts as a
+		 * probe that went unanswered, so a link that holds on with its route gone still rejoins, and restarts
+		 * (review of P3EH, 3) */
+		if (!heard) { probe_misses++; }
+		return;
+	}
 	struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr = router};
 	struct net_icmp_ping_params params = {.identifier = 0x5332, .sequence = probe_seq++};
 	atomic_clear(&probe_answered);
@@ -1001,17 +1052,26 @@ static void offline_check(void)
 	if (now < next_check) { return; }
 	next_check = now + OFFLINE_CHECK_EVERY_MS;
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
-	int64_t offline_ms = offline_locked() ? now - offline_since_ms : 0;
+	bool due = offline_due_locked(now);
+	int64_t offline_ms = now - offline_since_ms;
 	k_mutex_unlock(&rejoin_lock);
-	if (offline_ms < OFFLINE_RESTART_MS || !(stored_heard || connect_failing)) { return; }
-	router_restart(stored_heard ? "Wi-Fi not back with a stored network in range, seconds" :
-		       "Wi-Fi not back and the connect failing, seconds", (int)(offline_ms / 1000), FOR_OFFLINE);
+	if (due) {
+		/* decided again in router_restart, holding the lock */
+		router_restart("Wi-Fi not back with a stored network in range, seconds", (int)(offline_ms / 1000), FOR_OFFLINE);
+	}
+}
+
+bool s2i_services_worker_alive(void)
+{
+	return !atomic_get(&worker_started) ||
+	       (uint32_t)(k_uptime_get_32() - (uint32_t)atomic_get(&worker_beat)) < WORKER_STALL_MS;
 }
 
 static void wifi_worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
 	while (true) {
+		atomic_set(&worker_beat, (atomic_val_t)k_uptime_get_32());
 		bool asked = k_sem_take(&wifi_connect_requested, WIFI_CHECK) == 0;
 
 		if (atomic_cas(&wifi_pause_seen, 1, 0)) { router_forget(); }
@@ -1044,7 +1104,9 @@ static void wifi_worker(void *a, void *b, void *c)
 		coex_apply(iface);
 		/* The supplicant path can exceed a 4 KiB system-workqueue stack. */
 		int err = connect_stored(iface);
-		connect_failing = err != 0 && err != -EALREADY && err != -EAGAIN && err != -ENOENT;
+		if (err != 0 && err != -EALREADY && err != -EAGAIN && err != -ENOENT) {
+			evidence_now();   /* a request the gateway could not make (-ENOMEM and the like): not a network missing */
+		}
 		if (err != 0 && err != -EALREADY) {
 			LOG_INF("Stored Wi-Fi connect result=%d; add local credentials if needed", err);
 			atomic_inc(&wifi_choice);
@@ -1280,6 +1342,8 @@ int s2i_services_start(void)
 	}
 	k_work_init(&adv_work, advertise);
 	k_work_submit(&adv_work);
+	atomic_set(&worker_beat, (atomic_val_t)k_uptime_get_32());
+	atomic_set(&worker_started, 1);
 	k_thread_create(&wifi_thread, wifi_stack, K_THREAD_STACK_SIZEOF(wifi_stack),
 			wifi_worker, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
 	k_thread_name_set(&wifi_thread, "s2i_wifi");
