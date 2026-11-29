@@ -620,7 +620,18 @@ class NotFineTests(unittest.TestCase):
                            ("The instructions read, call 911, if there's a fire.", U.NONE), ("Don't forget to call 911.", U.HELP),
                            ("别忘了打120。", U.HELP), ("Don't hesitate to call 911.", U.HELP),
                            ("Please ask somebody to call 911.", U.HELP), ("I need help, don't call my daughter.", U.HELP),
-                           ("I don't need help.", U.FINE)):
+                           ("I don't need help.", U.FINE),
+                           # "help me" before an errand, urged on, someone else heard, a line with a space or a ward
+                           # (review P3DS)
+                           ("帮帮我，开一下灯。", U.NONE), ("帮帮我，把窗帘拉上。", U.NONE),
+                           ("I need help, can you turn on the light?", U.NONE), ("帮帮我。", U.HELP),
+                           ("我摔倒了，帮我把灯打开。", U.HELP), ("Don't wait to get a nurse.", U.HELP),
+                           ("Don't hesitate to get a nurse.", U.HELP), ("别犹豫，叫护士。", U.HELP),
+                           ("我听见他喊，打120。", U.NONE), ("I heard him say, call 911.", U.NONE),
+                           ("I heard the nurse say, call 911, during the drill.", U.NONE), ("请拨110 号分机。", U.NONE),
+                           ("叫120病房的人来。", U.NONE), ("He said yesterday, call 911, in the training exercise.", U.NONE),
+                           ("I heard her say yesterday, call 911, as part of the drill.", U.NONE),
+                           ("I read in the manual, call 911, if there's a fire.", U.NONE), ("This is not a drill, call 911!", U.HELP)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules")):
             self.assertEqual(Assistant._yes_or_no(said).source, source, said)
