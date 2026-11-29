@@ -76,6 +76,7 @@ static atomic_t assoc_link_epoch;
 static bool had_address;
 static int64_t offline_since_ms;
 static int64_t evidence_ms;      /* the latest sign that a stored network is in range, 0 for none (rejoin_lock) */
+static int64_t assoc_ms;         /* when the station last associated (rejoin_lock) */
 static atomic_t scan_failed;     /* the last scan ended with an error status (SCAN_DONE) */
 static atomic_t worker_beat;     /* k_uptime_get_32() as the Wi-Fi worker last came round */
 static atomic_t worker_started;
@@ -121,7 +122,7 @@ static const struct bt_data sd[] = {
  * answered, DNS failed with -101 and the Hub could not find it, until a restart. Nothing above notices that, since the
  * link itself looks fine. So the router is pinged: two minutes without an answer rejoin Wi-Fi, which fetches a new
  * lease, and five restart the gateway. A network with no router reachable at all is not this case and is left alone:
- * only rounds while joined with an address count, one whose router went or with no probe sent among them (P3EH).
+ * only probes sent while joined with an address count.
  * On 11/27 (B-172) Gateway 1, its three nodes busy on the shared antenna, lost four pings in a row while the Hub's
  * session went on; it let go of Wi-Fi to rejoin, the supplicant hung there ("REMOVE_NETWORK all" timed out), and since
  * misses were counted only while joined, nothing restarted it: the room was gone until a restart by hand. So a round
@@ -143,6 +144,10 @@ static const struct bt_data sd[] = {
 #define OFFLINE_RESTART_MS     (2 * 60 * 1000)
 #define OFFLINE_CHECK_EVERY_MS 15000
 #define EVIDENCE_FRESH_MS      90000
+/* A new association has this long for its address before the offline restart may come, however long the outage: one
+ * made just before the two minutes ran out was restarted a second after it, DHCP barely begun (review of P3EJ, 2). DHCP
+ * takes 4 s at home; 60 s is several of its tries. */
+#define DHCP_WAIT_MS           60000
 /* The Wi-Fi worker comes round every WIFI_CHECK, or after one scan and connect request; one that has not for this long
  * is stuck in a driver call, and the checks above are stuck with it. main.c then stops feeding the hardware watchdog,
  * which restarts the gateway (review of P3EH). */
@@ -496,6 +501,9 @@ static bool offline_due_locked(int64_t now)
 	bool associated = atomic_get(&assoc_link_epoch) == atomic_get(&link_epoch);
 	bool heard = evidence_ms >= offline_since_ms && now - evidence_ms <= EVIDENCE_FRESH_MS;
 
+	if (associated && now - assoc_ms < DHCP_WAIT_MS) {
+		return false;   /* associated just now: DHCP has its time first, fresh scan or not */
+	}
 	return offline_locked() && now - offline_since_ms >= OFFLINE_RESTART_MS && (associated || heard);
 }
 
@@ -536,6 +544,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			}
 			k_mutex_lock(&rejoin_lock, K_FOREVER);
 			atomic_set(&assoc_link_epoch, atomic_get(&link_epoch));   /* this link has associated */
+			assoc_ms = k_uptime_get();
 			k_mutex_unlock(&rejoin_lock);
 			atomic_set(&wifi_joined, 1);
 			failed_len = 0;
@@ -964,7 +973,7 @@ static void router_check(struct net_if *iface)
 {
 	int64_t now = k_uptime_get();
 
-	if (now < next_probe) { return; }
+	if (!probe_ready || now < next_probe) { return; }
 	next_probe = now + PROBE_EVERY_MS;
 	if (!atomic_get(&network_ready) || !atomic_get(&wifi_joined)) {
 		probe_pending = false;  /* a rejoin under way: its misses so far still count */
@@ -1025,20 +1034,7 @@ static void router_check(struct net_if *iface)
 		return;
 	}
 	struct in_addr router = net_if_ipv4_get_gw(iface);
-	static atomic_val_t route_link = -1;   /* the link epoch a router was last seen in */
-	atomic_val_t link = atomic_get(&link_epoch);
-
-	if (router.s_addr != 0) {
-		route_link = link;
-	}
-	if (!probe_ready || router.s_addr == 0) {
-		/* joined with an address, yet no way to ask, or the router this link had gone: a round no Hub was heard in
-		 * counts as a probe that went unanswered, so a link that holds on with its route gone still rejoins, and
-		 * restarts (review of P3EH, 3). A network that never gave a router, a Hub on the same network, is left
-		 * alone as before (review of P3EI) */
-		if (!heard && (!probe_ready || route_link == link)) { probe_misses++; }
-		return;
-	}
+	if (router.s_addr == 0) { return; }
 	struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr = router};
 	struct net_icmp_ping_params params = {.identifier = 0x5332, .sequence = probe_seq++};
 	atomic_clear(&probe_answered);
