@@ -127,7 +127,7 @@ NUMBER_ALONE = re.compile(r"\W*((please|ok|okay)\W+)*(911|999|112|nine one one|9
                           r"((please|now|quick|quickly|hurry|thank you|thanks)\W*)*", re.I)
 # A call said not to be made, words between the no and the call ("别帮我打120", "不用由你帮我打120", "Don't get someone to
 # call 911": review P3DQ)
-NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打|拨|叫|喊|派|找)|"
+NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打|拨|叫|喊|派|找(?=\S{0,3}(人|护士|工作人员|医生|大夫|护工|家人|儿子|女儿|老伴)))|"
                       r"\b(don'?t|do not|never|no need to)\b(?!\s+(forget|hesitate|wait|delay|take|be\s))[^,.!?]{0,30}?(\b(call|dial|ring)\b|"
                       r"\b(get|send|fetch)\s+(me\s+|us\s+)?(someone|somebody|anyone|anybody|a nurse|the nurse|nurses|the staff|"
                       r"staff|help|an ambulance|a doctor|the doctor|my \w+)\b)", re.I)
@@ -173,6 +173,12 @@ FINE_NOW = re.compile(r"\bi'?m (really |totally |actually |quite )?(fine|okay|ok
                       r"\bi am (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b(?!\s+(to|with)\b)|"
                       r"\bi feel (fine|ok|okay|better|good|alright|all right)\b|\bi got (back )?up\b|\bi'?m back up\b|"
                       r"(?<!不是)(?<!并非)没事|没关系|不要紧|没问题|没大碍|不碍事|(?<!不)还好|挺好|我很好|我挺好|好多了|起来了", re.I)
+# Not sure, or not yet ("I'm not sure I'm okay", "I don't know if I'm okay", "Don't call anyone yet", "我也说不清")
+UNSURE = re.compile(r"\b(not sure|unsure|don'?t know|do not know|no idea|not certain|maybe|probably|i think|i guess|yet|"
+                    r"for now)\b|不确定|不知道|说不清|说不准|好像|可能|也许|大概|暂时|先不|先别", re.I)
+# A no said on its own ("No need.", "不必") and family, whom a no to calling is not about the staff ("Don't call my daughter")
+BARE_NO = re.compile(r"(no need|not needed|no thanks|no thank you|no need for that|不必|没必要|不用了?|不需要了?)", re.I)
+FAMILY = re.compile(r"\b(my \w+|daughter|son|wife|husband|family|mom|mum|dad|kids?|children)\b|家人|儿子|女儿|老伴|孩子|老婆|老公|妈|爸", re.I)
 # A piece of what was said with the mark that ends it ("我没事？", "I fell.")
 PIECE_MARKED = re.compile(r"[^,，、.。!！?？;；]+[,，、.。!！?？;；]*")
 # Danger said now ("I'm still on the floor", "I can't get up", "我还在地上", "起不来")
@@ -1095,6 +1101,27 @@ class Assistant:
         return any(Assistant._words_of_others(part) for part in U.clauses(said, as_said=True, full_stops=True))
 
     @staticmethod
+    def _fine_and_no(said):
+        """Fine said, and a no to calling, and nothing else: no feeling, nothing unsure, nothing for later ("我没问题吧？
+        不用。", "I'm okay? No need to call anyone."; not "I'm not sure I'm okay. Don't call anyone yet." nor "I'm okay?
+        My legs feel weak. Don't call my daughter.": review P3EC)."""
+        pieces = [piece for piece in PIECE_MARKED.findall(said or "") if U.clean(piece)]
+        if not pieces or UNSURE.search(U.clean(said)) or not any(FINE_NOW.search(U.clean(piece)) for piece in pieces):
+            return False
+        return all(FINE_NOW.search(U.clean(piece)) or POLITE_TAG.match(U.clean(piece))
+                   or (Assistant._no_to_staff(piece) and not Assistant._unwell(piece)) for piece in pieces)
+
+    @staticmethod
+    def _no_to_staff(piece):
+        """A no to calling staff: a no on its own ("不用。", "No need."), a call to staff or anyone said not to be made
+        ("不用叫人", "No need to call anyone"), taken back ("算了"), or the alarm sent away ("关掉警报"); not a no to
+        calling family ("Don't call my daughter") nor to something else ("不用找遥控器")."""
+        bare = U.clean(piece)
+        if U.NO_WORDS.match(bare) or BARE_NO.fullmatch(bare) or TAKEN_BACK.match(bare) or U.ALARM_OFF.search(bare):
+            return True
+        return bool(NEG_CALL.search(piece)) and not FAMILY.search(bare)
+
+    @staticmethod
     def _danger_now(piece):
         """Danger said now: still down, not able to get up, or feeling unwell, of no time before; a fall said on its own
         ("I fell last Friday") is not, since a fine said now may follow it."""
@@ -1327,7 +1354,7 @@ class Assistant:
             if verdict.kind == U.FINE:
                 self._refused()
             meaning, held = U.Meaning(U.UNCLEAR), True   # nor is the model asked to hear it again (review P3DO)
-        elif verdict is not None and verdict.kind == U.FINE and verdict.source != "as_before" and meaning.kind != U.HELP:
+        elif verdict is not None and verdict.kind == U.FINE and verdict.source != "as_before" and meaning.kind != U.HELP                 and any(Assistant._no_to_staff(piece) for piece in PIECE_MARKED.findall(said)):
             # (read as before, it is left as the installed Hub left it: "我没事？电视还开着。" then "叫吧。" tells staff)
             # a no to "shall I call the staff?" answers that question, whatever the rules for how they are make of the
             # rest ("我没问题吧？不用。", "I'm okay? No need to call anyone.": review P3EB), so no "好的" after it is a yes
@@ -1337,8 +1364,7 @@ class Assistant:
             # it; a no of nothing about them ("不用找遥控器", "Don't call me by that name") only answers the question
             self._refused()
             held = True
-            if verdict.source != "taken_back" and meaning.kind in (U.UNCLEAR, U.NONE) and any(
-                    FINE_NOW.search(U.clean(piece)) for piece in PIECE_MARKED.findall(said)):
+            if verdict.source != "taken_back" and meaning.kind in (U.UNCLEAR, U.NONE) and Assistant._fine_and_no(said):
                 meaning = U.Meaning(U.FINE)
         by_rules = meaning.kind
         looked = self.looked

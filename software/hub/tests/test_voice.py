@@ -2586,6 +2586,18 @@ class AssistantTests(unittest.TestCase):
                     continue   # (no Hub here ends it, and the stand-in model hears a call in every word, "好的" too)
                 hear(a, after, 7000, lang)
                 self.assertNotIn(("spoken", "help"), act.done, (said, after, model))
+        # unsure, or a feeling beside it: the question is answered, the concern stays, and a yes after tells staff
+        # (review P3EC)
+        for said, lang in (("I'm not sure I'm okay. Don't call anyone yet.", "en"),
+                           ("I don't know if I'm okay. Don't call anyone yet.", "en"),
+                           ("I'm okay? My legs feel weak. Don't call my daughter.", "en"), ("我没事吧？我也说不清。不用。", "zh"),
+                           ("不用找遥控器，我自己有。", "zh"), ("I'm fine, but don't call my daughter.", "en")):
+            a, act = self.assistant()
+            a.care("care.check", CHECK, 0)
+            a.confirming_ms, a.confirm_pending = 4000, True
+            hear(a, said, 5000, lang)
+            self.assertNotIn(("spoken", "help"), act.done, said)
+            self.assertNotIn(("spoken", "fine"), act.done, said)
         # a fall said, or staff asked for, still tells them
         for said, lang in (("我摔倒了，不用。", "zh"), ("No, I fell.", "en"), ("不用？叫护士吧。", "zh")):
             a, act = self.assistant()
