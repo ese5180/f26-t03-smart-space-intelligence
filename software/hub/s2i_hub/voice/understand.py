@@ -336,10 +336,13 @@ ALARM_OFF = re.compile(
 # one further off was missed; words taken out one by one left nothing, so fine (reviews P3DB to P3DE). So it errs this way:
 # a sentence that may keep the alarm is never fine, and the alarm goes on until "我没事" or "They are OK". Not a denial:
 # reassurance ("别担心", "不要紧", "不用叫人", "Don't worry", "No worries"), and "不用", "不需要", "no need" and the like said
-# as an answer on their own, before a pause or the end ("不需要，关掉警报"). Only the alarm counts: "不用关灯" is the light.
+# as an answer on their own, before a pause or the end ("不需要，关掉警报"). Reassurance too only said whole: "别担心，关掉警报"
+# is, "不要麻烦你关掉警报" is not. Only the alarm counts: "不用关灯" is the light.
 _PAUSE = r"[，。！？；、,.!?;…\n]"
-_REASSURE = re.compile(r"别担心|不用担心|不要担心|别怕|不要紧|不碍事|(别|不用|不要)(再)?(叫人|麻烦|管我)|"
-                       r"don'?t worry|do not worry|no worries|not to worry|no need to worry", re.I)
+# reassurance said whole, before a pause or the end: "不要麻烦你关掉警报" goes on to deny the alarm (review P3DF)
+_REASSURE = re.compile(r"(别担心|不用担心|不要担心|别怕|不要紧|不碍事|(别|不用|不要)(再)?(叫人|麻烦|管我)|"
+                       r"don'?t worry|do not worry|no worries|not to worry|no need to worry)(了|啦|啊|哦|呀)?"
+                       r"(?=\s*(" + _PAUSE + r"|$))", re.I)
 _DENY = re.compile(r"别|甭|不要|不能|不是|并非|\bdon'?t\b|\bdo not\b|\bnever\b|\bnot\b|\bneedn'?t\b|"
                    r"(不用|不必|无需|不需要|用不着|没必要)(?!了?\s*(" + _PAUSE + r"|$))|\bno need\b(?!\s*(" + _PAUSE + r"|$))",
                    re.I)
