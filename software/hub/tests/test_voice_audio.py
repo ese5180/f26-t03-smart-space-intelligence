@@ -207,16 +207,35 @@ class TakeTests(unittest.TestCase):
         w, _ = self.worker([self.voice(1.5, 270)])   # a second take would raise StopIteration
         self.assertTrue(w.best_take("好", "zh"))
 
-    def test_a_streamed_shriek_is_not_said(self):
+    def test_a_streamed_shriek_is_not_said_and_the_clause_is_said_again_whole(self):
+        """Review P3EG: a piece left quiet could drop a word ("not" among them); the clause is made again whole."""
         pieces = [self.voice(.6, 270) / 2.9, self.voice(.6, 860) / 2.9, self.voice(.6, 270) / 2.9]
-        w, sent = self.worker(pieces=pieces)
+        w, sent = self.worker([self.voice(1.0, 270)] * 3, pieces=pieces)
         w.stream_speech(1, "你还好吗？", "zh")
         said = b"".join(m[2] for m in sent if m[0] == "speech_part")
         self.assertFalse([m for m in sent if m[0] == "error"], sent)
         _, p95 = self.median_and_p95(w, said)
         self.assertLess(p95, 400, "the shriek is not said")
+        self.assertGreater(len(said) / 2 / RATE, .9, "the clause is said whole")
         self.assertEqual(sent[-1][0], "speech_end")
         self.assertEqual(sent[-1][2]["shrieked"], 1)
+
+    def test_a_take_with_no_voice_is_never_chosen_over_one_with_a_voice(self):
+        """Review P3EG: a silent take scored 0 and was kept, and said as silence from then on."""
+        shriek = np.concatenate([self.voice(1.0, 270), self.voice(.5, 850)])
+        quiet = np.zeros(int(1.5 * RATE), np.float32)
+        w, _ = self.worker([shriek, quiet, self.voice(1.5, 270)])
+        median, p95 = self.median_and_p95(w, w.best_take("好的，我马上叫工作人员过来。", "zh"))
+        self.assertLess(abs(median - 270), 20)
+        self.assertTrue(w.take_voiced)
+
+    def test_a_phrase_with_no_voice_in_any_take_is_not_kept(self):
+        quiet = np.zeros(int(1.5 * RATE), np.float32)
+        w, _ = self.worker([quiet, quiet, quiet])
+        w.gpu_voice = True
+        w.make_speech("好的，我马上叫工作人员过来。", "zh")
+        self.assertFalse(w.take_voiced)
+        self.assertFalse(w.phrase_path("好的，我马上叫工作人员过来。", "zh").exists(), "not kept to be said again")
 
 
 @unittest.skipIf(torch is None, "needs torch (the voice environment)")

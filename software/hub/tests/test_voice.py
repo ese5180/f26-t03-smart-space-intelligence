@@ -3919,6 +3919,21 @@ class ServiceTests(unittest.TestCase):
         self.service.lights({"on": False})
         self.assertFalse(self.hub.settings["lights"]["scene"]["on"])
 
+    def test_a_change_back_said_not_to_be_made_or_remembered_changes_nothing(self):
+        """Review P3EG: "Do not change it back.", "不要换回之前的颜色。", "I liked the color before." put the strip back."""
+        for said in ("Do not change it back.", "不要换回之前的颜色。", "I liked the color before.", "别换回去了。"):
+            self.assertNotIn("back", U.light_change(said), said)
+        for said in ("换回之前的颜色。", "Change it back please.", "恢复原来的颜色"):
+            self.assertEqual(U.light_change(said), {"back": True}, said)
+
+    def test_a_change_back_with_nothing_to_go_back_to_says_so(self):
+        """Review P3EG: with nothing to go back to, "好" was said and nothing changed."""
+        scene = dict(self.hub.settings["lights"]["scene"])
+        self.assertIn(self.service.lights({"back": True}), (None, False))
+        self.assertEqual(self.hub.settings["lights"]["scene"], scene)
+        from s2i_hub.voice.replies import REPLIES
+        self.assertTrue(all("light_none" in table for table in REPLIES.values()))
+
     def test_change_it_back_puts_the_strip_back_as_it_was(self):
         """11/29 at home: "换回之前的颜色。" left it green; the colour before was never kept."""
         self.service.lights({"on": True, "color": [255, 0, 0]})

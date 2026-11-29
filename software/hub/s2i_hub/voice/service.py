@@ -925,15 +925,18 @@ class VoiceService:
         return wanted != "auto" and wanted in self.hub.states and wanted != getattr(self, "_voice_room", None)
 
     def lights(self, change):
-        """Applies a spoken light command to the Lights page's scene. Returns whether a strip is there to show it."""
+        """Applies a spoken light command to the Lights page's scene. Returns whether a strip is there to show it; None
+        for a change back with nothing to go back to, the strip there (review P3EG: "好" said, and nothing changed)."""
         scene = dict(self.hub.settings["lights"]["scene"])
         director = self.hub.directors.get(self.gateway())
         if change.get("back"):
             # back as it was before the last spoken change, and that change kept to go back to again (11/29)
-            if self.light_before is not None and self.light_before != scene:
-                before, self.light_before = self.light_before, dict(scene)
-                self.hub.update_settings({"lights": {"scene": before}})
-            return bool(director and director.online)
+            online = bool(director and director.online)
+            if self.light_before is None or self.light_before == scene:
+                return None if online else False
+            before, self.light_before = self.light_before, dict(scene)
+            self.hub.update_settings({"lights": {"scene": before}})
+            return online
         was = dict(scene)
         if "on" in change:
             scene["on"] = change["on"]

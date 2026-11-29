@@ -106,8 +106,9 @@ HELP_WORDS = re.compile(r"(他|她|人|老人|奶奶|爷爷|姥姥|姥爷|外婆
 # Having fallen is a call only when nothing in the sentence says they are fine: "我摔了一下，没事" is an answer.
 FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|滑倒|晕倒|昏倒|滑了一跤|"
                     r"(我|他|她|老人|人)(还|一直)?(倒|躺|摔|在)在?地(上|板)|(床|椅子|沙发|凳子|马桶)上(摔|掉|滑)(下来|了)|"
-                    r"i (just |have just |'ve just )?fell(?! asleep| for| in love| behind)|i'?ve (just )?fallen|i have (just )?fallen|"
-                    r"i (just )?fainted|i (just )?slipped|"
+                    r"i (just |have just |'ve just )?fell(?! asleep| for| in love| behind)|"
+                    r"i'?ve (just )?fallen(?! asleep| for| in love| behind)|i have (just )?fallen(?! asleep| for| in love| behind)|"
+                    r"i (just )?fainted|i slipped|i just slipped (and|on the|in the|on a|in a|over)\b|"
                     r"i('ve| have)? had a fall(?! (last|in|when|a few|years|months|weeks|ago|before|once))|"
                     r"i'?m (still |lying )?on the (floor|ground(?! floor))|i am (still |lying )?on the (floor|ground(?! floor))|"
                     r"転んだ|넘어졌", re.I)
@@ -480,15 +481,17 @@ def clean(text):
 # The strip put back as it was before ("换回之前的颜色", "恢复原来的灯光", "change it back", "back to the previous colour")
 LIGHT_BACK = re.compile(r"(换|变|改|调|弄|切)回(去|来|之前|原来|刚才|上次|以前|原先)|(恢复|回到)(成)?(之前|原来|刚才|上次|以前|原先)的?"
                         r"(颜色|样子|灯光|灯|效果|设置)?|\b(change|turn|switch|put|set) (it|that|the (light|lights|colou?r|strip)) back\b|"
-                        r"\bback to (the )?(previous|last|old|original|earlier|other) (colou?r|light|setting|one)\b|"
-                        r"\b(the|that) (colou?r|light) (it was )?before\b", re.I)
+                        r"\bback to (the )?(previous|last|old|original|earlier|other) (colou?r|light|setting|one)\b", re.I)
+# "不要换回之前的颜色。", "Do not change it back.": a change back said not to be made is none (review P3EG)
+LIGHT_BACK_NOT = re.compile(r"(不要|别|不用|不必|无需|甭|没让你|不想)(再)?(给我|帮我)?(把)?(它|灯|灯带|颜色)?(换|变|改|调|弄|切|恢复|回)|"
+                            r"\b(don'?t|do not|no need to|never|not)\b", re.I)
 
 
 def light_change(text):
     """The change a sentence asks of the strip, or {} if it asks none."""
     change = {}
     text = NOT_THE_LIGHT.sub(" ", text)
-    if LIGHT_BACK.search(text) and not LIGHT_OFF.search(text):
+    if LIGHT_BACK.search(text) and not LIGHT_OFF.search(text) and not LIGHT_BACK_NOT.search(text):
         return {"back": True}   # put back as it was before the last spoken change (11/29)
     if LIGHT_OFF.search(text):
         return {"on": False}

@@ -177,8 +177,16 @@ FINE_NOW = re.compile(r"\bi'?m (really |totally |actually |quite )?(fine|okay|ok
 REFUSAL_START = re.compile(r"^(不用|不要|不需要|不必|没必要|别|甭|no|nope|don'?t|do not|no need)\b|^(不用|不要|不需要|不必|没必要|别|甭)", re.I)
 # Nothing but how they are, asked of themselves ("I'm okay?", "Am I okay?", "我没事吧？", "我还好吗？"): with anything else
 # in it (a call, a wait, a fall) it is not left out (review P3EF)
-SELF_ONLY = re.compile(r"(so |then |and )?(i'?m|i am|am i) (really |still |actually )?(okay|ok|fine|alright|all right|good)( now)?"
-                       r"( right)?|(那|那么)?我?(现在)?(还|真的|应该)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢|吧吗)?", re.I)
+SELF_ONLY = re.compile(r"(so |then |and )?(do you think |would you say |do you reckon )?(i'?m|i am|am i) "
+                       r"(really |still |actually )?(okay|ok|fine|alright|all right|good)( now)?( right)?|"
+                       r"(那|那么)?我?(现在)?(还|真的|应该)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢|吧吗)?|"
+                       r"(你觉得|你看|你说|你认为)我?(现在)?(还|真的|应该)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢|吧吗)",
+                       re.I)
+# ("Do you think I'm okay?", "你觉得我还好吗？" asked; "You think I'm fine?", "你觉得我没事？" said back, not asked: review P3EG)
+# After a yes, a question of waiting or of whether to call at all ("Am I okay if we wait?", "我没事的话真要叫人吗？") is
+# not sure yet: asked again, as the installed Hub did (review P3EG)
+HESITANT = re.compile(r"\bwait|\bhold on\b|等|真(的)?要|一定要|非要|需要叫|有必要|\b(really|actually) (need|have) to\b|"
+                      r"\b(do|should|must) (you|we|i) (really )?(need to |have to )?(call|get|wait)\b", re.I)
 # How they are, asked of themselves ("Am I okay?", "我还好吗？")
 SELF_ASKED = re.compile(r"\bam i (really |still )?(okay|ok|fine|alright|all right|good)\b|我(还|真的)?好(吗|吧|么)|"
                         r"没事(吧|吗|么)|没问题(吧|吗|么)", re.I)
@@ -1036,6 +1044,9 @@ class Assistant:
                 continue   # "I need help." with an errand beside it asks for the errand: no yes (review P3DT)
             if last in (U.HELP, U.FINE) and Assistant._asks_how_they_are(part):
                 continue   # "No need to call anyone. I'm okay?", "Yes please. 我没事吧？" (review P3EE)
+            if last == U.HELP and U.asked(part) and HESITANT.search(U.clean(part)):
+                last, asked = "asked", True   # "Yes please. Am I okay if we wait?" (review P3EG)
+                continue
             part = Assistant._without_how_they_are(part)   # "我不用叫人，我还好吗？" is "我不用叫人，"
             held = Assistant._held(part)
             if held is not None:
@@ -1475,7 +1486,9 @@ class Assistant:
         if meaning.kind == U.OTHERS:
             meaning = U.Meaning("chat", source="brain")   # said with its name, it was meant for it after all
         if meaning.kind == U.LIGHT and self.voice["light_control"]:
-            piece = ("ok", own) if self.act.lights(meaning.light) else ("lights_away", None)
+            shown = self.act.lights(meaning.light)
+            # None: a change back with nothing to go back to (review P3EG)
+            piece = ("ok", own) if shown else ("light_none", None) if shown is None else ("lights_away", None)
         elif meaning.kind == "room":
             self.act.room(thought["room"])
             piece = ("ok", own)

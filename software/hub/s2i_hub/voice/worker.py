@@ -158,6 +158,7 @@ TTS_TOP_P = .9
 # usual; of all, the least off is kept. Live speech stays streamed (a slow GPU would have it wait for a whole sentence),
 # each piece checked as it comes: one whose 90th percentile is over SHRIEK_RATIO times its voice's usual is not said.
 LIVE_TAKES = 3
+NO_VOICE_OFF = 10.0   # how far off a take with no voice in it is: past any take with one
 SHRIEK_RATIO = 2.0            # 11/29: the shrieks 2.6-3.6, everyday takes 1.2-1.5
 LIVE_BAND = .35               # 11/29: everyday medians 206-320 Hz, the takes "in another voice" 447-473 (usual 270)
 VOICE_USUAL = {"vivian": 270.0}   # pyin medians of its takes, 11/29; others learn theirs from what they say
@@ -915,19 +916,25 @@ class Worker:
                 kept.write_bytes(pcm)
             return pcm
         pcm = self.best_take(text, lang)   # checked for a shriek, its voice and its pace (11/29)
-        if keep:
-            path.write_bytes(pcm)
+        if pcm is None:
+            return None
+        if keep and self.take_voiced:
+            path.write_bytes(pcm)   # a take with no voice in it is said this once, and made again next time (P3EG)
         return pcm
 
     def synthesise(self, text, lang):
-        np = self.np
         self.load_tts()
         with self.tts_lock:
-            self.tts_used = time.monotonic()
-            audio, sr = self.tts.generate_custom_voice(text=text, speaker=self.voice(lang),
-                                                       language=TTS_LANGUAGES.get(lang, "Chinese"),
-                                                       instruct=self.style or None, temperature=TTS_TEMPERATURE,
-                                                       top_k=TTS_TOP_K, top_p=TTS_TOP_P)
+            return self._synthesise(text, lang)
+
+    def _synthesise(self, text, lang):
+        """synthesise(), tts_lock held already: a streamed clause made again whole (stream_speech)."""
+        np = self.np
+        self.tts_used = time.monotonic()
+        audio, sr = self.tts.generate_custom_voice(text=text, speaker=self.voice(lang),
+                                                   language=TTS_LANGUAGES.get(lang, "Chinese"),
+                                                   instruct=self.style or None, temperature=TTS_TEMPERATURE,
+                                                   top_k=TTS_TOP_K, top_p=TTS_TOP_P)
         import soxr
         a = soxr.resample(np.asarray(audio[0], np.float32), sr, RATE)
         peak = float(np.abs(a).max()) if len(a) else 0.0
@@ -983,7 +990,8 @@ class Worker:
         off = max(0.0, len(pcm) / 2 / RATE / self.slow_limit(text, lang) - 1)
         f0 = self.pyin_of(pcm)
         if f0 is None:
-            return off, None
+            # no voice in it at all, silence or noise: never chosen over a take with a voice, never kept (review P3EG)
+            return off + NO_VOICE_OFF, None
         median = float(np.median(f0))
         off += max(0.0, float(np.percentile(f0, 95)) / median - SHRIEK_RATIO)
         heard = self.live_pitch.setdefault(lang, [])
@@ -1001,14 +1009,16 @@ class Worker:
         f0 = self.pyin_of((np.clip(piece, -1, 1) * 32767).astype("<i2").tobytes())
         return f0 is not None and float(np.percentile(f0, 90)) > SHRIEK_RATIO * usual
 
-    def best_take(self, text, lang, job_id=None):
+    def best_take(self, text, lang, job_id=None, make=None):
         """The sentence made whole up to LIVE_TAKES times, each checked (take_off); the first that is not off, else the
-        least off (11/29: a reply shrieked)."""
+        least off (11/29: a reply shrieked). take_voiced says whether the one given has a voice in it (review P3EG).
+        make: what makes a take, synthesise unless the caller holds tts_lock already."""
         best = None
+        self.take_voiced = False
         for _ in range(LIVE_TAKES):
             if job_id is not None and job_id in self.cancelled:
                 break
-            pcm = self.tighten(self.synthesise(text, lang))
+            pcm = self.tighten((make or self.synthesise)(text, lang))
             off, median = self.take_off(pcm, text, lang)
             if best is None or off < best[0]:
                 best = (off, pcm, median)
@@ -1016,6 +1026,7 @@ class Worker:
                 break
         if best is None:
             return None
+        self.take_voiced = best[2] is not None
         if best[2] is not None and best[0] <= 0:
             heard = self.live_pitch.setdefault(lang, [])
             heard.append(best[2])
@@ -1214,6 +1225,7 @@ class Worker:
                     state.update(held=[], held_s=0.0, made=0.0, first_at=None, first_len=0.0, going=False,
                                  expected=self.expected_s(part, lang) / self.speed, making=time.perf_counter())
                     self.tts_used = time.monotonic()
+                    redo = False
                     for audio, sr, _ in self.tts.generate_custom_voice_streaming(
                             text=part, speaker=self.voice(lang), language=TTS_LANGUAGES.get(lang, "Chinese"),
                             instruct=self.style or None, temperature=TTS_TEMPERATURE, top_k=TTS_TOP_K,
@@ -1224,9 +1236,19 @@ class Worker:
                             break   # interrupted: the voice is wanted for what comes next
                         piece = resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN
                         if self.shrieks(piece, lang):
-                            piece = np.zeros_like(piece)   # a shriek is not said: a moment's quiet instead (11/29)
-                            shrieked += 1
+                            shrieked += 1   # a shriek is not said (11/29)
+                            redo = True
+                            break
                         out(cut.push(piece))
+                    if redo and job_id not in self.cancelled:
+                        # nor a piece left quiet, which could drop a word, a "not" among them: what of the clause was
+                        # not sent yet is not sent, and the clause is said again whole, each take checked (review P3EG)
+                        state["held"], state["held_s"] = [], 0.0
+                        cut, resample = Tightener(np), None
+                        whole = self.best_take(part, lang, job_id, make=self._synthesise)
+                        if whole:
+                            state["going"] = True
+                            out(whole)
                     send_held()   # the clause is whole: nothing of it can be cut off any more
                 rest = resample.resample_chunk(np.zeros(0, np.float32), last=True) if resample else np.zeros(0)
                 state["going"] = True
