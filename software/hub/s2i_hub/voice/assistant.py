@@ -45,14 +45,20 @@ STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|�
                          r"caregiver|carer|aide|helper|family|daughter|son|wife|husband)\b", re.I)
 # A call to an emergency number or service: never a request a later no takes back (review P3DN). The number only as
 # what is called, not a room or a telephone number ("I'm in room 112": review P3DO)
-EMERGENCY_CALL = re.compile(r"\b(call|dial|ring|phone)\b\s+(\w+\s+){0,2}?(911|999|112)\b|\b(call|get)\b[^.!?,，]{0,12}"
-                            r"\bambulances?\b|(打|拨|叫)\s*(个|一个|一下)?\s*(120|110|119|救护车)", re.I)
+EMERGENCY_CALL = re.compile(r"\b(call|dial|ring|phone)[\s,]+(911|999|112|nine one one|nine nine nine|one one two)\b|\b(call|get|send)\b[^.!?,，]{0,12}\bambulances?\b|"
+                            r"(打|拨|叫|喊)\s*(个|一个|一辆|辆|一下)?\s*(120|110|119|救护车)|(派|送|来)\s*(一)?(辆|个)?\s*救护车", re.I)
+# The verb of a call, so that a no is read with the call it stands before ("Don't call my son, call 911.")
+CALL_VERB = re.compile(r"\b(call|dial|ring|phone|send|get)\b|打|拨|叫|喊|派")
 # A no just before that call, in the same piece, is a no to it ("Don't call 911", "You don't have to call 911",
 # "不要打120"); one before another call ("Call 911, don't call my son") is not (review P3DO)
-NOT_BEFORE = re.compile(r"(\b(don'?t|do not|never|not|no need to)\b(\s+\w+){0,3}\s*|(不要|不用|别|甭|不必|没必要|不需要|无需)\s*"
-                        r"\S{0,4}\s*)$", re.I)
-# The number said on its own, as the whole of a request ("911, please.", "911!")
-NUMBER_ALONE = re.compile(r"\s*(911|999|112)(\s+(please|now|quick|quickly|hurry))*\s*", re.I)
+# ... with a few words between ("You don't have to call 911"), or a pause and a word only said to stress it ("Don't,
+# please, call 911.", "Do not, under any circumstances, call 911.", "先不用你给我马上打120。": review P3DP)
+NOT_BEFORE = re.compile(r"(\b(don'?t|do not|never|not|no need to)\b((\s+\w+){0,5}\s*|([\s,]+(please|ever|really|you|just|yet|"
+                        r"now|right now|for me|for now|under any circumstances|at all|whatever you do))+[\s,]*)|"
+                        r"(不要|不用|别|甭|不必|没必要|不需要|无需)[你我他她们给帮先再马上现在立刻去让别人都也就还急着赶紧]{0,8}\s*)$", re.I)
+# The number said on its own, as the whole of what is said ("911, please.", "911!"); a number after a word for a room
+# or a line is that ("Room number: 112.", "Call room 112.", "Dial extension 112.": review P3DP)
+NUMBER_ALONE = re.compile(r"\s*(911|999|112|nine one one)[\s,]*((please|now|quick|quickly|hurry)[\s,]*)*[.!]*\s*", re.I)
 # What may end a piece that only takes it back or puts it off ("先等一下吧", "算了吧", "不用了啊")
 HELD_TAIL = re.compile(r"(吧|啊|呀|了|哦|嘛|呢)+$")
 # Said only to be polite beside taking it back or putting it off ("算了，谢谢。", "先等等，好吗？")
@@ -892,6 +898,8 @@ class Assistant:
         wait.", "先等一下吧"), NONE with source "wait", which leaves it waiting. A plain "ok" after a no is a thank-you
         ("不用。好的。"). A no or fine asked back ("不用？", "Yes please. No?") is no answer yet, unless a yes comes after it
         ("No? Yes please.")."""
+        if NUMBER_ALONE.fullmatch((said or "").lower()):
+            return U.Meaning(U.HELP)   # "911, please.", as all that was said; not "My room number? 112." (review P3DP)
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
         parts = [piece for part in parts for piece in Assistant._yes_said_last(part)]
         last, asked, had_yes = None, False, False
@@ -974,13 +982,18 @@ class Assistant:
         """An emergency number or an ambulance called for, with no "don't" before that call ("Call 911, someone
         please.", "打120，别叫我儿子。"; not "Don't call 911.", "I'm in room 112.": reviews P3DN, P3DO)."""
         text = (said or "").replace("’", "'").lower()
-        if any(NUMBER_ALONE.fullmatch(piece) for piece in re.split(r"[,.!?;:，。！？；：]", text) if piece.strip()):
-            return True
         for found in EMERGENCY_CALL.finditer(text):
-            before = re.split(r"[,.!?;:，。！？；：]", text[:found.start()])[-1]
+            before = re.split(r"[.!?;:。！？；：]", text[:found.start()])[-1]   # in the same sentence, its pauses kept
+            before = CALL_VERB.split(before)[-1]   # after another call, a no before it is that call's
             if not NOT_BEFORE.search(before):
                 return True
         return False
+
+    @staticmethod
+    def _only_calls(said):
+        """Nothing but a call, said once or again, thanks aside ("有人吗？", "有人吗？谢谢。": review P3DP)."""
+        parts = [part for part in U.clauses(said) or [said] if not POLITE_TAG.match(U.clean(part))]
+        return bool(parts) and all(U.call_alone(part) for part in parts)
 
     @staticmethod
     def _unwell(piece):
@@ -1040,8 +1053,7 @@ class Assistant:
             return meaning
         meaning = U.by_rules(said, asking=True)
         held = verdict is not None and verdict.source in ("taken_back", "wait")
-        if verdict is not None and verdict.kind != U.HELP and meaning.kind == U.HELP and not all(
-                U.call_alone(part) for part in U.clauses(said) or [said]):
+        if verdict is not None and verdict.kind != U.HELP and meaning.kind == U.HELP and not Assistant._only_calls(said):
             # no yes to "shall I call the staff?": the call asked for, taken back, put off or asked back ("Call the staff.
             # No.", "Please call the staff. Wait.", "Yes please. No?"), or said not to be made ("Don't call 911."), with
             # nothing of a fall, feeling unwell or a cry for help in it (that is HELP above): staff are not told, and how
