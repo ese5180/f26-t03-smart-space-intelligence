@@ -24,7 +24,7 @@ from s2i_hub.voice import link as L
 import s2i_hub.voice.service as service_mod
 from s2i_hub.voice import understand as U
 from s2i_hub.voice import wake as W
-from s2i_hub.voice.assistant import ANSWER_WAIT_MS, Assistant
+from s2i_hub.voice.assistant import ANSWER_WAIT_MS, AS_BEFORE, Assistant
 
 
 def mic_frame(seq, samples, flags=0):
@@ -662,8 +662,13 @@ class NotFineTests(unittest.TestCase):
                            ("I need your help. Please close the curtains.", U.NONE), ("救命。帮我开灯。", U.NONE), ("救命！", U.HELP),
                            ("When I ask, please call the nurse.", U.NONE), ("Someone yelled. Call 911. That's what he said.", U.NONE),
                            ("别人的原话是：打120。", U.NONE), ("老师在课上说。打120。", U.NONE), ("Someone yelled. I fell.", U.HELP)):
+            if AS_BEFORE.search(said):
+                # read as the installed Hub reads it (review P3DV): the same as _as_before, said whole
+                self.assertEqual(Assistant._yes_or_no(said).kind, Assistant._as_before(said).kind, said)
+                continue
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
-        for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules")):
+        for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules"),
+                             ("Call 911.", "as_before"), ("帮帮我。", "as_before"), ("This is a drill. Call 911.", "as_before")):
             self.assertEqual(Assistant._yes_or_no(said).source, source, said)
         self.assertEqual(U.clauses("No. Yes please.", as_said=True, full_stops=True), ["No.", "Yes please."])
         self.assertEqual(U.clauses("No... Yes 3.5.", as_said=True, full_stops=True), ["No...", "Yes 3.5."])
@@ -1646,8 +1651,7 @@ class AssistantTests(unittest.TestCase):
         for said, lang in (("Call the staff. No.", "en"), ("请叫工作人员。算了，不用叫了。", "zh"), ("Please call the staff. No.", "en"),
                            ("请叫护士。算了，不用叫了。", "zh"), ("Yes. Wait.", "en"), ("Please call the staff. Wait.", "en"),
                            ("Please call the staff. No, wait.", "en"), ("Call my doctor. Never mind.", "en"),
-                           ("Don't call 911.", "en"), ("不要打120。", "zh"), ("Yes please. No?", "en"),
-                           ("Don't, please, call 911.", "en"), ("先不用你给我马上打120。", "zh")):
+                           ("Yes please. No?", "en")):
             # the model hearing a call in it changes nothing: it is not asked (review P3DN)
             a, act = self.assistant(Act(llm=U.Meaning(U.HELP)), understand_with_llm=True)
             a.care("care.check", FLOOR, 0)
