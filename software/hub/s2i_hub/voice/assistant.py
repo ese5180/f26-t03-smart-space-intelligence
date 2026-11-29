@@ -192,15 +192,21 @@ SELF_ONLY = re.compile(r"(so |then |and )?(do you think |would you say |do you r
 # nurse"); a doubt of the call itself, not a call of someone else asked about ("叫吧。我还需要叫我女儿吗？": review P3EM)
 HESITANT = re.compile(r"\bif (we|i) wait\b|"
                       r"\b(can|could|should|shall|would) (we|i|you) (just |please )?wait\b"
-                      r"(?! (here|there|in |at |outside|inside|while|until|for (you|them|him|her|the|my|our|me|us)\b))|"
+                      r"(?! (here|there|in |at |outside|inside|while|until|for (you|them|the (nurse|staff|doctor)|a (nurse|doctor)|help|someone)\b))|"
                       r"\bwait (a bit|a moment|a minute|a second|first|for now|and see)\b|\bbefore (calling|you call)\b|"
                       r"\b(do|should|must) (you|we) (really |actually )?(need to |have to )?call\b(?! (my|your|her|his|our) )|"
                       r"\b(really|actually) (need|have) to call\b(?! (my|your|her|his|our) )|"
                       r"(真(的)?要|一定要|非要|有必要|还(需)?要|是不是(还)?(要|需要|得))叫(人|工作人员|护士|他们)?(吗|吧|呢|啊|？|\?|$)|"
-                      r"(能|可以|要不要)先等|先等(一下|一会|等)|等(一下|一会儿?|会儿|等)再叫|(能|可以)(不能)?等(一下|一会)|"
-                      r"\btoo (soon|early)\b|\bhold off\b|\bnot yet\b|\b(call|calling) (just )?yet\b|太早|过一会(再|儿再)|"
-                      r"(晚(一)?点|待会儿?|一会儿?|等会儿?)(儿)?再叫|"
+                      r"(能|可以|要不要)先等|(能|可以)(不能)?等(一下|一会)|"
                       r"\bdo (we|i|you) (also |really |actually |even )?need (the |a |any |to call (the |a |any )?)?(staff|nurse|anyone|someone|help|them)\b", re.I)
+# After a yes, putting the call off, said or asked ("Yes please. Hold off a minute.", "It's too soon.", "Let's wait a
+# minute.", "叫吧。晚点再叫。"): not now (review P3EO). Not a time asked of something else ("Is it too early for my
+# daughter to visit?")
+WAIT_SAID = re.compile(r"\bhold (off|on)\b|\btoo (soon|early)\b(?! for (my|your|her|his|our|the|a|an|them|him|her)\b)|"
+                       r"\blet'?s (just )?wait\b|\bwait (a|for a) (minute|moment|second|sec|bit|little)\b|\bnot (just )?yet\b|"
+                       r"\b(i'?d|i would) (rather|prefer to|sooner) wait\b|\bgive me (a|one) (minute|moment|second|sec)\b|"
+                       r"\b(call|calling) (just )?yet\b|\bbefore (calling|you call)\b|太早|先别叫|"
+                       r"(晚(一)?点|过一会儿?|待会儿?|等会儿?|一会儿?|等一下|等一会儿?)(儿)?再叫|先等(一下|一会|等)", re.I)
 # How they are, asked of themselves ("Am I okay?", "我还好吗？")
 SELF_ASKED = re.compile(r"\bam i (really |still )?(okay|ok|fine|alright|all right|good)\b|我(还|真的)?好(吗|吧|么)|"
                         r"没事(吧|吗|么)|没问题(吧|吗|么)", re.I)
@@ -863,6 +869,10 @@ class Assistant:
         pieces, first, dismissed, asked_back, put_off = [], None, False, False, False
         parts = U.clauses(said)
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
+        if U.back_taken_back(said) and len(parts) == len(as_said):
+            # "换回之前的颜色。就这样吧。": the change back taken back is not made, its sentence answered alone first (P3EO)
+            kept = [n for n, clause in enumerate(parts) if not U.LIGHT_BACK.search(clause)]
+            parts, as_said = [parts[n] for n in kept], [as_said[n] for n in kept]
         overall = self._yes_or_no(" ".join(as_said)).kind if confirming else None
         as_before = self._read_as_before(said)
         before_first = (UB.clauses(said) or [said])[0] if as_before else None   # the installed Hub's first sentence
@@ -1058,6 +1068,9 @@ class Assistant:
                 continue   # "I need help." with an errand beside it asks for the errand: no yes (review P3DT)
             if last in (U.HELP, U.FINE) and Assistant._asks_how_they_are(part):
                 continue   # "No need to call anyone. I'm okay?", "Yes please. 我没事吧？" (review P3EE)
+            if last == U.HELP and WAIT_SAID.search(U.clean(part)):
+                last = "wait"   # "Yes please. Hold off a minute.", "叫吧。晚点再叫。" (review P3EO)
+                continue
             if last == U.HELP and U.asked(part) and HESITANT.search(U.clean(part)):
                 last, asked = "asked", True   # "Yes please. Am I okay if we wait?" (review P3EG)
                 continue

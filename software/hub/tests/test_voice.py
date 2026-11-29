@@ -3927,6 +3927,13 @@ class ServiceTests(unittest.TestCase):
             self.assertNotIn("back", U.light_change(said), said)
         for said in ("Change it back. No, leave it as it is.", "Change it back. Actually, don't."):
             self.assertNotIn("back", U.light_change(said), said)
+        for said in ("Change it back. Actually, don't change it.", "Change it back. No, don't do that.",
+                     "Change it back. Leave it as it is, please.", "换回之前的颜色。就这样吧。", "换回去。保持原样，谢谢。",
+                     "Change it back. No, leave it as it is.", "Change it back. Actually, don't."):
+            self.assertTrue(U.back_taken_back(said), said)   # the whole of what was said (review P3EO)
+        for said in ("Change it back. Actually, don't close the curtains.", "Change it back, I don't like this one.",
+                     "换回之前的颜色。"):
+            self.assertFalse(U.back_taken_back(said), said)
         for said in ("换回之前的颜色。", "Change it back please.", "恢复原来的颜色", "Change it back, I don't like this one.",
                      "Change it back. Actually, don't close the curtains."):
             self.assertEqual(U.light_change(said), {"back": True}, said)

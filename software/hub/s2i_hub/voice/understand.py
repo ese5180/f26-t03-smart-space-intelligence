@@ -108,11 +108,12 @@ FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|
                     r"(我|他|她|老人|人)(还|一直)?(倒|躺|摔|在)在?地(上|板)|(床|椅子|沙发|凳子|马桶)上(摔|掉|滑)(下来|了)|"
                     r"i fell(?! asleep| for| in love| behind| short| out with| apart| through)|i'?ve fallen(?! asleep| for| in love| behind| short| out with| apart| through)|"
                     r"i have fallen(?! asleep| for| in love| behind| short| out with| apart| through)|"
-                    # "just" said with it only as a fall is said, the way 8b9055b read "I fell" aside: "I just fell.", "...
-                    # fell down the stairs", "... on my way to the bathroom"; not "fell into conversation", "fell down a
-                    # rabbit hole", "fallen into a rut" (reviews P3EF, P3EM, P3EN)
-                    r"i (have |'ve )?just (fell|fallen)(\s*([.!?,;]|$)| (down|over|off|again|backwards|hard|from|onto|and|while|when|trying|getting)\b(?! a\b)|"
-                    r" out of\b| (on|in) (the|my|a) (floor|ground|stairs|bathroom|toilet|shower|bath|kitchen|hall|bedroom|way|street|ice|steps)\b)|"
+                    # with "just" a fall too, wherever it was ("in the living room", "to the floor", "down a flight of
+                    # stairs"), unless an idiom follows: "fell into conversation", "fallen into a rut", "fell down a rabbit
+                    # hole", "fell off the wagon", "fell over laughing" (reviews P3EF, P3EM, P3EN, P3EO)
+                    r"i('ve| have)? just (fell|fallen)(?! (asleep|for\b|in love|behind|short|out with|apart|through|into\b|"
+                    r"off the wagon|over laughing|in line|in step|down a rabbit hole|out of (touch|love|favou?r|fashion|step)|"
+                    r"under (his|her|their|its|a|the) spell))|"
                     r"i (just )?fainted|i slipped|"
                     r"i('ve| have)? had a fall(?! (last|in|when|a few|years|months|weeks|ago|before|once))|"
                     r"i'?m (still |lying )?on the (floor|ground(?! floor))|i am (still |lying )?on the (floor|ground(?! floor))|"
@@ -492,9 +493,18 @@ LIGHT_BACK = re.compile(r"(换|变|改|调|弄|切)回(去|来|之前|原来|刚
 LIGHT_BACK_NOT = re.compile(r"不要|别|不用|不必|无需|甭|没让你|不想|\b(don'?t|do not|no need to|never|not)\b", re.I)
 # ...and one taken back after it: "换回之前的颜色。算了，别换了。", "Change it back. Actually, don't." (review P3EM); "Change it
 # back, I don't like this one." is still one
-LIGHT_BACK_CANCEL = re.compile(r"算了|别换|不用换|不换了|别弄了|还是别|就这样吧|保持(原样|现在这样)|"
-                               r"\b(actually|no|wait),? (don'?t|no)\s*[.!]?\s*$|\bnever ?mind\b|\bforget it\b|\bscratch that\b|"
-                               r"\b(leave|keep) it( as it is| like this| the way it is)?\s*[.!]?\s*$|\bdon'?t\.?\s*$", re.I)
+LIGHT_BACK_CANCEL = re.compile(r"算了|别换|不用换|不换了|别弄了|还是别|就这样吧|就这样|保持(原样|现在这样|这样)|"
+                               r"\b(actually|no|wait),? (don'?t|do not|no)( (change|do|switch|touch|put) (it|that|anything)( back)?)?"
+                               r"(\s*[.!,]?\s*(please|thanks|thank you))?\s*[.!]?\s*$|\bnever ?mind\b|\bforget it\b|\bscratch that\b|"
+                               r"\b(leave|keep) it( as it is| like this| the way it is)?(\s*[.!,]?\s*(please|thanks|thank you))?\s*[.!]?\s*$|"
+                               r"\bdon'?t\.?\s*$", re.I)
+
+
+def back_taken_back(text):
+    """A change back asked for, and taken back later in what was said ("换回之前的颜色。就这样吧。", "Change it back. Actually,
+    don't change it."): it is not made at all, the sentences answered one by one or not (review P3EO)."""
+    found = list(LIGHT_BACK.finditer(text or ""))
+    return bool(found) and bool(LIGHT_BACK_CANCEL.search(text[found[-1].end():]))
 
 
 def light_change(text):
