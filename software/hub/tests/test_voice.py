@@ -2612,10 +2612,31 @@ class AssistantTests(unittest.TestCase):
             hear(a, said, 5000, lang)
             self.assertIn(("spoken", "help"), act.done, said)
 
+    def test_a_question_about_how_they_are_takes_back_no_answer(self):
+        """Review of P3EE: "No need to call anyone. I'm okay?" left "shall I call the staff?" waiting, and the "Okay."
+        after it told staff; the installed Hub took the no. A yes before such a question is still a yes."""
+        for said, lang in (("No need to call anyone. I'm okay?", "en"), ("Don't call my nurse. I'm okay?", "en"),
+                           ("不用叫人。我没事吧？", "zh"), ("我不用叫人，我还好吗？", "zh"), ("No need, am I okay?", "en")):
+            self.assertEqual(Assistant._yes_or_no(said).kind, U.FINE, said)
+            for awake in (True, False):
+                a, act = self.assistant()
+                a.confirming_ms, a.confirm_pending = 4000, True
+                if awake:
+                    a.awake_until = 20_000
+                hear(a, said, 5000, lang)
+                self.assertIsNone(a.confirming_ms, (said, awake))
+                hear(a, "Okay." if lang == "en" else "好的。", 7000, lang)
+                self.assertNotIn(("spoken", "help"), act.done, (said, awake))
+        for said in ("Yes please. I'm okay?", "叫吧。我没事吧？"):
+            self.assertEqual(Assistant._yes_or_no(said).kind, U.HELP, said)
+        for said in ("不用。不用？", "Yes please. No?"):   # a no asked back is still no answer
+            self.assertEqual(Assistant._yes_or_no(said).kind, U.NONE, said)
+
     def test_a_no_to_something_else_is_no_no_to_calling_staff(self):
         """Reviews P3ED: "不用打开门，我自己开。", "不用打手电筒，我自己来。" and "不用找遥控器" were a no to "shall I call
         the staff?", and the "叫吧。" after them told no one; the installed Hub told staff."""
-        for said in ("不用打开门，我自己开。", "不用打手电筒，我自己来。", "不用找遥控器，我自己有。"):
+        for said in ("不用打开门，我自己开。", "不用打手电筒，我自己来。", "不用找遥控器，我自己有。",
+                     "不用拨开窗帘，我自己来。", "不用打开我电话里的手电筒。"):   # (review P3EE)
             for awake in (True, False):
                 a, act = self.assistant()
                 a.confirming_ms, a.confirm_pending = 4000, True
@@ -2625,7 +2646,8 @@ class AssistantTests(unittest.TestCase):
                 self.assertIsNotNone(a.confirming_ms, (said, awake))
                 hear(a, "叫吧。", 7000, "zh")
                 self.assertIn(("spoken", "help"), act.done, (said, awake))
-        for said in ("不用打电话。", "不用给我打电话。", "别叫护士。", "不用找人。"):
+        for said in ("不用打电话。", "不用给我打电话。", "别叫护士。", "不用找人。", "不用打手机。", "不用打医院总机。",
+                     ):
             self.assertEqual(Assistant._yes_or_no(said).kind, U.FINE, said)
 
     def test_they_are_ok_before_the_confirmation_is_said_drops_it(self):

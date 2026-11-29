@@ -127,7 +127,7 @@ NUMBER_ALONE = re.compile(r"\W*((please|ok|okay)\W+)*(911|999|112|nine one one|9
                           r"((please|now|quick|quickly|hurry|thank you|thanks)\W*)*", re.I)
 # A call said not to be made, words between the no and the call ("别帮我打120", "不用由你帮我打120", "Don't get someone to
 # call 911": review P3DQ)
-NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打(?=\S{0,3}(电话|给|1[012][09]|9\s*1\s*1|\d|人|护士|医生))|拨|叫|喊|派|找(?=\S{0,3}(人|护士|工作人员|医生|大夫|护工|家人|儿子|女儿|老伴)))|"
+NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|不需要|无需)(?![忘犹等拖耽])[^，,。.!?！？忘]{0,8}?(打(?!开|扫|字|针)(?=\S{0,3}(电话|手机|座机|总机|分机|给|1[012][09]|9\s*1\s*1|\d|人|护士|医生))|拨(?!开)(?=\S{0,3}(电话|手机|号|总机|分机|给|1[012][09]|9\s*1\s*1|\d))|叫|喊|派|找(?=\S{0,3}(人|护士|工作人员|医生|大夫|护工|家人|儿子|女儿|老伴)))|"
                       r"\b(don'?t|do not|never|no need to)\b(?!\s+(forget|hesitate|wait|delay|take|be\s))[^,.!?]{0,30}?(\b(call|dial|ring)\b|"
                       r"\b(get|send|fetch)\s+(me\s+|us\s+)?(someone|somebody|anyone|anybody|a nurse|the nurse|nurses|the staff|"
                       r"staff|help|an ambulance|a doctor|the doctor|my \w+)\b)", re.I)
@@ -173,6 +173,11 @@ FINE_NOW = re.compile(r"\bi'?m (really |totally |actually |quite )?(fine|okay|ok
                       r"\bi am (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b(?!\s+(to|with)\b)|"
                       r"\bi feel (fine|ok|okay|better|good|alright|all right)\b|\bi got (back )?up\b|\bi'?m back up\b|"
                       r"(?<!不是)(?<!并非)没事|没关系|不要紧|没问题|没大碍|不碍事|(?<!不)还好|挺好|我很好|我挺好|好多了|起来了", re.I)
+# A no that begins what is said ("不用？", "No?", "Don't?"): asked, it is a no asked back, not how they are (P3EE)
+REFUSAL_START = re.compile(r"^(不用|不要|不需要|不必|没必要|别|甭|no|nope|don'?t|do not|no need)\b|^(不用|不要|不需要|不必|没必要|别|甭)", re.I)
+# How they are, asked of themselves ("Am I okay?", "我还好吗？")
+SELF_ASKED = re.compile(r"\bam i (really |still )?(okay|ok|fine|alright|all right|good)\b|我(还|真的)?好(吗|吧|么)|"
+                        r"没事(吧|吗|么)|没问题(吧|吗|么)", re.I)
 # A piece of what was said with the mark that ends it ("我没事？", "I fell.")
 PIECE_MARKED = re.compile(r"[^,，、.。!！?？;；]+[,，、.。!！?？;；]*")
 # Danger said now ("I'm still on the floor", "I can't get up", "我还在地上", "起不来")
@@ -1025,6 +1030,9 @@ class Assistant:
                 return U.Meaning(U.HELP)
             if CRY.fullmatch(U.clean(part)):
                 continue   # "I need help." with an errand beside it asks for the errand: no yes (review P3DT)
+            if last in (U.HELP, U.FINE) and Assistant._asks_how_they_are(part):
+                continue   # "No need to call anyone. I'm okay?", "Yes please. 我没事吧？" (review P3EE)
+            part = Assistant._without_how_they_are(part)   # "我不用叫人，我还好吗？" is "我不用叫人，"
             held = Assistant._held(part)
             if held is not None:
                 last = held
@@ -1093,6 +1101,23 @@ class Assistant:
                          for piece in marked[falls[-1] + 1:]) and not any(Assistant._danger_now(piece) for piece in marked):
             return True   # "I fell last Friday. I'm fine now.", "I fell before breakfast. I'm fine now" (review P3EA)
         return any(Assistant._words_of_others(part) for part in U.clauses(said, as_said=True, full_stops=True))
+
+    @staticmethod
+    def _without_how_they_are(part):
+        """A sentence with a question about how they are at its end, after a comma, without it ("我不用叫人，我还好吗？"
+        is "我不用叫人，"): the question answers nothing about calling staff (review P3EE)."""
+        pieces = PIECE_MARKED.findall(part or "")
+        while len(pieces) > 1 and Assistant._asks_how_they_are(pieces[-1]):
+            pieces.pop()
+        return "".join(pieces) if pieces else part
+
+    @staticmethod
+    def _asks_how_they_are(part):
+        """A question about how they are themselves ("I'm okay?", "我没事吧？", "我还好吗？"), not a no asked back ("不用？",
+        "No?") nor a call refused: it answers nothing about calling staff."""
+        bare = U.clean(part)
+        return (U.asked(part) and bool(FINE_NOW.search(bare) or SELF_ASKED.search(bare)) and not U.NO_WORDS.match(bare)
+                and not NEG_CALL.search(part) and not REFUSAL_START.match(bare))
 
     @staticmethod
     def _danger_now(piece):
