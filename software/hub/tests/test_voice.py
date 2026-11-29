@@ -566,8 +566,23 @@ class NotFineTests(unittest.TestCase):
                            ("请叫工作人员。算了，不用叫了。", U.FINE), ("Yes. Actually, no.", U.FINE), ("叫吧。算了。", U.FINE),
                            ("快叫人。算了。", U.FINE), ("Yes. Wait.", U.NONE), ("是的。等一下。", U.NONE),
                            ("No. Okay, please call the staff.", U.HELP), ("不用。好，叫吧。", U.HELP),
-                           ("我头有点晕，不用叫人。", U.HELP), ("救命，请叫护士。算了。", U.HELP), ("Call 911. No.", U.HELP)):
+                           ("我头有点晕，不用叫人。", U.HELP), ("救命，请叫护士。算了。", U.HELP), ("Call 911. No.", U.HELP),
+                           # an emergency number with words beside it, take-backs and put-offs said together, someone
+                           # asked for by role, a yes asked back after (review P3DN)
+                           ("Call 911, someone please. No.", U.HELP), ("Call 911, nurse, please. No.", U.HELP),
+                           ("Someone call an ambulance. No.", U.HELP), ("Please call the staff. No, don't bother.", U.FINE),
+                           ("Please call the staff. No, wait.", U.NONE), ("请叫工作人员。先等一下吧。", U.NONE),
+                           ("Call my doctor. Never mind.", U.FINE), ("Call my caregiver. Never mind.", U.FINE),
+                           ("Yes please. No?", U.NONE), ("叫吧。不用吧？", U.NONE), ("Please call the staff. No, I'm fine.", U.FINE),
+                           ("No thanks, it's not an emergency.", U.NONE), ("Don't call an ambulance. I'm fine.", U.FINE),
+                           ("Don't call 911.", U.NONE), ("不要打120。", U.NONE),
+                           ("Please call the staff. No, please don't.", U.FINE),
+                           ("Please call the staff. No, I don't need anyone.", U.FINE), ("请叫工作人员。算了，谢谢。", U.FINE),
+                           ("是的。先等等，好吗？", U.NONE), ("Yes. Hold on, let me think.", U.NONE), ("Yes. Not right now.", U.NONE),
+                           ("Call 911, I need a nurse. No.", U.HELP), ("算了吧？", U.NONE)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
+        for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules")):
+            self.assertEqual(Assistant._yes_or_no(said).source, source, said)
         self.assertEqual(U.clauses("No. Yes please.", as_said=True, full_stops=True), ["No.", "Yes please."])
         self.assertEqual(U.clauses("No... Yes 3.5.", as_said=True, full_stops=True), ["No...", "Yes 3.5."])
         self.assertEqual(U.clauses("I'm fine... 3.5 Mr. Lee", as_said=True, full_stops=True), ["I'm fine...", "3.5 Mr.", "Lee"])
@@ -1547,16 +1562,19 @@ class AssistantTests(unittest.TestCase):
                 self.assertIsNotNone(a.confirming_ms, (said, ended))
                 self.assertIsNone(a.refused_ms, (said, ended))
         for said, lang in (("Call the staff. No.", "en"), ("请叫工作人员。算了，不用叫了。", "zh"), ("Please call the staff. No.", "en"),
-                           ("请叫护士。算了，不用叫了。", "zh"), ("Yes. Wait.", "en"), ("Please call the staff. Wait.", "en")):
-            a, act = self.assistant()
+                           ("请叫护士。算了，不用叫了。", "zh"), ("Yes. Wait.", "en"), ("Please call the staff. Wait.", "en"),
+                           ("Please call the staff. No, wait.", "en"), ("Call my doctor. Never mind.", "en")):
+            # the model hearing a call in it changes nothing: it is not asked (review P3DN)
+            a, act = self.assistant(Act(llm=U.Meaning(U.HELP)), understand_with_llm=True)
             a.care("care.check", FLOOR, 0)
             a.confirming_ms, a.confirm_pending = 1000, True
             hear(a, said, 2000, lang=lang)
             self.assertNotIn(("spoken", "help"), act.done, said)
             self.assertNotIn(("spoken", "fine"), act.done, said)
             self.assertEqual(a.state(2000), "asking", said)
+            self.assertNotIn(said, act.llm_asked, said)
         for said, lang in (("No. Okay, please call the staff.", "en"), ("I fell. No thanks.", "en"),
-                           ("我头有点晕，不用叫人。", "zh"), ("Yes please.", "en")):
+                           ("我头有点晕，不用叫人。", "zh"), ("Yes please.", "en"), ("Call 911, someone please. No.", "en")):
             a, act = self.assistant()
             a.care("care.check", FLOOR, 0)
             a.confirming_ms, a.confirm_pending = 1000, True

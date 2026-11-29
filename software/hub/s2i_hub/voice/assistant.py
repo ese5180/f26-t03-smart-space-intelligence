@@ -40,15 +40,29 @@ CONFIRM_SAY_MS = 10_000      # how long "shall I call the staff?" may take to sa
 VOICE_CALL = concern_key({"track": None})   # the concern a call heard out loud opens (Care's called_ms)
 # Asking for someone to be called, with nothing of how they are ("请叫工作人员", "Please call the staff"): a yes to
 # "shall I call the staff?", which a later no takes back (review P3DL)
-STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|个|一个)?(工作人员|护士|护工|医生|人)(过来|来)?(吧)?|"
-                         r"\b(call|get|fetch)\b[^.!?]{0,12}\b(staff|nurse|someone|somebody)\b", re.I)
+STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|个|一个|我的?)?(工作人员|护士|护工|医生|大夫|家人|儿子|女儿|老伴|人)"
+                         r"(过来|来)?(吧)?|\b(call|get|fetch)\b[^.!?,，\d]{0,14}\b(staff|nurse|someone|somebody|doctor|"
+                         r"caregiver|carer|aide|helper|family|daughter|son|wife|husband)\b", re.I)
+# An emergency number or service, wherever it is said: never a request a later no takes back (review P3DN)
+EMERGENCY = re.compile(r"\b(911|999|112)\b|(打|拨|叫)\s*(120|110|119)|\b(call|get)\b[^.!?]{0,10}\bambulance\b|(叫|打)\s*救护车", re.I)
+# The call itself said not to be made ("Don't call 911", "不要打120", "别叫救护车")
+NOT_CALLED = re.compile(r"\b(don'?t|do not|no need to|never|not)\s+(\w+\s+)?(call|dial|get)\b|"
+                        r"(不要|不用|别|甭|不必|没必要|不需要)(去|再)?(打|拨|叫)", re.I)
+# What may end a piece that only takes it back or puts it off ("先等一下吧", "算了吧", "不用了啊")
+HELD_TAIL = re.compile(r"(吧|啊|呀|了|哦|嘛|呢)+$")
+# Said only to be polite beside taking it back or putting it off ("算了，谢谢。", "先等等，好吗？")
+POLITE_TAG = re.compile(r"^(谢谢(你|您)?|谢了|多谢|thanks|thank you|thanks a lot|please|拜托|好吗|好不好|可以吗|行吗|行不行|"
+                        r"ok|okay|alright|all right|好|好的|行)$", re.I)
 # Taking back the call, said on its own after a yes ("叫吧。算了。", "Yes. Actually, no."): a no (review P3DM)
 TAKEN_BACK = re.compile(r"^(那)?(算了|算了吧|还是算了|那就算了|先不用了|不叫了|别叫了)$|^(actually|no|wait|oh)?\s*(no|nope)\s*"
                         r"(actually)?$|^(never ?mind|forget it|forget about it|cancel that|cancel it|scratch that|"
-                        r"don'?t bother|no need)$", re.I)
+                        r"don'?t bother|no need|please don'?t|don'?t|please no|cancel|"
+                        r"(i )?(don'?t|do not) need (anyone|anybody|someone|somebody|help|anything|them|it|that))$", re.I)
 # Putting it off ("Yes. Wait."): neither yes nor no yet, and the question still waits (review P3DM)
 PUT_OFF = re.compile(r"^((wait|hold on|hang on)( (a|one) (sec|second|minute|moment))?|(one|just a) (sec|second|minute|moment)|"
-                     r"not yet|(先)?(等一下|等等|等一等|等一会儿?|等会儿?|等我一下)|稍等(一下)?)$", re.I)
+                     r"not yet|not (right )?now|not at the moment|let me think( about it)?|(先)?(等一下|等等|等一等|等一会儿?|"
+                     r"等会儿?|等我一下)|稍等(一下)?|(让我|我)?(再)?想想|(再)?考虑一下|不是现在|现在先不(用|要|叫)?|先不(要|叫))$",
+                     re.I)
 # What an answer begins with that says nothing of its own ("Okay, please call the staff.", "嗯，叫吧")
 LEAD = re.compile(r"^\s*((ok|okay|well|so|then|um+|uh+|hmm+)\b[\s,，、.。!！]*|(好|好的|好吧|行|那|那么|呃|嗯)[\s,，、.。!！]+)+",
                   re.I)
@@ -865,30 +879,32 @@ class Assistant:
 
     @staticmethod
     def _yes_or_no(said):
-        """The answer to "shall I call the staff?", all of it, one sentence after another as said (reviews P3DK-P3DM).
-        A fall, feeling unwell or a cry for help in any sentence is HELP, whatever else is said ("I fell. No thanks.",
-        "我头有点晕，不用叫人。"). Otherwise the last clear word decides: a yes, or asking for the staff ("No. Okay, please
-        call the staff."); a no, or taking it back ("Please call the staff. No.", "叫吧。算了。"); or putting it off
-        ("Yes. Wait."), which leaves it waiting (source "wait"). A plain "ok" after a no is a thank-you ("不用。好的。").
-        A no or fine asked back ("不用？", "没事吧。关掉警报") leaves it unanswered, as it keeps the alarm, unless a yes
-        is the last word ("No? Yes please.")."""
+        """The answer to "shall I call the staff?", all of it, one sentence after another as said (reviews P3DK-P3DN).
+        A fall, feeling unwell, an emergency number or a cry for help in any sentence is HELP, whatever else is said
+        ("I fell. No thanks.", "Call 911, someone please. No."). Otherwise the last clear word decides: a yes, or asking
+        for someone ("No. Okay, please call the staff."); a no, or taking it back ("Please call the staff. No, don't
+        bother.", "叫吧。算了。"), FINE with source "taken_back" after a yes; or putting it off ("Yes. Wait.", "No,
+        wait.", "先等一下吧"), NONE with source "wait", which leaves it waiting. A plain "ok" after a no is a thank-you
+        ("不用。好的。"). A no or fine asked back ("不用？", "Yes please. No?") is no answer yet, unless a yes comes after it
+        ("No? Yes please.")."""
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
         parts = [piece for part in parts for piece in Assistant._yes_said_last(part)]
-        last, asked = None, False
+        last, asked, had_yes = None, False, False
         for part in parts:   # a sound of hesitation is left out: "嗯？叫吧。" is "叫吧" (review P3DL)
             if Assistant._cannot_wait(part):
                 return U.Meaning(U.HELP)
-            if PUT_OFF.match(U.clean(Assistant._without_lead(part))):
-                last = "wait"
+            held = Assistant._held(part)
+            if held is not None:
+                last = held
                 continue
             one = Assistant._one_answer(part)
             if one.kind == U.HELP:
                 if last != U.FINE or not U.POLITE_YES.match(U.clean(part)):
-                    last = U.HELP
+                    last, had_yes = U.HELP, True
             elif one.kind == U.FINE:
                 last = U.FINE
             elif Assistant._asked_back(part):
-                asked = True
+                last, asked = "asked", True
         if last == U.HELP:
             return U.Meaning(U.HELP)
         if last == "wait":
@@ -896,8 +912,35 @@ class Assistant:
         if asked:
             return U.Meaning(U.NONE)
         if last == U.FINE:
-            return U.Meaning(U.FINE)
+            return U.Meaning(U.FINE, source="taken_back") if had_yes else U.Meaning(U.FINE)
         return Assistant._one_answer(said)
+
+    @staticmethod
+    def _held(part):
+        """A sentence that only takes the call back or puts it off, its pieces said together ("No, don't bother.",
+        "No, wait.", "先等一下吧", "算了吧"): FINE, or "wait", as its last piece says; None for anything else. Asked
+        ("算了？") it is neither (reviews P3DM, P3DN)."""
+        core = Assistant._without_lead(part)
+        cut = re.split(r"([，,。！？!?；;.]+)", core)
+        kinds = []
+        for piece, end in zip(cut[::2], cut[1::2] + [""]):
+            bare = U.clean(piece)
+            if not bare:
+                continue
+            base = HELD_TAIL.sub("", bare).strip() or bare
+            if POLITE_TAG.match(base) or POLITE_TAG.match(bare):
+                continue   # "谢谢", "please", "好吗？" beside it ("算了，谢谢。", "先等等，好吗？": review P3DN)
+            if re.search(r"[?？]", end) or re.search(r"吗|[么麼]$", bare):
+                return None
+            if PUT_OFF.match(base) or PUT_OFF.match(bare):
+                kinds.append("wait")
+            elif TAKEN_BACK.match(base) or TAKEN_BACK.match(bare):
+                kinds.append(U.FINE)
+            elif not U.asked(piece) and Assistant._one_answer(piece).kind == U.FINE:
+                kinds.append(U.FINE)
+            else:
+                return None
+        return kinds[-1] if kinds else None   # "No, wait." waits; "Wait, don't call the staff." takes it back
 
     @staticmethod
     def _yes_said_last(part):
@@ -911,9 +954,13 @@ class Assistant:
 
     @staticmethod
     def _cannot_wait(said):
-        """A fall, feeling unwell in its own words, or a cry for help ("救命", "我好痛", "I fell.", "我头有点晕，不用叫人"):
-        staff are told, however the rest of the answer goes. Only asking for staff to be called ("请叫护士", "Please
-        call the staff", "快叫人") is a yes, which a later no takes back (reviews P3DL, P3DM)."""
+        """A fall, feeling unwell in its own words, an emergency number, or a cry for help ("救命", "我好痛", "I fell.",
+        "Call 911, someone please.", "我头有点晕，不用叫人"): staff are told, however the rest of the answer goes. Only
+        asking for someone to be called ("请叫护士", "Please call the staff", "Call my doctor", "快叫人") is a yes, which
+        a later no takes back (reviews P3DL-P3DN)."""
+        bare = U.clean(said)
+        if EMERGENCY.search(bare) and not (U.denies(bare) or NOT_CALLED.search(bare)):
+            return True
         if U.call_level(STAFF_ASKED.sub(" ", said)) == "tell":
             return True
         return any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said) if piece.strip())
@@ -975,6 +1022,7 @@ class Assistant:
             self._call_for_help(reply_lang)
             return meaning
         meaning = U.by_rules(said, asking=True)
+        held = verdict is not None and verdict.source in ("taken_back", "wait")
         if verdict is not None and (verdict.kind == U.FINE or verdict.source == "wait") and meaning.kind == U.HELP:
             # the call asked for, taken back or put off ("Call the staff. No.", "请叫工作人员。算了，不用叫了。", "Please
             # call the staff. Wait."), with nothing of a fall or feeling unwell in it (that is HELP above): staff are not
@@ -984,7 +1032,9 @@ class Assistant:
             meaning = U.Meaning(U.UNCLEAR)
         by_rules = meaning.kind
         looked = self.looked
-        if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:
+        if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said and not held:
+            # (a call asked for, then taken back or put off, with nothing of a fall or feeling unwell in it, is settled:
+            # the model is not asked to hear it again: review P3DN)
             better = await self.act.llm(said, True)
             if better is not None and better.kind == U.FINE:
                 # Never "fine" from the model: what the rules cannot place as fine is asked about again. Beside "fine" it
