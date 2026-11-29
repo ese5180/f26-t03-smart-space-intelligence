@@ -939,6 +939,21 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(act.done[1:], [("spoken", "fine"), ("say", "fine", "zh")])
         self.assertEqual(a.state(3000), "idle")
 
+    def test_a_clear_answer_with_a_question_about_themselves_after_it_is_the_answer(self):
+        """11/29 ("有些简单问题也听不懂"): asked how they are, "No need to call anyone. I'm okay?" was asked again; the
+        installed Hub took it as fine. The question after the answer takes nothing back; the question alone is no answer."""
+        for said, lang in (("No need to call anyone. I'm okay?", "en"), ("Don't call my nurse. I'm okay?", "en"),
+                           ("不用叫人。我没事吧？", "zh"), ("我不用叫人，我还好吗？", "zh"), ("我没事。我还好吧？", "zh")):
+            a, act = self.assistant(Act(notes={"fine": [("care.cleared", {"reason": "said_fine"})]}))
+            a.care("care.check", CHECK, 0)
+            hear(a, said, 3000, lang)
+            self.assertIn(("spoken", "fine"), act.done, said)
+        for said, lang in (("I'm okay?", "en"), ("我没事吧？", "zh"), ("No need. Am I bleeding?", "en"), ("不用叫人。我摔倒了。", "zh")):
+            a, act = self.assistant(Act(notes={"fine": [("care.cleared", {"reason": "said_fine"})]}))
+            a.care("care.check", CHECK, 0)
+            hear(a, said, 3000, lang)
+            self.assertNotIn(("spoken", "fine"), act.done, said)
+
     def test_fine_from_the_floor_is_answered_as_such(self):
         """Ended, and still read as on the floor in view: they are told they will be asked again (care.FINE_HOLD_MS)."""
         a, act = self.assistant(Act(notes={"fine": [("care.cleared", {**FLOOR, "lost": False, "reason": "said_fine"})]}))

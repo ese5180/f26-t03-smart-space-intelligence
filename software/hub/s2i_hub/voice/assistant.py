@@ -1363,6 +1363,18 @@ class Assistant:
             # I'm okay. Don't call anyone yet.", "I'm okay but my legs feel weak.": reviews P3EC, P3ED)
             self._refused()
             meaning = U.Meaning(U.FINE)
+        if meaning.kind == U.UNCLEAR and not held and said:
+            # a clear answer with a question after it about how they are themselves ("No need to call anyone. I'm okay?",
+            # "不用叫人。我没事吧？"): the question takes back nothing, as in the yes or no (review P3EF), and the answer is
+            # heard without it. The installed Hub took the English ones as fine, and asked again after the Chinese
+            # (11/29, "有些简单问题也听不懂"). The question alone ("I'm okay?") is no answer, as before
+            kept = [Assistant._without_how_they_are(part) for part in U.clauses(said, as_said=True, full_stops=True)
+                    if not Assistant._asks_how_they_are(part)]
+            rest = " ".join(part for part in kept if part.strip())
+            if rest and U.clean(rest) != U.clean(said) and U.by_rules(rest, asking=True).kind == U.FINE:
+                if confirming:
+                    self._refused()
+                meaning = U.Meaning(U.FINE)
         by_rules = meaning.kind
         looked = self.looked
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said and not held:
