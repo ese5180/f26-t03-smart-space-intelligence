@@ -69,6 +69,12 @@ static atomic_t addr_link_epoch;
  * starts only on an association (CONNECT_RESULT), and the events come in order, so a new link's address always comes
  * after its association. network_ready keeps its old meaning: only the rejoin's wait is stricter. */
 static atomic_t assoc_link_epoch;
+/* B-182, with rejoin_lock held: an address of an associated link has come since this boot (ip_event), and when the
+ * last such link was lost (wifi_lost). The link is up again only when an address of a link associated after the loss
+ * has come (addr_link_epoch == link_epoch), not on network_ready: an ADD of the old address can set that after the
+ * loss (review of P3CM). */
+static bool had_address;
+static int64_t offline_since_ms;
 /* Orders an IPv4 address against the restart for a rejoin that never came back: the restart is decided, and done,
  * holding it, and ip_event takes it to count the new address, so the address comes either before the decision, which
  * then sees it, or not before the restart (review of P3CJ, A2). Never held across a driver call. */
@@ -121,6 +127,15 @@ static const struct bt_data sd[] = {
 #define PROBE_MISSES_REJOIN  4
 #define PROBE_MISSES_RESTART 10
 #define PROBE_REJOIN_ROUNDS  3   /* 30 s each; a rejoin takes about 20 s (association 14 s, DHCP 4 s) */
+/* On 11/29 (B-182) Gateway 1 lost Wi-Fi when its Wi-Fi chip was reset, then failed every join for hours ("Connection
+ * timeout") until the supplicant had no memory left to try (-12): the room was gone until a restart by hand. The router
+ * check restarts only for a rejoin it began itself, so nothing did. Now a gateway that had an address this boot and has
+ * been without one for OFFLINE_RESTART_MS restarts, if a stored network was heard in the last scan or the connect
+ * request itself failed: restarted, Gateway 1 was on Wi-Fi in 14 s. Out of range of every stored network it is left
+ * alone, and after a restart it needs an address before it can restart so again, so a network it cannot join does not
+ * restart it for ever. Gateway 2 took 52 s to join after a reset, so two minutes is a join that is not coming. */
+#define OFFLINE_RESTART_MS     (2 * 60 * 1000)
+#define OFFLINE_CHECK_EVERY_MS 15000
 #define HEARD_MAX 24         /* networks remembered from one scan, strongest kept */
 #define SCAN_WAIT K_SECONDS(12)
 #define BLIND_EVERY 3        /* with no stored network heard, every this many tries one is tried anyway: a hidden one */
@@ -454,9 +469,19 @@ BT_CONN_CB_DEFINE(gateway_connections) = {
 	.le_param_updated = le_param_updated,
 };
 
+/* Called with rejoin_lock held: an address has come this boot and the link it came on is gone, and no address of a
+ * link associated since (B-182). */
+static bool offline_locked(void)
+{
+	return had_address && atomic_get(&addr_link_epoch) != atomic_get(&link_epoch);
+}
+
 static void wifi_lost(struct net_if *iface)
 {
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
+	if (had_address && !offline_locked()) {
+		offline_since_ms = k_uptime_get();   /* the first loss of the link that had an address: told twice, once */
+	}
 	atomic_inc(&link_epoch);   /* an address from now on is a new link's (rejoin_waiting) */
 	atomic_clear(&network_ready);
 	k_mutex_unlock(&rejoin_lock);
@@ -511,6 +536,7 @@ static void ip_event(struct net_mgmt_event_callback *cb, uint64_t event, struct 
 			atomic_val_t link = atomic_get(&link_epoch);
 			if (atomic_get(&assoc_link_epoch) == link) {
 				atomic_set(&addr_link_epoch, link);   /* an address of this link, which associated */
+				had_address = true;
 			}
 			atomic_set(&network_ready, 1);
 			k_mutex_unlock(&rejoin_lock);
@@ -672,6 +698,11 @@ static void strongest_heard_visit(void *arg, const char *ssid, size_t ssid_len)
 	}
 }
 
+/* Worker only (B-182): the last scan that ran heard a stored network, and the last connect request failed, other than
+ * for none in range or none stored. */
+static bool stored_heard;
+static bool connect_failing;
+
 static int scan_nearby(struct net_if *iface)
 {
 	heard_count = 0;
@@ -702,6 +733,7 @@ static int connect_stored(struct net_if *iface)
 	pick = (struct stored_pick){.score = INT_MIN};
 	if (scanned) {
 		wifi_credentials_for_each_ssid(strongest_heard_visit, &pick);
+		stored_heard = pick.score != INT_MIN;
 	}
 	if (pick.score == INT_MIN) {
 		if (scanned && ++unheard_tries % BLIND_EVERY != 0) {
@@ -828,13 +860,17 @@ static bool hub_uploading(void)
 /* Restarts the gateway for the router check, unless a Hub is writing the second slot over Bluetooth: then false, and
  * it is tried again at a later round. Decided under slot_lock, which every image command takes too: once decided, no
  * new image command is taken (hub_image_command), so none starts between the decision and the restart (review of
- * P3CI, A1). For a rejoin (for_rejoin), decided holding rejoin_lock as well, and only if the rejoin is still waited for
+ * P3CI, A1). For a rejoin (FOR_REJOIN), decided holding rejoin_lock as well, and only if the rejoin is still waited for
  * and no address has come: an address that came after the round looked is not restarted over (review of P3CJ, A2).
  * Lock order: rejoin_lock, then slot_lock; image commands take slot_lock alone, ip_event rejoin_lock alone. */
-static bool router_restart(const char *why, int count, bool for_rejoin)
+enum restart_for { FOR_PROBES, FOR_REJOIN, FOR_OFFLINE };
+
+static bool router_restart(const char *why, int count, enum restart_for reason)
 {
 	k_mutex_lock(&rejoin_lock, K_FOREVER);
-	if (atomic_get(&wifi_paused) || atomic_get(&wifi_pause_seen) || (for_rejoin && !rejoin_waiting())) {
+	/* for a link lost, decided holding rejoin_lock, as for a rejoin: an address come since is not restarted over */
+	if (atomic_get(&wifi_paused) || atomic_get(&wifi_pause_seen) || (reason == FOR_REJOIN && !rejoin_waiting()) ||
+	    (reason == FOR_OFFLINE && !offline_locked())) {
 		/* Wi-Fi paused by hand meanwhile, even paused and resumed already (reviews of P3CK, P3CL), which takes
 		 * rejoin_lock to say so; or an address of a link that associated after the rejoin come. Not network_ready:
 		 * an ADD of the old address, told between wifi_lost and DHCP's removing it, set it and kept it set, and the
@@ -867,6 +903,11 @@ static void router_forget(void)
 	probe_pending = false;
 	rejoin_rounds = 0;
 	rejoin_started = false;
+	/* and the wait of a lost link (B-182): Wi-Fi paused by hand is not a join that failed */
+	k_mutex_lock(&rejoin_lock, K_FOREVER);
+	offline_since_ms = k_uptime_get();
+	k_mutex_unlock(&rejoin_lock);
+	connect_failing = false;
 }
 
 static enum net_verdict probe_reply(struct net_icmp_ctx *ctx, struct net_pkt *pkt, struct net_icmp_ip_hdr *ip_hdr,
@@ -892,7 +933,7 @@ static void router_check(struct net_if *iface)
 			rejoin_started = false;
 			rejoin_rounds = 0;
 		} else if (!hub_uploading() && ++rejoin_rounds >= PROBE_REJOIN_ROUNDS) {
-			router_restart("Wi-Fi not back after the rejoin, rounds", rejoin_rounds, true);
+			router_restart("Wi-Fi not back after the rejoin, rounds", rejoin_rounds, FOR_REJOIN);
 		}
 		return;
 	}
@@ -917,7 +958,7 @@ static void router_check(struct net_if *iface)
 		probe_misses++;
 	}
 	probe_pending = false;
-	if (probe_misses >= PROBE_MISSES_RESTART && router_restart("Router silent after a rejoin, probes", probe_misses, false)) {
+	if (probe_misses >= PROBE_MISSES_RESTART && router_restart("Router silent after a rejoin, probes", probe_misses, FOR_PROBES)) {
 		return;
 	}
 	if (probe_misses == PROBE_MISSES_REJOIN) {
@@ -950,6 +991,23 @@ static void router_check(struct net_if *iface)
 	if (!probe_pending && !heard) { probe_misses++; }
 }
 
+/* B-182: a link lost OFFLINE_RESTART_MS ago, and no address of a new one, restarts the gateway while a stored network
+ * is heard or the connect fails; not while a Hub writes the second slot over Bluetooth (router_restart). Worker only. */
+static void offline_check(void)
+{
+	static int64_t next_check;
+	int64_t now = k_uptime_get();
+
+	if (now < next_check) { return; }
+	next_check = now + OFFLINE_CHECK_EVERY_MS;
+	k_mutex_lock(&rejoin_lock, K_FOREVER);
+	int64_t offline_ms = offline_locked() ? now - offline_since_ms : 0;
+	k_mutex_unlock(&rejoin_lock);
+	if (offline_ms < OFFLINE_RESTART_MS || !(stored_heard || connect_failing)) { return; }
+	router_restart(stored_heard ? "Wi-Fi not back with a stored network in range, seconds" :
+		       "Wi-Fi not back and the connect failing, seconds", (int)(offline_ms / 1000), FOR_OFFLINE);
+}
+
 static void wifi_worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
@@ -972,6 +1030,7 @@ static void wifi_worker(void *a, void *b, void *c)
 				wifi_lost(iface);
 			}
 			router_check(iface);
+			offline_check();
 			continue;
 		}
 		if (atomic_cas(&coex_requested, 1, 0)) {
@@ -985,6 +1044,7 @@ static void wifi_worker(void *a, void *b, void *c)
 		coex_apply(iface);
 		/* The supplicant path can exceed a 4 KiB system-workqueue stack. */
 		int err = connect_stored(iface);
+		connect_failing = err != 0 && err != -EALREADY && err != -EAGAIN && err != -ENOENT;
 		if (err != 0 && err != -EALREADY) {
 			LOG_INF("Stored Wi-Fi connect result=%d; add local credentials if needed", err);
 			atomic_inc(&wifi_choice);
