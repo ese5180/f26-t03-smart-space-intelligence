@@ -128,7 +128,8 @@ NEG_CALL = re.compile(r"(不要|不用|别(?![人的处])|甭|不必|没必要|�
 # What may end a piece that only takes it back or puts it off ("先等一下吧", "算了吧", "不用了啊")
 HELD_TAIL = re.compile(r"(吧|啊|呀|了|哦|嘛|呢)+$")
 # Said only to be polite beside taking it back or putting it off ("算了，谢谢。", "先等等，好吗？")
-POLITE_TAG = re.compile(r"^(谢谢(你|您)?|谢了|多谢|thanks|thank you|thanks a lot|please|拜托(了|你了)?|求你了|求求你了?|好吗|好不好|"
+POLITE_TAG = re.compile(r"^(谢谢(你|您)?|谢了|多谢|thanks|thank you|thanks a lot|please|actually|oh|well|hmm|拜托(了|你了)?|求你了|"
+                        r"求求你了?|好吗|好不好|"
                         r"可以吗|行吗|行不行|"
                         r"ok|okay|alright|all right|好|好的|行)$", re.I)
 # Taking back the call, said on its own after a yes ("叫吧。算了。", "Yes. Actually, no."): a no (review P3DM)
@@ -148,7 +149,8 @@ LEAD = re.compile(r"^\s*((ok|okay|well|so|then|um+|uh+|hmm+)\b[\s,，、.。!！
 # a drill. An answer to "shall I call the staff?" with one of these in it is read as the installed Hub (8b9055b) reads it
 # (_as_before), so no reading of it is worse than that one; every other answer keeps the readings agreed in P3DJ-P3DM
 # (yes and no in order, taken back, put off, asked back, asking for someone). The user, 11/29: "新版不比旧版差就先装上".
-AS_BEFORE = re.compile(r"\b(911|999|112|nine one one|9-1-1|9 1 1)\b|120|110|119|ambulance|救护车|急救|\bhelp\b|帮帮|帮忙|"
+AS_BEFORE = re.compile(r"\b(911|999|112|nine one one|9-1-1|9 1 1)\b|120|110|119|ambulance|\bemergency\b|救护车|急救|\bhelp\b|帮帮|"
+                       r"帮忙|帮我|"
                        r"救命|救我|救救|我需要帮助|快来人|来人|\b(drill|drills|exercise|training)\b|演练|演习|训练", re.I)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
@@ -975,6 +977,8 @@ class Assistant:
         ("不用。好的。"). A no or fine asked back ("不用？", "Yes please. No?") is no answer yet, unless a yes comes after it
         ("No? Yes please.")."""
         if AS_BEFORE.search(said or ""):
+            if any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said or "") if piece.strip()):
+                return U.Meaning(U.HELP, source="as_before")   # a fall or feeling unwell is told, whatever else (P3DX)
             return Assistant._as_before(said)
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
         parts = [piece for part in parts for piece in Assistant._yes_said_last(part)]

@@ -329,7 +329,7 @@ ALARM_OFF = re.compile(
     + _NOT_EN + r"(please )?(turn|switch|shut) off the (alarm|siren)( please)?|"
     + _NOT_EN + r"(please )?(turn|switch|shut) the (alarm|siren) off( please)?|"
     + _NOT_EN + r"(please )?(stop|cancel) the (alarm|siren)( please)?|"
-    r"(?<!not )(?<!not a )false alarm|it'?s a (false alarm|test|drill)|(just|only) a (test|drill)", re.I)
+    r"(?<!not )(?<!not a )false alarm|it'?s a false alarm", re.I)
 # The alarm sent away counts only as a plain request (B-179): "关掉警报", "请把警报关了", "是误报", "Please turn off the
 # alarm". Anything else said with it keeps the alarm: a question ("警报关了？", "是误报？", "Turn off the alarm?"), or a
 # denial or a taking back anywhere in it, before or after ("不用现在，关掉警报", "不要麻烦你关掉警报", "关掉警报？不用了。",

@@ -477,11 +477,15 @@ class NotFineTests(unittest.TestCase):
         and "No need" were fine."""
         for said in ("关掉警报", "把警报关了", "警报可以关了", "请关掉警报", "误报", "是误报", "假警报", "取消报警", "False alarm.",
                      "It's a false alarm.", "Turn off the alarm.", "Turn the alarm off.", "Stop the alarm.", "Cancel the alarm.",
-                     "It's only a test.", "我没事，关掉警报吧", "I'm OK, turn off the alarm.",
+                     "我没事，关掉警报吧", "I'm OK, turn off the alarm.", "我没事，测试一下",
                      # polite (review P3DA): the whole sentence is still nothing but the alarm sent away
                      "Turn the alarm off please.", "Please turn off the alarm.", "Cancel the alarm please."):
             for asking in (False, True):
                 self.assertEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
+        # a drill or a test said on its own sends no alarm away (review P3DW): beside a real fall it closed it
+        for said in ("It's a drill.", "Just a drill.", "It's only a test.", "It's a test.", "It's a drill?"):
+            for asking in (False, True):
+                self.assertNotEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
         # a fall or a call beside it stays one (review P3DA: "关掉警报，我摔倒了" was asked about again, staff not told)
         for said in ("关掉警报，我起不来", "误报，但是我腿好痛", "Turn off the alarm, I can't get up.", "Help, turn off the alarm.",
                      "这不是误报，我摔倒了", "关掉警报，我摔倒了", "It's not a false alarm, I fell."):
@@ -617,6 +621,7 @@ class NotFineTests(unittest.TestCase):
                            ("I don't get why the alarm is on.", U.NONE), ("Please call 911 right away.", U.HELP),
                            ("Please call 911 for my husband.", U.HELP), ("麻烦您打120。", U.HELP), ("I said, call 911!", U.HELP),
                            ("我说，打120！", U.HELP), ("Don't call my daughter or, if you can, call 911.", U.FINE),
+                           ("Please call a nurse. Actually, don't.", U.FINE),
                            ("The instructions read, call 911, if there's a fire.", U.NONE), ("Don't forget to call 911.", U.HELP),
                            ("别忘了打120。", U.HELP), ("Don't hesitate to call 911.", U.HELP),
                            ("Please ask somebody to call 911.", U.HELP), ("I need help, don't call my daughter.", U.HELP),
@@ -663,12 +668,15 @@ class NotFineTests(unittest.TestCase):
                            ("When I ask, please call the nurse.", U.NONE), ("Someone yelled. Call 911. That's what he said.", U.NONE),
                            ("别人的原话是：打120。", U.NONE), ("老师在课上说。打120。", U.NONE), ("Someone yelled. I fell.", U.HELP)):
             if AS_BEFORE.search(said):
-                # read as the installed Hub reads it (review P3DV): the same as _as_before, said whole
-                self.assertEqual(Assistant._yes_or_no(said).kind, Assistant._as_before(said).kind, said)
+                # read as the installed Hub reads it (review P3DV), but a fall or feeling unwell in it is told (P3DX)
+                unwell = any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said) if piece.strip())
+                want = U.HELP if unwell else Assistant._as_before(said).kind
+                self.assertEqual(Assistant._yes_or_no(said).kind, want, said)
                 continue
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules"),
-                             ("Call 911.", "as_before"), ("帮帮我。", "as_before"), ("This is a drill. Call 911.", "as_before")):
+                             ("Call 911.", "as_before"), ("帮帮我。", "as_before"), ("This is a drill. Call 911.", "as_before"),
+                             ("帮我。开一下灯。", "as_before"), ("Emergency! It's in the manual.", "as_before")):
             self.assertEqual(Assistant._yes_or_no(said).source, source, said)
         self.assertEqual(U.clauses("No. Yes please.", as_said=True, full_stops=True), ["No.", "Yes please."])
         self.assertEqual(U.clauses("No... Yes 3.5.", as_said=True, full_stops=True), ["No...", "Yes 3.5."])
