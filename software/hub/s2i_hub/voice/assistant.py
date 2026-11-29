@@ -210,13 +210,24 @@ WAIT_SAID = re.compile(r"\bhold off\b|\bhold on\b(?! (to|tight|the|my|your)\b)|\
                        r"(晚(一)?点|过一会儿?|待会儿?|等会儿?|一会儿?|等一下|等一会儿?)(儿)?再叫|先等(一下|一会|等)", re.I)
 # ...unless said not to be made ("Don't hold off.", "No need to wait a minute.") or of someone else's call ("现在给我女儿打
 # 电话还太早"): the yes stands (review P3EP)
-WAIT_NOT = re.compile(r"(\b(don'?t|do not|no need to|never|not|needn'?t|shouldn'?t|can'?t|cannot|mustn'?t|won'?t)|不用|别|不要|无需)"
-                      r"\s*(\w+\s+){0,2}$", re.I)   # "We don't have to hold off." (review P3EQ)
+WAIT_NOT = re.compile(r"(\b(don['’]?t|do not|no need to|never|not|needn['’]?t|shouldn['’]?t|can['’]?t|cannot|mustn['’]?t|"
+                      r"won['’]?t)|不用|别|不要|无需)\s*(\w+\s+){0,2}$", re.I)   # "We don't have to hold off." (review P3EQ)
 # a call of someone else, said as too soon or for later ("现在给我女儿打电话还太早"): that call is put off, not this one. A wait
 # that only mentions someone ("先等等，我女儿还在路上") is still one (review P3EQ)
-WAIT_OTHER = re.compile(r"(给|打给|叫|喊|联系|通知)(我)?(的)?(女儿|儿子|家人|老伴|孙子|孙女|妻子|丈夫)|"
-                        r"\b(call|phone|ring|tell|text|contact) (my|her|his|our) (daughter|son|family|wife|husband|grandson|"
-                        r"granddaughter)\b", re.I)
+FAMILY = (r"(妈妈?|妈咪|爸爸?|母亲|父亲|女儿|儿子|家人|老伴|孙子|孙女|妻子|丈夫|老婆|老公|"
+          r"\b(mom|mum|mother|mommy|dad|father|daddy|daughter|son|family|wife|husband|grandson|granddaughter)\b)")
+WAIT_OTHER = re.compile(r"(给|打给|叫|喊|联系|通知)(我)?(的)?" + FAMILY + r"|"
+                        r"\b(call|calling|phone|ring|tell|text|contact) (my|her|his|our) " + FAMILY, re.I)
+# After a yes, a call of family said not to be made ("叫护士吧。先别给我妈打电话。", "Call the nurse. Don't call my mom yet.")
+# takes back no call of staff: the nurse is still told (review P3ER). "先别叫护士" is not this
+FAMILY_NOT = re.compile(r"(先别|别|不要|不用|还不要|暂时别|先不要)(先)?(给|叫|打给|联系|通知|告诉|打电话给|喊)?(我)?(的)?" + FAMILY + r"|"
+                        r"\b(don['’]?t|do not|no need to) (call|phone|ring|tell|text|contact|bother|wake) (my|her|his|our) "
+                        + FAMILY, re.I)
+STAFF_WORD = re.compile(r"护士|工作人员|医生|大夫|护工|\b(staff|nurse|nurses|doctor|aide|caregiver)\b", re.I)
+# Not ready, or family first and staff after ("I'm not ready, please wait.", "Hang on, I'm not ready yet.", "先给我女儿打电话，
+# 再叫护士。"): a wait (review P3ER)
+WAIT_READY = re.compile(r"\b(i'?m|i am) not (quite |yet |really )?ready\b|\bnot ready yet\b|还没准备好|\bplease wait\b|"
+                        r"\bhang on\b(?! (to|tight)\b)|先(给|打给|叫|联系)(我)?(的)?" + FAMILY + r".{0,10}再(叫|打|联系|喊)", re.I)
 # Waiting for someone to come before the call is a wait ("叫吧。等我女儿回来再叫。"): not now (review P3EP)
 WAIT_FOR = re.compile(r"等.{1,8}(回来|来了|到了|过来)(以后|之后)?再(叫|说)|\bwait (until|till|for) (my|her|his|our) \w+ "
                       r"(to (come|get|arrive)|comes|gets|arrives)\b", re.I)
@@ -1081,6 +1092,10 @@ class Assistant:
                 continue   # "I need help." with an errand beside it asks for the errand: no yes (review P3DT)
             if last in (U.HELP, U.FINE) and Assistant._asks_how_they_are(part):
                 continue   # "No need to call anyone. I'm okay?", "Yes please. 我没事吧？" (review P3EE)
+            if last == "wait" and re.search(FAMILY, U.clean(part), re.I) and not STAFF_WORD.search(U.clean(part)):
+                continue   # "Wait a minute before calling the nurse, then call my daughter too.": still a wait (P3ER)
+            if last == U.HELP and FAMILY_NOT.search(U.clean(part)) and not STAFF_WORD.search(U.clean(part)):
+                continue   # "叫护士吧。先别给我妈打电话。": the nurse is still told (review P3ER)
             if last == U.HELP and Assistant._puts_off(part):
                 last = "wait"   # "Yes please. Hold off a minute.", "叫吧。晚点再叫。" (reviews P3EO, P3EP)
                 continue
@@ -1114,17 +1129,22 @@ class Assistant:
     def _puts_off(part):
         """Whether a sentence after a yes puts the call off now: a wait asked or said of it, not one said not to be made
         nor one of someone else's call; or waiting for someone to come before it (reviews P3EO, P3EP)."""
-        bare = U.clean(part)
-        waited = WAIT_FOR.search(bare)
-        if waited:
-            # "Don't wait for my daughter to arrive." is none (review P3EQ)
-            return not WAIT_NOT.search(bare[:waited.start()])
-        found = WAIT_SAID.search(bare)
-        if not found:
-            return False
-        # "No, don't call yet" is a wait with its "not" in it; "Don't hold off" is none
-        negated = not found.group().lower().startswith("call") and WAIT_NOT.search(bare[:found.start()])
-        return not negated and not WAIT_OTHER.search(bare)
+        text = part or ""
+        marks = ",.;!?，。；！？、"
+        for pattern in (WAIT_FOR, WAIT_READY, WAIT_SAID):
+            for found in pattern.finditer(text):
+                # judged in the piece it was said in, marks kept: "I'm not quite ready, wait a minute." waits, "Don't wait
+                # for my daughter to arrive, wait for my son to come." waits for the son (review P3ER)
+                start = max(text.rfind(mark, 0, found.start()) for mark in marks) + 1
+                ends = [at for at in (text.find(mark, found.end()) for mark in marks) if at >= 0]
+                piece = text[start:min(ends) if ends else len(text)]
+                # "No, don't call yet" is a wait with its "not" in it; "Don't hold off" is none
+                if not found.group().lower().startswith("call") and WAIT_NOT.search(text[start:found.start()]):
+                    continue
+                if pattern is WAIT_SAID and WAIT_OTHER.search(piece):
+                    continue   # "现在给我女儿打电话还太早": that call is put off, not this one
+                return True
+        return False
 
     @staticmethod
     def _held(part):
