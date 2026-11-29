@@ -476,10 +476,19 @@ def clean(text):
     return PUNCTUATION.sub(" ", (text or "").replace("’", "'").replace("‘", "'")).strip().lower()
 
 
+# The strip put back as it was before ("换回之前的颜色", "恢复原来的灯光", "change it back", "back to the previous colour")
+LIGHT_BACK = re.compile(r"(换|变|改|调|弄|切)回(去|来|之前|原来|刚才|上次|以前|原先)|(恢复|回到)(成)?(之前|原来|刚才|上次|以前|原先)的?"
+                        r"(颜色|样子|灯光|灯|效果|设置)?|\b(change|turn|switch|put|set) (it|that|the (light|lights|colou?r|strip)) back\b|"
+                        r"\bback to (the )?(previous|last|old|original|earlier|other) (colou?r|light|setting|one)\b|"
+                        r"\b(the|that) (colou?r|light) (it was )?before\b", re.I)
+
+
 def light_change(text):
     """The change a sentence asks of the strip, or {} if it asks none."""
     change = {}
     text = NOT_THE_LIGHT.sub(" ", text)
+    if LIGHT_BACK.search(text) and not LIGHT_OFF.search(text):
+        return {"back": True}   # put back as it was before the last spoken change (11/29)
     if LIGHT_OFF.search(text):
         return {"on": False}
     if LIGHT_ON.search(text):

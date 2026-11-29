@@ -167,6 +167,7 @@ class VoiceService:
         self.prepared = None
         self.in_hand = []   # when each sentence handed to the assistant came, until it has been worked on (gateway)
         self.recent = deque(maxlen=RECENT)
+        self.light_before = None   # the strip before the last spoken change: what "换回之前的颜色" puts back (11/29)
         self.said_log = deque(maxlen=8)   # (time, its own words, cleaned): heard back, they are no one's call (echo)
 
     @property
@@ -926,6 +927,14 @@ class VoiceService:
     def lights(self, change):
         """Applies a spoken light command to the Lights page's scene. Returns whether a strip is there to show it."""
         scene = dict(self.hub.settings["lights"]["scene"])
+        director = self.hub.directors.get(self.gateway())
+        if change.get("back"):
+            # back as it was before the last spoken change, and that change kept to go back to again (11/29)
+            if self.light_before is not None and self.light_before != scene:
+                before, self.light_before = self.light_before, dict(scene)
+                self.hub.update_settings({"lights": {"scene": before}})
+            return bool(director and director.online)
+        was = dict(scene)
         if "on" in change:
             scene["on"] = change["on"]
         if "color" in change:
@@ -938,8 +947,9 @@ class VoiceService:
             scene["brightness"] = change["brightness"]
         if "brighter" in change:
             scene["brightness"] = max(LIGHT_STEP_MIN, min(LIGHT_STEP_MAX, scene["brightness"] + change["brighter"]))
+        if scene != was:
+            self.light_before = was
         self.hub.update_settings({"lights": {"scene": scene}})
-        director = self.hub.directors.get(self.gateway())
         return bool(director and director.online)
 
     def understood(self, meaning, text, lang, woke):

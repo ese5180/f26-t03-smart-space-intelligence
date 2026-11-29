@@ -115,6 +115,11 @@ def describe(hub, gateway, voice_state, now_ms):
     light = "off" if not scene["on"] else (f"on, {scene['effect']}, colour {colour_name(scene['color'])}, "
                                             f"brightness {scene['brightness']}%")
     lines.append(f"Light strip: {light}{'' if online else ' (the strip itself is not connected right now)'}")
+    before = getattr(getattr(hub, "voice", None), "light_before", None)
+    if isinstance(before, dict) and before.get("color") is not None:
+        was = "off" if not before.get("on") else (f"on, {before.get('effect')}, colour {colour_name(before['color'])}, "
+                                                  f"brightness {before.get('brightness')}%")
+        lines.append(f"Light strip before the last change asked by voice: {was}")   # "换回之前的颜色" (11/29)
     guest = hub.settings["guest"]
     lines.append(f"Do not disturb: {'on' if guest['do_not_disturb'] else 'off'}; housekeeping asked for: "
                  f"{'yes' if guest['make_up_room'] else 'no'}")

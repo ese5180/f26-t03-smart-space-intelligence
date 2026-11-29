@@ -3882,6 +3882,23 @@ class ServiceTests(unittest.TestCase):
         self.service.lights({"on": False})
         self.assertFalse(self.hub.settings["lights"]["scene"]["on"])
 
+    def test_change_it_back_puts_the_strip_back_as_it_was(self):
+        """11/29 at home: "换回之前的颜色。" left it green; the colour before was never kept."""
+        self.service.lights({"on": True, "color": [255, 0, 0]})
+        self.service.lights({"on": True, "color": [0, 255, 0]})
+        self.service.lights({"back": True})
+        self.assertEqual(self.hub.settings["lights"]["scene"]["color"], [255, 0, 0])
+        self.service.lights({"back": True})   # and back again
+        self.assertEqual(self.hub.settings["lights"]["scene"]["color"], [0, 255, 0])
+        for said in ("换回之前的颜色。", "恢复原来的灯光", "把灯换回去", "Change it back.", "Back to the previous colour, please."):
+            self.assertEqual(U.light_change(said), {"back": True}, said)
+            self.assertEqual(U.by_rules(said).kind, U.LIGHT, said)
+        self.assertEqual(U.light_change("关灯"), {"on": False})
+        from s2i_hub.voice import room_facts
+        self.hub.voice = self.service
+        facts = room_facts.describe(self.hub, self.service.gateway(), self.service.assistant.state(0), 0)
+        self.assertIn("Light strip before the last change", facts)
+
     def test_a_colour_ends_a_rainbow(self):
         self.service.lights({"on": True, "effect": "wave"})
         self.service.lights({"on": True, "color": [255, 0, 0]})
