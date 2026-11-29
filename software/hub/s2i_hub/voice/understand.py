@@ -106,8 +106,9 @@ HELP_WORDS = re.compile(r"(他|她|人|老人|奶奶|爷爷|姥姥|姥爷|外婆
 # Having fallen is a call only when nothing in the sentence says they are fine: "我摔了一下，没事" is an answer.
 FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|滑倒|晕倒|昏倒|滑了一跤|"
                     r"(我|他|她|老人|人)(还|一直)?(倒|躺|摔|在)在?地(上|板)|(床|椅子|沙发|凳子|马桶)上(摔|掉|滑)(下来|了)|"
-                    r"i (just |have just |'ve just )?fell(?! asleep| for| in love| behind)|"
-                    r"i'?ve (just )?fallen(?! asleep| for| in love| behind)|i have (just )?fallen(?! asleep| for| in love| behind)|"
+                    r"i (just |have just |'ve just )?fell(?! asleep| for| in love| behind| short| out with| apart| through)|"
+                    r"i'?ve (just )?fallen(?! asleep| for| in love| behind| short| out with| apart| through)|"
+                    r"i have (just )?fallen(?! asleep| for| in love| behind| short| out with| apart| through)|"
                     r"i (just )?fainted|i slipped|"
                     r"i('ve| have)? had a fall(?! (last|in|when|a few|years|months|weeks|ago|before|once))|"
                     r"i'?m (still |lying )?on the (floor|ground(?! floor))|i am (still |lying )?on the (floor|ground(?! floor))|"
@@ -485,6 +486,10 @@ LIGHT_BACK = re.compile(r"(换|变|改|调|弄|切)回(去|来|之前|原来|刚
 # "不要换回之前的颜色。", "请不要把卧室的灯换回之前的颜色。", "Do not change it back.": a change back with a "not" anywhere
 # before it is none (reviews P3EG, P3EL); "Change it back, I don't like this one." is still one
 LIGHT_BACK_NOT = re.compile(r"不要|别|不用|不必|无需|甭|没让你|不想|\b(don'?t|do not|no need to|never|not)\b", re.I)
+# ...and one taken back after it: "换回之前的颜色。算了，别换了。", "Change it back. Actually, don't." (review P3EM); "Change it
+# back, I don't like this one." is still one
+LIGHT_BACK_CANCEL = re.compile(r"算了|别换|不用换|不换了|别弄了|还是别|\bactually,? (don'?t|no)\b|\bnever ?mind\b|\bforget it\b|"
+                               r"\bscratch that\b|\bno,? (don'?t|wait)\b|\bdon'?t\.?\s*$", re.I)
 
 
 def light_change(text):
@@ -492,7 +497,8 @@ def light_change(text):
     change = {}
     text = NOT_THE_LIGHT.sub(" ", text)
     back = LIGHT_BACK.search(text)
-    if back and not LIGHT_OFF.search(text) and not LIGHT_BACK_NOT.search(text[:back.start()]):
+    if (back and not LIGHT_OFF.search(text) and not LIGHT_BACK_NOT.search(text[:back.start()])
+            and not LIGHT_BACK_CANCEL.search(text[back.end():])):
         return {"back": True}   # put back as it was before the last spoken change (11/29)
     if LIGHT_OFF.search(text):
         return {"on": False}

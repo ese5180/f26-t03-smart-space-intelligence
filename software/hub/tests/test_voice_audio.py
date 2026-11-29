@@ -230,6 +230,38 @@ class TakeTests(unittest.TestCase):
         self.assertLess(len(said) / RATE, 1.0, "the silent takes are not sent")
         self.assertEqual(sent[-1][0], "speech_end")
 
+    def test_kokoro_in_a_stream_takes_no_lock_it_holds(self):
+        """Review P3EM: Kokoro inside a stream took tts_lock again, and the voice stopped for good."""
+        import threading
+        import types
+        pieces = [self.voice(.6, 270) / 2.9, self.voice(.6, 860) / 2.9]
+        quiet = np.zeros(int(1.5 * RATE), np.float32)
+        w, sent = self.worker([quiet] * 3, pieces=pieces)
+        (w.models / W.KOKORO_DIR).mkdir(parents=True, exist_ok=True)
+        (w.models / W.KOKORO_DIR / "model.onnx").write_bytes(b"")
+        voice = self.voice(1.0, 270)
+        w.cpu_tts = types.SimpleNamespace(generate=lambda text, sid, speed: types.SimpleNamespace(samples=voice,
+                                                                                                  sample_rate=RATE))
+        run = threading.Thread(target=w.stream_speech, args=(1, "你还好吗？", "zh"), daemon=True)
+        run.start()
+        run.join(20)
+        self.assertFalse(run.is_alive(), "the stream ended")
+        self.assertEqual(sent[-1][0], "speech_end")
+        said = b"".join(m[2] for m in sent if m[0] == "speech_part")
+        self.assertGreater(len(said) / 2 / RATE, .9, "Kokoro said it whole")
+        self.assertTrue(w.tts_lock.acquire(timeout=1), "the lock is free after")
+        w.tts_lock.release()
+
+    def test_a_kept_phrase_with_no_voice_is_made_again(self):
+        """Review P3EM: silence kept by an earlier version was read back and said."""
+        w, _ = self.worker([self.voice(1.5, 270)])
+        w.gpu_voice = True
+        path = w.phrase_path("好的，我马上叫工作人员过来。", "zh")
+        path.write_bytes(np.zeros(RATE, "<i2").tobytes())
+        pcm = w.make_speech("好的，我马上叫工作人员过来。", "zh")
+        self.assertTrue(w.has_voice(pcm))
+        self.assertTrue(w.has_voice(path.read_bytes()), "the voiced take kept in its place")
+
     def test_a_take_with_no_voice_is_never_chosen_over_one_with_a_voice(self):
         """Review P3EG: a silent take scored 0 and was kept, and said as silence from then on."""
         shriek = np.concatenate([self.voice(1.0, 270), self.voice(.5, 850)])

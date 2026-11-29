@@ -188,11 +188,19 @@ SELF_ONLY = re.compile(r"(so |then |and )?(do you think |would you say |do you r
 # not sure yet: asked again, as the installed Hub did (review P3EG)
 # Only a question of whether to wait now or whether to call at all: "能叫在门口等的护士吗？", "工作人员过来之前需要我在原地
 #等吗？" ask for the call (review P3EL)
-HESITANT = re.compile(r"\bif (we|i) wait\b|\b(can|could|should|shall) (we|i) (just )?wait\b(?! (here|there|in|at|outside|inside|while|until|for))|"
-                      r"\bwait (a bit|a moment|a minute|first|"
-                      r"for now|and see)\b|\b(do|should|must) (you|we) (really |actually )?(need to |have to )?call\b|"
-                      r"\b(really|actually) (need|have) to call\b|真(的)?要叫|一定要叫|非要叫|有必要叫|还(需)?要叫|"
-                      r"是不是(还)?(要|需要|得)叫|(能|可以|要不要)先等|先等(一下|一会|等)", re.I)
+# A wait of the call itself, not of where they are ("Shall I wait here while you call?") nor for whom ("wait for the
+# nurse"); a doubt of the call itself, not a call of someone else asked about ("叫吧。我还需要叫我女儿吗？": review P3EM)
+HESITANT = re.compile(r"\bif (we|i) wait\b|"
+                      r"\b(can|could|should|shall|would) (we|i|you) (just |please )?wait\b"
+                      r"(?! (here|there|in |at |outside|inside|while|until|for (you|them|him|her|the|my|our|me|us)\b))|"
+                      r"\bwait (a bit|a moment|a minute|a second|first|for now|and see)\b|\bbefore (calling|you call)\b|"
+                      r"\b(do|should|must) (you|we) (really |actually )?(need to |have to )?call\b(?! (my|your|her|his|our) )|"
+                      r"\b(really|actually) (need|have) to call\b(?! (my|your|her|his|our) )|"
+                      r"(真(的)?要|一定要|非要|有必要|还(需)?要|是不是(还)?(要|需要|得))叫(人|工作人员|护士|他们)?(吗|吧|呢|啊|？|\?|$)|"
+                      r"(能|可以|要不要)先等|先等(一下|一会|等)|等(一下|一会儿?|会儿|等)再叫|(能|可以)(不能)?等(一下|一会)", re.I)
+# After a yes, a question of calling someone else too ("叫吧。我还要叫隔壁的人一起来吗？", "Should we call my daughter too?")
+# takes nothing back: the yes stands (review P3EM)
+ALSO_CALL = re.compile(r"(还|也)(要|需要|得)?叫.{1,10}(一起|也)|一起来|\b(too|as well|also)\b", re.I)
 # How they are, asked of themselves ("Am I okay?", "我还好吗？")
 SELF_ASKED = re.compile(r"\bam i (really |still )?(okay|ok|fine|alright|all right|good)\b|我(还|真的)?好(吗|吧|么)|"
                         r"没事(吧|吗|么)|没问题(吧|吗|么)", re.I)
@@ -1053,6 +1061,8 @@ class Assistant:
             if last == U.HELP and U.asked(part) and HESITANT.search(U.clean(part)):
                 last, asked = "asked", True   # "Yes please. Am I okay if we wait?" (review P3EG)
                 continue
+            if last == U.HELP and U.asked(part) and ALSO_CALL.search(U.clean(part)):
+                continue   # "叫吧。我还要叫隔壁的人一起来吗？" (review P3EM)
             part = Assistant._without_how_they_are(part)   # "我不用叫人，我还好吗？" is "我不用叫人，"
             held = Assistant._held(part)
             if held is not None:

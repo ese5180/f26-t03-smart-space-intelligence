@@ -877,10 +877,12 @@ class Worker:
         """Whether a sentence not made before can be spoken now: by the graphics card's voice, or by Kokoro."""
         return self.gpu_voice or (lang in KOKORO_VOICES and (self.models / KOKORO_DIR / "model.onnx").exists())
 
-    def cpu_speech(self, text, lang):
-        """16 kHz int16 speech made by Kokoro on the processor."""
+    def cpu_speech(self, text, lang, locked=False):
+        """16 kHz int16 speech made by Kokoro on the processor. locked: tts_lock is held already, by a stream (it is a
+        plain lock: taken again there, the voice stopped for good, review P3EM)."""
+        import contextlib
         np = self.np
-        with self.tts_lock:
+        with contextlib.nullcontext() if locked else self.tts_lock:
             if self.cpu_tts is None:
                 import sherpa_onnx
                 k = self.models / KOKORO_DIR
@@ -904,14 +906,22 @@ class Worker:
         Kokoro's. None if it cannot be made here."""
         path = self.phrase_path(text, lang)
         if path.exists():
-            return self.tighten(path.read_bytes())
+            pcm = self.tighten(path.read_bytes())
+            if self.has_voice(pcm):
+                return pcm
+            path.unlink(missing_ok=True)   # kept with no voice in it (before 11/29's checks): made again (P3EM)
         if not self.gpu_voice:
             if not self.can_speak(lang):
                 return None
             kept = self.cpu_phrase_path(text, lang)
             if kept.exists():
-                return self.tighten(kept.read_bytes())
+                pcm = self.tighten(kept.read_bytes())
+                if self.has_voice(pcm):
+                    return pcm
+                kept.unlink(missing_ok=True)
             pcm = self.tighten(self.cpu_speech(text, lang))
+            if not self.has_voice(pcm):
+                return None
             if keep:
                 kept.write_bytes(pcm)
             return pcm
@@ -926,16 +936,25 @@ class Worker:
             path.write_bytes(pcm)
         return pcm
 
-    def fallback_speech(self, text, lang):
+    def fallback_speech(self, text, lang, locked=False):
         """Kokoro's whole sentence, when no take of the graphics card's voice is fit to say (review P3EL); None without
-        Kokoro for the language."""
+        Kokoro for the language, or when what it made has no voice in it either (review P3EM). locked: as cpu_speech."""
         if lang not in KOKORO_VOICES or not (self.models / KOKORO_DIR / "model.onnx").exists():
             return None
         try:
-            return self.tighten(self.cpu_speech(text, lang)) or None
+            pcm = self.tighten(self.cpu_speech(text, lang, locked=locked))
         except Exception as exc:
             self.send("error", f"fallback speech: {exc!r}")
             return None
+        return pcm if self.has_voice(pcm) else None
+
+    def has_voice(self, pcm):
+        """Whether speech has a voice in it at all: some 50 ms of it louder than -26 dBFS (speech is made at a peak of
+        0.9). Silence, kept or made, is never given as said (reviews P3EG-P3EM)."""
+        if not pcm:
+            return False
+        a = self.np.frombuffer(pcm, "<i2")
+        return int((self.np.abs(a.astype(self.np.int32)) > 1600).sum()) >= RATE // 20
 
     def synthesise(self, text, lang):
         self.load_tts()
@@ -1263,7 +1282,8 @@ class Worker:
                         whole = self.best_take(part, lang, job_id, make=self._synthesise)
                         if whole and (not self.take_voiced or self.shrieks(
                                 np.frombuffer(whole, "<i2").astype(np.float32) / 32768, lang)):
-                            whole = self.fallback_speech(part, lang)   # no take fit to say: Kokoro, or nothing (P3EL)
+                            # no take fit to say: Kokoro, under the lock this stream holds, or nothing (P3EL, P3EM)
+                            whole = self.fallback_speech(part, lang, locked=True)
                         if whole:
                             state["going"] = True
                             out(whole)

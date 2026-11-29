@@ -3922,9 +3922,10 @@ class ServiceTests(unittest.TestCase):
     def test_a_change_back_said_not_to_be_made_or_remembered_changes_nothing(self):
         """Review P3EG: "Do not change it back.", "不要换回之前的颜色。", "I liked the color before." put the strip back."""
         for said in ("Do not change it back.", "不要换回之前的颜色。", "I liked the color before.", "别换回去了。",
-                     "请不要把卧室的灯换回之前的颜色。", "先别给那个灯换回刚才的样子。"):
+                     "请不要把卧室的灯换回之前的颜色。", "先别给那个灯换回刚才的样子。", "换回之前的颜色。算了，别换了。",
+                     "Change it back. Actually, don't."):
             self.assertNotIn("back", U.light_change(said), said)
-        for said in ("换回之前的颜色。", "Change it back please.", "恢复原来的颜色"):
+        for said in ("换回之前的颜色。", "Change it back please.", "恢复原来的颜色", "Change it back, I don't like this one."):
             self.assertEqual(U.light_change(said), {"back": True}, said)
 
     def test_a_change_back_with_nothing_to_go_back_to_says_so(self):
