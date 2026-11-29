@@ -227,7 +227,30 @@ FAMILY_NOT = re.compile(r"(先别|别|不要|不用|还不要|暂时别|先不�
 # ...as the one not to be called: "她旁边有其他人", "she's with someone" say who is there, not who is not called (P3ET)
 ANYONE = re.compile(r"(叫|找|联系|通知|打给|喊)(任何人|谁|别人|其他人|旁人|人)|谁都别|谁也别|所有人都别|算了|"
                     r"\b(call|get|contact|bother|tell|phone|ring) (anyone|anybody|everyone|everybody|someone|somebody|others)\b|"
-                    r"\bor (anyone|anybody|someone|somebody)( else)?\b|\b(nobody|no one)\b|\bnever ?mind\b|\bforget it\b", re.I)
+                    r"\bor (anyone|anybody|someone|somebody)( else)?\b|\bnever ?mind\b|\bforget it\b|"
+                    # nobody as the one called, not as who is there ("nobody is with her": review P3EU)
+                    r"\b(call|get|contact|bother|tell|phone|ring|want|need) (nobody|no one)\b|"
+                    r"\b(nobody|no one)( else)? (should|needs to|has to|must|is to|is going to|will|can) "
+                    r"(come|know|be (called|told|bothered|contacted))\b", re.I)
+# ...or said alone in its own piece: "Don't call my mom, nobody." (review P3EU)
+NOBODY_ALONE = re.compile(r"(nobody|no one)( else)?( at all)?( please| thanks| thank you)?", re.I)
+# The call itself cancelled, after a yes ("Yes please. Please cancel the call.", "let's cancel", "Don't forget to cancel that
+# call.", "取消吧"): a no that ends the question, not a wait to be answered by the next "Okay." (review P3EU). Not
+# something else cancelled ("cancel my appointment"), nor the alarm ("cancel the alarm")
+CANCEL = re.compile(r"\bcancel(l?ing|l?ed)?\b(?!\s+(my|her|his|our|the|a|an|this|that|your)\s+(\w+\s+)?(appointment|plans?|order|"
+                    r"subscription|trip|visit|dinner|lunch|meeting|class|lesson|flight|booking|reservation|session|show|"
+                    r"alarm|siren|alert)\b)(?!\s+(the\s+)?(alarm|siren|alert)\b)|\bcall it off\b|"
+                    r"\bignore (that|this|the|my) (request|call)\b|\bignore (that|it)(?=\s*([,.;!?]|$))|"
+                    r"取消(?!(报警|警报|闹钟|预约|订单))|撤回|撤销", re.I)
+# ...said not to be done: "I don't want you to cancel the request.", "Please don't cancel.", "别取消": the yes stands.
+# "Don't forget to cancel" is one
+CANCEL_NOT = re.compile(r"(\b(don't|do not|didn't|did not|never|not|no need to|needn't|shouldn't|won't|wouldn't|mustn't|"
+                        r"can't|cannot)\s+((want|need|mean|ask|tell|wish|have|like)\s+(you\s+|u\s+|me\s+)?(to\s+)?)?|"
+                        r"(别|不要|不用|不必|无需|没有?|不想|不准|不许|甭)(让你|你|我)?)\s*$", re.I)
+# Who a call is of, by kind: "叫护士吧。我还没准备好叫医生。" is not ready for the doctor, not the nurse asked for (review P3EU)
+STAFF_KINDS = (("nurse", re.compile(r"护士|护工|\b(nurse|nurses|aide|caregiver)\b", re.I)),
+               ("doctor", re.compile(r"医生|大夫|\b(doctor|doctors)\b", re.I)),
+               ("staff", re.compile(r"工作人员|\bstaff\b", re.I)))
 # a call for now, of anyone or someone: "可以叫人了", "go ahead and call someone" (review P3ES)
 ANY_CALL = re.compile(r"(可以|现在|快|马上|赶紧)?叫人|可以叫了|\b(call|get) (someone|somebody|anyone|help|them)\b|\bgo ahead\b",
                       re.I)
@@ -238,12 +261,16 @@ STAFF_WORD = re.compile(r"护士|工作人员|医生|大夫|护工|\b(staff|nurs
 # bare, with a word of speech after it, or for the call itself: "Not ready yet.", "我还没准备好呢。", "还没准备好叫护士"
 # (review P3ET); not for something else ("还没准备好下床")
 WAIT_READY = re.compile(r"((\b(i'?m|i am|we'?re|we are)( still)?|\bstill|^|[,.;!?]) ?)not (quite |yet |really )?ready"
-                        r"( yet| right now| now)?(?=\s*([,.;!?]|$))|"
-                        r"\bnot (quite |yet |really )?ready to (call|get|have you call) (the (nurse|staff|doctor)|anyone|someone|them|help)\b|"
+                        r"( yet| right now| now)?(?=\s*([,.;!?]|$|(thanks|thank you|please|sorry|though|actually)\b))|"
+                        # ...not to call them oneself ("I'm not ready to call the nurse myself": review P3EU)
+                        r"\bnot (quite |yet |really )?ready to (call|get|have you call|talk to|speak to|speak with|see|face) "
+                        r"(the (nurse|staff|doctor)|anyone|someone|them|help)\b(?! (myself|by myself|on my own|alone)\b)|"
+                        r"\bnot (quite |yet |really )?ready to (call|have you call)( yet| now| right now)?(?=\s*([,.;!?]|$))|"
                         r"\bnot (quite |yet |really )?ready for (the (nurse|staff|doctor)|anyone|them) to come\b|"
-                        r"还没准备好(呢|啊|呀|哦|吧|叫(人|护士|工作人员|医生))?(?=\s*([，。,.;；!！?？]|$))|"
-                        r"(还是)?等一下吧|等一等|先(不要|别)(打|叫)(了)?(?=\s*([，。,.;；!！?？]|$))|"
-                        r"\bignore (that|this|the|my) (request|call)\b|\bcancel (that|this|the) (request|call)\b|"
+                        r"\bnot (quite |yet |really )?ready for (you|u) to (call|get|ring|phone|make)\b|"
+                        r"\bnot (quite |yet |really )?ready for (the|that|a) call\b|"
+                        r"还没准备好(呢|啊|呀|哦|吧|(叫|请|让|找)(人|护士|工作人员|医生|他们)(过来|来)?)?(?=\s*([，。,.;；!！?？]|$))|"
+                        r"(还是)?等一下吧|等一等|先(不要|别)(打|叫|通知|联系|喊|打电话)(了)?(?=\s*([，。,.;；!！?？]|$))|"
                         r"\bplease wait\b|"
                         r"\bhang on\b(?! (to|tight)\b)|先(给|打给|叫|联系)(我)?(的)?" + FAMILY + r".{0,10}再(叫|打|联系|喊)", re.I)
 # Waiting for someone to come before the call is a wait ("叫吧。等我女儿回来再叫。"): not now (review P3EP)
@@ -1099,8 +1126,11 @@ class Assistant:
                 Assistant._unwell(piece) for part in parts for piece in U.CLAUSE_BREAK.split(part) if piece.strip()):
             return U.Meaning(U.NONE)   # "Someone yelled. Call 911. That's what he said." (review P3DU)
         before = None
+        earlier = ""   # what was said before this sentence, for whom a wait is of (review P3EU)
         for part in parts:   # a sound of hesitation is left out: "嗯？叫吧。" is "叫吧" (review P3DL)
             quoted = before is not None and Assistant._words_of_others(before)
+            if before is not None:
+                earlier += " " + before
             before = part
             if quoted and not any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(part) if piece.strip()):
                 continue   # "老师在课上说。打120。": what was said by someone else (review P3DU)
@@ -1116,14 +1146,25 @@ class Assistant:
                 continue   # "Wait a minute before calling the nurse, then call my daughter too.": still a wait (P3ER);
                 # "女儿到了可以叫人了" calls now (review P3ES)
             if (last == U.HELP and FAMILY_NOT.search(bare_part) and not STAFF_WORD.search(bare_part)
-                    and not ANYONE.search(bare_part)):
+                    and not Assistant._says_anyone(part)):
                 # "叫护士吧。先别给我妈打电话。": the nurse is still told (review P3ER); "别叫我妈，谁都别叫" is a no to all
                 # (review P3ES). What else was said beside it is still heard: "别叫我妈，不用了", "Don't call my mom, wait a
                 # minute" (review P3ET)
                 part = FAMILY_NOT.sub(" ", part)
                 if not U.clean(part).strip():
                     continue
-            if last == U.HELP and Assistant._puts_off(part):
+            cancel, rest, after = Assistant._cancels(part)
+            if cancel == "keep":
+                part = rest   # "Yes please. I don't want you to cancel the request.": the yes stands (review P3EU)
+                if not U.clean(part).strip():
+                    continue
+            elif cancel == "cancel":
+                if not (U.clean(after).strip() and Assistant._one_answer(after).kind == U.HELP
+                        and (STAFF_WORD.search(after) or ANY_CALL.search(U.clean(after)))):
+                    last = U.FINE   # "Yes please. Please cancel the call.": taken back, the question ended (review P3EU)
+                    continue
+                part = after   # "Cancel that, call the nurse instead."
+            if last == U.HELP and Assistant._puts_off(part, earlier):
                 last = "wait"   # "Yes please. Hold off a minute.", "叫吧。晚点再叫。" (reviews P3EO, P3EP)
                 continue
             if last == U.HELP and U.asked(part) and HESITANT.search(U.clean(part)):
@@ -1153,9 +1194,41 @@ class Assistant:
         return Assistant._one_answer(said)
 
     @staticmethod
-    def _puts_off(part):
+    def _says_anyone(part):
+        """Whether anyone at all is said not to be called: "谁都别叫", "or anyone else", "Don't call my mom, nobody." Not who
+        is there ("nobody is with her": review P3EU)."""
+        if ANYONE.search(U.clean(part)):
+            return True
+        return any(NOBODY_ALONE.fullmatch(U.clean(piece)) for piece in re.split(r"[,，、.。!！?？;；]", part or "")
+                   if U.clean(piece))
+
+    @staticmethod
+    def _cancels(part):
+        """Whether a sentence cancels the call ("cancel"), says it is not to be cancelled ("keep"), or neither (None); with
+        the sentence once that piece is taken out, and what was said after it (review P3EU). A cancel of a call of
+        family ("cancel the call to my mom") is not of this one."""
+        text = (part or "").replace("’", "'")
+        marks = ",.;!?，。；！？、"
+        for found in CANCEL.finditer(text):
+            start = max(text.rfind(mark, 0, found.start()) for mark in marks) + 1
+            ends = [at for at in (text.find(mark, found.end()) for mark in marks) if at >= 0]
+            end = min(ends) if ends else len(text)
+            piece = text[start:end]
+            if re.search(FAMILY, piece, re.I) and not STAFF_WORD.search(piece):
+                continue
+            kind = "keep" if CANCEL_NOT.search(text[start:found.start()]) else "cancel"
+            return kind, text[:start] + " " + text[end + 1:], text[end + 1:]
+        return None, part, ""
+
+    @staticmethod
+    def _kinds_named(text):
+        return {kind for kind, pattern in STAFF_KINDS if pattern.search(text or "")}
+
+    @staticmethod
+    def _puts_off(part, earlier=""):
         """Whether a sentence after a yes puts the call off now: a wait asked or said of it, not one said not to be made
-        nor one of someone else's call; or waiting for someone to come before it (reviews P3EO, P3EP)."""
+        nor one of someone else's call; or waiting for someone to come before it (reviews P3EO, P3EP). Not ready for
+        someone other than the one asked for is none (review P3EU)."""
         text = (part or "").replace("’", "'")   # "I’m not quite ready." (review P3ES)
         marks = ",.;!?，。；！？、"
         for pattern in (WAIT_FOR, WAIT_READY, WAIT_SAID):
@@ -1170,6 +1243,10 @@ class Assistant:
                     continue
                 if pattern is WAIT_SAID and WAIT_OTHER.search(piece):
                     continue   # "现在给我女儿打电话还太早": that call is put off, not this one
+                if pattern is WAIT_READY:
+                    named, asked = Assistant._kinds_named(found.group()), Assistant._kinds_named(earlier)
+                    if named and asked and not (named & asked) and "staff" not in named | asked:
+                        continue   # "叫护士吧。我还没准备好叫医生。": the nurse is still told (review P3EU)
                 return True
         return False
 
