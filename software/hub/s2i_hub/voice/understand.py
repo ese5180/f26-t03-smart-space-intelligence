@@ -113,7 +113,7 @@ FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|
                     # hole", "fell off the wagon", "fell over laughing" (reviews P3EF, P3EM, P3EN, P3EO)
                     r"i('ve| have)? just (fell|fallen)(?! (asleep|for\b|in love|behind|short|out with|apart|to pieces|from grace|victim|"
                     # the glass ceiling of a real room is a fall, of an industry an idiom (review P3EU)
-                    r"through the glass ceiling(?! (into|onto|and)\b| (in|of|at) (the|a|an|my|our|his|her|their|this|that) "
+                    r"through the glass ceiling(?! (into|onto|and)\b| (in|of|at|above|over|under|below|beneath) (the|a|an|my|our|his|her|their|this|that) "
                     r"(\w+ ){0,2}(sunroom|room|house|home|kitchen|bathroom|greenhouse|conservatory|porch|attic|hall|hallway|"
                     r"garage|atrium|lobby|garden|patio|bedroom|basement|lounge|shed|skylight|roof)\b)|through\b(?! (the|a|an|our|my|this|that) (\w+ ){0,2}(floor|ice|roof|ceiling|window|glass|deck|boards))|"
                     r"back into|on hard times|(down|over),? laughing|off the (radar|map)|under the weather|on (my|his|her) sword|"
