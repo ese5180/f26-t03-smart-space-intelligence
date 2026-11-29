@@ -145,7 +145,23 @@ STREAM_GAIN = 2.9             # streamed speech cannot be scaled to its peak; th
 STREAM_MARGIN_S = .3          # held speech is let go this much before it would otherwise run out
 REHOLD_S = .15               # sent speech this close to running out, with the GPU slower than speaking: hold again
 SPLIT_BELOW_RATE = .9         # speech made slower than this is made clause by clause (see stream_speech)
-TTS_TEMPERATURE = .9          # at .7 the voice came out flat; the user chose .9 (11/19)
+# The talker's temperature (how it says things) and the predictor's (the sound's fine detail). At .9 and .9 (the user
+# chose .9 on 11/19, as .7 sounded flat) a reply shrieked on 11/29 ("还会尖叫"): of 12 replies x 3 takes, one went to
+# 839 Hz at its 95th percentile, the voice speaking at about 270, and a sentence's median moved 35 Hz from take to take;
+# at .6 and .3, top-k 30 and top-p .9, 24 Hz and fewer odd takes, though still one shriek in 36: hence the checks below.
+TTS_TEMPERATURE = .6
+PREDICTOR_TEMPERATURE = .3
+TTS_TOP_K = 30
+TTS_TOP_P = .9
+# A phrase kept for good is made whole and checked before it is kept: made again up to LIVE_TAKES times when its 95th
+# percentile of pitch is more than SHRIEK_RATIO times its median, or its median is more than LIVE_BAND from its voice's
+# usual; of all, the least off is kept. Live speech stays streamed (a slow GPU would have it wait for a whole sentence),
+# each piece checked as it comes: one whose 90th percentile is over SHRIEK_RATIO times its voice's usual is not said.
+LIVE_TAKES = 3
+SHRIEK_RATIO = 2.0            # 11/29: the shrieks 2.6-3.6, everyday takes 1.2-1.5
+LIVE_BAND = .35               # 11/29: everyday medians 206-320 Hz, the takes "in another voice" 447-473 (usual 270)
+VOICE_USUAL = {"vivian": 270.0}   # pyin medians of its takes, 11/29; others learn theirs from what they say
+USUAL_MIN = 8                 # takes said before a voice's own usual is trusted over VOICE_USUAL
 # The wake words as the spotter's tokens: English phones from its en.phone lexicon, Mandarin initials and toned finals.
 # Tested 11/19 on 32 synthetic samples: 25 caught at :2.0 #0.15 and no false alarm in 142 s of the user's own speech.
 KEYWORDS = ["HH AY1 EH1 S T UW1 AY1 :2.0 #0.15 @hi_s2i", "HH AY1 EH1 S S K W EH1 R AY1 :2.0 #0.15 @hi_s2i",
@@ -398,6 +414,8 @@ class Worker:
         self.cache = self.models / "phrases"
         self.cache.mkdir(parents=True, exist_ok=True)
         self.usual = {}                    # language: its voice's usual pitch (Hz), from its kept phrases (B-175)
+        self.live_pitch = {}               # language: pyin medians of the takes said, for take_off (11/29)
+        self.pyin_warm = False
         self.untidy = collections.deque()  # (text, language): kept phrases still to be checked against it
         self.retake = None                 # the one being made again: how far off the best so far is, it, takes made
         self.checked = None                # names of the kept phrases checked already (CHECKED), once read
@@ -834,13 +852,20 @@ class Worker:
                     how = f"from memory (moved in {time.perf_counter() - started:.1f} s)"
                     tts = self.tts_graphs(base)
                 else:
-                    tts = FasterQwen3TTS.from_pretrained(local_model(self.models, self.tts_model), cache_dir=self.models / "hf")
+                    first = FasterQwen3TTS.from_pretrained(local_model(self.models, self.tts_model),
+                                                           cache_dir=self.models / "hf")
+                    tts = self.tts_graphs(first.model)   # its graphs at PREDICTOR_TEMPERATURE, not the loader's .9
+                    del first
+                    self.torch.cuda.empty_cache()
                 loaded = time.perf_counter()
                 with self.gpu_lock:
                     tts.generate_custom_voice(text="好。", speaker="serena", language="Chinese", temperature=.7)
                 self.tts = tts
                 print(f"speech model {self.tts_model}: loaded {how} in {loaded - started:.1f} s, "
                       f"graphs in {time.perf_counter() - loaded:.1f} s", file=sys.stderr, flush=True)
+                if not self.pyin_warm:   # its first call compiles for about 4 s: not in the first reply (11/29)
+                    self.pyin_of((self.np.sin(self.np.arange(RATE) * 2 * self.np.pi * 270 / RATE) * 8000).astype("<i2").tobytes())
+                    self.pyin_warm = True
             self.tts_used = time.monotonic()
 
     def cpu_phrase_path(self, text, lang):
@@ -889,11 +914,7 @@ class Worker:
             if keep:
                 kept.write_bytes(pcm)
             return pcm
-        pcm = self.tighten(self.synthesise(text, lang))
-        if len(pcm) / 2 / RATE > self.slow_limit(text, lang):
-            # Now and then the voice drags a sentence out; a second take is nearly always natural
-            again = self.tighten(self.synthesise(text, lang))
-            pcm = min(pcm, again, key=len)
+        pcm = self.best_take(text, lang)   # checked for a shriek, its voice and its pace (11/29)
         if keep:
             path.write_bytes(pcm)
         return pcm
@@ -905,7 +926,8 @@ class Worker:
             self.tts_used = time.monotonic()
             audio, sr = self.tts.generate_custom_voice(text=text, speaker=self.voice(lang),
                                                        language=TTS_LANGUAGES.get(lang, "Chinese"),
-                                                       instruct=self.style or None, temperature=TTS_TEMPERATURE)
+                                                       instruct=self.style or None, temperature=TTS_TEMPERATURE,
+                                                       top_k=TTS_TOP_K, top_p=TTS_TOP_P)
         import soxr
         a = soxr.resample(np.asarray(audio[0], np.float32), sr, RATE)
         peak = float(np.abs(a).max()) if len(a) else 0.0
@@ -940,6 +962,65 @@ class Worker:
         if clear.sum() < 5:
             return None
         return float(np.median(RATE / lag[clear]))
+
+    def pyin_of(self, pcm):
+        """Pitch (Hz) of the voiced 20 ms frames of speech, by pyin up to 1000 Hz (the Hub's autocorrelation missed the
+        shrieks: 11/29), or None."""
+        import librosa
+        np = self.np
+        a = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+        if len(a) < RATE // 5:
+            return None
+        f0, voiced, _ = librosa.pyin(a, fmin=70, fmax=1000, sr=RATE, frame_length=1024, hop_length=320)
+        f0 = f0[voiced & ~np.isnan(f0)]
+        return f0 if len(f0) >= 5 else None
+
+    def take_off(self, pcm, text, lang):
+        """How far a take is from being said: a shriek (its 95th percentile of pitch over SHRIEK_RATIO times its median),
+        a median more than LIVE_BAND from its voice's usual, or slower than its voice; 0 when none of them."""
+        import math
+        np = self.np
+        off = max(0.0, len(pcm) / 2 / RATE / self.slow_limit(text, lang) - 1)
+        f0 = self.pyin_of(pcm)
+        if f0 is None:
+            return off, None
+        median = float(np.median(f0))
+        off += max(0.0, float(np.percentile(f0, 95)) / median - SHRIEK_RATIO)
+        heard = self.live_pitch.setdefault(lang, [])
+        usual = float(np.median(heard)) if len(heard) >= USUAL_MIN else VOICE_USUAL.get(self.voice(lang))
+        if usual:
+            off += max(0.0, abs(math.log(median / usual)) - math.log(1 + LIVE_BAND))
+        return off, median
+
+    def shrieks(self, piece, lang):
+        """Whether a streamed piece (float samples at RATE) is a shriek: its 90th percentile of pitch above SHRIEK_RATIO
+        times its voice's usual (11/29: 839 Hz said, the voice at about 270)."""
+        np = self.np
+        heard = self.live_pitch.get(lang) or []
+        usual = float(np.median(heard)) if len(heard) >= USUAL_MIN else VOICE_USUAL.get(self.voice(lang), 300.0)
+        f0 = self.pyin_of((np.clip(piece, -1, 1) * 32767).astype("<i2").tobytes())
+        return f0 is not None and float(np.percentile(f0, 90)) > SHRIEK_RATIO * usual
+
+    def best_take(self, text, lang, job_id=None):
+        """The sentence made whole up to LIVE_TAKES times, each checked (take_off); the first that is not off, else the
+        least off (11/29: a reply shrieked)."""
+        best = None
+        for _ in range(LIVE_TAKES):
+            if job_id is not None and job_id in self.cancelled:
+                break
+            pcm = self.tighten(self.synthesise(text, lang))
+            off, median = self.take_off(pcm, text, lang)
+            if best is None or off < best[0]:
+                best = (off, pcm, median)
+            if off <= 0:
+                break
+        if best is None:
+            return None
+        if best[2] is not None and best[0] <= 0:
+            heard = self.live_pitch.setdefault(lang, [])
+            heard.append(best[2])
+            del heard[:-50]
+        return best[1]
 
     def off_voice(self, pcm, text, lang, usual):
         """How far a phrase is from its voice's usual way of saying things: 0 when it is not slow and its pitch is
@@ -1118,6 +1199,7 @@ class Worker:
                 send_held()
 
         parts = clauses_of(text, lang) if self.stream_rate < SPLIT_BELOW_RATE else [text]
+        shrieked = 0
         try:
             self.load_tts()
             cut = Tightener(np)
@@ -1134,12 +1216,17 @@ class Worker:
                     self.tts_used = time.monotonic()
                     for audio, sr, _ in self.tts.generate_custom_voice_streaming(
                             text=part, speaker=self.voice(lang), language=TTS_LANGUAGES.get(lang, "Chinese"),
-                            instruct=self.style or None, temperature=TTS_TEMPERATURE, chunk_size=STREAM_CHUNK):
+                            instruct=self.style or None, temperature=TTS_TEMPERATURE, top_k=TTS_TOP_K,
+                            top_p=TTS_TOP_P, chunk_size=STREAM_CHUNK):
                         if resample is None:
                             resample = soxr.ResampleStream(sr, RATE, 1, dtype="float32")
                         if job_id in self.cancelled:
                             break   # interrupted: the voice is wanted for what comes next
-                        out(cut.push(resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN))
+                        piece = resample.resample_chunk(np.asarray(audio, np.float32).reshape(-1)) * STREAM_GAIN
+                        if self.shrieks(piece, lang):
+                            piece = np.zeros_like(piece)   # a shriek is not said: a moment's quiet instead (11/29)
+                            shrieked += 1
+                        out(cut.push(piece))
                     send_held()   # the clause is whole: nothing of it can be cut off any more
                 rest = resample.resample_chunk(np.zeros(0, np.float32), last=True) if resample else np.zeros(0)
                 state["going"] = True
@@ -1152,7 +1239,7 @@ class Worker:
         self.cancelled.discard(job_id)
         self.send("speech_end", job_id, {"first_ms": round(1000 * first) if first is not None else None,
                                          "ms": round(1000 * (time.perf_counter() - started)),
-                                         "rate": round(self.stream_rate, 2), "clauses": len(parts)})
+                                         "rate": round(self.stream_rate, 2), "clauses": len(parts), "shrieked": shrieked})
 
     def at_speed(self, pcm):
         return stretch_pcm(self.np, pcm, self.speed) if pcm else pcm
@@ -1218,7 +1305,8 @@ class Worker:
         talker = base.model.talker
         config = base.model.config.talker_config
         predictor = PredictorGraph(talker.code_predictor, talker.code_predictor.model.config, config.hidden_size,
-                                   device="cuda", dtype=dtype, do_sample=True, top_k=50, temperature=0.9)
+                                   device="cuda", dtype=dtype, do_sample=True, top_k=TTS_TOP_K,
+                                   temperature=PREDICTOR_TEMPERATURE)
         decode = TalkerGraph(talker.model, config, device="cuda", dtype=dtype, max_seq_len=2048)
         return FasterQwen3TTS(base_model=base, predictor_graph=predictor, talker_graph=decode, device="cuda",
                               dtype=dtype, max_seq_len=2048)

@@ -141,6 +141,84 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(self.stream([3] * 12, W.REHOLD_S), 0)
 
 
+@unittest.skipIf(np is None, "needs numpy (the voice environment)")
+class TakeTests(unittest.TestCase):
+    """A shriek is not said (11/29 at home: "还会尖叫"): a kept phrase made again, a streamed piece left quiet."""
+
+    def worker(self, takes=(), pieces=(), speaker="vivian"):
+        import contextlib
+        import tempfile
+        import types
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        sent = []
+
+        class Conn:
+            def send(self, message):
+                sent.append(message)
+
+        made = iter(takes)
+
+        class Voice:
+            def generate_custom_voice(self, **kw):
+                return [next(made)], RATE
+
+            def generate_custom_voice_streaming(self, **kw):
+                for piece in pieces:
+                    yield piece, RATE, None
+
+        w = W.Worker(Conn(), folder.name, "full", speaker=speaker)
+        w.np, w.tts = np, Voice()
+        w.torch = types.SimpleNamespace(inference_mode=contextlib.nullcontext)
+        w.load_tts = lambda: None
+        return w, sent
+
+    def voice(self, seconds, hz):
+        """Something like a voice: a fundamental and two overtones."""
+        t = np.arange(int(seconds * RATE)) / RATE
+        return (.3 * np.sin(2 * np.pi * hz * t) + .15 * np.sin(4 * np.pi * hz * t)
+                + .05 * np.sin(6 * np.pi * hz * t)).astype(np.float32)
+
+    def median_and_p95(self, w, pcm):
+        f0 = w.pyin_of(pcm)
+        return float(np.median(f0)), float(np.percentile(f0, 95))
+
+    def test_a_shrieking_take_is_made_again(self):
+        shriek = np.concatenate([self.voice(1.0, 270), self.voice(.5, 850)])
+        w, _ = self.worker([shriek, self.voice(1.5, 270)])
+        median, p95 = self.median_and_p95(w, w.best_take("你还好吗", "zh"))
+        self.assertLess(abs(median - 270), 20)
+        self.assertLess(p95, 400, "the shriek is not kept")
+
+    def test_a_take_in_another_voice_is_made_again(self):
+        w, _ = self.worker([self.voice(1.5, 460), self.voice(1.5, 265)])
+        median, _ = self.median_and_p95(w, w.best_take("灯带已经关啦", "zh"))
+        self.assertLess(abs(median - 265), 20)
+
+    def test_of_takes_all_off_the_least_off_is_kept(self):
+        takes = [np.concatenate([self.voice(1.0, 270), self.voice(.5, 880)]),
+                 np.concatenate([self.voice(1.2, 270), self.voice(.3, 600)]),
+                 np.concatenate([self.voice(1.0, 270), self.voice(.5, 880)])]
+        w, _ = self.worker(takes)
+        _, p95 = self.median_and_p95(w, w.best_take("好，没问题", "zh"))
+        self.assertLess(p95, 700, "the least off of three")
+
+    def test_a_good_take_is_kept_at_once(self):
+        w, _ = self.worker([self.voice(1.5, 270)])   # a second take would raise StopIteration
+        self.assertTrue(w.best_take("好", "zh"))
+
+    def test_a_streamed_shriek_is_not_said(self):
+        pieces = [self.voice(.6, 270) / 2.9, self.voice(.6, 860) / 2.9, self.voice(.6, 270) / 2.9]
+        w, sent = self.worker(pieces=pieces)
+        w.stream_speech(1, "你还好吗？", "zh")
+        said = b"".join(m[2] for m in sent if m[0] == "speech_part")
+        self.assertFalse([m for m in sent if m[0] == "error"], sent)
+        _, p95 = self.median_and_p95(w, said)
+        self.assertLess(p95, 400, "the shriek is not said")
+        self.assertEqual(sent[-1][0], "speech_end")
+        self.assertEqual(sent[-1][2]["shrieked"], 1)
+
+
 @unittest.skipIf(torch is None, "needs torch (the voice environment)")
 class KeepWarmTests(unittest.TestCase):
     def model(self):
