@@ -111,9 +111,10 @@ FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|
                     # with "just" a fall too, wherever it was ("in the living room", "to the floor", "down a flight of
                     # stairs"), unless an idiom follows: "fell into conversation", "fallen into a rut", "fell down a rabbit
                     # hole", "fell off the wagon", "fell over laughing" (reviews P3EF, P3EM, P3EN, P3EO)
-                    r"i('ve| have)? just (fell|fallen)(?! (asleep|for\b|in love|behind|short|out with|apart|through|victim|"
+                    r"i('ve| have)? just (fell|fallen)(?! (asleep|for\b|in love|behind|short|out with|apart|to pieces|victim|"
+                    r"through\b(?! (the|a|an|our|my) (floor|ice|roof|ceiling|window|glass|deck|boards))|"
                     r"back into|on hard times|(down|over),? laughing|off the (radar|map)|under the weather|on (my|his|her) sword|"
-                    r"into\b(?! (the|a|an|my) (shower|bath|bathtub|tub|hole|pool|ditch|toilet|river|"
+                    r"into\b(?! (the|a|an|my|our|his|her|their|this|that) (\w+ )?(shower|bath|bathtub|tub|hole|pool|ditch|toilet|river|"
                     r"lake|water|stairwell|gap|table|wall|door|cabinet|chair|bed|sink|corner))|"
                     r"off the wagon|over laughing|in line|in step|down a rabbit hole|out of (touch|love|favou?r|fashion|step)|"
                     r"under (his|her|their|its|a|the) spell))|"

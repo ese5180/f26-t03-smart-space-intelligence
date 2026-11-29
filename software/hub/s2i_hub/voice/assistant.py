@@ -202,7 +202,7 @@ HESITANT = re.compile(r"\bif (we|i) wait\b|"
 # After a yes, putting the call off, said or asked ("Yes please. Hold off a minute.", "It's too soon.", "Let's wait a
 # minute.", "叫吧。晚点再叫。"): not now (review P3EO). Not a time asked of something else ("Is it too early for my
 # daughter to visit?")
-WAIT_SAID = re.compile(r"\bhold (off|on)\b(?! (to|tight|the|my|your)\b)|\btoo (soon|early)\b(?! for (my|your|her|his|our)\b)|"
+WAIT_SAID = re.compile(r"\bhold off\b|\bhold on\b(?! (to|tight|the|my|your)\b)|\btoo (soon|early)\b(?! for (my|your|her|his|our)\b)|"
                        r"\b(could|can|would) you (please )?hold\b(?! (on to|tight|my|the)\b)|\bhold while\b|"
                        r"\blet'?s (just )?wait\b|\bwait (a|for a) (minute|moment|second|sec|bit|little)\b|\bnot (just )?yet\b|"
                        r"\b(i'?d|i would) (rather|prefer to|sooner) wait\b|\bgive me (a|one) (minute|moment|second|sec)\b|"
@@ -210,9 +210,13 @@ WAIT_SAID = re.compile(r"\bhold (off|on)\b(?! (to|tight|the|my|your)\b)|\btoo (s
                        r"(晚(一)?点|过一会儿?|待会儿?|等会儿?|一会儿?|等一下|等一会儿?)(儿)?再叫|先等(一下|一会|等)", re.I)
 # ...unless said not to be made ("Don't hold off.", "No need to wait a minute.") or of someone else's call ("现在给我女儿打
 # 电话还太早"): the yes stands (review P3EP)
-WAIT_NOT = re.compile(r"(\b(don'?t|do not|no need to|never|not|needn'?t)|不用|别|不要|无需)\s*(\w+\s+)?$", re.I)
-WAIT_OTHER = re.compile(r"女儿|儿子|家人|老伴|孙子|孙女|妻子|丈夫|\b(daughter|son|family|wife|husband|grandson|granddaughter)\b",
-                        re.I)
+WAIT_NOT = re.compile(r"(\b(don'?t|do not|no need to|never|not|needn'?t|shouldn'?t|can'?t|cannot|mustn'?t|won'?t)|不用|别|不要|无需)"
+                      r"\s*(\w+\s+){0,2}$", re.I)   # "We don't have to hold off." (review P3EQ)
+# a call of someone else, said as too soon or for later ("现在给我女儿打电话还太早"): that call is put off, not this one. A wait
+# that only mentions someone ("先等等，我女儿还在路上") is still one (review P3EQ)
+WAIT_OTHER = re.compile(r"(给|打给|叫|喊|联系|通知)(我)?(的)?(女儿|儿子|家人|老伴|孙子|孙女|妻子|丈夫)|"
+                        r"\b(call|phone|ring|tell|text|contact) (my|her|his|our) (daughter|son|family|wife|husband|grandson|"
+                        r"granddaughter)\b", re.I)
 # Waiting for someone to come before the call is a wait ("叫吧。等我女儿回来再叫。"): not now (review P3EP)
 WAIT_FOR = re.compile(r"等.{1,8}(回来|来了|到了|过来)(以后|之后)?再(叫|说)|\bwait (until|till|for) (my|her|his|our) \w+ "
                       r"(to (come|get|arrive)|comes|gets|arrives)\b", re.I)
@@ -880,7 +884,7 @@ class Assistant:
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
         # "换回之前的颜色。就这样吧。": the change back taken back is not made; its sentence is still answered, so a fall or
         # a call said beside it counts (reviews P3EO, P3EP)
-        self.back_cancelled = U.back_taken_back(said)
+        back_cancelled = U.back_taken_back(said)   # this utterance's own: another heard meanwhile has its own (P3EQ)
         overall = self._yes_or_no(" ".join(as_said)).kind if confirming else None
         as_before = self._read_as_before(said)
         before_first = (UB.clauses(said) or [said])[0] if as_before else None   # the installed Hub's first sentence
@@ -953,7 +957,8 @@ class Assistant:
                     pieces = [p for p in pieces if p != ("bye", None)] + [("confirm_help", None)]
                     break
                 continue
-            meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke, goodbyes)
+            meaning, piece, last = await self._command(clause, lang, reply_lang, now, epoch, woke, goodbyes,
+                                                       back_cancelled=back_cancelled)
             if last and meaning.kind == U.HELP and meaning.source in ("brain", "unwell", "generic") and any(
                     U.explicit_help(later) for later in parts[n + 1:]):
                 # "我胸口好闷！救命！": the call after it is not waited on behind "shall I call the staff?" (sixth review)
@@ -1110,8 +1115,10 @@ class Assistant:
         """Whether a sentence after a yes puts the call off now: a wait asked or said of it, not one said not to be made
         nor one of someone else's call; or waiting for someone to come before it (reviews P3EO, P3EP)."""
         bare = U.clean(part)
-        if WAIT_FOR.search(bare):
-            return True
+        waited = WAIT_FOR.search(bare)
+        if waited:
+            # "Don't wait for my daughter to arrive." is none (review P3EQ)
+            return not WAIT_NOT.search(bare[:waited.start()])
         found = WAIT_SAID.search(bare)
         if not found:
             return False
@@ -1495,7 +1502,7 @@ class Assistant:
             return meaning
         return self._answer(meaning, reply_lang, now)
 
-    async def _command(self, clause, lang, reply_lang, now, epoch=None, woke=True, goodbyes=None):
+    async def _command(self, clause, lang, reply_lang, now, epoch=None, woke=True, goodbyes=None, back_cancelled=False):
         """One sentence said to it while awake. Returns its meaning, what to say back as (reply key, own words), and
         whether nothing after it should be done."""
         meaning = U.by_rules(clause)
@@ -1534,7 +1541,7 @@ class Assistant:
             return meaning, None, False   # said to someone else in the room, after the name: no answer
         if meaning.kind == U.OTHERS:
             meaning = U.Meaning("chat", source="brain")   # said with its name, it was meant for it after all
-        if meaning.kind == U.LIGHT and meaning.light.get("back") and getattr(self, "back_cancelled", False):
+        if meaning.kind == U.LIGHT and meaning.light.get("back") and back_cancelled:
             # taken back later in what was said: not made, and anything else said of the light beside it is ("把灯换回去，
             # 然后调暗一点。算了，颜色保持这样。" dims it: review P3EP)
             # heard again without it: what else was said is answered ("... What time is it?")
