@@ -112,7 +112,7 @@ FALLEN = re.compile(r"(?<![杯碗盘瓶子机西猫狗])摔(倒|跤|了)|跌倒|
                     # stairs"), unless an idiom follows: "fell into conversation", "fallen into a rut", "fell down a rabbit
                     # hole", "fell off the wagon", "fell over laughing" (reviews P3EF, P3EM, P3EN, P3EO)
                     r"i('ve| have)? just (fell|fallen)(?! (asleep|for\b|in love|behind|short|out with|apart|to pieces|from grace|victim|"
-                    r"through the glass ceiling|through\b(?! (the|a|an|our|my|this|that) (\w+ ){0,2}(floor|ice|roof|ceiling|window|glass|deck|boards))|"
+                    r"through the glass ceiling(?! (in|into|onto|and|of the)\b)|through\b(?! (the|a|an|our|my|this|that) (\w+ ){0,2}(floor|ice|roof|ceiling|window|glass|deck|boards))|"
                     r"back into|on hard times|(down|over),? laughing|off the (radar|map)|under the weather|on (my|his|her) sword|"
                     r"into\b(?! (the|a|an|my|our|his|her|their|this|that) ((?!rabbit\b)\w+ ){0,2}(shower|bath|bathtub|tub|hole|pool|ditch|toilet|river|"
                     r"lake|water|stairwell|gap|table|wall|door|cabinet|chair|bed|sink|corner))|"

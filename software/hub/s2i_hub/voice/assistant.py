@@ -224,8 +224,10 @@ FAMILY_NOT = re.compile(r"(先别|别|不要|不用|还不要|暂时别|先不�
                         r"\b(don['’]?t|do not|no need to) (call|phone|ring|tell|text|contact|bother|wake) (my|her|his|our) "
                         + FAMILY, re.I)
 # anyone at all, or the call itself taken back: "别叫我妈，也别叫任何人", "Don't call my mom or anyone else yet", "算了"
-ANYONE = re.compile(r"任何人|谁都|谁也|所有人|别人|其他人|旁人|别叫人|不要叫人|不用叫人|算了|\b(anyone|anybody|everyone|everybody|nobody|no one|others|"
-                    r"someone|somebody)\b|\bnever ?mind\b|\bforget it\b", re.I)
+# ...as the one not to be called: "她旁边有其他人", "she's with someone" say who is there, not who is not called (P3ET)
+ANYONE = re.compile(r"(叫|找|联系|通知|打给|喊)(任何人|谁|别人|其他人|旁人|人)|谁都别|谁也别|所有人都别|算了|"
+                    r"\b(call|get|contact|bother|tell|phone|ring) (anyone|anybody|everyone|everybody|someone|somebody|others)\b|"
+                    r"\bor (anyone|anybody|someone|somebody)( else)?\b|\b(nobody|no one)\b|\bnever ?mind\b|\bforget it\b", re.I)
 # a call for now, of anyone or someone: "可以叫人了", "go ahead and call someone" (review P3ES)
 ANY_CALL = re.compile(r"(可以|现在|快|马上|赶紧)?叫人|可以叫了|\b(call|get) (someone|somebody|anyone|help|them)\b|\bgo ahead\b",
                       re.I)
@@ -233,7 +235,15 @@ STAFF_WORD = re.compile(r"护士|工作人员|医生|大夫|护工|\b(staff|nurs
 # Not ready, or family first and staff after ("I'm not ready, please wait.", "Hang on, I'm not ready yet.", "先给我女儿打电话，
 # 再叫护士。"): a wait (review P3ER)
 # not ready, said bare: "not ready for bed", "还没准备好下床" is not of the call (review P3ES)
-WAIT_READY = re.compile(r"\b(i'?m|i am) not (quite |yet |really )?ready( yet)?(?=\s*([,.;!?]|$))|还没准备好(?=\s*([，。,.;；!！?？]|$))|"
+# bare, with a word of speech after it, or for the call itself: "Not ready yet.", "我还没准备好呢。", "还没准备好叫护士"
+# (review P3ET); not for something else ("还没准备好下床")
+WAIT_READY = re.compile(r"((\b(i'?m|i am|we'?re|we are)( still)?|\bstill|^|[,.;!?]) ?)not (quite |yet |really )?ready"
+                        r"( yet| right now| now)?(?=\s*([,.;!?]|$))|"
+                        r"\bnot (quite |yet |really )?ready to (call|get|have you call) (the (nurse|staff|doctor)|anyone|someone|them|help)\b|"
+                        r"\bnot (quite |yet |really )?ready for (the (nurse|staff|doctor)|anyone|them) to come\b|"
+                        r"还没准备好(呢|啊|呀|哦|吧|叫(人|护士|工作人员|医生))?(?=\s*([，。,.;；!！?？]|$))|"
+                        r"(还是)?等一下吧|等一等|先(不要|别)(打|叫)(了)?(?=\s*([，。,.;；!！?？]|$))|"
+                        r"\bignore (that|this|the|my) (request|call)\b|\bcancel (that|this|the) (request|call)\b|"
                         r"\bplease wait\b|"
                         r"\bhang on\b(?! (to|tight)\b)|先(给|打给|叫|联系)(我)?(的)?" + FAMILY + r".{0,10}再(叫|打|联系|喊)", re.I)
 # Waiting for someone to come before the call is a wait ("叫吧。等我女儿回来再叫。"): not now (review P3EP)
@@ -1107,8 +1117,12 @@ class Assistant:
                 # "女儿到了可以叫人了" calls now (review P3ES)
             if (last == U.HELP and FAMILY_NOT.search(bare_part) and not STAFF_WORD.search(bare_part)
                     and not ANYONE.search(bare_part)):
-                continue   # "叫护士吧。先别给我妈打电话。": the nurse is still told (review P3ER); "别叫我妈，谁都别叫" is
-                # a no to all (review P3ES)
+                # "叫护士吧。先别给我妈打电话。": the nurse is still told (review P3ER); "别叫我妈，谁都别叫" is a no to all
+                # (review P3ES). What else was said beside it is still heard: "别叫我妈，不用了", "Don't call my mom, wait a
+                # minute" (review P3ET)
+                part = FAMILY_NOT.sub(" ", part)
+                if not U.clean(part).strip():
+                    continue
             if last == U.HELP and Assistant._puts_off(part):
                 last = "wait"   # "Yes please. Hold off a minute.", "叫吧。晚点再叫。" (reviews P3EO, P3EP)
                 continue
