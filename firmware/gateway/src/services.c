@@ -122,7 +122,7 @@ static const struct bt_data sd[] = {
  * answered, DNS failed with -101 and the Hub could not find it, until a restart. Nothing above notices that, since the
  * link itself looks fine. So the router is pinged: two minutes without an answer rejoin Wi-Fi, which fetches a new
  * lease, and five restart the gateway. A network with no router reachable at all is not this case and is left alone:
- * only probes sent while joined with an address count.
+ * only rounds while joined with an address count, one with no route or no probe sent among them (review of P3EH).
  * On 11/27 (B-172) Gateway 1, its three nodes busy on the shared antenna, lost four pings in a row while the Hub's
  * session went on; it let go of Wi-Fi to rejoin, the supplicant hung there ("REMOVE_NETWORK all" timed out), and since
  * misses were counted only while joined, nothing restarted it: the room was gone until a restart by hand. So a round
