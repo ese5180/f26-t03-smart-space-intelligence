@@ -2512,6 +2512,24 @@ class AssistantTests(unittest.TestCase):
                 if told:
                     self.assertIsNone(a.confirming_ms, (said, awake))
 
+    def test_a_question_beside_words_told_of_still_waits_for_the_yes(self):
+        """Review of P3DY: awake, "False alarm? The video is still playing." was taken for a no, and the "Yes." after it
+        told no one; the installed Hub waited and told staff on the yes."""
+        for first, yes in (("False alarm? The video is still playing.", "Yes."), ("Turn off the alarm? The video is still on.",
+                           "Yes please."), ("关掉警报？电视还开着。", "是的。"), ("误报？电视还开着。", "叫吧。"),
+                           ("我美食？电视还开着。", "是的。"), ("False alarm. The video is still playing.", "Yes.")):
+            for awake in (True, False):
+                a, act = self.assistant()
+                a.confirming_ms, a.confirm_pending = 4000, True
+                if awake:
+                    a.awake_until = 20_000
+                lang = "en" if first.isascii() else "zh"
+                hear(a, first, 5000, lang)
+                self.assertNotIn(("spoken", "help"), act.done, (first, awake))
+                self.assertIsNotNone(a.confirming_ms, (first, awake))
+                hear(a, yes, 7000, lang)
+                self.assertEqual(act.done.count(("spoken", "help")), 1, (first, yes, awake))
+
     def test_they_are_ok_before_the_confirmation_is_said_drops_it(self):
         a, act = self.assistant(understand_with_llm=True)
         act.llm_answer = U.Meaning(U.HELP, source="llm")

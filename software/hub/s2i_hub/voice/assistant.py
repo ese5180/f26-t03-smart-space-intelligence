@@ -160,7 +160,7 @@ AS_BEFORE = re.compile(r"\b(911|999|112|nine one one|9-1-1|9 1 1)\b|120|110|119|
 # Words told of, not said now: from a video, a script or a lesson, or of another day ("In the video, the actor says, I
 # can't breathe.", "培训的时候，老师让我们说，我摔倒了。", "During yesterday's drill, I fell."): read as before too (P3DX)
 TOLD_OF = re.compile(r"\b(video|videos|movie|film|tv|television|actor|actress|script|yesterday|last (night|week|time|month|year)|"
-                     r"ago)\b|视频|电视|电影|演员|台词|剧本|培训|课上|昨天|前天|上次|上回", re.I)
+                     r"(days?|weeks?|months?|years?) ago)\b|视频|电视|电影|演员|台词|剧本|培训|课上|昨天|前天|上次|上回", re.I)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -845,8 +845,9 @@ class Assistant:
             if confirming and self.confirming_ms is not None and (n == 0 or not as_before):
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
                 # a help word in it is no answer (review of 6f366f7). With an emergency number, a cry for help or a drill
-                # in it, its first sentence is heard as before (AS_BEFORE)
-                answer = self._as_before(clause) if as_before else self._yes_or_no(as_said[n])
+                # in it, or words told of, its first sentence is heard as before, asked as it was asked (review P3DY:
+                # "False alarm? The video is still playing." was no question, and the "Yes." after it told no one)
+                answer = self._as_before(as_said[n]) if as_before else self._yes_or_no(as_said[n])
                 if answer.kind == U.NONE and answer.source == "wait":
                     put_off = True   # "Yes. Wait.": no answer yet, and nothing said to it (review P3DM)
                     continue
