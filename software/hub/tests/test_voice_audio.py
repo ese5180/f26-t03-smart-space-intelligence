@@ -220,6 +220,16 @@ class TakeTests(unittest.TestCase):
         self.assertEqual(sent[-1][0], "speech_end")
         self.assertEqual(sent[-1][2]["shrieked"], 1)
 
+    def test_a_streamed_clause_with_no_fit_take_gives_no_silence(self):
+        """Review P3EL: all three takes again silent were sent as 1.5 s of silence."""
+        pieces = [self.voice(.6, 270) / 2.9, self.voice(.6, 860) / 2.9]
+        quiet = np.zeros(int(1.5 * RATE), np.float32)
+        w, sent = self.worker([quiet] * 3, pieces=pieces)
+        w.stream_speech(1, "你还好吗？", "zh")
+        said = np.frombuffer(b"".join(m[2] for m in sent if m[0] == "speech_part"), "<i2")
+        self.assertLess(len(said) / RATE, 1.0, "the silent takes are not sent")
+        self.assertEqual(sent[-1][0], "speech_end")
+
     def test_a_take_with_no_voice_is_never_chosen_over_one_with_a_voice(self):
         """Review P3EG: a silent take scored 0 and was kept, and said as silence from then on."""
         shriek = np.concatenate([self.voice(1.0, 270), self.voice(.5, 850)])
@@ -233,7 +243,7 @@ class TakeTests(unittest.TestCase):
         quiet = np.zeros(int(1.5 * RATE), np.float32)
         w, _ = self.worker([quiet, quiet, quiet])
         w.gpu_voice = True
-        w.make_speech("好的，我马上叫工作人员过来。", "zh")
+        self.assertIsNone(w.make_speech("好的，我马上叫工作人员过来。", "zh"), "no silence given as said (P3EL)")
         self.assertFalse(w.take_voiced)
         self.assertFalse(w.phrase_path("好的，我马上叫工作人员过来。", "zh").exists(), "not kept to be said again")
 

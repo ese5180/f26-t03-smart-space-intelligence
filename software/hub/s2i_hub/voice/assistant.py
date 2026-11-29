@@ -180,13 +180,19 @@ REFUSAL_START = re.compile(r"^(不用|不要|不需要|不必|没必要|别|甭|
 SELF_ONLY = re.compile(r"(so |then |and )?(do you think |would you say |do you reckon )?(i'?m|i am|am i) "
                        r"(really |still |actually )?(okay|ok|fine|alright|all right|good)( now)?( right)?|"
                        r"(那|那么)?我?(现在)?(还|真的|应该)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢|吧吗)?|"
-                       r"(你觉得|你看|你说|你认为)我?(现在)?(还|真的|应该)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢|吧吗)",
+                       r"(你觉得|你看|你说|你认为)我?(现在)?(还|真的|应该)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢|吧吗)|"
+                       r"(你觉得|你看|你说|你认为)?我?(现在)?是不是(还|真的)?(好|没事|没事儿|没问题|还好|挺好)(的)?(吧|吗|么|呢)?",
                        re.I)
 # ("Do you think I'm okay?", "你觉得我还好吗？" asked; "You think I'm fine?", "你觉得我没事？" said back, not asked: review P3EG)
 # After a yes, a question of waiting or of whether to call at all ("Am I okay if we wait?", "我没事的话真要叫人吗？") is
 # not sure yet: asked again, as the installed Hub did (review P3EG)
-HESITANT = re.compile(r"\bwait|\bhold on\b|等|真(的)?要|一定要|非要|需要叫|有必要|\b(really|actually) (need|have) to\b|"
-                      r"\b(do|should|must) (you|we|i) (really )?(need to |have to )?(call|get|wait)\b", re.I)
+# Only a question of whether to wait now or whether to call at all: "能叫在门口等的护士吗？", "工作人员过来之前需要我在原地
+#等吗？" ask for the call (review P3EL)
+HESITANT = re.compile(r"\bif (we|i) wait\b|\b(can|could|should|shall) (we|i) (just )?wait\b(?! (here|there|in|at|outside|inside|while|until|for))|"
+                      r"\bwait (a bit|a moment|a minute|first|"
+                      r"for now|and see)\b|\b(do|should|must) (you|we) (really |actually )?(need to |have to )?call\b|"
+                      r"\b(really|actually) (need|have) to call\b|真(的)?要叫|一定要叫|非要叫|有必要叫|还(需)?要叫|"
+                      r"是不是(还)?(要|需要|得)叫|(能|可以|要不要)先等|先等(一下|一会|等)", re.I)
 # How they are, asked of themselves ("Am I okay?", "我还好吗？")
 SELF_ASKED = re.compile(r"\bam i (really |still )?(okay|ok|fine|alright|all right|good)\b|我(还|真的)?好(吗|吧|么)|"
                         r"没事(吧|吗|么)|没问题(吧|吗|么)", re.I)

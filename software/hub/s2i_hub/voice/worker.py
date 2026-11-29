@@ -918,9 +918,24 @@ class Worker:
         pcm = self.best_take(text, lang)   # checked for a shriek, its voice and its pace (11/29)
         if pcm is None:
             return None
-        if keep and self.take_voiced:
-            path.write_bytes(pcm)   # a take with no voice in it is said this once, and made again next time (P3EG)
+        if not self.take_voiced:
+            # no take with a voice in it: never silence given as said, nor kept here or by the Hub (reviews P3EG,
+            # P3EL); Kokoro says it whole, or nothing is given
+            return self.fallback_speech(text, lang)
+        if keep:
+            path.write_bytes(pcm)
         return pcm
+
+    def fallback_speech(self, text, lang):
+        """Kokoro's whole sentence, when no take of the graphics card's voice is fit to say (review P3EL); None without
+        Kokoro for the language."""
+        if lang not in KOKORO_VOICES or not (self.models / KOKORO_DIR / "model.onnx").exists():
+            return None
+        try:
+            return self.tighten(self.cpu_speech(text, lang)) or None
+        except Exception as exc:
+            self.send("error", f"fallback speech: {exc!r}")
+            return None
 
     def synthesise(self, text, lang):
         self.load_tts()
@@ -1246,6 +1261,9 @@ class Worker:
                         state["held"], state["held_s"] = [], 0.0
                         cut, resample = Tightener(np), None
                         whole = self.best_take(part, lang, job_id, make=self._synthesise)
+                        if whole and (not self.take_voiced or self.shrieks(
+                                np.frombuffer(whole, "<i2").astype(np.float32) / 32768, lang)):
+                            whole = self.fallback_speech(part, lang)   # no take fit to say: Kokoro, or nothing (P3EL)
                         if whole:
                             state["going"] = True
                             out(whole)
