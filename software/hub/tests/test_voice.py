@@ -536,6 +536,17 @@ class NotFineTests(unittest.TestCase):
         for said in ("我没事", "我没事。", "我没事！", "I'm OK.", "I'm fine.", "好吧，我没事", "我是真的没事"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
         self.assertEqual(U.by_rules("我没事？我摔倒了", asking=True).kind, U.HELP)
+        # a bare no asked back or trailing off is no answer either; said plainly it is one (review P3DI)
+        for said in ("不用？", "不需要？", "No?", "没有？", "No thanks?", "No...", "No…", "我没事……。", "关掉警报……。", "我没是……。"):
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("不用。", "No.", "不用了", "不需要"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("No? I fell.", "不需要？我摔倒了"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+        # and to "shall I call the staff?": asked back it still waits; a fall said outright is a yes
+        for said, kind in (("不用？", U.NONE), ("No?", U.NONE), ("不用。", U.FINE), ("No.", U.FINE), ("No? I fell.", U.HELP),
+                           ("不需要？我摔倒了", U.HELP), ("叫吧", U.HELP), ("快来，吃饭了", U.NONE)):
+            self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
 
     def test_i_am_fine_as_the_recogniser_mishears_it_is_fine(self):
         """B-179 (the user, 11/28: "我是在说我没事 但是一直回复我没听清"): written down as words that are no words."""
@@ -842,7 +853,8 @@ class AssistantTests(unittest.TestCase):
                            ("不用现在，关掉警报", "zh"), ("不用现在，取消报警", "zh"), ("Do not, please, turn off the alarm.", "en"),
                            ("不要麻烦你关掉警报", "zh"), ("不要麻烦你现在关掉警报", "zh"), ("警报关了？", "zh"), ("是误报？", "zh"),
                            ("Turn off the alarm?", "en"), ("关掉警报？不用了。", "zh"), ("Turn off the alarm? No need.", "en"),
-                           ("警报关了对吧。", "zh"), ("我没事？", "zh"), ("I'm fine?", "en"), ("我没是？", "zh")):
+                           ("警报关了对吧。", "zh"), ("我没事？", "zh"), ("I'm fine?", "en"), ("我没是？", "zh"),
+                           ("不用？", "zh"), ("No?", "en"), ("No...", "en")):
             act = Ends()
             a, act = self.assistant(act)
             act.assistant = a

@@ -347,8 +347,8 @@ _DENY = re.compile(r"别|甭|不要|不能|不是|并非|不用|不必|无需|�
 # asked, as said: a question mark, or a word that asks to be told so ("对吧", "是吧"), with or without one (review P3DH)
 # ... a guess put to be confirmed ("警报关了吧", "是误报吧", "我没事了吧"), or trailing off ("关掉警报…") (extra sweep, P3DH)
 _ASKED = re.compile(r"[?？]|吗|对吧|对不对|是吧|是不是|没错吧|对么|是么|好不好|行不行|了吧|没事吧|是[^，。！？,.!?]{0,8}?吧|"
-                    r"(…|\.{3})\s*$", re.I)
-_QUESTION = re.compile(r"[?？]|吗|对吧|对不对|是吧|没错吧|对么|是么|了吧|是[^，。！？,.!?]{0,8}?吧|(…|\.{3})\s*$|是不是|要不要|能不能|可不可以|可以不|有没有|好不好|行不行|\bis it\b|\bshould\b|\bcan you\b|"
+                    r"(…|\.{3})[\s。．.!！]*$", re.I)
+_QUESTION = re.compile(r"[?？]|吗|对吧|对不对|是吧|没错吧|对么|是么|了吧|是[^，。！？,.!?]{0,8}?吧|(…|\.{3})[\s。．.!！]*$|是不是|要不要|能不能|可不可以|可以不|有没有|好不好|行不行|\bis it\b|\bshould\b|\bcan you\b|"
                        r"\bcould you\b|\bwill you\b|\bwould you\b|\bshall\b|\bdid you\b|\bhave you\b|\bis the\b", re.I)
 _ALARM_OFF_ANY = re.compile(r"(关|取消)[^，。！？；、,.!?;…\n]{0,6}?(警报|报警)|把[^，。！？；、,.!?;…\n]{0,6}?(警报|报警)[^，。！？；、,.!?;…\n]{0,4}?关|"
                             r"(警报|报警)[^，。！？；、,.!?;…\n]{0,3}?关|误报|假警报|"
@@ -358,6 +358,12 @@ _ALARM_OFF_ANY = re.compile(r"(关|取消)[^，。！？；、,.!?;…\n]{0,6}?(
 
 def _lowered(text):
     return (text or "").replace("’", "'").replace("‘", "'").lower()
+
+
+def asked(text):
+    """Whether what was said, as written down, asks, guesses or trails off (_ASKED): no answer that they are fine, by
+    fine words, a bare no, the alarm sent away or a misheard "我没事" alike (reviews P3DH, P3DI)."""
+    return bool(_ASKED.search(_lowered(text)))
 
 
 def alarm_kept(text):
@@ -748,7 +754,7 @@ def by_rules(text, asking=False):
     """asking: the Hub has just asked whether they need help, so a bare yes or no answers that. A sentence that is no
     answer as written, and is nothing but fine once "我没事" misheard is read as it (MISHEARD_FINE), is fine (B-179)."""
     meaning = _by_rules(text, asking)
-    if meaning.kind not in (UNCLEAR, NONE) or alarm_kept(text) or _ASKED.search(_lowered(text)):
+    if meaning.kind not in (UNCLEAR, NONE) or alarm_kept(text) or asked(text):
         return meaning
     said = clean(text)
     heard = MISHEARD_FINE.sub("没事", said)
@@ -798,7 +804,7 @@ def _by_rules(text, asking=False):
     fine = FINE_WORDS.search(clean(_kept_out(text)) if kept else said) or \
         (negated and not (FALLEN.search(rest) or HELP_WORDS.search(rest)))
     # asked, not answered: "我没事？", "I'm fine?", "我没事对吧" said to the question ended it (review P3DH)
-    fine = fine and not _ASKED.search(_lowered(text))
+    fine = fine and not asked(text)
     if FALLEN.search(rest) and not fine:
         return Meaning(HELP)
     if not asking and DISMISS_WORDS.fullmatch(said):
@@ -813,7 +819,7 @@ def _by_rules(text, asking=False):
         return Meaning(STOP)
     if asking and YES_WORDS.match(said):
         return Meaning(HELP)
-    if asking and NO_WORDS.match(said):
+    if asking and NO_WORDS.match(said) and not asked(text):
         return Meaning(FINE)
     if not asking and not SOMEONE_ELSES.search(said):
         if VOLUME_DOWN.search(said):
