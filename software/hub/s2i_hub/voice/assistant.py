@@ -26,6 +26,7 @@ import re
 from ..care import concern_key
 from . import replies
 from . import understand as U
+from . import understand_before as UB
 from . import wake
 from .replies import HEARD
 
@@ -84,7 +85,7 @@ NO_IN_ASIDE = re.compile(r"\b(no|not|don'?t|never|nobody|nothing)\b|n'?t\b|[不�
 # "He said, please send an ambulance in the video.") (reviews P3DR-P3DT)
 QUOTE_END = re.compile(r"(原话是|原话|说的是|写的是)\s*$|\b(said|says|say|yelled|yells|shouted|shouts|screamed|screams|told (me|us|him|her|them)|was like|goes|"
                        r"asked|asks|read|reads|state|states|stated)\b(\s+\w+){0,8}\s*$|"
-                       r"(喊|喊着|说|说着|说道|叫着|嚷|嚷着|写着|播|播着|问)\S{0,4}\s*$", re.I)
+                       r"(喊|喊着|说|说着|说道|叫着|嚷|嚷着|写着|播|播着|问(?!题))\S{0,4}\s*$", re.I)
 # Urged on to call, the no in it no no to the call ("Don't wait to get a nurse.", "别犹豫，叫护士。")
 URGED = re.compile(r"\b(don'?t|do not)\s+(wait|hesitate|delay|take (too |so )?long|be (too |so )?(long|slow))\b|别犹豫|别等|不要犹豫|"
                    r"不要等|别拖|别耽误|别磨蹭", re.I)
@@ -165,8 +166,18 @@ TOLD_OF = re.compile(r"\b(video|videos|movie|film|tv|television|actor|actress|sc
 # no fall or feeling is said without it ("I fell an hour ago. I'm fine now.", but not "昨晚没事，我刚摔倒了。": P3DZ)
 TIME_BEFORE = re.compile(r"\b(ago|earlier|this morning|last night|used to|before lunch|before dinner)\b|昨晚|今早|早上|上午|"
                          r"之前|以前|[0-9一二两三四五六七八九十几半]+\s*个?(秒钟?|分钟|小时|钟头|天|周|星期|月|年)(以|之)?前", re.I)
-# A piece of what was said with the mark that ends it ("No," of "No, I don't need anyone.", "No?")
-SAID_PIECE = re.compile(r"[^,，、.。!！?？;；]+[,，、.。!！?？;；]*")
+# Fine now, said of how they are ("I'm fine now", "我现在没事"): beside a fall, and no danger said now, the fall is one gone
+# by ("I fell last Friday. I'm fine now.", "I fell before breakfast. I'm fine now": review P3EA). A no to calling is not:
+# "我摔倒了，不用叫人" is still a fall
+FINE_NOW = re.compile(r"\bi'?m (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b|"
+                      r"\bi am (really |totally |actually |quite )?(fine|okay|ok|alright|all right|good|better|up)\b|"
+                      r"\bi feel (fine|ok|okay|better|good|alright|all right)\b|\bi got (back )?up\b|\bi'?m back up\b|"
+                      r"(?<!不是)(?<!并非)没事|没关系|不要紧|没问题|没大碍|不碍事|(?<!不)还好|挺好|我很好|我挺好|好多了|起来了", re.I)
+# A piece of what was said with the mark that ends it ("我没事？", "I fell.")
+PIECE_MARKED = re.compile(r"[^,，、.。!！?？;；]+[,，、.。!！?？;；]*")
+# Danger said now ("I'm still on the floor", "I can't get up", "我还在地上", "起不来")
+STILL_DOWN = re.compile(r"\bstill (on the (floor|ground)|down|lying)|\b(can'?t|cannot|unable to) (get up|stand|move)\b|"
+                        r"还在地上|还躺在地|还倒在|起不来|站不起来|爬不起来|动不了", re.I)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -823,7 +834,7 @@ class Assistant:
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
         overall = self._yes_or_no(" ".join(as_said)).kind if confirming else None
         as_before = self._read_as_before(said)
-        asked_first = False   # read as before, the first sentence asked: the sentences after it answer (review P3DZ)
+        before_first = (UB.clauses(said) or [said])[0] if as_before else None   # the installed Hub's first sentence
         for n, clause in enumerate(parts):
             if self.interrupts != epoch or self.goodbyes != goodbyes:
                 # Something that matters more took the speaker, or another sentence sent it away, while a clause waited
@@ -849,20 +860,12 @@ class Assistant:
                     pieces = [("confirm_help", None)]
                     break
                 continue
-            if confirming and self.confirming_ms is not None and (n == 0 or not as_before or asked_first):
+            if confirming and self.confirming_ms is not None and (n == 0 or not as_before):
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
                 # a help word in it is no answer (review of 6f366f7). With an emergency number, a cry for help or a drill
-                # in it, or words told of, its first sentence is heard as before, asked as it was asked (review P3DY:
-                # "False alarm? The video is still playing." was no question, and the "Yes." after it told no one)
-                if as_before and n > 0:   # after a first sentence asked, only a no answers, one piece at a time; a yes is
-                    # said to the question put again ("I'm fine? Help with the light." asks for the light: review P3DZ)
-                    answer = next((said for said in (self._as_before(piece) for piece in SAID_PIECE.findall(as_said[n]))
-                                   if said.kind == U.FINE), U.Meaning(U.NONE, source="as_before"))
-                else:
-                    answer = self._as_before(as_said[n]) if as_before else self._yes_or_no(as_said[n])
-                if as_before and n == 0 and answer.kind == U.NONE and U.asked(as_said[n]):
-                    asked_first = True   # "No? The video is on. No, don't call anyone.": the no after it answers
-                    asked_back = self._asked_back(as_said[n])   # "No?" with nothing after it: the question again
+                # in it, or words told of, only its first sentence answers, by the installed Hub's rules, as there
+                # (reviews P3DY-P3EA: every reading of these by the rules of now was found worse in some way)
+                answer = self._as_before(before_first) if as_before else self._yes_or_no(as_said[n])
                 if answer.kind == U.NONE and answer.source == "wait":
                     put_off = True   # "Yes. Wait.": no answer yet, and nothing said to it (review P3DM)
                     continue
@@ -1078,22 +1081,40 @@ class Assistant:
         said = said or ""
         if AS_BEFORE.search(said) or TOLD_OF.search(said) or QUOTE_AFTER.search(U.clean(said)):
             return True
-        if TIME_BEFORE.search(said):
-            pieces = [piece for piece in U.CLAUSE_BREAK.split(said) if piece.strip()]
+        pieces = [piece for piece in U.CLAUSE_BREAK.split(said) if piece.strip()]
+        if TIME_BEFORE.search(said) and not any(STILL_DOWN.search(U.clean(piece)) for piece in pieces):
             if any(Assistant._one_answer(piece).kind == U.FINE or (U.FINE_WORDS.search(U.clean(piece)) and not U.asked(piece))
                    for piece in pieces) and not any(
                     Assistant._unwell(piece) and not TIME_BEFORE.search(piece) for piece in pieces):
                 return True   # "I fell an hour ago. I'm fine now.", "我一小时前摔倒了，现在没事，不用叫护士。"
+        marked = PIECE_MARKED.findall(said)   # with the mark that ends each: "我没事？" is asked (128 combinations)
+        falls = [n for n, piece in enumerate(marked) if U.FALLEN.search(U.clean(piece))]
+        if falls and any(FINE_NOW.search(U.clean(piece)) and not U.asked(piece) and not TIME_BEFORE.search(piece)
+                         for piece in marked[falls[-1] + 1:]) and not any(Assistant._danger_now(piece) for piece in marked):
+            return True   # "I fell last Friday. I'm fine now.", "I fell before breakfast. I'm fine now" (review P3EA)
         return any(Assistant._words_of_others(part) for part in U.clauses(said, as_said=True, full_stops=True))
+
+    @staticmethod
+    def _danger_now(piece):
+        """Danger said now: still down, not able to get up, or feeling unwell, of no time before; a fall said on its own
+        ("I fell last Friday") is not, since a fine said now may follow it."""
+        bare = U.clean(piece)
+        if STILL_DOWN.search(bare):
+            return True
+        if TIME_BEFORE.search(piece) or not Assistant._unwell(piece):
+            return False
+        rest = U.FALLEN.sub(" ", bare).strip()
+        return not U.FALLEN.search(bare) or (bool(rest) and Assistant._unwell(rest))
 
     @staticmethod
     def _as_before(said):
         """The answer to "shall I call the staff?" as the installed Hub (8b9055b) reads it, all of it at once: yes, or
         nothing but distress, is HELP; fine or no is FINE; anything else is no answer, and it still waits (source
-        "as_before"). Used for an answer with an emergency number, a cry for help or a drill in it (AS_BEFORE)."""
-        if U.CONFIRM_YES.match(U.clean(said)) or U.distress_only(said):
+        "as_before"), by the installed Hub's own rules (understand_before). Used for an answer with an emergency number,
+        a cry for help or a drill in it, or words told of (_read_as_before)."""
+        if UB.CONFIRM_YES.match(UB.clean(said)) or UB.distress_only(said):
             return U.Meaning(U.HELP, source="as_before")
-        if U.by_rules(said, asking=True).kind == U.FINE or U.denies(U.clean(said)):
+        if UB.by_rules(said, asking=True).kind == UB.FINE or UB.denies(UB.clean(said)):
             return U.Meaning(U.FINE, source="as_before")
         return U.Meaning(U.NONE, source="as_before")
 

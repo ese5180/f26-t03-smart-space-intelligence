@@ -2512,6 +2512,10 @@ class AssistantTests(unittest.TestCase):
                            ("昨晚没事，我刚摔倒了。", True), ("I fell just a moment ago. I'm still down here.", True),
                            ("I fell ten minutes ago. I still can't get up.", True),
                            ("I fell a few minutes ago, but I'm okay now.", False), ("I fell a second ago. I'm up now and I'm fine.", False),
+                           ("I fell last Friday. I'm fine now.", False),
+                           ("I fell before breakfast. I'm fine now, no need to call the nurse.", False),
+                           ("I fell, but I'm okay now. My leg hurts.", True), ("我摔倒了，不用叫人。", True),
+                           ("我没事？我摔倒了。", True), ("I'm fine? I fell.", True), ("我没事。我摔倒了。", True),
                            ("I was in pain two hours ago, but I feel fine now.", False),
                            ("我摔倒了，快叫人。", True), ("I fell. Please call the nurse.", True), ("我头晕，叫护士。", True)):
             for awake in (False, True):
@@ -2529,7 +2533,10 @@ class AssistantTests(unittest.TestCase):
         told no one; the installed Hub waited and told staff on the yes."""
         for first, yes in (("False alarm? The video is still playing.", "Yes."), ("Turn off the alarm? The video is still on.",
                            "Yes please."), ("关掉警报？电视还开着。", "是的。"), ("误报？电视还开着。", "叫吧。"),
-                           ("我美食？电视还开着。", "是的。"), ("False alarm. The video is still playing.", "Yes.")):
+                           ("我美食？电视还开着。", "是的。"), ("False alarm. The video is still playing.", "Yes."),
+                           # a correction or words of others after it is no no: review P3EA
+                           ("什么？电视里说，是误报。", "是的。"), ("What? The actor said, I'm fine.", "Yes."),
+                           ("False alarm? The TV is on. No, call the nurse.", "Yes."), ("误报？电视还开着。不是，我摔倒了。", "是的。")):
             for awake in (True, False):
                 a, act = self.assistant()
                 a.confirming_ms, a.confirm_pending = 4000, True
