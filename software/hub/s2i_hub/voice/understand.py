@@ -346,7 +346,7 @@ _DENY = re.compile(r"别|甭|不要|不能|不是|并非|不用|不必|无需|�
                    r"\bdon'?t\b|\bdo not\b|\bnever\b|\bnot\b|\bneedn'?t\b|\bno\b|\bnope\b|\bwait\b|\bhold on\b", re.I)
 # asked, as said: a question mark, or a word that asks to be told so ("对吧", "是吧"), with or without one (review P3DH)
 # ... a guess put to be confirmed ("警报关了吧", "是误报吧", "我没事了吧"), or trailing off ("关掉警报…") (extra sweep, P3DH)
-_ASKED = re.compile(r"[?？]|吗|对吧|对不对|是吧|是不是|没错吧|对么|是么|好不好|行不行|了吧|没事吧|是[^，。！？,.!?]{0,8}?吧|"
+_ASKED = re.compile(r"[?？]|吗|对吧|对不对|是吧|是不是|没错吧|对么|是么|好不好|行不行|了吧|没事儿?吧|是[^，。！？,.!?]{0,8}?吧|"
                     r"(…|\.{3})[\s。．.!！]*$", re.I)
 _QUESTION = re.compile(r"[?？]|吗|对吧|对不对|是吧|没错吧|对么|是么|了吧|是[^，。！？,.!?]{0,8}?吧|(…|\.{3})[\s。．.!！]*$|是不是|要不要|能不能|可不可以|可以不|有没有|好不好|行不行|\bis it\b|\bshould\b|\bcan you\b|"
                        r"\bcould you\b|\bwill you\b|\bwould you\b|\bshall\b|\bdid you\b|\bhave you\b|\bis the\b", re.I)
@@ -360,10 +360,20 @@ def _lowered(text):
     return (text or "").replace("’", "'").replace("‘", "'").lower()
 
 
+_TAGGED = re.compile(r"([^，。！？；、,.!?;…\n吧]*)吧")
+_TAG_ASKS = re.compile(r"(?<![什怎这那多要])[么麼]")
+_TOLD_TO = re.compile(r"关(?![心系])|取消|停|别响|(你|您)(先)?(去)?(忙|休息|歇|走|回去|放心)|去忙|忙你的|放心|^\s*(那)?(好|行)\s*$")
+
+
 def asked(text):
     """Whether what was said, as written down, asks, guesses or trails off (_ASKED): no answer that they are fine, by
-    fine words, a bare no, the alarm sent away or a misheard "我没事" alike (reviews P3DH, P3DI)."""
-    return bool(_ASKED.search(_lowered(text)))
+    fine words, a bare no, the alarm sent away or a misheard "我没事" alike (reviews P3DH, P3DI). Said with "吧" to be
+    agreed with ("不用吧", "我没事儿吧"), or with "么" ("我没事么"), it is asked too, unless it asks them to do something
+    ("关掉警报吧", "你去忙吧") (review P3DJ)."""
+    said = _lowered(text)
+    if _ASKED.search(said) or _TAG_ASKS.search(said):
+        return True
+    return any(not _TOLD_TO.search(m.group(1)) for m in _TAGGED.finditer(said))
 
 
 def alarm_kept(text):
@@ -371,7 +381,7 @@ def alarm_kept(text):
     or with a denial or a taking back anywhere in it, reassurance said whole aside."""
     said = _REASSURE.sub(" ", _lowered(text))
     off = _ALARM_OFF_ANY.search(said) or ALARM_OFF.search(clean(said))   # split by a comma in the words, it still is one
-    return bool(off) and bool(_QUESTION.search(said) or _DENY.search(said))
+    return bool(off) and bool(asked(text) or _QUESTION.search(said) or _DENY.search(said))
 
 
 def _kept_out(text):
@@ -439,10 +449,17 @@ def filler(text):
     return not said or FILLERS.fullmatch(said) is not None
 
 
-def clauses(text):
-    """What was said, one sentence at a time: "呃，不需要。现在几点了？" is two requests."""
-    parts = [part.strip() for part in SENTENCE_END.split(text or "")]
-    return [part for part in parts if part and not filler(part)] or ([text] if text and not filler(text) else [])
+_CLAUSE = re.compile(r"([^。？！?!；;\n]+)([。？！?!；;\n]*)")
+
+
+def clauses(text, as_said=False):
+    """What was said, one sentence at a time: "呃，不需要。现在几点了？" is two requests. As said, each keeps the marks
+    that end it, so a "No?" is still asked (review P3DJ)."""
+    parts = [(m.group(1).strip(), m.group(0).strip()) for m in _CLAUSE.finditer(text or "")]
+    parts = [(bare, whole) for bare, whole in parts if bare and not filler(bare)]
+    if not parts and text and not filler(text):
+        parts = [(text, text)]
+    return [whole if as_said else bare for bare, whole in parts]
 
 
 def clean(text):

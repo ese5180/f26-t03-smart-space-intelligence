@@ -545,8 +545,19 @@ class NotFineTests(unittest.TestCase):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
         # and to "shall I call the staff?": asked back it still waits; a fall said outright is a yes
         for said, kind in (("不用？", U.NONE), ("No?", U.NONE), ("不用。", U.FINE), ("No.", U.FINE), ("No? I fell.", U.HELP),
-                           ("不需要？我摔倒了", U.HELP), ("叫吧", U.HELP), ("快来，吃饭了", U.NONE)):
+                           ("不需要？我摔倒了", U.HELP), ("叫吧", U.HELP), ("快来，吃饭了", U.NONE), ("不用吧", U.NONE),
+                           ("我没事么", U.NONE), ("不用叫人吧", U.NONE), ("好吧", U.HELP)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
+        # put with "吧" or "么" to be agreed with, it is asked too; told to do something with "吧", it is not (review P3DJ)
+        for said in ("不用吧", "不需要吧", "不用叫人吧", "我没事儿吧。", "我没问题吧", "我挺好吧", "我没事么", "不用麼",
+                     "没事吧，关掉警报", "我没事儿吧关掉警报", "不用吧，关掉警报", "误报吧"):
+            for asking in (False, True):
+                self.assertNotEqual(U.by_rules(said, asking=asking).kind, U.FINE, (said, asking))
+        for said in ("关掉警报吧", "我没事，关掉警报吧", "我没事关掉警报吧", "我没事，你放心吧", "我没事，好吧", "我没什么事"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        self.assertEqual(U.by_rules("不用吧，我摔倒了", asking=True).kind, U.HELP)
+        self.assertEqual(U.clauses("No? I fell.", as_said=True), ["No?", "I fell."])
+        self.assertEqual(U.clauses("呃，不需要。现在几点了？"), ["呃，不需要", "现在几点了"])
 
     def test_i_am_fine_as_the_recogniser_mishears_it_is_fine(self):
         """B-179 (the user, 11/28: "我是在说我没事 但是一直回复我没听清"): written down as words that are no words."""
@@ -837,7 +848,8 @@ class AssistantTests(unittest.TestCase):
                 return [("care.cleared", {**FLOOR, "lost": False, "reason": "said_fine"})] if answer == "fine" else []
         for said, lang in (("Turn the alarm off please.", "en"), ("Please turn off the alarm.", "en"), ("关掉警报", "zh"),
                            ("是误报", "zh"), ("我没是", "zh"), ("Don't worry. Please turn off the alarm.", "en"),
-                           ("Don't worry, I'm fine, turn off the alarm.", "en")):
+                           ("Don't worry, I'm fine, turn off the alarm.", "en"), ("关掉警报吧", "zh"),
+                           ("我没事，关掉警报吧", "zh"), ("不用。", "zh"), ("No.", "en")):
             act = Ends()
             a, act = self.assistant(act)
             act.assistant = a
@@ -854,7 +866,9 @@ class AssistantTests(unittest.TestCase):
                            ("不要麻烦你关掉警报", "zh"), ("不要麻烦你现在关掉警报", "zh"), ("警报关了？", "zh"), ("是误报？", "zh"),
                            ("Turn off the alarm?", "en"), ("关掉警报？不用了。", "zh"), ("Turn off the alarm? No need.", "en"),
                            ("警报关了对吧。", "zh"), ("我没事？", "zh"), ("I'm fine?", "en"), ("我没是？", "zh"),
-                           ("不用？", "zh"), ("No?", "en"), ("No...", "en")):
+                           ("不用？", "zh"), ("No?", "en"), ("No...", "en"), ("不用吧", "zh"), ("不需要吧", "zh"),
+                           ("不用叫人吧", "zh"), ("我没事儿吧。", "zh"), ("我没问题吧", "zh"), ("没事吧，关掉警报", "zh"),
+                           ("我没事么", "zh")):
             act = Ends()
             a, act = self.assistant(act)
             act.assistant = a
@@ -1417,6 +1431,36 @@ class AssistantTests(unittest.TestCase):
                       "help me find the remote, I want to watch TV", "what a stroke of luck", "you gave me a heart attack",
                       "这天气热得让人窒息", "呼吸灯开不了"):
             self.assertNotEqual(U.by_rules(words).kind, U.HELP, words)
+
+    def test_a_no_asked_back_in_the_conversation_still_waits(self):
+        """Review P3DJ: in a conversation "No?" lost its question mark between sentences, and refused the question."""
+        thought = {"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""}
+        for said, lang in (("No?", "en"), ("不用？", "zh"), ("我没事？", "zh"), ("不用吧", "zh"), ("我没事么", "zh")):
+            a, act = self.assistant(Act(thought=thought))
+            heard(a, "你好小i", 0, ME)
+            heard(a, "我感觉怪怪的", 1000, ME)
+            self.assertIsNotNone(a.confirming_ms, said)
+            before = len(act.done)
+            heard(a, said, 3000, ME, lang=lang)
+            self.assertEqual([d[1] for d in act.done[before:] if d[0] == "say"], ["confirm_help"], said)
+            self.assertIsNotNone(a.confirming_ms, said)
+            self.assertIsNone(a.refused_ms, said)
+            heard(a, "是的", 4000, ME, lang=lang)
+            self.assertIn(("spoken", "help"), act.done, said)
+        for said, lang in (("No.", "en"), ("不用。", "zh")):
+            a, act = self.assistant(Act(thought=thought))
+            heard(a, "你好小i", 0, ME)
+            heard(a, "我感觉怪怪的", 1000, ME)
+            heard(a, said, 3000, ME, lang=lang)
+            self.assertIsNone(a.confirming_ms, said)
+            self.assertIsNotNone(a.refused_ms, said)
+            self.assertNotIn(("spoken", "help"), act.done, said)
+        for said, lang in (("No? I fell.", "en"), ("不需要？我摔倒了", "zh")):
+            a, act = self.assistant(Act(thought=thought))
+            heard(a, "你好小i", 0, ME)
+            heard(a, "我感觉怪怪的", 1000, ME)
+            heard(a, said, 3000, ME, lang=lang)
+            self.assertIn(("spoken", "help"), act.done, said)
 
     def test_waiting_for_yes_or_no_does_not_open_a_conversation(self):
         act = Act(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""})

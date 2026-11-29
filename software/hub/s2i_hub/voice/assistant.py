@@ -688,8 +688,9 @@ class Assistant:
             self.voices = (self.voices + [voice])[-VOICES_KEPT:]
         # A conversation: each sentence of what was said in turn, answered together
         self.awake_until = now + self.voice["awake_s"] * 1000
-        pieces, first, dismissed = [], None, False
+        pieces, first, dismissed, asked_back = [], None, False, False
         parts = U.clauses(said)
+        as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
         for n, clause in enumerate(parts):
             if self.interrupts != epoch or self.goodbyes != goodbyes:
                 # Something that matters more took the speaker, or another sentence sent it away, while a clause waited
@@ -718,7 +719,7 @@ class Assistant:
             if confirming and n == 0:
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
                 # a help word in it is no answer (review of 6f366f7)
-                answer = self._yes_or_no(clause)
+                answer = self._yes_or_no(as_said[n])
                 if answer.kind == U.HELP:
                     self.confirming_ms = self.confirm_pending = None
                     self.act.spoken("help")
@@ -730,6 +731,12 @@ class Assistant:
                     self._refused()
                     first = answer
                     pieces.append(("ok", None))
+                    continue
+                bare = U.clean(clause)
+                if U.asked(as_said[n]) and (U.FINE_WORDS.search(bare) or U.NO_WORDS.match(bare) or U.denies(bare)):
+                    # "不用？", "我没事吧": a no asked back is no answer, and it is not answered "好的" as talk either;
+                    # the question is put again below, unless the rest was answered (review P3DJ)
+                    asked_back = True
                     continue
                 # anything else: the question still waits for its answer (sixth review)
             if dismissed and U.by_rules(clause).kind not in AFTER_GOODBYE:
@@ -762,6 +769,9 @@ class Assistant:
                 pieces.append(piece)
             if last:
                 break
+        if asked_back and not pieces and not (first and first.kind == U.HELP):
+            self.confirm_pending = True
+            pieces = [("confirm_help", None)]
         first = first or U.Meaning(U.NONE)
         self._note(first, text, lang, woke)
         if self.interrupts != epoch:
