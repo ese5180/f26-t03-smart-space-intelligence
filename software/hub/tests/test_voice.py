@@ -24,7 +24,7 @@ from s2i_hub.voice import link as L
 import s2i_hub.voice.service as service_mod
 from s2i_hub.voice import understand as U
 from s2i_hub.voice import wake as W
-from s2i_hub.voice.assistant import ANSWER_WAIT_MS, AS_BEFORE, Assistant
+from s2i_hub.voice.assistant import ANSWER_WAIT_MS, Assistant
 
 
 def mic_frame(seq, samples, flags=0):
@@ -622,6 +622,9 @@ class NotFineTests(unittest.TestCase):
                            ("Please call 911 for my husband.", U.HELP), ("麻烦您打120。", U.HELP), ("I said, call 911!", U.HELP),
                            ("我说，打120！", U.HELP), ("Don't call my daughter or, if you can, call 911.", U.FINE),
                            ("Please call a nurse. Actually, don't.", U.FINE),
+                           # a feeling said not to be there is no call (review P3DX)
+                           ("I am not dizzy. No need to call the nurse.", U.FINE), ("我不头晕。不用叫护士。", U.FINE),
+                           ("I'm not feeling well.", U.HELP), ("我起不来。", U.HELP),
                            ("The instructions read, call 911, if there's a fire.", U.NONE), ("Don't forget to call 911.", U.HELP),
                            ("别忘了打120。", U.HELP), ("Don't hesitate to call 911.", U.HELP),
                            ("Please ask somebody to call 911.", U.HELP), ("I need help, don't call my daughter.", U.HELP),
@@ -667,11 +670,9 @@ class NotFineTests(unittest.TestCase):
                            ("I need your help. Please close the curtains.", U.NONE), ("救命。帮我开灯。", U.NONE), ("救命！", U.HELP),
                            ("When I ask, please call the nurse.", U.NONE), ("Someone yelled. Call 911. That's what he said.", U.NONE),
                            ("别人的原话是：打120。", U.NONE), ("老师在课上说。打120。", U.NONE), ("Someone yelled. I fell.", U.HELP)):
-            if AS_BEFORE.search(said):
-                # read as the installed Hub reads it (review P3DV), but a fall or feeling unwell in it is told (P3DX)
-                unwell = any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said) if piece.strip())
-                want = U.HELP if unwell else Assistant._as_before(said).kind
-                self.assertEqual(Assistant._yes_or_no(said).kind, want, said)
+            if Assistant._read_as_before(said):
+                # read as the installed Hub reads it (reviews P3DV, P3DX)
+                self.assertEqual(Assistant._yes_or_no(said).kind, Assistant._as_before(said).kind, said)
                 continue
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         for said, source in (("Please call the staff. No.", "taken_back"), ("Yes. Wait.", "wait"), ("No.", "rules"),
@@ -2491,6 +2492,25 @@ class AssistantTests(unittest.TestCase):
         act.llm_answer = None
         hear(a, "好", 9000)
         self.assertNotIn(("spoken", "help"), act.done)
+
+    def test_a_line_of_a_drill_a_fall_gone_by_or_a_feeling_denied_tells_no_one(self):
+        """Review of P3DX: "演练台词是，我摔倒了。", a fall in yesterday's drill and "I am not dizzy. No need to call 911."
+        told staff while "shall I call the staff?" waited; the installed Hub told no one. A fall said now still tells them."""
+        for said, told in (("演练台词是，我摔倒了。", False), ("The script says, I fell. This is a drill.", False),
+                           ("昨天演练时，我摔倒了。现在我没事。", False), ("During yesterday's drill, I fell. I'm fine now.", False),
+                           ("I am not dizzy. No need to call 911.", False), ("I don't have trouble breathing. No ambulance.", False),
+                           ("I am not dizzy. No need to call the nurse.", False), ("我不头晕。不用叫护士。", False),
+                           ("In the video, the actor says, I can't breathe.", False), ("培训的时候，老师让我们说，我摔倒了。", False),
+                           ("我摔倒了，快叫人。", True), ("I fell. Please call the nurse.", True), ("我头晕，叫护士。", True)):
+            for awake in (False, True):
+                a, act = self.assistant()
+                a.confirming_ms, a.confirm_pending = 4000, True
+                if awake:
+                    a.awake_until = 20_000
+                hear(a, said, 5000, "en" if said.isascii() else "zh")
+                self.assertEqual(("spoken", "help") in act.done, told, (said, awake))
+                if told:
+                    self.assertIsNone(a.confirming_ms, (said, awake))
 
     def test_they_are_ok_before_the_confirmation_is_said_drops_it(self):
         a, act = self.assistant(understand_with_llm=True)

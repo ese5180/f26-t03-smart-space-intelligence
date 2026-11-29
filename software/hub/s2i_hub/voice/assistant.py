@@ -96,6 +96,11 @@ LINE_AFTER = re.compile(r"^\s*(那边的|这边的|那里的|的|号|这个|那�
                         r"^\s*(extension|ext|room|reception|desk|office|line)\b", re.I)
 # A no said before "and", which goes on to the next thing too ("Don't go and call 911.", "Don't pick up the phone and ...")
 NO_BEFORE_AND = re.compile(r"\b(don'?t|do not|never|no need to)\b|不要|不用|别(?![人的处])|甭|没|不会|不能", re.I)
+# A feeling said not to be there ("I am not dizzy", "I don't feel sick", "我不头晕", "没有不舒服")
+NOT_FELT = re.compile(r"(\b(not|never)|n'?t)\s+((feel|feeling|felt|getting|very|really|even|at all|have|any)\s+){0,2}(dizzy|"
+                      r"lightheaded|light headed|sick|faint|in pain|in any pain|pain|hurt|hurting|nauseous|short of breath|"
+                      r"trouble breathing|bleeding)\b|"
+                      r"(不|没|没有|并不)(觉得|感觉|太)?(头晕|晕|疼|痛|难受|不舒服|恶心|胸闷|流血)", re.I)
 # Where they are, said beside a cry for help ("I need help. I'm in room 112.", "帮帮我，我在卫生间")
 WHERE_I_AM = re.compile(r"(i'?m|i am|we'?re|we are)\s+(in|at|on)\b.*|(我|我们)(现在)?在\S{1,8}", re.I)
 # Said to be a drill, in a piece of its own ("这是演练，打120。"); "not a drill" is no drill (review P3DT)
@@ -152,6 +157,10 @@ LEAD = re.compile(r"^\s*((ok|okay|well|so|then|um+|uh+|hmm+)\b[\s,，、.。!！
 AS_BEFORE = re.compile(r"\b(911|999|112|nine one one|9-1-1|9 1 1)\b|120|110|119|ambulance|\bemergency\b|救护车|急救|\bhelp\b|帮帮|"
                        r"帮忙|帮我|"
                        r"救命|救我|救救|我需要帮助|快来人|来人|\b(drill|drills|exercise|training)\b|演练|演习|训练", re.I)
+# Words told of, not said now: from a video, a script or a lesson, or of another day ("In the video, the actor says, I
+# can't breathe.", "培训的时候，老师让我们说，我摔倒了。", "During yesterday's drill, I fell."): read as before too (P3DX)
+TOLD_OF = re.compile(r"\b(video|videos|movie|film|tv|television|actor|actress|script|yesterday|last (night|week|time|month|year)|"
+                     r"ago)\b|视频|电视|电影|演员|台词|剧本|培训|课上|昨天|前天|上次|上回", re.I)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -737,7 +746,7 @@ class Assistant:
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
         awake = (self.awake_until is not None and now < self.awake_until) or woke
         if U.call_level(said) == "tell" and (awake or confirming or self.voice["help_anytime"]) and not (
-                confirming and not AS_BEFORE.search(said or "") and self._yes_or_no(said).kind != U.HELP):
+                confirming and not self._read_as_before(said) and self._yes_or_no(said).kind != U.HELP):
             # A clear call counts the same whatever is going on: waiting for yes or no, in a conversation or not
             # ("Call 112" after "有人吗？" was no answer, and awake it was not understood: review of 6f366f7)
             self._note(U.Meaning(U.HELP), text, lang, woke)
@@ -807,7 +816,7 @@ class Assistant:
         parts = U.clauses(said)
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
         overall = self._yes_or_no(" ".join(as_said)).kind if confirming else None
-        as_before = bool(AS_BEFORE.search(said or ""))
+        as_before = self._read_as_before(said)
         for n, clause in enumerate(parts):
             if self.interrupts != epoch or self.goodbyes != goodbyes:
                 # Something that matters more took the speaker, or another sentence sent it away, while a clause waited
@@ -976,9 +985,7 @@ class Assistant:
         wait.", "先等一下吧"), NONE with source "wait", which leaves it waiting. A plain "ok" after a no is a thank-you
         ("不用。好的。"). A no or fine asked back ("不用？", "Yes please. No?") is no answer yet, unless a yes comes after it
         ("No? Yes please.")."""
-        if AS_BEFORE.search(said or ""):
-            if any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said or "") if piece.strip()):
-                return U.Meaning(U.HELP, source="as_before")   # a fall or feeling unwell is told, whatever else (P3DX)
+        if Assistant._read_as_before(said):
             return Assistant._as_before(said)
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
         parts = [piece for part in parts for piece in Assistant._yes_said_last(part)]
@@ -1047,6 +1054,15 @@ class Assistant:
             else:
                 return None
         return kinds[-1] if kinds else None   # "No, wait." waits; "Wait, don't call the staff." takes it back
+
+    @staticmethod
+    def _read_as_before(said):
+        """An answer read as the installed Hub reads it: with an emergency number, a cry for help or a drill in it
+        (AS_BEFORE), or words told of, not said now (TOLD_OF, or a sentence ending in someone else's "said")."""
+        said = said or ""
+        if AS_BEFORE.search(said) or TOLD_OF.search(said) or QUOTE_AFTER.search(U.clean(said)):
+            return True
+        return any(Assistant._words_of_others(part) for part in U.clauses(said, as_said=True, full_stops=True))
 
     @staticmethod
     def _as_before(said):
@@ -1193,6 +1209,10 @@ class Assistant:
         """A fall, or feeling unwell, in words of its own: what is left once the words for calling someone, which any
         favour uses, are taken out ("please" left of "please call the staff" is no distress: review P3DM)."""
         bare = U.clean(piece)
+        if NOT_FELT.search(bare):   # what is said not to be felt is left out; a fall or another feeling beside it still counts
+            piece = bare = NOT_FELT.sub(" ", bare).strip()
+            if not bare:
+                return False
         if U.FALLEN.search(bare) and U.by_rules(piece, asking=True).kind == U.HELP:
             return True
         rest = U.GENERIC_HELP.sub(" ", STAFF_ASKED.sub(" ", U.CALLS.sub(" ", bare))).strip()
