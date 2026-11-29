@@ -42,6 +42,16 @@ VOICE_CALL = concern_key({"track": None})   # the concern a call heard out loud 
 # "shall I call the staff?", which a later no takes back (review P3DL)
 STAFF_ASKED = re.compile(r"(请|麻烦|帮我|快)?(叫|喊|找|通知)(一下|个|一个)?(工作人员|护士|护工|医生|人)(过来|来)?(吧)?|"
                          r"\b(call|get|fetch)\b[^.!?]{0,12}\b(staff|nurse|someone|somebody)\b", re.I)
+# Taking back the call, said on its own after a yes ("叫吧。算了。", "Yes. Actually, no."): a no (review P3DM)
+TAKEN_BACK = re.compile(r"^(那)?(算了|算了吧|还是算了|那就算了|先不用了|不叫了|别叫了)$|^(actually|no|wait|oh)?\s*(no|nope)\s*"
+                        r"(actually)?$|^(never ?mind|forget it|forget about it|cancel that|cancel it|scratch that|"
+                        r"don'?t bother|no need)$", re.I)
+# Putting it off ("Yes. Wait."): neither yes nor no yet, and the question still waits (review P3DM)
+PUT_OFF = re.compile(r"^((wait|hold on|hang on)( (a|one) (sec|second|minute|moment))?|(one|just a) (sec|second|minute|moment)|"
+                     r"not yet|(先)?(等一下|等等|等一等|等一会儿?|等会儿?|等我一下)|稍等(一下)?)$", re.I)
+# What an answer begins with that says nothing of its own ("Okay, please call the staff.", "嗯，叫吧")
+LEAD = re.compile(r"^\s*((ok|okay|well|so|then|um+|uh+|hmm+)\b[\s,，、.。!！]*|(好|好的|好吧|行|那|那么|呃|嗯)[\s,，、.。!！]+)+",
+                  re.I)
 CONFIRM_MS = 15_000       # how long a "shall I call the staff?" waits for its answer
 AWAKE_MS = 8_000
 ALARM_REPEATS = 5         # about 25 s of siren, then quiet; staff have been told either way
@@ -626,7 +636,8 @@ class Assistant:
             return U.Meaning("wake")
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
         awake = (self.awake_until is not None and now < self.awake_until) or woke
-        if U.call_level(said) == "tell" and (awake or confirming or self.voice["help_anytime"]):
+        if U.call_level(said) == "tell" and (awake or confirming or self.voice["help_anytime"]) and not (
+                confirming and self._yes_or_no(said).kind != U.HELP):
             # A clear call counts the same whatever is going on: waiting for yes or no, in a conversation or not
             # ("Call 112" after "有人吗？" was no answer, and awake it was not understood: review of 6f366f7)
             self._note(U.Meaning(U.HELP), text, lang, woke)
@@ -692,7 +703,7 @@ class Assistant:
             self.voices = (self.voices + [voice])[-VOICES_KEPT:]
         # A conversation: each sentence of what was said in turn, answered together
         self.awake_until = now + self.voice["awake_s"] * 1000
-        pieces, first, dismissed, asked_back = [], None, False, False
+        pieces, first, dismissed, asked_back, put_off = [], None, False, False, False
         parts = U.clauses(said)
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
         overall = self._yes_or_no(" ".join(as_said)).kind if confirming else None
@@ -725,6 +736,9 @@ class Assistant:
                 # The answer to "shall I call the staff?": yes, or nothing but distress, calls them; ordinary talk with
                 # a help word in it is no answer (review of 6f366f7)
                 answer = self._yes_or_no(as_said[n])
+                if answer.kind == U.NONE and answer.source == "wait":
+                    put_off = True   # "Yes. Wait.": no answer yet, and nothing said to it (review P3DM)
+                    continue
                 if answer.kind in (U.HELP, U.FINE) and overall != answer.kind:
                     # taken back by the rest of what was said ("是的。不用了。", "不用。是的。", "No? No."): all of it
                     # answers, as it does once the conversation is over (reviews P3DK, P3DL)
@@ -780,7 +794,7 @@ class Assistant:
                 pieces.append(piece)
             if last:
                 break
-        if asked_back and not pieces and not (first and first.kind == U.HELP):
+        if asked_back and not put_off and not pieces and not (first and first.kind == U.HELP):
             self.confirm_pending = True
             pieces = [("confirm_help", None)]
         first = first or U.Meaning(U.NONE)
@@ -851,19 +865,24 @@ class Assistant:
 
     @staticmethod
     def _yes_or_no(said):
-        """The answer to "shall I call the staff?", all of it, one sentence after another as said (reviews P3DK, P3DL).
-        A fall, distress or a clear call in any sentence is HELP, whatever else is said ("I fell. No thanks."). Otherwise
-        the last yes or no decides: "No. Yes please." is a yes, "Yes. Actually, don't call anyone." a no, and a plain
-        "ok" after a no is a thank-you ("不用。好的。"). A no or fine asked back ("不用？", "没事吧。关掉警报") leaves it
-        unanswered, as it keeps the alarm, unless a yes is the last word ("No? Yes please.")."""
+        """The answer to "shall I call the staff?", all of it, one sentence after another as said (reviews P3DK-P3DM).
+        A fall, feeling unwell or a cry for help in any sentence is HELP, whatever else is said ("I fell. No thanks.",
+        "我头有点晕，不用叫人。"). Otherwise the last clear word decides: a yes, or asking for the staff ("No. Okay, please
+        call the staff."); a no, or taking it back ("Please call the staff. No.", "叫吧。算了。"); or putting it off
+        ("Yes. Wait."), which leaves it waiting (source "wait"). A plain "ok" after a no is a thank-you ("不用。好的。").
+        A no or fine asked back ("不用？", "没事吧。关掉警报") leaves it unanswered, as it keeps the alarm, unless a yes
+        is the last word ("No? Yes please.")."""
         parts = U.clauses(said, as_said=True, full_stops=True)   # "No. Yes please." is two sentences too
         parts = [piece for part in parts for piece in Assistant._yes_said_last(part)]
         last, asked = None, False
         for part in parts:   # a sound of hesitation is left out: "嗯？叫吧。" is "叫吧" (review P3DL)
+            if Assistant._cannot_wait(part):
+                return U.Meaning(U.HELP)
+            if PUT_OFF.match(U.clean(Assistant._without_lead(part))):
+                last = "wait"
+                continue
             one = Assistant._one_answer(part)
             if one.kind == U.HELP:
-                if Assistant._cannot_wait(part):
-                    return one
                 if last != U.FINE or not U.POLITE_YES.match(U.clean(part)):
                     last = U.HELP
             elif one.kind == U.FINE:
@@ -872,6 +891,8 @@ class Assistant:
                 asked = True
         if last == U.HELP:
             return U.Meaning(U.HELP)
+        if last == "wait":
+            return U.Meaning(U.NONE, source="wait")
         if asked:
             return U.Meaning(U.NONE)
         if last == U.FINE:
@@ -890,14 +911,27 @@ class Assistant:
 
     @staticmethod
     def _cannot_wait(said):
-        """A fall, distress in its own words or a clear call ("救命", "我好痛", "I fell."): staff are told, however the
-        rest of the answer goes. Asking for the staff ("请叫工作人员") is a yes, which a later no takes back (review P3DL)."""
-        bare = U.clean(said)
-        if U.call_level(said) == "tell":
+        """A fall, feeling unwell in its own words, or a cry for help ("救命", "我好痛", "I fell.", "我头有点晕，不用叫人"):
+        staff are told, however the rest of the answer goes. Only asking for staff to be called ("请叫护士", "Please
+        call the staff", "快叫人") is a yes, which a later no takes back (reviews P3DL, P3DM)."""
+        if U.call_level(STAFF_ASKED.sub(" ", said)) == "tell":
             return True
-        if U.FALLEN.search(bare) and U.by_rules(said, asking=True).kind == U.HELP:
+        return any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(said) if piece.strip())
+
+    @staticmethod
+    def _unwell(piece):
+        """A fall, or feeling unwell, in words of its own: what is left once the words for calling someone, which any
+        favour uses, are taken out ("please" left of "please call the staff" is no distress: review P3DM)."""
+        bare = U.clean(piece)
+        if U.FALLEN.search(bare) and U.by_rules(piece, asking=True).kind == U.HELP:
             return True
-        return U.distress_only(said) and U.by_rules(STAFF_ASKED.sub(" ", U.CALLS.sub(" ", bare)), asking=True).kind == U.HELP
+        rest = U.GENERIC_HELP.sub(" ", STAFF_ASKED.sub(" ", U.CALLS.sub(" ", bare))).strip()
+        return bool(rest) and U.by_rules(rest).kind == U.HELP
+
+    @staticmethod
+    def _without_lead(said):
+        """A sentence without the "ok", "well" or "嗯，" it begins with ("Okay, please call the staff.": review P3DM)."""
+        return LEAD.sub("", said).strip() or said
 
     @staticmethod
     def _asked_back(said):
@@ -907,16 +941,21 @@ class Assistant:
 
     @staticmethod
     def _one_answer(said):
-        """One sentence answering "shall I call the staff?": yes, or nothing but distress, is HELP; fine or no is FINE;
-        anything else is no answer, and it still waits. Ordinary talk with a help word in it was a yes ("快来，吃饭了"
-        after "有人吗？", and after "不需要" too: review of 6f366f7)."""
-        if U.CONFIRM_YES.match(U.clean(said)) or U.distress_only(said):
+        """One sentence answering "shall I call the staff?": yes, asking for staff, or nothing but distress, is HELP;
+        fine, no, or taking it back ("算了", "Actually, no.") is FINE; anything else is no answer, and it still waits.
+        Ordinary talk with a help word in it was a yes ("快来，吃饭了" after "有人吗？", and after "不需要" too: review of
+        6f366f7)."""
+        core = Assistant._without_lead(said)
+        bare = U.clean(core)
+        if TAKEN_BACK.match(bare) and not U.asked(core.replace("算了吧", "算了")):
+            return U.Meaning(U.FINE)   # "算了", "算了吧", "Actually, no.", "never mind", not asked (review P3DM)
+        if U.CONFIRM_YES.match(bare) or U.distress_only(core):
             return U.Meaning(U.HELP)
         if U.FALLEN.search(U.clean(said)) and U.by_rules(said, asking=True).kind == U.HELP:
             return U.Meaning(U.HELP)   # a fall said outright, whatever came before it ("No? I fell.": review P3DI)
         if U.asked(said):
             return U.Meaning(U.NONE)   # "不用？", "No?": asked back, no answer yet (review P3DI)
-        if U.by_rules(said, asking=True).kind == U.FINE or U.denies(U.clean(said)):
+        if U.by_rules(core, asking=True).kind == U.FINE or U.denies(bare):
             return U.Meaning(U.FINE)
         return U.Meaning(U.NONE)
 
@@ -927,7 +966,8 @@ class Assistant:
     async def _care_answer(self, said, text, lang, reply_lang, woke, now):
         """What was said while the Hub asks after someone (or has called staff): an answer, which needs no name."""
         confirming = self.confirming_ms is not None and now - self.confirming_ms < CONFIRM_MS
-        if confirming and not self.alarm and self._yes_or_no(said).kind == U.HELP:
+        verdict = self._yes_or_no(said) if confirming and not self.alarm else None
+        if verdict is not None and verdict.kind == U.HELP:
             # yes to "shall I call the staff?", asked because the model heard a call: "好", "嗯", "叫吧", as after one
             # said to nobody, not only the question's narrower yes (review of P3CO)
             meaning = U.Meaning(U.HELP)
@@ -935,6 +975,13 @@ class Assistant:
             self._call_for_help(reply_lang)
             return meaning
         meaning = U.by_rules(said, asking=True)
+        if verdict is not None and (verdict.kind == U.FINE or verdict.source == "wait") and meaning.kind == U.HELP:
+            # the call asked for, taken back or put off ("Call the staff. No.", "请叫工作人员。算了，不用叫了。", "Please
+            # call the staff. Wait."), with nothing of a fall or feeling unwell in it (that is HELP above): staff are not
+            # told, and how they are is asked again (review P3DM)
+            if verdict.kind == U.FINE:
+                self._refused()
+            meaning = U.Meaning(U.UNCLEAR)
         by_rules = meaning.kind
         looked = self.looked
         if meaning.kind in (U.UNCLEAR, U.NONE) and self.voice["understand_with_llm"] and said:

@@ -455,7 +455,7 @@ _CLAUSE = re.compile(r"([^。？！?!；;\n]+)([。？！?!；;\n]*)")
 
 
 # An English full stop ending a sentence, with more said after it: not "...", "3.5" or one at the very end
-_FULL_STOP = re.compile(r"(?<![.\d])\.(?![.\d])(?=\s+\S|[A-Z])|(…+|\.{3,})(?=\s*\S)")
+_FULL_STOP = re.compile(r"(?<!\.)\.(?![.\d])(?=\s+\S|[A-Z])|(…+|\.{3,})(?=\s*\S)")
 
 
 def clauses(text, as_said=False, full_stops=False):

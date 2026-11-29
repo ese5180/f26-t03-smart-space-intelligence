@@ -558,7 +558,15 @@ class NotFineTests(unittest.TestCase):
                            ("I fell. No thanks.", U.HELP), ("我好痛。不用叫人。", U.HELP), ("救命。不用了。", U.HELP),
                            ("不用…是的。", U.HELP), ("No… yes please.", U.HELP), ("No, yes please.", U.HELP),
                            ("不用，还是叫吧。", U.HELP), ("No.Yes please.", U.HELP), ("不用，谢谢。", U.FINE),
-                           ("不用，好的。", U.FINE), ("我没事…我摔倒了。", U.HELP)):
+                           ("不用，好的。", U.FINE), ("我没事…我摔倒了。", U.HELP),
+                           # asking for staff taken back, short take-backs, putting it off, a request after "Okay"
+                           # (review P3DM)
+                           ("Please call the staff. No.", U.FINE), ("Please call the staff. Actually, don't call anyone.", U.FINE),
+                           ("请叫护士。算了，不用叫了。", U.FINE), ("Call the staff. No.", U.FINE),
+                           ("请叫工作人员。算了，不用叫了。", U.FINE), ("Yes. Actually, no.", U.FINE), ("叫吧。算了。", U.FINE),
+                           ("快叫人。算了。", U.FINE), ("Yes. Wait.", U.NONE), ("是的。等一下。", U.NONE),
+                           ("No. Okay, please call the staff.", U.HELP), ("不用。好，叫吧。", U.HELP),
+                           ("我头有点晕，不用叫人。", U.HELP), ("救命，请叫护士。算了。", U.HELP), ("Call 911. No.", U.HELP)):
             self.assertEqual(Assistant._yes_or_no(said).kind, kind, said)
         self.assertEqual(U.clauses("No. Yes please.", as_said=True, full_stops=True), ["No.", "Yes please."])
         self.assertEqual(U.clauses("No... Yes 3.5.", as_said=True, full_stops=True), ["No...", "Yes 3.5."])
@@ -1497,13 +1505,15 @@ class AssistantTests(unittest.TestCase):
                                ("什么？请叫工作人员。", "zh"), ("不用？请叫工作人员。", "zh"), ("No? Please call the staff.", "en"),
                                ("No. Yes please.", "en"), ("No. Please call the staff.", "en"), ("No? I fell.", "en"),
                                ("不用。是的。", "zh"), ("不用。请叫工作人员。", "zh"), ("嗯？叫吧。", "zh"),
-                               ("Uh? Yes please.", "en"), ("I fell. No thanks.", "en"), ("我好痛。不用叫人。", "zh")):
+                               ("Uh? Yes please.", "en"), ("I fell. No thanks.", "en"), ("我好痛。不用叫人。", "zh"),
+                               ("No. Okay, please call the staff.", "en")):
                 a, act = asked_to_confirm(ended)
                 heard(a, said, 3000, ME, lang=lang)
                 self.assertIn(("spoken", "help"), act.done, (said, ended))
             for said, lang in (("No. No.", "en"), ("不用。", "zh"), ("不用。现在几点了？", "zh"),
                                ("Yes. Actually, don't call anyone.", "en"), ("是的。不用了。", "zh"), ("No thanks. Okay.", "en"),
-                               ("不用。好的。", "zh")):
+                               ("不用。好的。", "zh"), ("Please call the staff. No.", "en"), ("请叫护士。算了，不用叫了。", "zh"),
+                               ("Yes. Actually, no.", "en"), ("叫吧。算了。", "zh")):
                 a, act = asked_to_confirm(ended)
                 heard(a, said, 3000, ME, lang=lang)
                 self.assertNotIn(("spoken", "help"), act.done, (said, ended))
@@ -1517,6 +1527,41 @@ class AssistantTests(unittest.TestCase):
                 self.assertEqual([d[1] for d in act.done[before:] if d[0] == "say"], ["confirm_help"], (said, ended))
                 self.assertIsNotNone(a.confirming_ms, (said, ended))
                 self.assertIsNone(a.refused_ms, (said, ended))
+
+    def test_put_off_it_waits_and_a_call_taken_back_while_asked_how_they_are_is_not_sent(self):
+        """Review P3DM: "Yes. Wait." told staff; asked how they are with "shall I call the staff?" waiting, "Call the
+        staff. No." was taken back as an answer and sent by the rules for the question all the same."""
+        thought = {"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""}
+        for ended in (False, True):
+            for said, lang in (("Yes. Wait.", "en"), ("是的。等一下。", "zh")):
+                a, act = self.assistant(Act(thought=thought))
+                heard(a, "你好小i", 0, ME)
+                heard(a, "我感觉怪怪的", 1000, ME)
+                act.thought = None
+                if ended:
+                    a.awake_until = None
+                before = len(act.done)
+                heard(a, said, 3000, ME, lang=lang)
+                self.assertNotIn(("spoken", "help"), act.done, (said, ended))
+                self.assertEqual([d for d in act.done[before:] if d[0] == "say"], [], (said, ended))
+                self.assertIsNotNone(a.confirming_ms, (said, ended))
+                self.assertIsNone(a.refused_ms, (said, ended))
+        for said, lang in (("Call the staff. No.", "en"), ("请叫工作人员。算了，不用叫了。", "zh"), ("Please call the staff. No.", "en"),
+                           ("请叫护士。算了，不用叫了。", "zh"), ("Yes. Wait.", "en"), ("Please call the staff. Wait.", "en")):
+            a, act = self.assistant()
+            a.care("care.check", FLOOR, 0)
+            a.confirming_ms, a.confirm_pending = 1000, True
+            hear(a, said, 2000, lang=lang)
+            self.assertNotIn(("spoken", "help"), act.done, said)
+            self.assertNotIn(("spoken", "fine"), act.done, said)
+            self.assertEqual(a.state(2000), "asking", said)
+        for said, lang in (("No. Okay, please call the staff.", "en"), ("I fell. No thanks.", "en"),
+                           ("我头有点晕，不用叫人。", "zh"), ("Yes please.", "en")):
+            a, act = self.assistant()
+            a.care("care.check", FLOOR, 0)
+            a.confirming_ms, a.confirm_pending = 1000, True
+            hear(a, said, 2000, lang=lang)
+            self.assertIn(("spoken", "help"), act.done, said)
 
     def test_waiting_for_yes_or_no_does_not_open_a_conversation(self):
         act = Act(thought={"intent": "help", "light": {}, "room": {}, "volume": None, "say": ""})
