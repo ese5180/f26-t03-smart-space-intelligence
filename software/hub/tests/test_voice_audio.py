@@ -252,6 +252,18 @@ class TakeTests(unittest.TestCase):
         self.assertTrue(w.tts_lock.acquire(timeout=1), "the lock is free after")
         w.tts_lock.release()
 
+    def test_noise_or_clicks_are_no_voice(self):
+        """Review P3EN: loud enough was all that was asked, and white noise and scattered clicks passed."""
+        w, _ = self.worker()
+        noise = (np.random.default_rng(0).normal(0, .3, RATE).clip(-1, 1) * 32767).astype("<i2").tobytes()
+        clicks = np.zeros(RATE, "<i2")
+        clicks[np.random.default_rng(1).choice(RATE, 900, replace=False)] = 20000
+        buzz = (np.sign(np.sin(2 * np.pi * 889 * np.arange(RATE) / RATE)) * 20000).astype("<i2")
+        self.assertFalse(w.has_voice(noise))
+        self.assertFalse(w.has_voice(clicks.tobytes()))
+        self.assertFalse(w.has_voice(buzz.tobytes()))
+        self.assertTrue(w.has_voice((self.voice(1.0, 270) * 32767).astype("<i2").tobytes()))
+
     def test_a_kept_phrase_with_no_voice_is_made_again(self):
         """Review P3EM: silence kept by an earlier version was read back and said."""
         w, _ = self.worker([self.voice(1.5, 270)])

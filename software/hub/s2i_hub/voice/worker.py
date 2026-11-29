@@ -954,7 +954,14 @@ class Worker:
         if not pcm:
             return False
         a = self.np.frombuffer(pcm, "<i2")
-        return int((self.np.abs(a.astype(self.np.int32)) > 1600).sum()) >= RATE // 20
+        if int((self.np.abs(a.astype(self.np.int32)) > 1600).sum()) < RATE // 20:
+            return False
+        # loud is not yet a voice: noise or clicks are loud too; pyin finds voiced frames only in a voice (review P3EN)
+        try:
+            f0 = self.pyin_of(pcm)
+        except ImportError:
+            return True   # no librosa: loud is all that can be told
+        return f0 is not None and float(self.np.median(f0)) < 650   # a buzz is pitched too, above any voice
 
     def synthesise(self, text, lang):
         self.load_tts()

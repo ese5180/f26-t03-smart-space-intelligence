@@ -197,10 +197,10 @@ HESITANT = re.compile(r"\bif (we|i) wait\b|"
                       r"\b(do|should|must) (you|we) (really |actually )?(need to |have to )?call\b(?! (my|your|her|his|our) )|"
                       r"\b(really|actually) (need|have) to call\b(?! (my|your|her|his|our) )|"
                       r"(真(的)?要|一定要|非要|有必要|还(需)?要|是不是(还)?(要|需要|得))叫(人|工作人员|护士|他们)?(吗|吧|呢|啊|？|\?|$)|"
-                      r"(能|可以|要不要)先等|先等(一下|一会|等)|等(一下|一会儿?|会儿|等)再叫|(能|可以)(不能)?等(一下|一会)", re.I)
-# After a yes, a question of calling someone else too ("叫吧。我还要叫隔壁的人一起来吗？", "Should we call my daughter too?")
-# takes nothing back: the yes stands (review P3EM)
-ALSO_CALL = re.compile(r"(还|也)(要|需要|得)?叫.{1,10}(一起|也)|一起来|\b(too|as well|also)\b", re.I)
+                      r"(能|可以|要不要)先等|先等(一下|一会|等)|等(一下|一会儿?|会儿|等)再叫|(能|可以)(不能)?等(一下|一会)|"
+                      r"\btoo (soon|early)\b|\bhold off\b|\bnot yet\b|\b(call|calling) (just )?yet\b|太早|过一会(再|儿再)|"
+                      r"(晚(一)?点|待会儿?|一会儿?|等会儿?)(儿)?再叫|"
+                      r"\bdo (we|i|you) (also |really |actually |even )?need (the |a |any |to call (the |a |any )?)?(staff|nurse|anyone|someone|help|them)\b", re.I)
 # How they are, asked of themselves ("Am I okay?", "我还好吗？")
 SELF_ASKED = re.compile(r"\bam i (really |still )?(okay|ok|fine|alright|all right|good)\b|我(还|真的)?好(吗|吧|么)|"
                         r"没事(吧|吗|么)|没问题(吧|吗|么)", re.I)
@@ -1061,8 +1061,6 @@ class Assistant:
             if last == U.HELP and U.asked(part) and HESITANT.search(U.clean(part)):
                 last, asked = "asked", True   # "Yes please. Am I okay if we wait?" (review P3EG)
                 continue
-            if last == U.HELP and U.asked(part) and ALSO_CALL.search(U.clean(part)):
-                continue   # "叫吧。我还要叫隔壁的人一起来吗？" (review P3EM)
             part = Assistant._without_how_they_are(part)   # "我不用叫人，我还好吗？" is "我不用叫人，"
             held = Assistant._held(part)
             if held is not None:

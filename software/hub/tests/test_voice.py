@@ -3925,7 +3925,10 @@ class ServiceTests(unittest.TestCase):
                      "请不要把卧室的灯换回之前的颜色。", "先别给那个灯换回刚才的样子。", "换回之前的颜色。算了，别换了。",
                      "Change it back. Actually, don't."):
             self.assertNotIn("back", U.light_change(said), said)
-        for said in ("换回之前的颜色。", "Change it back please.", "恢复原来的颜色", "Change it back, I don't like this one."):
+        for said in ("Change it back. No, leave it as it is.", "Change it back. Actually, don't."):
+            self.assertNotIn("back", U.light_change(said), said)
+        for said in ("换回之前的颜色。", "Change it back please.", "恢复原来的颜色", "Change it back, I don't like this one.",
+                     "Change it back. Actually, don't close the curtains."):
             self.assertEqual(U.light_change(said), {"back": True}, said)
 
     def test_a_change_back_with_nothing_to_go_back_to_says_so(self):
