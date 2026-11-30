@@ -1,6 +1,6 @@
 /*
- * WS2812B strip on XIAO D0 (P0.02), driven by I2S as in validation/hil-3.7.
- * D1 (P0.03) and D2 (P0.28) carry the I2S clocks: leave them unconnected.
+ * WS2812B strip on XIAO D1 (P0.03), driven by I2S as in validation/hil-3.7 (the strip of 8 groups of 7, 30 Nov).
+ * D2 (P0.28) and D3 (P0.29) carry the I2S clocks: leave them unconnected.
  */
 #include <zephyr/dt-bindings/led/led.h>
 
@@ -13,9 +13,9 @@
 &pinctrl {
 	light_i2s_default: light_i2s_default {
 		group1 {
-			psels = <NRF_PSEL(I2S_SDOUT, 0, 2)>,
-				<NRF_PSEL(I2S_SCK_M, 0, 3)>,
-				<NRF_PSEL(I2S_LRCK_M, 0, 28)>;
+			psels = <NRF_PSEL(I2S_SDOUT, 0, 3)>,
+				<NRF_PSEL(I2S_SCK_M, 0, 28)>,
+				<NRF_PSEL(I2S_LRCK_M, 0, 29)>;
 		};
 	};
 };
@@ -38,7 +38,7 @@
 		/* the strip in use: 1 m of 30 LEDs (Adafruit 2538). The 2 m strip of HRS-06 has 60, and needs 60 here,
 		 * or its last 30 stay dark (review C6-19, B-141). The Hub takes each strip's count from the room
 		 * as drawn, a new one 30 (software/hub/s2i_hub/strips.py) */
-		chain-length = <30>;
+		chain-length = <56>;
 		color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;
 		lrck-period = <10>;
 		nibble-zero = <0x8>;
