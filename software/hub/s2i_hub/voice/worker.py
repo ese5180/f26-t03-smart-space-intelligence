@@ -648,16 +648,23 @@ class Worker:
 
     def level_db(self, speech):
         """How loud a stretch of speech was, in dBFS: the mean of its louder half of 20 ms frames, so pauses do not
-        lower it. The one near the microphone is louder than talk across the room (the user, 11/30)."""
-        np = self.np
-        a = np.asarray(speech, np.float32)
-        n = len(a) // 320
-        if n < 1:
-            return -100.0
-        rms = np.sqrt(np.mean(np.square(a[:n * 320].reshape(n, 320)), axis=1))
-        top = np.sort(rms)[n // 2:]
-        level = float(np.mean(top)) if len(top) else 0.0
-        return round(20 * float(np.log10(max(level, 1e-5))), 1)
+        lower it. The one near the microphone is louder than talk across the room (the user, 11/30). None if it
+        cannot be measured: the sentence is then heard at any level, never lost to its loudness (full run of 4c647d0:
+        before the models were loaded self.np was not there, and the sentence was never sent)."""
+        np = getattr(self, "np", None)
+        if np is None:
+            return None
+        try:
+            a = np.asarray(speech, np.float32)
+            n = len(a) // 320
+            if n < 1:
+                return -100.0
+            rms = np.sqrt(np.mean(np.square(a[:n * 320].reshape(n, 320)), axis=1))
+            top = np.sort(rms)[n // 2:]
+            level = float(np.mean(top)) if len(top) else 0.0
+            return round(20 * float(np.log10(max(level, 1e-5))), 1)
+        except Exception:   # noqa: BLE001 - a level is never worth a sentence
+            return None
 
     def write_down(self, speech, keyword, ended, alone, stream):
         if alone:
